@@ -1020,11 +1020,9 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         if (i >= 0) {
             out->kind = MAX_SCREEN_AGENT;
             out->why = max_feed_why_not_talk(f, walk[i]);
-            for (int k = 0; k < (w > 1 ? 2 : 1); k++) {   // the agent shown, then the next one
-                out->cell[k] = walk[(i + k) % w];
-                out->cell_state[k] = max_state_of(m, out->cell[k]);
-            }
-            out->cells = w > 1 ? 2 : 1;
+            out->cell[0] = walk[i];
+            out->cell_state[0] = max_state_of(m, walk[i]);
+            out->cells = 1;
             out->recap_scroll = f->recap_scroll;
             // Decision 8: the page on the glass reads its agent's entry, however it opened.
             pod_model_unread_read(f->model, walk[i]->id);
@@ -1087,17 +1085,6 @@ const char *max_feed_step(max_feed_t *f, int dir)
     pod_copy_str(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
     scroll_reset(f);
     return f->page_agent;
-}
-
-bool max_feed_goto(max_feed_t *f, const char *id)
-{
-    if (!id || !f->page_open || f->talk.phase != MAX_TALK_IDLE) return false;
-    const pod_agent_t *walk[POD_AGENTS_MAX];
-    const int n = walked(f, walk);
-    if (index_of(walk, n, id) < 0) return false;
-    pod_copy_str(f->page_agent, ID_MAX, id);
-    scroll_reset(f);
-    return true;
 }
 
 bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows)

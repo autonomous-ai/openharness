@@ -8,7 +8,13 @@
 
 #include "pod/pod_model.h"   // pod_agent_t, ID_MAX, CABLE_NAME_MAX
 
-#define MAX_TALK_WAVE 40              // bars, one pro_rec_level() sample each
+#define MAX_TALK_WAVE 40              // bars, one pro_rec_envelope() sample each
+// The wave's levels (#5448): the meter's envelope (peak to peak of 16-bit PCM, 0..65535) on a 3 dB scale. Level 1
+// starts a step above the meter's benched silence (64) and level 15 at 11,586, -15 dB from full scale, so loud close
+// speech reaches the top without clipping a whole utterance there. A first scale, reasoned from the recorder's format;
+// the first flash measures it (max_talk_levels) and a follow-up tunes it.
+#define MAX_TALK_LEVELS 16
+#define MAX_TALK_LEVEL_BINS 64        // quarter octaves of the envelope (1.5 dB), for a session's median
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
 #define MAX_TALK_CAP_S 600u           // the clock stops by 10:00 (usually 9:59: pro_voice.c's cap counts from the begin)
@@ -23,8 +29,12 @@ typedef enum {
     MAX_TALK_DO_SEND,     // pro_voice_end(true)
     MAX_TALK_DO_CANCEL,   // pro_voice_end(false)
 } max_talk_do_t;
-// The voice, read under the Max's lock once a render step: pro_voice_open/_waiting/_start_pending, pro_rec_heard/_level.
-typedef struct { bool open, waiting, start_pending, heard; unsigned level; } max_voice_t;
+// The voice, read under the Max's lock once a render step: pro_voice_open/_waiting/_start_pending, pro_rec_heard and
+// pro_rec_envelope.
+typedef struct { bool open, waiting, start_pending, heard; uint32_t envelope; } max_voice_t;
+// A Talk session's envelope, for its one log line: the samples, the least and greatest, and the median to a quarter
+// octave (its bin's lower edge). Numbers only: no audio is kept.
+typedef struct { uint32_t n, min, median, max; } max_talk_levels_t;
 
 typedef struct {
     max_talk_phase_t phase;                        // Talk is on the glass while not IDLE
@@ -41,7 +51,10 @@ typedef struct {
     char quote[240];                               // that row's text when the Reply began: the quoted line
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
-    uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;
+    uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
+    uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log line
+    uint16_t level_bins[MAX_TALK_LEVEL_BINS];
+    bool levels_taken;                             // its log line written (max_talk_levels_take)
     char notice[MAX_TALK_NOTICE_BYTES]; uint32_t notice_until; bool notice_on;
     uint32_t talks, sent, cancels, silent, vfail;  // the heartbeat's, from boot (spec section 8)
 } max_talk_t;   // zero-initialised: idle
@@ -74,5 +87,10 @@ void max_talk_link_lost(max_talk_t *t);
 // sends it; the voice it leaves open is the next max_talk_tick's orphan. Counted in no heartbeat number.
 void max_talk_drop(max_talk_t *t);
 uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms);
-unsigned max_talk_bar(const max_talk_t *t, int i);                  // 0..4; i 0 = the newest sample
+unsigned max_talk_bar(const max_talk_t *t, int i);                  // 0..15; i 0 = the newest sample
+unsigned max_talk_level_of(uint32_t envelope);                      // the envelope's level, 0..MAX_TALK_LEVELS - 1
+// The last session's envelope numbers, once it has left listening: true once a session (send, cancel, the silence
+// rule, the cap, a lost link, a drop or a reply alike), false while listening, again, or for a session with no
+// sample. Its next mic opening starts them again, so the caller takes them before the step that may open it.
+bool max_talk_levels_take(max_talk_t *t, max_talk_levels_t *out);
 const char *max_talk_notice_now(const max_talk_t *t, uint32_t now_ms);   // NULL when none, or after its 3 s

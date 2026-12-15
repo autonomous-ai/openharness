@@ -519,6 +519,7 @@ lib/connectors/connectors.spec.ts
 lib/connectors/elsewhere.left.spec.ts
 lib/connectors/elsewhere.spec.ts
 lib/connectors/mcpShim.spec.ts
+lib/connectors/pageLog.spec.ts
 lib/controlResume.golden.spec.ts
 lib/controlTranscript.golden.spec.ts
 lib/controlTranscript.spec.ts

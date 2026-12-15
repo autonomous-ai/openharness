@@ -10,6 +10,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // Reserve the ring (PSRAM) and the two tasks, once, at boot. False: no recorder (every start is refused).
 bool pro_rec_init(void);
@@ -32,3 +33,4 @@ bool pro_rec_recording(void);   // the mic is (being) captured; false once the c
 bool pro_rec_mic_tried(void);   // the capture task has finished its attempt to open the mic (it worked or failed)
 bool pro_rec_heard(void);       // coarse energy estimate; never used to discard audio
 unsigned pro_rec_level(void);   // 0..4 mic envelope, for visual feedback
+uint32_t pro_rec_envelope(void);   // the same meter's envelope, peak to peak of 16-bit PCM: the Max's finer wave (#5448)

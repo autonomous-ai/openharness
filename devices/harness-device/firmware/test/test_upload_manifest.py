@@ -119,10 +119,15 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
         with open(dst, 'wb') as f:
             f.write(data)
         if path == os.environ.get('FAKE_BUMP_AFTER_READ'):
-            # Someone else publishes right after our read.
-            with open(os.path.join(root, path), 'w') as f:
-                json.dump({'racer': {'version': '9.9.9'}}, f)
-            state['gens'][path] = cur + 1000
+            # Another board publishes right after our read, once: on read FAKE_BUMP_AT (the first by default), it sets
+            # FAKE_BUMP_KEY ("racer" by default) beside what is there.
+            state['reads'] = state.get('reads', 0) + 1
+            if state['reads'] == int(os.environ.get('FAKE_BUMP_AT', '1')):
+                other = json.loads(data)
+                other[os.environ.get('FAKE_BUMP_KEY', 'racer')] = {'version': '9.9.9'}
+                with open(os.path.join(root, path), 'w') as f:
+                    json.dump(other, f)
+                state['gens'][path] = cur + 1000
             save()
         sys.exit(0)
     path, _ = obj(dst)
@@ -203,6 +208,7 @@ class UploadCircle(unittest.TestCase):
         # And the one check before each versioned upload (#5413), at the repository's root.
         (self.tmp / 'scripts').mkdir()
         shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_put_once.py', self.tmp / 'scripts/gcs_put_once.py')
+        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_manifest.py', self.tmp / 'scripts/gcs_manifest.py')
         shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
         self.build = self.tmp / 'build'
         self.build.mkdir()
@@ -303,9 +309,10 @@ class UploadCircle(unittest.TestCase):
         data = self.manifest()
         self.assertEqual((data['harness-pro'], data['harness-max']), (pro, mx))
         self.assert_commander(data)
-        # The merge starts from exactly the generation it then writes against, so no key can be lost to a race.
+        # The merge starts from exactly the generation it then writes against, so no key can be lost to a race: the
+        # check before the image upload and the write after it each read the manifest pinned there.
         reads = [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[2].startswith(f'gs://fake/{META}')]
-        self.assertEqual([c[2] for c in reads], [f'gs://fake/{META}#{gen}'])
+        self.assertEqual([c[2] for c in reads], [f'gs://fake/{META}#{gen}'] * 2)
         self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
 
     def test_notice_on_stderr_after_a_describe_is_not_the_generation(self):
@@ -330,7 +337,8 @@ class UploadCircle(unittest.TestCase):
     def test_failed_manifest_describe_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
-                                      f'abort: cannot describe gs://fake/{META}', FAKE_FAIL_DESCRIBE=META)
+                                      f"cannot read gs://fake/{META}'s generation", FAKE_FAIL_DESCRIBE=META)
+        self.assertIn(f'abort: cannot publish to gs://fake/{META} (the reason is above); nothing was uploaded', self.out)
 
     def test_describe_errors_that_only_mention_not_found_stop(self):  # (a)
         # Only gcloud's own 404 means "no manifest yet"; other errors that say "not found" or "404" stop the upload.
@@ -340,7 +348,7 @@ class UploadCircle(unittest.TestCase):
             with self.subTest(err=err):
                 self.log.write_text('')
                 self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
-                                              f'abort: cannot describe gs://fake/{META}',
+                                              f"cannot read gs://fake/{META}'s generation: {err}",
                                               FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err)
 
     def test_404_without_a_url_means_absent(self):
@@ -360,7 +368,7 @@ class UploadCircle(unittest.TestCase):
         (self.root / META).parent.mkdir(parents=True)
         (self.root / META).write_text('{}')
         self.assertEqual(self.run_upload(), 0, self.out)
-        self.assertIn('(no existing metadata.json — creating a new one)', self.out)
+        self.assertIn(f'>> merged commander into gs://fake/{META} (over generation 0)', self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
 
@@ -369,13 +377,13 @@ class UploadCircle(unittest.TestCase):
         # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
-                                      f"abort: cannot describe gs://fake/{META}: generation '' is not a number",
+                                      f"gs://fake/{META}'s generation '' is not a number",
                                       FAKE_DESCRIBE_STDOUT='')
 
     def test_failed_manifest_download_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
-                                      f'abort: cannot fetch gs://fake/{META}#', FAKE_FAIL_READ=META)
+                                      f'cannot read gs://fake/{META}#', FAKE_FAIL_READ=META)
 
     # A FAILED READ OF THE PUBLISHED VERSION STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest
     # does in the merge (#5051). version.txt is never the fallback: a stale one (1.2.2 here, with 1.2.3 or later
@@ -487,8 +495,8 @@ class UploadCircle(unittest.TestCase):
         public = self.tmp / 'public'
         (public / META).parent.mkdir(parents=True)
         (public / META).write_text(json.dumps({'commander': {'version': '1.2.2'}}))
-        for bad, message in ((b'{"harness-pro": ', 'abort: manifest is not valid JSON'),
-                             (b'["harness-pro"]', 'abort: manifest is not a JSON object')):
+        for bad, message in ((b'{"harness-pro": ', 'is not a JSON object (JSONDecodeError: Expecting value'),
+                             (b'["harness-pro"]', 'is not a JSON object')):
             with self.subTest(manifest=bad):
                 self.seed(META, bad)
                 self.log.write_text('')
@@ -524,22 +532,36 @@ class UploadCircle(unittest.TestCase):
         self.assert_bucket_commander_differs_stops(
             {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}},
             {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '2.0.0'}},
-            "abort: commander is '2.0.0' in the bucket but '1.2.2' publicly")
+            "commander holds 2.0.0, not 1.2.2")
 
     def test_bucket_commander_absent_on_one_side_stops(self):
         pro = {'harness-pro': {'version': '0.1.25'}}
         for public, bucket, message in (
-                ({**pro, 'commander': {'version': '1.2.2'}}, pro, "commander is absent in the bucket but '1.2.2' publicly"),
-                ({**pro, 'commander': {'version': '1.2.2'}}, None, "commander is absent in the bucket but '1.2.2' publicly"),
-                (pro, {**pro, 'commander': {'version': '1.2.2'}}, "commander is '1.2.2' in the bucket but absent publicly")):
+                ({**pro, 'commander': {'version': '1.2.2'}}, pro, "commander holds none, not 1.2.2"),
+                ({**pro, 'commander': {'version': '1.2.2'}}, None, "commander holds none, not 1.2.2"),
+                (pro, {**pro, 'commander': {'version': '1.2.2'}}, "commander holds 1.2.2, not none")):
             with self.subTest(public=public, bucket=bucket):
-                self.assert_bucket_commander_differs_stops(public, bucket, 'abort: ' + message)
+                self.assert_bucket_commander_differs_stops(public, bucket, message)
 
-    def test_generation_change_between_read_and_write_stops(self):  # (c)
+    # Another board publishing between the manifest's read and its write is read again and kept, and the release goes on
+    # (#5421; before, it stopped to be run again with --no-build).
+    def test_another_boards_write_between_read_and_write_is_kept(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
-        self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
-        self.assertIn('someone else published', self.out)
-        self.assertEqual(self.manifest(), {'racer': {'version': '9.9.9'}})
+        self.assertEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META, FAKE_BUMP_AT='2'), 0, self.out)
+        self.assertIn(f'gs://fake/{META} changed since it was read', self.out)
+        self.assertEqual(self.manifest()['racer'], {'version': '9.9.9'})
+        self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
+        self.assert_commander(self.manifest())
+
+    # Someone publishing the commander key itself meanwhile stops it: this release counted its version from what the
+    # key held. The image stays for a --no-build re-run, and their entry stays.
+    def test_commander_published_between_read_and_write_stops(self):  # (c)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META, FAKE_BUMP_AT='2', FAKE_BUMP_KEY='commander'), 0,
+                            self.out)
+        self.assertIn('commander holds 9.9.9, not none: someone published meanwhile', self.out)
+        self.assertIn('If commander was published meanwhile, a re-run stops again', self.out)
+        self.assertEqual(self.manifest()['commander'], {'version': '9.9.9'})
 
     def test_identical_existing_image_is_accepted(self):  # (d)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})

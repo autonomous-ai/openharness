@@ -712,8 +712,8 @@ static void test_page_open(void)
     CHECK(max_feed_open(&s_feed, "b"));
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_AGENT && s_feed.page_open && !strcmp(s_feed.page_agent, "b"));
-    CHECK(sc.cells == 2 && sc.cell[0] == agent("b") && sc.cell[1] == agent("c"));
-    CHECK(sc.cell_state[0] == MAX_STATE_WORKING && sc.cell_state[1] == MAX_STATE_DONE);
+    // The agent shown alone: no next column (#5442).
+    CHECK(sc.cells == 1 && sc.cell[0] == agent("b") && sc.cell_state[0] == MAX_STATE_WORKING);
 
     abc();
     CHECK(!max_feed_open(&s_feed, "zz"));
@@ -733,8 +733,7 @@ static void test_page_frozen_order(void)
     const pod_agent_t *list[POD_AGENTS_MAX];
     CHECK(max_feed_list(&s_feed, list, POD_AGENTS_MAX) == 3 && list[0] == agent("b") && list[1] == agent("a"));
     CHECK(!strcmp(step(+1), "c"));
-    const max_screen_t sc = screen();
-    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("a"));
+    CHECK(screen().cell[0] == agent("c"));
     CHECK(!strcmp(step(+1), "a"));
     CHECK(!strcmp(step(+1), "b"));
     CHECK(!strcmp(step(-1), "a"));
@@ -750,8 +749,7 @@ static void test_page_arriving(void)
     static const char *const dabc[] = {"d", "a", "b", "c"};
     listed(dabc, 4, 3000);
     max_feed_question(&s_feed, "d", "r2", "Go?");
-    const max_screen_t sc = screen();
-    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("d"));
+    CHECK(screen().cell[0] == agent("c"));
     CHECK(!strcmp(step(+1), "d"));
     CHECK(!strcmp(step(+1), "a"));
 }
@@ -762,7 +760,6 @@ static void test_page_leaving(void)
     abc();
     CHECK(max_feed_open(&s_feed, "b"));
     listed(s_ab, 2, 3000);
-    CHECK(screen().cell[1] == agent("a"));
     CHECK(!strcmp(step(+1), "a"));
     CHECK(!strcmp(step(+1), "b"));
 
@@ -790,23 +787,6 @@ static void test_page_leaving(void)
     CHECK(max_feed_talk_tap(&s_feed, true, false, 3200) == MAX_TALK_DO_CANCEL);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
     CHECK(!s_feed.page_open);
-}
-
-// The next column's tap acts on the agent it drew: still on the walk, the page moves; gone, nothing changes.
-static void test_page_goto(void)
-{
-    abc();
-    CHECK(max_feed_open(&s_feed, "a"));
-    char drawn[ID_MAX];
-    strcpy(drawn, screen().cell[1]->id);
-    CHECK(max_feed_goto(&s_feed, drawn));
-    CHECK(!strcmp(s_feed.page_agent, "b"));
-
-    strcpy(drawn, screen().cell[1]->id);
-    CHECK(!strcmp(drawn, "c"));
-    listed(s_ab, 2, 3000);   // c leaves before the lift
-    CHECK(!max_feed_goto(&s_feed, drawn));
-    CHECK(s_feed.page_open && !strcmp(s_feed.page_agent, "b") && s_feed.frozen_n == 3);
 }
 
 // A swipe acts on the frame drawn at its touch-down (spec section 6): a page's swipe steps, and once its agent has left
@@ -917,10 +897,9 @@ static void test_page_talk(void)
     CHECK(max_talk_start(&s_feed.talk, agent("b"), false, 3000) == MAX_TALK_DO_BEGIN);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
-    // Talk takes no page, step or next tap.
+    // Talk takes no page or step.
     CHECK(!max_feed_open(&s_feed, "a") && !strcmp(s_feed.page_agent, "b"));
-    CHECK(!max_feed_step(&s_feed, +1));
-    CHECK(!max_feed_goto(&s_feed, "c") && !strcmp(s_feed.page_agent, "b"));
+    CHECK(!max_feed_step(&s_feed, +1) && !strcmp(s_feed.page_agent, "b"));
 }
 
 // ---- M4: the Done recap's scroll (frame 07) ---------------------------------------------------------------
@@ -975,10 +954,6 @@ static void test_recap_scroll_resets(void)
 
     recap_scrolled();
     CHECK(!strcmp(step(+1), "b"));
-    CHECK(screen().recap_scroll == 0);
-
-    recap_scrolled();
-    CHECK(max_feed_goto(&s_feed, "c"));
     CHECK(screen().recap_scroll == 0);
 
     recap_scrolled();
@@ -3068,7 +3043,6 @@ int main(void)
     test_page_frozen_order();
     test_page_arriving();
     test_page_leaving();
-    test_page_goto();
     test_page_swipe_drawn();
     test_page_one_agent();
     test_page_back();

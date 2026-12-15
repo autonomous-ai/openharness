@@ -3,7 +3,8 @@
 // main/app/max_view.c.
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
-//     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
+//     page-working, page-done, page-needs, page-failed, page-resting: auth-refactor's, flaky-e2e's, fix-login's,
+//     migrate-db's and docs-pass's pages;
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
@@ -24,6 +25,7 @@
 #include "max_feed.h"
 #include "max_talk.h"
 #include "max_view.h"
+#include "talk_trace.h"
 
 // A fixed clock, so the working clock and the ages read the same on every run.
 #define NOW 1000000u
@@ -34,6 +36,16 @@ static max_screen_t screen;
 static max_hits_t hits;
 static ht_scene_t s;
 static uint16_t px[HT_WIDTH * HT_HEIGHT];
+
+// The speech trace (talk_trace.h) through the Pro's meter: the envelope every 100 ms, so the wave reads as a voice and
+// the same on every run. Numbers only.
+static uint32_t speech(unsigned k)
+{
+    static uint32_t env[200];
+    static unsigned n;
+    if (!n) n = talk_envelopes(TALK_SPEECH, sizeof TALK_SPEECH / sizeof TALK_SPEECH[0], env, 200);
+    return env[k % n];
+}
 
 // The row the daemon sends while the app's window is shown: Orca's, or overview-ghostty's Ghostty.
 static void apps(const char *id, const char *name)
@@ -174,7 +186,7 @@ static const char *needs(const char *name)
     if (!strcmp(name, "card-reply-talk")) {   // as talk(): 7 s in, at the same spread of levels
         if (!reply(NOW - 7000)) return "the Reply is not listening";
         for (unsigned k = 1; k <= 70; k++)
-            max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .level = (k * 7) % 5},
+            max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
                                NOW - 7000 + k * 100);
     }
     max_feed_card_tick(&f, NOW);
@@ -231,8 +243,8 @@ static const char *apps_page(const char *name)
     return screen.kind == MAX_SCREEN_APPS ? NULL : "Apps is not on the glass";
 }
 
-// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears speech at a fixed
-// spread of levels, so the wave and the clock read the same on every run. False when Talk is not listening.
+// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears the speech trace, so
+// the wave and the clock read the same on every run. False when Talk is not listening.
 static bool talk(void)
 {
     if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - 7000) != MAX_TALK_DO_BEGIN)
@@ -240,7 +252,7 @@ static bool talk(void)
     max_talk_begun(&f.talk, true, NOW - 7000);
     max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - 7000);
     for (unsigned k = 1; k <= 70; k++)
-        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .level = (k * 7) % 5}, NOW - 7000 + k * 100);
+        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)}, NOW - 7000 + k * 100);
     return f.talk.phase == MAX_TALK_LISTENING;
 }
 
@@ -249,6 +261,7 @@ int main(int argc, char **argv)
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"page-failed", "migrate-db"}, {"page-resting", "docs-pass"},
         {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
@@ -344,6 +357,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "max_render: %s is not on the glass\n", name);
         return 1;
     }
+    // Each page in the state its name says, so the golden never records another.
+    static const struct { const char *name; max_state_t state; } states[] = {
+        {"page-working", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE}, {"page-needs", MAX_STATE_NEEDS},
+        {"page-failed", MAX_STATE_FAILED},   {"page-resting", MAX_STATE_RESTING},
+    };
+    for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++)
+        if (!strcmp(name, states[i].name) && screen.cell_state[0] != states[i].state) {
+            fprintf(stderr, "max_render: %s is not in its state\n", name);
+            return 1;
+        }
     if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
         fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
         return 1;

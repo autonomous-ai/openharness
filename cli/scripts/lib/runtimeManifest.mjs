@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * The shape every runtime manifest shares: `{ <name>: { <platform>: { version, url, sha256, size[, archiveRoot] } } }`
- * (runtimeInstall.ts artifactFor, install.ps1 Get-HarnessManifests). The publish scripts write it through one merge,
- * so a publish replaces only the platforms it ships, and every other platform and key stays: the Windows Node
- * publish must not touch the Mac's keys.
+ * (runtimeInstall.ts artifactFor, install.ps1 Get-HarnessManifests). Here: reading one, an entry's checks and the
+ * downgrade check. The publish scripts merge and write it with scripts/gcs_manifest.py (#5421), so a publish replaces
+ * only the platforms it ships, and every other platform and key stays: the Windows Node publish must not touch the
+ * Mac's keys.
  */
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -39,14 +40,6 @@ export function runtimeEntry({ version, url, sha256, size, archiveRoot }) {
   if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error(`an entry's size must be a positive number of bytes: ${size}`)
   const entry = { version: String(version), url: String(url), sha256: String(sha256), size: bytes }
   return archiveRoot ? { ...entry, archiveRoot: String(archiveRoot) } : entry
-}
-
-export function mergePlatforms(document, name, entries) {
-  return { ...document, [name]: { ...(isObject(document[name]) ? document[name] : {}), ...entries } }
-}
-
-export function mergeKey(document, key, value) {
-  return { ...document, [key]: value }
 }
 
 /** A release's X.Y.Z, a prerelease's by its core (0.4.18-dev.win1 is 0.4.18); undefined for anything else. */
@@ -85,21 +78,11 @@ function main([command, ...rest]) {
     document[platform] = runtimeEntry({ version, url, sha256, size, archiveRoot })
     return write(file, document)
   }
-  if (command === 'platforms') {
-    const [src, dst, name, entriesFile] = rest
-    return write(dst, mergePlatforms(readDocument(src), name, JSON.parse(readFileSync(entriesFile, 'utf8'))))
-  }
-  if (command === 'key') {
-    const [src, dst, key, valueFile] = rest
-    const value = JSON.parse(readFileSync(valueFile, 'utf8'))
-    if (!isObject(value)) throw new Error(`${valueFile} does not hold an object`)
-    return write(dst, mergeKey(readDocument(src), key, value))
-  }
   if (command === 'newer') {
     const [file, version, ...paths] = rest
     return refuseDowngrade(readDocument(file), version, paths)
   }
-  throw new Error('usage: runtimeManifest.mjs newer <file> <version> <path>... | entry <file> <platform> <version> <url> <sha256> <size> [archiveRoot] | platforms <src> <dst> <name> <entries.json> | key <src> <dst> <key> <value.json>')
+  throw new Error('usage: runtimeManifest.mjs newer <file> <version> <path>... | entry <file> <platform> <version> <url> <sha256> <size> [archiveRoot]')
 }
 
 /** Whether this file is the script node was started with: argv[1] through its links, as import.meta.url is the real path. */

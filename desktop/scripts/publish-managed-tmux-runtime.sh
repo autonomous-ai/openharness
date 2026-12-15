@@ -41,16 +41,9 @@ gcloud storage --help >/dev/null 2>&1 || {
   exit 1
 }
 
-# gcs_cp <src> <dst> [cache-control] [content-type] — either side may be gs:// or a local path or `-`.
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
-
 # exists and fetch_manifest: the publish scripts' one reading of the bucket. gcs_put_once.py: the one check before every
 # versioned upload (#5382, #5406): the same bytes already there skip, other bytes fail, and nothing is overwritten.
+# gcs_manifest.py: the one manifest write (#5421).
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$REPO/cli/scripts/lib/gcs.sh"
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -58,7 +51,6 @@ PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}
 METADATA_PATH="${METADATA_PATH:-harness/runtime/tmux/metadata.json}"
 WORK_DIR="$(mktemp -d)"
 SRC="$WORK_DIR/metadata.json"
-DST="$WORK_DIR/metadata.next.json"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 # Both platforms or nothing: a manifest naming one Mac and not the other would make the installer's
@@ -90,38 +82,20 @@ for entry in "${ENTRIES[@]}"; do
   python3 -I "$REPO/scripts/gcs_put_once.py" "$ARCHIVES_DIR/$archive" "gs://${GCS_BUCKET}/${object_path}" --sha256 "$sha256"
 done
 
-python3 - "$SRC" "$DST" "${PUBLIC_BASE%/}" "${ENTRIES[@]}" <<'PY'
+python3 -I - "$WORK_DIR/entries.json" "${PUBLIC_BASE%/}" "${ENTRIES[@]}" <<'PY'
 import json, sys
-src, dst, public_base, *entries = sys.argv[1:]
-# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
-# starting from {} would publish a manifest without every other key (#5406).
-with open(src) as f:
-    raw = f.read()
-try:
-    document = json.loads(raw) if raw.strip() else {}
-except json.JSONDecodeError as error:
-    sys.exit(f"error: metadata.json is not a JSON object ({error}); nothing was merged")
-if not isinstance(document, dict):
-    sys.exit("error: metadata.json is not a JSON object; nothing was merged")
-tmux = document.setdefault("tmux", {})
-if not isinstance(tmux, dict):
-    sys.exit("error: metadata.json's tmux entry is not a JSON object; nothing was merged")
+dst, public_base, *entries = sys.argv[1:]
+tmux = {}
 for entry in entries:
     platform, version, archive, sha256, size, root = entry.split("|", 5)
-    tmux[platform] = {
-        "version": version,
-        "url": f"{public_base}/harness/runtime/tmux/v{version}/{archive}",
-        "sha256": sha256,
-        "size": int(size),
-        "archiveRoot": root,
-    }
+    tmux[platform] = {"version": version, "url": f"{public_base}/harness/runtime/tmux/v{version}/{archive}",
+                      "sha256": sha256, "size": int(size), "archiveRoot": root}
 with open(dst, "w") as f:
-    json.dump(document, f, indent=2)
-    f.write("\n")
+    json.dump(tmux, f)
 PY
-
-gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
-       'no-cache, no-store, must-revalidate' 'application/json'
+# Written over the generation it was read at, and read and merged again when another publish got there first (#5421).
+# Every other key and platform stays as read.
+python3 -I "$REPO/scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields tmux "$WORK_DIR/entries.json"
 
 echo ">> published managed tmux ${VERSION}"
 echo ">> manifest: ${PUBLIC_BASE%/}/${METADATA_PATH}"

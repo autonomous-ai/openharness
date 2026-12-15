@@ -46,7 +46,7 @@ bool pro_cable_connected(void) { CHECK(depth == 0); return true; }
 // ---- the recorder: the capture and sender tasks are flags the test flips -------------------------------------------
 static struct {
     bool refuse, active, recording, mic_tried, heard;
-    unsigned level;
+    uint32_t envelope;
     int starts, stops, aborts, aborts_quiet, cancels;
     char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24], reply[24];   // reply "": none
 } REC;
@@ -58,7 +58,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     REC.starts++;
     REC.active = REC.recording = true;
     REC.mic_tried = REC.heard = false;
-    REC.level = 0;
+    REC.envelope = 0;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
     snprintf(REC.upload, sizeof REC.upload, "%s", upload);
@@ -85,7 +85,7 @@ bool pro_rec_recording(void) { CHECK(depth == 0); return REC.recording; }
 // Read under the Max's lock by design (pro_voice_start_pending, the silence rule, the wave): atomics on the device.
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_heard(void) { return REC.heard; }
-unsigned pro_rec_level(void) { return REC.level; }
+uint32_t pro_rec_envelope(void) { return REC.envelope; }
 // The sender finished with the clip.
 static void sender_done(void) { REC.active = REC.recording = false; }
 
@@ -140,7 +140,7 @@ static void step(void)
     pro_voice_tick(now);
     lock();
     const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
-                           pro_rec_level()};
+                           pro_rec_envelope()};
     const max_talk_do_t todo = max_talk_tick(&T, &v, now);
     unlock();
     if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
@@ -532,7 +532,7 @@ static void feed_step(void)
     if (BEFORE_LOCK) BEFORE_LOCK();
     lock();
     const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
-                           pro_rec_level()};
+                           pro_rec_envelope()};
     const max_talk_do_t todo = max_feed_talk_tick(&F, &v, now);
     max_feed_card_tick(&F, now);
     unlock();

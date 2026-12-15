@@ -100,10 +100,13 @@ elif tool == "spctl":
             sys.exit(6)
         mark('app-approved')
 elif tool == "gcloud":
-    # A bucket in uploads/, by file name. An object, once written, is generation 1.
+    # A bucket in uploads/, by file name, each object's generation beside it (<name>.gen; 1 when written by hand).
     uploads = root / 'uploads'
     def stored(uri):
         return uploads / uri.split('#')[0].rsplit('/', 1)[-1]
+    def generation(uri):
+        gen = stored(uri).with_name(stored(uri).name + '.gen')
+        return int(gen.read_text()) if gen.exists() else 1 if stored(uri).exists() else 0
     if args == ['storage', '--help']:
         sys.exit(0)
     if args[:2] == ['storage', 'ls']:
@@ -118,10 +121,18 @@ elif tool == "gcloud":
         print(args[2])
         sys.exit(0)
     if args[:3] == ['storage', 'objects', 'describe']:
+        # A read of the manifest that fails for another reason than "not there" (#5406).
+        if mode == 'manifest-read' and args[3].endswith('metadata.json'):
+            print('ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access.',
+                  file=sys.stderr)
+            sys.exit(1)
         if not stored(args[3]).exists():
             print(f'ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.', file=sys.stderr)
             sys.exit(1)
-        print(json.dumps({'generation': '1', 'size': stored(args[3]).stat().st_size}))
+        if '--format=value(generation)' in args:
+            print(generation(args[3]))
+        else:
+            print(json.dumps({'generation': str(generation(args[3])), 'size': stored(args[3]).stat().st_size}))
     elif args[:2] == ['storage', 'cat']:
         assert args[2].endswith('#1'), args
         sys.stdout.buffer.write(stored(args[2]).read_bytes())
@@ -135,11 +146,23 @@ elif tool == "gcloud":
         assert (root / 'zip-finished').exists(), 'uploaded before compression finished'
         if notarize:
             assert (root / 'dmg-approved').exists(), 'uploaded before DMG verification'
-        if '--if-generation-match=0' in args and stored(target).exists():
+        # Another publisher writes the manifest just before this one's first write lands (#5421).
+        if mode == 'manifest-race' and target.endswith('metadata.json') and not (root / 'raced').exists():
+            (root / 'raced').touch()
+            other = json.loads(stored(target).read_text()) if stored(target).exists() else {}
+            other['desktop-linux'] = {'version': '1.2.3'}
+            uploads.mkdir(exist_ok=True)
+            after = generation(target) + 1
+            stored(target).write_text(json.dumps(other))
+            stored(target).with_name(stored(target).name + '.gen').write_text(str(after))
+        match = [arg.split('=', 1)[1] for arg in args if arg.startswith('--if-generation-match=')]
+        if match and int(match[0]) != generation(target):
             print('HTTPError 412: At least one of the pre-conditions you specified did not hold.', file=sys.stderr)
             sys.exit(1)
         uploads.mkdir(exist_ok=True)
+        after = generation(target) + 1
         shutil.copyfile(source, stored(target))
+        stored(target).with_name(stored(target).name + '.gen').write_text(str(after))
     else:
         raise AssertionError('unexpected gcloud call: ' + repr(args))
 elif tool not in ('flutter', 'codesign'):
@@ -273,21 +296,30 @@ class MacOSUploadTests(unittest.TestCase):
     def test_a_manifest_read_that_fails_otherwise_stops_and_writes_no_manifest(self):
         result = self.upload("manifest-read")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("could not check gs://fixture-bucket/fixture/metadata.json", result.stderr)
+        self.assertIn("cannot read gs://fixture-bucket/fixture/metadata.json's generation", result.stderr)
         self.assertIn("HTTPError 403", result.stderr)
-        self.assertNotIn("no existing metadata.json", result.stdout)
         self.assertFalse((self.root / "uploads/metadata.json").exists())
 
     def test_a_manifest_that_is_not_there_starts_one_and_one_that_does_not_parse_stops(self):
         result = self.upload()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("no existing metadata.json", result.stdout)
+        self.assertIn("into gs://fixture-bucket/fixture/metadata.json (over generation 0)", result.stdout)
         (self.app / "ticket").unlink()
         (self.root / "uploads/metadata.json").write_text('{"cli": {"version": "0.7.47"}')
         result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("metadata.json is not a JSON object", result.stderr)
+        self.assertIn("fixture/metadata.json#1 is not a JSON object", result.stderr)
         self.assertEqual((self.root / "uploads/metadata.json").read_text(), '{"cli": {"version": "0.7.47"}')
+
+    # Another publisher writing the manifest between this upload's read and its write is read again and kept: the write
+    # is generation-checked, never a plain overwrite that drops their key (#5421).
+    def test_another_publisher_writing_the_manifest_meanwhile_keeps_its_key(self):
+        result = self.upload("manifest-race")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("fixture/metadata.json changed since it was read (generation 0): reading it again, try 2 of 3",
+                      result.stdout)
+        self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
+                         {"desktop-linux", "desktop-macos", "desktop-macos-dmg"})
 
     def test_package_first_then_upload_what_was_packaged_without_packaging_again(self):
         result = self.upload(options=["--no-upload"])

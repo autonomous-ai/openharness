@@ -2,7 +2,7 @@
  * Connected services, against fake services (testing/connectorServers.ts) in a throwaway home: never a
  * real provider, ~/.claude or ~/.codex.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,6 +44,13 @@ beforeEach(() => {
 })
 const signedInHere = gateway.backend.signedIn
 afterEach(() => { gateway.backend.signedIn = signedInHere; while (closers.length) closers.pop()!(); rmSync(home, { recursive: true, force: true }) })
+
+/** console.warn, silenced and watched for this test alone. */
+function warnings() {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  onTestFinished(() => warn.mockRestore())
+  return warn
+}
 
 async function service(): Promise<FakeService> {
   const fake = await new FakeService().start()
@@ -110,6 +117,21 @@ describe('signing in from this computer (MCP OAuth)', () => {
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'))
     expect(vault.token('linear')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
     expect(() => flows.deliver(flow, caught)).toThrow('ended')
+  })
+
+  it('answers the favicon on its callback with no content, and logs any other stray address (#5437)', async () => {
+    const fake = await service()
+    const flows = new Flows(vault, env)
+    const { flow, authorize_url } = await flows.start('linear', new LocalSignIn(vault, fake.base + '/mcp'))
+    const caught = new URL((await fetch(authorize_url!, { redirect: 'manual' })).headers.get('location')!)
+    const warn = warnings()
+    const icon = await fetch(`${caught.origin}/favicon.ico`)
+    expect(icon.status).toBe(204)
+    expect(await icon.text()).toBe('')
+    expect((await fetch(`${caught.origin}/elsewhere?code=x`)).status).toBe(404)
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual(['[connections] callback answered 404: no route'])
+    flows.deliver(flow, caught.href)
+    await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'))
   })
 })
 
@@ -251,11 +273,15 @@ describe('the bridge', () => {
   })
 
   it('refuses strangers and web pages', async () => {
+    const warn = warnings()
     const before = fake.seen.length
     expect((await post('/wrong-key/linear/mcp')).status).toBe(404)
     expect((await post(`/${key}/linear/mcp`, { Origin: 'https://evil.example' })).status).toBe(403)
     expect((await post(`/${key}/notion/mcp`)).status).toBe(404)
     expect(fake.seen).toHaveLength(before)
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual([
+      '[connections] bridge answered 404: unknown address', '[connections] bridge answered 403: not local',
+      '[connections] bridge answered 404: not connected'])
   })
 
   it('renews a token about to expire before the request, and once after an early revocation', async () => {
@@ -272,10 +298,13 @@ describe('the bridge', () => {
   it('turns a revoked grant into Reconnect, never the service\'s own sign-in challenge', async () => {
     vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
     fake.revoked = true
+    const warn = warnings()
     const answer = await post(`/${key}/linear/mcp`)
     expect(answer.status).toBe(401)
     expect(answer.headers['www-authenticate']).toBeUndefined()
     expect(JSON.parse(answer.body).error.message).toContain('connected again')
+    // One line, its reason the renewal's kind: never the service's name or the agent's address (#5437).
+    expect(warn.mock.calls.map(call => String(call[0])).filter(line => line.includes(' answered '))).toEqual(['[connections] bridge answered 401: grant_gone'])
     expect(vault.status('linear', 'Linear', vault.token('linear')).state).toBe('reconnect')
   })
 
@@ -489,6 +518,7 @@ describe('key-only connections for the cloud agents', () => {
   })
 
   it('turns a refused key into Reconnect and an unreachable API into a retry', async () => {
+    const warn = warnings()
     await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
     status = 401
     const refused = await send('GET', `/${key}/devin/api/v3/self`)
@@ -496,6 +526,20 @@ describe('key-only connections for the cloud agents', () => {
     expect(((await refused.json()) as { error: { message: string } }).error.message).toContain('connected again')
     vault.save('devin', { ...vault.token('devin')!, api_entry: { origin: 'http://127.0.0.1:1' } })
     expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(502)
+    // Each a line: a fixed tag, or the kind of the failed fetch, never the API's address or the connection's name (#5437).
+    const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes(' answered '))
+    expect(lines).toEqual(['[connections] bridge answered 401: key refused', expect.stringMatching(/^\[connections\] bridge answered 502: \w+/)])
+    expect(lines.join('\n')).not.toMatch(/127\.0\.0\.1|devin|Devin|cog_secret/)
+  })
+
+  it('passes the API\'s own error answer on as it is, and logs it as the service\'s (#5437)', async () => {
+    await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
+    const warn = warnings()
+    status = 500
+    expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(500)
+    status = 200
+    expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(200)
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual(['[connections] bridge answered 500: the service'])
   })
 })
 
@@ -925,6 +969,40 @@ describe('the page', () => {
     expect(refused.status).toBe(400)
     expect(await refused.json()).toEqual({ error: 'Claude Code is not installed on this computer.' })
     expect((await fetch(viaPage.origin + '/api/elsewhere')).status).toBe(403)
+  })
+
+  it('logs a 503 by the error\'s kind alone, and a refusal by its kind (#5437)', async () => {
+    const secret = Object.assign(new Error('token sk-5437-secret at https://private.example/a /Users/someone/x'), { code: 'EACCES' })
+    const failing = new PageServer(vault, env, { binary: () => { throw secret } })
+    await failing.listen()
+    closers.push(() => failing.close())
+    const headers = { 'X-Harness-Connections': failing.key, Origin: failing.origin, 'Content-Type': 'application/json' }
+    const warn = warnings()
+    const answer = await fetch(failing.origin + '/api/connect_via', { method: 'POST', headers, body: JSON.stringify({ connector: 'gmail', via: 'claude' }) })
+    expect(answer.status).toBe(503)
+    expect(await answer.json()).toEqual({ error: 'Connection unavailable. Try again.' })
+    const lines = warn.mock.calls.map(call => String(call[0]))
+    expect(lines).toEqual(['[connections] page answered 503: EACCES'])
+    expect(lines.join('\n')).not.toMatch(/sk-5437|private\.example|someone|gmail|claude/)
+    // A connector's own refusal: its 400 and one line with its kind.
+    const missing = new PageServer(vault, env, { binary: () => null })
+    await missing.listen()
+    closers.push(() => missing.close())
+    const refused = await fetch(missing.origin + '/api/connect_via', { method: 'POST',
+      headers: { ...headers, 'X-Harness-Connections': missing.key, Origin: missing.origin }, body: JSON.stringify({ connector: 'gmail', via: 'claude' }) })
+    expect(refused.status).toBe(400)
+    expect(warn.mock.calls.map(call => String(call[0])).at(-1)).toBe('[connections] page answered 400: claude_missing')
+  })
+
+  it('answers a browser\'s favicon ask with no content and no line, and logs every other stray address (#5437)', async () => {
+    const warn = warnings()
+    const icon = await ask('/favicon.ico')
+    expect(icon.status).toBe(204)
+    expect(await icon.text()).toBe('')
+    expect(warn).not.toHaveBeenCalled()
+    expect((await ask('/icons/../store.ts')).status).toBe(404)
+    expect((await ask('/api/connections')).status).toBe(403)
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual(['[connections] page answered 404: no file', '[connections] page answered 403: not signed in'])
   })
 
   it('adds a custom server with its own headers, and refuses bad ones', async () => {
