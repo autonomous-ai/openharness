@@ -150,10 +150,10 @@ impl App {
     }
 
     /// The launch's arguments, after the program's own path. The app reads one, which only its Windows installer
-    /// passes: `--update-held=<version>,<tries>` when an update found harness-device.exe held, or failed and put it
-    /// back, installed nothing and started this app again (installer-hooks.nsh). That version then waits as one whose
-    /// install failed `tries` times, from this start, so a file held for good costs a growing wait, not a download
-    /// every half minute; a newer version is tried at once. An installer that did install passes the same argument on
+    /// passes: `--update-held=<version>,<tries>` when an update found harness-device.exe held or could not move it
+    /// aside, or failed and put it back, installed nothing and started this app again (installer-hooks.nsh). That
+    /// version then waits as one whose install failed `tries` times, from this start, so a file held for good costs a
+    /// growing wait, not a download every half minute; a newer version is tried at once. An installer that did install passes the same argument on
     /// to the version it installed, which is then told to wait for itself, and the updater passes the app's arguments
     /// on to every later relaunch: so a held version that is not newer than this app's `own` version is dropped,
     /// unsaid. Anything else is ignored and said once, without its text.
