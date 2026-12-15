@@ -93,6 +93,9 @@ describe('the held-out read of a hand text', () => {
       [() => rmSync(join(root, TEST, '_state.json')), `${TEST} has no _state.json`],
       [() => state(VAL, { train_ids: VAL_IDS }), `${VAL} has no val_ids`],
       [() => state(TEST, { val_ids: TEST_IDS }), `${TEST} has no test_ids`],
+      // The two flows' rows are read as one engine's, by its own audits.
+      [() => state(TEST, { test_ids: TEST_IDS, engine: 'codex' }), `${TEST} is of Codex, ${VAL} of Claude Code`],
+      [() => state(VAL, { val_ids: VAL_IDS, engine: 'codex' }), `${TEST} is of Claude Code, ${VAL} of Codex`],
       [() => rmSync(join(root, VAL, 'v3'), { recursive: true }), `v3 has no rows in ${VAL}`],
       [() => rmSync(join(root, TEST, 'hand'), { recursive: true }), `hand has no rows in ${TEST}`],
       [() => rmSync(join(root, 'audit', 'claude', 'final'), { recursive: true }), 'no final judge audit of Claude Code; run audit.mjs --engine claude --final first.'],
