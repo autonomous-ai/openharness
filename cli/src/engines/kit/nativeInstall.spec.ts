@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { EngineInstallRecipe } from '../../lib/engineInstall.js'
 import { ENUMERATION_ATTEMPTS } from './nativeFiles.js'
@@ -46,6 +46,13 @@ beforeEach(() => {
   environment = { HOME: home, PATH: '/usr/bin:/bin' }
   fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined; fixture.onLstat = undefined
   fixture.frozen.clear()
+  // The claims' route is every ancestor (nativeFiles.directoryRoute), and the folders above a worker's own temporary
+  // folder are shared (vitest.tmpdir.ts): those hold still, so only this test moves the route (#5423). `root`, its own,
+  // still moves.
+  for (let path = dirname(root); ; path = dirname(path)) {
+    fixture.frozen.set(path, new Map())
+    if (path === dirname(path)) break
+  }
   fixture.argv = [process.execPath, '-e', `require('node:fs').appendFileSync(${JSON.stringify(join(root, 'installed'))}, 'one\\n')`]
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -561,6 +568,28 @@ it('holds an installation record added in the same tick as the history listing',
   expect(await controller().status('opencode', 'request', () => true))
     .toEqual({ complete: false, detail: 'Waiting to confirm current installation ownership.' })
   expect(added).toBe(true)
+})
+
+// #5423: a folder above `root` that changes during the listing (another worker's folder made in the run's) moves the
+// claims' route. A file made in this worker's temporary folder, dated back first so the write moves its time even on
+// Linux's coarse folder times, stands in for it.
+it('proves an old history with its one listing while a folder above its root changes', async () => {
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  const past = new Date(Date.now() - 60_000), opened: string[] = []
+  utimesSync(directory, past, past)
+  const above = realpathSync(tmpdir()), busy = join(above, `native-install-busy-${process.pid}`)
+  utimesSync(above, past, past)
+  fixture.onDirectoryOpen = path => {
+    if (path === directory && !opened.includes(directory)) writeFileSync(busy, '')
+    opened.push(path)
+  }
+  try {
+    expect(await controller().status('opencode', 'request', () => true)).toEqual({ complete: true })
+    expect(opened.filter(path => path === directory)).toHaveLength(1)
+  } finally {
+    rmSync(busy, { force: true })
+  }
 })
 
 it('proves a history older than the racy window with its one listing', async () => {

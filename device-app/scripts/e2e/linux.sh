@@ -106,6 +106,8 @@ cleanup() {
     kill -TERM -- "-$app_pid" 2>/dev/null
     WAIT=10 waits group_gone "$app_pid" || kill -KILL -- "-$app_pid" 2>/dev/null
   fi
+  # openbox may be held still (raise_after_adoption): a stopped process does not end on TERM until it runs again.
+  [[ -z "${openbox_pid:-}" ]] || kill -CONT "$openbox_pid" 2>/dev/null
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null; done
   # The fake CLI's runs, while they are still the fake's.
   if [[ -f "$fake/pids.log" ]]; then
@@ -174,6 +176,7 @@ export DISPLAY
 base+=(DISPLAY="$DISPLAY")
 env -i "${base[@]}" openbox --sm-disable >"$work/openbox.out" 2>&1 &
 started
+openbox_pid=$!
 # Only a window manager that follows EWMH sets the desktops' count, as it sets the active window.
 waits xdotool get_num_desktops >/dev/null 2>&1 || fail "openbox starts"
 
@@ -430,6 +433,41 @@ cmp -s "$work/extract/squashfs-root/$icon_member" "$icon" || fail "the first run
 cmp -s -n 8 <(printf '\x89PNG\r\n\x1a\n') "$icon" || fail "the first run lists the app: its icon is a PNG"
 ok "the first run lists the app: harness-device.desktop is the vectors' entry for this AppImage, its icon a PNG"
 
+# A window has its title (WM_NAME) before openbox adopts it, and xdotool's raise reads its _NET_WM_DESKTOP, which only
+# openbox sets, as it adopts it: a raise in between fails, as on arm64 in run 49422604646 (#5420). So a raise waits for
+# that property, bounded by WAIT.
+# Each X call is bounded: openbox held still while it grabs the server would block every client.
+managed() { timeout 10 xprop -id "$1" _NET_WM_DESKTOP 2>/dev/null | grep -q ' = '; }
+activate() {
+  waits managed "$1" || fail "openbox adopts window $1 (sets its _NET_WM_DESKTOP) before it is brought to the front"
+  timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"
+}
+# The cause, shown in every run so the wait above stays the one it needs: with openbox held still a new window keeps
+# its title and stays unadopted, and xdotool's raise prints that very error (it sends the request anyway, which openbox
+# acts on once it goes on; so no --sync, which would wait for a front change that cannot come). Then the raise waits.
+raise_after_adoption() {
+  local window
+  kill -STOP "$openbox_pid"
+  env -i "${base[@]}" xterm -T "$1" -e sleep 600 >>"$work/xterm.out" 2>&1 &
+  started
+  if ! waits timeout 10 xdotool search --name "^$1\$" >/dev/null; then
+    kill -CONT "$openbox_pid"
+    fail "an xterm opens while openbox is held"
+  fi
+  window="$(timeout 10 xdotool search --name "^$1\$" | head -n 1)"
+  timeout 10 xdotool windowactivate "$window" 2>"$work/unadopted.err" || true
+  if managed "$window"; then
+    kill -CONT "$openbox_pid"
+    fail "a window openbox has not adopted has no _NET_WM_DESKTOP"
+  fi
+  kill -CONT "$openbox_pid"
+  grep -qF 'XGetWindowProperty[_NET_WM_DESKTOP] failed' "$work/unadopted.err" \
+    || fail "a raise before openbox adopts a window fails as in run 49422604646, not: $(cat "$work/unadopted.err")"
+  activate "$window"
+}
+raise_after_adoption e2e-unadopted
+ok "a window not yet adopted fails a raise (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for its adoption"
+
 cp "$(command -v xterm)" "$work/procs/code"
 env -i "${base[@]}" xterm -T e2e-xterm -e sleep 600 >>"$work/xterm.out" 2>&1 &
 started
@@ -439,7 +477,6 @@ waits xdotool search --name '^e2e-xterm$' >/dev/null || fail "an xterm opens"
 waits xdotool search --name '^e2e-code$' >/dev/null || fail "an xterm copied as code opens"
 xterm_window="$(xdotool search --name '^e2e-xterm$' | head -n 1)"
 code_window="$(xdotool search --name '^e2e-code$' | head -n 1)"
-activate() { timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"; }
 # openbox brings each window to the front as it maps, so the watch may know both already: the moves count from code.
 activate "$code_window"
 waits told_since 0 code || fail "X11: the watch is told code, in front"

@@ -113,7 +113,7 @@ def watch(labels, start, every, skip):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--since", default=utc(datetime.now(timezone.utc)))
-    parser.add_argument("--every", type=float, default=60)
+    parser.add_argument("--every", type=float, default=300)
     parser.add_argument("--skip", action="append", default=[], help="an item with this label wakes no one")
     parser.add_argument("labels", nargs="+")
     options = parser.parse_args()

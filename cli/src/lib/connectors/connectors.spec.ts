@@ -17,12 +17,13 @@ import { createBridge } from './bridge.js'
 import { CATALOG, services } from './catalog.js'
 import { addApiKey, addCustom, cards, customCode, disconnect, finish, Flows, signInFor } from './connect.js'
 import * as gateway from './gateway.js'
-import { LocalSignIn, probe } from './oauth.js'
+import { LocalSignIn, probe, refresh as oauthRefresh, SignInError, type SignIn } from './oauth.js'
 import { forgetPage, PAGE_BUILD, PageServer, rememberPage, runningPage } from './page.js'
 import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
 import { connectionsCommand } from './command.js'
-import { readPrivate, Store, writePrivate, type Token } from './store.js'
+import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './store.js'
+import { CONNECTOR_LINES } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 
 let home: string
@@ -31,6 +32,8 @@ let vault: Store
 const closers: (() => void)[] = []
 /** Another program's words: long, with markup and a stack line. They reach no answer, flow or log (#5366). */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+/** What a grant that is gone says, wherever it is thrown (#5378). */
+const GRANT_GONE = 'This account needs to be connected again in Connections.'
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'connectors-'))
@@ -70,6 +73,15 @@ describe('signing in from this computer (MCP OAuth)', () => {
     expect(fake.registered).toHaveLength(1)
   })
 
+  it('a code the service refuses for invalid_grant while signing in says the sign-in did not finish, not Reconnect (#5378)', async () => {
+    const fake = await service()
+    fake.refusals = ['invalid_grant']
+    const refused = await signIn(fake).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SignInError)
+    expect(refused).toMatchObject({ kind: 'sign_in_failed', code: 'HTTP_400', message: 'The sign-in did not finish. Try again.' })
+    expect(fake.tokenForms.map((form) => form.grant_type)).toEqual(['authorization_code'])
+  })
+
   it('signs in to a server that answers its handshake to anyone but says it is protected', async () => {
     const fake = await service()
     fake.openHandshake = true
@@ -98,6 +110,71 @@ describe('signing in from this computer (MCP OAuth)', () => {
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'))
     expect(vault.token('linear')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
     expect(() => flows.deliver(flow, caught)).toThrow('ended')
+  })
+})
+
+describe('a sign-in whose save throws (#5402)', () => {
+  /** A sign-in the service has already finished: its token is ready at once. */
+  const finished = (): SignIn => ({ prepare: async () => 'https://service.example/authorize', wait: async () => ({ access_token: 'tok-5402' }) })
+  const savesThrow = (error: Error) => { vault.save = () => { throw error } }
+  const PATH_ERROR = Object.assign(new Error("EACCES: permission denied, open '/private/secret-5402/tokens.json'"), { code: 'EACCES' })
+
+  async function ends(saveError: Error | null, signIn: SignIn = finished()): Promise<{ state: string, error: string, said: string[], unhandled: unknown[] }> {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      if (saveError) savesThrow(saveError)
+      const flows = new Flows(vault, env)
+      const { flow } = await flows.start('linear', signIn)
+      await vi.waitFor(() => expect(flows.get(flow).state).not.toBe('pending'))
+      // Node reports an unhandled rejection after the microtasks drain: let two turns pass.
+      for (let n = 0; n < 2; n++) await new Promise(resolve => setImmediate(resolve))
+      expect(flows.pending).toBe(false)
+      return { ...flows.get(flow), said: warn.mock.calls.map(([line]) => String(line)), unhandled }
+    } finally { warn.mockRestore(); process.off('unhandledRejection', onUnhandled) }
+  }
+
+  it('ends failed with the fixed line, logged by its code alone, with no unhandled rejection', async () => {
+    const ended = await ends(PATH_ERROR)
+    expect(ended).toMatchObject({ state: 'failed', error: 'The sign-in did not finish. Try again.' })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: EACCES'])
+    expect(ended.said.join('\n')).not.toContain('secret-5402')
+    expect(ended.said.join('\n')).not.toContain('permission denied')
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('ends failed with a ConnectorError\'s own line', async () => {
+    const ended = await ends(new ConnectorError('lock_busy'))
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.lock_busy })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: ConnectorError'])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('a sign-in whose wait throws at once ends failed with its own line, and logs nothing', async () => {
+    const throwsAtOnce: SignIn = { prepare: async () => 'https://service.example/authorize', wait: () => { throw new ConnectorError('sign_in_cancelled') } }
+    const ended = await ends(null, throwsAtOnce)
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.sign_in_cancelled })
+    expect(ended.said).toEqual([])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('lets the page close after 15 quiet minutes', async () => {
+    const page = new PageServer(vault, env)
+    await page.listen()
+    closers.push(() => page.close())
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    try {
+      savesThrow(PATH_ERROR)
+      await page.flows.start('linear', finished())
+      let closed = false
+      void page.serveUntilIdle().then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000)
+      expect(page.server.listening).toBe(false)
+      expect(closed).toBe(true)
+    } finally { vi.useRealTimers(); warn.mockRestore() }
   })
 })
 
@@ -240,6 +317,64 @@ describe('the bridge', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a revoked grant is grant_gone through oauth\'s refresh: asked once, not again without the resource (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.revoked = true
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    try {
+      const refused = await oauthRefresh(vault, vault.token('linear')!).catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(SignInError)
+      expect(refused).toMatchObject({ kind: 'grant_gone', code: 'HTTP_400', message: GRANT_GONE })
+      expect(fetched.mock.calls.filter(([url]) => String(url).endsWith('/token'))).toHaveLength(1)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+      } finally { warn.mockRestore() }
+      expect(vault.status('linear', 'Linear', vault.token('linear')).state).toBe('reconnect')
+    } finally { fetched.mockRestore() }
+  })
+
+  it('a renewal the service refuses for invalid_grant is grant_gone, and marks the connection for Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.refusals = ['invalid_grant']
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', code: undefined, message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(fake.tokenForms.at(-1)).toMatchObject({ grant_type: 'refresh_token' })
+    expect(vault.token('linear')!.needs_reconnect).toBe(true)
+  })
+
+  it('a renewal refused for anything but invalid_grant is no_token, asked again without the resource, never Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(oauthRefresh(vault, vault.token('linear')!)).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    // Refused once, then answered: the bridge's request goes through on the renewed token.
+    fake.refusals = ['invalid_target']
+    const answer = await post(`/${key}/linear/mcp`)
+    expect(answer.status).toBe(200)
+    expect(fake.seen.at(-1)!.auth).toBe('Bearer access-2')
+    expect(fake.tokenForms.slice(asked + 2).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')).toMatchObject({ access_token: 'access-2' })
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a renewal refused twice for anything but invalid_grant leaves the connection unmarked, through renew (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400', message: 'The service did not issue a token.' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {
+    await expect(oauthRefresh(vault, { ...vault.token('linear')!, issuer: 'https://unregistered.example' }))
+      .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
+  })
+
   // A renewal saves the service's answer as a `dcr` token and keeps only the label (#5401).
   it('still logs a custom server as custom once a renewal has saved it as dcr', async () => {
     vault.save('sentinel-server', { ...vault.token('linear')!, source: 'custom', label: 'Sentinel server', expires_at: Math.floor(Date.now() / 1000) + 60 })
@@ -248,7 +383,7 @@ describe('the bridge', () => {
     fake.revoked = true
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      await expect(refresh(vault, 'sentinel-server', true)).rejects.toThrow('connected again')
+      await expect(refresh(vault, 'sentinel-server', true)).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
       const said = warn.mock.calls.map(([line]) => String(line)).find(line => line.includes('refused to renew'))
       expect(said).toMatch(/^\[connections\] custom: [0-9a-f]{8} refused to renew it/)
       expect(said).not.toMatch(/sentinel/i)
@@ -576,6 +711,38 @@ describe('the connector gateway', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a grant the gateway no longer holds is grant_gone, its code kept for the log (#5378)', async () => {
+    const fake = await signedIn()
+    fake.fail = { status: 404, code: 'NOT_CONNECTED', message: OUTSIDE }
+    const refused = await gateway.call('connectors/refresh', {}).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(gateway.GatewayError)
+    expect(refused).toMatchObject({ kind: 'grant_gone', code: 'NOT_CONNECTED', message: GRANT_GONE })
+  })
+
+  it('only a grant_gone line marks a connection for Reconnect: an error that says invalid_grant does not (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    // Read before call's try, so it reaches renew.ts as it is.
+    gateway.backend.signedIn = () => { throw new Error('invalid_grant') }
+    await expect(refresh(vault, 'github')).rejects.toThrow(/^invalid_grant$/)
+    expect(vault.token('github')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a refresh that throws grant_gone, told by its kind, marks the connection, and the listing offers Reconnect (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('connected')
+    // Read before call's try, so the line reaches renew.ts as it was thrown: only its kind can tell it.
+    gateway.backend.signedIn = () => { throw new gateway.GatewayError('grant_gone', { code: 'NOT_CONNECTED' }) }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'github')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(vault.token('github')!.needs_reconnect).toBe(true)
+    gateway.backend.signedIn = () => true
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('reconnect')
+  })
+
   it('takes no caught redirect for a gateway sign-in, which the gateway finishes', async () => {
     await signedIn()
     const flows = new Flows(vault, env)
@@ -630,7 +797,7 @@ describe('the connector gateway', () => {
     Object.assign(gateway.backend, { signedIn: () => true, base: async () => `http://127.0.0.1:${(failing.address() as AddressInfo).port}`, headers: async () => ({}) })
     const direct = new gateway.GatewaySignIn('github')
     await direct.prepare()
-    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('The sign-in did not finish. Try again.'))
+    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('sign_in_failed'))
     const flows = new Flows(vault, env)
     const { flow } = await flows.start('github', new gateway.GatewaySignIn('github'))
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('failed'))
