@@ -1,4 +1,6 @@
 name: Desktop update pair
+# Which N-1 a run proved, in its record: the bridge's gate logs the run it found.
+run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}
 
 # By hand (Actions -> Desktop update pair -> Run workflow): proves on macOS, Windows and Linux that an installed Harness
 # Desktop from before Tim updates to the bridge release and is Tim in place (#5407; desktop/RELEASE.md, "Tim: the bridge
@@ -50,6 +52,9 @@ jobs:
           tag="${OLD_TAG:-$(git tag --merged HEAD --list 'v*_desktop' --sort=-v:refname | sed -n 1p)}"
           python3 -I desktop/scripts/update-pair/pair.py versions "$tag"
           sha="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")" || { echo "::error::no tag $tag"; exit 1; }
+          # N-1 is a release this commit grew from, never an unrelated tag: the bridge's gate counts this run as the
+          # proof that installs from before it move (desktop/RELEASE.md, "Tim: the bridge release").
+          git merge-base --is-ancestor "$sha" HEAD || { echo "::error::$tag is not a release this commit contains"; exit 1; }
           { echo "tag=$tag"; echo "old_sha=$sha"; } >> "$GITHUB_OUTPUT"
           echo "N-1 is $tag ($sha); N is $GITHUB_SHA"
 
@@ -83,6 +88,7 @@ jobs:
           name: update-pair-macos
           path: ${{ runner.temp }}/update-pair/logs/
           if-no-files-found: warn
+          retention-days: 7
 
   linux:
     needs: plan
@@ -136,6 +142,7 @@ jobs:
           name: update-pair-linux
           path: ${{ runner.temp }}/update-pair/logs/
           if-no-files-found: warn
+          retention-days: 7
 
   windows:
     needs: plan
@@ -189,3 +196,4 @@ jobs:
           name: update-pair-windows
           path: ${{ runner.temp }}\update-pair\logs\
           if-no-files-found: warn
+          retention-days: 7
