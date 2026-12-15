@@ -14,8 +14,8 @@
  * Its limits: a platform read another way (`os.platform()`, inside a function called with arguments, an early `return`
  * in a test) is not seen, nor is a platform's branch inside a test that runs on Linux too.
  *
- * It reads cli-e2e.yml's macOS job too, so a step dropped there fails here: the run of the macOS config, and the `-t`
- * run of each file REASONS filters to its darwin test.
+ * It reads cli-e2e.yml's macOS job too, so a step dropped there, or gated off by its `if:`, fails here: the run of the
+ * macOS config, and the `-t` run of each file REASONS filters to its darwin test. The job's own `if:` is not read.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -210,13 +210,18 @@ function uncovered(files: ReadonlyMap<string, string>, lists: { macos: readonly 
     : [...offLinuxPlatforms(source)].filter((platform) => !listed[platform].includes(file)).map((platform) => `${file}: ${platform}`))
 }
 
+/** A step's `if:` that runs it whenever its job runs on: none, or one that only lets an earlier step's failure by. */
+const RUNS_ON = new Set(['', 'success()', 'always()', '!cancelled()'])
+
 /**
  * `e2e-macos: <words>` for each run cli-e2e.yml's macOS job lacks in [workflow]: the macOS config's, and a `-t` run of
- * each file [reasons] filters to its darwin test.
+ * each file [reasons] filters to its darwin test. A step whose `if:` may skip it while the job runs on does not count.
  */
 function workflowMisses(workflow: string, reasons: Readonly<Record<string, string>>): string[] {
-  const steps = (parse(workflow) as { jobs?: Record<string, { steps?: Array<{ run?: unknown }> }> }).jobs?.['e2e-macos']?.steps
-  const runs = (steps ?? []).flatMap(({ run }) => typeof run === 'string' ? [run.split(/\s+/)] : [])
+  type Step = { if?: unknown; run?: unknown }
+  const steps = (parse(workflow) as { jobs?: Record<string, { steps?: Step[] }> }).jobs?.['e2e-macos']?.steps
+  const runs = (steps ?? []).flatMap((step) => typeof step.run === 'string'
+    && RUNS_ON.has(String(step.if ?? '').replace(/^\s*\$\{\{(.*)\}\}\s*$/s, '$1').trim()) ? [step.run.split(/\s+/)] : [])
   const config = runs.some((words) => words.some((word, at) => word === '--config' && words[at + 1] === 'vitest.e2e.macos.config.ts'))
   return [
     ...config ? [] : ['e2e-macos: --config vitest.e2e.macos.config.ts'],
