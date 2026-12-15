@@ -35,6 +35,9 @@ export function handReadOf(evalDir: string, o: { valFlow: string; testFlow: stri
   const [testBase, testHand] = sides(testDir, test)
 
   const engine = engineOf(valState)
+  // Both flows' rows are read as one engine's, by that engine's audits: a test flow of the other says nothing of them.
+  const testEngine = engineOf(testState)
+  if (testEngine !== engine) refuse(`${test} is of ${ENGINE_NAMES[testEngine]}, ${val} of ${ENGINE_NAMES[engine]}`)
   const groups = (verdict: AuditVerdict, which: string) => ({
     failed: agreementOf(verdict, `${engine}-fail`) ?? refuse(`${which} has no fail stratum to read 7.6 from.`),
     overall: agreementOf(verdict, 'all') ?? refuse(`${which} has no agreement over all its items.`),
