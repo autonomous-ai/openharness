@@ -41,6 +41,7 @@ for command in curl gpgv node python3; do
 done
 if [ "$DRY_RUN" != 1 ]; then
   command -v gcloud >/dev/null 2>&1 || { echo "error: gcloud not found; install and authenticate the gcloud SDK" >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required for the upload check" >&2; exit 1; }
 fi
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"
@@ -79,28 +80,14 @@ for arch in x64 arm64; do
 done
 
 if [ "$DRY_RUN" != 1 ]; then
-  # Every check before any upload, so a failed lookup never leaves one zip published without the other.
-  # An object that is already there is fine only with these same bytes; different bytes never replace it.
-  TO_UPLOAD=()
-  for item in "${UPLOADS[@]}"; do
-    IFS='|' read -r archive object actual size <<< "$item"
-    if exists "gs://${GCS_BUCKET}/${object}"; then
-      gcloud storage cp "gs://${GCS_BUCKET}/${object}" "$WORK/published.zip" >/dev/null
-      [ "$(sha256_of "$WORK/published.zip")" = "$actual" ] || {
-        echo "error: gs://${GCS_BUCKET}/${object} exists with other bytes; versioned objects are immutable" >&2
-        exit 1
-      }
-      echo ">> $archive is already published with these bytes"
-    else
-      TO_UPLOAD+=("$item")
-    fi
-  done
   # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
-  for item in ${TO_UPLOAD[@]+"${TO_UPLOAD[@]}"}; do
+  # The one check before each versioned upload (scripts/gcs_put_once.py, #5413): nothing there uploads create-only,
+  # these same bytes skip, other bytes stop naming the object and are never replaced. A rerun after one zip went up
+  # skips it and goes on.
+  for item in "${UPLOADS[@]}"; do
     IFS='|' read -r archive object actual size <<< "$item"
-    echo ">> uploading $archive ($size bytes)"
-    gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$WORK/$archive" "gs://${GCS_BUCKET}/${object}"
+    python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$archive" "gs://${GCS_BUCKET}/${object}" --sha256 "$actual"
   done
 fi
 MANIFEST="$ROOT/../scripts/gcs_manifest.py"

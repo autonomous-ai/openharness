@@ -3841,9 +3841,12 @@ class FullCheckoutTests(unittest.TestCase):
         module = sys.modules[__name__]
         for job in ("plan", "process-checks", "required"):
             block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
-            self.assertIsNotNone(block, job)
+            # process-checks checks out what the head declares (#5424): its SOURCE_INPUTS["process"].
+            derived = "sparse-checkout: ${{ steps.declared.outputs.paths }}" in jobs[job]
+            self.assertTrue(block or derived, job)
+            patterns = ["/" + path for path in planner.ci.SOURCE_INPUTS["process"]] if derived else block.group(1).split()
             with tempfile.TemporaryDirectory() as sparse:
-                for pattern in block.group(1).split():
+                for pattern in patterns:
                     path = pattern.strip("/")
                     if (REPOSITORY / path).exists():
                         (Path(sparse) / path).parent.mkdir(parents=True, exist_ok=True)

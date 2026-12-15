@@ -13,6 +13,7 @@ import { lstatSync, realpathSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
 import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, probeState, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
@@ -38,8 +39,9 @@ const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 /** A path a link takes as given: absolute, at most 4096 characters, no control character. */
 const wellFormed = (path: string): boolean => homeIsAbsolute(path) && path.length <= 4096 && !CONTROL_CHARS_RE.test(path)
 
-function labelFor(path: string): string {
-  const parts = path.split('/').filter((p) => p.length > 0)
+/** A profile's folder name: on Windows past either separator; on a Mac or Linux a backslash is part of a name. */
+export function profileLabel(path: string, platform: NodeJS.Platform = hostPlatform()): string {
+  const parts = path.split(platform === 'win32' ? /[\\/]/ : '/').filter((p) => p.length > 0)
   return parts.length > 0 ? parts[parts.length - 1] : path
 }
 
@@ -171,7 +173,7 @@ export function resolveCodexProfilePath(path: string): CodexProfile | CodexProfi
     return { error: 'NOT_FOUND' }
   }
   if (resolved.length > 4096 || CONTROL_CHARS_RE.test(resolved)) return { error: 'INVALID_PATH' }
-  return { path: resolved, label: labelFor(resolved) }
+  return { path: resolved, label: profileLabel(resolved) }
 }
 
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */

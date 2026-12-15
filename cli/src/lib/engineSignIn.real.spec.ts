@@ -45,7 +45,8 @@ const { spawnSync } = require('node:child_process')
 const { appendFileSync, existsSync, linkSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
 const at = (name) => DIR + '/' + process.pid + '.' + name
-const pageTo = (redirect) => 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=' + encodeURIComponent(redirect) + '&state=' + process.pid
+const pageTo = (redirect) => 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri='
+  + encodeURIComponent(redirect) + '&state=' + process.pid
 process.on('exit', (code) => appendFileSync(at('exited'), 'code ' + code))
 setTimeout(() => process.exit(1), 60000)
 const server = createServer((request, response) => {
@@ -227,8 +228,9 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     const login = startEngineLogin(engine, platform)
     logins.push(login)
     const pid = login.child.pid!
-    await soon(() => expect(noted({ pid }, 'env')).not.toBeNull())
-    const env = JSON.parse(noted({ pid }, 'env')!) as Record<string, string | null>
+    // Parsed until whole: the note's file is there before its bytes, and one read in between was empty (#5411).
+    let env: Record<string, string | null> = {}
+    await soon(() => { env = JSON.parse(noted({ pid }, 'env') ?? '') as Record<string, string | null> })
     const folders = readdirSync(dir).filter((name) => name.startsWith(`harness-${engine}-sign-in-`))
     if (set) {
       expect(folders.map((name) => readdirSync(join(dir, name)))).toEqual([['browser']])
