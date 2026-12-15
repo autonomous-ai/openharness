@@ -666,15 +666,34 @@ Part 3 (B2).
 (`:268-273` go, `:365` reworded), `docs/product-measurement.md` (the Hachi row goes), `docs/design/2026-10-11-agent-client.md`
 (`:409`), `docs/design/2026-11-12-core-audit.md` (`:203`, `:206`), `docs/design/2026-11-15-core-plan/browser.md` (`:96`),
 `docs/design/2026-11-15-core-plan/routes.md` (`:115`), `docs/design/2026-11-16-core-secret-custody.md` (`:101`),
-`cli/src/gateway/harnessWatch.ts` (`:2`), `cli/src/cable/voiceLevel.ts` (`:6`), `cli/src/cable/cableSession.spec.ts`
+`cli/src/cable/voiceLevel.ts` (`:6`), `cli/src/cable/cableSession.spec.ts`
 (`:2607-2639`: the same test about a hidden built-in harness, its names not Hachi's), `cli/e2e/agentClient.e2e.ts`
-(`:203`), `cli/e2e/harnessWatch.e2e.ts` (`:2`), `cli/src/lib/remoteRelay.spec.ts` (`:1310`).
+(`:203`), `cli/src/lib/remoteRelay.spec.ts` (`:1310`). (`gateway/harnessWatch.ts` and `e2e/harnessWatch.e2e.ts`
+were here too; C11 deletes them.)
 
 No failing test (words only; one commit). Comments keep their reason ("push, not poll"; "across machines") without the
 Hachi design's link.
 
 - [ ] **Step 1:** Edit. **Step 2:** `git grep -n -i hachi -- <this task's files>` is empty (the design doc itself goes
   in Part 3). **Step 3:** Commit `Docs: the CLI's docs and comments lose Hachi (#5466)`.
+
+### Task C10: An edge host skips the services its build does not know (added in P3 by the leader)
+
+An older harnessd master can start the edge host from the new `cli.js` during an update while still asking for its
+old list `…,goals,hachi`; exit 2 on any unknown name would park the whole edge host (workspaces, usage, Agent Messages,
+agent cleanup). **Files:** `cli/src/serviceProcess.ts` (+spec). Red spec first: a known service plus an unknown name
+runs the known one, logs one line naming only the skipped names, and does not exit; only unknown names still exit 2.
+Commits `a633c52521` (red), `b70dde2348`. Not a core file.
+
+### Task C11: The push watch of another machine's harnesses (added in P4 by the leader)
+
+Review found Hachi the watch's only user (#4197; `harness watch`/`wait` poll another machine, no app sends
+`harness_watch`). **Files:** delete `cli/src/gateway/harnessWatch.ts` (+spec) and `cli/e2e/harnessWatch.e2e.ts` (+its
+`ci-e2e-durations.json` line); `cli/src/gateway/gateway.ts`, `cli/src/lib/e2ee/applicationFrames.ts`,
+`cli/src/lib/remoteRelay.ts`, `cli/src/agentClient/daemon.ts` (+specs), `cli/e2e/harness/*`, `docs/joining.md` (the cap
+of 4 watchers), the spec's Non-goals. Red spec first (`gateway.spec.ts`): an older machine's sealed `harness_watch` is
+answered `UNSUPPORTED` by the core's default branch, with no log, and no watch is kept. Commits `ea051386b3` (red),
+`61da7aa279`, `0df500a836`. The backend's relay rule stays (every daemon background relay uses it); B3 rewords its test.
 
 ### Verification (Part 2)
 
@@ -701,15 +720,17 @@ Hachi design's link.
 5. **Old Desktop, new CLI** (macOS, Mac Studio, isolated): from a worktree of the Desktop release tag before Part 1,
    `HARNESS_STACK_CLI_ROOT=<this branch>/cli HARNESS_E2E_DOCKER_CONTEXT=podman flutter test --no-pub test/local_stack_e2e_test.dart --reporter expanded`.
    Expected: passes as against `main`'s CLI.
-6. **End to end on GitHub.** PR CI runs this PR's changed e2e files (`viewersOnDemand`, `agentClient`, `harnessWatch`);
+6. **End to end on GitHub.** PR CI runs this PR's changed e2e files (`viewersOnDemand`, `agentClient`);
    one **Actions → CLI end to end → Run workflow** on the branch for the full suite (deleted e2e files and changed
    user-facing verbs).
 7. **Platforms.** macOS: above. Linux: PR CI's CLI unit suite and `linux-e2e`. Windows: `npx vitest run` of the specs
    C1, C4, C5, C7 and C8 changed, on the Dell Windows machine over SSH (scratch clone, throwaway data folder).
 8. **PR body** names the accepted effects of Q1-B with no code for them: (a) harnesses an older CLI handed to the
    person fall back under the idle cleanup and idle ones close about 30 minutes after the new CLI starts, their
-   conversations kept; (b) closing the former Hachi harness closes, by the usual cascade, what it started and had not
-   handed. Also: `lib/goalCommand.ts` stays (the device's `/goal`); the interims of the spec's Compatibility section.
+   conversations kept; (b) closing the former Hachi harness closes, by the usual cascade, every still-running harness
+   it started, handed or not, their conversations kept; (c) once resumed, the former Hachi harness is again the starter
+   of the harnesses it handed: `ps` lists them as its own, they count towards its limits, it may close or delete them
+   with no switch, and tell them only while `agents-tell-agents` is on. Also: `lib/goalCommand.ts` stays (the device's `/goal`); the interims of the spec's Compatibility section.
 9. **Not touched:** serial/PTY specs, process images, Codex hook trust, guest specs, VS Code extension, Harness Device.
 
 ---
