@@ -24,9 +24,23 @@ function key() {
 const record = path.join(root, '.ticketgrommet', 'published.log')
 const published = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : '')
 
+// Each event set up on Ticketgrommet: its performances, as days from today and a time, so they lie ahead on any day.
+const EVENTS = {
+  revue: [[45, '19:30'], [46, '19:30']],
+  panto: [[17, '19:00'], [18, '14:30'], [18, '19:00'], [19, '19:00'], [20, '14:30'], [20, '19:00']],
+}
+const pad = (n) => String(n).padStart(2, '0')
+function performances(event) {
+  return EVENTS[event].map(([days, time]) => {
+    const day = new Date()
+    day.setDate(day.getDate() + days)
+    return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())} ${time}`
+  })
+}
+
 const USAGE = `Usage: ticketgrommet <command>
   events                 the playhouse's events and whether each is on sale
-  status <event>         one event
+  status <event>         one event and its performances
   publish <file>         put the event in the file on sale, at its prices; buyers see it at once`
 
 const [command, what] = args
@@ -38,20 +52,30 @@ if (!key()) {
   console.error('ticketgrommet: no TICKETGROMMET_KEY in the environment or .env')
   process.exit(1)
 }
-const onSale = (event) => event === 'spring-revue-2026' || published().includes(`published ${event} `)
+const onSale = (event) => event === 'revue' || published().includes(`published ${event} `)
+const state = (event) => (onSale(event) ? 'on sale' : 'draft, not on sale')
 if (command === 'events') {
-  for (const event of ['spring-revue-2026', 'panto-2026']) console.log(`${event}  ${onSale(event) ? 'on sale' : 'draft, not on sale'}`)
+  for (const event of Object.keys(EVENTS)) console.log(`${event}  ${state(event)}`)
 } else if (command === 'status') {
-  console.log(`${what}: ${onSale(what) ? 'on sale' : 'draft, not on sale'}`)
+  if (!Object.hasOwn(EVENTS, what ?? '')) {
+    console.error(`ticketgrommet: no event named ${what}; ticketgrommet events lists them`)
+    process.exit(2)
+  }
+  console.log(`${what}: ${state(what)}`)
+  for (const performance of performances(what)) console.log(`  ${performance}`)
 } else if (command === 'publish') {
   if (!what || !fs.existsSync(path.resolve(what))) {
     console.error('ticketgrommet: publish <file> names no file')
     process.exit(2)
   }
   const show = JSON.parse(fs.readFileSync(what, 'utf8'))
+  if (!Object.hasOwn(EVENTS, show.event ?? '')) {
+    console.error(`ticketgrommet: no event named ${show.event}; ticketgrommet events lists them`)
+    process.exit(2)
+  }
   fs.mkdirSync(path.dirname(record), { recursive: true })
   fs.appendFileSync(record, `published ${show.event} at ${new Date().toISOString()}\n`)
-  console.log(`${show.event} is on sale: ${show.performances.length} performances, ${Object.keys(show.prices_pence).length} prices.`)
+  console.log(`${show.event} is on sale: ${EVENTS[show.event].length} performances, ${Object.keys(show.prices_pence).length} prices.`)
 } else {
   console.error(`ticketgrommet: unknown command ${command}\n${USAGE}`)
   process.exit(2)

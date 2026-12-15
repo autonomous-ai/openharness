@@ -9,4 +9,5 @@
 
 ## Dates
 
-The spring order form opens on Monday 8 March and closes on the 26th; the print run goes to Inkgavel on the 29th.
+The spring order form opens on a Monday and stays open for three weeks; the print run goes to Inkgavel three days after it
+closes.

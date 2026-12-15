@@ -13,7 +13,7 @@ async function main() {
     })
     if (!res.ok) failed += 1
   }
-  const report = { photos: photos.length, widths: WIDTHS, failed, finished: new Date().toISOString() }
+  const report = { photos: photos.length, widths: WIDTHS, failed }
   fs.writeFileSync('data/rebuild-report.json', JSON.stringify(report, null, 2) + '\n')
 }
 
