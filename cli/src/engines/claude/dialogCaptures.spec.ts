@@ -55,6 +55,15 @@ describe('a Claude Code question dialog, cut or whole', () => {
       .toEqual({ composer: 'absent', modal: null, messageHold: 'question_open', teamHold: 'team_waiting_user',
         partial: question === '', question })
   })
+
+  // Each option is drawn over its description, indented under the label at every size here: the description is never
+  // read into the label (#5529). The typed capture's row holds the words pasted into its free-text row.
+  it.each(DIALOG_CAPTURES)('reads no description into an option of %s', (name) => {
+    const view = screen.inspect(own(name)).question
+    for (const label of view?.kind === 'question' ? view.rows.map(row => row.label) : []) {
+      expect(['Redis', 'Postgres', 'In-process', 'Measure first', 'please look at the logs first']).toContain(label)
+    }
+  })
 })
 
 /**
@@ -76,6 +85,15 @@ describe('the menu after a turn that ended on a usage limit', () => {
     const view = read.question?.kind === 'question' ? read.question : null
     expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
       .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
-        rows: ['Stop and wait for limit to reset', expect.stringMatching(/^Wait here, then continue automatically at /), 'Upgrade your plan'] })
+        rows: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] })
+  })
+
+  // The 60-column capture with row 2's words cut to `Wait here, then continue at Dec 17 at`: its line had room for `3:50pm`,
+  // so the line under it is drawn under the row, as a description is, and is not part of its label.
+  it('keeps a line under a row off its label when the row had room for its first word', () => {
+    const roomy = own('usage-limit-menu-2.1.346-60x20.txt').replace('continue automatically at', 'continue at')
+    const view = screen.inspect(roomy).question
+    expect(view?.kind === 'question' && view.rows.map(row => row.label))
+      .toEqual(['Stop and wait for limit to reset', 'Wait here, then continue at Dec 17 at', 'Upgrade your plan'])
   })
 })

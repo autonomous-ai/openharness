@@ -1777,7 +1777,7 @@
    "busy": false,
    "stoppedGoal": false
   },
-  "95023f0b012ec5c8": {
+  "59b0d30292cd97f8": {
    "pane": {
     "idle": false,
     "plan": false,
@@ -1791,7 +1791,7 @@
     "rows": [
      {
       "number": "1",
-      "label": "Red    Creates a bold, high-contrast",
+      "label": "Red    Creates a bold, high-contrast accent.",
       "checked": false
      },
      {
@@ -1810,7 +1810,7 @@
    "busy": false,
    "stoppedGoal": false
   },
-  "5681eb7f47e7363f": {
+  "fa6759484312033d": {
    "pane": {
     "idle": false,
     "plan": false,
@@ -1824,7 +1824,7 @@
     "rows": [
      {
       "number": "1",
-      "label": "Red    Creates a bold, high-contrast",
+      "label": "Red    Creates a bold, high-contrast accent.",
       "checked": false
      },
      {
@@ -3252,7 +3252,7 @@
    "busy": false,
    "stoppedGoal": false
   },
-  "d39122b48dfc7c4d": {
+  "ff27aa7e489c5969": {
    "pane": {
     "idle": false,
     "plan": false,
@@ -3267,12 +3267,12 @@
     "rows": [
      {
       "number": "3",
-      "label": "Mono               A technical",
+      "label": "Mono               A technical monospaced visual style.",
       "checked": false
      },
      {
       "number": "4",
-      "label": "Roboto             A neutral,",
+      "label": "Roboto             A neutral, widely supported UI sans-serif.",
       "checked": false
      },
      {
@@ -3958,20 +3958,20 @@
    "terminal": "e334c9cf195dcaf9"
   },
   "lib/__fixtures__/question-codex.txt": {
-   "opencode": "95023f0b012ec5c8",
+   "opencode": "59b0d30292cd97f8",
    "cursor": "e334c9cf195dcaf9",
    "kilo": "00229f3eeefa0624",
    "devin": "00229f3eeefa0624",
-   "hermes": "5681eb7f47e7363f",
+   "hermes": "fa6759484312033d",
    "amp": "00229f3eeefa0624",
-   "agy": "5681eb7f47e7363f",
+   "agy": "fa6759484312033d",
    "grok": "e334c9cf195dcaf9",
-   "copilot": "95023f0b012ec5c8",
-   "commandcode": "5681eb7f47e7363f",
-   "muse": "5681eb7f47e7363f",
-   "pi": "5681eb7f47e7363f",
-   "openclaw": "95023f0b012ec5c8",
-   "terminal": "5681eb7f47e7363f"
+   "copilot": "59b0d30292cd97f8",
+   "commandcode": "fa6759484312033d",
+   "muse": "fa6759484312033d",
+   "pi": "fa6759484312033d",
+   "openclaw": "59b0d30292cd97f8",
+   "terminal": "fa6759484312033d"
   },
   "lib/__fixtures__/question-commandcode-review.txt": {
    "opencode": "6b2305c5c3c557fb",
@@ -4646,20 +4646,20 @@
    "terminal": "e334c9cf195dcaf9"
   },
   "engines/codex/askQuestion.spec.ts#f1b267ce5e28": {
-   "opencode": "d39122b48dfc7c4d",
+   "opencode": "ff27aa7e489c5969",
    "cursor": "e334c9cf195dcaf9",
    "kilo": "e334c9cf195dcaf9",
    "devin": "e334c9cf195dcaf9",
-   "hermes": "d39122b48dfc7c4d",
+   "hermes": "ff27aa7e489c5969",
    "amp": "e334c9cf195dcaf9",
-   "agy": "d39122b48dfc7c4d",
+   "agy": "ff27aa7e489c5969",
    "grok": "e334c9cf195dcaf9",
-   "copilot": "d39122b48dfc7c4d",
-   "commandcode": "d39122b48dfc7c4d",
-   "muse": "d39122b48dfc7c4d",
-   "pi": "d39122b48dfc7c4d",
-   "openclaw": "d39122b48dfc7c4d",
-   "terminal": "d39122b48dfc7c4d"
+   "copilot": "ff27aa7e489c5969",
+   "commandcode": "ff27aa7e489c5969",
+   "muse": "ff27aa7e489c5969",
+   "pi": "ff27aa7e489c5969",
+   "openclaw": "ff27aa7e489c5969",
+   "terminal": "ff27aa7e489c5969"
   },
   "engines/devin/askQuestion.spec.ts#a71a76b79a44": {
    "opencode": "e334c9cf195dcaf9",

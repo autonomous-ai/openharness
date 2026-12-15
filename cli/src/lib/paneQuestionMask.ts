@@ -111,8 +111,21 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   // A question is its line's whole text: the line above it ends in the run the pane broke.
   const startsBroken = (text: string) => text !== ''
     && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
+  // A label the reading joined over lines the pane wrapped (engines/kit/questionPane.ts `readRow`) ends, as one screen
+  // line did, at the first line the pane broke at its edge: past it is the rest of a run, which no shape matches apart.
+  const breaks = lines.flatMap((line, i) => {
+    const next = /\S+/.exec(lines[i + 1] ?? '')
+    return brokenAtEnd(line, width) && next ? [{ run: /\S*$/.exec(line)![0], next: next[0] }] : []
+  })
+  const cutAtBreak = (label: string) => breaks.reduce<string | null>((cut, { run, next }) => {
+    const at = label.indexOf(`${run} ${next}`)
+    return at < 0 || (cut !== null && cut.length <= at + run.length) ? cut : label.slice(0, at + run.length)
+  }, null)
   // A label starts after its number on its own line, so only its end can be broken.
-  const masked = view.rows.map((row) => maskBroken(row.label, false, endsBroken(row.label)))
+  const masked = view.rows.map((row) => {
+    const cut = cutAtBreak(row.label)
+    return cut === null ? maskBroken(row.label, false, endsBroken(row.label)) : maskBroken(cut, false, true)
+  })
   const read = masked.map(norm)
   const raw = view.rows.map((row) => norm(row.label))
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
