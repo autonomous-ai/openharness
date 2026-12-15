@@ -58,7 +58,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, shownReason, shownStatus, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -1203,7 +1203,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     mailbox.resume()
     saveQuietly()
     const status = store.entry(message.id)?.statuses.find((s) => s.machineId === self() && s.agentId === agentId)
-    return { id: message.id, state: status?.state ?? 'queued', ...(status?.reason ? { reason: status.reason } : {}) }
+    const reason = shownReason(status)
+    return { id: message.id, state: status?.state ?? 'queued', ...(reason ? { reason } : {}) }
   }
 
   /** When programs replied to harnesses here, for the rate limit: the same 30 in 10 minutes a `tell` has. */
@@ -1242,7 +1243,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     mailbox.resume()
     saveQuietly()
     const status = store.entry(message.id)?.statuses.find((s) => s.machineId === self() && s.agentId === agentId)
-    return { id: message.id, state: status?.state ?? 'queued', ...(status?.reason ? { reason: status.reason } : {}) }
+    const reason = shownReason(status)
+    return { id: message.id, state: status?.state ?? 'queued', ...(reason ? { reason } : {}) }
   }
 
   /**
@@ -1271,7 +1273,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     mailbox.resume()
     saveQuietly()
     const status = store.entry(message.id)?.statuses.find((s) => s.machineId === self() && s.agentId === agentId)
-    return { id: message.id, state: status?.state ?? 'queued', ...(status?.reason ? { reason: status.reason } : {}) }
+    const reason = shownReason(status)
+    return { id: message.id, state: status?.state ?? 'queued', ...(reason ? { reason } : {}) }
   }
 
   function withdrawNote(agentId: string): void {
@@ -1564,7 +1567,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (recipients.some((r) => !directory.shared(me, r))) core.count?.('agent_messages_sent_across_tabs')
     for (const r of recipients) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'queued', at: now() })
     for (const r of here) {
-      if (full) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'failed', code: 'RECEIVED_FULL', reason: FILE_REASONS.RECEIVED_FULL, at: now() })
+      if (full) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'failed', code: 'RECEIVED_FULL', ...ownReason(FILE_REASONS.RECEIVED_FULL), at: now() })
       else mailbox.accept(message, r.agentId)
     }
     for (const [machineId, sharedTabId] of ways) {
@@ -1586,7 +1589,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       id, tab: tab.name,
       recipients: recipients.map((r) => {
         const status = entry.statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
-        return { name: r.name, state: status?.state ?? 'queued', ...(status?.via ? { via: status.via } : {}), ...(status?.reason ? { reason: status.reason } : {}),
+        const reason = shownReason(status)
+        return { name: r.name, state: status?.state ?? 'queued', ...(status?.via ? { via: status.via } : {}), ...(reason ? { reason } : {}),
           ...(status?.code ? { code: status.code } : {}) }
       }),
       ...(text.length > LONG_TEXT ? { advice: longAdvice(text.length) } : {}),
@@ -1750,21 +1754,23 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return `${accountName(machineId)}'s computer is away: handed over once it is back.`
   }
 
-  function setStatuses(entry: Entry, machineId: string, status: Pick<DeliveryStatus, 'state' | 'reason' | 'code'>): void {
+  /** Sets the status of a message's recipients on machineId, its reason this computer's own words. */
+  function setStatuses(entry: Entry, machineId: string, { reason, ...status }: Pick<DeliveryStatus, 'state' | 'reason' | 'code'>): void {
     for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
-      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, ...status, at: now() })) tellWindows(entry.message.id)
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, ...status, ...ownReason(reason), at: now() })) tellWindows(entry.message.id)
     }
   }
 
   /** Fails a message's recipients on machineId that still wait, and no other: a push may have said one was delivered
    *  while a lost `deliver` answer kept the message in the outbox, and a final state is never replaced by its sender's
-   *  guess (the plan's decision 5). True when one changed: the caller tells the windows, once for the message. */
-  function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): boolean {
+   *  guess (the plan's decision 5). True when one changed: the caller tells the windows, once for the message. Its reason
+   *  is this computer's own words. */
+  function failQueued(entry: Entry, machineId: string, { reason, code }: Pick<DeliveryStatus, 'reason' | 'code'>): boolean {
     let changed = false
     for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
       const prior = entry.statuses.find((s) => s.machineId === machineId && s.agentId === r.agentId)
       if (prior && prior.state !== 'queued') continue
-      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) changed = true
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...(code ? { code } : {}), ...ownReason(reason), at: now() })) changed = true
     }
     return changed
   }
@@ -2044,7 +2050,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * What another machine said became of its agents' deliveries. Every way one arrives is kept: a message an agent
    * read with `harness send` came back as a bare "delivered" to the machine that sent it, so its sender never saw
    * that it was read (two machines, 2026-10-12). Only for a recipient of that message on that machine, and its words
-   * cleaned: another account's machine answers through a shared tab, and a reason is shown to the person. And only for
+   * never kept: another account's machine answers through a shared tab, and its reason would be shown to the person as
+   * this computer's own; its code is, and told in this computer's line for it (#5446). And only for
    * a message this machine sent: the recipient check was enough while statuses came only as answers to this machine's
    * own asks, but a push comes unasked and names any message: without it, that machine could set the status of any
    * message here from another sender that names one of its agents, its own among them (#5299).
@@ -2079,12 +2086,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         skipped = true
         continue
       }
-      let reason = cleanText(s.reason, 300), code = statusCode(s.code)
+      // That machine's code is kept, never its words: the person reads the code's line (`shownReason`), and a reason
+      // only where this computer writes its own (#5446).
+      let reason: string | undefined, code = statusCode(s.code)
       // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
       // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
       // changes that (the spec's section 7), not that the two share no tab. Any other refusal, an updated computer's
-      // that was not asked yet among them, is its own.
-      if (s.state === 'failed' && !code && OLD_TAB_REFUSALS.has(reason) && directory.ownMachine(machineId) && computerScope(machineId) !== 'account'
+      // that was not asked yet among them, is its own. Those words are compared, never kept.
+      if (s.state === 'failed' && !code && OLD_TAB_REFUSALS.has(cleanText(s.reason, 300)) && directory.ownMachine(machineId) && computerScope(machineId) !== 'account'
         && !directory.shared(entry.message.from, { machineId, agentId: s.agentId })) {
         code = 'TOO_OLD'
         reason = tooOld(machineId)
@@ -2093,7 +2102,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // not why it waits there, or each 15-minute ask would swap the two words back and forth.
       if (s.state === 'queued' && waitsOnOlder(entry, machineId)) reason = olderReason(machineId)
       const status: DeliveryStatus = { messageId: s.messageId, machineId, agentId: s.agentId, state: s.state as DeliveryStatus['state'],
-        ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}), at: now() }
+        ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...ownReason(reason), ...(code ? { code } : {}), at: now() }
       if (store.status(status)) changed.add(status.messageId)
     }
     if (skipped) asks.askSoon(machineId)
@@ -2148,12 +2157,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           const since = outboxOutside.get(held) ?? now()
           if (now() - since < HELD_OUTSIDE_MS) { outboxOutside.set(held, since); continue }
           outboxOutside.delete(held)
-          if (store.status({ ...s, state: 'failed', code: 'NOT_IN_TAB', reason: LEFT_AFTER_HANDOVER_REASON, at: now() })) { tellWindows(entry.message.id); changed = true }
+          if (store.status({ ...s, state: 'failed', code: 'NOT_IN_TAB', ...ownReason(LEFT_AFTER_HANDOVER_REASON), at: now() })) { tellWindows(entry.message.id); changed = true }
           continue
         }
         outboxOutside.delete(held)
         // At wake this machine does not know yet which machines push: their answers to the wake ask say.
-        if (!wake && waitsOnOlder(entry, s.machineId) && store.status({ ...s, reason: olderReason(s.machineId), at: now() })) {
+        if (!wake && waitsOnOlder(entry, s.machineId) && store.status({ ...s, ...ownReason(olderReason(s.machineId)), at: now() })) {
           tellWindows(entry.message.id)
           changed = true
         }
@@ -2198,7 +2207,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function recordKeys(entry: KeysEntry, result: KeyPressResult, reason?: string): void {
     store.record(keysMessage(entry), entry.tabs)
     store.status({ messageId: entry.id, machineId: entry.to.machineId, agentId: entry.to.agentId, at: now(),
-      ...('state' in result ? { state: 'delivered' as const } : { state: 'failed' as const, code: result.error, ...(reason ? { reason } : {}) }) })
+      ...('state' in result ? { state: 'delivered' as const } : { state: 'failed' as const, code: result.error, ...ownReason(reason) }) })
     saveQuietly()
     tellWindows(entry.id)
   }
@@ -2555,7 +2564,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
         if (!carried(message.from, r, account)) {
-          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: unreachedReason(), at: now() })
+          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...ownReason(unreachedReason()), at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
           mailbox.accept(message, r.agentId)
@@ -2840,7 +2849,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // other end's where that end is not in it (the plan's call 1). A key command's entry has no words: its keys are what
     // the log shows (agent_messages.dart reads `keys` for its line).
     return { messages: store.rows(tabId).slice(-limit).map(({ entry: { message: { text, ...rest }, statuses }, tabId: under, other }) =>
-      ({ ...rest, tabId: under, ...(rest.keys ? {} : { text }), statuses, ...(other ? { otherTabs: other } : {}) })) }
+      ({ ...rest, tabId: under, ...(rest.keys ? {} : { text }), statuses: statuses.map(shownStatus), ...(other ? { otherTabs: other } : {}) })) }
   }
 
   /**

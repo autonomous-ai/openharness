@@ -19,7 +19,7 @@ import type { TurnDelivery } from '../core/api.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
-import { expiredReason, LIMITS, paneNotice, type DeliveryStatus, type Message } from './model.js'
+import { expiredReason, LIMITS, ownReason, paneNotice, type DeliveryStatus, type Message } from './model.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
 export const PUMP_MS = 2_000
@@ -404,10 +404,11 @@ export class Mailbox {
     this.deps.changed(this.status(delivery), delivery)
   }
 
-  /** `code` is handed on, never stored with the delivery: what ended it lives on in the history's status. */
+  /** `code` is handed on, never stored with the delivery: what ended it lives on in the history's status. Its reason is
+   *  this computer's own (`ownReason`): the mailbox's words, or the hold this computer's core named. */
   private status(delivery: LocalDelivery, code?: string): DeliveryStatus {
     return { messageId: delivery.messageId, machineId: '', agentId: delivery.agentId, state: delivery.state,
-      ...(delivery.via ? { via: delivery.via } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(code ? { code } : {}), at: this.now() }
+      ...(delivery.via ? { via: delivery.via } : {}), ...ownReason(delivery.reason), ...(code ? { code } : {}), at: this.now() }
   }
 
   private save(): void {

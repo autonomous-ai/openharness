@@ -1590,7 +1590,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   }))
 
-  it('asks what became of a message it handed over through the tab, and keeps only what concerns its recipients, cleaned', () => ticking(async (tick) => {
+  it('asks what became of a message it handed over through the tab, and keeps only what concerns its recipients, none of its words', () => ticking(async (tick) => {
     const t = memberOfTheirs()
     t.service.start()
     await t.settle()
@@ -1605,7 +1605,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
         // Another machine's harness, and one this message never went to: not Bob's to say.
         { messageId: id, agentId: 'lead', state: 'delivered' }, { messageId: 'm0000zzz', agentId: 'b0b00001', state: 'delivered' }] }
     })
-    await vi.waitFor(async () => expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', reason: 'it left[2J the tab', at: expect.any(Number) }]))
+    await vi.waitFor(async () => expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', at: expect.any(Number) }]))
     t.service.stop()
   }))
 
@@ -1648,7 +1648,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   }))
 
-  it('takes Bob\'s pushed status for its message to his harness, cleaned, and nothing else', async () => {
+  it('takes Bob\'s pushed status for its message to his harness, none of its words, and nothing else', async () => {
     const t = memberOfTheirs()
     t.service.start()
     await t.settle()
@@ -1659,7 +1659,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     expect(await bob.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'b0b00001', state: 'failed', reason: 'it left\u001b[2J the tab‮', code: 'not a code' },
       // This machine's own harness, and a message this machine does not hold: neither is Bob's to say.
       { messageId: id, agentId: 'lead', state: 'delivered' }, { messageId: 'm0000zzz', agentId: 'b0b00001', state: 'delivered' }] })).toEqual({ ok: true })
-    expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', reason: 'it left[2J the tab', at: expect.any(Number) }])
+    expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', at: expect.any(Number) }])
     t.service.stop()
   })
 
