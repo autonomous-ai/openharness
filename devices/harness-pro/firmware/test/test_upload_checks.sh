@@ -384,8 +384,8 @@ seed() {
         "$W/state.json" "$1"
 }
 gen() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gens"].get(sys.argv[2],"none"))' "$W/state.json" "$1"; }
-# writes OBJECT: the gcloud calls that wrote OBJECT (its URL last), one per line; fails when there is none.
-# A copy to that object, whose flags may come before or after it (scripts/gcs_put_once.py puts them last).
+# writes OBJECT: the gcloud copies that wrote OBJECT, one per line, their flags before or after its URL
+# (scripts/gcs_put_once.py puts them last); fails when there is none.
 writes() { grep -F '["storage", "cp", ' "$W/gcloud.log" | grep -F "\"gs://test-bucket/$1\""; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 # pub ARGS...: runs the copy with the fakes and sets out and rc.

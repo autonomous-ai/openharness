@@ -441,12 +441,10 @@ DEPENDS = {
                 "provider/reference-provider/", "tests/fixtures/"),
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
-    # scripts/gcs_put_once.py: publish-node-runtime-windows.sh's spec runs it through the script, by "$ROOT/../scripts".
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "scripts/gcs_put_once.py", "store/",
-            "tui/"),
+            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -458,10 +456,9 @@ DEPENDS = {
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
-    # The upload tools and their tests run scripts/gcs_put_once.py, the one check before each upload (#5413).
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "scripts/gcs_put_once.py", "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh"),
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
@@ -544,7 +541,6 @@ PR_READS = {
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
-    # scripts/gcs_put_once.py: publish-node-runtime-windows.sh's spec runs it through the script, by "$ROOT/../scripts".
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
@@ -555,7 +551,7 @@ PR_READS = {
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
-            "pty/", "scripts/ci-plan.py", "scripts/gcs_put_once.py", "store/", "tui/"),
+            "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -588,12 +584,11 @@ PR_READS = {
     # HELD_LINES) on its Needs line. The Pro's run.sh checks main/pod/app_icons.c against every file in
     # .github/assets/apps (gen_app_icons.py --check, test_app_icons.py); .github/ already reruns every suite on reuse.
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher
-    # through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see. The upload tests run
-    # scripts/gcs_put_once.py through ../ paths and the tools' PUT_ONCE the same way (#5413).
+    # through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see.
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/cable/paneDelivery.ts",
                  "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
-                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png", "scripts/gcs_put_once.py",
+                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
                  "website/src/app/flash-circle.sh/flash-circle.sh"),
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's

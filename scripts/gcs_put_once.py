@@ -114,7 +114,7 @@ def put_once(source, destination, *, size, sha256, cache_control=IMMUTABLE, cont
         held = f"sha256={there_sha}, {there_size} bytes" if there_sha else f"{there_size} bytes"
         raise Refused(f"{destination} already holds different bytes ({held}; this upload: sha256={sha256}, "
                       f"{size} bytes). Versioned files are immutable, so nothing was overwritten: "
-                      "publish a new version (desktop/RELEASE.md).")
+                      "publish a new version.")
     raise Refused(f"{destination} changed while it was being uploaded; nothing was overwritten")
 
 

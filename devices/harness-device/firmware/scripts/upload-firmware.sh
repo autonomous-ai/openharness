@@ -410,7 +410,7 @@ python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY 
 # finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
 # bucket holds.
 python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
-  || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
+  || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race, re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
   || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt

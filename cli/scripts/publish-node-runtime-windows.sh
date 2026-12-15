@@ -36,11 +36,12 @@ fi
 # Only a runtime manifest, production's or a staging prefix's: a typo must never rewrite the cli manifest every daemon polls.
 [[ "$METADATA_PATH" =~ ^harness/(staging[a-z0-9-]*/)?runtime/metadata\.json$ ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a runtime manifest (harness/runtime/metadata.json, or one under a staging prefix)" >&2; exit 2; }
 
-for command in curl gpgv node python3; do
+for command in curl gpgv node; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 if [ "$DRY_RUN" != 1 ]; then
   command -v gcloud >/dev/null 2>&1 || { echo "error: gcloud not found; install and authenticate the gcloud SDK" >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required for the upload check" >&2; exit 1; }
 fi
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"

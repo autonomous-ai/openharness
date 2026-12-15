@@ -57,8 +57,9 @@ esac
 
 # The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
 REPOINT_PY="$(dirname "$0")/../../../firmware-release/repoint.py"
-# The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop.
-PUT_ONCE="$(dirname "$0")/../../../../scripts/gcs_put_once.py"
+# The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop. Absolute:
+# the tool cds to the board's firmware folder before it uploads, and the Makefile names it by a relative path.
+PUT_ONCE="$(cd "$(dirname "$0")/../../../../scripts" && pwd)/gcs_put_once.py"
 if [ -n "$REPOINT" ]; then
     # Only --dry-run and --sha256 go with it: a repoint builds, checks and uploads no image.
     [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ] || usage
@@ -324,8 +325,8 @@ python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
 # finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
 # bucket holds.
 python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
-    || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. Re-run with --no-build:" \
-              "identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
+    || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race," \
+              "re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
     || { echo "abort: manifest changed since it was read (generation $GEN); someone else published." \
               "Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
