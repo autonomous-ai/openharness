@@ -424,6 +424,12 @@ Var HarnessMovedAside
   Delete "$INSTDIR\${HARNESS_ASIDE}"
 !macroend
 
+; An uninstall removes a harness-device.exe.old an update left that no start of the app has removed yet: before the
+; template's RMDir, which removes only an empty folder, so the install folder goes too.
+!macro NSIS_HOOK_PREUNINSTALL
+  Delete "$INSTDIR\${HARNESS_ASIDE}"
+!macroend
+
 ; An install that fails after the update moved harness-device.exe aside, at the copy or after it, puts the old one back,
 ; so a person is never left without the app. NSIS runs this when a section aborts, as the copy's Cancel and the
 ; template's Abort do: a silent install as it ends, any other once the person closes the page that says it failed. One
