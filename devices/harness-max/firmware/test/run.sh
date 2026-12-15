@@ -117,6 +117,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
 # The Max's faces from the Pro's baker, and its committed 104, 44 and 72 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
+python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 
 # The coprocessor hold and the board lines, on the Pro's host_esp stubs.
 cc "${cflags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -I"$pro/test/host_esp" -o "$out/test_board_max" \

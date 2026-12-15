@@ -1438,8 +1438,8 @@ describe('a file pushed to another machine of this account', () => {
 
   it('pushes a delivery the mailbox ends at 7 days, EXPIRED, which its sender tells in its own line', async () => {
     const p = pair()
-    // phone's harness stops as its message reaches m2: it waits there, saying why in m2's words, which m1 never shows
-    // (#5446).
+    // phone's harness stops as its message reaches m2: it waits there, saying why in m2's words, which m1 never keeps
+    // (#5446), and their code, by which m1 says the same words (#5463).
     p.around = (payload, call) => {
       if (payload.action === 'deliver') p.m2.agents.length = 0
       return call()
@@ -1447,7 +1447,8 @@ describe('a file pushed to another machine of this account', () => {
     const sent = await p.m1.ask({ action: 'send', pane: '%1', to: 'phone', text: 'the build is green' })
     await settle()
     await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
-    expect(await phoneStatus(p, sent.id)).toEqual({ messageId: sent.id, machineId: 'm2', agentId: 'phone', state: 'queued', at: expect.any(Number) })
+    expect(await phoneStatus(p, sent.id)).toEqual({ messageId: sent.id, machineId: 'm2', agentId: 'phone', state: 'queued', code: 'STOPPED',
+      reason: 'its harness is stopped', at: expect.any(Number) })
     // m2's mailbox looks every PUMP_MS from its start.
     p.m2.service.start()
     vi.setSystemTime(Date.now() + LIMITS.expiry)

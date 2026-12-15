@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { FYI_REASON, HOOKLESS_REASON } from './mailbox.js'
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES } from './messageLines.js'
-import { accountList, chunkCount, chunkLength, expiredReason, fileSizeText, header, LIMITS, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
+import { accountList, chunkCount, chunkLength, deliveryLine, expiredReason, fileSizeText, header, LIMITS, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, shownReason, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -260,8 +259,49 @@ describe('an expired message', () => {
   it('says why only in words a person reads: never a code the core gave, nor news\'s mark', () => {
     // A refusal the mailbox keeps as the core gave it, a hold, a refusal with no reason, and news, which waits for its
     // reader by design.
-    for (const waited of ['queue_full', 'permission_open', 'cancelled', 'waiting', FYI_REASON]) expect(expiredReason(waited)).toBe(`Not delivered in ${days} days.`)
+    for (const waited of ['queue_full', 'permission_open', 'cancelled', 'waiting', deliveryLine('NEWS_WAITS')]) expect(expiredReason(waited)).toBe(`Not delivered in ${days} days.`)
     expect(expiredReason('terminal control lease is unavailable or changed')).toBe(`Not delivered in ${days} days: terminal control lease is unavailable or changed.`)
-    expect(expiredReason(HOOKLESS_REASON)).toBe(`Not delivered in ${days} days: working, and no tool call has taken it.`)
+    expect(expiredReason(deliveryLine('NO_TOOL_CALL'))).toBe(`Not delivered in ${days} days: working, and no tool call has taken it.`)
+  })
+})
+
+describe('a reason a receiving computer writes, by its code (#5463)', () => {
+  /** Each code a receiving computer writes beside its own words, and those words as it wrote them before it had a code
+   *  (e0a1b36c84), character for character: the person reads the same line on either computer. */
+  const TODAY = {
+    AGENT_WORKING: 'working: arrives at its next tool call',
+    NO_TOOL_CALL: 'working, and no tool call has taken it: it may have started before Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once',
+    NEWS_WAITS: 'news: arrives at its next tool call, or when it reads its messages; it starts no turn',
+    PANE_DRAFT: 'someone is typing in its pane',
+    PANE_DIALOG: 'a dialog is open in its pane',
+    PANE_UNAVAILABLE: 'its pane is unavailable',
+    PANE_WRITE_WAITING: 'waiting to be written',
+    ENTER_WITHHELD: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
+    PANE_UNCONFIRMED: 'unconfirmed: inspect its pane',
+    PANE_LEASE: 'terminal control lease is unavailable or changed',
+    STOPPED: 'its harness is stopped',
+    OFF_THERE: 'Agent Messages are off on its computer',
+    OFF_HELD: 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails',
+    OFF_ENDED: 'Agent Messages were turned off on its computer',
+    NO_TAB: 'it is in no tab the sender reaches',
+    NO_TAB_HELD: 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails',
+    NO_TAB_ENDED: 'it is no longer in a tab the sender reaches',
+  } as const
+
+  it('is the words it wrote before, and the sender reads the same words by the code alone', () => {
+    for (const [code, words] of Object.entries(TODAY) as Array<[keyof typeof TODAY, string]>) {
+      expect(deliveryLine(code), code).toBe(words)
+      for (const state of ['queued', 'delivered', 'failed'] as const) expect(shownReason({ state, code }), `${code} ${state}`).toBe(words)
+    }
+  })
+
+  it('a code it does not know reads as refused when failed and as nothing otherwise, never as the code; none reads nothing', () => {
+    for (const code of ['NO_SUCH_CODE', 'TELL_OFF', 'MESSAGES_OFF']) {
+      expect(shownReason({ state: 'failed', code })).toBe(lineOf(MESSAGE_LINES, 'REFUSED'))
+      expect(shownReason({ state: 'queued', code })).toBeUndefined()
+      expect(shownReason({ state: 'delivered', code })).toBeUndefined()
+    }
+    // An older computer's status: its words alone, never shown, whichever they are.
+    for (const state of ['queued', 'delivered', 'failed'] as const) expect(shownReason({ state, reason: TODAY.PANE_DIALOG })).toBeUndefined()
   })
 })

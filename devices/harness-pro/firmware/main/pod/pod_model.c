@@ -530,6 +530,7 @@ static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t no
     }
     if (s == POD_WORKING && a->state != POD_WORKING && a->state != POD_ASKING) {   // a new turn without a turn.started
         a->failed = false;
+        a->turn++;
         a->step_total = -1;
         a->work_alt = s_random && (s_random() & 1u);   // chef or builder, for the whole turn
     }
@@ -569,6 +570,7 @@ void pod_model_turn(pod_model_t *m, const char *id, const char *kind, const char
         a->step_total = 0;
         a->turn_started = true;
         a->failed = false;
+        if (was_busy) a->turn++;   // set_state counted a turn that starts from rest
         a->tests_passed = a->tests_failed = a->commits = a->tokens_in = a->tokens_out = -1;
     } else if (!strcmp(kind, "verb")) {
         if (a->state == POD_ASKING) return;
@@ -966,8 +968,15 @@ void pod_model_unread_add(pod_model_t *m, const char *agent, const char *name, c
     u->elapsed_s = elapsed_s;
     const pod_agent_t *a = pod_model_find(m, agent);
     u->kind = a && a->failed ? POD_UNREAD_FAILED : POD_UNREAD_FINISHED;
+    u->turn = a ? a->turn : 0;
     m->unread_count++;
     m->revision++;
+}
+
+bool pod_model_turn_failed(const pod_model_t *m, const pod_agent_t *a) {
+    if (a->failed) return true;
+    const pod_unread_t *u = pod_model_unread_find(m, a->id);
+    return u && u->kind == POD_UNREAD_FAILED && u->turn == a->turn;
 }
 
 void pod_model_unread_ask(pod_model_t *m, const char *agent, const char *name, const char *text, uint32_t now_ms) {

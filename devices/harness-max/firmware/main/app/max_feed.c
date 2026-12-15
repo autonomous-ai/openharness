@@ -11,11 +11,12 @@
 
 // recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
 // PRO/main/app/pro_app.c (held and set_add take the feed, where the Pro reads its own model).
-// TODO(harness-max): share with pro_app.c once the Pro has shipped (PM, 2026-12-07)
+// TODO(#5509): share with pro_app.c in one place (PM, 2026-12-07).
 
-// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', rewrites a
-// trailing U+2026 to '+'. Used for the `action` sentence under the pet (R3).
-static void recap_preview(char *dst, size_t cap, const char *src)
+// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', and with `plus`
+// rewrites a trailing U+2026 to '+', as the `action` sentence under the pet wants (R3). A needs text keeps its "…": the
+// daemon cuts it whole-character with one, and the font draws it (#5508, as the Pro's #5498).
+static void recap_preview(char *dst, size_t cap, const char *src, bool plus)
 {
     if (!cap) return;
     size_t used = 0;
@@ -43,11 +44,11 @@ static void recap_preview(char *dst, size_t cap, const char *src)
         p += bytes;
         space = false;
     }
-    if (used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
+    if (plus && used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
         dst[used - 3] = '+';
         used -= 2;
     }
-    if (used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
+    if (plus && used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
         dst[used - 1] = ' ';
         dst[used++] = '+';
     }
@@ -342,7 +343,7 @@ void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *
         const bool has_elapsed = elapsed_s >= 0 && elapsed_s <= 2592000;
         if (!has_text && !has_elapsed) return;
         char clean[PRO_ACTION_BYTES];
-        recap_preview(clean, sizeof clean, has_text ? text : "");
+        recap_preview(clean, sizeof clean, has_text ? text : "", true);
         // The sentence only; an absent one blanks nothing and an absent elapsed keeps the model's (R3).
         const pod_agent_t *a = pod_model_find(m, id);
         pod_model_turn(m, id, "activity", clean, has_elapsed ? elapsed_s : (int)a->elapsed_s, now_ms);
@@ -437,7 +438,7 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     for (int i = 0; i < count; i++) {
         f->need_rows[i] = rows[i];
-        recap_preview(f->need_rows[i].text, sizeof f->need_rows[i].text, rows[i].text);
+        recap_preview(f->need_rows[i].text, sizeof f->need_rows[i].text, rows[i].text, false);
     }
     pod_card_res_t r;
     const bool rings = pod_card_needs(f->model, &f->card, f->need_rows, count, total, now_ms, &r);
@@ -461,7 +462,7 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
 // pro_app.c pro_app_needs_text: cleaned as the rows' lines are; the page or the next one draws it now.
 void max_feed_needs_text(max_feed_t *f, const char *id, const char *text)
 {
-    recap_preview(f->need_text, sizeof f->need_text, text);
+    recap_preview(f->need_text, sizeof f->need_text, text, false);
     if (pod_card_needs_text(f->model, id, f->need_text)) f->model->revision++;
 }
 
