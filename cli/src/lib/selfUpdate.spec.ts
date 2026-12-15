@@ -1866,6 +1866,24 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     expect(managedNodePath()).toBe(v22)
   })
 
+  // A full disk keeps the canary from being written, and the Node's download from going in: asked at every check, the
+  // Node's archive was fetched again each minute until the disk had room.
+  it('asks for the Node once per build, when the canary could not be written and is written again next check', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const events: string[] = []
+    const errors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((line: string) => { errors.push(String(line)) })
+    disk.refuse = join(dir, '.canary-')
+    const poller = updater(dir, events)
+    try {
+      await vi.waitFor(() => expect(errors.filter((line) => line.includes('could not write the canary')).length).toBeGreaterThanOrEqual(2), { timeout: 10_000 })
+      disk.refuse = ''
+      await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+    } finally { poller.stop(); disk.refuse = '' }
+    expect(events).toEqual([`ensure on ${v22}`, `staged with ${v24}`])
+  })
+
   it('puts current-node back on the Node the update moved the daemon off when it is rolled back, and says so', () => {
     const dir = tempDir()
     writeFileSync(join(dir, 'cli.js'), 'old')
