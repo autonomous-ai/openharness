@@ -336,7 +336,10 @@ jobs:
         shell: pwsh
         run: |
           # The Node the install ships is the runtime pin, the root .node-version (X.Y.Z), as setup-node's above.
-          $env:NODE_VERSION = 'v' + (Get-Content .node-version -Raw).Trim()
+          $pin = (Get-Content .node-version -Raw).Trim()
+          # Checked before a URL or GITHUB_ENV takes it: a line break would set another variable for every later step.
+          if ($pin -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw '.node-version is not X.Y.Z' }
+          $env:NODE_VERSION = "v$pin"
           "NODE_VERSION=$env:NODE_VERSION" >> $env:GITHUB_ENV
           $zip = "node-$env:NODE_VERSION-win-${{ matrix.arch }}.zip"
           Invoke-WebRequest "https://nodejs.org/dist/$env:NODE_VERSION/$zip" -OutFile "$env:RUNNER_TEMP\$zip"
