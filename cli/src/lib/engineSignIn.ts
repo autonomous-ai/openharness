@@ -182,7 +182,6 @@ export function signInPage(engine: SignInEngine, page: string, from: SignInPageF
     ? { page: url.href } : { refused: 'redirect' }
 }
 
-/** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
 /** [printed], an engine's printed page, as the daemon takes it: put through [signInPage], or Claude Code's opaque page in
  *  its exact form ([OPAQUE_CLAUDE_PAGE]), taken but `opaque`: it names no login, so it is sent only beside the page BROWSER
  *  was handed, once that one passed ([EngineSignIns] `look`) (#5460). The weekly pin guard reads pages through it too
@@ -194,6 +193,7 @@ export function printedPage(engine: SignInEngine, printed: string, ports?: reado
   return 'refused' in checked ? checked : { page: checked.page, opaque: false }
 }
 
+/** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
 export function loopbackRedirectOf(page: string): URL | null {
   try {
     const redirect = new URL(new URL(page).searchParams.get('redirect_uri') ?? '')
