@@ -11,7 +11,7 @@ says so each time. A manifest, or a named entry, that does not read as a JSON ob
 version newer than the one being written (--not-older), or a key that no longer holds the version a release counted
 from (--held): it never writes a merge that drops or moves back an entry.
 
-Usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
+usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
                        [--not-older <version> <path>…]
        gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
                                                                   check, no bucket; a missing or empty src is {}
@@ -48,12 +48,47 @@ _spec.loader.exec_module(put_once)
 ABSENT, LOST_RACE, OBJECT, gcloud = put_once.ABSENT, put_once.LOST_RACE, put_once.OBJECT, put_once.gcloud
 
 TRIES = 3
+DEPTH = 64
 NO_CACHE = "no-cache, no-store, must-revalidate"
 RELEASE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-[0-9A-Za-z.]+)?")
 
 
 class Stop(RuntimeError):
     """A reason this write cannot happen; nothing was written."""
+
+
+class Moved(RuntimeError):
+    """The generation read is gone before its pinned read: another writer landed in between, a lost race."""
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is no JSON number")
+
+
+def finite(text):
+    value = float(text)
+    if value in (float("inf"), float("-inf")):
+        raise ValueError(f"{text} is past a double")
+    return value
+
+
+def document_of(raw, where):
+    """The JSON object raw holds ({} when empty), or Stop naming where: never NaN or Infinity, which JSON cannot write
+    back, and never a traceback for bytes that are not UTF-8 or nesting past Python's limit."""
+    try:
+        document = json.loads(raw.decode("utf-8"), parse_constant=no_constant, parse_float=finite) if raw.strip() else {}
+    except (ValueError, RecursionError) as error:
+        raise Stop(f"{where} is not a JSON object ({error.__class__.__name__}: {str(error)[:80]})") from None
+    if not isinstance(document, dict):
+        raise Stop(f"{where} is not a JSON object")
+    # A manifest is a few levels deep; one nested past DEPTH would overflow the merge's compare and the write.
+    level = [document]
+    for _ in range(DEPTH):
+        level = [child for value in level for child in (value.values() if isinstance(value, dict) else value)
+                 if isinstance(child, (dict, list))]
+        if not level:
+            return document
+    raise Stop(f"{where} is not a JSON object (nested deeper than {DEPTH})")
 
 
 def usage(message):
@@ -75,6 +110,9 @@ def load(path):
 def parse(argv):
     """The target ((uri,) or (src, dst) with --local), the changes [(kind, name, value)] and the --not-older check,
     read in full before any call."""
+    if argv in (["--help"], ["-h"]):
+        print(__doc__.split(chr(10) + chr(10))[-1], end="")
+        sys.exit(0)
     check = argv[:1] == ["--check"]
     if check:
         argv = argv[1:]
@@ -89,9 +127,15 @@ def parse(argv):
     changes, checks = [], {}
     while rest:
         if rest[0] == "--not-older" and "not_older" not in checks:
-            if len(rest) < 3 or not RELEASE.fullmatch(rest[1]):
+            # Its paths end where the next option or change begins; a path is never an option (#5421's review).
+            paths = []
+            for item in rest[2:]:
+                if item.startswith("--") or item in ("keys", "fields"):
+                    break
+                paths.append(item)
+            if len(rest) < 3 or not RELEASE.fullmatch(rest[1]) or not paths or any(p.startswith("-") for p in paths):
                 usage("--not-older takes a release version and at least one entry path")
-            checks["not_older"], rest = (rest[1], rest[2:]), []
+            checks["not_older"], rest = (rest[1], paths), rest[2 + len(paths):]
         elif rest[0] == "--held" and "held" not in checks:
             if len(rest) < 3 or not rest[1] or not (rest[2] == "" or RELEASE.fullmatch(rest[2])):
                 usage("--held takes an entry path and the release version it holds, or \"\" for none")
@@ -107,6 +151,9 @@ def parse(argv):
     names = [name for _, name, _ in changes]
     if not changes or len(set(names)) != len(names):
         usage("name each entry once, in at least one change")
+    # A change names a top-level entry: a dot would be read as a path and written as a key.
+    if any(not name or "." in name for name in names):
+        usage("an entry a change names is a top-level key, with no dot")
     if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
         usage("each entry keys names is a JSON object")
     return target, changes, checks, check
@@ -126,22 +173,18 @@ def generation(run, uri):
 
 
 def read(run, uri, at):
-    """The manifest pinned at generation at, {} at 0."""
+    """The manifest pinned at generation at, {} at 0. A generation gone before its read is Moved, a lost race."""
     if at == 0:
         return {}
     with tempfile.NamedTemporaryFile(suffix=".json") as copy:
         try:
             run("storage", "cp", f"{uri}#{at}", copy.name)
         except RuntimeError as error:
+            if ABSENT.search(str(error)) or "matched no objects" in str(error):
+                raise Moved() from None
             raise Stop(f"cannot read {uri}#{at}: {error}") from None
-        raw = open(copy.name, encoding="utf-8").read()
-    try:
-        document = json.loads(raw) if raw.strip() else {}
-    except ValueError as error:
-        raise Stop(f"{uri}#{at} is not a JSON object ({error})") from None
-    if not isinstance(document, dict):
-        raise Stop(f"{uri}#{at} is not a JSON object")
-    return document
+        raw = open(copy.name, "rb").read()
+    return document_of(raw, f"{uri}#{at}")
 
 
 def release(version):
@@ -155,7 +198,7 @@ def entry(document, path):
     for part in path.split("."):
         held = held.get(part) if isinstance(held, dict) else None
     if held is not None and not isinstance(held, dict):
-        raise Stop(f"the manifest's {path} entry is {type(held).__name__} {held!r}, not an object")
+        raise Stop(f"the manifest's {path} entry is {type(held).__name__} {repr(held)[:60]}, not an object")
     return held
 
 
@@ -205,17 +248,28 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
     """Merge the changes into the manifest at uri and write them over the generation they were read at; with dry, read,
     merge and check only."""
     seen = []
+    names = ", ".join(name for _, name, _ in changes)
     for attempt in range(1, TRIES + 1):
         at = generation(run, uri)
         seen.append(at)
-        document = read(run, uri, at)
-        check(document, checks)
+        try:
+            document = read(run, uri, at)
+        except Moved:
+            if attempt < TRIES:
+                log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
+            continue
         merged = merge(document, changes)
+        # A command that arrives twice does its work once: a write that already landed (gcloud's own retry then saw a
+        # 412, or the run was repeated) is done, never "someone published meanwhile".
+        if merged == document and not dry:
+            log(f">> {uri} already holds {names} as written (generation {at}); nothing to write")
+            return
+        check(document, checks)
         if dry:
             log(f">> {uri} reads and merges {', '.join(name for _, name, _ in changes)} (generation {at}); nothing written")
             return
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as out:
-            json.dump(merged, out, indent=2)
+            json.dump(merged, out, indent=2, allow_nan=False)
             out.write("\n")
         try:
             run("storage", "cp", out.name, uri, f"--if-generation-match={at}",
@@ -237,18 +291,14 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
 def merge_local(src, dst, changes, checks):
     """A dry run's merge: src (missing or empty is {}) merged and checked as a bucket write would be, into dst."""
     try:
-        raw = open(src, encoding="utf-8").read()
+        raw = open(src, "rb").read()
     except FileNotFoundError:
-        raw = ""
-    try:
-        document = json.loads(raw) if raw.strip() else {}
-    except ValueError as error:
-        raise Stop(f"{src} is not a JSON object ({error})") from None
-    if not isinstance(document, dict):
-        raise Stop(f"{src} is not a JSON object")
+        raw = b""
+    document = document_of(raw, src)
     check(document, checks)
+    merged = merge(document, changes)   # before dst is opened: a merge that stops leaves it as it was
     with open(dst, "w") as out:
-        json.dump(merge(document, changes), out, indent=2)
+        json.dump(merged, out, indent=2, allow_nan=False)
         out.write("\n")
 
 

@@ -303,5 +303,6 @@ python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
 # Written over the generation it was read at: another board's write in between is read again and kept (#5421).
 python3 -I "$MANIFEST_PY" "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
     || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image" \
-              "stays and is accepted." >&2; exit 1; }
+              "stays and is accepted. If $OTA_KEY was published meanwhile, a re-run stops again: find who published" \
+              "it before a new release." >&2; exit 1; }
 echo ">> published $OTA_KEY $VER: $URL"

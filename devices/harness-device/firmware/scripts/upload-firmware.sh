@@ -372,7 +372,7 @@ python3 -I "$MANIFEST_PY" --check "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "
 python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
   || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race, re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
 python3 -I "$MANIFEST_PY" "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
-  || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
+  || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image stays and is accepted. If $OTA_KEY was published meanwhile, a re-run stops again: find who published it before a new release." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
 
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit

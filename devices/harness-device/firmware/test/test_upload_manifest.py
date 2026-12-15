@@ -495,7 +495,7 @@ class UploadCircle(unittest.TestCase):
         public = self.tmp / 'public'
         (public / META).parent.mkdir(parents=True)
         (public / META).write_text(json.dumps({'commander': {'version': '1.2.2'}}))
-        for bad, message in ((b'{"harness-pro": ', 'is not a JSON object (Expecting value'),
+        for bad, message in ((b'{"harness-pro": ', 'is not a JSON object (JSONDecodeError: Expecting value'),
                              (b'["harness-pro"]', 'is not a JSON object')):
             with self.subTest(manifest=bad):
                 self.seed(META, bad)
@@ -560,7 +560,7 @@ class UploadCircle(unittest.TestCase):
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META, FAKE_BUMP_AT='2', FAKE_BUMP_KEY='commander'), 0,
                             self.out)
         self.assertIn('commander holds 9.9.9, not none: someone published meanwhile', self.out)
-        self.assertIn('Re-run with --no-build: the uploaded image stays and is accepted.', self.out)
+        self.assertIn('If commander was published meanwhile, a re-run stops again', self.out)
         self.assertEqual(self.manifest()['commander'], {'version': '9.9.9'})
 
     def test_identical_existing_image_is_accepted(self):  # (d)

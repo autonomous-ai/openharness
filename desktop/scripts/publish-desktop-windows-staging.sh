@@ -125,7 +125,7 @@ done
 
 # Written over the generation it was read at, and read and merged again when another publish got there first (#5421).
 if ! python3 -I "$REPO/scripts/gcs_manifest.py" "$METADATA_URI" keys "$WORK/entries.json"; then
-  echo "error: the manifest was not written (the reason is above); all three files uploaded. A rerun with the same files keeps them and writes the manifest." >&2
+  echo "error: the manifest was not written (the reason is above); all three files uploaded. A rerun with the same files keeps them and writes the manifest once that reason is fixed." >&2
   exit 1
 fi
 echo ">> published Windows desktop $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

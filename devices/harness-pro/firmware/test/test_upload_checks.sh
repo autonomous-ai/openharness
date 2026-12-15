@@ -608,7 +608,7 @@ for board in pro max; do
     FAKE_BUMP_AFTER_READ="$META" FAKE_BUMP_AT=2 FAKE_BUMP_KEY="$KEY" pub --board "$board"
     need "exit 1" [ "$rc" -eq 1 ]
     need "names it" has "$KEY holds 9.9.9, not $CUR: someone published meanwhile"
-    need "says re-run" has "Re-run with --no-build: the uploaded image stays and is accepted."
+    need "says a re-run stops again" has "If $KEY was published meanwhile, a re-run stops again"
     need "the image stayed" cmp -s "$W/bucket/$OBJ" "$BUILT"
     need "their entry stays" eval 'python3 -I -c "import json,sys; assert json.load(open(sys.argv[1]))[sys.argv[2]] == {\"version\": \"9.9.9\"}" "$W/bucket/$META" "$KEY"'
     verdict "$board: its own key published meanwhile stops it"
