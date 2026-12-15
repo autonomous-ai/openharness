@@ -15,12 +15,12 @@ import { HELD_OFF_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages,
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
-import { Ledger, ledgerPath } from '../agentClient/ledger.js'
-import { agentSettingsPath } from '../lib/agentSettings.js'
+import { Ledger, ledgerPath, type Starter } from '../agentClient/ledger.js'
+import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
-import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
+import { TELL_OFF_TEXT, tellRefusal, type TellCheck } from './tell.js'
 import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
 let root: string
@@ -675,6 +675,12 @@ describe('harness tell: more work from the harness that started it', () => {
   })
   /** Agent Messages off, as by default, and the person's say on telling. */
   const allow = (t: ReturnType<typeof setup>, on = true) => { t.setting(false); setAgentSettingsForTest(root, { agentsTellAgents: on }) }
+  /** A start by the Hachi harness as older CLIs wrote it, marked `hachi` (#5466). */
+  const hachiStarted = (by: string, child: string, byMachine = 'm1') => new Ledger(ledgerPath(root)).append({
+    at: 1, depth: 1, by: { machineId: byMachine, agentId: by, name: 'Hachi', engine: 'claude', hachi: true } as Starter, child: { machineId: 'm1', agentId: child, name: child },
+  })
+  /** The person's say on telling, with the settings as an older CLI's sync left them: Hachi's key still on (#5466). */
+  const switchOn = (agentsTellAgents: boolean) => setAgentSettingsForTest(root, { agentsTellAgents, hachi: true } as Partial<AgentSettings>)
 
   it('types more work into a harness it started, with Agent Messages off and no tab, saying who it is from', async () => {
     const t = setup({ tabs: [] })
@@ -717,21 +723,41 @@ describe('harness tell: more work from the harness that started it', () => {
     expect(t.delivered).toEqual([])
   })
 
-  it('lets Hachi tell what it started while the account has Hachi on, from here or another machine, and no other starter', async () => {
+  it('refuses a starter an older CLI marked Hachi, from here or another machine, while agents-tell-agents is off, whatever the account\'s old hachi says', async () => {
     const t = setup({ tabs: [] })
-    const ledger = new Ledger(ledgerPath(root))
-    ledger.append({ at: 1, depth: 1, by: { machineId: 'm1', agentId: 'lead', name: 'Hachi', engine: 'claude', hachi: true }, child: { machineId: 'm1', agentId: 'web', name: 'web' } })
-    ledger.append({ at: 1, depth: 1, by: { machineId: 'm2', agentId: 'phone', name: 'Hachi', engine: 'claude', hachi: true }, child: { machineId: 'm1', agentId: 'api', name: 'api' } })
-    start('lead', 'gone')
+    hachiStarted('lead', 'web')
+    hachiStarted('phone', 'api', 'm2')
     t.setting(false)
-    setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: true })
-    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'Add a test.' })).toMatchObject({ state: 'queued' })
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
-    // A start of the same harness's that was not Hachi's: agents-tell-agents still decides it.
-    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'gone', text: 'x' })).toMatchObject({ error: 'TELL_OFF' })
-    setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: false })
-    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'x' })).toMatchObject({ error: 'TELL_OFF' })
-    expect(t.delivered).toHaveLength(2)
+    switchOn(false)
+    const here = { action: 'tell', pane: '%1', agentId: 'web', text: 'Add a test.' }
+    const there = { action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }
+    expect(await t.ask(here)).toMatchObject({ error: 'TELL_OFF', detail: TELL_OFF_TEXT })
+    expect(await t.ask(there, OWNER_LAPTOP)).toMatchObject({ error: 'TELL_OFF', detail: TELL_OFF_TEXT })
+    expect(t.delivered).toEqual([])
+    // On: told as any starter's.
+    switchOn(true)
+    expect(await t.ask(here)).toMatchObject({ state: 'queued' })
+    expect(await t.ask(there, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['web', 'api'])
+  })
+
+  it('refuses at the next look a tell waiting from a starter an older CLI marked Hachi once agents-tell-agents is off, whatever the account\'s old hachi says', async () => {
+    vi.useFakeTimers()
+    const t = setup({ tabs: [] })
+    hachiStarted('lead', 'web')
+    t.setting(false)
+    switchOn(true)
+    t.service.start()
+    const reply = await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'More.' })
+    switchOn(false)
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'web', state: 'rejected', reason: 'team_waiting_draft' })
+    const tries = t.delivered.length
+    t.tick(MAX_BACKOFF_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS * 2)
+    expect(t.delivered).toHaveLength(tries)
+    const history = await t.ask({ action: 'history', tabId: 'told' })
+    expect(history.messages).toEqual([expect.objectContaining({ id: reply.id, statuses: [expect.objectContaining({ state: 'failed', reason: TELL_OFF_TEXT })] })])
+    t.service.stop()
   })
 
   it('from another of the owner\'s machines, is checked against this machine\'s own record of who started it', async () => {
@@ -2085,8 +2111,11 @@ describe('the lines of a tell and a reply (#5378)', () => {
       .toMatchObject({ error: 'TOO_LONG', detail: `A message holds at most ${LIMITS.text} characters.` })
 
     const lead = { machineId: 'm1', agentId: 'lead' }
-    const check = { on: true, hachi: false, lineage, self: 'm1', live: () => true }
+    const check = { on: true, lineage, self: 'm1', live: () => true }
     expect(tellRefusal({ ...check, on: false }, lead, 'web')).toEqual({ code: 'TELL_OFF', kind: 'TELL_OFF' })
+    // A starter an older CLI marked Hachi, and a caller that still says Hachi is on: the switch alone decides (#5466).
+    const byHachi = { parentOf: () => ({ at: 1, depth: 1, by: { ...lead, name: 'Hachi', engine: 'claude', hachi: true } as Starter, child: { machineId: 'm1', agentId: 'web', name: 'web' } }) }
+    expect(tellRefusal({ ...check, lineage: byHachi, on: false, hachi: true } as TellCheck, lead, 'web')).toEqual({ code: 'TELL_OFF', kind: 'TELL_OFF' })
     expect(tellRefusal(check, { machineId: 'm1', agentId: 'api' }, 'web')).toEqual({ code: 'NOT_YOURS', kind: 'tell_not_yours' })
     expect(tellRefusal({ ...check, live: () => false }, lead, 'web')).toEqual({ code: 'NOT_RUNNING', kind: 'NOT_RUNNING' })
     expect(tellRefusal(check, lead, 'web')).toBeNull()
