@@ -1256,7 +1256,7 @@ static void render_task(void *arg)
             case POD_WAKE_TIMED:
                 pro_app_wake();
                 pro_app_lock();
-                pod_ui_timed_wake(&s_pod, ms());
+                pod_ui_timed_wake(&s_pod);
                 change();
                 pro_app_unlock();
                 ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");

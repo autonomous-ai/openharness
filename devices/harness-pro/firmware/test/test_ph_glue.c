@@ -4284,7 +4284,7 @@ static bool rest_drawn(uint32_t t) {
 static void timed_wake_rests(void) {
     fresh();
     CHECK(!pod_ui_resting(&U));
-    pod_ui_timed_wake(&U, 1000);
+    pod_ui_timed_wake(&U);
     CHECK(pod_ui_resting(&U) && pod_ui_take_changed(&U) && rest_drawn(1000));
     // The touch that ends it is not for the screen under it, nor is the rest of that contact.
     const int depth = U.nav.depth;
@@ -4295,7 +4295,7 @@ static void timed_wake_rests(void) {
     render(2100);
     CHECK(!text_of("1 working") || U.frame.hit_count > 0);   // the stack is back, with its hits
     // pod_ui_rest_end (a press, an alert, a wake by a person) ends it too.
-    pod_ui_timed_wake(&U, 3000);
+    pod_ui_timed_wake(&U);
     pod_ui_rest_end(&U);
     CHECK(!pod_ui_resting(&U));
 }
@@ -4303,20 +4303,20 @@ static void timed_wake_rests(void) {
 static void timed_wake_shows_the_card_up(void) {
     needs_fresh();
     feed(1, (ht_need_t[]){C2}, 100);   // a row that waits in Notices takes nothing: the rest screen, as with none
-    pod_ui_timed_wake(&U, 1000);
+    pod_ui_timed_wake(&U);
     CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
     // A card up stays as it is.
     needs_fresh();
     feed(1, (ht_need_t[]){C1}, 100);
     CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U));
-    pod_ui_timed_wake(&U, 4000);
+    pod_ui_timed_wake(&U);
     CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c1"));
 }
 
 static void timed_wake_not_over_an_update(void) {
     fresh();
     pod_ui_ota(&U, "0.1.38", "0.1.39", 40, false);
-    pod_ui_timed_wake(&U, 1000);
+    pod_ui_timed_wake(&U);
     CHECK(!pod_ui_resting(&U));
 }
 
@@ -4335,7 +4335,7 @@ static int hour_of_wakes(int *cards, int *rests) {
                 asleep = false;
                 last = t;
                 pod_ui_rest_end(&U);   // pro_app_wake
-                pod_ui_timed_wake(&U, t);
+                pod_ui_timed_wake(&U);
                 wakes++;
                 if (pod_ui_card_up(&U)) (*cards)++;
                 else if (pod_ui_resting(&U) && rest_drawn(t)) (*rests)++;

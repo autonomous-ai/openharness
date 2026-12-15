@@ -42,6 +42,8 @@ GONE = [
     r'"needs:',
     r"\bpod_card_where\b",
     r"\bph_stroke45\b",
+    r"\bpod_clock_hhmm\b",
+    r"\bpod_clock_date\b",
     r"\bph_talk_scene_w\b",
     r"\bPH_NEEDS_",
     r"\bpod_calm_draw\b",

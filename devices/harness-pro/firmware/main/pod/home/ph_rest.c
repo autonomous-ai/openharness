@@ -31,8 +31,8 @@ void ph_view_rest(pod_out_frame_t *fr, const pod_model_t *m, uint32_t now_ms)
     pod_local_t t;
     if (pod_clock_local(&m->wall, now_ms, &t)) {
         char hhmm[6], date[16];
-        pod_clock_hhmm(&t, hhmm);
-        pod_clock_date(&t, date, sizeof date);
+        pod_clock_time_text(&t, hhmm);
+        pod_clock_date_text(&t, date, sizeof date);
         char *mm = strchr(hhmm, ':');
         *mm++ = 0;
         // Hours, the colon and minutes: three runs, the colon lifted onto the digits' middle.

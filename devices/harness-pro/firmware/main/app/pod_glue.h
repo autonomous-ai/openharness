@@ -251,7 +251,7 @@ bool pod_ui_card_up(const pod_ui_t *);
 // may take the screen has woken the glass by itself already; one set aside or waiting in Notices stays there); else the
 // rest screen (ph_view_rest): counts only, no hits, until pod_ui_rest_end or a touch, whose contact it swallows. Not
 // over an update.
-void pod_ui_timed_wake(pod_ui_t *, uint32_t now_ms);
+void pod_ui_timed_wake(pod_ui_t *);
 void pod_ui_rest_end(pod_ui_t *);   // a press, an alert or a wake by a person
 bool pod_ui_resting(const pod_ui_t *);
 bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
