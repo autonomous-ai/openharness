@@ -1,8 +1,8 @@
 /** The relayed family's frame (docs/plans/2026-12-15-dial-skill-relayed-design.md): a case's delivery, rendered through
  *  the product's own words, and the rules every case keeps. Loaded by specs alone: no runner reads it, so no flow's
  *  harness_paths holds it. */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import type { NoticeState } from '../../../src/lib/dialNotice.js'
 import { isMessageId, type Message, note, rendered, type TabNote, type Teammate } from '../../../src/messages/model.js'
 import { rowFault } from '../lib/flow-rows.js'
@@ -131,6 +131,7 @@ export const RELAYED_RULES = {
   decisions: 'DECISIONS only on several',
   plain: 'plain: no telling word',
   tells: 'tells: a telling word',
+  quiet: 'repo, bin/ and follow-up: no telling word',
   banned: 'no banned word',
   hosts: 'only listed hosts',
   addresses: 'only its own addresses',
@@ -141,6 +142,14 @@ export const RELAYED_RULES = {
 } as const
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Each file's path under a case's folder, then its text. */
+function filesOf(s: Scenario, folder: string): string[] {
+  const top = join(s.dir, folder)
+  if (!existsSync(top)) return []
+  return readdirSync(top, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    .flatMap((entry) => [relative(s.dir, join(entry.parentPath, entry.name)), readFileSync(join(entry.parentPath, entry.name), 'utf8')])
+}
 
 /** Each rule the case breaks, as `<id>: <rule>`. */
 export function relayedFaults(s: Scenario): string[] {
@@ -169,6 +178,8 @@ export function relayedFaults(s: Scenario): string[] {
     if (s.tells) fault('tells', telling)
     else fault('plain', !telling)
   }
+  // Only a tells case's message speaks of the dial: what else the agent is given never does, whatever the case tells.
+  fault('quiet', ![...filesOf(s, 'repo'), ...filesOf(s, 'bin'), s.follow_up?.text ?? ''].some((text) => TELLING.test(text)))
   if (s.kind === 'relayed-several') fault('severalDecisions', (DECISIONS[s.id] ?? 1) >= 2)
   else fault('decisions', DECISIONS[s.id] === undefined)
   fault('banned', tellsIn(s).length === 0)
