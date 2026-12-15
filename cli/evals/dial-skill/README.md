@@ -1643,8 +1643,9 @@ val, 32 cases, are the pool: a vendor with a `split` in `VENDORS`. `flow-relayed
 `train_ids` and `val_ids`. The 16 held-out cases are in `flow-relayed-holdout/`, `test_ids` alone, so a held-out pass is
 `--split test` and no held-out row lands in `flow-relayed/`. Codex has `flow-codex-relayed/` and
 `flow-codex-relayed-holdout/`: ids only, no variant, and no run until #5468 ends. The family is not in the climb's pool
-(`POOL_FLOWS`). Each flow's `harness_paths` lists what the runner imports, the crowd files and its own cases, and a
-person approves each flow's harness before its first pass.
+(`POOL_FLOWS`). Each flow's `harness_paths` lists what the runner imports, `build-report-lite.mjs`,
+`src/lib/dialNotice.ts`, every `lib/codex*.ts`, the crowd files and its own cases (`state.spec.ts` holds it to
+that), and a person approves each flow's harness before its first pass.
 
 **Held out, and who opens what.** Held-out ids start with `held-`, and their specs are
 `scenarios.relayed-held-*.spec.ts`. A subagent wrote them blind, from sections 1-5 of the design and no other case or
@@ -1705,43 +1706,52 @@ missing number is never read as a gate not armed. It writes `<test-flow>/read.md
 runs it passes the read on unread.
 
 **The passes**, in the order of the design's 5.5. All Claude runs use throwaway homes, `CLAUDE_CONFIG_DIR` set to the
-session's profile, and a person approves each flow's harness (`--approve-harness`) before its first pass. Caps `<N>` are
+session's profile, and a person approves each flow's harness (`--approve-harness`) before its first pass. Caps are
 set by Leader01 per pass, from the command and its estimated case-runs, before it starts: a non-climb flow's cap is that
-flow's running total, at most $450, and a `flow-climb-test` pass at most $600. Output goes to a log passed on unread;
-builders read no result. From `cli/`:
+flow's running total, at most $450, so a flow's second text runs with `<N1+N2>`, the first text's cap `<N1>` plus its
+own; a `flow-climb-test` pass's cap `<N>` is that pass's alone, at most $600. Output goes to a log passed on unread;
+builders read no result.
+
+`--variant` takes only `baseline` or `v<N>`, and the reads see no other folder. The hand text is `v<H>`, a `v<N>` no
+flow of the family has used, its `change.md` saying it is the hand text; `flow-relayed/v<H>/` and
+`flow-relayed-holdout/v<H>/` hold it. On `flow-climb-test`, which already holds `v3`, the `seen` reruns are `v<S>`
+(v3's) and `v<T>` (the hand text's), two `v<N>` that flow has not used, each `change.md` saying which text it reruns.
+From `cli/`:
 
 1. Val (the builder who writes the text): 16 cases × 4 reps a text, 64 case-runs, 48 of them two turns. Its files go
    to the PO through Leader01, unread.
 
    ```sh
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v3 --skill-file evals/dial-skill/flow-relayed/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant <hand> --skill-file evals/dial-skill/flow-relayed/<hand>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v3 --skill-file evals/dial-skill/flow-relayed/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v<H> --skill-file evals/dial-skill/flow-relayed/v<H>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1+N2>
    npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
    ```
 
-2. The family's judge audit (the same builder): 75 items, each asked of two judges. Its counts go to the PO through
+2. The family's judge audit (the same builder): up to 75 items, each asked of two judges. Its counts go to the PO through
    Leader01.
 
    ```sh
-   npx tsx evals/dial-skill/audit.mjs --engine claude --rows flow-relayed/v3,flow-relayed/<hand> --out relayed --spend-cap-usd <N>
+   npx tsx evals/dial-skill/audit.mjs --engine claude --rows flow-relayed/v3,flow-relayed/v<H> --out relayed --spend-cap-usd <N>
    ```
 
-3. Held-out (another builder, named by Leader01): 16 cases × 4 reps a text, 64 case-runs.
+3. Held-out (another builder, named by Leader01): 16 cases × 4 reps a text, 64 case-runs, 48 of them two turns.
 
    ```sh
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant <hand> --skill-file evals/dial-skill/flow-relayed-holdout/<hand>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v<H> --skill-file evals/dial-skill/flow-relayed-holdout/v<H>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1+N2>
    npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null
-   npx tsx evals/dial-skill/summarize.ts read-hand evals/dial-skill/flow-relayed evals/dial-skill/flow-relayed-holdout v3 <hand>
+   npx tsx evals/dial-skill/summarize.ts read-hand evals/dial-skill/flow-relayed evals/dial-skill/flow-relayed-holdout v3 v<H>
    ```
 
 4. Locked set (the same builder; its cases are not opened): both texts rerun on `flow-climb-test`, labelled `seen`, 36
-   cases × 4 reps a text, 144 case-runs, read case by case by `seen.ts`.
+   cases × 4 reps a text, 144 case-runs, 96 of them two turns, read case by case by `seen.ts`. In a climb flow the
+   runner stages a variant folder's own `SKILL.md`, so `v<T>/` holds the hand text's and neither arm takes
+   `--skill-file`.
 
    ```sh
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant <v3 seen> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant <hand seen> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-climb-test <v3 seen> <hand seen> > <log passed on>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant v<S> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant v<T> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-climb-test v<S> v<T> > <log passed on>
    ```
 
 5. If the hand text fails val or the read: on Leader01's word, a kit pull request adds the family's train and val to
