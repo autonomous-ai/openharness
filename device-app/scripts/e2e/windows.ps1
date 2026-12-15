@@ -6,9 +6,9 @@
 #   pwsh device-app/scripts/e2e/windows.ps1 -Installer <setup.exe> -Screens <folder> [-Out <folder>]
 #
 # -Update installs update-pair.sh's 0.0.1 from OUT, runs OUT's 0.0.2 installer over it with a copy that fails, which
-# puts 0.0.1 back, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, then runs OUT's 0.0.2 installer
-# over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a harness-device.exe another
-# program holds, and checks that the app removes a harness-device.exe.old as it starts.
+# puts 0.0.1 back and starts it again, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, then runs
+# OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a
+# harness-device.exe another program holds, and checks that the app removes a harness-device.exe.old as it starts.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
 # then a light taskbar, its menu, About, and Explorer showing the logs' zip. For the run it sets this account's taskbar
 # theme and shows the app's tray icon in the taskbar, which Clean-Up undoes.
@@ -40,10 +40,11 @@ $ErrorActionPreference = 'Stop'
 #
 # -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the tools and 0.0.1's /S install, about
 # 60 s (300 s). The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
-# the 2 s grab 10 s: about 11 s (WAIT, INSTALLER_WAIT, WAIT). The main flow, from the launch: the first check and
-# download 15 s, the first installer's wait 30 s, the second 0.0.1's 2 checks 120 s, its download and install 15 s, the
-# hold's 10 s, 0.0.2's first check and the next a minute later 70 s: about 262 s, bounded by UPDATE_WAIT (540 s). The
-# hung 0.0.2: the installer's wait 30 s, ending it and the install 15 s, the new app 5 s: about 50 s
+# the 2 s grab 10 s, 0.0.1 started again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
+# main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
+# checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
+# about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, ending it and the install
+# 15 s, the new app 5 s: about 50 s
 # (INSTALLER_WAIT then WAIT). The scanner-like hold: stopping the app and a new hold 5 s, the install with no wait 15 s,
 # the new app and the hold's end 5 s: about 25 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT). The count: stopping the app
 # and a new hold 5 s, the installer's wait 30 s, the app started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT,
@@ -1411,8 +1412,9 @@ function Held-Again-Checks([string]$holderExe) {
 # left without the app (#5444). The test's grab makes a new harness-device.exe, sharing nothing, the moment the old one
 # is moved aside, and holds it 2 s. So the silent installer fails: its copy's file error is answered Cancel, the only
 # answer AllowSkipFiles off leaves, or before the copy Restart Manager finds the grab, which it cannot end, and the
-# template fails the install. Either way its .onInstFailed puts 0.0.1 back, once the grab lets go. Run over 0.0.1, the
-# version from before tells the old file from a new copy.
+# template fails the install. Either way its .onInstFailed puts 0.0.1 back, once the grab lets go, and starts it again
+# as after a held update, so the app runs on and tries again later. Run over 0.0.1, the version from before tells the
+# old file from a new copy.
 function Put-Back-Checks([string]$holderExe) {
   $script:phase = 'update-put-back'
   $script:mark = (Log-Text).Length
@@ -1443,7 +1445,17 @@ function Put-Back-Checks([string]$holderExe) {
     Fail "harness-device.exe is 0.0.1 again, put back, not $found"
   }
   if (Test-Path -LiteralPath $aside) { Fail 'no harness-device.exe.old is left once 0.0.1 is put back' }
-  Ok "a copy that fails after the move: the installer exits 2, puts 0.0.1 back and logs $PUT_BACK_LINE"
+  # No Harness Device ran before (Update-Checks ended the one /S started), so the installer starts the 0.0.1 it put back.
+  if (-not (Wait-For { (Our-Apps).Count -gt 0 })) { Fail 'the installer starts the 0.0.1 it put back' }
+  $line = Command-Line ((Our-Apps)[0].Id)
+  if ($line -cnotmatch '\s--update-held=0\.0\.2,1$') {
+    Fail "the installer starts the 0.0.1 it put back with the one argument --update-held=0.0.2,1, not: $line"
+  }
+  if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, put back and started again, logs $APP_HELD_1" }
+  Ok "a copy that fails after the move: the installer exits 2, puts 0.0.1 back, logs $PUT_BACK_LINE and starts it again"
+  # The main flow launches 0.0.1 itself.
+  Our-Apps | Stop-Process -Force
+  if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the put back ends' }
 }
 
 # A harness-device.exe.old the installer could not delete, as it was still in use, goes when the app next starts.
