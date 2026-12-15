@@ -995,9 +995,10 @@ static void test_worst_page_fits_the_runs(void)
 #define WAIT_WHY "Answer its question first."
 static max_talk_t talk;
 
-// Round 3's alt (#5442): the app's icon and name centred in the left column, no Back chevron and no next column; the
-// pet's feet at y 316 with the state word under it; the name at y 60 with the clock (or the age) on its row at the
-// right; the words from y 150 to x 1880; the hint on the state word's row.
+// Round 3's alt (#5442), trimmed (#5455): the app's icon and name centred in the left column, no Back chevron, no next
+// column, no rail and no "Tap to talk"; the pet's feet at y 316 with the state word under it (none on Done); the name at
+// y 24 with the clock (or the age) on its row at the right; the words from y 112 to x 1880, five rows; a notice or a
+// reason on the state word's row.
 #define PAGE_RIGHT 1880
 #define NAME_Y 24
 #define LINE_Y 112
@@ -1239,8 +1240,8 @@ static void test_page_working(void)
     check_no_tap_to_talk();
     check_app_column(max_app_icon_72("orca"), "Orca", "auth-refactor");
 
-    // Nothing right of the words but the rail: no next column.
-    for (int y = 8; y < 480; y += 2)
+    // Nothing right of the words: no next column, no rail.
+    for (int y = 0; y < 480; y += 2)
         for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
     CHECK(hits.n == 2);
     check_page_hit(0, MAX_HIT_BACK, 0, 160, "auth-refactor");
@@ -1374,8 +1375,7 @@ static void test_page_done(void)
 
     const ht_run_t *name = text_at(&mx_sb_52, "flaky-e2e", 560, NAME_Y);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
-    // The state word under the pet, the turn's age on the name's row at the right; no chip.
-    // No word under the pet on a Done page (#5455): its age and its recap say it.
+    // No word under the pet on a Done page (#5455): the turn's age on the name's row and the recap say it; no chip.
     CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
     CHECK(name->x + name->w <= check_age("2m ago") - 40);
     const ht_run_t *chip[1];
@@ -1401,7 +1401,7 @@ static void test_page_done(void)
     check_app_column(max_app_icon_72("orca"), "Orca", "flaky-e2e");
 
     // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
-    // also when its sentences fit the four rows.
+    // also when its sentences fit the five rows.
     recap(d, "Fixed the flaky login test.", "Second line.");
     d->recap_cut = true;
     draw_page_at(NOW);
@@ -1693,6 +1693,24 @@ static void test_page_no_next_column(void)
         for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
+// A Failed or Resting recap of seven lines: five rows, each line its own, the fifth ending with dots (#5455).
+static void test_settled_recap_takes_five_rows(void)
+{
+    static const char *const seven[] = {"One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven."};
+    for (int k = 0; k < 2; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "a", "codex", POD_IDLE);
+        a->failed = k == 0;
+        recap_n(a, 7, seven);
+        page(a, k == 0 ? MAX_STATE_FAILED : MAX_STATE_RESTING);
+        draw_page_at(NOW);
+        const ht_run_t *rows[6];
+        CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+        for (int r = 0; r < 4; r++) CHECK(!strcmp(rows[r]->text, seven[r]) && rows[r]->y == LINE_Y + 48 * r);
+        CHECK(!strncmp(rows[4]->text, "Five.", 5) && ends_with_dots(rows[4]->text) && rows[4]->y == LINE_Y + 4 * 48);
+    }
+}
+
 // With no rail and no word on Done (#5455), each state is still told apart on its page: Working by its spinner word
 // and clock, Needs you by its yellow word and the reason it cannot talk yet, Done by its age and recap with no word,
 // Failed and Resting by their own words. Nothing is drawn on the rail's old row.
@@ -1701,7 +1719,7 @@ static void test_states_told_apart_without_the_rail(void)
     static const struct { pod_state_t pod; max_state_t max; const char *word; unsigned colour; } states[] = {
         {POD_WORKING, MAX_STATE_WORKING, "Editing", LAVENDER}, {POD_ASKING, MAX_STATE_NEEDS, "Needs you", WAIT},
         {POD_DONE, MAX_STATE_DONE, NULL, 0}, {POD_IDLE, MAX_STATE_FAILED, "Failed", FAIL},
-        {POD_IDLE, MAX_STATE_RESTING, "Resting", FAINT}};
+        {POD_IDLE, MAX_STATE_RESTING, "Resting", FAINT}, {POD_OFFLINE, MAX_STATE_OFFLINE, "Offline", FAINT}};
     for (unsigned k = 0; k < sizeof states / sizeof states[0]; k++) {
         fresh();
         pod_agent_t *a = agent(0, "a", "claude", states[k].pod);
@@ -1725,6 +1743,16 @@ static void test_states_told_apart_without_the_rail(void)
         default: check_age(NULL); break;
         }
     }
+    // A Done page with no turn's time: no word and no age; its relaxed pet and its recap say it.
+    fresh();
+    pod_agent_t *d = agent(0, "d", "claude", POD_DONE);
+    recap(d, "Fixed the flaky login test.", "Second line.");
+    page(d, MAX_STATE_DONE);
+    draw_page_at(NOW);
+    check_age(NULL);
+    CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
+    CHECK(text_at(&mx_rg_36, "Fixed the flaky login test. Second line.", 560, LINE_Y) != NULL);
+    CHECK(runs_in(160, 8, 560, 480) >= (int)pod_pet_runs("claude", POD_SCENE_RELAX));
 }
 
 // Talk starts as it always has, with no label to say so (#5455): a tap anywhere on the page right of the app column is
@@ -1857,13 +1885,22 @@ static void test_page_long_texts(void)
     page(q, MAX_STATE_NEEDS);
     draw_page_at(NOW);
     const int asked = runs_of(&mx_rg_36, rows, 6);
-    CHECK(asked >= 4 && asked <= 5);
+    CHECK(asked == 4);   // its 316 bytes fit four rows at x 560..1880
     for (int k = 0; k < asked; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
     size_t end = strlen(q->question);
     while (end && q->question[end - 1] == ' ') end--;
     const size_t last = strlen(rows[asked - 1]->text);
     CHECK(ends_with_dots(rows[asked - 1]->text) ||
           (end >= last && !strncmp(q->question + end - last, rows[asked - 1]->text, last)));
+
+    // A question of wide words: five rows, the fifth cut with dots (#5455).
+    char wide[300] = "";
+    while (strlen(wide) + 5 < sizeof wide - 1) strcat(wide, "WWWW ");
+    pod_copy_str(q->question, sizeof q->question, wide);
+    draw_page_at(NOW);
+    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+    for (int k = 0; k < 5; k++) CHECK(rows[k]->y == LINE_Y + 48 * k && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    CHECK(ends_with_dots(rows[4]->text));
 
     // A 63-byte spinner word, a 511-byte activity, six 159-byte steps, the clock at 23h 59m, a 127-byte notice.
     fresh();
@@ -4217,6 +4254,7 @@ int main(int argc, char **argv)
     test_page_resting();
     test_hint_row();
     test_page_no_next_column();
+    test_settled_recap_takes_five_rows();
     test_states_told_apart_without_the_rail();
     test_a_tap_anywhere_on_the_page_is_talk();
     test_page_long_texts();

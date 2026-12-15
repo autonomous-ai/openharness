@@ -97,7 +97,7 @@
 #define STEP_GAP 36
 #define STEPS_SHOWN 3
 #define TEXT_STEP 48
-#define TEXT_ROWS 5         // the fifth ends at y 348, above the hint row's notice or reason
+#define TEXT_ROWS 5         // the fifth ends by y 354, above the hint row's notice or reason at y 360
 
 // Talk (spec section 5).
 #define TALK_PET_X 196
@@ -789,7 +789,7 @@ static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
     steps(s, a);
 }
 
-// The paragraph's rows, walked a row at a time: rows first..first + 3 are kept in `kept`. Returns the rows.
+// The paragraph's rows, walked a row at a time: rows first..first + TEXT_ROWS - 1 are kept in `kept`. Returns the rows.
 static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_MAX])
 {
     char row[2][POD_ROW_MAX];
@@ -799,10 +799,11 @@ static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, four rows from the
-// scroll, held so the box never runs past the last row; that row ends with dots when the model cut the recap, and a
-// row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and kept in
-// one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last four. Returns the rows.
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (five)
+// rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
+// recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
+// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
+// the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
     // A 2 KB recap's paragraph is too big for the render task's stack; only the render task draws, so one buffer.
@@ -842,7 +843,7 @@ static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_
         int i = 0;
         for (; i < a->recap_lines && n < TEXT_ROWS; i++)
             n += wrap(a->recap + a->line_at[i], &mx_rg_36, WIDE_W, TEXT_ROWS - n, rows + n);
-        // Lines the four rows leave out (then n is 4), or a recap the model cut (pod_agent_t.recap_cut).
+        // Lines the five rows leave out (then n is TEXT_ROWS), or a recap the model cut (pod_agent_t.recap_cut).
         if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
     }
     for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
