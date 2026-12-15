@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DAEMON_LOG_FILE } from '../daemonState.js'
 import { buildLogBundle } from '../logBundle.js'
-import { connectionsCommand } from './command.js'
+import { asBackgroundPage, connectionsCommand } from './command.js'
 import { PageServer, rememberPage } from './page.js'
 import { Store } from './store.js'
 
@@ -14,6 +14,14 @@ const started: { stdio: unknown[] }[] = []
 const pages: PageServer[] = []
 let vault: Store
 vi.mock('../openInBrowser.js', () => ({ openInBrowser: () => {} }))
+// The background page's setup is process-wide: watched here, never installed in this test process.
+const setUp: string[] = []
+vi.mock('../log.js', async (original) => ({
+  ...(await original<typeof import('../log.js')>()),
+  ignoreLogWriteErrors: () => { setUp.push('ignoreLogWriteErrors') },
+  installTimestampedConsole: () => { setUp.push('installTimestampedConsole') },
+  exitOnFatal: (tag: string, fd: number) => { setUp.push(`exitOnFatal ${tag} ${fd}`) },
+}))
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: (_command: string, _args: string[], options: { stdio: unknown[] }) => {
@@ -39,6 +47,7 @@ describe('the page started in the background (#5437)', () => {
 
   it('writes its lines to the daemon\'s log, which the exported bundle takes, never to nowhere', async () => {
     mkdirSync(dirname(DAEMON_LOG_FILE), { recursive: true })
+    writeFileSync(DAEMON_LOG_FILE, 'the daemon\'s line\n')
     const said: string[] = []
     expect(await connectionsCommand([], { out: text => said.push(text), err: text => said.push(text) }, vault)).toBe(0)
     expect(said).toEqual(['Connections opened in the browser.\n'])
@@ -46,9 +55,33 @@ describe('the page started in the background (#5437)', () => {
     expect(started[0].stdio[0]).toBe('ignore')
     expect(typeof started[0].stdio[2]).toBe('number')
     const log = readFileSync(DAEMON_LOG_FILE, 'utf8')
+    // Appended: the daemon's lines stay.
+    expect(log.startsWith('the daemon\'s line\n')).toBe(true)
     expect(log).toContain('[connections] page answered 503: EACCES\n')
     expect(log).toContain('the page\'s output\n')
     const bundle = buildLogBundle({ logsDir: join(home, 'logs'), dataDir: dirname(DAEMON_LOG_FILE), home, version: 'test', redact: text => text })
     expect(bundle.included.some(name => name.startsWith('harness.log'))).toBe(true)
+  })
+
+  it('still opens when the log cannot be opened, and says so by the error\'s kind', async () => {
+    rmSync(DAEMON_LOG_FILE, { force: true })
+    mkdirSync(DAEMON_LOG_FILE, { recursive: true })
+    try {
+      const said: string[] = []
+      expect(await connectionsCommand([], { out: text => said.push(text), err: text => said.push(text) }, vault)).toBe(0)
+      expect(started[0].stdio).toEqual(['ignore', 'ignore', 'ignore'])
+      expect(said).toEqual(['The Harness log could not be opened (EISDIR): Connections will not be logged.', 'Connections opened in the browser.\n'])
+    } finally { rmSync(DAEMON_LOG_FILE, { recursive: true, force: true }) }
+  })
+
+  it('stamps and names the background page\'s lines, and makes a crash one line of its kind', () => {
+    setUp.length = 0
+    const io = asBackgroundPage()
+    expect(setUp).toEqual(['ignoreLogWriteErrors', 'installTimestampedConsole', 'exitOnFatal [connections page] 2'])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      io.err('A connection is being changed elsewhere. Try again.')
+      expect(warn.mock.calls).toEqual([['[connections page] A connection is being changed elsewhere. Try again.']])
+    } finally { warn.mockRestore() }
   })
 })

@@ -10,7 +10,7 @@ import * as gateway from './gateway.js'
 import { forgetPage, PageServer, rememberPage, runningPage } from './page.js'
 import { refresh, refreshDue } from './renew.js'
 import { DAEMON_LOG_FILE } from '../daemonState.js'
-import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../log.js'
+import { errorKind, exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../log.js'
 import { openInBrowser } from '../openInBrowser.js'
 import { ConnectorError, locked, RENAMED, Store, validateCode } from './store.js'
 
@@ -39,13 +39,12 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function openPage(vault: Store, io: Output): Promise<number> {
   let url = await runningPage(vault)
   if (!url) {
-    mkdirSync(dirname(DAEMON_LOG_FILE), { recursive: true })
-    const log = openSync(DAEMON_LOG_FILE, 'a')
+    const log = pageLog(io)
     try {
       const child = spawn(process.execPath, [...process.execArgv, process.argv[1], 'connections', 'serve', '--background'],
         { stdio: ['ignore', log, log], detached: true, windowsHide: true, env: process.env })
       child.unref()
-    } finally { closeSync(log) }
+    } finally { if (log !== 'ignore') closeSync(log) }
     for (let tries = 0; tries < 40 && !url; tries++) { await sleep(100); url = await runningPage(vault) }
     if (!url) { io.err('Could not open Connections.'); return 1 }
   }
@@ -54,14 +53,33 @@ async function openPage(vault: Store, io: Output): Promise<number> {
   return 0
 }
 
-async function serve(vault: Store, argv: string[], io: Output): Promise<number> {
-  if (argv.includes('--background')) {
-    // Its output is the daemon's log (openPage): stamped as the daemon's lines are, a write a full disk refuses dropped,
-    // and an error nothing caught one line of its kind, never Node's report of its message and stack.
-    ignoreLogWriteErrors()
-    installTimestampedConsole()
-    exitOnFatal('[connections page]', 2)
+/**
+ * The daemon's log, opened to append, made private as the daemon makes its folder. A log that cannot be opened does
+ * not keep Connections from opening: the page writes nowhere then, and this command says so, by the error's kind.
+ */
+function pageLog(io: Output): number | 'ignore' {
+  try {
+    mkdirSync(dirname(DAEMON_LOG_FILE), { recursive: true, mode: 0o700 })
+    return openSync(DAEMON_LOG_FILE, 'a')
+  } catch (error) {
+    io.err(`The Harness log could not be opened (${errorKind(error)}): Connections will not be logged.`)
+    return 'ignore'
   }
+}
+
+/**
+ * Set up the background page, whose output is the daemon's log (openPage): its lines stamped as the daemon's are, a
+ * write a full disk refuses dropped, and an error nothing caught one line of its kind, never Node's report of its
+ * message and stack. Returns where the command's own words go: there too, stamped and named.
+ */
+export function asBackgroundPage(): Output {
+  ignoreLogWriteErrors()
+  installTimestampedConsole()
+  exitOnFatal('[connections page]', 2)
+  return { out: () => {}, err: text => console.warn(`[connections page] ${text}`) }
+}
+
+async function serve(vault: Store, argv: string[], io: Output): Promise<number> {
   const at = argv.indexOf('--port')
   const page = new PageServer(vault)
   const port = await page.listen(at >= 0 ? Number(argv[at + 1]) || 0 : 0)
@@ -131,6 +149,7 @@ async function readKey(): Promise<string> {
 export async function connectionsCommand(argv: string[], io: Output = { out: text => process.stdout.write(text), err: text => process.stderr.write(text + '\n') },
   vault = new Store(), key: () => Promise<string> = readKey): Promise<number> {
   const [verb, ...rest] = argv
+  if (verb === 'serve' && rest.includes('--background')) io = asBackgroundPage()
   try {
     if (!verb || verb === 'open') return await openPage(vault, io)
     if (verb === 'serve') return await serve(vault, rest, io)
