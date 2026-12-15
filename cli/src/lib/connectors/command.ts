@@ -1,6 +1,7 @@
 /** `harness connections`: connect services once, for every local agent. */
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { label, services } from './catalog.js'
 import { sync } from './agents.js'
 import { addApiKey, disconnect, finish, signInFor } from './connect.js'
@@ -8,6 +9,8 @@ import { call, CallFailure, OFFICIAL_HOSTS, type Output } from './call.js'
 import * as gateway from './gateway.js'
 import { forgetPage, PageServer, rememberPage, runningPage } from './page.js'
 import { refresh, refreshDue } from './renew.js'
+import { DAEMON_LOG_FILE } from '../daemonState.js'
+import { errorKind, exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../log.js'
 import { openInBrowser } from '../openInBrowser.js'
 import { ConnectorError, locked, RENAMED, Store, validateCode } from './store.js'
 
@@ -28,13 +31,20 @@ export const connectionsUsage = `Connected services (Linear, Notion, GitHub, Goo
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-/** The page, reused while it runs, else started detached so this command returns at once. */
+/**
+ * The page, reused while it runs, else started detached so this command returns at once. Its lines (a failed sign-in's,
+ * answered.ts) go to the daemon's log, which `harness logs export` takes: appended, as the daemon's own processes
+ * write it, so the daemon's trim in place (lib/log.ts) never leaves it writing at a stale offset (#5437).
+ */
 async function openPage(vault: Store, io: Output): Promise<number> {
   let url = await runningPage(vault)
   if (!url) {
-    const child = spawn(process.execPath, [...process.execArgv, process.argv[1], 'connections', 'serve', '--background'],
-      { stdio: 'ignore', detached: true, windowsHide: true, env: process.env })
-    child.unref()
+    const log = pageLog(io)
+    try {
+      const child = spawn(process.execPath, [...process.execArgv, process.argv[1], 'connections', 'serve', '--background'],
+        { stdio: ['ignore', log, log], detached: true, windowsHide: true, env: process.env })
+      child.unref()
+    } finally { if (log !== 'ignore') closeSync(log) }
     for (let tries = 0; tries < 40 && !url; tries++) { await sleep(100); url = await runningPage(vault) }
     if (!url) { io.err('Could not open Connections.'); return 1 }
   }
@@ -43,12 +53,40 @@ async function openPage(vault: Store, io: Output): Promise<number> {
   return 0
 }
 
+/**
+ * The daemon's log, opened to append, made private as the daemon makes its folder. A log that cannot be opened does
+ * not keep Connections from opening: the page writes nowhere then, and this command says so, by the error's kind.
+ */
+function pageLog(io: Output): number | 'ignore' {
+  try {
+    mkdirSync(dirname(DAEMON_LOG_FILE), { recursive: true, mode: 0o700 })
+    return openSync(DAEMON_LOG_FILE, 'a')
+  } catch (error) {
+    io.err(`The Harness log could not be opened (${errorKind(error)}): Connections will not be logged.`)
+    return 'ignore'
+  }
+}
+
+/**
+ * Set up the background page, whose output is the daemon's log (openPage): its lines stamped as the daemon's are, a
+ * write a full disk refuses dropped, and an error nothing caught one line of its kind, never Node's report of its
+ * message and stack. Returns where the command's own words go: its errors there too, stamped and named; its output (the
+ * page's address, with the key that opens it) nowhere.
+ */
+export function asBackgroundPage(): Output {
+  ignoreLogWriteErrors()
+  installTimestampedConsole()
+  exitOnFatal('[connections page]', 2)
+  return { out: () => {}, err: text => console.warn(`[connections page] ${text}`) }
+}
+
 async function serve(vault: Store, argv: string[], io: Output): Promise<number> {
   const at = argv.indexOf('--port')
   const page = new PageServer(vault)
   const port = await page.listen(at >= 0 ? Number(argv[at + 1]) || 0 : 0)
   locked(vault.root, () => rememberPage(vault, port, page.key))
-  if (!argv.includes('--background')) io.out(`${page.origin}/#${page.key}\n`)
+  // Its key opens the page: in the background (asBackgroundPage) nothing is written, so the log never holds it.
+  io.out(`${page.origin}/#${page.key}\n`)
   try { await page.serveUntilIdle() } finally { try { forgetPage(vault, port, page.key) } catch { /* Gone already. */ } }
   return 0
 }
@@ -113,6 +151,7 @@ async function readKey(): Promise<string> {
 export async function connectionsCommand(argv: string[], io: Output = { out: text => process.stdout.write(text), err: text => process.stderr.write(text + '\n') },
   vault = new Store(), key: () => Promise<string> = readKey): Promise<number> {
   const [verb, ...rest] = argv
+  if (verb === 'serve' && rest.includes('--background')) io = asBackgroundPage()
   try {
     if (!verb || verb === 'open') return await openPage(vault, io)
     if (verb === 'serve') return await serve(vault, rest, io)
