@@ -97,35 +97,8 @@ fi
 
 METADATA_PATH="${STAGING_PREFIX}/desktop/metadata.json"
 METADATA_URI="gs://${GCS_BUCKET}/${METADATA_PATH}"
-if exists "$METADATA_URI"; then
-  generation="$(gcloud storage objects describe "$METADATA_URI" --format='value(generation)')" || {
-    echo "error: could not observe the generation of $METADATA_URI; nothing was uploaded" >&2
-    exit 1
-  }
-  [[ "$generation" =~ ^[1-9][0-9]*$ ]] || {
-    echo "error: invalid generation for $METADATA_URI; nothing was uploaded" >&2
-    exit 1
-  }
-  gcloud storage cp "${METADATA_URI}#${generation}" "$WORK/metadata.json" >/dev/null || {
-    echo "error: could not fetch observed metadata generation $generation; nothing was uploaded" >&2
-    exit 1
-  }
-else
-  generation=0
-  printf '{}' > "$WORK/metadata.json"
-fi
-
-node --input-type=module - "$REPO/cli/scripts/lib/runtimeManifest.mjs" "$WORK/metadata.json" "$WORK/entries.json" "$WORK/metadata.next.json" <<'JS'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
-const [lib, src, entries, dst] = process.argv.slice(2)
-const { readDocument, mergeKey } = await import(pathToFileURL(lib).href)
-let document = readDocument(src)
-for (const [key, value] of Object.entries(JSON.parse(readFileSync(entries, 'utf8')))) {
-  document = mergeKey(document, key, value)
-}
-writeFileSync(dst, JSON.stringify(document, null, 2) + '\n')
-JS
+# The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
+fetch_manifest "$METADATA_URI" "$WORK/metadata.json" metadata.json
 
 for i in 0 1 2; do
   arch="${ARCHES[$i]}"
@@ -150,9 +123,9 @@ for i in 0 1 2; do
   fi
 done
 
-if ! gcloud storage cp --if-generation-match="$generation" --content-type=application/json \
-    --cache-control='no-cache, no-store, must-revalidate' "$WORK/metadata.next.json" "$METADATA_URI"; then
-  echo "error: metadata changed or write result is unknown; all three files uploaded. Inspect staging and publish a new version." >&2
+# Written over the generation it was read at, and read and merged again when another publish got there first (#5421).
+if ! python3 -I "$REPO/scripts/gcs_manifest.py" "$METADATA_URI" keys "$WORK/entries.json"; then
+  echo "error: the manifest was not written (the reason is above); all three files uploaded. A rerun with the same files keeps them and writes the manifest." >&2
   exit 1
 fi
 echo ">> published Windows desktop $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

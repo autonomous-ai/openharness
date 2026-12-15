@@ -245,7 +245,7 @@ class WindowsStagingTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.copy("desktop/scripts/publish-desktop-windows-staging.sh", "cli/scripts/lib/gcs.sh",
-                  "cli/scripts/lib/runtimeManifest.mjs", "scripts/gcs_put_once.py")
+                  "cli/scripts/lib/runtimeManifest.mjs", "scripts/gcs_put_once.py", "scripts/gcs_manifest.py")
         (self.tree / "desktop/scripts/check-windows-zip.py").write_text("")
         self.files = self.root / "files"
         self.files.mkdir()
