@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -71,8 +71,6 @@ function setup(over: Setup = {}) {
   const tabs = over.tabs ?? [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }, { machineId: 'm2', agentId: 'phone' }] }]
   const directory = { revision: 4, machines: [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }], tabs }
   const delivered: Array<[string, string, string]> = []
-  /** The deliveries the core was asked to make quietly: a turn they start is not the person's (core/api.ts). */
-  const quiet: string[] = []
   const windows: Array<Record<string, unknown>> = []
   const deliveryListeners = new Set<(event: TurnDelivery) => void>()
   const noticeListeners = new Set<(notice: BackendNotice) => void>()
@@ -99,7 +97,7 @@ function setup(over: Setup = {}) {
       ...(over.activity ? { activity: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, over.activity?.[id] ?? 'idle'])) } : {}),
     },
     turns: {
-      deliver: (agentId, text, id, options) => { delivered.push([agentId, text, id]); if (options?.quiet) quiet.push(id) },
+      deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) },
       onDelivery: (listener) => { deliveryListeners.add(listener); return () => deliveryListeners.delete(listener) },
     },
     account: {
@@ -121,7 +119,7 @@ function setup(over: Setup = {}) {
     return answer
   }
   return {
-    service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
+    service, ask, delivered, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
     inbox: new PaneInbox(join(root, 'inbox-root')),
     tick: (ms: number) => { clock += ms },
     /** The account's switch as this computer keeps it, as the person turns Agent Messages on or off: read at the

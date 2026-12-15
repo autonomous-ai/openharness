@@ -2243,7 +2243,7 @@ export function addressOf(caller: Caller): string {
 
 /**
  * Whether the person lets agents start harnesses (`agents-start-agents`), or tell the ones they started
- * (`agents-tell-agents`), as this machine keeps the account's experiments. Every limit still holds.
+ * (`agents-tell-agents`), as this machine keeps the account's experiments.
  */
 const startsOn = (dataDir: string): boolean => readAgentSettings(dataDir).agentsStartAgents
 const tellsOn = (dataDir: string): boolean => readAgentSettings(dataDir).agentsTellAgents

@@ -767,7 +767,7 @@ describe('the log under both ends\' tabs (the spec\'s section 3, "The log")', ()
     // docs is in no tab of the account; its computer names builder's tab, one this computer keeps for its own words, and
     // one no tab has.
     const t = setup({ machineId: 'm2' })
-    for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'hachi'], ['m0000a04', 'f'.repeat(32)]]) {
+    for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'told'], ['m0000a04', 'f'.repeat(32)]]) {
       const message = handed({ id, tabId, from: { ...docs, name: 'docs-docs', engine: 'claude', machine: 'studio' } })
       expect(await t.ask({ action: 'deliver', message }, STUDIO))
         .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })

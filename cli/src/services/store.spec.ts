@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -32,9 +32,11 @@ describe('the store service', () => {
   it('prepares the release-owned harnesses before answering requests, with no Hachi among them (#5466)', () => {
     // An account whose switch this computer still keeps on changes nothing.
     const dataDir = mkdtempSync(join(tmpdir(), 'store-'))
-    setAgentSettingsForTest(dataDir, { hachi: true } as Partial<AgentSettings>)
-    const { deps } = setup({}, dataDir)
-    expect(deps.prepare).toHaveBeenCalledExactlyOnceWith()
+    try {
+      setAgentSettingsForTest(dataDir, { hachi: true } as Partial<AgentSettings>)
+      const { deps } = setup({}, dataDir)
+      expect(deps.prepare).toHaveBeenCalledExactlyOnceWith()
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
   })
   it('sets up again what the move left, after it puts the built-ins in place', () => {
     const order: string[] = []

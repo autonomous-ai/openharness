@@ -833,7 +833,7 @@ function keep(open) {
 const age = (s) => s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h'
 const HARNESSES = join(dirname(REC), ${JSON.stringify(HARNESSES)})
 const USAGE = ${JSON.stringify({ new: NEW_USAGE, wait: WAIT_USAGE, show: SHOW_USAGE, tell: TELL_USAGE, close: CLOSE_USAGE, ps: PS_USAGE })}
-const VALUED = ['--machine', '--mode', '--task', '--prompt', '--name', '--model', '--local', '--repo', '--acu-limit', '--goal', '--program-token-file', '--chars', '--timeout']
+const VALUED = ['--machine', '--mode', '--task', '--prompt', '--name', '--model', '--local', '--repo', '--acu-limit', '--program-token-file', '--chars', '--timeout']
 const clip = (text, max) => text.length > max ? text.slice(0, max - 1) + '…' : text
 const none = (name) => console.error('No harness named "' + name + '" on this machine. ' + String.fromCharCode(96) + 'harness ps' + String.fromCharCode(96) + ' lists them.')
 const waitNext = (name) => console.log('Next: harness wait ' + name + '  (until it has answered; then read it: harness show ' + name + ')')

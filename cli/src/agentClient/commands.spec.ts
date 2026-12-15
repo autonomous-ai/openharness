@@ -7,7 +7,7 @@ import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
-import { Ledger, ledgerPath } from './ledger.js'
+import { Ledger, ledgerPath, type Starter } from './ledger.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
@@ -1637,6 +1637,17 @@ describe('harness new, run by an agent', () => {
     on.pending!('m', { creationId: 'c1', name: 'api-fix', engine: 'codex' })
     await on.created('m', { id: 'kid', name: 'api-fix' }, 'c1')
     expect(new Ledger(ledgerPath(dir)).parentOf({ machineId: 'm', agentId: 'kid' })?.by).toEqual({ machineId: 'm', agentId: 'hachi', name: 'hachi', engine: 'claude' })
+  })
+
+  it('refuses a start while agents-start-agents is off to a caller an older release marked Hachi in the ledger', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('hachi', { engine: 'claude' }), frame('kid')]
+    // The line as an older release wrote a start by Hachi, and the settings as its sync left them (#5466).
+    new Ledger(ledgerPath(dir)).append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'hachi', name: 'hachi', engine: 'claude', hachi: true } as Starter,
+      child: { machineId: 'm', agentId: 'kid', name: 'kid' } })
+    setAgentSettingsForTest(dir, { agentsStartAgents: false, hachi: true } as Partial<AgentSettings>)
+    const origin = (await agentOrigin(harness(d, { pane: '%hachi' }).deps))!
+    await expect(origin.check()).rejects.toMatchObject({ code: 'TURNED_OFF', message: AGENTS_START_AGENTS_OFF })
   })
 
   it('names its own harness as the one that started the new one; an agent outside Harness names none', async () => {
