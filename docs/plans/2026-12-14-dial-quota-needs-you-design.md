@@ -95,6 +95,13 @@ openai/codex#12299. No real account's quota.
 - **Clears:** a pane's `turn_started` card, the agent's deletion, an outside agent's observed `turn-start` or
   `session-end` (`caller` in `port.observed`) or its leaving every list (a crash ends no session), ✕ on a dial
   (`needs.ignore(id, 'pane')`), and a Reply that reached.
+- **Not the stopped turn's own start told after it.** The core tells a failed turn as it reads it (`announceTurnAborted`),
+  and the recaps in the edge process tell that turn's `turn_started`, working cards and end a round trip later: a turn
+  whose start and failure the core read at once (a Codex rollout written in one go) reaches the devices failed first.
+  An error card of an agent whose last card was no turn under way marks it (`startsBehind`, `services/devices.ts`): the
+  next `turn_started` within `QUOTA_TURN_MS` is that turn's own and clears nothing, and its working cards until that
+  turn's end are dropped, so no dial shows it working again and its failure stays its last turn. Any failed turn, a quota
+  stop's or not. Found on Ken's round dial (2026-12-15): Codex's row was told, then closed by its own late start.
 
 ### D3. Codex: the core's error card, read in the devices; the core rule removed
 
@@ -200,6 +207,8 @@ which AGENTS.md lists as unmaintained (change only to remove). Noted in the PR's
 ### D7. Measures
 
 One log line a quota stop, fixed words only: `[device] quota · <engine> · <kind> · rang|quiet|same|unlisted`.
+And one as its row goes, so a row that left the dials is seen: `[device] quota · closed · turn|ended|deleted|left|replied`
+(✕ is `cable: needs.ignore · pane`).
 
 ## Left to the builder
 

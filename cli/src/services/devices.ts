@@ -2458,6 +2458,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       void cable.syncNeeds()
     })
   }
+  /** That agent's quota row goes ([id]: only while it is that row), for [why]: said in fixed words, as its making is, so a
+   *  row that left the dials is seen in the log (#5343). */
+  const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied', id?: string): void => {
+    if (!needs.quotaClosed(agentId, id)) return
+    log(`[device] quota · closed · ${why}`)
+    needsChanged()
+  }
   /** The waiting cards' counts (docs/plans/2026-12-01-waiting-answered-counts-design.md) told before the core's first view,
    *  which says whether this computer is signed in: most are cards aged out while the devices were down, told as the desk
    *  below is built. Held for that view, as many as the desk holds cards, and counted on its day. */
@@ -2558,7 +2565,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     send: (agentId, text, what, tell) => cableHost.sendTurn(agentId, text, what, tell),
     clock: Date.now,
     // The words reached: its quota row goes from every dial (#5343), so a press again after a reconnect finds none.
-    quotaReplied: (agentId, id) => { if (needs.quotaClosed(agentId, id)) needsChanged() },
+    quotaReplied: (agentId, id) => quotaGone(agentId, 'replied', id),
   })
   /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep
    *  their waits, for its leaving answers none of its asks (Ken, 2026-12-07; a plain card since
@@ -2755,7 +2762,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open, and its quota
       // stop's row nobody left to answer (#5343).
       failureOpened(id)
-      if (needs.quotaClosed(id)) needsChanged()
+      quotaGone(id, 'left')
     }
     for (const entry of entries) {
       const { agent } = entry
@@ -4056,6 +4063,32 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
     needsChanged()
   }
+  /** The agents whose turn the core told failed before its start was told (#5343), at most FAILED_KEPT. The core tells a
+   *  failure as it reads it (core/turns/funnel.ts announceTurnAborted), and the recaps in the edge process tell that turn's
+   *  start, its working cards and its end (services/recaps.ts), a round trip later: a turn whose start and failure the core
+   *  read at once, as a Codex rollout written in one go, is told failed first. Its own start is then no next turn, and its
+   *  working cards no work. [at]: when the failure came (monotonic): within QUOTA_TURN_MS, as that round trip takes
+   *  milliseconds and the recaps may tell none of it. [heard]: its start came, and the next start is another turn's. */
+  const startsBehind = new Map<string, { at: number; heard: boolean }>()
+  /** That agent's turn failed: before its start was told, unless its last card was of a turn under way. */
+  const failedAhead = (agentId: string): void => {
+    startsBehind.delete(agentId)
+    const state = cableHost.harness.stateOf(agentId)
+    if (state === 'working' || state === 'needs-you') return
+    startsBehind.set(agentId, { at: monotonic(), heard: false })
+    if (startsBehind.size > FAILED_KEPT) startsBehind.delete(startsBehind.keys().next().value!)
+  }
+  /** Whether that start or working card is of a turn the core told failed before it. */
+  const behindEnd = (agentId: string, kind: 'start' | 'working'): boolean => {
+    const behind = startsBehind.get(agentId)
+    if (!behind) return false
+    if (monotonic() - behind.at > QUOTA_TURN_MS || (kind === 'start' && behind.heard)) {
+      startsBehind.delete(agentId)
+      return false
+    }
+    if (kind === 'start') behind.heard = true
+    return behind.heard
+  }
   /** A card bound for the devices, translated once for the cable. */
   const toCable = (frame: Record<string, unknown>): void => {
     // A question, its close and a turn's card each also move the agent on the dial's list with no window (hosts/harness.ts).
@@ -4086,6 +4119,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
+      const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
@@ -4098,7 +4132,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         reaskNotice(agentId)
       }
       // A quota stop's row goes with it, as an answered question's: the person, Reply or the agent's own resume started it.
-      if (needs.quotaClosed(agentId)) needsChanged()
+      // Not with the start of the turn that stopped, told after its failure.
+      if (!over) quotaGone(agentId, 'turn')
       endReplies(ran.agentId, false)
       stats.take(ran.agentId)
       if (cable.wantsStats()) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
@@ -4111,7 +4146,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needs.quotaClosed(gone.payload.agentId); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -4122,6 +4157,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log(`[cable] tee ${(frame as { payload?: { kind?: string } }).payload?.kind ?? '?'} → ${event ? 'sent' : 'ignored'}`)
     }
     if (!event) return
+    if (!event.subagent) {
+      // Read before this card is noted: whether its turn's start was told.
+      if (event.kind === 'error') failedAhead(event.agentId)
+      else if (event.kind !== 'processing') startsBehind.delete(event.agentId)
+      // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
+      else if (behindEnd(event.agentId, 'working')) return
+    }
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     // A turn that failed on its account's quota is its agent's Needs you row, in place of the failed-turn card on the dials
@@ -4441,7 +4483,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           clearCard(caller)
           reminder.turnMarked(caller)
           // Its quota stop is over too (#5343): whoever started this turn, or the session ended.
-          if (needs.quotaClosed(caller)) needsChanged()
+          quotaGone(caller, event.event === 'session-end' ? 'ended' : 'turn')
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
         // card goes, as before; its waiting cards stay until it closes them (rule 5). None goes while a card's words are on

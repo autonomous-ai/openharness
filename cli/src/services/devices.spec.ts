@@ -12840,6 +12840,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const { port } = devices({ core: codexPane() })
         port.swarms(null)
         await plugged([NEEDS], async ([needs]) => {
+          // Its turn was told under way before it failed.
+          port.card(processing())
           port.card(failed(AT_TIME))
           await vi.advanceTimersByTimeAsync(0)
           expect(items(framed(needs, 'needs').at(-1))).toHaveLength(1)
