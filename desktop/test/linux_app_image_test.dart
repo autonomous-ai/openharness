@@ -289,6 +289,26 @@ void main() {
     );
   }, skip: posixHome);
 
+  test('an AppImage no longer where it started is never written in', () async {
+    // The install move renamed it (install_move.dart): the entry is the
+    // renamed copy's to write, when it starts.
+    final moved = '$home/.local/opt/Harness.AppImage';
+    await launch(moved);
+    File(moved).renameSync('$home/.local/opt/Tim.AppImage');
+    final before = entry().readAsStringSync();
+    await registerAppImageLauncher(
+      environment: {'APPIMAGE': moved, 'HOME': home},
+      executable: '$bundle/harness',
+    );
+    expect(entry().readAsStringSync(), before);
+    entry().deleteSync();
+    await registerAppImageLauncher(
+      environment: {'APPIMAGE': moved, 'HOME': home},
+      executable: '$bundle/harness',
+    );
+    expect(entry().existsSync(), isFalse);
+  }, skip: posixHome);
+
   test('not started from an AppImage, nothing is written', () async {
     await registerAppImageLauncher(
       environment: {'HOME': home},

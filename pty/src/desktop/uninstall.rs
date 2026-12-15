@@ -583,7 +583,12 @@ fn schedule_at(
 ) -> Result<(), String> {
     check_chain(install, false)?;
     check_chain(&place.temp, false)?;
-    let stamp = format!("{}-{}", system.pid(), system.now_ms());
+    // The folder's name too: an uninstall removes a Tim and a legacy folder within the same millisecond.
+    let folder = install
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| format!("{} has no folder name", install.display()))?;
+    let stamp = format!("{}-{}-{folder}", system.pid(), system.now_ms());
     let script = place
         .temp
         .join(format!("harness-desktop-uninstall-{stamp}.cmd"));
@@ -707,22 +712,40 @@ fn finish_removal(prepared: &Prepared, system: &mut impl System, problems: &mut 
     }
 }
 pub fn main(paths: &Paths, system: &mut impl System) -> i32 {
-    main_at(&target(paths), &ScriptPlace::current(), system)
+    main_at(&targets(paths), &ScriptPlace::current(), system)
 }
 
-/// What an uninstall removes: the install it runs from when that is a legacy one that never moved (its Settings
-/// entry still names it), otherwise the Tim install.
-pub fn target(paths: &Paths) -> Paths {
-    match super::legacy::legacy_install(paths) {
-        Some(legacy) if super::same_folder(&paths.own, &legacy) => Paths {
-            install: legacy,
-            ..paths.clone()
-        },
-        _ => paths.clone(),
+/// What an uninstall removes, from whichever of the two it runs: the Tim install, and a legacy install beside it
+/// (one that never moved, one mid-move, or what is left of one being removed), each with its own shortcut. A legacy
+/// install alone is the only one.
+pub fn targets(paths: &Paths) -> Vec<Paths> {
+    let legacy = super::legacy::leftover(paths);
+    let mut targets = Vec::new();
+    if legacy.is_none() || paths.install.is_dir() {
+        targets.push(paths.clone());
     }
+    targets.extend(legacy.map(|legacy| Paths {
+        install: legacy,
+        ..paths.clone()
+    }));
+    targets
 }
-fn main_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 {
-    match prepare(paths, place).and_then(|prepared| run_steps(prepared, system)) {
+/// Every target is checked before any is touched, and the person is told once.
+fn main_at(targets: &[Paths], place: &ScriptPlace, system: &mut impl System) -> i32 {
+    let steps = targets
+        .iter()
+        .map(|paths| prepare(paths, place))
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|all| {
+            all.into_iter()
+                .map(|prepared| run_steps(prepared, system))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map(|steps| {
+            let (prepared, problems): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+            (prepared, problems.concat())
+        });
+    match steps {
         Ok((prepared, mut problems)) => {
             let good = problems.is_empty();
             let text = if good {
@@ -737,7 +760,9 @@ fn main_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 
             // MessageBox may stay open indefinitely; start the bounded launcher wait only after it closes.
             system.say(&format!("{text}\n\n{FINAL_MESSAGE}"));
             let prior = problems.len();
-            finish_removal(&prepared, system, &mut problems);
+            for prepared in &prepared {
+                finish_removal(prepared, system, &mut problems);
+            }
             if problems.len() > prior {
                 system.say(&format!(
                     "Tim could not be fully removed: {}.\n\n{FINAL_MESSAGE}",
@@ -826,7 +851,7 @@ mod tests {
             dialog_dismissed: false,
             script_attempted: false,
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_OK);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_OK);
         assert!(system.script_attempted);
         assert_eq!(system.fake.said.len(), 1);
     }
@@ -842,7 +867,7 @@ mod tests {
             dialog_dismissed: false,
             script_attempted: false,
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_FAILED);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_FAILED);
         assert!(system.script_attempted);
         assert_eq!(system.fake.said.len(), 2);
         assert!(system.fake.said[1].contains("Windows did not start the step"));
@@ -885,7 +910,7 @@ mod tests {
             fail_delete: true,
             ..Fake::default()
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_FAILED);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_FAILED);
         assert!(system.said[0].contains("HKEY_CURRENT_USER"));
         assert!(system.said[0].ends_with(FINAL_MESSAGE));
     }
@@ -1004,7 +1029,7 @@ mod tests {
         let World { _dir, paths, place } = world();
         let script = place
             .temp
-            .join("harness-desktop-uninstall-4242-1001000.cmd");
+            .join("harness-desktop-uninstall-4242-1001000-Harness.cmd");
         fs::write(&script, b"keep").unwrap();
         assert!(schedule_final_removal(&paths.install, &place, &mut Fake::default()).is_err());
         assert_eq!(fs::read(script).unwrap(), b"keep");
@@ -1576,7 +1601,7 @@ mod tests {
     fn main_ends_with_the_line_about_the_cli() {
         let World { _dir, paths, place } = world();
         let mut system = Fake::default();
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_OK);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_OK);
         assert!(system.said[0].ends_with(FINAL_MESSAGE), "{:?}", system.said);
     }
 
@@ -1730,13 +1755,60 @@ mod tests {
             install: paths.install.with_file_name("Tim"),
             ..paths.clone()
         };
-        assert_eq!(target(&tim).install, paths.install);
-        // From the Tim install, the Tim install.
-        let moved = Paths {
+        let installs = |paths: &Paths| -> Vec<PathBuf> {
+            targets(paths).into_iter().map(|target| target.install).collect()
+        };
+        assert_eq!(installs(&tim), vec![paths.install.clone()]);
+        // A Tim install alone, from itself: the Tim install.
+        let alone = Paths {
             own: tim.install.clone(),
             ..tim.clone()
         };
-        assert_eq!(target(&moved).install, tim.install);
+        fs::remove_dir_all(&paths.install).unwrap();
+        fs::create_dir_all(&tim.install).unwrap();
+        assert_eq!(installs(&alone), vec![tim.install.clone()]);
+    }
+
+    #[test]
+    fn an_uninstall_mid_move_removes_both_installs_and_their_entries() {
+        let World { _dir, paths, place } = world();
+        // The legacy install runs it while a Tim install is beside it, the move not finished.
+        let tim = paths.install.with_file_name("Tim");
+        fs::create_dir_all(tim.join("app").join("1.2.3")).unwrap();
+        fs::write(tim.join("Tim.exe"), b"").unwrap();
+        for own in [paths.install.clone(), tim.clone()] {
+            let paths = Paths {
+                own,
+                install: tim.clone(),
+                ..paths.clone()
+            };
+            // Each run's own temp folder: a fresh Fake's steps are named as the last one's were.
+            let place = ScriptPlace {
+                temp: place.temp.join(paths.own.file_name().unwrap()),
+                system_root: place.system_root.clone(),
+            };
+            fs::create_dir_all(&place.temp).unwrap();
+            fs::write(paths.programs.join("Harness.lnk"), b"").unwrap();
+            fs::write(paths.programs.join("Tim.lnk"), b"").unwrap();
+            let mut system = Fake::default();
+            let code = main_at(&targets(&paths), &place, &mut system);
+            assert_eq!(code, EXIT_OK, "{:?}", system.said);
+            let physical = |path: &Path| batch_path(&fs::canonicalize(path).unwrap()).unwrap();
+            let legacy = paths.install.with_file_name("Harness");
+            assert_eq!(system.quit, vec![physical(&tim), physical(&legacy)]);
+            assert!(!paths.programs.join("Tim.lnk").exists());
+            assert!(!paths.programs.join("Harness.lnk").exists());
+            assert!(system.deleted.contains(&(
+                paths.registry.clone(),
+                registry::UNINSTALL_KEY.to_owned()
+            )));
+            assert_eq!(system.scripts.len(), 2, "each folder goes");
+            for folder in [&tim, &legacy] {
+                let removal = format!("rmdir /s /q \"{}\"", physical(folder).display()).replace('%', "%%");
+                assert!(system.scripts.iter().any(|(_, text)| text.contains(&removal)));
+            }
+            assert_eq!(system.said.len(), 1, "{:?}", system.said);
+        }
     }
 
     #[test]

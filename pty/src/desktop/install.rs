@@ -268,6 +268,14 @@ pub fn run(
 ) -> Result<Outcome, String> {
     let mut version = source_version(paths)?;
     launch::wait_for_replaced(wait_pid, system)?;
+    // An open legacy app would take Tim's start (one app per person) and Tim would never draw the window that
+    // finishes the move, so it quits first; the one handing itself over has already exited.
+    let moving = super::legacy::moving(paths);
+    if let Some(legacy) = super::legacy::legacy_install(paths).filter(|_| !moving) {
+        system.quit_app(&legacy, QUIT_WAIT).map_err(|err| {
+            format!("could not quit the Tim that is open: {err}. Close it and try again")
+        })?;
+    }
     if !paths
         .install
         .try_exists()
@@ -311,9 +319,9 @@ pub fn run(
         Outcome::NewerInstalled { installed, .. } => installed.clone(),
         Outcome::Installed { version } | Outcome::AlreadyInstalled { version } => version.clone(),
     };
-    // Beside a legacy install, the entry points stay on its launcher, which works, until Tim has drawn a window from
-    // its new folder; then `--finish-move` switches them (legacy.rs).
-    if super::legacy::legacy_install(paths).is_none() {
+    // A legacy install handing itself over keeps its entry points, which work, until Tim has drawn a window from its
+    // new folder; then `--finish-move` switches them (legacy.rs). Any other install is Tim's at once.
+    if !moving {
         register(paths, &registered, system)?;
     }
     Ok(outcome)
@@ -342,9 +350,17 @@ pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i
     match &outcome {
         Outcome::Installed { version } => launch::log(&paths.install, &format!("installed {version}")),
         Outcome::AlreadyInstalled { .. } => {}
-        Outcome::NewerInstalled { zip, installed } => system.say(&format!(
-            "This copy of Tim is version {zip}, older than the Tim {installed} already on this PC. The installed Tim opens instead."
-        )),
+        Outcome::NewerInstalled { zip, installed } => {
+            let text = format!(
+                "This copy of Tim is version {zip}, older than the Tim {installed} already on this PC. The installed Tim opens instead."
+            );
+            // A hand-over nobody asked for is not worth a dialog.
+            if super::legacy::moving(paths) {
+                launch::log(&paths.install, &text);
+            } else {
+                system.say(&text);
+            }
+        }
     }
     match system.start_app(&paths.launcher(), &paths.install, &[]) {
         Ok(_) => EXIT_OK,

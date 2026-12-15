@@ -356,9 +356,11 @@ pub fn no_launcher(launcher: &str) -> String {
     format!("The download has no {launcher}, so it is not the Tim app.")
 }
 
-pub fn install_stopped(code: i32, local_app_data: &str) -> String {
+/// Where [launcher] logs: the folder it installs, Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+pub fn install_stopped(code: i32, launcher: &str, local_app_data: &str) -> String {
+    let folder = if launcher == LEGACY_LAUNCHER { "Harness" } else { "Tim" };
     format!(
-        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Tim under {local_app_data}."
+        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\{folder} under {local_app_data}."
     )
 }
 
@@ -566,8 +568,13 @@ mod tests {
         assert_eq!(no_launcher(LAUNCHER), "The download has no Tim.exe, so it is not the Tim app.");
         assert_eq!(no_launcher(LEGACY_LAUNCHER), "The download has no Harness.exe, so it is not the Tim app.");
         assert_eq!(
-            install_stopped(2, r"C:\Users\n\AppData\Local"),
+            install_stopped(2, LAUNCHER, r"C:\Users\n\AppData\Local"),
             r"Tim's installer stopped (exit code 2). Its log is launch.log, in Programs\Tim under C:\Users\n\AppData\Local."
+        );
+        // Before the bridge, the old keys' Harness.exe installs, and logs, in Programs\Harness.
+        assert_eq!(
+            install_stopped(2, LEGACY_LAUNCHER, r"C:\Users\n\AppData\Local"),
+            r"Tim's installer stopped (exit code 2). Its log is launch.log, in Programs\Harness under C:\Users\n\AppData\Local."
         );
     }
 

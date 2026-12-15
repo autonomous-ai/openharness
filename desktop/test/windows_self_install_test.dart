@@ -166,6 +166,19 @@ void main() {
       },
     );
 
+    test(
+      'a legacy folder whose removal began is finished with, whatever is left',
+      () async {
+        final exe = layout(install, '1.2.3');
+        started_(install, '1.2.3');
+        // The removal stopped at a file still open: Harness.exe went.
+        Directory(p.join(legacy, 'app', '1.2.2')).createSync(recursive: true);
+        File(p.join(install, 'legacy-removal')).writeAsStringSync('');
+        expect(await subject(exe).finishMove(), isTrue);
+        expect(started.single.$2, ['--finish-move']);
+      },
+    );
+
     test('nothing to finish before its first window, without a legacy install, '
         'or away from the Tim install', () async {
       final exe = layout(install, '1.2.3');

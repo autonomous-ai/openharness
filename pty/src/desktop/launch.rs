@@ -1,4 +1,4 @@
-//! The launch path: `Harness.exe [--wait-pid <pid>] [<link>...]` starts `app\<current>\harness-desktop.exe` from its
+//! The launch path: `Tim.exe [--wait-pid <pid>] [<link>...]` starts `app\<current>\harness-desktop.exe` from its
 //! version folder with the same arguments, records the start and exits. rollback.rs decides when to go back;
 //! an install-scoped OS guard serializes its history with folder replacement. Diagnostics go to `launch.log`
 //! beside the launcher, kept to [LOG_MAX_BYTES].
@@ -36,7 +36,8 @@ pub fn log(root: &Path, message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let prefix = format!("{seconds} Harness.exe: ");
+    // Tim.exe, or Harness.exe in an install from before Tim: the log is beside it either way.
+    let prefix = format!("{seconds} launcher: ");
     let budget = LOG_MAX_BYTES as usize / 2 - prefix.len() - 4;
     let mut from = message.len().saturating_sub(budget);
     while !message.is_char_boundary(from) {
@@ -289,7 +290,7 @@ pub fn run(root: &Path, wait_pid: Option<u32>, args: &[OsString], system: &mut i
     if !wait_before_launch(root, wait_pid, system) {
         return EXIT_FAILED;
     }
-    run_after_wait(root, args, None, system)
+    run_after_wait(root, args, None, true, system)
 }
 
 fn go_back(root: &Path, to: &str, guard: &HistoryGuard) -> io::Result<()> {
@@ -300,10 +301,13 @@ fn go_back(root: &Path, to: &str, guard: &HistoryGuard) -> io::Result<()> {
 
 /// Dispatch and public run have already waited. Acquire once before healing and
 /// keep the history/folder decision protected through spawn and recording.
+/// Without [count_start] the start is not recorded: one that proves nothing about
+/// the version (a legacy app mid-move hands it to Tim, legacy.rs) never rolls it back.
 pub(super) fn run_after_wait(
     root: &Path,
     args: &[OsString],
     heal_registry: Option<&str>,
+    count_start: bool,
     system: &mut impl System,
 ) -> i32 {
     if matches!(fs::metadata(root), Err(error) if error.kind() == io::ErrorKind::NotFound) {
@@ -351,7 +355,7 @@ pub(super) fn run_after_wait(
                 return match system.start_app(&exe, &dir, args) {
                     Ok((pid, created)) => {
                         log(root, &format!("started {version} (process {pid})"));
-                        if record != Record::Keep {
+                        if count_start && record != Record::Keep {
                             let start = Start {
                                 version,
                                 at_ms: history.now_ms,
@@ -507,7 +511,7 @@ mod tests {
             "{}",
             text.len()
         );
-        assert!(text.starts_with('x') && text.ends_with("Harness.exe: the newest line\n"));
+        assert!(text.starts_with('x') && text.ends_with("launcher: the newest line\n"));
     }
 
     #[test]
@@ -521,7 +525,7 @@ mod tests {
         log(dir.path(), "afterwards");
         let text = fs::read_to_string(dir.path().join(LOG)).unwrap();
         assert!(text.len() as u64 <= LOG_MAX_BYTES, "{}", text.len());
-        assert!(text.contains(" newest\n") && text.ends_with("Harness.exe: afterwards\n"));
+        assert!(text.contains(" newest\n") && text.ends_with("launcher: afterwards\n"));
     }
     #[test]
     fn start_warnings_stay_beside_the_launcher_for_both_child_kinds() {

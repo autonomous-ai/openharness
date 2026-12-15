@@ -267,7 +267,11 @@ fn steps(
     enter(report, step, Step::Install)?;
     let code = host.install(&launcher).map_err(Stop::Failed)?;
     if code != 0 {
-        return Err(Stop::Failed(model::install_stopped(code, &host.local_app_data())));
+        return Err(Stop::Failed(model::install_stopped(
+            code,
+            entry.launcher,
+            &host.local_app_data(),
+        )));
     }
     Ok(entry.version)
 }
@@ -652,7 +656,10 @@ mod tests {
         let (mut fake, mut seen) = (Fake::new(), Seen::default());
         fake.exit = Ok(1);
         let finished = go(&mut fake, &mut seen);
-        assert_eq!(failed(&finished), (Step::Install, model::install_stopped(1, "L").as_str()));
+        assert_eq!(
+            failed(&finished),
+            (Step::Install, model::install_stopped(1, model::LAUNCHER, "L").as_str())
+        );
         assert_eq!(
             finished.lines()[..1],
             ["Tim could not be installed. The step that failed: Installing Tim.".to_owned()]

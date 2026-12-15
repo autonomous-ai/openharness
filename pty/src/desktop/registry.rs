@@ -12,6 +12,8 @@ use std::path::Path;
 
 use super::{DISPLAY_NAME, PUBLISHER};
 
+/// Kept: the links and every install's key carry these names, and a moved install's entry is its old one rewritten,
+/// never a second one beside it.
 pub const SCHEME: &str = "harness";
 pub const UNINSTALL_KEY: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\Harness";
 
@@ -109,13 +111,13 @@ mod tests {
 
     #[test]
     fn the_harness_scheme_opens_the_launcher_with_the_link_as_one_argument() {
-        let launcher = PathBuf::from(format!("{PROFILE}/Programs/Harness/Harness.exe"));
+        let launcher = PathBuf::from(format!("{PROFILE}/Programs/Tim/Tim.exe"));
         let keys = protocol_keys(SCHEME, &launcher);
         assert_eq!(value(&keys, r"Classes\harness", "URL Protocol"), &text(""));
         assert_eq!(value(&keys, r"Classes\harness", ""), &text("URL:Tim"));
         assert_eq!(
             value(&keys, r"Classes\harness\shell\open\command", ""),
-            &text(format!("\"{PROFILE}/Programs/Harness/Harness.exe\" \"%1\""))
+            &text(format!("\"{PROFILE}/Programs/Tim/Tim.exe\" \"%1\""))
         );
     }
 

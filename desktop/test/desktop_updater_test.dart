@@ -1424,6 +1424,17 @@ void main() {
       expect(calls.single, contains('nohup'));
       expect(calls.single, isNot(contains('open -n')));
       expect(calls.single, contains('pgrep -f'));
+      // The helper's shell runs it from a file: Linux's pgrep, unlike macOS's, finds its own ancestors, and a
+      // shell whose command line named the AppImage would always find it running, so a relaunch that failed
+      // would never be rolled back.
+      final command = updaterHelperCommand(calls.single, isLinux: true);
+      expect(command.first, '/bin/bash');
+      expect(command.join(' '), isNot(contains('Harness.AppImage')));
+      expect(
+        File(command.last).readAsStringSync(),
+        contains("pgrep -f '/home/user/.local/opt/Harness.AppImage'"),
+      );
+      expect(calls.single, contains('sleep 3\nif pgrep -f'));
     });
   });
 }

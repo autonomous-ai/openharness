@@ -35,6 +35,9 @@ Future<void> registerAppImageLauncher({
   final dataHome = launcherDataHome(env);
   if (appImage == null || appImage.isEmpty || dataHome == null) return;
   try {
+    // Renamed while it runs (the install move, update/install_move.dart): the
+    // copy at its new name writes the entry when it starts.
+    if (!await File(appImage).exists()) return;
     final entry = File('$dataHome/applications/harness.desktop');
     final icon = File('$dataHome/icons/harness.png');
     final wanted =

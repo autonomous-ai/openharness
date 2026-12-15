@@ -933,7 +933,9 @@ function Install-HarnessApp {
 
     $step = 'Installing Tim'
     $code = Start-HarnessAppInstall -Launcher $launcher
-    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\Tim under $env:LOCALAPPDATA." }
+    # The folder its launcher installs: Tim's, or Harness's for the old keys' Harness.exe.
+    $installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)
+    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\$installs under $env:LOCALAPPDATA." }
     $installed = $true
   } catch {
     Write-Host ''

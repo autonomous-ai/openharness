@@ -12,6 +12,7 @@ import '../core/snapshot_store.dart';
 import '../core/test_run.dart';
 import '../logging/app_log.dart';
 import 'desktop_updater.dart' show currentBundlePath;
+import 'helper_script.dart';
 
 /// An install from before the app was Tim moves to Tim's name in place
 /// (#5407): `Harness.app` becomes `Tim.app` in the same folder, and a
@@ -83,7 +84,7 @@ abstract interface class MoveHost {
   /// Throws [MoveFailed].
   Future<void> trash(String path);
 
-  /// Runs [script] with `/bin/sh`, outliving this app.
+  /// Runs [script] with `/bin/sh`, outliving this app. Throws [MoveFailed].
   Future<void> startHelper(String script);
 }
 
@@ -166,9 +167,11 @@ class InstallMove {
       }
       if (compareBundleVersions(theirs.version, ours.version) >= 0) {
         // That Tim takes this copy to the Trash once it runs from there.
-        await host.startHelper(
+        if (!await _helped(
           _macHelper(open: target, rollback: _open(running)),
-        );
+        )) {
+          return false;
+        }
         log('opening the $timMacBundle beside this older $legacyMacBundle');
         return true;
       }
@@ -181,15 +184,14 @@ class InstallMove {
       log('moved the older $timMacBundle to the Trash');
     }
     if (!_renamed(running, target)) return false;
-    await host.startHelper(
-      _macHelper(
-        open: target,
-        rollback:
-            "/bin/mv ${_quote(target)} ${_quote(running)} && "
-            '${_open(running)}',
-        after: '$_lsregister -u ${_quote(running)} >/dev/null 2>&1',
-      ),
+    final helper = _macHelper(
+      open: target,
+      rollback:
+          "/bin/mv ${_quote(target)} ${_quote(running)} && "
+          '${_open(running)}',
+      after: '$_lsregister -u ${_quote(running)} >/dev/null 2>&1',
     );
+    if (!await _helped(helper, renamed: (running, target))) return false;
     log('moving $legacyMacBundle to $timMacBundle');
     return true;
   }
@@ -212,17 +214,16 @@ class InstallMove {
     }
     if (!_renamed(appImage, target)) return false;
     String start(String path) => 'nohup ${_quote(path)} >/dev/null 2>&1 &';
-    await host.startHelper(
-      [
-        'while kill -0 $pid 2>/dev/null; do sleep 0.2; done',
-        start(target),
-        ..._untilRunning(
-          'pgrep -f ${_quote(_pattern(target))}',
-          'mv ${_quote(target)} ${_quote(appImage)} && ${start(appImage)}',
-          sleep: 'sleep',
-        ),
-      ].join('\n'),
-    );
+    final helper = [
+      'while kill -0 $pid 2>/dev/null; do sleep 0.2; done',
+      start(target),
+      ..._untilRunning(
+        'pgrep -f ${_quote(_pattern(target))}',
+        'mv ${_quote(target)} ${_quote(appImage)} && ${start(appImage)}',
+        sleep: 'sleep',
+      ),
+    ].join('\n');
+    if (!await _helped(helper, renamed: (appImage, target))) return false;
     log('moving $name to $newName');
     return true;
   }
@@ -254,6 +255,26 @@ class InstallMove {
       return false;
     }
     return true;
+  }
+
+  /// Whether the helper that opens the moved copy started. When it did not,
+  /// the rename it was to follow is undone: the app goes on running from
+  /// where it was, never from a renamed copy nothing will relaunch.
+  Future<bool> _helped(String helper, {(String, String)? renamed}) async {
+    try {
+      await host.startHelper(helper);
+      return true;
+    } on MoveFailed catch (error) {
+      log('could not start the helper: $error; staying');
+      if (renamed case (final from, final to)) {
+        try {
+          host.rename(to, from);
+        } on MoveFailed catch (error) {
+          log('could not undo the rename: $error');
+        }
+      }
+      return false;
+    }
   }
 
   bool _renamed(String from, String to) {
@@ -420,28 +441,24 @@ class IoMoveHost implements MoveHost {
 
   @override
   Future<void> startHelper(String script) async {
-    final command = helperCommand(script);
-    await Process.start(
-      command.first,
-      command.sublist(1),
-      mode: ProcessStartMode.detached,
-    );
+    try {
+      final command = helperCommand(script);
+      await Process.start(
+        command.first,
+        command.sublist(1),
+        mode: ProcessStartMode.detached,
+      );
+    } on FileSystemException catch (error) {
+      throw MoveFailed(error.osError?.message ?? error.message);
+    } on ProcessException catch (error) {
+      throw MoveFailed(error.message);
+    }
   }
 
-  /// The command that runs [script]: from a file of its own, which removes
-  /// itself. As `sh -c`, the script's own text, which names the new copy,
-  /// would be the process `pgrep -f` finds, and the helper would never
-  /// roll back.
+  /// The command that runs [script] (helper_script.dart).
   @visibleForTesting
-  static List<String> helperCommand(String script) {
-    final folder = Directory.systemTemp.createTempSync('tim-move-');
-    final file = File(p.join(folder.path, 'helper.sh'))
-      ..writeAsStringSync(
-        "trap 'rm -rf ${_quote(folder.path)}' EXIT\n$script\n",
-        flush: true,
-      );
-    return ['/bin/sh', file.path];
-  }
+  static List<String> helperCommand(String script) =>
+      helperScriptCommand(script);
 }
 
 /// Before the first frame of a release build on macOS or Linux: moves an

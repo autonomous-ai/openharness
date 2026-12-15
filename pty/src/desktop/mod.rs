@@ -183,9 +183,9 @@ pub fn launch_root(own_exe: &Path, env: impl Fn(&str) -> Option<OsString>) -> Op
 /// each has an override for the tests (they never write the real Start Menu, `harness://` key or uninstall entry).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    /// The folder this Harness.exe runs from: an extracted zip, or the install.
+    /// The folder this launcher runs from: an extracted zip, the install, or a legacy install handing itself over.
     pub own: PathBuf,
-    /// `<FOLDERID_UserProgramFiles>\Harness` (`%LOCALAPPDATA%\Programs\Harness`), or [INSTALL_ROOT_ENV].
+    /// `<FOLDERID_UserProgramFiles>\Tim` (`%LOCALAPPDATA%\Programs\Tim`), or [INSTALL_ROOT_ENV].
     pub install: PathBuf,
     /// `FOLDERID_Programs`, the Start Menu's Programs folder, or [PROGRAMS_DIR_ENV].
     pub programs: PathBuf,
@@ -244,7 +244,7 @@ impl Paths {
         let own = own_exe
             .parent()
             .map(Path::to_path_buf)
-            .ok_or("Harness.exe does not know its own folder")?;
+            .ok_or("the launcher does not know its own folder")?;
         let install = match set(INSTALL_ROOT_ENV) {
             Some(root) => PathBuf::from(root),
             None => known(KnownFolder::UserProgramFiles)
@@ -309,7 +309,7 @@ impl Paths {
     /// This computer's, for the running program.
     pub fn current() -> Result<Paths, String> {
         let exe = std::env::current_exe()
-            .map_err(|err| format!("Harness.exe does not know its own path: {err}"))?;
+            .map_err(|err| format!("the launcher does not know its own path: {err}"))?;
         #[cfg(windows)]
         let known = win::known_folder;
         #[cfg(not(windows))]
@@ -333,7 +333,7 @@ impl Paths {
             .then(|| self.install.with_file_name(LEGACY.folder))
     }
 
-    /// Whether this Harness.exe is the installed one.
+    /// Whether this launcher is the installed one.
     pub fn running_installed(&self) -> bool {
         same_folder(&self.own, &self.install)
     }
@@ -368,7 +368,26 @@ fn launch_from(
     let heal = paths.filter(|p| {
         legacy::entry_points(p).is_some_and(|owner| same_folder(&p.own, &owner) && same_folder(root, &owner))
     });
-    launch::run_after_wait(root, args, heal.map(|p| p.registry.as_str()), system)
+    // Mid-move, the legacy app forwards its start to an open Tim and ends before drawing a window.
+    let mid_move = paths.is_some_and(|p| {
+        legacy::moving(p) && same_folder(root, &p.own) && p.launcher().is_file()
+    });
+    launch::run_after_wait(
+        root,
+        args,
+        heal.map(|p| p.registry.as_str()),
+        !mid_move,
+        system,
+    )
+}
+
+/// The message for a launcher that cannot tell where it is, by the name it runs as.
+fn no_folder(exe: Option<&Path>) -> String {
+    let name = exe
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| NAMES.launcher.to_owned());
+    format!("{name} does not know its own folder.")
 }
 
 /// The program: see the module comment.
@@ -390,11 +409,12 @@ pub fn run(args: Vec<OsString>) -> i32 {
                 system::say(&refusal);
                 return EXIT_BROKEN;
             }
-            let Some(root) = std::env::current_exe()
-                .ok()
-                .and_then(|exe| launch_root(&exe, |key| std::env::var_os(key)))
+            let exe = std::env::current_exe().ok();
+            let Some(root) = exe
+                .as_deref()
+                .and_then(|exe| launch_root(exe, |key| std::env::var_os(key)))
             else {
-                system::say("Harness.exe does not know its own folder.");
+                system::say(&no_folder(exe.as_deref()));
                 return EXIT_BROKEN;
             };
             // Path discovery is optional for a portable/off-Windows launch, but an
@@ -871,6 +891,49 @@ mod tests {
         std::fs::write(root.join("app/1.0.0").join(APP_EXE), b"app").unwrap();
         std::fs::write(root.join(launcher), b"launcher").unwrap();
         pointer::write(&root.join("current"), "1.0.0").unwrap();
+    }
+
+    #[test]
+    fn a_launcher_lost_says_the_name_it_runs_as() {
+        assert_eq!(
+            no_folder(Some(&at("P/Harness/Harness.exe"))),
+            "Harness.exe does not know its own folder."
+        );
+        assert_eq!(
+            no_folder(Some(&at("P/Tim/Tim.exe"))),
+            "Tim.exe does not know its own folder."
+        );
+        assert_eq!(no_folder(None), "Tim.exe does not know its own folder.");
+    }
+
+    #[test]
+    fn a_start_from_the_legacy_install_mid_move_is_not_counted_against_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Programs").join("Harness");
+        let tim = dir.path().join("Programs").join("Tim");
+        our_install(&legacy, LEGACY.launcher);
+        let paths = Paths {
+            own: legacy.clone(),
+            install: tim.clone(),
+            programs: dir.path().join("programs"),
+            registry: r"Software\HarnessTest\legacy".into(),
+            profile: dir.path().to_owned(),
+            pinned: Vec::new(),
+            desktop: None,
+        };
+        // Before a Tim install is beside it, a start that ends early counts, as ever.
+        let mut system = system::Fake::default();
+        assert_eq!(launch_from(&legacy, Some(&paths), None, &[], &mut system), EXIT_OK);
+        assert_eq!(launch::read_state(&legacy).starts.len(), 1);
+        // Mid-move the legacy app hands its start to the open Tim and ends before drawing a window: a start that
+        // proves nothing about it, so its version is never rolled back for it.
+        launch::write_state(&legacy, &launch::State::default()).unwrap();
+        our_install(&tim, NAMES.launcher);
+        for _ in 0..3 {
+            assert_eq!(launch_from(&legacy, Some(&paths), None, &[], &mut system), EXIT_OK);
+        }
+        assert!(launch::read_state(&legacy).starts.is_empty());
+        assert_eq!(pointer::read(&legacy.join("current")).unwrap(), "1.0.0");
     }
 
     #[test]

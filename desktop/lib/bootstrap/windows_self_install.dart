@@ -214,7 +214,16 @@ class WindowsSelfInstall {
       if (here == null ||
           install == null ||
           legacy == null ||
-          !sameFolder(here, install) ||
+          !sameFolder(here, install)) {
+        return false;
+      }
+      // A legacy install, or what is left of one whose removal began
+      // (`legacy-removal`, legacy.rs): one stopped by a file still open is
+      // tried again.
+      final removing =
+          File(p.join(here, legacyRemovalRecord)).existsSync() &&
+          Directory(legacy).existsSync();
+      if (!removing &&
           !File(p.join(legacy, legacyWindowsLauncher)).existsSync()) {
         return false;
       }
@@ -259,6 +268,10 @@ class WindowsSelfInstall {
 
 /// The launcher of an install from before the app was Tim.
 const legacyWindowsLauncher = 'Harness.exe';
+
+/// What the Tim install holds while the legacy folder's removal is under way
+/// (pty/src/desktop/legacy.rs, `REMOVING`).
+const legacyRemovalRecord = 'legacy-removal';
 
 /// The install folder under the user's programs, and the one an install from
 /// before the app was Tim has (pty/src/desktop/mod.rs, `NAMES.folder` and

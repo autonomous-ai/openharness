@@ -12,6 +12,7 @@ import '../core/runtime_platform.dart';
 import '../core/app_version.dart';
 import '../core/staging_build.dart';
 import '../logging/app_log.dart';
+import 'helper_script.dart';
 import 'tauri_signature.dart';
 import 'update_signature.dart';
 import 'windows_update_swap.dart';
@@ -238,12 +239,23 @@ String? currentBundlePath({
 }
 
 Future<void> _defaultLaunchDetached(String command) async {
-  await Process.start(RuntimePlatform.isLinux ? '/bin/bash' : '/bin/zsh', [
-    '-l',
-    '-c',
-    command,
-  ], mode: ProcessStartMode.detached);
+  final argv = updaterHelperCommand(command, isLinux: RuntimePlatform.isLinux);
+  await Process.start(
+    argv.first,
+    argv.sublist(1),
+    mode: ProcessStartMode.detached,
+  );
 }
+
+/// The command that runs the swap helper [script]: from a file, so the
+/// relaunch check below cannot find the helper's own shell (helper_script.dart).
+@visibleForTesting
+List<String> updaterHelperCommand(String script, {required bool isLinux}) =>
+    helperScriptCommand(
+      script,
+      shell: isLinux ? '/bin/bash' : '/bin/zsh',
+      options: const ['-l'],
+    );
 
 /// Checks the public GCS manifest for a newer desktop build than the one currently running,
 /// downloads + verifies it, and — once the caller applies it — swaps it into place and relaunches.

@@ -252,7 +252,9 @@ describe('install.ps1, as written', () => {
     const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(app).toContain('$launcher = Join-Path $folder $entry.launcher')
     expect(app).toContain('throw "The download has no $($entry.launcher), so it is not the Tim app."')
-    expect(app).toContain('Its log is launch.log, in Programs\\Tim under $env:LOCALAPPDATA.')
+    // In the folder its launcher installs: Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+    expect(app).toContain("$installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)")
+    expect(app).toContain('Its log is launch.log, in Programs\\$installs under $env:LOCALAPPDATA.')
   })
 
   it('waits for the extracted launcher only, not the installed app it starts', () => {

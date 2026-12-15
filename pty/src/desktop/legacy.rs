@@ -53,6 +53,24 @@ pub fn legacy_install(paths: &Paths) -> Option<PathBuf> {
     ours.then_some(legacy)
 }
 
+/// Written in the Tim install when the legacy folder's removal begins: a removal stopped by a file still open can
+/// leave too little of the folder to show it was ours, and it is tried again all the same.
+pub const REMOVING: &str = "legacy-removal";
+
+pub fn removal_pending(paths: &Paths) -> bool {
+    paths.install.join(REMOVING).is_file()
+}
+
+/// The legacy folder still to go: an install of ours ([legacy_install]), or what is left of one whose removal
+/// began.
+pub fn leftover(paths: &Paths) -> Option<PathBuf> {
+    legacy_install(paths).or_else(|| {
+        let legacy = paths.legacy()?;
+        let folder = fs::symlink_metadata(&legacy).ok()?;
+        (removal_pending(paths) && folder.is_dir() && !linked(&folder)).then_some(legacy)
+    })
+}
+
 /// The install whose launcher may heal `harness://` (launch.rs): the Tim install with no legacy install beside it,
 /// or a legacy install with no Tim install beside it (one that never moved). Mid-move, neither: [finish] switches.
 pub fn entry_points(paths: &Paths) -> Option<PathBuf> {
@@ -97,7 +115,9 @@ pub(super) fn finish_at(paths: &Paths, place: &ScriptPlace, system: &mut impl Sy
     if !paths.running_installed() {
         return EXIT_FAILED;
     }
-    let Some(legacy) = legacy_install(paths) else {
+    let Some(legacy) = leftover(paths) else {
+        // Gone: nothing is left to remove.
+        let _ = fs::remove_file(paths.install.join(REMOVING));
         return EXIT_OK;
     };
     let log = |message: &str| launch::log(&paths.install, message);
@@ -137,6 +157,10 @@ pub(super) fn finish_at(paths: &Paths, place: &ScriptPlace, system: &mut impl Sy
         .quit_app(&legacy, QUIT_WAIT)
         .map_err(|error| format!("could not quit the Tim running from it: {error}"))
         .and_then(|_| uninstall::check_install(&legacy, &paths.profile))
+        .and_then(|()| {
+            fs::write(paths.install.join(REMOVING), b"")
+                .map_err(|error| format!("could not note its removal: {error}"))
+        })
         .and_then(|()| uninstall::schedule_final_removal(&legacy, place, system));
     if let Err(error) = removal {
         problems.push(format!(
@@ -529,6 +553,118 @@ mod tests {
         assert_eq!(system.scripts.len(), 2, "nothing left to remove");
     }
 
+    /// A Tim zip of [version] beside the world, extracted as install.ps1 extracts one.
+    fn tim_zip(paths: &Paths, legacy: &Path, version: &str) -> PathBuf {
+        let zip = paths.profile.join("zip");
+        fs::create_dir_all(zip.join(APP_DIR)).unwrap();
+        crate::desktop::install::copy_tree(
+            &legacy.join(APP_DIR).join("1.4.0"),
+            &zip.join(APP_DIR).join(version),
+        )
+        .unwrap();
+        fs::write(zip.join("Tim.exe"), b"zip launcher").unwrap();
+        pointer::write(&zip.join(CURRENT), version).unwrap();
+        zip
+    }
+
+    #[test]
+    fn installing_tim_while_the_legacy_app_is_open_quits_it_and_registers_tim() {
+        let World {
+            _dir,
+            mut paths,
+            legacy,
+            place: _,
+        } = world();
+        paths.own = tim_zip(&paths, &legacy, "1.5.0");
+        assert!(!moving(&paths));
+        // The legacy app is open: left open, it would take Tim's start (one app per person) and Tim would never
+        // draw the window that finishes the move.
+        let mut system = Fake {
+            running: vec![7],
+            ..Fake::default()
+        };
+        assert_eq!(install(&paths, None, &mut system), EXIT_OK);
+        assert_eq!(system.quit.first(), Some(&legacy));
+        assert_eq!(
+            system.shortcuts,
+            vec![(
+                paths.programs.join("Tim.lnk"),
+                paths.install.join("Tim.exe"),
+                paths.install.join("Tim.exe"),
+                paths.install.clone()
+            )]
+        );
+        assert_eq!(
+            value(&system, &paths, r"Classes\harness\shell\open\command", ""),
+            Some(quoted(&paths.install.join("Tim.exe"), "\" \"%1\""))
+        );
+        assert_eq!(system.started.last().unwrap().0, paths.install.join("Tim.exe"));
+        // The legacy folder goes once Tim has started (`--finish-move`).
+        assert!(legacy.join("Harness.exe").exists() && system.scripts.is_empty());
+        // A legacy app that will not quit stops the install before anything changes.
+        let mut stuck = Fake {
+            fail_quit: true,
+            ..Fake::default()
+        };
+        fs::remove_dir_all(&paths.install).unwrap();
+        assert_eq!(install(&paths, None, &mut stuck), EXIT_FAILED);
+        assert!(!paths.install.exists() && stuck.shortcuts.is_empty());
+        assert_eq!(stuck.writes, 0);
+    }
+
+    #[test]
+    fn a_hand_over_to_a_newer_tim_says_nothing_and_logs_it() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place: _,
+        } = world();
+        // Tim 2.0.0 is already installed beside the legacy 1.4.0 that hands over.
+        let newer = Paths {
+            own: tim_zip(&paths, &legacy, "2.0.0"),
+            ..paths.clone()
+        };
+        assert_eq!(install(&newer, None, &mut Fake::default()), EXIT_OK);
+        let mut system = Fake::default();
+        assert_eq!(install(&paths, Some(9), &mut system), EXIT_OK);
+        assert!(system.said.is_empty(), "{:?}", system.said);
+        assert!(
+            fs::read_to_string(paths.install.join(launch::LOG))
+                .unwrap()
+                .contains("older than the Tim 2.0.0")
+        );
+        assert_eq!(system.started.last().unwrap().0, paths.install.join("Tim.exe"));
+    }
+
+    #[test]
+    fn a_partly_removed_legacy_folder_is_tried_again() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place,
+        } = world();
+        let tim = moved(&paths);
+        let mut system = Fake::default();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        // The removal stopped at a file still open: the launcher and `current` went, the folder stayed.
+        fs::remove_file(legacy.join("Harness.exe")).unwrap();
+        fs::remove_file(legacy.join(CURRENT)).unwrap();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(system.scripts.len(), 2);
+        assert_eq!(system.quit, vec![legacy.clone(), legacy.clone()]);
+        // Gone at last: nothing more to do, and nothing left to remember.
+        fs::remove_dir_all(&legacy).unwrap();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(system.scripts.len(), 2);
+        assert!(!removal_pending(&tim));
+        // A Harness folder the move never claimed is not a leftover.
+        fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(system.scripts.len(), 2);
+    }
+
     #[test]
     fn another_vendors_harness_folder_is_never_touched() {
         let World {
@@ -570,7 +706,8 @@ mod tests {
         assert_eq!(system.links[&pinned].target, theirs);
         assert!(system.rewritten.is_empty() && system.scripts.is_empty());
         assert!(system.quit.iter().all(|root| !same_folder(root, &legacy)));
-        assert_eq!(uninstall::target(&tim).install, tim.install);
+        let removed: Vec<_> = uninstall::targets(&tim).into_iter().map(|target| target.install).collect();
+        assert_eq!(removed, vec![tim.install.clone()]);
     }
 
     #[test]

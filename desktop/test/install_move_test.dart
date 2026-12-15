@@ -68,8 +68,13 @@ class FakeHost implements MoveHost {
     paths.remove(path);
   }
 
+  bool failHelper = false;
+
   @override
-  Future<void> startHelper(String script) async => helpers.add(script);
+  Future<void> startHelper(String script) async {
+    if (failHelper) throw const MoveFailed('no temp folder');
+    helpers.add(script);
+  }
 }
 
 const ours = 'ai.autonomous.harness';
@@ -202,6 +207,25 @@ void main() {
       expect(await move().mac(running: harness, version: '1.5.0'), isFalse);
       expect(host.waited, isEmpty);
     });
+
+    test(
+      'a helper that cannot start undoes the rename, and the app stays',
+      () async {
+        host.failHelper = true;
+        expect(await move().mac(running: harness, version: '1.5.0'), isFalse);
+        expect(host.renamed, [(harness, tim), (tim, harness)]);
+        expect(host.paths, contains(harness));
+        expect(logged.single, contains('no temp folder'));
+        // Handing over to a newer Tim.app beside it, nothing was renamed.
+        await record.clear();
+        logged.clear();
+        host.paths.add(tim);
+        host.bundles[tim] = const BundleFacts(ours, '9.0.0+1');
+        expect(await move().mac(running: harness, version: '1.5.0'), isFalse);
+        expect(host.renamed, hasLength(2));
+        expect(logged.single, contains('no temp folder'));
+      },
+    );
 
     test('a backup left by an update long ago is not waited for', () async {
       host.paths.add('$harness.prev');
@@ -375,6 +399,13 @@ void main() {
         );
       },
     );
+
+    test('a helper that cannot start undoes the rename', () async {
+      host.failHelper = true;
+      expect(await move().linux(appImage: harness, version: '1.5.0'), isFalse);
+      expect(host.renamed, [(harness, tim), (tim, harness)]);
+      expect(host.paths, contains(harness));
+    });
 
     test('the download name keeps its architecture', () async {
       const download = '/home/a/Downloads/Harness-linux-x64.AppImage';
