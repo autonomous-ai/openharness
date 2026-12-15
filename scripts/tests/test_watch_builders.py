@@ -121,9 +121,11 @@ class WatchBuildersTests(unittest.TestCase):
                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 deadline = time.monotonic() + 10
-                # The fake harness records each call, then its pid: both of ann's, so the pids below are complete.
-                while "watch ann --json" not in (follow := self.followed(state))[0] or len(follow[1]) < len(follow[0]):
-                    self.assertLess(time.monotonic(), deadline, "ann's follower never started its harness watch")
+                while len(self.followed(state)[1]) < 2:
+                    if watcher.poll() is not None:
+                        self.fail(f"the watcher exited first: {watcher.communicate()[1]}")
+                    self.assertLess(time.monotonic(), deadline,
+                                    "ann's and bob's followers never both started their harness watch")
                     time.sleep(0.05)
                 (state / "bob.go").touch()
                 out, _ = watcher.communicate(timeout=30)
