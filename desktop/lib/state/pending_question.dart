@@ -1,3 +1,17 @@
+/// What a dialog kind may look like; anything else is not drawn (#5479).
+final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
+
+/// The line each dialog that waits on the person shows (#5479), word for word
+/// as the daemon's devices write it (cli/src/cable/dialogLines.ts): the window
+/// is sent a code, never the dialog's words.
+const dialogLines = {
+  'account': 'Choose a Claude account',
+  'trust': 'Trust this folder?',
+  'sign_in': 'Sign in',
+  'update': 'Update Codex?',
+  'model': 'Switch model?',
+};
+
 /// One agent stopped mid-turn to ask the person something.
 ///
 /// The daemon finds these by reading the pane while a turn is open — the
@@ -14,20 +28,6 @@
 /// the same path — so the ring cannot outlive a dialog somebody else closed.
 ///
 /// The tile's amber ring and Needs input picker read this same live state.
-/// What a dialog kind may look like; anything else is not drawn (#5479).
-final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
-
-/// The line each dialog that waits on the person shows (#5479), word for word
-/// as the daemon's devices write it (cli/src/cable/dialogLines.ts): the window
-/// is sent a code, never the dialog's words.
-const dialogLines = {
-  'account': 'Choose a Claude account',
-  'trust': 'Trust this folder?',
-  'sign_in': 'Sign in',
-  'update': 'Update Codex?',
-  'model': 'Switch model?',
-};
-
 class PendingQuestion {
   PendingQuestion({
     required this.machineId,
