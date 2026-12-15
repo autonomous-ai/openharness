@@ -88,7 +88,7 @@ async function remote(target: Machine, payload: Record<string, unknown>): Promis
   if (payload.action === 'tab_pin') return target.shared.pinOf(id)
   if (payload.action === 'tab_pin_changed') { await target.shared.pinChanged(id); return { ok: true } }
   if (payload.action === 'tab_keychange') return target.shared.keyChange(id, payload.nextPub, payload.machineId)
-  throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+  throw new MessageError('UNKNOWN_ACTION')
 }
 
 function world(ids: { alice?: string; bob?: string } = {}) {
@@ -2175,7 +2175,7 @@ describe('frames between machines', () => {
     expect(w.alice.store.pinned(id)).toBeNull()
     // So does a computer that cannot read its account as the 4403 comes (just restarted): the tab goes all the same.
     expect(w.bob.store.offer(resign(w.alice.identity, { ...held, version: held.version + 2 }))).toMatchObject({ roster: { version: held.version + 2 } })
-    const restarted = new SharedTabs({ ...w.bob.deps, self: async () => { throw new MessageError('ACCOUNT_UNAVAILABLE', 'not yet') } })
+    const restarted = new SharedTabs({ ...w.bob.deps, self: async () => { throw new MessageError('ACCOUNT_UNAVAILABLE') } })
     await restarted.onFrame({ sharedTabId: id, closed: { code: 4403, reason: 'not in the tab' } })
     expect(w.bob.store.pinned(id)).toBeNull()
   })
@@ -2476,8 +2476,8 @@ describe('Agent Messages\' requests between accounts', () => {
     const w = world()
     const id = await added(w)
     const ask = async () => { const reply = w.alice.shared.request(id, w.bob.id, { action: 'deliver' }, 5_000); await w.net.settle(); return reply }
-    w.bob.deps.answer = async () => { throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine.') }
-    expect(await ask()).toEqual({ error: 'MAILBOX_FULL', detail: 'Too many messages are waiting on that machine.' })
+    w.bob.deps.answer = async () => { throw new MessageError('MAILBOX_FULL') }
+    expect(await ask()).toEqual({ error: 'MAILBOX_FULL', detail: MESSAGE_LINES.MAILBOX_FULL })
     w.bob.deps.answer = async () => { throw new Error('boom') }
     expect(await ask()).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
     // The answer's own `kind` and `rid` never replace the reply's framing.

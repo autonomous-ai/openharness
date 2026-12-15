@@ -15,7 +15,7 @@ import {
 import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { LIMITS, MessageError } from './model.js'
 import { lineOf } from '../lib/knownLine.js'
-import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { RefusedError, refusalOf, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
@@ -179,7 +179,7 @@ describe('what harness send prints', () => {
     const asked: Array<Record<string, unknown>> = []
     const rpc: Rpc = async (target, payload) => {
       asked.push({ ...payload, port: target.port })
-      if (payload.text === 'fail') throw new MessageError('MESSAGES_OFF', 'Agent Messages are off in this tab.')
+      if (payload.text === 'fail') throw new MessageError('MESSAGES_OFF')
       return { id: 'm1234567', recipients: [{ name: 'api', state: 'queued' }] }
     }
     const io = { rpc, out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
@@ -189,9 +189,9 @@ describe('what harness send prints', () => {
     expect(await sendCommand(['api', 'hello', '--json'], io)).toBe(0)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ id: 'm1234567' })
     expect(await sendCommand(['api', 'fail'], io)).toBe(1)
-    expect(err.at(-1)).toBe('Agent Messages are off in this tab.')
+    expect(err.at(-1)).toBe(MESSAGE_LINES.MESSAGES_OFF)
     expect(await sendCommand(['api', 'fail', '--json'], io)).toBe(1)
-    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'MESSAGES_OFF', detail: 'Agent Messages are off in this tab.' })
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGE_LINES.MESSAGES_OFF })
     expect(await sendCommand([], { ...io, owner: () => null })).toBe(0)
     expect(asked.at(-1)).toMatchObject({ action: 'send', pane: '%4' })
     expect(asked.at(-1)).not.toHaveProperty('to')
@@ -204,10 +204,10 @@ describe('what harness send prints', () => {
   // code's shape) is still its words, so only a code Harness lists is passed on (#5366).
   it('says an unlisted code as FAILED in --json, and a listed one as it is', async () => {
     const out: string[] = []
-    const refusing = (code: string): Rpc => async () => { throw new RefusedError(code, 'Harness refused it. Try again in a moment.') }
+    const refusing = (code: string): Rpc => async () => { throw refusalOf({ error: code }) }
     const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('CALL_18005550100_TO_UNLOCK') })).toBe(1)
-    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'Harness refused it. Try again in a moment.' })
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'That computer refused it.' })
     expect(out.join('\n')).not.toContain('CALL_18005550100')
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('TAB_FULL') })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: 'TAB_FULL' })
@@ -610,9 +610,9 @@ describe('a file sent with the message', () => {
 
   it('stops at the daemon\'s refusal of the file, or an answer with no transfer, and sends no chunk and no message', async () => {
     writeFileSync(join(temp, 'build.zip'), randomBytes(100_000))
-    const budget = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at 14:05 (in 3 min).'
+    const budget = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again in 3 min.'
     const refusing = (payload: Record<string, unknown>) => {
-      if (payload.action === 'file_begin') throw new RefusedError('FILE_BUDGET', budget)
+      if (payload.action === 'file_begin') throw new RefusedError('file_budget', { count: 100, wait: 3 })
       return service(payload)
     }
     const run = await send(['api', 'the build', '--file', join(temp, 'build.zip')], refusing)

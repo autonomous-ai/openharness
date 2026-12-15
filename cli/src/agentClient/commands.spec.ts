@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, GOAL_USAGE, goalCommand, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
-import { RefusedError, type Rpc } from '../messages/rpc.js'
+import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
@@ -2538,11 +2538,11 @@ describe('a cloud harness (#1444)', () => {
 })
 
 describe('harness tell', () => {
-  const told = (over: { state?: string; error?: [string, string] } = {}) => {
+  const told = (over: { state?: string; error?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw new RefusedError(over.error[0], over.error[1])
+      if (over.error) throw refusalOf({ error: over.error })
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -2625,7 +2625,7 @@ describe('harness tell', () => {
   it('says the machine\'s refusal as it said it, as a refusal not to retry', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('kid')]
-    const r = told({ error: ['NOT_YOURS', 'You did not start that harness, as its machine records it, so you may not tell it. Only the person can.'] })
+    const r = told({ error: 'NOT_YOURS' })
     const h = harness(d, { record: r.record })
     started(h.ledger, 'lead', 'kid')
     expect(await tellCommand(['kid', '--json', '--', 'x'], h.deps)).toBe(EXIT.refused)
@@ -3129,11 +3129,11 @@ describe('the tell and reply of an agent another agent started, with no starter 
 })
 
 describe('harness reply to a harness in a pane (a program acting for the person)', () => {
-  const replied = (over: { state?: string; error?: [string, string] } = {}) => {
+  const replied = (over: { state?: string; error?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw new RefusedError(over.error[0], over.error[1])
+      if (over.error) throw refusalOf({ error: over.error })
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -3203,7 +3203,7 @@ describe('harness reply to a harness in a pane (a program acting for the person)
     const d = new FakeDaemon()
     d.frames = [frame('kid')]
     // Its machine reads the switch as off: the account's experiment had not reached it yet.
-    const r = replied({ error: ['REPLY_OFF', 'Programs may not give more work to your harnesses yet.'] })
+    const r = replied({ error: 'REPLY_OFF' })
     const h = program(d, { record: r.record })
     expect(await replyCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(h.err.join('\n')).toContain('Programs may not give more work')

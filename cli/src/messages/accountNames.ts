@@ -200,8 +200,3 @@ export function ambiguousRecipient(wanted: string, found: ReadonlyArray<{ name: 
   const list = more ? `${names.join(', ')} …and ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
   return new MessageError('ambiguous_recipient', { name: shownPart(wanted), names: shownPart(list, SHOWN_LONG_MAX) })
 }
-
-/** `ambiguousRecipient`'s line, for the callers #5378 has not moved yet. */
-export function ambiguousText(wanted: string, found: ReadonlyArray<{ name: string }>): string {
-  return ambiguousRecipient(wanted, found).message
-}

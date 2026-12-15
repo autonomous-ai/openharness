@@ -482,10 +482,10 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     })
     const service = startAgentMessages(core, { stateDir: join(dataDir, 'agent-messages'), inboxRoot: join(dataDir, 'inbox'), dataDir,
       // Each account here has one machine: nothing goes over a paired relay.
-      rpc: async () => { throw new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.') },
+      rpc: async () => { throw new MessageError('NO_PEER_LINK') },
       watchSetting: () => () => {}, onTabFrame: (l) => { frames.add(l); return () => frames.delete(l) }, now: () => clock,
       // No test starts the real gh.
-      tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in this test.') } })
+      tasks: async () => { throw new MessageError('GH_MISSING') } })
     return { id, userId, email, identity, relay, service, typed, notices,
       ask: (payload) => Promise.resolve(service.requests.agent_messages(payload, { local: true, owner: true })) as Promise<Record<string, unknown>> }
   }

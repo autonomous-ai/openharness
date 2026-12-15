@@ -10,7 +10,7 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
 import { deliveryKey, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
-import { type MessagesLine, NotSentError, RefusedError, type Rpc, type RpcTarget } from './rpc.js'
+import { type MessagesLine, NotSentError, RefusedError, refusalOf, type Rpc, type RpcTarget } from './rpc.js'
 import { type AgentMessages, startAgentMessages, TICK_MS } from './service.js'
 import { REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
@@ -771,18 +771,18 @@ describe('a file pushed to another machine of this account', () => {
     const openLine = async (by: () => AgentMessages, target: RpcTarget): Promise<MessagesLine> => {
       const line = connection(target.machineId)
       p.lines.push(line)
-      target.signal?.addEventListener('abort', () => line.end(new MessageError('CANCELLED', 'Cancelled.')), { once: true })
+      target.signal?.addEventListener('abort', () => line.end(new MessageError('CANCELLED')), { once: true })
       return {
-        request: (payload) => (line.ended ? Promise.reject(new NotSentError(line.ended.code, line.ended.message)) : new Promise((answered, failed) => {
+        request: (payload) => (line.ended ? Promise.reject(new NotSentError(line.ended.kind, { code: line.ended.code, ...line.ended.fill })) : new Promise((answered, failed) => {
           line.failing.add(failed)
           relay(by(), target, payload, line).then(answered, failed).finally(() => line.failing.delete(failed))
         })),
-        close: () => line.end(new MessageError('CANCELLED', 'Cancelled.')),
+        close: () => line.end(new MessageError('CANCELLED')),
       }
     }
     const relay = async (by: AgentMessages, target: RpcTarget, payload: Record<string, unknown>, via = connection(target.machineId)): Promise<Record<string, unknown>> => {
       const to = target.machineId === 'm1' ? p.m1 : target.machineId === 'm2' ? p.m2 : null
-      if (!to) throw new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.')
+      if (!to) throw new MessageError('NO_PEER_LINK')
       const sent: Relayed = { by, to: target.machineId, via, payload }
       p.requests.push(sent)
       const call: Call = async (carried = payload) => {
@@ -790,7 +790,7 @@ describe('a file pushed to another machine of this account', () => {
         const answer = await to.service.requests.agent_messages!(carried, relayed(target.machineId === 'm1' ? 'm2' : 'm1'))
         if (answer.error !== undefined) {
           sent.error = String(answer.error)
-          throw new RefusedError(String(answer.error), String(answer.detail))
+          throw refusalOf(answer)
         }
         return (sent.answer = answer)
       }
@@ -837,7 +837,7 @@ describe('a file pushed to another machine of this account', () => {
   /** Every job a push started and its answers run, none of which waits on a timer. */
   const settle = () => vi.advanceTimersByTimeAsync(0)
   /** A request, or its answer, lost on its way: what the relay's line says once its time is up. */
-  const lost = (): MessageError => new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')
+  const lost = (): MessageError => new MessageError('UNCONFIRMED')
   /** m1's requests to m2 that push a file and hand its message over, in the order they went; only `by`'s, if said. */
   const pushed = (p: Pair, by?: AgentMessages): Relayed[] =>
     p.requests.filter((r) => r.to === 'm2' && (!by || r.by === by) && ['file_begin', 'file_chunk', 'deliver'].includes(String(r.payload.action)))
@@ -900,7 +900,7 @@ describe('a file pushed to another machine of this account', () => {
     p.around = (payload, call, via) => {
       if (payload.action !== 'file_chunk' || payload.index !== 8 || cut) return call()
       cut = true
-      via.end(new MessageError('DISCONNECTED', 'The daemon connection closed.'))
+      via.end(new MessageError('DISCONNECTED'))
       return Promise.reject(via.ended)
     }
     const reply = await sendFile(p.m1, '%1', 'phone', bytes)
@@ -1118,7 +1118,7 @@ describe('a file pushed to another machine of this account', () => {
   it('fails a machine whose Harness cannot take files, and sends it neither the file nor the message', async () => {
     const p = pair()
     // A daemon from before files answers an action it does not know so (service.ts `unknownAction`).
-    p.around = (payload, call) => (String(payload.action).startsWith('file_') ? Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')) : call())
+    p.around = (payload, call) => (String(payload.action).startsWith('file_') ? Promise.reject(new RefusedError('UNKNOWN_ACTION')) : call())
     const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
     await settle()
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'FILE_UNSUPPORTED', reason: 'its computer\'s Harness cannot take files: update Harness on laptop' })
@@ -1207,7 +1207,7 @@ describe('a file pushed to another machine of this account', () => {
   it('fails a file whose machine was away for 7 days, and deletes its copy', async () => {
     const p = pair()
     p.m1.service.start()
-    p.around = () => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.'))
+    p.around = () => Promise.reject(new MessageError('DISCONNECTED'))
     // Its machine never answered who it is: it is named as one whose computer has not told its name.
     const reply = await sendFile(p.m1, '%1', 'harness-phon', randomBytes(MiB))
     await settle()
@@ -1225,7 +1225,7 @@ describe('a file pushed to another machine of this account', () => {
 
   it('begins a file a machine keeps forgetting at most 3 times a try, then waits for its next try', async () => {
     const p = pair()
-    p.around = (payload, call) => (payload.action === 'file_chunk' ? Promise.reject(new RefusedError('FILE_NOT_BEGUN', 'That file was not begun here.')) : call())
+    p.around = (payload, call) => (payload.action === 'file_chunk' ? Promise.reject(new RefusedError('FILE_NOT_BEGUN')) : call())
     const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
     await settle()
     expect(pushed(p).filter((r) => r.payload.action === 'file_begin')).toHaveLength(3)

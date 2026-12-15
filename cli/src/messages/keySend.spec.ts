@@ -208,7 +208,7 @@ describe('createKeySend', () => {
     expect(shared.count.mock.calls).toEqual([['agent_keys_sent']])
     // Refused, its refusal alone.
     const refused = setup({ mates: async () => named(builder), logTabs: () => across,
-      ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING', 'builder is not running.'))) })
+      ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING'))) })
     await expect(refused.send({ pane: '%1', to: 'builder', keys: ['Up'] })).rejects.toMatchObject({ code: 'NOT_RUNNING' })
     expect(refused.count.mock.calls).toEqual([['agent_keys_refused_not_running']])
   })
@@ -220,7 +220,7 @@ describe('createKeySend', () => {
     expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Up'], 'ok')]])
     // A command the target's computer refused is recorded under the same tabs, with its line.
     const refused = setup({ mates: async () => named(builder), logTabs: () => across,
-      ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING', 'builder is not running.'))) })
+      ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING'))) })
     await expect(refused.send({ pane: '%1', to: 'builder', keys: ['Up'] })).rejects.toMatchObject({ code: 'NOT_RUNNING' })
     expect(refused.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to: toBuilder, keys: ['Up'], at: T0, tabs: across.tabs },
       { error: 'NOT_RUNNING' }, 'builder-9f3c is not running.']])
@@ -349,7 +349,7 @@ describe('createKeySend', () => {
   it('a computer that answers UNKNOWN_ACTION to press_keys is too old: Update Harness on <computer>.', async () => {
     // One from before #5165, whose `press_account` judged by the tab leader, or from before the account's rules: it has
     // no `press_keys`.
-    const ask = vi.fn((_machineId: string, _payload: Record<string, unknown>) => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')))
+    const ask = vi.fn((_machineId: string, _payload: Record<string, unknown>) => Promise.reject(new RefusedError('UNKNOWN_ACTION')))
     const t = setup({ ask })
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'TOO_OLD', message: 'Update Harness on Phone.' })
     expect(ask.mock.calls[0]?.[1]).toMatchObject({ action: 'press_keys' })
@@ -360,27 +360,27 @@ describe('createKeySend', () => {
 
   it('says what another machine said, in this computer\'s words', async () => {
     const cases: Array<[() => Promise<Record<string, unknown>>, KeysCode, string, string]> = [
-      [() => Promise.reject(new RefusedError('NOT_IN_ACCOUNT', 'Only a harness in your account\'s tabs presses keys.')), 'NOT_IN_ACCOUNT',
+      [() => Promise.reject(new RefusedError('NOT_IN_ACCOUNT')), 'NOT_IN_ACCOUNT',
         'Only a harness in your account\'s tabs presses keys.', 'not_yours'],
       // That machine names the teammate by its own name for it; this one says it by the name the sender typed.
-      [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.')), 'CHANGED', 'phone changed, ask again.', 'changed'],
-      [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys.', 'not_taken'],
-      [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
+      [() => Promise.reject(new RefusedError('REFUSED', { code: 'CHANGED' })), 'CHANGED', 'phone changed, ask again.', 'changed'],
+      [() => Promise.reject(new RefusedError('REFUSED', { code: 'KEY_NOT_TAKEN' })), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys.', 'not_taken'],
+      [() => Promise.reject(new RefusedError('REFUSED', { code: 'UNSUPPORTED' })), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // One from before the account's rules judges by its tab rule alone: a teammate outside the sender's tab is refused.
-      [() => Promise.reject(new RefusedError('NOT_IN_TAB', 'pixel is not in this tab')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
+      [() => Promise.reject(new RefusedError('NOT_IN_TAB')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // Only a request that never left this computer proves no key was pressed.
-      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
-      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
-      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
-      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
-      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('NO_PEER_LINK')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('REFUSED', { code: 'NOT_PAIRED' })), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('daemon_not_running')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('DISCONNECTED')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
       // The line closed after the request left, or the other computer failed on its own: the keys may be in.
-      [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
-      [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
-      [() => Promise.reject(new RefusedError('MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
-      [() => Promise.reject(new RefusedError('INTERNAL', 'INTERNAL')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new MessageError('DISCONNECTED')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new MessageError('daemon_not_running')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new RefusedError('REFUSED', { code: 'MESSAGES_UNAVAILABLE' })), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new RefusedError('REFUSED', { code: 'INTERNAL' })), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
       [() => Promise.reject(new Error('socket hang up')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
-      [() => Promise.reject(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new MessageError('UNCONFIRMED')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
       [() => Promise.resolve({ ok: true }), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
     ]
@@ -395,10 +395,10 @@ describe('createKeySend', () => {
   })
 
   it('forgets the teammate\'s engine once its computer said it changed', async () => {
-    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.'))) })
+    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('REFUSED', { code: 'CHANGED' }))) })
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'CHANGED' })
     expect(t.forget.mock.calls).toEqual([[phone.member]])
-    const other = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING', 'pixel is not running.'))) })
+    const other = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('NOT_RUNNING'))) })
     await expect(other.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'NOT_RUNNING' })
     expect(other.forget).not.toHaveBeenCalled()
   })

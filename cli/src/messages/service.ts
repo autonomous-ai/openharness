@@ -51,7 +51,7 @@ import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
 import { lineOf, shownPart } from '../lib/knownLine.js'
 import { agentProject } from '../lib/agentProject.js'
-import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
+import { agentSettingsPath, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
@@ -191,8 +191,6 @@ export const LEFT_TAB_REASON = 'it is no longer in a shared tab with the sender'
 /** Why a message already handed over to another account's harness failed once that harness had been outside every
  *  shared tab for HELD_OUTSIDE_MS: its computer can no longer be asked what became of it. */
 export const LEFT_AFTER_HANDOVER_REASON = 'no longer in a shared tab with the sender; whether it was read is not known'
-/** What `harness send` says of a message too large for a shared tab's frame (tabDelivery.ts `fitsRequest`). */
-export const TOO_LARGE_TEXT = 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates.'
 /** How long the Agent Messages setting, as this computer keeps it, is taken as read: the mailbox's pump asks
  *  every 2 s (mailbox.ts PUMP_MS), and a send or a hand-over asks too. */
 export const SETTING_FRESH_MS = 2_000
@@ -208,8 +206,6 @@ export const WHO_WAIT_MS = 4_000
 export const TASKS_WAIT_MS = 4_000
 /** Why a wake not typed yet is dropped. */
 export const HACHI_OFF_REASON = 'Hachi was turned off'
-/** What `harness send` says while this computer has Agent Messages off: where the person turns them on again. */
-export const MESSAGES_OFF_TEXT = `Agent Messages are off. ${askThePersonFirst('agent-messages', 'work on without messaging your teammates.')}`
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
 export const SHARES_COALESCE_MS = 250

@@ -12,6 +12,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { CHUNK_BYTES, LIMITS, MessageError, parseMessage } from './model.js'
 import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
@@ -138,7 +139,7 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   const receivedDir = join(root, 'received')
   const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc,
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
-    tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test that does not say how.') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
+    tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
@@ -295,7 +296,7 @@ describe('Agent Messages\' shared tabs', () => {
         members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'alice', acceptedAt: '2026-10-15T00:00:00.000Z' }],
         owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'm9', machinePublicKey: b64e(carol.pub) } }))
       const listed: Record<string, unknown>[] = []
-      const t = setup({ stateDir, memberOf: listed, rpc: async () => { throw new MessageError('UNCONFIRMED', 'The daemon did not answer in time.') } })
+      const t = setup({ stateDir, memberOf: listed, rpc: async () => { throw new MessageError('UNCONFIRMED') } })
       t.service.start()
       await t.settle()
       await vi.advanceTimersByTimeAsync(SHARES_COALESCE_MS)
@@ -665,7 +666,7 @@ describe('Agent Messages\' shared tabs', () => {
       members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'alice', acceptedAt: '2026-10-15T00:00:00.000Z' }],
       owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'm9', machinePublicKey: b64e(carol.pub) } }))
     const asked: Array<Record<string, unknown>> = []
-    let answer: () => Promise<Record<string, unknown>> = async () => { throw new RefusedError('NOT_SHARED', 'That computer holds no such shared tab.') }
+    let answer: () => Promise<Record<string, unknown>> = async () => { throw new RefusedError('NOT_SHARED') }
     const t = setup({ stateDir, rpc: async (_target, payload) => {
       if (payload.action !== 'share_add') return {}
       asked.push(payload)
@@ -676,7 +677,7 @@ describe('Agent Messages\' shared tabs', () => {
     expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ error: 'NOT_SHARED', detail: 'This computer holds no such shared tab.' })
     expect(asked).toEqual([{ action: 'share_add', sharedTabId: id, harness, forwarded: true }])
     // One that cannot be asked is away; one that takes it says so.
-    answer = async () => { throw new MessageError('UNCONFIRMED', 'The daemon did not answer in time.') }
+    answer = async () => { throw new MessageError('UNCONFIRMED') }
     expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toMatchObject({ error: 'MACHINE_AWAY' })
     answer = async () => ({ queued: true })
     expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ queued: true })
@@ -1014,10 +1015,10 @@ describe('other accounts\' harnesses as teammates', () => {
   })
 
   it('share_tasks passes a gh failure on as its code and a sentence', async () => {
-    const t = setup({ stateDir: member([]), tasks: async () => { throw new MessageError('GH_SIGNED_OUT', 'gh is not signed in') } })
+    const t = setup({ stateDir: member([]), tasks: async () => { throw new MessageError('GH_SIGNED_OUT') } })
     t.service.start()
     await t.settle()
-    expect(await t.ask({ action: 'share_tasks', sharedTabId: THEIRS })).toEqual({ error: 'GH_SIGNED_OUT', detail: 'gh is not signed in' })
+    expect(await t.ask({ action: 'share_tasks', sharedTabId: THEIRS })).toEqual({ error: 'GH_SIGNED_OUT', detail: MESSAGE_LINES.GH_SIGNED_OUT })
     t.service.stop()
   })
 
@@ -1038,8 +1039,8 @@ describe('other accounts\' harnesses as teammates', () => {
     await t.settle()
     expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: RESULT })
     expect(tasks).toHaveBeenCalledWith(THEIRS)
-    tasks.mockRejectedValueOnce(new MessageError('GH_MISSING', 'gh is not installed'))
-    expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: { error: 'GH_MISSING', detail: 'gh is not installed' } })
+    tasks.mockRejectedValueOnce(new MessageError('GH_MISSING'))
+    expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: { error: 'GH_MISSING', detail: MESSAGE_LINES.GH_MISSING } })
     // A reader that never answers does not hold the roster back: after the wait the tasks say they are loading.
     vi.useFakeTimers()
     try {
@@ -2026,7 +2027,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
       it('marks a machine away when it refuses or does not answer within 4 seconds, without waiting longer', async () => {
         const { t, reply } = await unshared()
-        reply.who = () => { throw new RefusedError('REFUSED', 'no') }
+        reply.who = () => { throw new RefusedError('REFUSED') }
         expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toEqual([
           { machineId: 'm1', agentId: 'lead', state: 'unknown' }, { machineId: 'm2', agentId: 'phone', state: 'unknown', away: true }])
         reply.who = () => new Promise(() => {})
@@ -2143,7 +2144,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
         { machineId: 'm1', agentId: 'lead', project: 'app' }, { machineId: 'm2', agentId: 'phone', project: 'api', branch: 'dev' }] })
       reply.who = () => ({ agents: 'none' })
       expect((await t.ask({ action: 'share_who', sharedTabId: SHARE_A })).harnesses).toEqual([{ machineId: 'm1', agentId: 'lead', project: 'app' }])
-      reply.who = () => { throw new RefusedError('REFUSED', 'no') }
+      reply.who = () => { throw new RefusedError('REFUSED') }
       expect((await t.ask({ action: 'share_who', sharedTabId: SHARE_A })).harnesses).toEqual([{ machineId: 'm1', agentId: 'lead', project: 'app' }])
       t.service.stop()
     })

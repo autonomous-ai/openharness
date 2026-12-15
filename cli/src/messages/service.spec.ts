@@ -11,7 +11,7 @@ import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OFF_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
@@ -346,8 +346,8 @@ describe('harness send', () => {
   it('refuses while Agent Messages are off on this computer, saying where to turn them on, and when the directory cannot be read', async () => {
     // One switch of the account replaced each tab's chat icon, which the owner hit by mistake (2026-10-12).
     // The agent asks the person, and turns it on only after their yes (lib/agentSettings.ts `askThePersonFirst`).
-    const refused = { error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT }
-    expect(MESSAGES_OFF_TEXT).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in your account message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
+    const refused = { error: 'MESSAGES_OFF', detail: lineOf(MESSAGE_LINES, 'MESSAGES_OFF') }
+    expect(lineOf(MESSAGE_LINES, 'MESSAGES_OFF')).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in your account message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
     // An account that never said: off by default, so nothing is sent and no one is told of teammates.
     rmSync(agentSettingsPath(root))
     const fresh = setup()
@@ -358,7 +358,7 @@ describe('harness send', () => {
     off.setting(true)
     off.setting(false)
     expect(await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(refused)
-    expect(MESSAGES_OFF_TEXT).toBe(refused.detail)
+    expect(lineOf(MESSAGE_LINES, 'MESSAGES_OFF')).toBe(refused.detail)
     // Nor does `harness send` alone list anyone.
     expect(await off.ask({ action: 'send', pane: '%1' })).toEqual(refused)
     expect(off.delivered).toEqual([])
@@ -405,7 +405,7 @@ describe('harness send', () => {
 
   it('sends nothing when Agent Messages are turned off while it asks another machine for names', async () => {
     const t = await whileAsking((t) => t.setting(false))
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'MESSAGES_OFF', detail: `${MESSAGES_OFF_TEXT} Nothing was sent.` })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'MESSAGES_OFF', detail: `${lineOf(MESSAGE_LINES, 'MESSAGES_OFF')} Nothing was sent.` })
     expect(t.delivered).toEqual([])
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
@@ -437,7 +437,7 @@ describe('harness send', () => {
     const t = setup({ rpc: async (target, payload) => {
       calls.push(String(payload.action))
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
-      if (away) throw new MessageError(payload.action === 'deliver' && calls.length > 4 ? 'NO_PEER_LINK' : 'DISCONNECTED', 'away')
+      if (away) throw new MessageError(payload.action === 'deliver' && calls.length > 4 ? 'NO_PEER_LINK' : 'DISCONNECTED')
       if (payload.action === 'deliver') return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'delivered', via: 'hook' }] }
       return { statuses: [] }
     } })
@@ -1027,7 +1027,7 @@ describe('from the owner\'s other machines', () => {
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
       // m2 runs a release from before the push.
-      if (payload.action === 'status_changed') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      if (payload.action === 'status_changed') throw new RefusedError('UNKNOWN_ACTION')
       return { statuses: [] }
     } })
     // m2's message here, taken by api: this machine's push of it, which m2 refuses.
@@ -1175,7 +1175,7 @@ describe('from the owner\'s other machines', () => {
       if (payload.action !== 'status_changed') return { statuses: [] }
       pushes.push(payload)
       // m2 runs a release from before the push.
-      throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      throw new RefusedError('UNKNOWN_ACTION')
     } })
     /** m2 hands over a message for api, and the core says api took it. */
     const taken = async (id: string) => {
@@ -1453,7 +1453,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     // m2 is away as this run starts, 7 days on: its wake ask, and every ask after, goes unanswered.
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
-      throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')
+      throw new MessageError('daemon_not_running')
     } })
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     t.tick(LIMITS.expiry)
@@ -1562,7 +1562,7 @@ describe('a text message waiting 7 days at its sender', () => {
     }
     return { rpc, delivers: () => calls.filter((p) => p.action === 'deliver').length }
   }
-  const away = (): never => { throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.') }
+  const away = (): never => { throw new MessageError('daemon_not_running') }
   async function oneTick(t: ReturnType<typeof setup>): Promise<void> {
     t.tick(TICK_MS)
     await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -1592,7 +1592,7 @@ describe('a text message waiting 7 days at its sender', () => {
   it('a message delivered by a push while its hand-over still waits stays delivered at 7 days', async () => {
     vi.useFakeTimers()
     // Every hand-over throws, as one whose answer was lost does: the message stays in the outbox.
-    const m2 = peer(() => { throw new MessageError('DISCONNECTED', 'away') })
+    const m2 = peer(() => { throw new MessageError('DISCONNECTED') })
     const t = setup({ rpc: m2.rpc })
     t.service.start()
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
@@ -1950,7 +1950,7 @@ describe('off costs nothing', () => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
       if (payload.action === 'deliver') {
         handed.push((payload.message as { id: string }).id)
-        if (away) throw new MessageError('DISCONNECTED', 'away')
+        if (away) throw new MessageError('DISCONNECTED')
         return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }
       }
       return { statuses: [] }

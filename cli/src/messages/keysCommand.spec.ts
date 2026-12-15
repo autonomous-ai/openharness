@@ -60,7 +60,7 @@ describe('harness keys', () => {
   })
 
   it('prints the refusal and exits 1', async () => {
-    const { out, err, io } = setup(async () => { throw new RefusedError('NOT_IN_ACCOUNT', 'Only a harness in your account\'s tabs presses keys.') })
+    const { out, err, io } = setup(async () => { throw new RefusedError('NOT_IN_ACCOUNT') })
     expect(await keysCommand(['api', 'Enter'], io)).toBe(1)
     expect(err).toEqual(['Only a harness in your account\'s tabs presses keys.'])
     expect(await keysCommand(['api', 'Enter', '--json'], io)).toBe(1)

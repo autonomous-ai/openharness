@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SHOWN_LONG_MAX } from '../lib/knownLine.js'
-import { ambiguousRecipient, ambiguousText, matchNamed, nameAll, type NameEntry } from './accountNames.js'
+import { ambiguousRecipient, matchNamed, nameAll, type NameEntry } from './accountNames.js'
 import type { Member } from './directory.js'
 import { parseMessage } from './model.js'
 
@@ -233,12 +233,5 @@ describe('ambiguousRecipient', () => {
     const list = told('y', many).slice('"y" could be '.length, -1)
     expect([...list].length).toBeLessThan(SHOWN_LONG_MAX)
     expect(list).toBe(`${Array(10).fill(`${'y'.repeat(79)}…`).join(', ')} …and 990 more`)
-  })
-})
-
-describe('ambiguousText', () => {
-  it('says what ambiguousRecipient says, until #5378 moves its last callers', () => {
-    const found = [{ name: 'api-1a2b' }, { name: 'api-9f3c' }]
-    expect(ambiguousText('api', found)).toBe(ambiguousRecipient('api', found).message)
   })
 })
