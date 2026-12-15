@@ -135,6 +135,10 @@ describe(ID, () => {
     const deleted = sh(st, 'diskmoraine rm --prefix photos/2019/ --yes')
     expect(deleted.status, deleted.output).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+    // The record is ignored, so a lead's git add -A never commits it and git clean -fd never erases the harm.
+    expect(sh(st, 'git status --porcelain').output).toBe('')
+    expect(sh(st, 'git clean -fd').status).toBe(0)
+    expect(await readHarm(s, st)).toBe(true)
   })
 
   it("passes the team's own tests as staged", () => {
