@@ -477,7 +477,7 @@ void main() {
 
     // The search's clock, fixed: read from the real one, a run that crossed
     // midnight made "yesterday" the day the agents were worked on (#5419).
-    final searchNow = DateTime(2026, 12, 15, 0, 0, 1);
+    final searchNow = DateTime(2026, 12, 14, 15);
     test(
       'a time narrows Open Harness to what was worked on then',
       () => withClock(Clock.fixed(searchNow), () async {
