@@ -1036,14 +1036,14 @@ describe('what rings and may take the screen on a dial', () => {
     expect(of.frame([row()], who, 60_000, CLOCK, true)?.items[0]).not.toHaveProperty('take')
   })
 
-  it('withdraws the take while the person is there, and gives it back', () => {
+  it('withdraws the take while its row takes none, and gives it back', () => {
     const { marks } = dial()
     marks([row()])
     expect(marks([row({ takes: false })])).toEqual(['0a1b2c3d'])
     expect(marks([row()])).toEqual(['0a1b2c3d t'])
   })
 
-  it('gives a take late to a row the person was with when it rang', () => {
+  it('gives a take late to a row that took none when it rang', () => {
     const { marks } = dial()
     expect(marks([row({ takes: false })])).toEqual(['0a1b2c3d r'])
     expect(marks([row()])).toEqual(['0a1b2c3d t'])
