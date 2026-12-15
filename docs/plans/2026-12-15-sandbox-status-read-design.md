@@ -26,8 +26,9 @@ own-modes marker (`<dataDir>/registry-own-modes`, "this machine's saved rows wer
 once") in two places:
 
 1. **No `registry.json`** (the outer `catch`, ~1658): `atomicWriteJson(OWN_MODES_FILE, …)` sits outside any `try`.
-   Since #4489 made it a `'trust'` write, a refused write throws out of `load()`, out of `status()`, and the CLI exits
-   1 before printing. This is the reported bug.
+   A refused write throws out of `load()`, out of `status()`, and the CLI exits 1 before printing. This is the reported
+   bug. The write has thrown since the own-modes sweep added it (`3a393e7e34`, #3493, 2026-11-07); #4489 only made
+   it a `'trust'` write.
 2. **`registry.json` present, marker absent** (~1652, inside the `try`): a refused marker write lands in the outer
    `catch`, which sees `registry.json` exists, sets `writeBlocked = true` and logs "registry is unreadable; refusing
    to overwrite it". In the sandbox `status` still prints, but with a false error line. In the **daemon**
