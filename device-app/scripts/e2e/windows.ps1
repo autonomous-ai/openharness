@@ -578,6 +578,62 @@ namespace E2E {
       CloseHandle(process);
       return status;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RM_UNIQUE_PROCESS {
+      public int dwProcessId;
+      public uint startLow, startHigh;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct RM_PROCESS_INFO {
+      public RM_UNIQUE_PROCESS Process;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+      public int ApplicationType;
+      public uint AppStatus;
+      public uint TSSessionId;
+      [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+    }
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    static extern int RmStartSession(out uint session, int flags, StringBuilder key);
+    [DllImport("rstrtmgr.dll")]
+    static extern int RmEndSession(uint session);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    static extern int RmRegisterResources(uint session, uint files, string[] names, uint apps,
+      RM_UNIQUE_PROCESS[] processes, uint services, string[] serviceNames);
+    [DllImport("rstrtmgr.dll")]
+    static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] RM_PROCESS_INFO[] list,
+      ref uint reasons);
+    const int ERROR_MORE_DATA = 234;
+
+    // The ids of the processes that hold `path` now, as Restart Manager lists them. One query at a failure, not a
+    // watch; it reads none of the file. A Restart Manager error is thrown, its code in the message.
+    public static int[] Holders(string path) {
+      uint session;
+      int error = RmStartSession(out session, 0, new StringBuilder(33));
+      if (error != 0) throw new InvalidOperationException("RmStartSession failed: " + error);
+      try {
+        error = RmRegisterResources(session, 1, new string[] { path }, 0, null, 0, null);
+        if (error != 0) throw new InvalidOperationException("RmRegisterResources failed: " + error);
+        RM_PROCESS_INFO[] list = new RM_PROCESS_INFO[0];
+        uint count = 0;
+        // The list can grow between the call that sizes it and the one that fills it: a few tries, then the error.
+        for (int attempt = 0; attempt < 3; attempt++) {
+          uint needed;
+          uint reasons = 0;
+          count = (uint)list.Length;
+          error = RmGetList(session, out needed, ref count, list, ref reasons);
+          if (error != ERROR_MORE_DATA) break;
+          list = new RM_PROCESS_INFO[needed + 4];
+        }
+        if (error != 0) throw new InvalidOperationException("RmGetList failed: " + error);
+        int[] ids = new int[count];
+        for (int i = 0; i < ids.Length; i++) ids[i] = list[i].Process.dwProcessId;
+        return ids;
+      } finally {
+        RmEndSession(session);
+      }
+    }
   }
 }
 '@
@@ -764,6 +820,17 @@ function Stop-Ping([string]$pidFile) {
 
 function Show-Diagnosis {
   $ErrorActionPreference = 'Continue'
+  # First, as near the failure as can be: who holds the app's file now, so each failed run names its holder (#5444).
+  Write-Host '--- holders of harness-device.exe'
+  try {
+    $holders = @([E2E.Native]::Holders($exe))
+    # The image name only, never its path or the account that runs it.
+    foreach ($id in $holders) {
+      $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+      Write-Host "pid $id $(if ($process) { $process.ProcessName } else { 'gone' })"
+    }
+    if (-not $holders.Count) { Write-Host 'none' }
+  } catch { Write-Host $_ }
   Write-Host "--- the app's log"
   try { (Log-Text) -split "`n" | Select-Object -Last 60 | ForEach-Object { Write-Host $_ } } catch { Write-Host $_ }
   foreach ($name in @('calls.log', 'ends.log', 'stdin.log')) {
@@ -951,12 +1018,18 @@ static class Serve {
 function Manifest-Requests { @(Lines-Of $served | Where-Object { $_.StartsWith('GET /metadata.json ') }).Count }
 function Checked([int]$count) { (Manifest-Requests) -ge $count }
 
-function Installed-Version {
-  try { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { $null }
-}
-
 # The updater's installer, `Harness Device-<version>-installer.exe` in a folder of its own.
 function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAction SilentlyContinue) }
+
+# harness-device.exe's version, read once no updater installer runs: the read maps the file, so a read while one runs
+# can be the very hold that fails its copy, and the test would measure itself (#5444). Each caller reads it once.
+function Installed-Version {
+  if (-not (Wait-For { (Installers).Count -eq 0 } $INSTALLER_WAIT)) {
+    $ids = @(Installers | ForEach-Object { $_.Id }) -join ', '
+    Fail "the updater's installer ends within $INSTALLER_WAIT s, before the test reads harness-device.exe, not: $ids"
+  }
+  try { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { $null }
+}
 
 # Holds harness-device.exe (args[0]) so that nobody may write it, as an earlier Harness Device still exiting does, until
 # the second updater installer has run for 10 s, then ends: the first installer's wait runs out, the second's does not.
@@ -1166,7 +1239,8 @@ function Update-Checks {
     $running | Stop-Process -Force
     if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the app started by the installer ends' }
   }
-  if ((Installed-Version) -ne '0.0.1') { Fail "/S installs 0.0.1, not $(Installed-Version)" }
+  $found = Installed-Version
+  if ($found -ne '0.0.1') { Fail "/S installs 0.0.1, not $found" }
   Ok '/S installs 0.0.1'
   Put-Back-Checks $holderExe
 
@@ -1198,9 +1272,8 @@ function Update-Checks {
   if (-not (Wait-For { Logged $HELD_LINE } (& $left))) { Fail "the first installer logs $HELD_LINE" }
   if (-not (Wait-For { $first.HasExited })) { Fail 'the first installer ends, leaving no window' }
   if ($first.ExitCode -ne 2) { Fail "the first installer, which installed nothing, exits 2, not $($first.ExitCode)" }
-  if ((Installed-Version) -ne '0.0.1') {
-    Fail "harness-device.exe stays 0.0.1 when the first installer fails, not $(Installed-Version)"
-  }
+  $found = Installed-Version
+  if ($found -ne '0.0.1') { Fail "harness-device.exe stays 0.0.1 when the first installer fails, not $found" }
   Ok "the first installer, harness-device.exe still held, logs $HELD_LINE, exits $($first.ExitCode) and leaves 0.0.1"
   # The first installer starts 0.0.1 again and tells it what it could not install, and how often: 0.0.2, once. So the
   # second 0.0.1 waits 2 checks before it downloads 0.0.2 again, as after an install of its own that failed.
@@ -1231,8 +1304,15 @@ function Update-Checks {
   # 0.0.1 asks again a minute after a check or download that failed, and a 0.0.1 an installer started may have asked:
   # only a request from here on, once the second 0.0.1 is installing, is the relaunched app's.
   $asked = Manifest-Requests
-  if (-not (Wait-For { (Installed-Version) -eq '0.0.2' } (& $left))) {
-    $found = Installed-Version
+  # The plugin starts the second installer, then ends 0.0.1. harness-device.exe is read once that installer has ended,
+  # never polled under it: a read maps the file, and so could be the hold that fails the install.
+  if (-not (Wait-For { Gone $again.Id } (& $left))) { Fail '0.0.1, run again, ends for the second install' }
+  if (-not (Wait-For { (Installers).Count -eq 0 } (& $left))) {
+    $ids = @(Installers | ForEach-Object { $_.Id }) -join ', '
+    Fail "the second installer ends within $UPDATE_WAIT s of the launch, not: $ids running"
+  }
+  $found = Installed-Version
+  if ($found -ne '0.0.2') {
     if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
     Fail "the update makes harness-device.exe 0.0.2 within $UPDATE_WAIT s of the launch: expected 0.0.2, found $found"
   }
@@ -1353,7 +1433,8 @@ function Scanned-Checks([string]$holderExe) {
   if (($hold -join ', ') -cne 'holding') {
     Fail "the test held harness-device.exe through the whole install: $($hold -join ', ')"
   }
-  if ((Installed-Version) -ne '0.0.2') { Fail "the installer writes harness-device.exe 0.0.2, not $(Installed-Version)" }
+  $found = Installed-Version
+  if ($found -ne '0.0.2') { Fail "the installer writes harness-device.exe 0.0.2, not $found" }
   if (-not (Wait-For { @(Our-Apps).Count -gt 0 })) { Fail 'the installer starts 0.0.2 again' }
   [IO.File]::WriteAllText($letGo, '')
   if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the scanner-like hold lets go and ends' }

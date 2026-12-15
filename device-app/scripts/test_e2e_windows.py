@@ -30,5 +30,21 @@ class CleanUpTests(unittest.TestCase):
                 self.assertLess(kept, clean_up.index(slow))
 
 
+class UpdateReadsTests(unittest.TestCase):
+    def test_the_exe_is_read_only_once_no_updater_installer_runs(self):
+        # Reading harness-device.exe's version maps the file: polled while an installer runs, the test's own read was
+        # the hold that failed the installer's copy (#5444). So every read waits for the installers first, and none is
+        # polled.
+        read = function("Installed-Version")
+        self.assertLess(read.index("(Installers).Count -eq 0"), read.index("Get-Item -LiteralPath $exe"))
+        self.assertIsNone(re.search(r"Wait-For \{[^}]*Installed-Version", WINDOWS_PS1.read_text()))
+
+    def test_a_failure_names_the_holders_of_the_exe_first(self):
+        # Each failed update run says which processes held harness-device.exe as it failed, by image name only.
+        diagnosis = function("Show-Diagnosis")
+        self.assertIn("[E2E.Native]::Holders($exe)", diagnosis)
+        self.assertLess(diagnosis.index("--- holders of harness-device.exe"), diagnosis.index("--- the app's log"))
+
+
 if __name__ == "__main__":
     unittest.main()
