@@ -155,28 +155,59 @@ jobs:
     # 4 modules at once (the runner's CPU count).
     timeout-minutes: 3
     steps:
+      # The inputs the head itself declares (#5424): a head from before main widened them declares less and checks out
+      # less, so main's change never fails it. Its scripts/record-ci-validation.py is read as data by the parser below,
+      # this workflow's own, never imported or run; only a bounded tuple of literal in-repo paths passes.
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
-          sparse-checkout: |
-            /.github/
-            /scripts/
-            /desktop/scripts/
-            /cli/scripts/release-cli.sh
-            /cli/scripts/upload-cli.sh
-            /cli/scripts/publish-cli-staging.sh
-            /cli/scripts/publish-pty-payload.sh
-            /cli/scripts/merge-manifest.mjs
-            /cli/scripts/lib/gcs.sh
-            /cli/scripts/lib/runtimeManifest.mjs
-            /backend/scripts/release-be.sh
-            /cli/src/architecture.coreFiles.txt
-            /cli/src/architecture.coreSpecs.txt
-            /device-app/src-tauri/tauri.conf.json
-            /.gitattributes
-            /.gitignore
-            /.gitmodules
-            /Makefile
+          path: .ci-declared
+          sparse-checkout: /scripts/record-ci-validation.py
+          sparse-checkout-cone-mode: false
+      - name: Read the head's declared process inputs
+        id: declared
+        run: |
+          python3 -I - .ci-declared/scripts/record-ci-validation.py process >> "$GITHUB_OUTPUT" <<'PY'
+          import ast, re, sys
+          path, scope = sys.argv[1:3]
+          MAX_BYTES, MAX_PATHS, MAX_LENGTH = 1 << 20, 64, 200
+          PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/?|\.[A-Za-z0-9_][A-Za-z0-9._-]*/?")
+          def refuse(reason):
+              sys.exit(f"error: {path}: {reason}; nothing was checked out")
+          with open(path, "rb") as source:
+              text = source.read(MAX_BYTES + 1)
+          if len(text) > MAX_BYTES:
+              refuse(f"larger than {MAX_BYTES} bytes")
+          try:
+              tree = ast.parse(text)
+          except (SyntaxError, ValueError) as error:
+              refuse(f"does not parse ({error.__class__.__name__})")
+          found = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                   and [getattr(target, "id", None) for target in node.targets] == ["SOURCE_INPUTS"]]
+          if len(found) != 1 or not isinstance(found[0], ast.Dict):
+              refuse("SOURCE_INPUTS is not assigned once, as a dict literal")
+          values = [value for key, value in zip(found[0].keys, found[0].values)
+                    if isinstance(key, ast.Constant) and key.value == scope]
+          if len(values) != 1 or not isinstance(values[0], ast.Tuple) or not all(
+                  isinstance(item, ast.Constant) and isinstance(item.value, str) for item in values[0].elts):
+              refuse(f"SOURCE_INPUTS[{scope!r}] is not one tuple of string literals")
+          paths = [item.value for item in values[0].elts]
+          if not 1 <= len(paths) <= MAX_PATHS or len(set(paths)) != len(paths):
+              refuse(f"SOURCE_INPUTS[{scope!r}] holds no path, more than {MAX_PATHS}, or one twice")
+          for item in paths:
+              parts = item.rstrip("/").split("/")
+              if (len(item) > MAX_LENGTH or not PATH.fullmatch(item) or ".git" in parts
+                      or any(part in (".", "..") for part in parts)):
+                  refuse(f"SOURCE_INPUTS[{scope!r}] holds a path that is not a bounded, literal in-repo path")
+          print("paths<<DECLARED_INPUTS")
+          print("".join(f"/{item}\n" for item in paths), end="")
+          print("DECLARED_INPUTS")
+          PY
+          rm -rf .ci-declared
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          sparse-checkout: ${{ steps.declared.outputs.paths }}
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
         run: python3 -I scripts/ci-source-inputs.py process
