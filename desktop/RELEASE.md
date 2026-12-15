@@ -91,7 +91,7 @@ place.
 
 `harness status` names why a daemon is still below the pin, and the product health counts say how many are on
 it (`health_cli_node_on_pin`, `health_cli_node_behind_pin`). Deploy the backend before a CLI that sends a new
-`health_cli_node_*` name: an older backend refuses the whole Node group.
+`health_cli_node_*` name: an older backend drops the names it does not know, and keeps the rest of the report.
 
 A platform Harness publishes no runtime for runs on a Node in the CLI's range from PATH; the installer stops
 when there is none.
