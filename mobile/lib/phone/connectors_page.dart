@@ -948,9 +948,9 @@ class _ConnectorsPageState extends State<ConnectorsPage>
         ..write(
           '<!doctype html><meta charset=utf-8>'
           '<meta name=viewport content="width=device-width,initial-scale=1">'
-          '<title>Harness</title>'
+          '<title>Tim</title>'
           "<body style='font:16px ui-monospace,monospace;background:#11140f;color:#e7e8de;padding:32px'>"
-          '<h1>Signed in.</h1><p>Return to Harness to finish.</p>',
+          '<h1>Signed in.</h1><p>Return to Tim to finish.</p>',
         );
       await request.response.close();
       unawaited(closeInAppWebView().catchError((_) {}));
@@ -1253,7 +1253,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
                     ] else if (_machineId == null) ...[
                       const SizedBox(height: 16),
                       Text(
-                        'No computer of yours is online. Start Harness on a computer signed in to your '
+                        'No computer of yours is online. Start Tim on a computer signed in to your '
                         'account, then pull to refresh.',
                         style: tty.style(color: tty.dim),
                       ),
