@@ -69,8 +69,13 @@ function questionTab(capture: string, at: number): number | null {
 export const inspectRuntimePane = (capture: string) => inspectPane('claude', capture, takeover)
 export const paneModal = (capture: string) => readModal('claude', capture, takeover)
 export const screen: EngineScreen = {
-  inspect: capture => assembleScreen('claude', capture, inspectRuntimePane(capture), questionPane(capture),
-    paneModal(capture), composerState(capture), activity(capture), false, policy.typesWhileBusy),
+  inspect: capture => {
+    const modal = paneModal(capture)
+    // The account dialog's rows name the person's accounts (#5479): never a question to offer a dial, a window or the
+    // phone, however its rows are drawn. Numbered over a select footer, the shared parser reads one.
+    return assembleScreen('claude', capture, inspectRuntimePane(capture), modal === 'account' ? null : questionPane(capture),
+      modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+  },
 }
 
 function takeover(capture: string): PaneTakeover | null {
