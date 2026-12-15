@@ -482,6 +482,17 @@ for board in pro max; do
     need "no manifest write" not writes "$META"
     verdict "$board: an image uploaded by someone else after the check stops the upload"
 
+    # 13d2. An image someone uploads after our check with our very bytes is ours: it is read back and accepted, and the
+    # release goes on (#5413, scripts/gcs_put_once.py). Before, a lost race stopped it to be run again with --no-build.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT" 7
+    FAKE_RACE_AFTER_DESCRIBE="$OBJ" FAKE_RACE_CONTENT="$BUILT" pub --board "$board" --no-build
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "says it was there" has "already uploaded: gs://test-bucket/$OBJ"
+    need "published" has ">> published $KEY $NEXT"
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: an image uploaded by someone else after the check with the same bytes is accepted"
+
     # 13e. Only gcloud's own 404 means absent: another describe error that says "not found" or holds 404 stops.
     for what in "$OBJ" "$META"; do
         for err in "ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found" \
