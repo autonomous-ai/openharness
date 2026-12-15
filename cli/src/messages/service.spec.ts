@@ -19,6 +19,7 @@ import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
 import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
@@ -2298,6 +2299,7 @@ describe('a reason this computer writes on a status it sends back, by its code (
       ['team_waiting_user', 'PANE_DIALOG', 'a dialog is open in its pane'],
       ['team_waiting_unavailable', 'PANE_UNAVAILABLE', 'its pane is unavailable'],
       ['team_waiting_control', 'PANE_WRITE_WAITING', 'waiting to be written'],
+      [TERMINAL_LEASE_REFUSED, 'PANE_LEASE', 'terminal control lease is unavailable or changed'],
       ['team_waiting_idle', 'AGENT_WORKING', 'working: arrives at its next tool call'],
     ]) {
       t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: refusal })

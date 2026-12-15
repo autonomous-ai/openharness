@@ -67,9 +67,9 @@ const CODE_OF = {
   computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED', delivery_expired: 'EXPIRED',
   delivery_working: 'AGENT_WORKING', delivery_no_tool_call: 'NO_TOOL_CALL', delivery_news: 'NEWS_WAITS', delivery_draft: 'PANE_DRAFT',
   delivery_dialog: 'PANE_DIALOG', delivery_pane_unavailable: 'PANE_UNAVAILABLE', delivery_write_waiting: 'PANE_WRITE_WAITING',
-  delivery_withheld: 'ENTER_WITHHELD', delivery_unconfirmed: 'PANE_UNCONFIRMED', delivery_stopped: 'STOPPED', delivery_off_there: 'OFF_THERE',
-  delivery_off_held: 'OFF_HELD', delivery_off_ended: 'OFF_ENDED', delivery_no_tab: 'NO_TAB', delivery_no_tab_held: 'NO_TAB_HELD',
-  delivery_no_tab_ended: 'NO_TAB_ENDED',
+  delivery_withheld: 'ENTER_WITHHELD', delivery_unconfirmed: 'PANE_UNCONFIRMED', delivery_lease: 'PANE_LEASE', delivery_stopped: 'STOPPED',
+  delivery_off_there: 'OFF_THERE', delivery_off_held: 'OFF_HELD', delivery_off_ended: 'OFF_ENDED', delivery_no_tab: 'NO_TAB',
+  delivery_no_tab_held: 'NO_TAB_HELD', delivery_no_tab_ended: 'NO_TAB_ENDED',
 } as const satisfies Readonly<Record<string, string>>
 
 /** A line that is a variant of its code's, which `CODE_OF` names. */
@@ -101,6 +101,8 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   delivery_write_waiting: 'waiting to be written',
   delivery_withheld: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
   delivery_unconfirmed: 'unconfirmed: inspect its pane',
+  // The core's words, lib/terminalTypes.ts TERMINAL_LEASE_REFUSED, for a pane whose control lease it could not hold.
+  delivery_lease: 'terminal control lease is unavailable or changed',
   delivery_stopped: 'its harness is stopped',
   delivery_off_there: 'Agent Messages are off on its computer',
   delivery_off_held: 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails',
@@ -358,8 +360,8 @@ export function kindOfCode(code: string): MessageLineKind {
  *  too: no receiving computer sends either, and pushed by one they would tell the person a false thing about their own
  *  disk or their own request; only an old status saved before the mark loses its line. */
 export const DELIVERY_CODES = ['EXPIRED', 'FILE_EXPIRED', 'NOT_IN_TAB', 'TOO_LARGE', 'FILE_CORRUPT', 'AGENT_WORKING', 'NO_TOOL_CALL',
-  'NEWS_WAITS', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'STOPPED',
-  'OFF_THERE', 'OFF_HELD', 'OFF_ENDED', 'NO_TAB', 'NO_TAB_HELD', 'NO_TAB_ENDED'] as const
+  'NEWS_WAITS', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'PANE_LEASE',
+  'STOPPED', 'OFF_THERE', 'OFF_HELD', 'OFF_ENDED', 'NO_TAB', 'NO_TAB_HELD', 'NO_TAB_ENDED'] as const
 export type DeliveryCode = typeof DELIVERY_CODES[number]
 
 /** Each delivery code's line. A delivery's EXPIRED, and a file's, is the days it waited, where the code's own line is the
@@ -369,8 +371,8 @@ const DELIVERY_KIND_OF_CODE: Readonly<Record<DeliveryCode, MessageLineKind>> = {
   FILE_CORRUPT: 'FILE_CORRUPT', AGENT_WORKING: 'delivery_working', NO_TOOL_CALL: 'delivery_no_tool_call', NEWS_WAITS: 'delivery_news',
   PANE_DRAFT: 'delivery_draft', PANE_DIALOG: 'delivery_dialog', PANE_UNAVAILABLE: 'delivery_pane_unavailable',
   PANE_WRITE_WAITING: 'delivery_write_waiting', ENTER_WITHHELD: 'delivery_withheld', PANE_UNCONFIRMED: 'delivery_unconfirmed',
-  STOPPED: 'delivery_stopped', OFF_THERE: 'delivery_off_there', OFF_HELD: 'delivery_off_held', OFF_ENDED: 'delivery_off_ended',
-  NO_TAB: 'delivery_no_tab', NO_TAB_HELD: 'delivery_no_tab_held', NO_TAB_ENDED: 'delivery_no_tab_ended',
+  PANE_LEASE: 'delivery_lease', STOPPED: 'delivery_stopped', OFF_THERE: 'delivery_off_there', OFF_HELD: 'delivery_off_held',
+  OFF_ENDED: 'delivery_off_ended', NO_TAB: 'delivery_no_tab', NO_TAB_HELD: 'delivery_no_tab_held', NO_TAB_ENDED: 'delivery_no_tab_ended',
 }
 
 /** The line a delivery status's code is told in, or none for a code outside `DELIVERY_CODES`. */

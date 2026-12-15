@@ -189,8 +189,8 @@ export const SWEEP_AFTER_MS = 10 * 60_000
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
  *  it fails. */
 export const HELD_OUTSIDE_MS = 5 * 60_000
-/** Why a message waits, held, for a recipient no tab carries now: the receiving computer's words for one here
- *  (`verdict`), and this computer's own for one of its messages waiting to be handed over (`carriedNow`). */
+/** Why one of this computer's messages waits, held, to be handed over to a recipient no tab carries now (`carriedNow`):
+ *  NO_TAB_HELD's line, the words a receiving computer writes beside that code. */
 export const HELD_LEFT_REASON = deliveryLine('NO_TAB_HELD')
 /** The words the release before the account's rules refuses a delivery with by its tab rule, with no code: frozen, as
  *  that release no longer changes (`applyRemote`). */
@@ -627,8 +627,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
       const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
-      // No code: these lines speak to the agent that told it, a consent prompt among them, which a sender's delivery
-      // lines never are (#5446).
+      // No code: a told message is kept on this computer alone. A computer that told it keeps no record of it, so no
+      // other computer reads its status (`applyRemote` takes only that computer's own messages').
       return refusal ? { refused: { reason: lineOf(MESSAGE_LINES, refusal.kind) } } : null
     }
 

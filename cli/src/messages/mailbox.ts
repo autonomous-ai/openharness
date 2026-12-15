@@ -88,6 +88,7 @@ const WAITING: Readonly<Record<string, DeliveryCode>> = {
   team_waiting_user: 'PANE_DIALOG',
   team_waiting_unavailable: 'PANE_UNAVAILABLE',
   team_waiting_control: 'PANE_WRITE_WAITING',
+  [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
 }
 /** The words a waiting delivery's reason is looked at for at each pump: a working agent's, and a stopped harness's. */
 const WORKING = deliveryLine('AGENT_WORKING')
@@ -226,7 +227,8 @@ export class Mailbox {
     delivery.attempt = undefined
     delivery.nextTryAt = this.now() + (attempt.parked ? 0 : Math.min(MAX_BACKOFF_MS, PUMP_MS * 2 ** Math.min(delivery.tries, 4)))
     if (!attempt.parked) this.deps.inbox.restore(delivery.pane, delivery.key)
-    // A hold the core names by a bare token (`queue_full`, `permission_open`) has no code: no words of a person's.
+    // Any other refusal the core names by a bare token (`queue_full`, `cancelled`, a screen hold such as
+    // `permission_open`) has no code: no words of a person's.
     const waiting = event.reason === 'team_waiting_idle' ? this.idleReason(delivery) : WAITING[event.reason ?? '']
     this.report(delivery, waiting ? why(waiting) : { reason: event.reason ?? 'waiting' })
     this.save()

@@ -278,6 +278,7 @@ describe('a reason a receiving computer writes, by its code (#5463)', () => {
     PANE_WRITE_WAITING: 'waiting to be written',
     ENTER_WITHHELD: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
     PANE_UNCONFIRMED: 'unconfirmed: inspect its pane',
+    PANE_LEASE: 'terminal control lease is unavailable or changed',
     STOPPED: 'its harness is stopped',
     OFF_THERE: 'Agent Messages are off on its computer',
     OFF_HELD: 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails',

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
@@ -217,7 +218,7 @@ describe('Agent Messages\' mailbox', () => {
     const waiting = t.accept()
     // Working last: its words turn into NO_TOOL_CALL's once it has taken nothing for HOOKLESS_MS.
     const refusals = { team_waiting_draft: 'PANE_DRAFT', team_waiting_user: 'PANE_DIALOG', team_waiting_unavailable: 'PANE_UNAVAILABLE',
-      team_waiting_control: 'PANE_WRITE_WAITING', team_waiting_idle: 'AGENT_WORKING' } as const
+      team_waiting_control: 'PANE_WRITE_WAITING', [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE', team_waiting_idle: 'AGENT_WORKING' } as const
     for (const [refusal, code] of Object.entries(refusals)) {
       t.tick(waiting.nextTryAt - t.now())
       t.mailbox.pump()
