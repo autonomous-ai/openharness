@@ -10461,6 +10461,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const HARNESS: Caller = { agentId: 'h1', sessionId: 's-h1', app: 'Harness' }
     const PRESENT_MS = 120_000
     const SESS_2 = { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }
+    const ZED = { hostHints: { __CFBundleIdentifier: 'dev.zed.Zed' } }
     type Listener = ReturnType<typeof fakeListener>
     const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
     const notify = (listener: Listener, { sessionId }: Caller) =>
@@ -10480,15 +10481,29 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listener.nudge({ engine: 'claude', sessionId, ask: true, again: false })).toEqual({ nudge: !present })
       expect(logs.includes('[device] nudge · claude · present')).toBe(present)
     }
+    /** Whether the person is with an outside agent, read by the one rule left that reads it: its ordinary turn end ends
+     *  silent under rule:present (Ken, 2026-12-15, #5489). Its turn ends here, before its notice, which would end it under
+     *  rule:notice. */
+    const endsQuiet = async (port: DevicesPort, present: boolean, over: Partial<ObservedHookEvent> = {}, agentId = ID): Promise<void> => {
+      readers.answer.mockResolvedValue('Built.')
+      const told = calls('summary').length
+      const quiet = logs.filter((line) => line.includes('rule:present')).length
+      port.observed(hook('turn-stop', over))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      await eventually(() => expect(calls('summary').slice(told).map(([id, , , tier]) => [id, tier]))
+        .toEqual([[agentId, present ? 'silent' : 'alert']]))
+      expect(logs.filter((line) => line.includes('rule:present'))).toHaveLength(quiet + (present ? 1 : 0))
+    }
     const processing = (port: DevicesPort) =>
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
     beforeEach(() => { vi.useFakeTimers() })
 
     it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
       ['the person\'s prompt within 120 s, its app in front, the dial on it', (port) => there(port)],
-      ['a prompt exactly 120 000 ms old', async (port) => {
+      // Its turn ends STOP_HOOK_GRACE_MS after the setup (endsQuiet).
+      ['a prompt 120 000 ms old at its turn\'s end', async (port) => {
         there(port)
-        await vi.advanceTimersByTimeAsync(PRESENT_MS)
+        await vi.advanceTimersByTimeAsync(PRESENT_MS - STOP_HOOK_GRACE_MS)
       }],
       ['a second dial\'s none', (port) => {
         const other = {}
@@ -10499,7 +10514,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     ])('with the person there, it rings: %s', async (_, setup) => {
       const { port, listener } = devices({ now: () => Date.now() })
       await setup(port)
-      isWith(listener, OUTSIDE, true)
+      await endsQuiet(port, true)
       await rings(listener, OUTSIDE)
     })
 
@@ -10507,7 +10522,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     it('a card rung with the person there is held, not asked, when a dial attaches', async () => {
       const { port, listener } = devices({ now: () => Date.now() })
       there(port)
-      isWith(listener, OUTSIDE, true)
+      await endsQuiet(port, true)
       notify(listener, OUTSIDE)
       const asked = shownAsks()
       expect(asked).toHaveLength(1)
@@ -10516,10 +10531,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect((calls('hold') as Array<[string, string]>).map(([, id]) => id)).toEqual([asked[0][1]])
     })
 
-    it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
-      ['a prompt 120 001 ms old', async (port) => {
+    // [over]: the hook fields of its turn's start, which its stop carries too.
+    it.each<[string, (port: DevicesPort) => void | Promise<void>, Partial<ObservedHookEvent>?]>([
+      ['a prompt 120 001 ms old at its turn\'s end', async (port) => {
         there(port)
-        await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+        await vi.advanceTimersByTimeAsync(PRESENT_MS - STOP_HOOK_GRACE_MS + 1)
       }],
       ['another session\'s message started its turn 20 s after the person\'s prompt, 10 s before the notice', async (port) => {
         there(port)
@@ -10556,18 +10572,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       ['its app not known, though the front reads the same', (port) => {
         host().front(UNKNOWN_APP)
         host().dialShows(DIAL, { name: 'api', app: 'Terminal' }, ID)
-        port.observed(hook('turn-start', { hostHints: { __CFBundleIdentifier: 'dev.zed.Zed' } }))
-      }],
+        port.observed(hook('turn-start', ZED))
+      }, ZED],
       ['its time gone as it left', async (port) => {
         there(port)
         port.observed(hook('session-end'))
         await vi.advanceTimersByTimeAsync(11_000)
         port.observed(hook('session-start'))
       }],
-    ])('with the person away, it rings: %s', async (_, setup) => {
+    ])('with the person away, it rings: %s', async (_, setup, over = {}) => {
       const { port, listener } = devices({ now: () => Date.now() })
       await setup(port)
-      isWith(listener, OUTSIDE, false)
+      await endsQuiet(port, false, over)
       await rings(listener, OUTSIDE)
     })
 
@@ -10585,7 +10601,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // Ended, so the observed source, which keeps 50 sessions, makes room for the next.
         port.observed(hook('session-end', other))
       }
-      isWith(listener, OUTSIDE, false)
+      await endsQuiet(port, false)
       await rings(listener, OUTSIDE)
     })
 
@@ -10603,8 +10619,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const { port, listener } = devices({ orca: { ...orca, platform: 'darwin', run }, now: () => Date.now() })
       host().front('iterm')
       host().dialShows(DIAL, { name: 'api', app: 'iTerm2' }, ID)
-      port.observed(hook('turn-start', { hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'com.googlecode.iterm2' } }))
-      isWith(listener, OUTSIDE, false)
+      const inTmux = { hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'com.googlecode.iterm2' } }
+      port.observed(hook('turn-start', inTmux))
+      await endsQuiet(port, false, inTmux)
       await rings(listener, OUTSIDE)
       answer()
     })
@@ -10742,10 +10759,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           if (end === 'fails') await eventually(() => expect(heard).toContainEqual(expect.objectContaining({ t: 'toast' })))
         }
 
-        // Who the person is with still reads the swipe: a stop of the one swiped to gets no second look.
-        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-t', ask: true, again: false })).toEqual({ nudge: false })
-        expect(logs).toContain('[device] nudge · claude · present')
-        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-p', ask: true, again: false })).toEqual({ nudge: true })
+        // Who the person is with still reads the swipe: the turn of the one swiped to ends silent under rule:present, the
+        // one before's rings.
+        await endsQuiet(port, true, { sessionId: 'sess-t', callerPid: 4242, hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux' }, transcriptPath: '/t/sess-t.jsonl' }, swipedTo)
+        await endsQuiet(port, false, { sessionId: 'sess-p', callerPid: 4101, hostHints: { TERM_PROGRAM: 'iTerm.app' }, transcriptPath: '/t/sess-p.jsonl' }, before)
         for (const sessionId of ['sess-p', 'sess-t']) expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual(SHOWN)
         await eventually(() => expect(shownAsks().map(([agentId]) => agentId)).toEqual([before, swipedTo]))
         expect(calls('hold')).toEqual([])
