@@ -84,7 +84,7 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
 
     /* Read by gt911_read, every transfer bounded (#5471). Its points are the glass's as they are: confirmed on the
      * glass, a touch on the top-left corner mark puts the cursor on the top-left corner, with no mirror and no swap.
-     * The interrupt pin is read by polling. */
+     * Once the strap has released INT, the chip pulses it for each report: pro_display.c arms its interrupt (#5491). */
     const i2c_device_config_t cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr,

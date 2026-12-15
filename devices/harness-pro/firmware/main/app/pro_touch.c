@@ -56,23 +56,26 @@ void pro_touch_feed(pro_touch_t *t, pro_touch_sample_t sample, int x, int y)
     atomic_store(&s_held, down);
 }
 
+void pro_touch_step(pro_touch_t *t)
+{
+    touch_health_pass((uint32_t)(esp_timer_get_time() / 1000));
+    int x = 0, y = 0;
+    const uint32_t edge_us = touch_health_edge_take();
+    const pro_touch_sample_t s = pro_touch_poll(&x, &y);
+    const int64_t read_us = esp_timer_get_time();
+    if (s == PRO_TOUCH_ONE && !t->prev) touch_health_press(edge_us, (uint32_t)read_us);
+    if (t->prev && t->read_us) touch_health_held((uint32_t)(read_us - t->read_us));
+    t->read_us = read_us;
+    pro_touch_feed(t, s, x, y);
+    pro_touch_wait(s == PRO_TOUCH_NONE ? TOUCH_SAFETY_MS : TOUCH_HELD_MS);
+}
+
 static void touch_task(void *arg)
 {
     (void)arg;
     cable_link_sender(CABLE_SENDER_TOUCH);   // its send calls are timed on the alive line (#5475)
     pro_touch_t t = {0};
-    for (;;) {
-        touch_health_pass((uint32_t)(esp_timer_get_time() / 1000));
-        int x = 0, y = 0;
-        const uint32_t edge_us = touch_health_edge_take();
-        const pro_touch_sample_t s = pro_touch_poll(&x, &y);
-        const int64_t read_us = esp_timer_get_time();
-        if (s == PRO_TOUCH_ONE && !t.prev) touch_health_press(edge_us, (uint32_t)read_us);
-        if (t.prev && t.read_us) touch_health_held((uint32_t)(read_us - t.read_us));
-        t.read_us = read_us;
-        pro_touch_feed(&t, s, x, y);
-        vTaskDelay(pdMS_TO_TICKS(s == PRO_TOUCH_ONE ? 4 : 20));
-    }
+    for (;;) pro_touch_step(&t);
 }
 
 void pro_touch_start(void)

@@ -198,6 +198,10 @@ cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_touch_health" "$here/test_
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
    "$fw/main/display/touch_gt911.c"
 "$out/test_touch_open"
+# app/pro_touch.c (#5491): the task reads on the GT911's INT, and a lost INT is caught by the safety poll.
+cc "${cc_flags[@]}" -I"$fw/main/app" -I"$fw/main/display" -o "$out/test_pro_touch_wake" "$here/test_pro_touch_wake.c" \
+   "$fw/main/app/pro_touch.c" "$fw/main/display/touch_health.c"
+"$out/test_pro_touch_wake"
 # beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges) against the spec's sine, block by block.
 cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c" -lm
 "$out/test_beep_tone"

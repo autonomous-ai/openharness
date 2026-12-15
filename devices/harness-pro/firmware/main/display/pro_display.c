@@ -37,6 +37,7 @@ static SemaphoreHandle_t      s_dma_done;
 static uint16_t              *s_strip[2];
 static bool                   s_in_flight;
 
+static SemaphoreHandle_t       s_touch_wake;   // given by the INT's ISR
 static i2c_master_dev_handle_t s_touch;
 static gt911_points_t          s_touch_points;
 static uint8_t                 s_touch_config;   // the GT911's config version, read at each open (touch_edge.h)
@@ -45,13 +46,19 @@ static int64_t                 s_touch_retry_at;
 static bool                    s_touch_failed;
 
 /* The GT911's INT (#5491): each report it makes pulses the pin. The ISR runs from IRAM (the service is installed
- * IRAM-only) and does no I2C: it records the edge's time for the press-to-read measure. Any edge, since the chip's
- * factory trigger mode is not known and is not written. */
+ * IRAM-only) and does no I2C: it records the edge's time for the press-to-read measure and wakes the touch task.
+ * Any edge, since the chip's factory trigger mode is not known and is not written; a pulse's two edges wake the task
+ * once or twice, and a read with nothing new keeps the last points. */
 static void IRAM_ATTR touch_int(void *arg)
 {
     (void)arg;
     touch_health_edge((uint32_t)esp_timer_get_time());
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_touch_wake, &woken);
+    if (woken) portYIELD_FROM_ISR();
 }
+
+bool pro_touch_wait(uint32_t timeout_ms) { return xSemaphoreTake(s_touch_wake, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; }
 
 // Every open's INT strap leaves the pin's interrupt off: armed again after each one.
 static void touch_int_arm(void)
@@ -86,6 +93,8 @@ void pro_display_init(void)
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, NULL));
     pro_backlight_set(255);
 
+    s_touch_wake = xSemaphoreCreateBinary();
+    assert(s_touch_wake);
     ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM));
     ESP_ERROR_CHECK(gpio_isr_handler_add(BSP_TOUCH_INT, touch_int, NULL));
     if (touch_ctrl_open(&s_touch, &s_touch_config, false)) {
@@ -119,12 +128,12 @@ void pro_panel_wait(void)
     s_in_flight = false;
 }
 
-/* The GT911 is polled, not interrupt driven. After TOUCH_STUCK_AFTER failed reads in a row the controller is closed
- * and reopened, soon once and then every 5 s until a read works (touch_health_reopen_us): a wedged one does not
- * recover by itself. The reopen first clears the bus (IDF's nine-clock clear, which
- * frees a device holding SDA, #5471), then redoes the strap, whose reset pulse frees a GT911 holding it. The bus
- * clear takes no bus lock and may cut a codec's transfer in flight, which that driver answers as a failed one; it runs
- * only once the bus already fails, at the reopen's cadence. */
+/* One read of the GT911, when its INT reports or at the safety poll (pro_touch.c). After TOUCH_STUCK_AFTER failed
+ * reads in a row the controller is closed and reopened, soon once and then every 5 s until a read works
+ * (touch_health_reopen_us): a wedged one does not recover by itself. The reopen first clears the bus (IDF's nine-clock
+ * clear, which frees a device holding SDA, #5471), then redoes the strap, whose reset pulse frees a GT911 holding it.
+ * The bus clear takes no bus lock and may cut a codec's transfer in flight, which that driver answers as a failed one;
+ * it runs only once the bus already fails, at the reopen's cadence. */
 pro_touch_sample_t pro_touch_poll(int *x, int *y)
 {
     static unsigned errors;

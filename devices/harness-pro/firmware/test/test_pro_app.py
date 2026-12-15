@@ -148,6 +148,7 @@ uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *p
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }   // the task body only
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 static struct {   // what the last contact (or call) made the app send
     int opens, begins, end_send, end_abort, lib_fail_next, picks;

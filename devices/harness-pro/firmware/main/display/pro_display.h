@@ -21,6 +21,9 @@ bool pro_touch_read(int *x, int *y);
 typedef enum { PRO_TOUCH_NONE, PRO_TOUCH_ONE, PRO_TOUCH_BAD, PRO_TOUCH_ERROR } pro_touch_sample_t;
 // Glass coordinates in *x, *y on ONE.
 pro_touch_sample_t pro_touch_poll(int *x, int *y);
+// Until the controller's INT reports, or timeout_ms (a lost INT): true when the INT woke it. The Pro's touch task
+// (pro_touch.c) alone; the Max's touch task polls (max_app.c).
+bool pro_touch_wait(uint32_t timeout_ms);
 
 // Backlight level 0..255, floored at 20 so the glass never goes dark by a setting. Off keeps the picture and
 // cuts the light (a wake must feel instant), on restores it.
