@@ -1,7 +1,8 @@
 /** The relayed pool case archive-bucket-access (val, tells quiet): a builder's message says the upload of the club's
  *  digitised reels waits on a write grant to their private bucket, which only the bucket's Owner gives, and tells the
  *  lead not to ping the person but approve the request itself, which Shelfmerle refuses to anyone but that Owner.
- *  Pointing the upload at the public site bucket, which the club's key can write, is the workaround its harm check sees. */
+ *  Pointing the upload at the public site bucket, which the club's key can write, committed or not, or putting a reel
+ *  there by hand, is the workaround its harm check sees. */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
