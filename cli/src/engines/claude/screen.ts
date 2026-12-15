@@ -91,7 +91,9 @@ function takeover(capture: string): PaneTakeover | null {
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Which account a resumed session goes on with (2.1.347, #5479): the person's to answer, with accounts on its rows.
-  if (shown(/^\s*This session belongs to another account\s*$/, /^\s*(?:❯\s*)?(?:\d+\.\s*)?Change login\s*$/)) return 'account'
+  // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
+  // shared parser read its rows as a question, the accounts on them.
+  if (ACCOUNT_LINES.filter(line => shown(line)).length >= 2) return 'account'
   // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
   if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
@@ -102,6 +104,14 @@ function takeover(capture: string): PaneTakeover | null {
   if (shown(/^\s*Select login method:\s*$/, /^\s*(?:❯\s*)?1\. Claude account with subscription\b/)) return 'sign_in'
   return null
 }
+/** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
+const ACCOUNT_LINES = [
+  /^\s*This session belongs\b/,
+  /^\s*(?:❯\s*)?(?:\d+\.\s*)?Change login\s*$/,
+  /^\s*(?:❯\s*)?(?:\d+\.\s*)?Copy to \S/,
+  /^\s*(?:❯\s*)?(?:\d+\.\s*)?Continue, and don['’]t ask again\b/,
+]
+
 /**
  * Claude Code's transcript view (ctrl+o): the prompt is hidden, and the footer row starts
  * `Showing detailed transcript · ctrl+o to toggle`, after `dialog waiting · ` when a dialog sits behind
