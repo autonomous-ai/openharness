@@ -136,16 +136,29 @@ function truth(node: ts.Expression, platform: string, scope: Scope, reading: Rea
   return (named === platform) === (operator === ts.SyntaxKind.EqualsEqualsEqualsToken)
 }
 
+/** The names a binding declares: `a`, or each of `{ a, b: [c] }`. */
+function bound(name: ts.BindingName): string[] {
+  return ts.isIdentifier(name) ? [name.text]
+    : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : bound(element.name))
+}
+
 /**
  * The truth of what a function called at once returns (`(() => { … })()`), as far as its `if (…) return …` lines and its
- * last `return` tell: its own constants are unknown, and so is any other statement. Any other call is unknown.
+ * last `return` tell: its own names (parameters, constants, functions) are unknown, and so is any other statement; an
+ * async function or a generator is truthy. Any other call is unknown.
  */
 function returned(callee: ts.Expression, platform: string, scope: Scope, reading: ReadonlySet<ts.Node>): Truth {
   while (ts.isParenthesizedExpression(callee)) callee = callee.expression
   if (!(ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) || !ts.isBlock(callee.body)) return undefined
+  // An async function's value is a promise and a generator's an iterator, whatever they return.
+  if (callee.asteriskToken || callee.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return true
   const body = callee.body.statements
-  const own = new Set(body.flatMap((statement) => ts.isVariableStatement(statement)
-    ? statement.declarationList.declarations.flatMap(({ name }) => ts.isIdentifier(name) ? [name.text] : []) : []))
+  const own = new Set([
+    ...callee.parameters.flatMap(({ name }) => bound(name)),
+    ...body.flatMap((statement) => ts.isVariableStatement(statement)
+      ? statement.declarationList.declarations.flatMap(({ name }) => bound(name))
+      : (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name ? [statement.name.text] : []),
+  ])
   const inner: Scope = (name) => own.has(name) ? undefined : scope(name)
   const value = (expression: ts.Expression | undefined): Truth => expression ? truth(expression, platform, inner, reading) : false
   const from = (index: number): Truth => {
