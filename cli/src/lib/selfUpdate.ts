@@ -845,7 +845,10 @@ export function startSelfUpdater(opts: {
     }
     recordNodeMigration(opts.dir, ensured.reason)
     const next = ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
-    if (next !== null && next !== running) console.log(`[update] node-try: ${pin}, try ${nodeTries(opts.dir, next) + 1} of ${NODE_TRIES}`)
+    if (next !== null && next !== running) {
+      const tries = nodeTries(opts.dir, next)
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+    }
     return next
   }
 

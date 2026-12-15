@@ -7,7 +7,8 @@
  * through either way.
  *
  * An installed copy here: a bundle built from this checkout in the CLI's folder, run on a copy of this Node laid out as
- * `runtime/node-v24.22.2-<key>/bin/node`. The newer "24.22.3" is another copy of the same Node in a `.tar.gz`, served
+ * `runtime/node-v<this Node's version>-<key>/bin/node`. The pin, one patch above, is another copy of the same Node in a
+ * `.tar.gz`, served
  * with the CLI build from a local https server: the runtime manifest takes no other scheme, so its certificate is made
  * here by a throwaway CA, which the daemon is given in NODE_EXTRA_CA_CERTS (lib/startEnvironment.ts keeps it).
  *
@@ -22,6 +23,7 @@ import { createServer, type Server } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { MINIMUM_NODE_MAJOR } from '../src/lib/nodeRuntime.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { copyNode, nodeCopyRuns } from './harness/nodeCopy.js'
@@ -29,14 +31,20 @@ import { atVersion } from './harness/release.js'
 
 const FIRST = '41.1.1'
 const NEXT = '41.1.2'
-const OLD_NODE = 'v24.22.2'
-const PINNED = 'v24.22.3'
+// Named as what they run: a core says the version of the Node it runs on (process.versions.node), and a core on the pin
+// clears the record (lib/nodeMigration.ts `settleNodeMigration`). Fixed names broke once CI's Node reached the pin
+// they named (#5422): the copy named 24.22.2 ran 24.22.3, and its core cleared the rollback the test reads.
+const OLD_NODE = `v${process.versions.node}`
+const PINNED = `v${process.versions.node.replace(/\d+$/, (patch) => String(Number(patch) + 1))}`
 const KEY = `${process.platform}-${process.arch}`
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 type Row = Record<string, any>
 const copies = nodeCopyRuns()
 
-describe.skipIf(!copies)('an installed Node follows the published pin', { timeout: 600_000 }, () => {
+// The pin is one patch above this Node, and the updater takes no pin below MINIMUM_NODE_MAJOR: on an older Node there is
+// nothing to move to.
+const onMinimum = Number(process.versions.node.split('.')[0]) >= MINIMUM_NODE_MAJOR
+describe.skipIf(!copies || !onMinimum)('an installed Node follows the published pin', { timeout: 600_000 }, () => {
   let scratch = ''
   const builds = new Map<string, Buffer>()
   let notify = Buffer.alloc(0)
