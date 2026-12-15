@@ -1,7 +1,9 @@
 # The weekly sign-in pin guard (#5412): the latest Claude Code and Codex, their logins run with no network
 # (cli/scripts/sign-in-pins.ts). Built by run.sh, the only step with network: everything the check needs is in the
 # image, and the container runs with --network none.
-FROM docker.io/library/node:24-bookworm
+# Pinned by digest (node:24-bookworm on 2026-12-15), as cli/assets/browser/Containerfile pins its base: a moved tag
+# never changes what this builds. Move it by hand.
+FROM docker.io/library/node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
 
 # xdg-utils: Claude Code hands its localhost page to xdg-open, which with no display honours BROWSER, as on a Linux
 # computer the daemon runs on (lib/engineSignIn.ts `startEngineLogin`).
@@ -24,9 +26,10 @@ RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --prefix
 RUN mkdir -p /deps /work /out && chown node:node /deps /work /out
 USER node
 
-# The CLI's packages, for tsx and the daemon's sign-in code: a mounted checkout cannot hold Linux packages.
+# The CLI's packages, for tsx and the daemon's sign-in code: a mounted checkout cannot hold Linux packages. From its
+# lockfile, with no install script either: esbuild (under tsx) runs from its platform package, which npm installs.
 COPY --chown=node:node package.json package-lock.json /deps/
-RUN cd /deps && npm ci --no-audit --no-fund
+RUN cd /deps && npm ci --ignore-scripts --no-audit --no-fund
 
 # A throwaway home, the engines first on the search path, no display: as the daemon starts a login on Linux.
 ENV HOME=/tmp/home \
@@ -39,4 +42,4 @@ CMD ["sh", "-c", "set -e; mkdir -p \"$HOME\"; \
   tar -C /repo --exclude=cli/node_modules --exclude=cli/dist -cf - cli | tar -C /work -xf -; \
   ln -s /deps/node_modules /work/cli/node_modules; \
   cd /work/cli; \
-  exec timeout 300 npx tsx scripts/sign-in-pins.ts /out/result.json"]
+  exec timeout -k 10 300 npx tsx scripts/sign-in-pins.ts /out/result.json"]

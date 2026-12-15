@@ -40,9 +40,24 @@ cp "$checkout/cli/e2e/signInPins/Containerfile" "$checkout/cli/package.json" "$c
   -f "$context/Containerfile" "$context"
 
 # --network none: the logins reach nothing; the build above was the only step with network. The checkout is mounted
-# read-only, no variable of the runner's goes in (no token: `run` passes only what -e names, and none is named), and
-# only result.json comes out.
+# read-only, no variable of the runner's goes in (no token: `run` passes only what -e names, and none is named), no
+# capability, no privilege gained, bounded processes and memory. What the container prints is the packages' too: on
+# GitHub it can name no workflow command (::stop-commands:: with a token it cannot know, as it is made here after the
+# build). Not --read-only: /out must be on the container's own layer for the copy below.
 status=0
-"$engine" run --name "$name" --network none -v "$checkout:/repo:ro" "$name" || status=$?
-"$engine" cp "$name:/out/result.json" "$out/result.json" || true
+stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+echo "::stop-commands::$stop"
+"$engine" run --name "$name" --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
+  --memory 2g -v "$checkout:/repo:ro" "$name" || status=$?
+echo "::$stop::"
+# Only result.json comes out, and only as a small regular file: the container controls what /out holds (a link would
+# be copied as a link, and read through on this side).
+rm -f "$out/result.json"
+copied=$(mktemp -d)
+if "$engine" cp "$name:/out/result.json" "$copied/result.json" \
+  && [ -f "$copied/result.json" ] && [ ! -L "$copied/result.json" ] \
+  && [ "$(wc -c < "$copied/result.json")" -le 65536 ]; then
+  mv "$copied/result.json" "$out/result.json"
+fi
+rm -rf "${copied:?}"
 exit "$status"

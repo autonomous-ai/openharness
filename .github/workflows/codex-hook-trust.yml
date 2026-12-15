@@ -147,8 +147,8 @@ jobs:
       - name: The latest Claude Code and Codex on npm
         id: versions
         run: |
-          claude=$(npm view @anthropic-ai/claude-code@latest version)
-          codex=$(npm view @openai/codex@latest version)
+          claude=$(timeout 60 npm view @anthropic-ai/claude-code@latest version)
+          codex=$(timeout 60 npm view @openai/codex@latest version)
           for version in "$claude" "$codex"; do
             if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::npm gave a latest version that is not X.Y.Z"
@@ -169,6 +169,7 @@ jobs:
       - name: Each page against the daemon's pins
         id: verdict
         if: ${{ !cancelled() && steps.versions.outcome == 'success' }}
+        timeout-minutes: 2
         env:
           CLAUDE: ${{ steps.versions.outputs.claude }}
           CODEX: ${{ steps.versions.outputs.codex }}
@@ -195,13 +196,16 @@ jobs:
           CODEX: ${{ needs.sign-in-pins.outputs.codex }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Each word exactly one of its own: an engine's page and the check that failed it, or no verdict at all.
+          set -f
           words=""
           for pin in $(printf '%s' "$FAILED" | tr ',' ' '); do
             case "$pin" in
-              claude-printed-* | claude-browser-* | codex-printed-* | run-none) ;;
+              claude-printed-* | claude-browser-* | codex-printed-*) check=${pin#*-*-} ;;
+              run-none) words="$words $pin"; continue ;;
               *) words=""; break ;;
             esac
-            case "${pin##*-}" in
+            case "$check" in
               none | form | scheme | host | path | fragment | client | redirect | unconfirmed) words="$words $pin" ;;
               *) words=""; break ;;
             esac
@@ -211,13 +215,19 @@ jobs:
           [[ "$CLAUDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || CLAUDE=unknown
           [[ "$CODEX" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || CODEX=unknown
           title="Engine sign-in pins changed"
-          body="The weekly guard (codex-hook-trust.yml, sign-in-pins) found an engine's sign-in page no longer as the daemon pins it (cli/src/lib/engineSignIn.ts SIGN_IN_PINS).
+          if [ "$words" = " run-none" ]; then
+            what="The weekly guard (codex-hook-trust.yml, sign-in-pins) did not finish, so it has no verdict on the engines' sign-in pins."
+          else
+            what="The weekly guard (codex-hook-trust.yml, sign-in-pins) found an engine's sign-in page no longer as the daemon pins it (cli/src/lib/engineSignIn.ts SIGN_IN_PINS)."
+          fi
+          body="$what
 
           - Claude Code $CLAUDE, Codex $CODEX
           - Failed:$words
           - The run, whose summary shows each page: $RUN"
-          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
-            --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+          # Its own issue alone: anyone can open one with this title.
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author app/github-actions \
+            --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
           if [ -n "$number" ]; then
             gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
           else

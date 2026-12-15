@@ -101,8 +101,28 @@ class ResultTests(unittest.TestCase):
         self.assertIn("| printed | passes | (not shown) |", summary)
         self.assertNotIn("evil", summary)
 
+    def test_a_result_out_of_the_container_is_read_only_as_a_small_regular_file(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        real = Path(folder.name) / "real.json"
+        real.write_text(json.dumps(checks()))
+        link = Path(folder.name) / "result.json"
+        link.symlink_to(real)
+        run = subprocess.run([sys.executable, "-I", str(SCRIPT), str(link), "--claude", "1.2.3", "--codex", "1.2.3"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("No result", run.stdout)
+        big = checks()
+        big[0]["page"] = "https://claude.com/" + "a" * 70000
+        code, summary, output = self.verdict(big)
+        self.assertEqual((code, output), (1, "failed=run-none\n"))
+        for odd in ([dict(checks()[0], verdict=["ok"])] + checks()[1:], [dict(checks()[0], engine={"a": 1})] + checks()[1:],
+                    "[" * 100000):
+            code, _, output = self.verdict(odd)
+            self.assertEqual((code, output), (1, "failed=run-none\n"))
+
     def test_a_version_not_x_y_z_is_red(self):
-        for version in ("2.1", "2.1.347 extra", "$(id)", ""):
+        for version in ("2.1", "2.1.347 extra", "$(id)", "", "2.1.347\n"):
             code, _, _ = self.verdict(checks(), claude=version)
             self.assertEqual(code, 1, version)
 
@@ -119,19 +139,24 @@ class FenceTests(unittest.TestCase):
         self.assertIn("run: bash cli/e2e/signInPins/run.sh docker", job)
 
     def test_the_packages_run_no_install_script_and_their_logins_no_network(self):
+        # Commands only, each with its continued lines joined; comments say what they say.
+        def commands(text):
+            joined = re.sub(r"\\\n\s*", " ", text)
+            return [line for line in joined.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         containerfile = CONTAINERFILE.read_text()
-        installs = re.findall(r"npm install[^\n]*", containerfile)
-        self.assertTrue(installs)
+        installs = [line for line in commands(containerfile) if re.search(r"\bnpm (install|ci)\b", line)]
+        self.assertEqual(len(installs), 2)   # the engines, and the CLI's own packages
         for line in installs:
             self.assertIn("--ignore-scripts", line)
         self.assertNotIn("@anthropic-ai/claude-code@", containerfile)   # its main package's postinstall: never installed
-        run_sh = RUN_SH.read_text()
-        runs = [line for line in run_sh.splitlines() if re.match(r'^"\$engine" run ', line)]
+        self.assertRegex(containerfile, r"(?m)^FROM \S+@sha256:[0-9a-f]{64}$")
+        runs = [line for line in commands(RUN_SH.read_text()) if re.match(r'^"\$engine" run ', line)]
         self.assertEqual(len(runs), 1)
-        self.assertIn("--network none", runs[0])
-        self.assertIn(":/repo:ro", runs[0])
-        self.assertNotRegex(runs[0], r" -e | --env|--env-file|-v [^ ]*:/[a-z]+ ")   # nothing of the runner's goes in
-        self.assertIn("timeout 300", containerfile)
+        for flag in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit",
+                     "--memory", ":/repo:ro"):
+            self.assertIn(flag, runs[0])
+        self.assertNotRegex(runs[0], r" -e | --env|--env-file|-v [^ ]*:/(?!repo:ro)")   # nothing of the runner's goes in
+        self.assertIn("timeout -k 10 300", containerfile)
 
     def test_run_sh_takes_only_a_whole_plain_version(self):
         for version in ("1.2.3\nINJECTED", "1.2", "1.2.3; id", "", "-1.2.3"):
@@ -209,9 +234,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(calls[1][:3], ["issue", "comment", "42"])
         self.assertEqual(len(calls), 2)
 
+    def test_it_lists_only_its_own_issues_and_says_when_it_has_no_verdict(self):
+        calls = self.report("run-none")
+        listing = calls[0]
+        self.assertEqual(listing[listing.index("--author") + 1], "app/github-actions")
+        body = calls[1][calls[1].index("--body") + 1]
+        self.assertIn("did not finish, so it has no verdict", body)
+        self.assertNotIn("no longer as the daemon pins it", body)
+
     def test_words_or_versions_not_its_own_never_reach_the_issue(self):
         for failed in ("claude-printed-client,$(touch pwned)", "claude-printed-client\nINJECTED", "x-y-z",
-                       "claude-printed-evil", ""):
+                       "claude-printed-evil", "", "claude-printed-@someone-host", "claude-printed-*", "codex-browser-client"):
             calls = self.report(failed, claude="1.2.3\nINJECTED", codex="$(id)")
             body = calls[1][calls[1].index("--body") + 1]
             self.assertIn("Failed: run-none", body, failed)
@@ -219,6 +252,52 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn("INJECTED", body)
             self.assertNotIn("pwned", body)
             self.assertNotIn("$(", body)
+
+
+class RunShTests(unittest.TestCase):
+    """run.sh with a docker that writes down what it is asked and leaves in its copy what a test says."""
+
+    def run_sh(self, copy, status=0):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        bin_dir = Path(folder.name) / "bin"
+        bin_dir.mkdir()
+        out = Path(folder.name) / "out"
+        docker = bin_dir / "docker"
+        docker.write_text(textwrap.dedent(f"""\
+            #!/bin/sh
+            case "$1" in
+              run) echo "::error::from the package"; exit {status} ;;
+              cp) dest=$3; {copy} ;;
+            esac
+            exit 0
+            """))
+        docker.chmod(0o755)
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+                             text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"})
+        return run, out / "result.json"
+
+    def test_a_small_regular_result_comes_out_and_the_runs_output_names_no_command(self):
+        run, result = self.run_sh("""printf '[]' > "$dest" """)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(result.read_text(), "[]")
+        lines = run.stdout.splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("::stop-commands::"))
+        token = lines[start][len("::stop-commands::"):]
+        self.assertRegex(token, r"^[0-9a-f]{32}$")
+        end = lines.index(f"::{token}::")
+        self.assertLess(start, lines.index("::error::from the package"))
+        self.assertLess(lines.index("::error::from the package"), end)
+
+    def test_a_link_or_a_large_file_never_comes_out(self):
+        for copy in ("""ln -s /etc/hosts "$dest" """, """head -c 70000 /dev/zero > "$dest" """, """mkdir "$dest" """):
+            run, result = self.run_sh(copy)
+            self.assertEqual(run.returncode, 0, copy)
+            self.assertFalse(result.exists() or result.is_symlink(), copy)
+
+    def test_the_containers_status_is_the_scripts(self):
+        run, _ = self.run_sh("""printf '[]' > "$dest" """, status=3)
+        self.assertEqual(run.returncode, 3)
 
 
 if __name__ == "__main__":
