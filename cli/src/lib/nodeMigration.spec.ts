@@ -71,6 +71,18 @@ describe('the node migration record', () => {
     expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ pin: '24.22.3', reason: null, failed: null })
   })
 
+  it('writes nothing at a core\'s start when nothing is held back', () => {
+    fresh()
+    settleNodeMigration(dir, '24.22.3')
+    expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
+    recordNodePin(dir, '24.22.3')
+    const before = readFileSync(join(dir, NODE_MIGRATION_FILE), 'utf8')
+    disk.events = []
+    settleNodeMigration(dir, '24.22.3')
+    expect(readFileSync(join(dir, NODE_MIGRATION_FILE), 'utf8')).toBe(before)
+    expect(disk.events.filter((event) => !event.startsWith('open '))).toEqual([])
+  })
+
   it('reads a record from before the pin as it did: no pin, cleared on Node 24', () => {
     fresh()
     writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.2-darwin-arm64/bin/node' }))
