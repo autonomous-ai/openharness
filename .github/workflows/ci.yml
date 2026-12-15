@@ -229,9 +229,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I scripts/local-checks.py
       - name: Validation deadlines, cleanup, receipts and release version guards
-        # The fixtures commit in temporary repositories. Each commit starts a detached
-        # `git maintenance run --auto`, which can still be writing objects/pack when the
-        # test removes the folder (test_queue_validated_pr: "Directory not empty: 'pack'").
+        # test_desktop_release_notes, test_desktop_test_shards, test_desktop_tests,
+        # test_record_ci_validation and test_validate_change commit in temporary repositories
+        # of their own. Each commit starts a detached `git maintenance run --auto`, which can
+        # still be writing objects/pack when the test removes the folder ("Directory not
+        # empty: 'pack'"). The planner tests' git_fixture repositories turn it off themselves.
         env:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: maintenance.auto

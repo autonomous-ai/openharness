@@ -126,10 +126,16 @@ class FixtureRepositoryTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
+    def folder(self):
+        """A temporary folder removed after the test; addCleanup, as enterContext needs Python 3.11."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
     def test_the_helpers_git_touches_no_repository_or_config_the_environment_names(self):
         # A builder's shell may export GIT_WORK_TREE or GIT_INDEX_FILE, or config through GIT_CONFIG_*: a fixture's add,
         # reset --hard or clean would then reach their checkout, and the config turn its background jobs back on.
-        decoy = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        decoy = self.folder()
         git_fixture.init(decoy)
         (decoy / "decoy.txt").write_text("decoy\n")
         git_fixture.git(decoy, "add", "-A")
@@ -139,7 +145,7 @@ class HelperTests(unittest.TestCase):
             return (git_fixture.git(decoy, "rev-parse", "HEAD"), (decoy / ".git/index").read_bytes(),
                     sorted(path.name for path in decoy.iterdir()))
         before = state()
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = self.folder()
         with mock.patch.dict(os.environ, GIT_WORK_TREE=str(decoy), GIT_INDEX_FILE=str(decoy / ".git/index"),
                              GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="true",
                              GIT_CONFIG_PARAMETERS="'gc.autodetach'='true'"):
@@ -166,12 +172,11 @@ class HelperTests(unittest.TestCase):
 
     def test_quiet_sets_its_keys_in_the_config_git_reads_whatever_the_layout(self):
         # A linked worktree or a separate git dir has a .git file, not a folder: its config is not root/config.
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        work, separate, bare = (Path(folder.name, name) for name in ("work", "separate.git", "bare.git"))
+        folder = self.folder()
+        work, separate, bare = (folder / name for name in ("work", "separate.git", "bare.git"))
         work.mkdir()
         git_fixture.git(work, "init", "-q", "-b", "main", f"--separate-git-dir={separate}")
-        git_fixture.git(folder.name, "init", "-q", "--bare", str(bare))
+        git_fixture.git(folder, "init", "-q", "--bare", str(bare))
         for root in (work, bare):
             with self.subTest(root=root.name):
                 git_fixture.quiet(root)
@@ -181,9 +186,8 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(Path(work, "config").exists())
 
     def test_a_fixture_repository_takes_no_hook_from_an_inherited_template(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        template, root = Path(folder.name, "template"), Path(folder.name, "root")
+        folder = self.folder()
+        template, root = folder / "template", folder / "root"
         (template / "hooks").mkdir(parents=True)
         (template / "hooks/pre-commit").write_text("#!/bin/sh\nexit 1\n")
         (template / "hooks/pre-commit").chmod(0o755)
@@ -194,7 +198,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(hooks, [])
 
     def test_a_failed_git_call_says_what_git_said(self):
-        root = self.enterContext(tempfile.TemporaryDirectory())
+        root = self.folder()
         git_fixture.init(root)
         with self.assertRaises(subprocess.CalledProcessError) as failed:
             git_fixture.git(root, "rev-parse", "nope")
