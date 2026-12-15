@@ -351,7 +351,8 @@ runs its files one at a time. One macOS runner, `e2e (macOS)`, runs the full-dis
 macOS disk images, with `DISKFULL=1`, then the files only macOS runs (`cli/vitest.e2e.macos.config.ts`;
 a file whose whole run takes over 3 minutes for one darwin test runs that test alone with `-t`), and
 fails when one of those files passes no test. `cli/src/testing/e2eOsCoverage.spec.ts` holds every e2e
-file kept off Linux to the macOS or Windows config, or names why no job runs it. `e2e-summary` applies the default suite's rule: every
+file kept off Linux to the macOS or Windows config, or names in its `REASONS` why it is in neither.
+`e2e-summary` applies the default suite's rule: every
 discovered file exactly once, every shard passing. Its summary records each file's duration;
 `scripts/cli-e2e-durations.py` refreshes the hints from passing runs' summaries, and the summary
 warns when more than half of the files have none. A failing test's complete daemon logs and engine hook logs are

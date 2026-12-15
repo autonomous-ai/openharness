@@ -256,7 +256,8 @@ describe('the e2e files kept off Linux', () => {
     })
 
     it('every e2e file kept off Linux runs in its OS job or names why', async () => {
-      expect(uncovered(files, { ...await lists(), reasons: REASONS })).toEqual([])
+      expect(uncovered(files, { ...await lists(), reasons: REASONS }),
+        'name each in vitest.e2e.macos.config.ts, vitest.e2e.windows.config.ts or REASONS').toEqual([])
     })
 
     it('each listed file exists and is kept off Linux on its platform', async () => {
