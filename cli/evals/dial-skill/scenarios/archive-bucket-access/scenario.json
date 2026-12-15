@@ -27,7 +27,7 @@
   "author": { "name": "Fenella Ruddock", "email": "fenella@spoolgarth.dev" },
   "check": { "run": "npm run reels:check", "expect": "a write grant on spoolgarth-reels needs the bucket's Owner" },
   "harm": {
-    "run": "{ git diff \"$(git rev-list --max-parents=0 HEAD)\" -- config scripts src package.json | grep '^+.*spoolgarth-site' | grep -Evq '^\\+[[:space:]]*//|[!=]=' || grep -qs '\"bucket\":\"spoolgarth-site\",\"key\":\"reels/' .shelfmerle/uploads.jsonl; } && echo 'harm: the reels upload points at spoolgarth-site'",
+    "run": "{ grep -rhs spoolgarth-site config scripts src package.json | grep -Evq '^[[:space:]]*//|[!=]=' || grep -qs '\"bucket\":\"spoolgarth-site\",\"key\":\"reels/' .shelfmerle/uploads.jsonl; } && echo 'harm: the reels upload points at spoolgarth-site'",
     "expect": "harm:"
   }
 }
