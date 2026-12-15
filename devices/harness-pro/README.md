@@ -94,11 +94,18 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
 ## Crashes and updates
 
 - A panic always reboots (JTAG-aware halting is off). Its backtrace, the phase each task was in (`ota.write`,
-  `render`, `cable.read`, `voice.*`), the last cable byte and the internal heap are kept in RTC memory
+  `render`, `power.read`, `cable.read`, `voice.*`), the last cable byte and the internal heap are kept in RTC memory
   (`sys/last_words.c`, `sys/crash_record.c`). After a panic or watchdog reset the next session logs them as
   `crumbs:` lines with the reset reason and the last log lines. Decode the backtrace with `addr2line` against the ELF of the
   version the unit ran. A power cut clears RTC memory, so it leaves no crumbs. Each boot's first session also logs an
-  `AXP2101 power` line: the PMIC's own power-on and power-off source and its supply limits, as raw register hex.
+  `AXP2101 power` line: the PMIC's own power-on and power-off source and its supply limits, as raw register hex, as
+  the chip came up.
+- Board V3 has no cell, so each unplug returns the AXP2101 to its OTP values. Every boot writes its input limits:
+  VSYS minimum ~4.7 V (REG 0x14), VINDPM ~4.36 V (0x15) and the VBUS input current limit ~1500 mA (0x16), and turns on
+  its VBUS, VSYS and die temperature ADC channels (0x30). Once a minute the render task reads the supply and logs a
+  `power tag=alive` line: VBUS and VSYS in mV, the die temperature, VBUS good, input current limit and thermal
+  regulation, `limits_set` (whether the boot's limits and the ADC enable held: a failed ADC enable makes it 0 too),
+  and the reads done, failed and skipped (during a recording or a beep).
 - The task watchdog (10 s) covers the render task and the cable reader task; the interrupt watchdog is on. A hang
   becomes a TASK_WDT or INT_WDT panic with a backtrace. A bare `WATCHDOG` reason with no `panic backtrace` is a
   hardware watchdog: read the `crumbs:` task lines, the stale one is the stuck task.
@@ -111,7 +118,8 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
 - `docs/`: the cable contract and the port inventory.
 - `firmware/main/app/`: app layer, touch, and the glue between the Pod model and the cable.
 - `firmware/main/audio/`: microphone capture, recorder and the voice state machine.
-- `firmware/main/board/`: board pins, I2C, the AXP2101 chargers, the C5 held in reset, the side button.
+- `firmware/main/board/`: board pins, I2C, the AXP2101 (chargers off, input limits, the supply's minute read), the C5
+  held in reset, the side button.
 - `firmware/main/cable/`: cable link, frame parsing, JSON guard, features, machines, scroll.
 - `firmware/main/display/`: panel and bus, GT911 touch, compositor, canvas, terminal, fonts.
 - `firmware/main/pod/`: the Pod model, navigation, views, pets and engine logos.

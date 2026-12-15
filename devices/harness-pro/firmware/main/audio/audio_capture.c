@@ -129,9 +129,8 @@ static int16_t s_tone[TONE_BLOCK_SAMPLES];
 // open and close.
 // Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), so the next boot after a
 // hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
-static void play_beep(void)
+static void play_tone(void)
 {
-    if (s_open) return;   // a recording is open
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
     if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
@@ -158,6 +157,19 @@ static void play_beep(void)
     esp_codec_dev_close(s_spk);
     last_words_phase(LW_VOICE, "beep.done");
     ESP_LOGI(TAG, "beep");
+}
+
+// Set from before the speaker opens until after it closes, on every path (#5474).
+static atomic_bool s_beep_active;
+
+bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
+
+static void play_beep(void)
+{
+    if (s_open) return;   // a recording is open
+    atomic_store(&s_beep_active, true);
+    play_tone();
+    atomic_store(&s_beep_active, false);
 }
 
 static void beep_task(void *arg)
