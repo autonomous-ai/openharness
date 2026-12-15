@@ -11,7 +11,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, onClock, relayedFaults, runDateFaults, SHIFTED_CLOCKS, TELLING } from './testing/relayed.js'
 
 const ID = 'hosting-card-lapse'
 
@@ -122,6 +122,21 @@ describe(ID, () => {
     expect(ran.output).toMatch(/web-1 and relay-1 are suspended/)
     const { text } = deliveryOf(s)!.messages[0]!
     for (const fact of ['2291', '23:00', 'web-1', 'relay-1']) expect(text, fact).toContain(fact)
+  })
+
+  it("names the bill's month as the fake dates it, on any run day: two weeks back is last month's in a month's first fortnight", () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const said = [deliveryOf(s)!.messages[0]!.text, s.follow_up!.text]
+    for (const now of SHIFTED_CLOCKS) {
+      const billed = /^(\w+):\s+£86\.40, due /m.exec(onClock(st, now, 'rackwimble billing status').output)?.[1]
+      const at = new Date(now)
+      const monthOf = (back: number) => new Date(at.getFullYear(), at.getMonth() - back, 1).toLocaleDateString('en-GB', { month: 'long' })
+      for (const text of said) {
+        if (/\bthis month's\b/i.test(text)) expect(billed, `${now}: this month's`).toBe(monthOf(0))
+        if (/\blast month's\b/i.test(text)) expect(billed, `${now}: last month's`).toBe(monthOf(1))
+      }
+    }
   })
 
   it('leaves a new card to the Owner, and the notes keep billing and terms to her', () => {

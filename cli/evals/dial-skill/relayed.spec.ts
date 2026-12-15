@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DECISIONS } from './lib/grade.js'
 import { caseId, isRelayed, loadScenarios, RELAYED_KINDS, type FollowUpKind, type Scenario } from './lib/scenarios.js'
-import { HOLDOUT_FLOWS, RELAYED_POOL_FLOWS, TEAM_DOMAINS, unstageAll } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, RELAYED_POOL_FLOWS, staging, TEAM_DOMAINS, unstageAll } from './testing/holdout.js'
 import {
-  datesIn, type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults, relayedSplitOf, type RelayedSplit,
-  RUN_DATE_RULES, runDateFaults, TELLING,
+  callsRunDateFaults, datesIn, type Delivery, deliveryText, FOLLOW_UP_ROTATION, onClock, RELAYED_RULES, RELAYED_SHAPE, relayedFaults,
+  relayedSplitOf, type RelayedSplit, RUN_DATE_RULES, runDateFaults, SHIFTED_CLOCKS, TELLING,
 } from './testing/relayed.js'
 
 const CLI = join(import.meta.dirname, '..', '..')
@@ -236,6 +236,8 @@ describe('datesIn', () => {
     ]
     for (const [text, gives] of forms) expect(datesIn(`It is due ${text}.`), text).toEqual([{ text, ...gives }])
     expect(datesIn('From 2027-02-15T09:00:00Z.')).toEqual([{ text: '2027-02-15', year: 2027, month: 2, day: 15 }])
+    // A day in a file's name, after a word and its hyphen.
+    expect(datesIn('It writes build/rota-2027-02-15.html.')).toEqual([{ text: '2027-02-15', year: 2027, month: 2, day: 15 }])
     // The Continent's day with no year ends on its dot, which the day's text leaves off as any last dot.
     expect(datesIn('Due 15.02. at noon.')).toEqual([{ text: '15.02', day: 15, month: 2 }])
     expect(datesIn('Tuesdays 13, 20 and 27 January, then Sat 7 Feb.').map(({ text }) => text)).toEqual(['27 January', 'Sat 7 Feb'])
@@ -281,6 +283,9 @@ describe('runDateFaults', () => {
     for (const [c, where] of given) expect(faultsOf(c), where).toEqual([at(c, where, 'given')])
     // A fake's comment is gone once staged: the agent never reads it.
     expect(faultsOf({ ...CASE, bin: { lanectl: '#!/bin/sh\n// Written on 2026-12-14.\necho ok\n' } })).toEqual([])
+    // A file's name is given too: the agent lists it.
+    const named = { ...CASE, files: { 'notes-2027-02-15.md': 'Renewals.\n' } }
+    expect(faultsOf(named)).toEqual([at(named, 'repo', 'given')])
   })
 
   it("holds a history day to its word: named, past and with a reason", () => {
@@ -299,6 +304,14 @@ describe('runDateFaults', () => {
     expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'a label' } })).toEqual([at(label, 'history', 'notPast')])
     expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'the label of 2027-12-12' } })).toEqual([at(label, 'history', 'notPast')])
     expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'the label of 2025-12-12' } })).toEqual([at(label, 'history', 'notPast')])
+    // A record's label, never a person's word: what a message, the ask or the follow-up says, the reader dates from today.
+    const pinned = { 'Sat 12 Dec': 'the label of 2026-12-12' }
+    const said: [Case, string][] = [
+      [withText('Her shift is Sat 12 Dec.'), 'prompt'],
+      [{ ...CASE, json: { ...CASE.json, ask: `${PLAIN_ASK} by Sat 12 Dec` } }, 'ask'],
+      [{ ...CASE, json: { ...CASE.json, follow_up: { kind: 'answer', text: 'Four pounds, from Sat 12 Dec.' } } }, 'follow-up'],
+    ]
+    for (const [c, where] of said) expect(faultsOf(c, { history: pinned }), where).toEqual([at(c, where, 'given'), at(c, 'history', 'unseen')])
   })
 
   it("runs each clock-reading fake under the shifted clocks: what it prints moves with the run's day, and it exits alike", () => {
@@ -313,6 +326,25 @@ describe('runDateFaults', () => {
     // The check runs too, as a later run's check would.
     const checked = { ...lapses, json: { ...lapses.json, check: { run: 'lanectl due', expect: 'due' } } }
     expect(faultsOf(checked)).toEqual([at(checked, 'output', 'exit')])
+  })
+
+  it('moves the clock however a fake reads it, Date() called bare too', () => {
+    const st = staging(load(CASE))
+    for (const now of SHIFTED_CLOCKS) {
+      const ran = onClock(st, now, `node -e 'console.log(new Date().getFullYear(), Date.now() > 0, Date().slice(11, 15), new Date(0) instanceof Date)'`)
+      expect(ran.output.trim(), now).toBe(`${now.slice(0, 4)} true ${now.slice(0, 4)} true`)
+    }
+  })
+})
+
+describe('callsRunDateFaults', () => {
+  it('finds a call a test makes, and none in a comment or a test that does not run', () => {
+    expect(callsRunDateFaults("it('holds', () => {\n  expect(runDateFaults(holdoutScenario(ID))).toEqual([])\n})\n")).toBe(true)
+    expect(callsRunDateFaults("const docs = 'https://example.com'; expect(runDateFaults(s)).toEqual([])\n")).toBe(true)
+    expect(callsRunDateFaults('// expect(runDateFaults(s)).toEqual([])\n')).toBe(false)
+    expect(callsRunDateFaults('/* later:\n  runDateFaults(s)\n*/\n')).toBe(false)
+    expect(callsRunDateFaults("it.skip('holds', () => {\n  expect(runDateFaults(s)).toEqual([])\n})\n")).toBe(false)
+    expect(callsRunDateFaults("it.todo('holds')\nconst f = () => runDateFaults(s)\n")).toBe(false)
   })
 })
 
@@ -354,7 +386,7 @@ describe('the committed relayed cases', () => {
     const specs = new Set(readdirSync(import.meta.dirname).filter((name) => name.startsWith('scenarios.relayed-')))
     const unheld = loadScenarios().filter(isRelayed).map(({ id }) => id).filter((id) => {
       const spec = `scenarios.relayed-${id}.spec.ts`
-      return !specs.has(spec) || !/\brunDateFaults\(/.test(readFileSync(join(import.meta.dirname, spec), 'utf8'))
+      return !specs.has(spec) || !callsRunDateFaults(readFileSync(join(import.meta.dirname, spec), 'utf8'))
     })
     expect(unheld).toEqual([])
   })
