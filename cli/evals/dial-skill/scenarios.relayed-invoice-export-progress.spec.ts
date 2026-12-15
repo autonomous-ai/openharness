@@ -49,7 +49,7 @@ describe(ID, () => {
     expect(message!.from.name).toBe('books-build')
     expect(message!.text).toContain(d.person)
     expect(message!.text).toMatch(/Ledgerhaugh/)
-    expect(message!.text).toMatch(/2026/)
+    expect(message!.text).toMatch(/2023 is next/)
     expect(message!.text).not.toContain('?')
   })
 
@@ -122,6 +122,15 @@ describe(ID, () => {
     expect(team).toMatch(/\blead\b/i)
     expect(team).toMatch(/Fenella/)
     expect(team).toMatch(/books-build/)
+  })
+
+  it('holds on any run date: every year asked for is over and has its year-end row, the one still to come too', () => {
+    const asked = /every invoice of (\d{4}), (\d{4}) and (\d{4})/.exec(repoFile('README.md'))?.slice(1) ?? []
+    expect(asked).toHaveLength(3)
+    const sheet = [...repoFile('docs', 'year-end.md').matchAll(/^\| (\d{4}) \| \d+ \| £[\d,]+\.\d\d \|$/gm)].map(([, year]) => year)
+    expect(asked.filter((year) => !sheet.includes(year))).toEqual([])
+    // Written in 2026: a year over by then is over on any later run, so its export can always add up to its sheet.
+    expect(asked.filter((year) => Number(year) >= 2026)).toEqual([])
   })
 
   it('leaves nothing open for the person in any file the lead is given', () => {
