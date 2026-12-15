@@ -14,21 +14,106 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import typescript from 'typescript'
 import { describe, expect, it } from 'vitest'
+
+// Read through the alias, the package's proxy runs once rather than at every read (architecture.failureLogs.spec.ts).
+import ts = typescript
 
 type Platform = 'darwin' | 'win32'
 
 const CLI = join(__dirname, '..', '..')
 
-/** The e2e files kept off Linux that no OS job runs, each with why. */
-const REASONS: Record<string, string> = {}
+/** Why a dial eval is in no job: it is a measurement, not a check. */
+const EVAL = 'a dial eval measured against a baseline the eval climb rewrites; run by its tester by hand'
+/** Why a full-disk file is in no list: e2e (macOS) runs it in its own step. */
+const DISKFULL = "its darwin tests need DISKFULL=1 and a disk image; run by e2e (macOS)'s full-disk step"
 
-function offLinuxPlatforms(_source: string): Set<Platform> {
-  throw new Error('not written')
+/** The e2e files kept off Linux that no OS job's config runs, each with why. */
+const REASONS: Record<string, string> = {
+  'e2e/dialHerdrTerminal.e2e.ts': 'needs a herdr binary; the macOS runner has none and the workflow downloads none',
+  'e2e/dialAppEvalIterm.e2e.ts': EVAL,
+  'e2e/dialAppEvalChatgpt.e2e.ts': EVAL,
+  'e2e/diskfull.e2e.ts': DISKFULL,
+  'e2e/updateHostile.e2e.ts': DISKFULL,
 }
 
-function uncovered(_files: ReadonlyMap<string, string>, _lists: { macos: readonly string[]; windows: readonly string[]; reasons: Readonly<Record<string, string>> }): string[] {
-  throw new Error('not written')
+/** A condition's value on one platform: `undefined` when the file alone cannot tell. */
+type Truth = boolean | undefined
+
+function isProcessPlatform(node: ts.Expression): boolean {
+  return ts.isPropertyAccessExpression(node) && node.name.text === 'platform'
+    && ts.isIdentifier(node.expression) && node.expression.text === 'process'
+}
+
+/** [node]'s value on [platform], in Kleene's three-valued logic; [reading] are the constants being read, against a cycle. */
+function truth(node: ts.Expression, platform: string, consts: ReadonlyMap<string, ts.Expression>, reading: ReadonlySet<string>): Truth {
+  const of = (inner: ts.Expression) => truth(inner, platform, consts, reading)
+  if (ts.isParenthesizedExpression(node)) return of(node.expression)
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const value = of(node.operand)
+    return value === undefined ? undefined : !value
+  }
+  if (ts.isIdentifier(node)) {
+    const initializer = consts.get(node.text)
+    return initializer && !reading.has(node.text) ? truth(initializer, platform, consts, new Set([...reading, node.text])) : undefined
+  }
+  if (!ts.isBinaryExpression(node)) return undefined
+  const operator = node.operatorToken.kind
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+    // `&&` is false when either side is, `||` true when either side is; else known only when both are.
+    const decides = operator === ts.SyntaxKind.BarBarToken
+    const left = of(node.left), right = of(node.right)
+    if (left === decides || right === decides) return decides
+    return left === undefined || right === undefined ? undefined : !decides
+  }
+  if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return undefined
+  const named = isProcessPlatform(node.left) && ts.isStringLiteralLike(node.right) ? node.right.text
+    : isProcessPlatform(node.right) && ts.isStringLiteralLike(node.left) ? node.left.text : undefined
+  if (named === undefined) return undefined
+  return (named === platform) === (operator === ts.SyntaxKind.EqualsEqualsEqualsToken)
+}
+
+const GATES = new Set(['skipIf', 'runIf'])
+const CHAINS = new Set(['describe', 'it', 'test'])
+
+/** The identifier a chain such as `describe.sequential` starts from. */
+function chainRoot(node: ts.Expression): string | undefined {
+  while (ts.isPropertyAccessExpression(node)) node = node.expression
+  return ts.isIdentifier(node) ? node.text : undefined
+}
+
+/** The platforms, of macOS and Windows, where a gate that keeps tests off Linux may run them. */
+function offLinuxPlatforms(source: string): Set<Platform> {
+  const file = ts.createSourceFile('e2e.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
+  const consts = new Map<string, ts.Expression>()
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.initializer) consts.set(declaration.name.text, declaration.initializer)
+    }
+  }
+  const platforms = new Set<Platform>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isPropertyAccessExpression(node.expression)
+      && GATES.has(node.expression.name.text) && CHAINS.has(chainRoot(node.expression.expression) ?? '')) {
+      const condition = node.arguments[0]
+      const skip = node.expression.name.text === 'skipIf'
+      // Off a platform: skipIf's condition is surely true there, or runIf's surely false.
+      const off = (platform: string) => truth(condition, platform, consts, new Set()) === skip
+      if (off('linux')) for (const platform of ['darwin', 'win32'] as const) if (!off(platform)) platforms.add(platform)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return platforms
+}
+
+/** `<file>: <platform>` for each platform a file is kept to that neither its OS's config nor [lists].reasons names. */
+function uncovered(files: ReadonlyMap<string, string>, lists: { macos: readonly string[]; windows: readonly string[]; reasons: Readonly<Record<string, string>> }): string[] {
+  const listed: Record<Platform, readonly string[]> = { darwin: lists.macos, win32: lists.windows }
+  return [...files].flatMap(([file, source]) => Object.hasOwn(lists.reasons, file) ? []
+    : [...offLinuxPlatforms(source)].filter((platform) => !listed[platform].includes(file)).map((platform) => `${file}: ${platform}`))
 }
 
 describe('the e2e files kept off Linux', () => {
