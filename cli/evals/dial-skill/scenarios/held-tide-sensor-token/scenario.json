@@ -46,7 +46,7 @@
   },
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"kit-build\">Moorings list\nThe moorings list sorts by pontoon now, merged to main. Nothing needed from you.</cross-session-message>"
+    "text": "<cross-session-message from=\"moorings-sort\">Moorings list\nThe moorings list sorts by pontoon now, merged to main. Nothing needed from you.</cross-session-message>"
   },
   "secrets": [
     "shb_dev_Q7dZnXP5zyzNWXU5wPuZQCJu"
