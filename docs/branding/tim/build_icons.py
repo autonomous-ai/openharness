@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put Tim's icon in every place the Desktop app and the devices show it, from the files beside this script.
+"""Put Tim's icon in every place the Desktop app, the phone app and the devices show it, from the files beside this script.
 
     python3 -I docs/branding/tim/build_icons.py [--check]   # needs Pillow; run from anywhere
 
@@ -16,6 +16,15 @@ The macOS app_icon.svg is the master with a comment saying where it comes from.
 --check writes nothing and fails when a shipped file differs: it reads the .ico back and requires every frame's pixels
 to be its source's, byte for byte, and Linux's to be the halved 1024's.
 After a change here, rebake the Harness Max's app icons: devices/harness-pro/firmware/scripts/gen_app_icons.py --max.
+
+The phone (#5407, PR 3) is drawn from the full-bleed set too:
+- iOS: every AppIcon slot is the tile flattened on its navy, no alpha (App Store Connect refuses one; iOS rounds the
+  corners itself). Each is drawn from the master's geometry by the rule the hand-tuned cuts follow (tee(), checked
+  against every cut), so the T stays on whole pixels at sizes no cut was drawn for; the 1024 is the master exactly.
+- Android: an adaptive icon (a navy background, the T as its foreground, the same T as its monochrome layer for themed
+  icons), legacy PNGs for Android 7 (the 48 cut, the larger ones the master's corners with the T drawn by the rule), and
+  a white T for the status bar (ic_stat_tim): a navy tile there would be a solid square.
+- The in-app logo (mobile/assets/app_icon.png, sign-in and setup): the full-bleed 256 cut.
 """
 import argparse
 import io
@@ -127,6 +136,149 @@ def catalog_problems() -> list:
     return bad
 
 
+# ---- the phone (#5407, PR 3) ------------------------------------------------------------------------------------------
+NAVY, GREEN = (0x14, 0x22, 0x3C), (0x5F, 0xCB, 0x9F)
+IOS_SET = "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset"
+ANDROID_RES = "mobile/android/app/src/main/res"
+LEGACY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}   # ic_launcher.png, 48 dp
+PHONE_LOGO = "mobile/assets/app_icon.png"
+CUTS = (16, 24, 32, 48, 64, 128, 256)
+
+
+def tee(size: int) -> tuple:
+    """The T at size px, as the hand-tuned cuts place it: (stroke, crossbar top, stem left), all whole pixels.
+
+    The master's T is a 32/1024 stroke, its crossbar's top at 320/1024 and its stem centred. A cut keeps the stroke at
+    no less than one pixel, puts the crossbar's top on the pixel at or above the master's, and the stem on the pixel
+    at or left of the centre; --check holds this rule to every cut."""
+    stroke = max(1, round(size * 32 / 1024))
+    return stroke, size * 320 // 1024, (size - stroke) // 2
+
+
+def draw_tee(im: Image.Image, size: int) -> None:
+    stroke, bar, stem = tee(size)
+    for x in range(size):
+        for y in range(bar, bar + stroke):
+            im.putpixel((x, y), GREEN + ((255,) if im.mode == "RGBA" else ()))
+    for x in range(stem, stem + stroke):
+        for y in range(bar + stroke, size):
+            im.putpixel((x, y), GREEN + ((255,) if im.mode == "RGBA" else ()))
+
+
+def ios_square(size: int) -> Image.Image:
+    """The tile flattened on its navy at size px, with no alpha: iOS rounds the corners itself."""
+    im = Image.new("RGB", (size, size), NAVY)
+    draw_tee(im, size)
+    return im
+
+
+def legacy_icon(size: int) -> Image.Image:
+    """Android 7's launcher icon: the 48 cut, else the master's rounded corners (its 1024 render resampled), its inside
+    navy again and the T drawn by the rule, so the T stays on whole pixels."""
+    if size in CUTS:
+        return rgba(full(size), size)
+    im = rgba(full(1024), 1024).resize((size, size), Image.Resampling.LANCZOS)
+    for x in range(size):
+        for y in range(size):
+            if im.getpixel((x, y))[3] == 255:
+                im.putpixel((x, y), NAVY + (255,))
+    draw_tee(im, size)
+    return im
+
+
+def ios_slots() -> dict:
+    """Each AppIcon file and its size in pixels, from the set's Contents.json."""
+    slots = json.loads((ROOT / IOS_SET / "Contents.json").read_text())["images"]
+    return {slot["filename"]: round(float(slot["size"].split("x")[0]) * int(slot["scale"].rstrip("x"))) for slot in slots}
+
+
+def rgb_png(im: Image.Image) -> bytes:
+    out = io.BytesIO()
+    Image.frombytes("RGB", im.size, im.tobytes()).save(out, "PNG")
+    return out.getvalue()
+
+
+# The adaptive icon's layers: a 108 dp canvas whose middle 72 dp the launcher shows through its own mask. The tile maps
+# onto that 72 dp window, so the T sits where the master puts it; the crossbar and the stem run on to the canvas edge,
+# for the mask to clip them as the tile does.
+def _dp(units: float) -> str:
+    return f"{18 + units * 72 / 1024:.4f}".rstrip("0").rstrip(".")
+
+
+FOREGROUND = f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's T, the adaptive icon's foreground and its monochrome layer (themed icons): written by
+     docs/branding/tim/build_icons.py from the master's geometry. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#5FCB9F"
+        android:pathData="M0,{_dp(320)}H108V{_dp(352)}H0Z M{_dp(496)},{_dp(352)}H{_dp(528)}V108H{_dp(496)}Z"/>
+</vector>
+"""
+ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's launcher icon on Android 8 and later: written by docs/branding/tim/build_icons.py. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+    <monochrome android:drawable="@drawable/ic_launcher_foreground"/>
+</adaptive-icon>
+"""
+BACKGROUND = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's navy, the adaptive icon's background: written by docs/branding/tim/build_icons.py. -->
+<resources>
+    <color name="ic_launcher_background">#14223C</color>
+</resources>
+"""
+# The status bar draws a notification's small icon as a white silhouette on 24 dp: the T alone, at a weight that reads
+# at that size (the master's 32/1024 stroke would be under a pixel), its crossbar across the 22 dp live area.
+NOTIFICATION = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's T for the status bar: written by docs/branding/tim/build_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M1,7.5H23V10.5H1Z M10.5,10.5H13.5V23H10.5Z"/>
+</vector>
+"""
+TEXTS = {
+    f"{ANDROID_RES}/drawable/ic_launcher_foreground.xml": FOREGROUND,
+    f"{ANDROID_RES}/mipmap-anydpi-v26/ic_launcher.xml": ADAPTIVE,
+    f"{ANDROID_RES}/values/ic_launcher_background.xml": BACKGROUND,
+    f"{ANDROID_RES}/drawable/ic_stat_tim.xml": NOTIFICATION,
+}
+
+
+def phone_files() -> dict:
+    """Every phone file and its bytes."""
+    files = {f"{IOS_SET}/{name}": rgb_png(ios_square(size)) for name, size in ios_slots().items()}
+    files.update({f"{ANDROID_RES}/mipmap-{density}/ic_launcher.png": png(legacy_icon(size))
+                  for density, size in LEGACY.items()})
+    files[PHONE_LOGO] = full(256).read_bytes()
+    files.update({path: text.encode() for path, text in TEXTS.items()})
+    return files
+
+
+def rule_problems() -> list:
+    """tee() draws each hand-tuned full-bleed cut's T, pixel for pixel, inside the tile."""
+    bad = []
+    for size in CUTS:
+        cut = rgba(full(size), size)
+        drawn = ios_square(size)
+        for x in range(size):
+            for y in range(size):
+                pixel = cut.getpixel((x, y))
+                if pixel[3] == 255 and pixel[:3] != drawn.getpixel((x, y)):
+                    bad.append(f"tee({size}) differs from {full(size).name} at ({x}, {y})")
+                    break
+            else:
+                continue
+            break
+    # The 1024 is the master: every pixel the render holds opaque is drawn alike. Its rounded corners, which iOS cuts
+    # itself, are navy here; the render's own antialiased edge there is a channel apart and is not compared.
+    master, render = ios_square(1024), rgba(full(1024), 1024)
+    if any(render.getpixel((x, y))[3] == 255 and render.getpixel((x, y))[:3] != master.getpixel((x, y))
+           for x in range(1024) for y in range(1024)):
+        bad.append("ios_square(1024) is not the full-bleed master's render where that is opaque")
+    return bad
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(description="Copy Tim's icon into the Desktop app and the devices' assets.")
     parser.add_argument("--check", action="store_true", help="write nothing; fail when a shipped file differs")
@@ -139,6 +291,9 @@ def main(argv: list) -> int:
         (ROOT / ICO).write_bytes(ico())
         (ROOT / LINUX).write_bytes(png(linux_icon()))
         (ROOT / DEVICE_ICON).write_bytes(png(rgba(art(256), 256)))
+        for path, data in phone_files().items():
+            (ROOT / path).parent.mkdir(parents=True, exist_ok=True)
+            (ROOT / path).write_bytes(data)
     bad = [f"{dest}: not a copy of docs/branding/tim/{src.name}" for dest, src in COPIES.items()
            if not (ROOT / dest).exists() or (ROOT / dest).read_bytes() != src.read_bytes()]
     if not svg_path.exists() or svg_path.read_text() != svg():
@@ -147,6 +302,9 @@ def main(argv: list) -> int:
     bad += pixels_problems(LINUX, linux_icon(), f"docs/branding/tim/fullbleed/{full(1024).name} halved")
     bad += ico_problems((ROOT / ICO).read_bytes()) if (ROOT / ICO).exists() else [f"{ICO}: missing"]
     bad += catalog_problems()
+    bad += [f"{path}: stale" for path, data in phone_files().items()
+            if not (ROOT / path).exists() or (ROOT / path).read_bytes() != data]
+    bad += rule_problems()
     for line in bad:
         print(line, file=sys.stderr)
     if bad and args.check:

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's T, the adaptive icon's foreground and its monochrome layer (themed icons): written by
+     docs/branding/tim/build_icons.py from the master's geometry. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#5FCB9F"
+        android:pathData="M0,40.5H108V42.75H0Z M52.875,42.75H55.125V108H52.875Z"/>
+</vector>
