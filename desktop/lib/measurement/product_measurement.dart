@@ -132,26 +132,6 @@ enum SignInEndReason {
   final String wire;
 }
 
-/// Hachi's counters a window sends (docs/design/2026-11-12-hachi.md, Measures): the switch, the ways
-/// in, the one notice it sends and the opens that failed. Names only, never a goal, harness or machine.
-enum HachiMeasure {
-  switchOn('ui_desktop_hachi_switch_on'),
-  switchOff('ui_desktop_hachi_switch_off'),
-  openShortcut('ui_desktop_hachi_open_shortcut'),
-  openTab('ui_desktop_hachi_open_tab'),
-  openPalette('ui_desktop_hachi_open_palette'),
-  openWelcome('ui_desktop_hachi_open_welcome'),
-  noticeGoalDone('hachi_notice_goal_done'),
-  openFailedHomeAsleep('hachi_open_failed_home_asleep'),
-  openFailedCreateFailed('hachi_open_failed_create_failed');
-
-  const HachiMeasure(this.wire);
-  final String wire;
-
-  /// The proxy revision that forwards them (cli `APP_USAGE_VOCABULARY`).
-  static const vocabulary = 10;
-}
-
 /// The Layout palette's choice (#5144): List or a grid shape, by name alone.
 enum LayoutChoice {
   list('ui_desktop_layout_chosen_list'),
@@ -713,17 +693,6 @@ class ProductMeasurement extends ChangeNotifier {
     );
   }
 
-  /// One of Hachi's counters ([HachiMeasure]).
-  void hachiCounted(HachiMeasure measure) {
-    if (!healthEnabled || !sharing || _disposed) return;
-    _coverage();
-    _count(
-      'ui',
-      _now().toUtc().toIso8601String().substring(0, 10),
-      measure.wire,
-    );
-  }
-
   /// A choice applied in the Layout palette ([LayoutChoice]).
   void layoutChosen(LayoutChoice choice) {
     if (!healthEnabled || !sharing || _disposed) return;
@@ -863,12 +832,9 @@ class ProductMeasurement extends ChangeNotifier {
 
   /// The proxy revision ([proxyVocabulary]) that forwards [metric]: the Add
   /// Phone card's flow and the ways Add Phone opened are 3, the card offered
-  /// after work or after time away 4, first-run/invite counters 5, an opened agent Browser 9, Hachi's 10 and
+  /// after work or after time away 4, first-run/invite counters 5, an opened agent Browser 9 and
   /// the Layout palette's choice 11. Other health measures use [health] to wait for support before counting.
   static int _vocabularyOf(String metric) {
-    if (HachiMeasure.values.any((measure) => measure.wire == metric)) {
-      return HachiMeasure.vocabulary;
-    }
     if (LayoutChoice.values.any((choice) => choice.wire == metric)) {
       return LayoutChoice.vocabulary;
     }
