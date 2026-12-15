@@ -465,7 +465,8 @@ describe('the watch after a turn ends, and from an attach', () => {
     await vi.advanceTimersByTimeAsync(AFTER_TURN_MS)
     expect(await readsIn(60_000)).toBe(0)
   })
-  it('a kept question answered through the daemon and still drawn after one window more stays announced, unread', async () => {
+  // Answered here and left drawn, as a turn's end closes one (endTurn): answered, not waiting.
+  it('a kept question answered through the daemon and still drawn after one window more is closed as that window ends, and not announced again', async () => {
     const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
     watcher.start(id)
     pane.view = view
@@ -473,9 +474,11 @@ describe('the watch after a turn ends, and from an attach', () => {
     watcher.linger(id, 'turn')
     await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
     watcher.noteAnswered(id, onQuestion.mock.calls[0][1])
-    expect(await readsIn(AFTER_TURN_MS + POLL_MS * 2)).toBeGreaterThan(0)
-    expect(await readsIn(60_000)).toBe(0)
+    expect(await readsIn(AFTER_TURN_MS)).toBeGreaterThan(0)
     expect(onQuestionGone).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    expect(await readsIn(60_000)).toBe(0)
     expect(onQuestion).toHaveBeenCalledOnce()
   })
   // (ii) Answered by hand in the terminal, not through the daemon, and left drawn: nothing tells it from one waiting.

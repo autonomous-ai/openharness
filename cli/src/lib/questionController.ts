@@ -1063,7 +1063,8 @@ export class QuestionWatcher {
     if (blocked) return
     // A linger's window is spent only by a poll that reads (AFTER_TURN_READS). Spent, it reads no more, unless a
     // question announced in it is still open: that is read on until its close is confirmed (noteGone), as in a turn.
-    // A question kept open past its turn's end (endTurn) stays announced, unread, for the next turn to read.
+    // A question kept open past its turn's end (endTurn) stays announced, unread, for the next turn to read; one
+    // answered here since and still drawn is answered, not waiting, and is closed, as a turn's end closes one.
     const left = this.readsLeft.get(sessionId)
     if (left !== undefined) {
       const open = this.lastId.get(sessionId)
@@ -1072,6 +1073,8 @@ export class QuestionWatcher {
         // What the window kept from the turn before (its dialog left drawn) goes with it, as a turn's end took it.
         this.preTurn.delete(sessionId)
         if (!open) this.forget(sessionId)
+        // Unwatched now, so nothing reads it to announce it again.
+        else if (this.answered.get(sessionId) === open) this.closeTurnQuestion(sessionId, open, false)
         return
       }
       this.readsLeft.set(sessionId, Math.max(0, left - 1))
