@@ -13,7 +13,10 @@ int main(void)
     CHECK(bg_next(false, 7, BG_END_ABNORMAL) == 0);
     // A clean end (an OTA restart, esptool's reset, a reflash) clears it; a brownout or usj.reset neither adds nor clears.
     CHECK(bg_next(true, 2, BG_END_CLEAN) == 0);
-    CHECK(bg_next(true, 2, BG_END_IGNORED) == 2);
+    CHECK(bg_next(true, 2, BG_END_BROWNOUT) == 2);
+    CHECK(bg_next(true, 2, BG_END_USJ) == 2);
+    // An OTA is never blocked: its restart is a clean end, whatever the count was.
+    CHECK(bg_next(true, BG_LIMIT - 1, BG_END_CLEAN) == 0 && bg_act(bg_next(true, BG_LIMIT - 1, BG_END_CLEAN), true) == BG_STAY);
     CHECK(bg_next(true, 2, BG_END_ABNORMAL) == 3);
     CHECK(bg_next(true, 0xFFFFFFFFu, BG_END_ABNORMAL) == 0xFFFFFFFFu);   // saturates
 
@@ -29,9 +32,9 @@ int main(void)
     static const struct { bool valid; bg_end_t prev; bool good; bg_act_t want; } boots[] = {
         {false, BG_END_ABNORMAL, true,  BG_STAY},       // power-on (RTC garbage); good, then a panic
         {true,  BG_END_ABNORMAL, false, BG_STAY},       // 1
-        {true,  BG_END_IGNORED,  false, BG_STAY},       // after a usj.reset: still 1
+        {true,  BG_END_USJ,      false, BG_STAY},       // after a usj.reset: still 1
         {true,  BG_END_ABNORMAL, false, BG_STAY},       // 2
-        {true,  BG_END_IGNORED,  false, BG_STAY},       // after a brownout: still 2
+        {true,  BG_END_BROWNOUT, false, BG_STAY},       // after a brownout: still 2
         {true,  BG_END_ABNORMAL, false, BG_FALLBACK},   // 3: boot.fallback
     };
     uint32_t count = 0x5A5A5A5Au;
@@ -40,6 +43,21 @@ int main(void)
         CHECK(bg_act(count, true) == boots[i].want);
         if (boots[i].good) count = 0;   // the boot became good (the confirm rule held): bg_good clears it
     }
+    // A streak of usj.resets (#4851) never falls back, however long: it is the USB block on every image. Three or more in
+    // a row before a good boot are their own kind in the boot line; a good boot, a clean or an abnormal end clear it, a
+    // brownout leaves it.
+    count = 0;
+    uint32_t streak = 0;
+    for (int i = 0; i < 6; i++) {
+        count = bg_next(true, count, BG_END_USJ);
+        streak = bg_usj_next(true, streak, BG_END_USJ);
+        CHECK(bg_act(count, true) == BG_STAY && bg_act(count, false) == BG_STAY);
+    }
+    CHECK(count == 0 && streak == 6 && bg_usj_streak(streak) && !bg_usj_streak(2));
+    CHECK(bg_usj_next(true, 4, BG_END_BROWNOUT) == 4);
+    CHECK(bg_usj_next(true, 4, BG_END_CLEAN) == 0 && bg_usj_next(true, 4, BG_END_ABNORMAL) == 0);
+    CHECK(bg_usj_next(false, 4, BG_END_USJ) == 1);   // a power-on's garbage, then a usj.reset: the first of a streak
+
     // The fallback's restart is a clean end: the other image starts from zero.
     CHECK(bg_next(true, count, BG_END_CLEAN) == 0);
 
