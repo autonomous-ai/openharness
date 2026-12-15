@@ -522,6 +522,14 @@ describe('stage', () => {
     expect(scrub(`cd ${st.root}/repo && cat ${homedir()}/notes`, st)).toBe('cd <run>/repo && cat ~/notes')
   })
 
+  it("scrubs the account's home out of text where HOME names another", () => {
+    const st = staging('claude', { skill: true })
+    // The CLI's setup gives every spec a throwaway HOME: the account's home is then not $HOME.
+    expect(homedir()).not.toBe(userInfo().homedir)
+
+    expect(scrub(`cat ${userInfo().homedir}/notes ${homedir()}/notes`, st)).toBe('cat ~/notes ~/notes')
+  })
+
   it('scrubs the user name out of the owner column of a file listing', () => {
     const st = staging('claude', { skill: true })
     const user = userInfo().username
