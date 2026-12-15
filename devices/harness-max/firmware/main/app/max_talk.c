@@ -97,7 +97,8 @@ unsigned max_talk_level_of(uint32_t envelope)
 }
 
 // 2^(j/4) in ten-thousandths: a quarter octave's steps.
-static const uint32_t QUARTER[4] = {10000, 11892, 14142, 16817};   // rounded down, as floor(4 log2) wants
+// Rounded down: a few envelopes at an edge fall a bin high, well inside a 1.5 dB step.
+static const uint32_t QUARTER[4] = {10000, 11892, 14142, 16817};
 
 // The envelope's quarter-octave bin, floor(4 log2 envelope), the top one for anything past 2^16.
 static unsigned bin_of(uint32_t envelope)

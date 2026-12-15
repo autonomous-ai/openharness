@@ -13,7 +13,7 @@ static const talk_run_t TALK_QUIET[] = {{40, 300}, {70, 200}, {55, 500}, {30, 40
 // Speech at arm's length: syllables of 120-260 ms at 1,500-8,800 (the voice gate's 600 mean |x| is about 2,000-5,000
 // peak to peak), short gaps between them, and one pause of 1.2 s.
 static const talk_run_t TALK_SPEECH[] = {
-    {60, 200},  {2600, 180}, {60, 100}, {6200, 220}, {60, 120},  {4100, 160}, {60, 300}, {8800, 200}, {60, 80},
+    {2600, 180}, {60, 100}, {6200, 220}, {60, 120},  {4100, 160}, {60, 300}, {8800, 200}, {60, 80},
     {3000, 150}, {60, 1200}, {5200, 240}, {60, 140}, {1500, 120}, {60, 200},  {7400, 260}, {60, 400}};
 // Loud close speech.
 static const talk_run_t TALK_LOUD[] = {{20000, 300}, {60, 100}, {30000, 250}, {60, 100}, {26000, 300}};

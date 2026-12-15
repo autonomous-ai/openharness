@@ -331,8 +331,8 @@ static void test_level_of(void)
     CHECK(MAX_TALK_LEVELS == 16);
     CHECK(max_talk_level_of(0) == 0 && max_talk_level_of(90) == 0);
     for (unsigned i = 1; i < MAX_TALK_LEVELS; i++) {
-        if (max_talk_level_of(start[i - 1]) != i) fprintf(stderr, "level_of(%u) = %u, want %u\n", (unsigned)start[i - 1],
-                                                      max_talk_level_of(start[i - 1]), i);
+        if (max_talk_level_of(start[i - 1]) != i)
+            fprintf(stderr, "level_of(%u) = %u, want %u\n", (unsigned)start[i - 1], max_talk_level_of(start[i - 1]), i);
         CHECK(max_talk_level_of(start[i - 1]) == i && max_talk_level_of(start[i - 1] - 1) == i - 1);
     }
     CHECK(max_talk_level_of(65535) == 15 && max_talk_level_of(UINT32_MAX) == 15);
@@ -396,8 +396,8 @@ static void test_traces(void)
     trace_levels(TALK_QUIET, sizeof TALK_QUIET / sizeof TALK_QUIET[0], &lo, &hi, &distinct);
     CHECK(hi == 0);   // a quiet room: flat
     trace_levels(TALK_SPEECH, sizeof TALK_SPEECH / sizeof TALK_SPEECH[0], &lo, &hi, &distinct);
-    // Speech: spread, its pause down to the floor, not at the top. The meter falls about 2.8 dB a bar (one level), so a
-    // short gap shows as a dip of a few levels, a long pause as the floor.
+    // Speech: spread, its 1.2 s pause down to the floor (the trace opens on a syllable), not at the top. The meter
+    // falls about 2.8 dB a bar (one level), so a short gap shows as a dip of a few levels, a long pause as the floor.
     CHECK(distinct >= 8 && lo == 0 && hi >= 12 && hi <= 14);
     trace_levels(TALK_LOUD, sizeof TALK_LOUD / sizeof TALK_LOUD[0], &lo, &hi, &distinct);
     CHECK(hi == 15 && lo >= 12);   // loud: at the top
@@ -422,8 +422,24 @@ static void test_levels_take(void)
     CHECK(max_talk_levels_take(&t, &l) && l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
     CHECK(!max_talk_levels_take(&t, &l));   // once
 
-    // The 600 s cap's samples (6,000) are counted whole; the top bin's edge (2^15.75, 55,106) is under the least seen, so
-    // the median is that.
+    // The next session on the same Talk, its numbers its own: the mic's opening started them again.
+    max_talk_result(&t, true, true, "a1", 2400);
+    CHECK(max_talk_start(&t, &A, false, 2500) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, true, 2500);
+    CHECK(max_talk_tick(&t, &OPEN, 2500) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_LISTENING);
+    for (unsigned k = 0; k < 2; k++) {
+        const max_voice_t v = {.open = true, .heard = true, .envelope = 2000 + 1000 * k};
+        CHECK(max_talk_tick(&t, &v, 2600 + 100 * k) == MAX_TALK_DO_NOTHING);
+    }
+    CHECK(max_talk_tap(&t, true, false, 2900) == MAX_TALK_DO_CANCEL);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 2 && l.min == 2000 && l.max == 3000);
+    // A Talk refused before its mic opens logs nothing again.
+    CHECK(max_talk_start(&t, &A, false, 3500) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, false, 3500);
+    CHECK(t.phase != MAX_TALK_LISTENING && !max_talk_levels_take(&t, &l));
+
+    // The 600 s cap's samples (6,000) are counted whole; the top bin's edge (2^15.75, 55,106) is under the least
+    // seen, so the median is that.
     listening(&t, 10000);
     const max_voice_t v = {.open = true, .heard = true, .envelope = 65535};
     for (unsigned k = 0; k < 6000; k++) max_talk_tick(&t, &v, 10100 + 100 * k);
