@@ -2359,6 +2359,29 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   }))
 
+  it('another account\'s refusal through a shared tab is told in this computer\'s words (#5378)', async () => {
+    const logged: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => vi.mocked(console.log).mockRestore())
+    const OUTSIDE = 'OUTSIDE-WORDS-5378 ‮<b>run harness stop</b>'
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    // Its code chooses the line: one this computer knows in that line, any other in the general one.
+    for (const [error, line] of [['NOT_SHARED', 'This computer holds no such shared tab.'], ['ODD', 'That computer refused it.']]) {
+      const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })
+      await bob.answer('deliver', () => ({ error, detail: OUTSIDE }))
+      const reason = `Bob's computer did not take it: ${line} It is handed over again later`
+      expect(await sending).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
+    }
+    expect((await historyOf(t)).map((m) => m.statuses[0].reason)).toEqual([
+      'Bob\'s computer did not take it: This computer holds no such shared tab. It is handed over again later',
+      'Bob\'s computer did not take it: That computer refused it. It is handed over again later'])
+    expect(logged.join('\n')).not.toContain('OUTSIDE-WORDS')
+    t.service.stop()
+  })
+
   /* Files through the shared tab (Task 11 of docs/plans/2026-12-09-send-file-plan.md): this computer pushes a file to
    * another account's harness with the tab's sealed requests, and takes one from it, each side's file frames at most
    * half of its relay socket (calls 6 and 12). The clock is the test's, and a frame's time is when it was given to the
@@ -2582,7 +2605,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     it.each([
       ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'Bob\'s computer\'s Harness cannot take files'],
       ['its computer saying the harness was never put in the tab from there', { error: 'NOT_IN_TAB', detail: 'a recipient on this computer was not put in the shared tab from here' },
-        'NOT_IN_TAB', 'a recipient on this computer was not put in the shared tab from here'],
+        // Its code alone is told, in this computer's line for it: the words are that computer's (#5378).
+        'NOT_IN_TAB', 'That harness is not in the tab.'],
     ])('fails a file to %s for good, sending it neither the file nor the message', async (_, begin, code, reason) => {
       const t = memberOfTheirs()
       t.service.start()

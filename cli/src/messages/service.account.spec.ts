@@ -1478,6 +1478,16 @@ describe('refusals', () => {
     expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(['[agent-messages] refused · UNKNOWN_RECIPIENT', '[agent-messages] refused · NOT_YOURS'])
     expect(logged.filter((line) => line.includes('nobody'))).toEqual([])
   })
+
+  it('a name with a bidi override reaches the refusal without it, and one over 200 is cut (#5378)', async () => {
+    const t = setup()
+    const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'ghost‮exe', text: 'x' })).toEqual(unknown('ghostexe'))
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'x'.repeat(300), text: 'x' })).toEqual(unknown(`${'x'.repeat(199)}…`))
+    expect(await t.ask({ action: 'resolve', name: 'x'.repeat(300) })).toEqual(unknown(`${'x'.repeat(199)}…`))
+    // A name that cleans to nothing reads as nothing, as before, never as a slot not filled.
+    expect(await t.ask({ action: 'send', pane: '%1', to: '‮​', text: 'x' })).toEqual(unknown(''))
+  })
 })
 
 describe('the measures (counts only: no name, id or content)', () => {

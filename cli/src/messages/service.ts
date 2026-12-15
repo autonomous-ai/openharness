@@ -49,7 +49,7 @@ import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
-import { lineOf } from '../lib/knownLine.js'
+import { lineOf, shownPart } from '../lib/knownLine.js'
 import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
@@ -58,16 +58,16 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
-import { MESSAGE_LINES } from './messageLines.js'
+import { kindOfCode, MESSAGE_LINES } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
-import { ambiguousText, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
+import { ambiguousRecipient, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
-import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
+import { checkKeys, KeyRate, keysError, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -1333,10 +1333,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The harness in the pane a request from this machine names: the sender, whatever else the request says. */
   function paneHarness(payload: Record<string, unknown>): RegisteredSession {
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
-    if (!PANE.test(pane)) throw new MessageError('NOT_A_HARNESS', 'Run harness send from a harness pane.')
+    if (!PANE.test(pane)) throw new MessageError('send_not_a_pane')
     // A bare `%N` is `$TMUX_PANE`, a tmux pane only (`sessionForPaneId`).
     const session = sessionForPaneId(live(), pane)
-    if (!session) throw new MessageError('NOT_A_HARNESS', 'This pane is not a harness Harness knows. Run harness send from an agent\'s pane.')
+    if (!session) throw new MessageError('send_unknown_pane')
     return session
   }
 
@@ -1362,14 +1362,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The tabs read fresh for a request from this computer, once Agent Messages are on. */
   async function freshDirectory(): Promise<void> {
     // Off is the person's word, answered before the tabs are read: a backend that cannot be reached is not the reason.
-    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF')
+    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE')
   }
 
   /** The spec's line for a name no harness has (section 10). Not every name it could have meant: the account may hold
    *  1,536 harnesses, and `harness send` alone lists them. */
-  const unknownRecipient = (name: string): MessageError =>
-    new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
+  const unknownRecipient = (name: string): MessageError => new MessageError('unknown_recipient', { name: shownPart(name) })
 
   /** The pane's harness and every harness it reaches, once Agent Messages are on and the tabs read. */
   async function caller(payload: Record<string, unknown>): Promise<{ session: RegisteredSession; me: Member; peers: Member[] }> {
@@ -1397,34 +1396,34 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const { session, me, peers } = await caller(payload)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
-    if (!peers.length) throw new MessageError('NO_TEAMMATES', `${NOBODY_TEXT} The person puts harnesses in tabs for them to message each other.`)
-    if (!names.length) throw new MessageError('USAGE', 'Name who to message: harness send <name> "text"')
+    if (!peers.length) throw new MessageError('NO_TEAMMATES')
+    if (!names.length) throw new MessageError('send_no_name')
     if (text !== undefined) {
-      if (!text.trim()) throw new MessageError('USAGE', 'Write the message: harness send <name> "text"')
-      if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+      if (!text.trim()) throw new MessageError('send_no_text')
+      if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     }
     const { names: called, mates } = await namedFor(me, peers, names)
     const recipients: Recipient[] = []
     for (const name of names) {
       const found = matchNamed(name, mates)
       if (!found.length) throw unknownRecipient(name)
-      if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
+      if (found.length > 1) throw ambiguousRecipient(name, found)
       if (!recipients.some((r) => r.machineId === found[0].member.machineId && r.agentId === found[0].member.agentId)) {
         recipients.push({ ...found[0].member, name: found[0].name })
       }
     }
-    if (recipients.length > LIMITS.recipients) throw new MessageError('TOO_MANY_RECIPIENTS', `A message goes to at most ${LIMITS.recipients} teammates.`)
+    if (recipients.length > LIMITS.recipients) throw new MessageError('too_many_recipients', { count: LIMITS.recipients })
     // The first recipient's tab names the message's log. The directory and the setting can change while other
     // machines are asked for names: Agent Messages turned off, or the tab left, meanwhile leaves none, and nothing is
     // sent.
     const tab = messageTab(me, recipients[0])
-    if (!tab && !directory.on()) throw new MessageError('MESSAGES_OFF', `${MESSAGES_OFF_TEXT} Nothing was sent.`)
-    if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab you reach. Nothing was sent.`)
+    if (!tab && !directory.on()) throw new MessageError('messages_off_not_sent')
+    if (!tab) throw new MessageError('not_in_tab_not_sent', { name: shownPart(recipients[0].name) })
     // A machine whose last `who` said nothing of the account's rules judges by its tab rule alone, and would refuse it:
     // the person is told to update it rather than see the message fail. In a tab the two share it goes, as before, and
     // a machine not heard from yet is away, so it waits as before (the spec's section 7).
     const older = recipients.find((r) => r.machineId !== self() && directory.ownMachine(r.machineId) && !directory.shared(me, r) && computerScope(r.machineId) === 'old')
-    if (older) throw new MessageError('TOO_OLD', `${tooOld(older.machineId)} Nothing was sent.`)
+    if (older) throw new MessageError('too_old_not_sent', { name: shownPart(machineName(older.machineId)) })
     return { session, me, myName: called.get(key(me))!, recipients, tab }
   }
 
@@ -1439,7 +1438,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function resolve(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const wanted = typeof payload.name === 'string' ? payload.name.trim() : ''
     // A blank name begins every name: it would be refused as any harness of the directory.
-    if (!wanted) throw new MessageError('USAGE', 'Name the harness to show.')
+    if (!wanted) throw new MessageError('show_no_name')
     await freshDirectory()
     const read = () => {
       const listed = new Map<string, Member>()
@@ -1454,14 +1453,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Read once the names are in: the tabs may have changed while other computers were asked, and Agent Messages turned
     // off meanwhile leave no harness the account's, each of which would read as another account's. So does an account not
     // known yet (`accountKnown`): that is the tabs not read, which no name changes, and no refusal of the name.
-    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF')
+    if (!accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE')
     const scope = directory.account()
     const found = matchNamed(wanted, learned ? read() : known)
     if (!found.length) throw unknownRecipient(wanted)
-    if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(wanted, found))
+    if (found.length > 1) throw ambiguousRecipient(wanted, found)
     const [{ member, name }] = found
-    if (!inAccount(scope, member)) throw new MessageError('OTHER_ACCOUNT', keysRefusal('OTHER_ACCOUNT', { name }))
+    if (!inAccount(scope, member)) throw keysError('OTHER_ACCOUNT', { name })
     core.count?.('agent_messages_show_by_name')
     return { machineId: member.machineId, agentId: member.agentId, name, machine: machineName(member.machineId) }
   }
@@ -1510,10 +1509,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
-      throw new MessageError('RATE_LIMITED', `This harness sent ${LIMITS.perSender} messages in 10 minutes. Wait, or work on without its teammates for now.`)
+      throw new MessageError('send_rate_limited', { count: LIMITS.perSender })
     }
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on this machine. Try again once some are delivered.')
+      throw new MessageError('mailbox_full_here')
     }
     const message: Message = {
       id, tabId: tab.id, to: recipients, text, at: now(), ...(payload.fyi === true ? { fyi: true as const } : {}),
@@ -1527,11 +1526,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (way === null || way === 'relay') { ways.set(machineId, undefined); continue }
       const roster = way.tab ? rosters?.current(way.tab)?.roster : undefined
       if (!roster || !carries(roster, message, machineId, account!.accountId)) {
-        throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab you reach. Nothing was sent.`)
+        throw new MessageError('not_in_tab_not_sent', { name: shownPart(recipients.find((r) => r.machineId === machineId)!.name) })
       }
       // A file's message goes in its `file_begin` too, the larger of its two frames.
       if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster) })) {
-        throw new MessageError('TOO_LARGE', `${TOO_LARGE_TEXT} Nothing was sent.`)
+        throw new MessageError('too_large_not_sent')
       }
       ways.set(machineId, roster.sharedTabId)
     }
@@ -1539,7 +1538,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const sharedTabId of tabs) {
       if (tabSent.room(sharedTabId, LIMITS.perTab, LIMITS.window, now())) continue
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId, sharedTabId } } })
-      throw new MessageError('RATE_LIMITED', `This computer sent ${LIMITS.perTab} messages into that shared tab in 10 minutes. Wait, or work on without those teammates for now.`)
+      throw new MessageError('tab_rate_limited', { count: LIMITS.perTab })
     }
     const budget = `${session.agentId} ${tab.id}`
     if (file) checkFileBudget(budget, file.size)
@@ -1595,8 +1594,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function checkFileBudget(key: string, size: number): void {
     const at = fileBudget.freeAt(key, fileCost(size), LIMITS.fileBudget, LIMITS.window, now())
     if (at === null) return
-    throw new MessageError('FILE_BUDGET', `This harness sent ${LIMITS.fileBudget / MiB} MB of files into this tab in 10 minutes. `
-      + `This file fits again at ${new Date(at).toTimeString().slice(0, 5)} (in ${Math.ceil((at - now()) / 60_000)} min).`)
+    throw new MessageError('file_budget', { count: LIMITS.fileBudget / MiB, wait: Math.ceil((at - now()) / 60_000) })
   }
 
   /**
@@ -1606,9 +1604,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function fileBegin(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { session, tab } = await address(payload)
-    if (typeof payload.size === 'number' && payload.size > LIMITS.fileBytes) throw new MessageError('FILE_TOO_LARGE', `A file sent holds at most ${LIMITS.fileBytes / MiB} MB.`)
+    if (typeof payload.size === 'number' && payload.size > LIMITS.fileBytes) throw new MessageError('file_too_large', { count: LIMITS.fileBytes / MiB })
     const header = parseFileHeader({ name: payload.name, size: payload.size, sha256: payload.sha256 })
-    if (!header) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256. Nothing was sent.')
+    if (!header) throw new MessageError('invalid_file_not_sent')
     checkFileBudget(`${session.agentId} ${tab.id}`, header.size)
     return { transfer: spool.open(session.agentId, header, now()) }
   }
@@ -1680,12 +1678,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** An Agent Messages request to another account's machine through a shared tab (sharedTabs.ts `request`): its answer;
-   *  its refusal as a RefusedError, its words cleaned (they are another account's); a MessageError when it could not be
-   *  asked. */
+   *  its refusal as a RefusedError, told by its code alone in this computer's words, as its own are another account's
+   *  (#5378); a MessageError when it could not be asked. */
   async function askTab(sharedTabId: string, machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
-    if (!shared) throw new MessageError('PEER_AWAY', 'Shared tabs are not running on this computer right now.')
+    if (!shared) throw new MessageError('shared_tabs_not_running')
     const answer = await shared.request(sharedTabId, machineId, payload, timeoutMs)
-    if (answer.error !== undefined) throw new RefusedError(statusCode(answer.error) ?? 'REFUSED', cleanText(answer.detail, 300) || 'refused')
+    if (answer.error !== undefined) {
+      const code = statusCode(answer.error) ?? 'REFUSED'
+      throw new RefusedError(kindOfCode(code), { code })
+    }
     return answer
   }
 
@@ -1704,7 +1705,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function sharedWho(sharedTabId: string): Promise<Record<string, unknown>> {
     const roster = rosters?.current(sharedTabId)?.roster
-    if (!roster) throw new MessageError('NOT_SHARED', 'This computer holds no shared tab with that id.')
+    if (!roster) throw new MessageError('no_shared_tab_with_id')
     const me = await signedInAs()
     const byMachine = new Map<string, string[]>()
     for (const h of roster.harnesses) byMachine.set(h.machineId, [...(byMachine.get(h.machineId) ?? []), h.agentId])
@@ -1729,7 +1730,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** Why a hand-over through a shared tab waits, as the person reads it. */
   function tabReason(error: unknown, sharedTabId: string, machineId: string): string {
-    if (error instanceof RefusedError) return `${accountName(machineId)}'s computer did not take it: ${error.message}. It is handed over again later`
+    // The line is the table's, a sentence of its own with its full stop (#5378).
+    if (error instanceof RefusedError) return `${accountName(machineId)}'s computer did not take it: ${error.message} It is handed over again later`
     if (error instanceof MessageError && error.code === 'RELAY_TAKEN') {
       const roster = rosters?.current(sharedTabId)?.roster
       const owner = (roster && accountsIn([roster]).get(roster.owner.accountId)?.name) || 'The shared'

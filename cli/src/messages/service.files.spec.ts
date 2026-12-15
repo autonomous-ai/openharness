@@ -80,8 +80,6 @@ function savedByReleaseWithoutFiles(stateDir: string): void {
     local: state.local, outbox: state.outbox, noted: state.noted, notes: state.notes,
   }))
 }
-/** The time a person reads in a refusal: this computer's clock, hours and minutes. */
-const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
 /** lead and api on this machine (m1), and in the tab with them each harness of `remote`, one a machine: phone on m2
  *  unless said. `hold` is awaited before each request to another machine is answered. With `dataDir`, a daemon's own
@@ -250,7 +248,7 @@ describe('a file sent with a message', () => {
     expect(await t.chunks('%1', b.transfer, big)).toEqual({ ok: true })
     expect((await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'a', transfer: a.transfer })).recipients).toMatchObject([{ name: 'r2-r2', state: 'queued' }])
     const late = await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'b', transfer: b.transfer })
-    const refusal = `This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at ${clock(start + LIMITS.window)} (in 10 min).`
+    const refusal = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again in 10 min.'
     expect(late).toEqual({ error: 'FILE_BUDGET', detail: refusal })
     // Five copies wait for their machines; the one refused is gone.
     expect(t.outgoing()).toHaveLength(5)
