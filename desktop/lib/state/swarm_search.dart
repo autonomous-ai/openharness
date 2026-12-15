@@ -1603,7 +1603,11 @@ class SwarmSearchController extends ChangeNotifier {
           return SwarmDestination(
             id: session.id,
             title: session.agent.displayName,
-            detail: '${session.status} · ${session.question!.prompt}',
+            // A dialog's wait has no words (#5479): its state alone.
+            detail: [
+              session.status,
+              session.question!.prompt,
+            ].where((part) => part.isNotEmpty).join(' · '),
             machineLabel: session.machine.machine.displayName,
             terminalDetail:
                 '${session.status} · ${session.machine.machine.displayName}',
