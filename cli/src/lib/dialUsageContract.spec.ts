@@ -94,8 +94,9 @@ describe('the dial usage vocabulary', () => {
   })
 
   // Older CLIs send them, so the backend takes them; nothing this CLI writes, sends or counts as a flag may hold one.
-  it('two names are retired: in none of the device, file, usage and flag lists', () => {
-    expect(DIAL_RETIRED_METRICS).toEqual(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])
+  it('four names are retired: in none of the device, file, usage and flag lists', () => {
+    expect(DIAL_RETIRED_METRICS).toEqual(['dial_notice_answered_10m', 'dial_notice_present_answered_10m',
+      'dial_stop_claude_no_nudge_present', 'dial_stop_codex_no_nudge_present'])
     const lists = new Set<string>([...DIAL_DEVICE_METRICS, ...DIAL_FILE_METRICS, ...DIAL_USAGE_METRICS, ...DIAL_FLAG_METRICS])
     expect(DIAL_RETIRED_METRICS.filter((m) => lists.has(m))).toEqual([])
   })
@@ -123,14 +124,13 @@ describe('the dial usage vocabulary', () => {
   })
 
   // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (iii): with dial_nudge_<e> they add up to dial_stop_<e>_ask.
-  it('names why an ask got no nudge: ten counts, no flag', () => {
-    const ten = ['dial_stop_claude_no_nudge_no_dial', 'dial_stop_claude_no_nudge_rang', 'dial_stop_claude_no_nudge_present',
+  it('names why an ask got no nudge: eight counts, no flag', () => {
+    const eight = ['dial_stop_claude_no_nudge_no_dial', 'dial_stop_claude_no_nudge_rang',
       'dial_stop_claude_no_nudge_clarify', 'dial_stop_claude_no_nudge_cooldown', 'dial_stop_codex_no_nudge_no_dial',
-      'dial_stop_codex_no_nudge_rang', 'dial_stop_codex_no_nudge_present', 'dial_stop_codex_no_nudge_clarify',
-      'dial_stop_codex_no_nudge_cooldown']
-    expect(DIAL_DEVICE_METRICS.filter((m) => /_no_nudge_/.test(m)).sort()).toEqual([...ten].sort())
+      'dial_stop_codex_no_nudge_rang', 'dial_stop_codex_no_nudge_clarify', 'dial_stop_codex_no_nudge_cooldown']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /_no_nudge_/.test(m)).sort()).toEqual([...eight].sort())
     const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
-    for (const name of ten) {
+    for (const name of eight) {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(false)
     }

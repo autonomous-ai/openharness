@@ -354,7 +354,8 @@ describe("the devices' dial-usage.json", () => {
   it('a file with a retired name loads without it, its other names kept, and the next write has none', () => {
     const file = aFile()
     writeFileSync(file, goodWith({ days: {
-      [TODAY]: { dial_open_ok: 2, dial_notice_answered_10m: 3, dial_notice_present: 1, dial_notice_present_answered_10m: 1 },
+      [TODAY]: { dial_open_ok: 2, dial_notice_answered_10m: 3, dial_notice_present: 1, dial_notice_present_answered_10m: 1,
+        dial_stop_claude_no_nudge_present: 2 },
       [dayOf(NOW - DAY)]: { dial_notice_answered_10m: 1 },
     } }))
     const { usage, logs } = open(file)

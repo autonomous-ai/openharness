@@ -247,8 +247,8 @@ describe('dailyDialReview', () => {
 
   // Counted by older CLIs alone, and kept until their TTL (DIAL_RETIRED_METRICS).
   it('never reads a retired name', () => {
-    const retired = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m']
-      .flatMap(name => [name, `staff:${name}`, `testing:${name}`])
+    const retired = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m', 'dial_stop_claude_no_nudge_present',
+      'dial_stop_codex_no_nudge_present'].flatMap(name => [name, `staff:${name}`, `testing:${name}`])
     expect(DIAL_REVIEW_METRICS.filter(name => retired.includes(name))).toEqual([])
     const kept = ['', 'staff:'].flatMap(team => [['installation_days', 6], ['shown', 9], ['plain', 4], ['present', 5], ['present_roused', 3]]
       .map(([name, value]) => row(1, `${team}dial_notice_${name}`, value as number)))
@@ -370,7 +370,7 @@ describe('dailyDialReview', () => {
   })
 
   it('states the stops heard\'s limit', () => {
-    expect(dailyDialReview([], [], now).limits).toContain('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.')
+    expect(dailyDialReview([], [], now).limits).toContain('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with no dial attached.')
     const names = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
       'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
     expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining(names.flatMap(name => [name, `staff:${name}`, `testing:${name}`])))
@@ -393,11 +393,12 @@ describe('dailyDialReview', () => {
     expect(rows.find(r => r.name === rang)).toEqual({ name: rang, computers: same(6), events: same(4) })
   })
 
+  // An older CLI still sends `present` (retired, #5489): it has no line.
   it('names each reason an ask got no nudge', () => {
     const review = dailyDialReview([row(1, 'dial_stop_codex_installation_days', 6), row(1, 'dial_stop_codex', 20),
       ...['no_dial', 'rang', 'present', 'clarify', 'cooldown'].map(w => row(1, `dial_stop_codex_no_nudge_${w}`, 1))], [], now)
     expect(review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name).filter(n => n.includes('no nudge')))
-      .toEqual(['no dial attached', 'rang in that turn', 'the person with the agent', 'a Clarify turn', 'a yes within the once rule']
+      .toEqual(['no dial attached', 'rang in that turn', 'a Clarify turn', 'a yes within the once rule']
         .map(label => `codex: stops that ask, no nudge, ${label} (computer-days; stops)`))
   })
 
