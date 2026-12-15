@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
-  readdirSync, statSync, symlinkSync, truncateSync, writeFileSync,
+  statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -219,19 +219,20 @@ describe('what harness send prints', () => {
     }
   })
 
-  // A new refusal reaches the agent by its code: each code a messages line stands for, and each the messages code and its
-  // process name by a helper or as a `code:` field, is listed. A typed union's codes are held by the type (command.ts).
-  it('every code a messages line stands for reaches --json by name (#5378)', () => {
-    for (const kind of Object.keys(MESSAGE_LINES) as MessageLineKind[]) expect(PANE_COMMAND_CODES.has(codeOfKind(kind)), kind).toBe(true)
-    const here = fileURLToPath(new URL('.', import.meta.url))
-    const files = readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))
-      .map((f) => join(here, f)).concat(join(here, '../services/messagesProcess.ts'))
-    const thrown = new Set<string>()
-    for (const file of files) {
-      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:failed|refusal|leave|keysError)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+  // A new refusal reaches the agent by its code. A MessageError's code is its kind's (codeOfKind) unless a caller passes
+  // another program's, which is that program's word and FAILED unless listed: so the table holds every code this
+  // computer's own lines stand for. A typed union's codes are held by the type (command.ts).
+  it('every code a messages line stands for reaches --json by name (#5378)', async () => {
+    const kinds = Object.keys(MESSAGE_LINES) as MessageLineKind[]
+    expect(kinds.filter((kind) => !PANE_COMMAND_CODES.has(codeOfKind(kind)))).toEqual([])
+    // As an agent reads it: the code, never the kind of a variant line, and the line itself.
+    const out: string[] = []
+    const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    for (const kind of kinds) {
+      const refusal = new MessageError(kind)
+      expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: async () => { throw refusal } }), kind).toBe(1)
+      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: refusal.message })
     }
-    expect(thrown.size).toBeGreaterThan(20)
-    expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])
   })
 
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.

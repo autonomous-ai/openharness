@@ -354,8 +354,8 @@ const TELL_CODES: Record<TellRefusal['code'], true> = { TELL_OFF: true, NOT_YOUR
 const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_RUNNING: true, NOT_IDLE: true }
 
 /**
- * The codes `--json` passes on to the agent as its `error`: the ones the messages code and its process name (a spec
- * holds each code named by a helper or a `code:` field to this list), the typed unions' and the shared tabs' lines'
+ * The codes `--json` passes on to the agent as its `error`: the ones the messages lines stand for (a spec holds every
+ * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines'
  * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
  * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
  * any code not listed is FAILED (#5366).
