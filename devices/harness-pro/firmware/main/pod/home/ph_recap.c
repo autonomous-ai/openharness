@@ -127,7 +127,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     const pod_agent_t *a = pod_view_agent_of(nav, m);
     if (!a) return;
     const pod_unread_t *u = pod_model_unread_find(m, a->id);
-    const bool failed = a->failed || (u && u->kind == POD_UNREAD_FAILED);
+    const bool failed = pod_model_turn_failed(m, a);
     const unsigned fill = failed ? 0xF3D9DA : PH_LETTER, ink = failed ? 0x9B5A5F : PH_LETTER_INK, fade = failed ? 0xC9A0A4 : PH_LETTER_MORE;   // the Notices letter's paper
 
     story_text(s_new, sizeof s_new, a, u);
