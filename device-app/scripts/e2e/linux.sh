@@ -459,6 +459,15 @@ raise_after_adoption() {
 }
 raise_after_adoption e2e-unadopted
 ok "a window not yet adopted cannot be raised (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for openbox to adopt it"
+# TEMPORARY (#5420): 20 rounds for the PR's one run, held and not; the next commit removes them.
+for round in $(seq 1 20); do
+  raise_after_adoption "e2e-held-$round"
+  env -i "${base[@]}" xterm -T "e2e-free-$round" -e sleep 600 >>"$work/xterm.out" 2>&1 &
+  started
+  waits xdotool search --name "^e2e-free-$round\$" >/dev/null || fail "round $round: an xterm opens"
+  activate "$(xdotool search --name "^e2e-free-$round\$" | head -n 1)"
+done
+ok "20 rounds: each window is brought to the front once openbox adopts it, held or not"
 
 cp "$(command -v xterm)" "$work/procs/code"
 env -i "${base[@]}" xterm -T e2e-xterm -e sleep 600 >>"$work/xterm.out" 2>&1 &
