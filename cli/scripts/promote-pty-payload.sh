@@ -71,20 +71,10 @@ gcloud storage cp "gs://${GCS_BUCKET}/${STAGING_METADATA_PATH}" "$WORK/staging.j
 fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
 # Never back to an older payload by mistake: a production entry newer than <version> needs --allow-downgrade.
 if [ "$ALLOW_DOWNGRADE" != 1 ]; then
-  if ! node - "$WORK/metadata.json" "$VERSION" <<'JS'
-const [file, version] = process.argv.slice(2)
-const parts = (v) => String(v).split('-')[0].split('.').map(Number)
-const newer = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] || 0) > (y[i] || 0); return false }
-const pty = JSON.parse(require('node:fs').readFileSync(file, 'utf8')).pty || {}
-for (const key of ['win32-x64', 'win32-arm64']) {
-  const held = pty[key] && pty[key].version
-  if (held && newer(held, version)) {
-    console.error(`error: production has the ${key} pty payload ${held}, newer than ${version}; to go back to ${version}, run again with --allow-downgrade. Nothing was promoted.`)
-    process.exit(1)
+  node "$ROOT/scripts/lib/runtimeManifest.mjs" newer "$WORK/metadata.json" "$VERSION" pty.win32-x64 pty.win32-arm64 || {
+    echo "error: to go back to $VERSION, run again with --allow-downgrade. Nothing was promoted." >&2
+    exit 1
   }
-}
-JS
-  then exit 1; fi
 fi
 
 printf '{}' > "$WORK/entries.json"

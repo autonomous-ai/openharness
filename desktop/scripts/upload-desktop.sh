@@ -148,13 +148,15 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
 fi
 # The one check before every versioned upload (#5382): the same bytes already there skip, other bytes fail.
 PUT_ONCE="$APP_DIR/../scripts/gcs_put_once.py"
+# exists, fetch_manifest and sha256_of: the publish scripts' one reading of the bucket. A manifest that is not there
+# starts from {}; any other failed read stops the run, so a merge never starts from an empty manifest (#5406).
+source "$APP_DIR/../cli/scripts/lib/gcs.sh"
 
-# gcs_cp <src> <dst> [cache-control] [content-type] [generation-match].
+# gcs_cp <src> <dst> [cache-control] [content-type].
 gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" generation="${5:-}" args=(storage cp)
+  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" args=(storage cp)
   if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
   if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  if [ -n "$generation" ]; then args+=("--if-generation-match=$generation"); fi
   gcloud "${args[@]}" "$src" "$dst"
 }
 
@@ -212,7 +214,6 @@ DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
 PACKAGED="$OUTPUT_DIR/Harness-macos-$VER.packaged"
 NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
 [ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 # --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
 publish() {
@@ -238,10 +239,7 @@ publish() {
 
   echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
   SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-  if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
-    echo "   (no existing metadata.json — creating a new one)"
-    printf '{}' > "$SRC"
-  fi
+  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
   # NOTE: pass paths/values via argv, NEVER pipe the existing JSON into this heredoc — the heredoc
   # claims stdin, so the pipe is silently dropped and every upload would blank metadata.json.
   # BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
@@ -252,14 +250,16 @@ publish() {
 import json, sys
 src, dst = sys.argv[1:3]
 rest = sys.argv[3:]
+# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
+# starting from {} would publish a manifest without every other key (#5406).
+with open(src) as f:
+    raw = f.read()
 try:
-    with open(src) as f:
-        raw = f.read()
     data = json.loads(raw) if raw.strip() else {}
-except (OSError, json.JSONDecodeError):
-    data = {}
+except json.JSONDecodeError as error:
+    sys.exit(f"error: metadata.json is not a JSON object ({error}); nothing was merged")
 if not isinstance(data, dict):
-    data = {}
+    sys.exit("error: metadata.json is not a JSON object; nothing was merged")
 # Remaining argv is groups of five: key, version, url, sha256, size.
 for i in range(0, len(rest), 5):
     key, version, url, sha, size = rest[i:i + 5]
