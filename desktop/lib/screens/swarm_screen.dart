@@ -2215,12 +2215,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // The tabs this window's machine profile shows (all of them under
       // All machines); the rest stay on the account desk, only not drawn here.
       'tabs': [
-        for (final swarm in app.profileSwarms)
+        for (final (index, swarm) in app.profileSwarms.indexed)
           {
             'id': swarm.id,
             'name': swarm.name,
             'label': _tabLabel(names[swarm.id], shareMenus[swarm.id]!),
-            'shortcutHint': _tabShortcut(swarm),
+            'shortcutHint': _keymap.hint('swarm.select_${index + 1}'),
             'kind': swarm.kind,
             'agentCount': _tabAgents(swarm).length,
             'engine': swarm.isStore ? 'store' : _tabEngine(swarm),
@@ -4584,10 +4584,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// daemons are on here: off (or not decided yet), nothing is sent.
   bool _sendDaemonFrame(String type, Map<String, dynamic> payload) =>
       !_zoo.isPreview && _zoo.loaded && app.sendDaemonFrame(type, payload);
-
-  /// A tab's key: ⌘1…⌘9 in order.
-  String? _tabShortcut(Swarm swarm) =>
-      _keymap.hint('swarm.select_${app.profileSwarms.indexOf(swarm) + 1}');
 
   void _experimentalFeaturesChanged() {
     setState(() {});
@@ -8660,7 +8656,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
                                         DesktopWorkspaceTab.naturalWidth(
                                           context,
                                           labels[index],
-                                          shortcutHint: _tabShortcut(swarm),
+                                          shortcutHint: _keymap.hint(
+                                            'swarm.select_${index + 1}',
+                                          ),
                                           hasActivity: activity != null,
                                           sharedCount: shares[index].count,
                                         ) >
@@ -8678,7 +8676,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
                                   return DesktopWorkspaceTab(
                                     id: swarm.id,
                                     showShortcuts: _tabShortcutHints,
-                                    shortcutHint: _tabShortcut(swarm),
+                                    shortcutHint: _keymap.hint(
+                                      'swarm.select_${index + 1}',
+                                    ),
                                     onRename: () => _rename(swarm.id),
                                     label: labels[index],
                                     selected: selected,
