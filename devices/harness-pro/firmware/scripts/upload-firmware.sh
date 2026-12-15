@@ -3,15 +3,20 @@
 # build, a python3 with Pillow 12.1.1).
 #
 #   scripts/upload-firmware.sh [--board pro|max] --check-only BIN   image checks only; exit 0 ok / 1 refused
-#   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
-#   scripts/upload-firmware.sh [--board pro|max]                    the same, then upload for real
+#   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud
+#                                                                   commands, and record the build for the publish
+#   scripts/upload-firmware.sh [--board pro|max]                    a clean tree, the same build, then upload for real
 #   scripts/upload-firmware.sh [--board pro|max] --repoint X.Y.Z [--dry-run] [--sha256 HEX]
 #     for a bad release: point the board's manifest entry back at its own image X.Y.Z, published earlier, checked and
 #     read back (devices/firmware-release/repoint.py, the dial's tool's too). It stops more boards from taking the bad
 #     version; one already on it stays. The next release then takes the version above the highest image in bin/.
 #   --no-build, with --dry-run or the upload: skip the build and publish build-release/'s image as it is, once it
-#     passes the checks and its app version is the next one (#5051). Every build embeds its build time (IDF's default
-#     CONFIG_APP_COMPILE_TIME_DATE), so after a lost manifest race only the image already uploaded matches the bucket's.
+#     passes the checks and its app version is the next one (#5051): after a lost manifest race, the image uploaded.
+#
+# The upload sends only what its build dry run built (#5524, devices/firmware-release/dry_run_record.py): builds are
+# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run records {board, version, commit, sha256, at}, and the
+# upload, built or --no-build, refuses unless that record is of this board, version and commit, made since HEAD last
+# moved, with this image's sha256. --dry-run --no-build records nothing. No flag skips it.
 #
 # --board is pro by default and given at most once. Writes only the board's key of the shared manifest
 # (data["harness-pro"] or data["harness-max"]); every other key, the round dial's included, is never touched.
@@ -56,6 +61,8 @@ esac
 
 # The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
 REPOINT_PY="$(dirname "$0")/../../../firmware-release/repoint.py"
+# And the one that ties the upload to its build dry run (#5524). Absolute: the tool cds to the board's firmware folder.
+RECORD_PY="$(cd "$(dirname "$0")/../../../firmware-release" && pwd)/dry_run_record.py"
 # The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop. Absolute:
 # the tool cds to the board's firmware folder before it uploads, and the Makefile names it by a relative path.
 PUT_ONCE="$(cd "$(dirname "$0")/../../../../scripts" && pwd)/gcs_put_once.py"
@@ -271,9 +278,25 @@ versions || exit 1
 # The board's firmware folder, from its name: harness-<board>/firmware beside the Pro's under devices/.
 FW_DIR="$(cd "$(dirname "$0")/../../../harness-$BOARD/firmware" && pwd)"
 cd "$FW_DIR"
+# The upload publishes only a committed tree (#5524), checked before the build.
+[ "$DRY" -eq 1 ] || python3 -I "$RECORD_PY" clean || exit 1
+# A run that builds or uploads holds the board's release lock to its exit (the dry run record is written under it).
+ENTRY=""; LOCKED=0
+on_exit() {
+    rm -f "${ENTRY:-}"
+    [ "$LOCKED" -eq 0 ] || python3 -I "$RECORD_PY" unlock "$BOARD" $$ || true
+}
+trap on_exit EXIT
+if [ "$DRY" -eq 0 ] || [ "$NO_BUILD" -eq 0 ]; then
+    python3 -I "$RECORD_PY" lock "$BOARD" $$ || exit 1
+    LOCKED=1
+fi
 if [ "$NO_BUILD" -eq 0 ]; then
     # shellcheck disable=SC1091
     [ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
+    # The builds are reproducible (sdkconfig.defaults); a tool that reads it stamps the commit's time, not the clock's.
+    SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+    export SOURCE_DATE_EPOCH
     rm -rf "$BUILD_DIR"
     # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
     idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" -DPRO_PYTHON="$BAKE_PY" build
@@ -284,10 +307,16 @@ check_image "$BIN" || exit 1
 [ "$IMAGE_VER" = "$VER" ] || { echo "abort: $BIN is version $IMAGE_VER, not the next version $VER" >&2; exit 1; }
 release_facts
 
-if [ "$DRY" -eq 1 ]; then print_plan; exit 0; fi
+if [ "$DRY" -eq 1 ]; then
+    print_plan
+    [ "$NO_BUILD" -eq 1 ] || python3 -I "$RECORD_PY" write "$BOARD" "$VER" "$SHA"
+    exit 0
+fi
+# Only the image the build dry run built, before any bucket call.
+python3 -I "$RECORD_PY" check "$BOARD" "$VER" "$SHA" || exit 1
 
 echo ">> uploading $VER ($SIZE bytes, sha256=$SHA)"
-ENTRY="$(mktemp)"; trap 'rm -f "$ENTRY"' EXIT
+ENTRY="$(mktemp)"
 entry_json "$ENTRY"
 # The manifest is read, merged and checked first, so a manifest that cannot be written stops before the image goes up.
 # --held: the release counted VER from PREV; a key that moved since (someone published or repointed it) stops it.

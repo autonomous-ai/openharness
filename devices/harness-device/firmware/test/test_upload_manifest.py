@@ -2,8 +2,10 @@
 
 scripts/upload-firmware.sh runs with --no-build and an explicit version (or bumping the published one,
 as `make upload-circle ARGS=--no-build` does), or with a fake `idf.py` build, from a temp copy of the
-firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and the
-published version read by curl from a file:// URL. Nothing touches a real bucket, the network or ESP-IDF.
+firmware dir committed to a git repository of its own (so the tracked version.txt is never written), with a fake
+`gcloud` first on PATH and the published version read by curl from a file:// URL. A publish needs its build dry run
+first (#5524), whose record goes to a temp XDG_STATE_HOME. Nothing touches a real bucket, the network, ESP-IDF or the
+real ~/.local/state.
 """
 from pathlib import Path
 import hashlib
@@ -14,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 FIRMWARE = Path(__file__).resolve().parent.parent
@@ -172,7 +175,8 @@ print(path)
 
 
 # The fake idf.py: `-C <dir> -B <build dir> ... build` writes <build dir>/interns_commander.bin stamped with
-# FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing.
+# FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing. A build is
+# reproducible, as a real one is (#5524): the same version, the same bytes, unless FAKE_BUILD_NONCE adds its own.
 # Every call is appended to FAKE_IDF_LOG. FAKE_BUILD_SIGNAL=INT is a Ctrl-C mid-build: SIGINT to the whole process
 # group (the script, this build and its tee), as a terminal sends it; run_upload starts each run in its own group.
 FAKE_IDF = r"""
@@ -190,26 +194,57 @@ desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b
         + b'interns_commander'.ljust(32, b'\0'))
 os.makedirs(build, exist_ok=True)
 with open(os.path.join(build, 'interns_commander.bin'), 'wb') as f:
-    f.write(b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64)
+    f.write(b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64
+            + os.environ.get('FAKE_BUILD_NONCE', '').encode())
 print('fake idf.py: built %s' % version)
 """
 
 
+# No git config of this machine's reaches the temp trees.
+GIT_ENV = {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't',
+           'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+
+def git(repo, *args, **env):
+    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True,
+                          env={**os.environ, **GIT_ENV, **env}).stdout.strip()
+
+
 class UploadCircle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The tree every test starts from, committed to a git repository of its own once (a publish needs a clean,
+        # committed tree, #5524), and copied, repository and all, by each setUp.
+        cls.template = Path(tempfile.mkdtemp(prefix='harness-upload-tree-'))
+        cls.addClassCleanup(shutil.rmtree, cls.template)
+        # Laid out as the checkout is, so the tool finds the helper both boards' tools share (#5361).
+        fw = cls.template / 'devices/harness-device/firmware'
+        (fw / 'scripts').mkdir(parents=True)
+        shutil.copy(SCRIPT, fw / 'scripts/upload-firmware.sh')
+        (cls.template / 'devices/firmware-release').mkdir()
+        shutil.copy(FIRMWARE.parents[1] / 'firmware-release/repoint.py', cls.template / 'devices/firmware-release/repoint.py')
+        # And the dry run record (#5524), beside it.
+        shutil.copy(FIRMWARE.parents[1] / 'firmware-release/dry_run_record.py',
+                    cls.template / 'devices/firmware-release/dry_run_record.py')
+        # And the one check before each versioned upload (#5413), at the repository's root.
+        (cls.template / 'scripts').mkdir()
+        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_put_once.py', cls.template / 'scripts/gcs_put_once.py')
+        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_manifest.py', cls.template / 'scripts/gcs_manifest.py')
+        shutil.copy(FIRMWARE / 'version.txt', fw / 'version.txt')
+        shutil.copy(FIRMWARE / '.gitignore', fw / '.gitignore')
+        # Only the copies are the tree; the bucket, the logs and the build folder beside them are not.
+        (cls.template / '.gitignore').write_text('/*\n!/devices/\n!/scripts/\n')
+        # No sample hooks, and the objects packed: every setUp copies the repository, so it holds few files.
+        git(cls.template, 'init', '-q', '--template=')
+        git(cls.template, 'add', '-A')
+        git(cls.template, 'commit', '-q', '--no-verify', '-m', 'tree')
+        git(cls.template, 'gc', '-q')
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='harness-upload-'))
         self.addCleanup(shutil.rmtree, self.tmp)
-        # Laid out as the checkout is, so the tool finds the helper both boards' tools share (#5361).
+        shutil.copytree(self.template, self.tmp, symlinks=True, dirs_exist_ok=True)
         self.fw = self.tmp / 'devices/harness-device/firmware'
-        (self.fw / 'scripts').mkdir(parents=True)
-        shutil.copy(SCRIPT, self.fw / 'scripts/upload-firmware.sh')
-        (self.tmp / 'devices/firmware-release').mkdir()
-        shutil.copy(FIRMWARE.parents[1] / 'firmware-release/repoint.py', self.tmp / 'devices/firmware-release/repoint.py')
-        # And the one check before each versioned upload (#5413), at the repository's root.
-        (self.tmp / 'scripts').mkdir()
-        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_put_once.py', self.tmp / 'scripts/gcs_put_once.py')
-        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_manifest.py', self.tmp / 'scripts/gcs_manifest.py')
-        shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
         self.build = self.tmp / 'build'
         self.build.mkdir()
         (self.build / 'interns_commander.bin').write_bytes(IMAGE)
@@ -238,10 +273,35 @@ class UploadCircle(unittest.TestCase):
         idf.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
+        # The dry run records and the release lock under a temp XDG_STATE_HOME; no ESP-IDF (the fake idf.py builds).
+        self.state_home = self.tmp / 'xdg-state'
+        self.record = self.state_home / 'harness/firmware-dryrun/circle.json'
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
                         GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
                         FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log),
-                        FAKE_IDF_LOG=str(self.idf_log))
+                        FAKE_IDF_LOG=str(self.idf_log), XDG_STATE_HOME=str(self.state_home),
+                        IDF_DIR=str(self.tmp / 'no-idf'), **GIT_ENV)
+
+    def git(self, *args, **env):
+        return git(self.tmp, *args, **env)
+
+    def commit(self):
+        """Commits the tree as it is: a publish needs a clean one (#5524)."""
+        self.git('add', '-A')
+        self.git('commit', '-q', '--no-verify', '--allow-empty', '-m', 'tree')
+
+    def dry_run(self, *args, **hooks):
+        """The build dry run a publish needs first (#5524): VER unless ARGS say otherwise. Its calls are emptied from
+        the logs, so a test sees only the publish's."""
+        self.assertEqual(self.run_upload('--dry-run', *(args or (VER,)), **hooks), 0, self.out)
+        self.log.write_text('')
+        self.idf_log.write_text('')
+
+    def recorded(self):
+        """The record a build dry run of VER leaves (#5524), written by the tool's own helper: for the tests of the
+        publish's later steps, which need one. The dry run itself, and the publish's check, are tested last."""
+        subprocess.run([sys.executable, '-I', str(self.tmp / 'devices/firmware-release/dry_run_record.py'), 'write',
+                        'circle', VER, hashlib.sha256(IMAGE).hexdigest()], env=self.env, check=True, capture_output=True)
 
     def seed(self, path, data):
         full = self.root / path
@@ -263,15 +323,14 @@ class UploadCircle(unittest.TestCase):
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60,
                            start_new_session=True)
         self.out = r.stdout + r.stderr
-        # version.txt keeps the new version only once the manifest is written; any stop leaves it byte for byte
-        # as it was before the run (cleanup() puts back what it held, or removes one the run created).
+        # Every run leaves version.txt byte for byte as it was before it (cleanup() puts back what it held, or removes
+        # one the run created): published or not, the tree stays clean for the next publish (#5524).
         after = ver_file.read_bytes() if ver_file.exists() else None
+        self.assertEqual(after, before, self.out)
         if r.returncode == 0:
-            self.assertEqual(after, f'{VER}\n'.encode(), self.out)
-        else:
-            self.assertEqual(after, before, self.out)
-            if '>> restored version.txt' in self.out:
-                self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+            self.assertNotIn('>> restored version.txt', self.out)
+        elif '>> restored version.txt' in self.out:
+            self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
         self.assertEqual(list(self.scratch.iterdir()), [], self.out)
         return r.returncode
 
@@ -292,6 +351,7 @@ class UploadCircle(unittest.TestCase):
     def test_empty_manifest_gets_commander(self):
         # An empty manifest, not a missing one: the published version must be readable (#5068).
         self.seed(META, {})
+        self.recorded()
         self.assertEqual(self.run_upload(), 0, self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assert_commander(self.manifest())
@@ -305,6 +365,7 @@ class UploadCircle(unittest.TestCase):
         mx = {'version': '0.0.3', 'url': 'u-max', 'sha256': 'b' * 64, 'size': 9}
         self.seed(META, {'harness-pro': pro, 'harness-max': mx, 'commander': {'version': '1.2.2'}})
         gen = self.gen(META)
+        self.recorded()
         self.assertEqual(self.run_upload(), 0, self.out)
         data = self.manifest()
         self.assertEqual((data['harness-pro'], data['harness-max']), (pro, mx))
@@ -321,6 +382,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(BIN_OBJ, IMAGE)
         gen, bgen = self.gen(META), self.gen(BIN_OBJ)
         notice = '\nUpdates are available for some Google Cloud CLI components.\n'
+        self.recorded()
         self.assertEqual(self.run_upload(FAKE_DESCRIBE_STDERR=notice), 0, self.out)
         self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
         self.assertEqual((self.gen(BIN_OBJ), self.writes_to(BIN_OBJ)), (bgen, []))
@@ -336,6 +398,7 @@ class UploadCircle(unittest.TestCase):
 
     def test_failed_manifest_describe_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                       f"cannot read gs://fake/{META}'s generation", FAKE_FAIL_DESCRIBE=META)
         self.assertIn(f'abort: cannot publish to gs://fake/{META} (the reason is above); nothing was uploaded', self.out)
@@ -343,6 +406,7 @@ class UploadCircle(unittest.TestCase):
     def test_describe_errors_that_only_mention_not_found_stop(self):  # (a)
         # Only gcloud's own 404 means "no manifest yet"; other errors that say "not found" or "404" stop the upload.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         for err in ('ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found',
                     'ERROR: (gcloud.storage.objects.describe) HTTPError 503: backend error (request 404b7e)'):
             with self.subTest(err=err):
@@ -358,6 +422,7 @@ class UploadCircle(unittest.TestCase):
         # with no generation, so the fake's describe answers 404 and the merge creates the object.
         (self.root / META).parent.mkdir(parents=True)
         (self.root / META).write_text('{}')
+        self.recorded()
         self.assertEqual(self.run_upload(FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err), 0, self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
@@ -367,6 +432,7 @@ class UploadCircle(unittest.TestCase):
         # written to the public root only, with no generation, so the merge creates the object.
         (self.root / META).parent.mkdir(parents=True)
         (self.root / META).write_text('{}')
+        self.recorded()
         self.assertEqual(self.run_upload(), 0, self.out)
         self.assertIn(f'>> merged commander into gs://fake/{META} (over generation 0)', self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
@@ -376,12 +442,14 @@ class UploadCircle(unittest.TestCase):
         # An empty generation would reach the write as --if-generation-match=, which gcloud drops as unset
         # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                       f"gs://fake/{META}'s generation '' is not a number",
                                       FAKE_DESCRIBE_STDOUT='')
 
     def test_failed_manifest_download_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                       f'cannot read gs://fake/{META}#', FAKE_FAIL_READ=META)
 
@@ -447,7 +515,9 @@ class UploadCircle(unittest.TestCase):
     # A readable manifest with no commander key (the first release of this key) starts from version.txt.
     def test_manifest_without_commander_publishes_from_version_txt(self):
         (self.fw / 'version.txt').write_text('1.2.2\n')
+        self.commit()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
         self.assertIn('no commander entry', self.out)
         self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
@@ -461,6 +531,7 @@ class UploadCircle(unittest.TestCase):
         home.mkdir()
         (home / '.curlrc').write_text('include\n')
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.recorded()
         self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(home), HOME=str(home),
                                          XDG_CONFIG_HOME=str(home)), 0, self.out)
         self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
@@ -479,6 +550,7 @@ class UploadCircle(unittest.TestCase):
                         f'os.execv({shutil.which("curl")!r}, ["curl"] + sys.argv[1:])\n')
         curl.chmod(0o755)
         self.seed(META, {'commander': {'version': '1.2.2'}})
+        self.recorded()
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
         self.assertIn('* Connected to storage.googleapis.com', self.out)
         self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
@@ -495,6 +567,7 @@ class UploadCircle(unittest.TestCase):
         public = self.tmp / 'public'
         (public / META).parent.mkdir(parents=True)
         (public / META).write_text(json.dumps({'commander': {'version': '1.2.2'}}))
+        self.recorded()
         for bad, message in ((b'{"harness-pro": ', 'is not a JSON object (JSONDecodeError: Expecting value'),
                              (b'["harness-pro"]', 'is not a JSON object')):
             with self.subTest(manifest=bad):
@@ -515,6 +588,7 @@ class UploadCircle(unittest.TestCase):
             self.seed(META, bucket_manifest)
         before = (self.root / META).read_bytes() if bucket_manifest is not None else None
         gen = self.gen(META)
+        self.recorded()
         self.assertNotEqual(self.run_upload(GCS_PUBLIC_BASE_URL=public.as_uri()), 0, self.out)
         self.assertIn(message, self.out)
         self.assertIn('someone published meanwhile', self.out)
@@ -547,6 +621,7 @@ class UploadCircle(unittest.TestCase):
     # (#5421; before, it stopped to be run again with --no-build).
     def test_another_boards_write_between_read_and_write_is_kept(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assertEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META, FAKE_BUMP_AT='2'), 0, self.out)
         self.assertIn(f'gs://fake/{META} changed since it was read', self.out)
         self.assertEqual(self.manifest()['racer'], {'version': '9.9.9'})
@@ -557,6 +632,7 @@ class UploadCircle(unittest.TestCase):
     # key held. The image stays for a --no-build re-run, and their entry stays.
     def test_commander_published_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META, FAKE_BUMP_AT='2', FAKE_BUMP_KEY='commander'), 0,
                             self.out)
         self.assertIn('commander holds 9.9.9, not none: someone published meanwhile', self.out)
@@ -567,6 +643,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.seed(BIN_OBJ, IMAGE)
         gen = self.gen(BIN_OBJ)
+        self.recorded()
         self.assertEqual(self.run_upload(), 0, self.out)
         self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual(self.writes_to(BIN_OBJ), [])
@@ -578,6 +655,7 @@ class UploadCircle(unittest.TestCase):
     def test_no_build_rerun_after_a_lost_race_publishes_the_uploaded_image(self):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
         self.seed(BIN_OBJ, IMAGE)
+        self.recorded()
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
         self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual(self.manifest()['commander']['version'], VER)
@@ -585,6 +663,7 @@ class UploadCircle(unittest.TestCase):
     # The versions repoints withdrew outlive the release (#5361): no later repoint goes back to one.
     def test_a_release_keeps_the_withdrawn_versions(self):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2', 'withdrawn': ['1.2.1']}})
+        self.recorded()
         self.assertEqual(self.run_upload(), 0, self.out)
         self.assertEqual(self.manifest()['commander']['withdrawn'], ['1.2.1'])
         self.assertEqual(self.manifest()['commander']['version'], VER)
@@ -593,6 +672,7 @@ class UploadCircle(unittest.TestCase):
         # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         before, mgen = (self.root / META).read_bytes(), self.gen(META)
+        self.recorded()
         self.assertNotEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ), 0, self.out)
         self.assertIn(f'abort: cannot upload gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), b'racer image')
@@ -605,6 +685,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         same = self.tmp / 'same.bin'
         same.write_bytes(IMAGE)
+        self.recorded()
         self.assertEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ, FAKE_RACE_CONTENT=str(same)), 0, self.out)
         self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
@@ -615,6 +696,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(BIN_OBJ, other)
         self.seed(META, {'commander': {'version': '1.2.2'}})
         gen, mgen = self.gen(BIN_OBJ), self.gen(META)
+        self.recorded()
         self.assertNotEqual(self.run_upload(), 0, self.out)
         # The one check (#5413) names the object, both sizes and our sha256; a size that differs needs no read.
         for part in (f'error: gs://fake/{BIN_OBJ} already holds different bytes', f'abort: cannot upload gs://fake/{BIN_OBJ}',
@@ -654,6 +736,7 @@ class UploadCircle(unittest.TestCase):
     def test_no_build_matching_image_publishes_when_bumped(self):
         # The explicit-version form is every other success case above (test_other_boards_keys_survive, ...).
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.recorded()
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
         self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
         self.assert_commander(self.manifest())
@@ -685,6 +768,7 @@ class UploadCircle(unittest.TestCase):
     def test_build_stamped_with_the_published_version_publishes(self):
         (self.build / 'interns_commander.bin').unlink()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.recorded()
         self.assertEqual(self.run_upload(default=()), 0, self.out)
         self.assertIn(f'fake idf.py: built {VER}', self.out)
         self.assert_commander(self.manifest())
@@ -698,6 +782,7 @@ class UploadCircle(unittest.TestCase):
             (self.fw / 'version.txt').unlink()
         else:
             (self.fw / 'version.txt').write_bytes(before)
+        self.commit()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
         meta, gen = (self.root / META).read_bytes(), self.gen(META)
         self.assertNotEqual(self.run_upload(default=(), **hooks), 0, self.out)
@@ -727,8 +812,8 @@ class UploadCircle(unittest.TestCase):
         self.assertIn('>> removed version.txt, which the run created (release did not complete)', self.out)
 
     # cleanup() acts only on what the run set, never on its names exported in the shell that starts the release:
-    # VER_SAVED=absent removed version.txt on a stop in step 1, a temp file name deleted that file, and PUBLISHED=1
-    # kept a failed build's version.txt.
+    # VER_SAVED=absent removed version.txt on a stop in step 1, a temp file name deleted that file, and DONE=1 (once
+    # PUBLISHED=1) kept a failed build's version.txt.
     def test_cleanup_takes_nothing_from_the_environment(self):
         with self.subTest('stop in step 1'):
             other = self.tmp / 'not-the-runs'
@@ -740,7 +825,7 @@ class UploadCircle(unittest.TestCase):
             self.assertTrue(other.exists(), self.out)
         with self.subTest('failed build'):
             self.setUp()
-            self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', PUBLISHED='1')
+            self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', DONE='1')
 
     # A run that never changed version.txt does not write it, not even to put it back. A read-only one stopped the run
     # at the bump, then the put-back failed too and, under set -e, ended cleanup() with its snapshot left behind; an
@@ -756,8 +841,9 @@ class UploadCircle(unittest.TestCase):
                     ver_file.unlink()
                 else:
                     ver_file.write_bytes(before)
+                self.commit()
                 locked = self.fw if before is None else ver_file
-                locked.chmod(0o555)
+                locked.chmod(0o444 if locked == ver_file else 0o555)
                 self.addCleanup(locked.chmod, 0o755)
                 self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
                 self.assertNotEqual(self.run_upload(), 0, self.out)
@@ -809,6 +895,7 @@ class UploadCircle(unittest.TestCase):
                 with self.subTest(published=published, args=args):
                     self.setUp()
                     self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+                    self.recorded()
                     self.assertEqual(self.run_upload(*args), 0, self.out)
                     self.assertIn(f'>> current published version (from metadata.json): {published}', self.out)
                     self.assert_commander(self.manifest())
@@ -831,7 +918,9 @@ class UploadCircle(unittest.TestCase):
     def test_first_release_of_version_txt_publishes(self):
         (self.build / 'interns_commander.bin').unlink()
         (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.commit()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.recorded()
         self.assertEqual(self.run_upload(VER), 0, self.out)
         self.assertIn('no commander entry', self.out)
         self.assertIn(f'>> version: {VER} (unchanged)', self.out)
@@ -842,6 +931,7 @@ class UploadCircle(unittest.TestCase):
     def test_first_release_with_a_cached_version_names_the_cache(self):
         (self.build / 'interns_commander.bin').unlink()
         (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.commit()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         before, gen = (self.root / META).read_bytes(), self.gen(META)
         self.assertNotEqual(self.run_upload(VER, FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
@@ -854,6 +944,99 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.calls(), [['storage', '--help']])
         self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
         self.assertFalse((self.root / BIN_OBJ).exists())
+
+    # THE PUBLISH SENDS ONLY WHAT ITS BUILD DRY RUN BUILT (#5524). A build dry run builds into a fresh folder, prints
+    # the version and sha256, and records {board, version, commit, sha256, at}; the publish rebuilds and refuses
+    # unless that record is of this version and commit, made since HEAD last moved, with this build's sha256.
+    def test_dry_run_builds_fresh_and_the_publish_sends_its_image(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        fresh = self.fw / 'build-dryrun'
+        fresh.mkdir()
+        (fresh / 'left-over').write_text('an earlier build')
+        self.assertEqual(self.run_upload('--dry-run'), 0, self.out)
+        sha = hashlib.sha256(IMAGE).hexdigest()
+        self.assertIn(f'>> DRY RUN: nothing is uploaded. {VER} (sha256={sha}, {len(IMAGE)} bytes) would go to '
+                      f'gs://fake/{BIN_OBJ}', self.out)
+        self.assertFalse((fresh / 'left-over').exists(), 'the dry run builds into a fresh folder')
+        self.assertEqual((fresh / 'interns_commander.bin').read_bytes(), IMAGE)
+        self.assertEqual(json.loads(self.idf_log.read_text().splitlines()[-1])[3], str(fresh))
+        record = json.loads(self.record.read_text())
+        self.assertEqual({k: record[k] for k in ('board', 'version', 'commit', 'sha256')},
+                         {'board': 'circle', 'version': VER, 'commit': self.git('rev-parse', 'HEAD'), 'sha256': sha})
+        self.assertEqual([c for c in self.calls() if (destination(c) or '').startswith('gs://')], [])
+        self.assertFalse((self.root / BIN_OBJ).exists())
+        # The publish rebuilds, in build-prod/, and sends the same bytes.
+        (self.build / 'interns_commander.bin').unlink()
+        self.assertEqual(self.run_upload(default=()), 0, self.out)
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assertIn('>> matches the build dry run recorded at ', self.out)
+        self.assertEqual(hashlib.sha256((self.root / BIN_OBJ).read_bytes()).hexdigest(), record['sha256'])
+        self.assert_commander(self.manifest())
+
+    def assert_publish_refused(self, *messages, args=(), **hooks):
+        before, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(*args, **hooks), 0, self.out)
+        for message in messages:
+            self.assertIn(message, self.out)
+        self.assertNotIn('Traceback', self.out)
+        self.assertEqual([c for c in self.calls() if (destination(c) or '').startswith('gs://')], [])
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+        self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_a_build_that_differs_from_its_dry_run_is_refused(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.dry_run()
+        was = json.loads(self.record.read_text())['sha256']
+        self.assert_publish_refused('refused: the build changed since the dry run',
+                                    "the dry run's was " + was, 'Dry-run again (--dry-run), then publish.',
+                                    args=(VER,), FAKE_BUILD_NONCE='built later')
+        now = hashlib.sha256((self.build / 'interns_commander.bin').read_bytes()).hexdigest()
+        self.assertNotEqual(now, was)
+        self.assertIn(f"this build's sha256 is {now}", self.out)
+
+    FIRST = 'Run a build dry run first (--dry-run, without --no-build), then publish.'
+
+    def test_a_publish_with_no_dry_run_record_is_refused(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assert_publish_refused(f'refused: no build dry run of circle is recorded ({self.record})', self.FIRST)
+        self.assertFalse(self.record.exists())
+
+    def test_a_dry_run_record_older_than_the_checkout_is_refused(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.dry_run()
+        # The same commit checked out again, later: the record is older than this checkout.
+        self.git('checkout', '-q', '--detach', 'HEAD', GIT_COMMITTER_DATE=f'@{int(time.time()) + 100} +0000')
+        self.assert_publish_refused('before HEAD last moved', self.FIRST)
+
+    def test_a_dry_run_record_of_another_version_or_commit_is_refused(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.dry_run('1.2.4')
+        self.assert_publish_refused('the recorded build dry run is circle 1.2.4 at commit', f'this publish is circle {VER}',
+                                    self.FIRST)
+        self.setUp()
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.dry_run()
+        old = self.git('rev-parse', 'HEAD')
+        self.git('commit', '-q', '--no-verify', '--allow-empty', '-m', 'next')
+        self.assert_publish_refused(f'the recorded build dry run is circle {VER} at commit {old[:12]}; this publish is '
+                                    f"circle {VER} at commit {self.git('rev-parse', '--short=12', 'HEAD')}", self.FIRST)
+
+    def test_a_dirty_tree_is_refused_before_the_build(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.dry_run()
+        (self.fw / 'extra.c').write_text('int x;\n')
+        self.assert_publish_refused('refused: the tree has 1 uncommitted change(s) '
+                                    '(devices/harness-device/firmware/extra.c)', args=(VER,))
+        self.assertEqual(self.idf_log.read_text(), '')
+        self.assertNotIn('>> version:', self.out)   # before version.txt is written
+
+    def test_dry_run_without_a_build_records_nothing(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--dry-run', '--no-build'), 0, self.out)
+        self.assertIn(f'>> DRY RUN: nothing is uploaded. {VER} (sha256={hashlib.sha256(IMAGE).hexdigest()}', self.out)
+        self.assertEqual(self.idf_log.read_text(), '')
+        self.assertFalse(self.record.exists())
+        self.assertNotIn('recorded', self.out)
 
 
 if __name__ == '__main__':

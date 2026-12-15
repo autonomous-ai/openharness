@@ -7,11 +7,15 @@ Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticat
 1. Preview: `make upload-pro ARGS="--dry-run"`. It reads the `harness-pro` key of the shared
    manifest (`harness/esp32/ota/metadata.json`), picks one patch above the higher of it and the highest image in
    `harness/esp32-pro/bin/` (0.1.0 if there is neither), builds
-   into `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
-2. Publish: `make upload-pro`. Uploads `harness/esp32-pro/bin/X.Y.Z.bin` (never overwriting a published .bin), then merges only
+   into `build-release/` with a throwaway sdkconfig, checks the image, prints the gcloud commands, and records the
+   build (board, version, commit, sha256) in `~/.local/state/harness/firmware-dryrun/pro.json` (#5524).
+2. Publish: `make upload-pro`, from a clean tree. It rebuilds (builds are reproducible, `CONFIG_APP_REPRODUCIBLE_BUILD`)
+   and refuses unless the dry run's record is of this version and commit, made since HEAD last moved, with the same
+   sha256: a build that changed says so, with both sha256s; dry-run again. No flag skips it.
+   Uploads `harness/esp32-pro/bin/X.Y.Z.bin` (never overwriting a published .bin), then merges only
    `data["harness-pro"]` = `{version,url,sha256,size}` into the manifest (the round dial's key is untouched). It aborts if the manifest cannot be read, is not an object, or any other key would change, and uploads with a generation precondition (concurrent publish aborts).
-   An existing .bin with the same size and sha256 is accepted; different bytes abort. Every build embeds its build
-   time, so after an abort that leaves the image uploaded, re-run with `make upload-pro ARGS=--no-build`: it publishes
+   An existing .bin with the same size and sha256 is accepted; different bytes abort. After an abort that leaves the
+   image uploaded, re-run with `make upload-pro ARGS=--no-build`: it publishes
    `build-release/`'s image as it is, once it is the next version. Build nothing in between: a plain `--dry-run`
    rebuilds `build-release/` as the version above the uploaded image, which then stays in `bin/` unpublished. Preview
    the re-run with `ARGS="--dry-run --no-build"`.
