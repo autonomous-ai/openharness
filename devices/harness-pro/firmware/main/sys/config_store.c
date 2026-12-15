@@ -20,7 +20,7 @@ static char s_lang[CFG_VLANG_MAX] = "en";   // factory default: English (Setting
 static SemaphoreHandle_t s_lock;
 static uint8_t s_bright_stored;          // the level NVS holds
 static bool s_bright_pending;            // s_bright is not yet in NVS
-static bool s_bright_committed;          // a brightness commit since boot, at s_bright_at_ms
+static bool s_bright_tried;              // a brightness commit tried since boot, the last at s_bright_at_ms
 static int64_t s_bright_at_ms;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -59,7 +59,7 @@ void config_store_init(void)
     strncpy(s_lang, lang[0] ? lang : "en", sizeof s_lang - 1);
     s_lang[sizeof s_lang - 1] = '\0';
     s_bright_stored = bright;
-    s_bright_pending = s_bright_committed = false;
+    s_bright_pending = s_bright_tried = false;
     unlock();
 }
 
@@ -105,22 +105,23 @@ bool config_save_voicelang(const char *lang)
 
 uint8_t config_load_brightness(void) { return atomic_load(&s_bright); }
 
-// The level held, committed when the bound lets it: not within CONFIG_BRIGHT_COMMIT_MS of the last brightness commit,
-// unless `now` is a planned restart's. A failed commit stays pending and is tried again at the next tick. Under s_lock.
+// The level held, committed when the bound lets it: not within CONFIG_BRIGHT_COMMIT_MS of the last brightness commit
+// tried, unless `now` is a planned restart's. A failed one stays pending and is tried again once its second is up, so a
+// full NVS costs one attempt and one line a second, not one a tick. Under s_lock.
 static void commit_bright(bool now)
 {
     if (!s_bright_pending) return;
     const int64_t t = now_ms();
-    if (!now && s_bright_committed && t - s_bright_at_ms < CONFIG_BRIGHT_COMMIT_MS) return;
+    if (!now && s_bright_tried && t - s_bright_at_ms < CONFIG_BRIGHT_COMMIT_MS) return;
     const uint8_t level = atomic_load(&s_bright);
+    s_bright_tried = true;
+    s_bright_at_ms = t;
     if (!commit_u8("bright", level)) {
-        ESP_LOGW(TAG, "save_brightness 0x%02x: FAILED, kept for the next tick", level);
+        ESP_LOGW(TAG, "save_brightness 0x%02x: FAILED, tried again in a second", level);
         return;
     }
     s_bright_stored = level;
     s_bright_pending = false;
-    s_bright_committed = true;
-    s_bright_at_ms = t;
     ESP_LOGI(TAG, "save_brightness 0x%02x: ok", level);
 }
 

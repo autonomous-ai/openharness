@@ -177,12 +177,18 @@ static void test_a_failed_commit_is_said_and_kept_pending(void)
     fail_commit = true;
     CHECK(!config_save_muted(false));   // "Could not save." as today
     CHECK(config_load_muted());          // the value held is the one stored
-    config_save_brightness(70);
-    CHECK(stored.bright == 100);
+    const int tried = opens;
+    config_save_brightness(70);          // tried at once, and fails
+    CHECK(stored.bright == 100 && opens == tried + 1);
+    for (int ms = 20100; ms < 21000; ms += 100) {   // the ticks within its second try nothing: one attempt a second
+        at_ms(ms);
+        config_store_tick();
+    }
+    CHECK(opens == tried + 1);
     fail_commit = false;
     at_ms(21000);
     config_store_tick();                 // retried at the next tick past its second
-    CHECK(stored.bright == 70);
+    CHECK(stored.bright == 70 && opens == tried + 2);
 }
 
 int main(void)
