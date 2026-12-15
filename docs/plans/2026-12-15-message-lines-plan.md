@@ -301,8 +301,23 @@ Use --json for structured output.`,                                             
 | service.ts:1686 ★ | another account's `detail`, cleaned, 300, or `refused` | `kindOfCode(code)`'s line |
 | sharedTabs.ts:393 ★, :957 ★ | the other machine's `message` | `kindOfCode(code)`'s line |
 | accountNames.ts `ambiguousText` | `"{name}" could be A, B, … or N more.`, at most 6 names, each as it came | at most 10 names, each cleaned and cut at 80, then `…and N more` |
+| command.ts `PANE_COMMAND_CODES` (gh's timeout, lib/github.ts:34) | `--json` `error: FAILED` (`TIMEOUT` was not listed) | `error: TIMEOUT` (`TIMEOUT` joins the list) |
+| rpc.ts, this computer's daemon: the core's `SERVICE_UNAVAILABLE` (the service away) | the bare code, `SERVICE_UNAVAILABLE` (no detail came) | `Agent Messages are restarting. Try again in a moment.` (leader's yes) |
+| rpc.ts, this computer's daemon: a code the table does not hold (the core's `INTERNAL`, `UNSUPPORTED`; an older or newer daemon's code with no kind it knows) | the daemon's detail, or the bare code | `Harness refused it. Try again in a moment.` (`own_refused`, leader's yes); another computer's stays `That computer refused it.` |
+| service.ts:3223 (catch-all) | `Agent Messages are unavailable right now. Nothing was sent.`, a literal | the same words, from `MESSAGES_UNAVAILABLE`'s line; a local asker also hears its kind |
+| sharedTabs.ts:1379 (answerFrame's catch-all, sent to another account's computer) | detail `Agent Messages are unavailable on that computer right now.` | detail `Agent Messages are unavailable right now. Nothing was sent.` (`MESSAGES_UNAVAILABLE`'s line); the asking computer shows its code's line, not the detail |
+| agentClient/commands.ts `harness tell` to another of your computers | that computer's detail | by its code in a tell's own line: `NOT_YOURS` → `You did not start that harness, as its machine records it, so you may not tell it. Only the person can.`; `RATE_LIMITED` → `You told your harnesses {count} times in 10 minutes. Wait for their answers first.` (`LIMITS.perSender`); `TOO_LONG` → `A message holds at most {count} characters.` (`LIMITS.text`); any other code, its code's line |
+| agentClient/commands.ts `harness reply` to another of your computers | that computer's detail | `RATE_LIMITED` → `Programs replied to your harnesses {count} times in 10 minutes. Wait for their answers first.`; `TOO_LONG` → `A message holds at most {count} characters.`; any other code, its code's line |
+| service.ts `tabReason` (another account's `MAILBOX_FULL`, `DIRECTORY_UNAVAILABLE`, `FILE_INCOMPLETE`) | `{Account}'s computer did not take it: {its detail} It is handed over again later` (`…Try again once some are delivered. It is handed over again later`, `…Try again in a moment. It is handed over again later`, `…It is handed over again once it is. It is handed over again later`) | `{Account}'s computer did not take it: ` + `Too many messages are waiting on that machine. It is handed over again later.` / `Harness could not read who is in which tab. It is handed over again later.` / `That message's file is not whole here yet. It is handed over again once it is.` |
+| service.ts `press` (press_keys' refusal detail, to the asking computer) | `{name}` the asking computer's `to.name` | this computer's own name for the harness, or `the teammate` when it has no record of it; the asking computer shows its own line by code |
+| agentClient/commands.ts `accountTarget` (`harness show <Name-xxxx>`) | this computer's daemon's detail as it came | rebuilt by `refusalOf(answer, true)`: the same words from today's daemon (its kind and parts); an older daemon's, `Harness refused it. Try again in a moment.` |
 
 Parts now cleaned (Cc, Cf, U+2028, U+2029 out) and capped, same words for an ordinary value: every `{path}` and `{folder}` (command.ts; before, raw), every `{name}` (cut at 200), `{names}` (cut at 1024). Readers whose words follow the table: service.ts:1730, :2014; agentClient/commands.ts:1271, :1391 for another computer.
+
+Review round 2 (2026-12-15): the rows from `PANE_COMMAND_CODES` down are the second review's. A text slot is cleaned again as the line is filled
+(`lineOf` runs `shownText`), and a number slot takes only a safe integer from 0, else `?` (`lineOf`, `fillOf`): the
+words of an ordinary value do not change. `own` is honoured only on this computer's local link (rpc.ts: the first
+`connected` says `transport: 'local'` and the machine asked).
 
 ## The log rule (checkable)
 

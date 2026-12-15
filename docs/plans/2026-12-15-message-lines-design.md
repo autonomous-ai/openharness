@@ -19,9 +19,11 @@ The messages lines need what the other areas did not: about 27 of them are built
 - `MessageError extends KnownLine<MessageLineKind>`; its words come only from `MESSAGE_LINES`. `RefusedError` and
   `NotSentError` stay its subclasses (no constructor of their own), so every `instanceof` use (32) keeps working; the
   class keeps its `code` field, which callers and the wire branch on.
-- **Typed parameters** (leader, A): a line may name `{count}`, `{name}` and `{path}` besides `{status}`.
-  - `{count}` and `{status}` take a number (an integer is written as itself; anything else as `?`, as `{status}` today).
-  - `{name}` and `{path}` take only a **branded** string, `Shown`, made by **one** function. It reuses `shownText`
+- **Typed parameters** (leader, A): a line may name `{count}`, `{wait}`, `{name}`, `{names}`, `{path}` and `{folder}`
+  besides `{status}` (seven slots; `{wait}`, `{names}` and `{folder}` were added by the leader's go, plan "Leader's go" 2).
+  - `{status}`, `{count}` and `{wait}` take a number: a safe integer from 0 is written as itself, anything else as `?`.
+  - `{name}`, `{names}`, `{path}` and `{folder}` take only a **branded** string, `Shown`, made by **one** function, and
+    `lineOf` cleans each again with `shownText` as it fills the line, so a value typed `any` brings in nothing unshown. It reuses `shownText`
     (`lib/cleanText.ts`), which already removes Unicode Cc and Cf (every bidi override and isolate is Cf), and the line
     and paragraph separators, and it caps the length (ending in `…` when cut).
   - The brand cannot be made any other way: PR 1's check refuses a cast to it (`as Shown`, `<Shown>`), and its maker is
@@ -65,14 +67,18 @@ The messages lines need what the other areas did not: about 27 of them are built
     names and paths (e.g. 80 characters for a name, longer for a path), decided in the plan with a reason.
     `messages/model.ts`'s `shown = shownText` and `roster.ts`'s `cleanName` keep cleaning names where they are read;
     a line's parameter takes the branded value.
-  - `type Fill = { status?: number; count?: number; name?: Shown; path?: Shown }`; `lineOf(lines, kind, fill?)` and
-    `new KnownLine(lines, kind, fill?)`. Each `{slot}` in a line is filled from its own field; a missing or wrong one
-    reads `?`. The existing four area subclasses and `ConnectorError` pass `{ status }` (mechanical).
-- **`messages/messageLines.ts`** (new): `MESSAGE_LINES: KnownLines<MessageLineKind>`, every distinct line, plus the
-  existing `SHARED_TAB_LINES`/`MOVE_LINES`/`ROSTER_LINES` by spread where they are the same words (no copy).
-- **`MessageError`**: `constructor(kind, { code?, ...fill })`, with `code` defaulting to the kind's code (builder's
-  call: kinds may simply be the codes, as most sites throw `MessageError(CODE, words)` with one line per code, and a
-  few codes have several lines, which then get their own kinds with an explicit `code`).
+  - `type Fill = { status?: number; count?: number; wait?: number; name?: Shown; names?: Shown; path?: Shown;
+    folder?: Shown }` (seven slots); `lineOf(lines, kind, fill?)` and `new KnownLine(lines, kind, fill?)`. Each `{slot}`
+    in a line is filled from its own field; a missing or wrong one reads `?`. `fillOf` makes another process's parts
+    again by the same rules. The existing four area subclasses and `ConnectorError` pass `{ status }` (mechanical).
+- **`messages/messageLines.ts`** (new): `MESSAGE_LINES: KnownLines<MessageLineKind>`, every distinct line, plus
+  `SHARED_TAB_LINES` and lib/unreachable.ts's `UNREACHABLE_LINES` by spread (no copy). `MOVE_LINES` and `ROSTER_LINES`
+  are gone: their lines are variant kinds of the table (`move_forbidden`, `move_not_found`, `roster_invalid_tab`).
+- **`MessageError`**: `constructor(kind, { code?, ...fill })`, with `code` defaulting to the kind's code
+  (`codeOfKind`). A kind in UPPER is a code and its own line; a lower kind is a variant of a code, and `CODE_OF` holds
+  each variant's code, so a site names the variant alone. `code` is passed only for another program's code (a relay's,
+  a backend's, a daemon's refusal). `kindOfCode(code)` words a code another computer sends by the code's own line, never
+  a variant's; this computer's own daemon's unknown code reads `own_refused`.
 - **The log limit, by a program:** the check (or a spec beside it) fails on a log call (`console.*`, the area's
   `log`/`deps.log`) whose arguments reach a known line's `message`; and `shownLine`'s log kind stays the kind. The plan
   picks the exact rule after reading how the messages area logs today.
