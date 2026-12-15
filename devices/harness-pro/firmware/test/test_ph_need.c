@@ -181,7 +181,7 @@ static bool rows_are(int y0, int h, unsigned rgb)
 static void letter_fades(void)
 {
     const int lead = (HT_NEEDS_PITCH - ph_rg_36.height) / 2;
-    // 20 lines at y 100, window 372: the letter 428 px, the end at 20 * 46 - 372.
+    // 20 lines at y 100, window 418 (#5498): the letter 474 px, the end at 20 * 46 - 418.
     const int end = 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW, wtop = 100 + PAD, wbot = wtop + HT_NEEDS_WINDOW;
     letter(100, HT_NEEDS_WINDOW, 20, 0, false);
     CHECK(paper() && paper()->y == 100 && paper()->pro_height == HT_NEEDS_WINDOW + 56 && paper()->radius == 34);
@@ -194,8 +194,8 @@ static void letter_fades(void)
     CHECK(fade(true) && !fade(false) && count_kind(POD_FADE) == 1);
     const ht_run_t *t = fade(true);
     CHECK(t->x == TEXT_X && t->w == TEXT_W && t->y == wtop && t->pro_height == 28);
-    letter(100, HT_NEEDS_WINDOW, 20, end + 500, false);   // clamped to the end: line 11 (506..552) is the first that meets 548
-    CHECK(fade(true) && !fade(false) && !strcmp(first_text()->text, "Line 11"));
+    letter(100, HT_NEEDS_WINDOW, 20, end + 500, false);   // clamped to the end: line 10 (460..506) is the first that meets 502
+    CHECK(fade(true) && !fade(false) && !strcmp(first_text()->text, "Line 10"));
     letter(100, HT_NEEDS_WINDOW, 20, -40, false);         // clamped to 0
     CHECK(!fade(true) && fade(false) && !strcmp(first_text()->text, "Line 00"));
 
@@ -212,20 +212,20 @@ static void letter_fades(void)
     CHECK(!strcmp(first_text()->text, "Line 02") && first_text()->y == wtop - 42 + lead);
     CHECK(rows_are(100, PAD, PH_LETTER));              // the top padding band
     CHECK(rows_are(100 - 20, 20, GROUND));             // above the letter
-    letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 1, false);    // line 10 to y 541, 5 px in
-    CHECK(!strcmp(S.runs[S.count - 1 - 4 - 2].text, "Line 10"));   // the last line, before the four covers and the two fades
+    letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 1, false);    // line 11 to y 552, 5 px in
+    CHECK(!strcmp(S.runs[S.count - 1 - 4 - 2].text, "Line 11"));   // the last line, before the four covers and the two fades
     CHECK(rows_are(wbot, PAD, PH_LETTER));             // the bottom padding band
     CHECK(rows_are(wbot + PAD, 20, GROUND));           // below the letter
-    // 1..3 px in at both ends: neither drawn (they lie under the fades' solid edges), 8 lines
+    // 1..3 px in at both ends: neither drawn (they lie under the fades' solid edges), 9 lines
     letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 44, false);
-    CHECK(!strcmp(first_text()->text, "Line 03") && count_kind(K_TEXT) == 8 && fade(true) && fade(false));
+    CHECK(!strcmp(first_text()->text, "Line 03") && count_kind(K_TEXT) == 9 && fade(true) && fade(false));
 
-    // under the daemon's line: from y 146, window 326, the letter 382 px
+    // under the daemon's line: from y 146, window 372, the letter 428 px
     letter(146, HT_NEEDS_WINDOW_LINE, 20, 0, false);
     CHECK(paper()->y == 146 && paper()->pro_height == HT_NEEDS_WINDOW_LINE + 56);
     CHECK(fade(false)->y == 146 + PAD + HT_NEEDS_WINDOW_LINE - 28);
     letter(146, HT_NEEDS_WINDOW_LINE, 20, 9999, false);
-    CHECK(!strcmp(first_text()->text, "Line 12") && fade(true)->y == 146 + PAD);   // the end at 20 * 46 - 326 = 594: line 12 at 552 is the first that meets
+    CHECK(!strcmp(first_text()->text, "Line 11") && fade(true)->y == 146 + PAD);   // the end at 20 * 46 - 372 = 548: line 11 at 506 is the first that meets
 
     // 5 lines: a short letter, no fades, nothing scrolls
     letter(100, HT_NEEDS_WINDOW, 5, 0, false);
@@ -256,11 +256,11 @@ static void letter_runs(void)
     const int end = 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW;
     for (int scroll = 0; scroll <= end; scroll++) {
         letter(100, HT_NEEDS_WINDOW, 20, scroll, false);
-        CHECK(count_kind(K_TEXT) <= 9 && count_kind(K_TEXT) >= 8);
+        CHECK(count_kind(K_TEXT) <= 10 && count_kind(K_TEXT) >= 9);   // nine lines a window, a tenth part way (#5498)
     }
     for (int scroll = 0; scroll <= 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW_LINE; scroll++) {
         letter(146, HT_NEEDS_WINDOW_LINE, 20, scroll, false);
-        CHECK(count_kind(K_TEXT) <= 8 && count_kind(K_TEXT) >= 7);
+        CHECK(count_kind(K_TEXT) <= 9 && count_kind(K_TEXT) >= 8);
     }
 }
 
@@ -348,6 +348,14 @@ static bool centred(const ht_run_t *r, const ht_pro_font_t *font, unsigned rgb, 
     const int mid = r->y + r->pro_height / 2;
     return abs(r->x + r->w / 2 - 360) <= 2 && mid > y0 && mid < y1;
 }
+// k/N on the name's row beside ✕ (#5498): SemiBold 26, muted, ending 16 px before ✕ (x 612), in the row's y 24..80.
+static bool kn_beside_x(const char *kn)
+{
+    const ht_run_t *r = text_run(kn);
+    if (!r || r->pro_font != &ph_sb_26 || r->fg != ht_rgb(0x8F8790)) return false;
+    const int mid = r->y + r->pro_height / 2;
+    return r->x + ht_pro_width(&ph_sb_26, kn) == 612 - 16 && mid > 24 && mid < 80;
+}
 static bool no_buttons(void)
 {
     return !hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && !text_run("Reply") && !text_run("Clarify") && !text_run("Again");
@@ -395,8 +403,8 @@ static void page_two_buttons(void)
             strokes++;
         }
     CHECK(strokes == 4);
-    // k/N above the buttons
-    CHECK(centred(text_run("1/2"), &ph_sb_26, 0x8F8790, 546, 590));
+    // k/N on the name row, beside ✕ (#5498)
+    CHECK(kn_beside_x("1/2"));
     // the name row: the 44 px engine logo, 12 px, the name in ph_sb_32; centred as one on x 360, in y 24..80 (Q2)
     const ht_run_t *logo = logo_run(), *name = text_run("billing-migrate");
     CHECK(logo && logo->y == 30 && name && name->pro_font == &ph_sb_32 && name->fg == ht_rgb(PH_ROOM_INK));
@@ -411,7 +419,12 @@ static void page_two_buttons(void)
     rows(2, 2, 0);
     draw_page();
     for (int i = 0; i < S.count; i++)
-        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80) CHECK(S.runs[i].w <= 460 - 44 - 12 && S.runs[i].x >= 130);
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80) {
+            CHECK(S.runs[i].w <= 460 - 44 - 12 && S.runs[i].x >= 130);
+            // and short of k/N beside ✕, with its 16 px (#5498)
+            const ht_run_t *kn = text_run("1/2");
+            CHECK(kn && S.runs[i].x + S.runs[i].w <= kn->x - 16);
+        }
     R[0].name[0] = 0;
     rows(2, 2, 0);
     draw_page();
@@ -444,7 +457,7 @@ static void page_reply_alone(void)
     const ht_run_t *reply = text_run("Reply");
     CHECK(reply && abs(reply->x + reply->w / 2 - 360) <= 2);
     CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "n2") && hit_of(POD_A_NEED_REPLY)->arg == 1);
-    CHECK(centred(text_run("2/2"), &ph_sb_26, 0x8F8790, 546, 590));
+    CHECK(kn_beside_x("2/2"));
 }
 
 static void page_answer_in(void)
@@ -499,7 +512,7 @@ static void page_total(void)
     }
     rows(8, 12, 2);
     draw_page();
-    CHECK(centred(text_run("3/12"), &ph_sb_26, 0x8F8790, 546, 590));
+    CHECK(kn_beside_x("3/12"));
     CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "r2"));
 }
 
@@ -532,7 +545,7 @@ static void page_line(void)
     int lines = 0;
     for (int i = 0; i < S.count; i++) {
         const ht_run_t *r = &S.runs[i];
-        if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_26 || r->y > 146) continue;
+        if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_26 || r->y > 146 || r->y < 80) continue;   // below the name row's k/N
         CHECK(!strncmp(r->text, "Not sent: the computer", 22) && strlen(r->text) < strlen(M.needs.line) && r->w <= 600);
         lines++;
     }
@@ -556,7 +569,7 @@ static void page_line_cut_at_space(void)
         int lines = 0;
         for (int i = 0; i < S.count; i++) {
             const ht_run_t *r = &S.runs[i];
-            if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_26 || r->y > 146) continue;
+            if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_26 || r->y > 146 || r->y < 80) continue;   // not k/N
             CHECK(strstr(r->text, "\xe2\x80\xa6"));
             CHECK(!strstr(r->text, " \xe2\x80\xa6"));
             lines++;

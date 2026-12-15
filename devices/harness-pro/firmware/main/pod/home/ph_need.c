@@ -1,6 +1,6 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
-// logo and name, ✕, the daemon's line, the letter, k/N, then by the row Reply and Clarify, Reply alone, where to answer
-// it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
+// logo and name, k/N beside ✕ (#5498), ✕, the daemon's line, the letter, then by the row Reply and Clarify, Reply
+// alone, where to answer it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
 
@@ -10,7 +10,7 @@
 
 #define C(rgb) ht_rgb(rgb)
 enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
-       LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_Y = 546, KN_H = 44,
+       LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_GAP = 16,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40 };
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
@@ -102,11 +102,6 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
         centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
     }
-    if (n->total >= 2) {
-        char kn[16];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-        centre(s, POD_W / 2, KN_Y + KN_H / 2, &ph_sb_26, PH_ROOM_MUTED, kn);
-    }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
     if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
     if (clarify) {
@@ -138,7 +133,18 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         char name[64];
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
-        ph_fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
+        // k/N, when several wait, on the name's row beside ✕ (#5498): the letter grows into the room it had below. The
+        // name, centred, gives up that width on both sides.
+        int name_w = NAME_W - LOGO - LOGO_GAP;
+        if (n->total >= 2) {
+            char kn[16];
+            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+            const int kw = ht_pro_width(&ph_sb_26, kn), kx = X_X - KN_GAP - kw;
+            ph_text(s, kx, NAME_Y + NAME_H / 2, kw + 2, &ph_sb_26, PH_ROOM_MUTED, kn);
+            const int room = 2 * (kx - KN_GAP - POD_W / 2) - LOGO - LOGO_GAP;
+            if (room < name_w) name_w = room;
+        }
+        ph_fit(name, sizeof name, who, &ph_sb_32, name_w);
         const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
         ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
