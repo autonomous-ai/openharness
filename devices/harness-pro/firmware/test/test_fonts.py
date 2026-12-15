@@ -159,7 +159,7 @@ CS = {'ph_sb_48': ('Inter-SemiBold', 48), 'ph_sb_34': ('Inter-SemiBold', 34), 'p
       'ph_num_230': ('Inter-SemiBold', 230),
       'ph_bd_84': ('Inter-Bold', 84)}   # Home's cover-card counts: digits only
 # The faces cut to what their view draws (gen_fonts.CONSOLE_CUT); every other face is full.
-CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', 'ph_num_230': '0123456789',
+CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', 'ph_num_230': '0123456789:',
        'ph_bd_84': 'Harness0123456789'}
 
 

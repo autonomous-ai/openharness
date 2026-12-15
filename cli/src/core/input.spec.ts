@@ -6,7 +6,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
-import { deviceErrorText } from './cardText.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
@@ -660,14 +659,14 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.deps.terminal.keyTerminalAction).not.toHaveBeenCalled()
   })
 
-  it('reports an error to the app and, in the device\'s words, to the dial', () => {
+  // A message that could not be delivered is the message's failure, not the turn's: the app that sent it is told, and
+  // the devices are not, as they would draw a turn that runs on, or ended well, as failed (#5493).
+  it('reports an undelivered message to the app that sent it, and no turn error to the devices', () => {
     const { deps: given } = deps()
-    sessionInputDeps(given, () => lock([])).onError('s1', 'the pane is gone')
-    expect(given.clients.send).toHaveBeenCalledWith({ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'the pane is gone' } })
-    expect(given.clients.sendCommander).toHaveBeenCalledWith({
-      type: 'commander_event', agentId: 'a1', dbSessionId: 's1',
-      payload: { kind: 'error', text: deviceErrorText('the pane is gone', 'claude') },
-    })
+    const unconfirmed = 'The message delivery could not be confirmed. Check the agent before trying again.'
+    sessionInputDeps(given, () => lock([])).onError('s1', unconfirmed)
+    expect(given.clients.send).toHaveBeenCalledWith({ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: unconfirmed } })
+    expect(given.clients.sendCommander).not.toHaveBeenCalled()
   })
 
   it('opens a Command Code turn on our own paste, in its worker, and nobody else\'s', async () => {

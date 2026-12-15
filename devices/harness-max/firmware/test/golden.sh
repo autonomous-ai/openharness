@@ -7,7 +7,8 @@
 # the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
-# with the card quoted (card-reply-talk), the toast over the Overview (toast), and the bell at the app column's foot
+# with the card quoted (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet), the
+# toast over the Overview (toast), and the bell at the app column's foot
 # with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Harness's real icon with
 # nothing waiting (overview-1, overview-3, overview-7), its count drawn as 99 (overview-99), page 1 under Ghostty
 # (overview-ghostty) and under a name wider than the column (overview-long-name). The
@@ -42,7 +43,7 @@ python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.tt
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 # needs.c and the card view agree on the letter (needs.h)
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 \
-   -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=288 -DHT_NEEDS_WINDOW_LINE=240 \
+   -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=336 -DHT_NEEDS_WINDOW_LINE=288 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
    "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
    "$pro/main/pod/pod_card.c" "$pro/main/pod/pod_apps.c" \
@@ -53,7 +54,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
 
 for s in unlinked empty page1 page2 page-working page-done page-needs page-failed page-resting recap recap-scrolled \
          talk-listening talk-sending \
-         card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast \
+         card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk card-viet toast \
          bell-2 bell-12 overview-1 overview-3 overview-7 overview-ghostty overview-99 overview-long-name \
          update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done notice-queued; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null

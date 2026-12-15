@@ -131,6 +131,8 @@ uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sendin
 void ph_view_inbox(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The software update, drawn by the glue instead of the stack: pct 0..100, restarting after the image is verified.
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
+// The rest screen (ph_rest.c, #5465): the clock once the time is set, the date and "N working" on black; no hits.
+void ph_view_rest(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 // Scroll geometry (rows) for the Inbox.
 // Ms to the next change of what Notices shows: the earliest age text among the visible rows turning over (a minute, an hour or a day), else a minute.
 uint32_t ph_inbox_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);

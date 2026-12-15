@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "hal/efuse_hal.h"
 #include "mbedtls/sha256.h"
+#include "config_store.h"
 #include "last_words.h"
 
 static const char *TAG = "fw";
@@ -152,6 +153,7 @@ void fw_no_frame(void)
     esp_ota_img_states_t st;
     if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK || st != ESP_OTA_IMG_PENDING_VERIFY) return;
     ESP_LOGE(TAG, "no first frame: rolling back");
+    config_store_flush();   // as before any planned restart (#5477)
     esp_ota_mark_app_invalid_rollback_and_reboot();   // returns only if it could not
 }
 
@@ -343,5 +345,6 @@ void fw_update_slice(const uint8_t *payload, size_t plen)
     reset_state();
     fw_update_ui_restarting(to);
     fw_update_send_done();
+    config_store_flush();   // a brightness held back by its bound goes in before the restart (#5477)
     fw_update_restart();
 }

@@ -38,7 +38,10 @@ static char running_project[32] = "harness_pro";
 
 static int c_rollback;
 void fw_confirm_test_reset(void);   // fw_update.c, under FW_UPDATE_HOST_TEST
-esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { c_rollback++; return ESP_FAIL; }
+// The settings' flush, and where it fell: before the rollback or the restart it comes ahead of (#5477).
+static int c_flush, c_flushed_before_rollback, h_flushed_before_restart;
+void config_store_flush(void) { c_flush++; }
+esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { c_flushed_before_rollback = c_flush; c_rollback++; return ESP_FAIL; }
 int64_t esp_timer_get_time(void) { return now_us; }
 const esp_app_desc_t *esp_app_get_description(void)
 {
@@ -75,7 +78,7 @@ void fw_update_ui_begin(const char *f, const char *t) { h_begin++; snprintf(begi
 void fw_update_ui_pct(int p) { if (h_pcts < 64) pcts[h_pcts++] = p; }
 void fw_update_ui_restarting(const char *t) { h_restarting++; snprintf(restarting_to, 32, "%s", t); }
 void fw_update_ui_failed(void) { h_failed++; }
-void fw_update_restart(void) { h_restart++; }
+void fw_update_restart(void) { h_flushed_before_restart = c_flush; h_restart++; }
 void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
 
 // ---- fixtures --------------------------------------------------------------------------------------------
@@ -86,6 +89,7 @@ static void reset(void)
 {
     if (fw_update_active()) fw_update_abort("test reset");
     c_begin = c_write = c_end = c_abort = c_set_boot = c_cancel = c_rollback = 0;
+    c_flush = c_flushed_before_rollback = h_flushed_before_restart = 0;
     h_accept = h_progress = h_done = h_error = h_begin = h_failed = h_restarting = h_restart = h_pcts = h_resend = 0;
     end_fails = begin_fails = 0; chip_rev = 300; now_us = 5000000; img_state = ESP_OTA_IMG_VALID;
     memset(flash, 0, sizeof flash); last_err[0] = 0;
@@ -308,6 +312,7 @@ static void happy_path(void)
     }
     assert(c_end == 1 && c_set_boot == 1 && c_abort == 0 && h_error == 0 && h_failed == 0);
     assert(h_done == 1 && h_restarting == 1 && !strcmp(restarting_to, "0.1.0") && h_restart == 1);
+    assert(h_flushed_before_restart == 1);   // the settings' pending commit, before the update's restart (#5477)
     assert(!fw_update_active());
     assert(h_pcts > 0 && pcts[h_pcts - 1] == 100);
     for (int i = 0; i < h_pcts; i++) { assert(pcts[i] >= 0 && pcts[i] <= 100); if (i) assert(pcts[i] >= pcts[i - 1]); }
@@ -365,7 +370,7 @@ static void confirm_timing(void)
 // M6: no first frame on a trial image reverts it; on a confirmed image nothing happens.
 static void no_frame_rolls_back(void)
 {
-    reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_no_frame(); assert(c_rollback == 1);
+    reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_no_frame(); assert(c_rollback == 1 && c_flushed_before_rollback == 1);
     reset(); img_state = ESP_OTA_IMG_VALID; fw_no_frame(); assert(c_rollback == 0);
 }
 

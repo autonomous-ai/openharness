@@ -1020,12 +1020,12 @@ static const char *held_text(const char *id)
     return NULL;
 }
 
-// The Pro's card and the view lay the letter out alike: the Max's 48 px lines in a 6-line window, 5 under a line
-// (#5458: one more line than before, where the app's own line was).
+// The Pro's card and the view lay the letter out alike: the Max's 48 px lines in a 7-line window, 6 under a line
+// (#5480: one more than #5458's six, in the column the smaller buttons leave).
 static void test_card_letter_geometry(void)
 {
-    CHECK(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 288 && HT_NEEDS_WINDOW_LINE == 240);
-    CHECK(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 192);
+    CHECK(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288);
+    CHECK(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 144);
 }
 
 // take_and_guards: a row takes the glass at the tick once the quiet after the last touch ends; a finger and Talk hold it.
@@ -1106,6 +1106,34 @@ static void test_card_row_gone_closes(void)
     feed(0, NULL, 3000);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a2"));
+}
+
+// #5508: a needs row and a whole text keep the daemon's cut "…", as the Pro's card does (#5498), not the recap line's
+// " +", a whole text at its full 959 B too. (A cut inside a letter: test_card_text_959_bytes.)
+static bool ends_with(const char *s, const char *tail)
+{
+    const size_t n = strlen(s), m = strlen(tail);
+    return n >= m && !strcmp(s + n - m, tail);
+}
+static void test_card_keeps_the_cut_ellipsis(void)
+{
+    needs_fresh();
+    ht_need_t row = C1;
+    // "Chọn cách nào · Gợi ý: giữ…", the daemon's line cut at a whole letter
+    snprintf(row.text, sizeof row.text, "%s", "Ch\xe1\xbb\x8dn c\xc3\xa1" "ch n\xc3\xa0o \xc2\xb7 G\xe1\xbb\xa3i \xc3\xbd: gi\xe1\xbb\xaf\xe2\x80\xa6");
+    feed(1, &row, 1000);
+    CHECK(ends_with(s_model.needs.row[0].text, "gi\xe1\xbb\xaf\xe2\x80\xa6") && !strstr(s_model.needs.row[0].text, " +"));
+    CHECK(tick(3000) && asks(3000) >= 1);
+    static char whole[HT_NEEDS_TEXT_BYTES];
+    memcpy(whole, "\xc3\xa1", 2);   // "á", then "ữ" to the cap: 2 + 318 x 3 + the "…" = 959 B
+    size_t len = 2;
+    for (int i = 0; i < 318; i++, len += 3) memcpy(whole + len, "\xe1\xbb\xaf", 3);
+    memcpy(whole + len, "\xe2\x80\xa6", 3);
+    whole[len + 3] = 0;
+    CHECK(strlen(whole) == 959);
+    max_feed_needs_text(&s_feed, "c1", whole);
+    const char *held = held_text("c1");
+    CHECK(held && !strcmp(held, whole));   // every byte kept, and its "…"
 }
 
 // needs_off, welcome_without_needs: the card, the rows and the texts go, and a late frame brings none back.
@@ -1747,23 +1775,23 @@ static void test_card_turn(void)
     CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1400) && screen().kind == MAX_SCREEN_OVERVIEW);
 }
 
-// drag_scrolls: the letter follows the finger from where the drag began, held to its end: 10 lines of 48 px in the
-// 288 px window, or the 240 px one under the card's line (#5458).
+// drag_scrolls: the letter follows the finger from where the drag began, held to its end: 20 lines of 48 px in the
+// 336 px window, or the 288 px one under the card's line (#5480).
 static void test_card_drag_scrolls(void)
 {
     const uint32_t t = T_TAKE + 1000;
     card_short();
     const ht_need_t *p = ht_needs_page(&s_model.needs);
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 10, t) && p->scroll == 100);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 10, t) && p->scroll == 192);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 10, t) && p->scroll == 0);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 10, t) && p->scroll == 60);   // from the drag's start, not the last move
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 10, t) && p->scroll == 50);   // a new drag starts where it stopped
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 20, t) && p->scroll == 100);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 20, t) && p->scroll == 624);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 20, t) && p->scroll == 0);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 20, t) && p->scroll == 60);   // from the drag's start, not the last move
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 20, t) && p->scroll == 50);   // a new drag starts where it stopped
     strcpy(s_model.needs.line_id, "c1");
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, t) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, t) && p->scroll == 672);
     // A row that is not the page any more scrolls nothing.
     card_two();
-    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 10, t));
+    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 20, t));
     CHECK(s_model.needs.row[0].scroll == 0 && s_model.needs.row[1].scroll == 0);
 }
 
@@ -2089,11 +2117,11 @@ static void test_reply_notice_drag(void)
     const ht_need_t *p = ht_needs_page(&s_model.needs);
     const char *line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY + 100);
     CHECK(line && !strcmp(line, "Can't talk right now"));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY + 100) && p->scroll == 240);
-    // Its 3 s over: no line, the 288 px window.
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_REPLY + 100) && p->scroll == 672);
+    // Its 3 s over: no line, the 336 px window.
     const uint32_t over = T_REPLY + 10 + MAX_TALK_NOTICE_MS;
     CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, over));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 0, 10, over) && p->scroll == 192);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 0, 20, over) && p->scroll == 624);
     // The daemon's line wins over the notice.
     strcpy(s_model.needs.line_id, "c1");
     strcpy(s_model.needs.line, "Not sent. Try again.");
@@ -2106,7 +2134,7 @@ static void test_reply_notice_drag(void)
     p = ht_needs_page(&s_model.needs);
     line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY);
     CHECK(line && !strcmp(line, "Still sending the last message"));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_REPLY) && p->scroll == 672);
 
     // A page Talk whose voice ended with a notice, then the card takes the glass within its 3 s: not the card's line.
     needs_fresh();
@@ -2120,7 +2148,7 @@ static void test_reply_notice_drag(void)
     CHECK(tick(T_TAKE) && card_up());
     p = ht_needs_page(&s_model.needs);
     CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_TAKE + 100));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_TAKE + 100) && p->scroll == 192);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_TAKE + 100) && p->scroll == 624);
 }
 
 // reached_follows: the words reached the agent: its page, Talk down first. An agent the list does not hold has no page:
@@ -3054,6 +3082,7 @@ int main(void)
     test_recap_drag();
     test_recap_scroll_resets();
     test_card_letter_geometry();
+    test_card_keeps_the_cut_ellipsis();
     test_card_take_and_guards();
     test_card_ring_returns_true();
     test_card_row_gone_closes();
