@@ -14,7 +14,7 @@ void main() {
         'version': 'v22.23.2',
         'migration': 'rolled-back',
       })!.line,
-      'Node v22.23.2 · stays on 22: Node 24 did not come up; back on 22',
+      'Node v22.23.2 · stays on 22: the new Node did not come up; back on the one before',
     );
     expect(
       DaemonNode.fromStatus({

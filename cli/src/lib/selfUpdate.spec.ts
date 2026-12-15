@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
-import { failedNode, nodeMigration } from './nodeMigration.js'
+import { failedNode, nodeMigration, nodePin } from './nodeMigration.js'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { createHash } from 'crypto'
@@ -1739,6 +1739,8 @@ describe('an update that moves the daemon to Node 24', { timeout: 20_000 }, () =
     // The rollback's way back.
     expect(note(dir)).toMatchObject({ version: '9.9.9', previousNode: v22 })
     expect(nodeMigration(dir)).toBeNull()
+    // What `harness status` and the counts compare the daemon's Node with.
+    expect(nodePin(dir)).toBe('24.22.2')
   })
 
   it('leaves current-node on the Node the daemon runs on while the canary on Node 24 runs, and after it refuses the build', async () => {
@@ -1790,6 +1792,8 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     } finally { poller.stop() }
     expect(events).toEqual([`ensure on ${v22}`, `staged with ${v22}`])
     expect(nodeMigration(dir)).toBe('rolled-back')
+    expect(failedNode(dir)).toBe(v24)
+    expect(nodePin(dir)).toBe('24.22.2')
     // A Node 24 the manifest offers since: the update moves to it.
     confirm(dir)
     const moved: string[] = []
@@ -1803,6 +1807,7 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     } finally { poller.stop() }
     expect(moved).toEqual([`ensure on ${v22}`, `staged with ${newer}`])
     expect(nodeMigration(dir)).toBeNull()
+    expect(nodePin(dir)).toBe('24.23.0')
   })
 
   it('stages on the Node the daemon runs on when current-node cannot be named, and says it cannot switch', async () => {
@@ -1857,6 +1862,7 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
       await vi.waitFor(() => expect(staged).toEqual(['9.9.9']), { timeout: 10_000 })
     } finally { poller.stop() }
     expect(nodeMigration(dir)).toBe('download-failed')
+    expect(nodePin(dir)).toBe('24.22.2')
     expect(managedNodePath()).toBe(v22)
   })
 

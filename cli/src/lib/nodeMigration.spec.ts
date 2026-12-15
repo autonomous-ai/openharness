@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { NODE_MIGRATION_FILE, failedNode, nodeMigration, recordNodeMigration, settleNodeMigration } from './nodeMigration.js'
+import { NODE_MIGRATION_FILE, failedNode, nodeMigration, nodePin, recordNodeMigration, recordNodePin, settleNodeMigration } from './nodeMigration.js'
 
 // Pass-through, recording what reaches each file: opened, written, or renamed onto.
 const disk = vi.hoisted(() => ({ events: [] as string[] }))
@@ -38,6 +38,43 @@ describe('the node migration record', () => {
     recordNodeMigration(dir, 'rolled-back', '/h/runtime/node-v24.22.2-darwin-arm64/bin/node')
     settleNodeMigration(dir, '22.23.2')
     expect(nodeMigration(dir)).toBe('rolled-back')
+    settleNodeMigration(dir, '24.22.2')
+    expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
+  })
+
+  it('keeps the pin the updater last saw through every outcome, success included', () => {
+    fresh()
+    expect(nodePin(dir)).toBeNull()
+    recordNodePin(dir, '24.22.3')
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir) }).toEqual({ pin: '24.22.3', reason: null })
+    recordNodeMigration(dir, 'rolled-back', '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir) }).toEqual({ pin: '24.22.3', reason: 'rolled-back' })
+    // Seen again while the rollback stands: the reason and the Node that failed stay.
+    recordNodePin(dir, '24.22.3')
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) })
+      .toEqual({ pin: '24.22.3', reason: 'rolled-back', failed: '/h/runtime/node-v24.22.3-darwin-arm64/bin/node' })
+    // Nothing holds the daemon back: the pin is still what the counts compare with.
+    recordNodeMigration(dir, null)
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ pin: '24.22.3', reason: null, failed: null })
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, NODE_MIGRATION_FILE), 'utf8'))).sort()).toEqual(['at', 'pin'])
+  })
+
+  // A rollback from one Node 24 to another leaves the core on 24: cleared there, the Node that failed was tried again at
+  // every update after.
+  it('is kept by a core on a Node below the pin, and cleared, but for the pin, by one on it', () => {
+    fresh()
+    recordNodePin(dir, '24.22.3')
+    recordNodeMigration(dir, 'rolled-back', '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')
+    settleNodeMigration(dir, '24.22.2')
+    expect({ reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ reason: 'rolled-back', failed: '/h/runtime/node-v24.22.3-darwin-arm64/bin/node' })
+    settleNodeMigration(dir, '24.22.3')
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ pin: '24.22.3', reason: null, failed: null })
+  })
+
+  it('reads a record from before the pin as it did: no pin, cleared on Node 24', () => {
+    fresh()
+    writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.2-darwin-arm64/bin/node' }))
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir) }).toEqual({ pin: null, reason: 'rolled-back' })
     settleNodeMigration(dir, '24.22.2')
     expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
   })
