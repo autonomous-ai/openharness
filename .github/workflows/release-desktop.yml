@@ -269,6 +269,8 @@ jobs:
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
             /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
           sparse-checkout-cone-mode: false
 
       # main prepares shared caches. A release only restores: per-tag uploads cannot
