@@ -39,7 +39,8 @@ export async function checkSignInPins(engine: SignInEngine, options: PinOptions)
   login.child.once('close', () => { exited = true })
   // Read before the login is done: done takes its folder away, with the BROWSER page in it.
   let pages: (string | null)[] = []
-  // When each page was first read: the daemon waits LOCAL_PAGE_WAIT_MS after the printed page for BROWSER's.
+  // When each page was first read, to a poll: the daemon waits LOCAL_PAGE_WAIT_MS after the printed page for BROWSER's,
+  // so the guard allows a poll less, never green where the daemon would refuse.
   const at: (number | null)[] = PAGES[engine].map(() => null)
   try {
     for (;;) {
@@ -63,7 +64,7 @@ export async function checkSignInPins(engine: SignInEngine, options: PinOptions)
   // the daemon's wait after it (#5460).
   const printedAt = at[PAGES[engine].indexOf('printed')], browserAt = at[PAGES[engine].indexOf('browser')]
   const browserOk = checks.find((c) => c.from === 'browser')?.verdict === 'ok'
-    && printedAt !== null && browserAt !== null && browserAt - printedAt <= LOCAL_PAGE_WAIT_MS
+    && printedAt !== null && browserAt !== null && browserAt - printedAt <= LOCAL_PAGE_WAIT_MS - POLL_MS
   for (const c of checks) if (c.verdict === 'unconfirmed' && browserOk) c.verdict = 'ok'
   return checks
 }

@@ -95,7 +95,7 @@ describe('the sign-in pin guard (#5412)', () => {
     expect((await checkSignInPins('claude', { timeoutMs: 1_500, start: alone.start })).map((c) => [c.from, c.verdict]))
       .toEqual([['printed', 'unconfirmed'], ['browser', 'none']])
     // BROWSER's page later than the daemon waits for it after the printed one: the daemon refuses the opaque page then.
-    const late = fake(['visit: ' + opaque + '\n'], claudePage('http://localhost:40411/callback'), 3_600)
+    const late = fake(['visit: ' + opaque + '\n'], claudePage('http://localhost:40411/callback'), 5_000)
     expect((await checkSignInPins('claude', { timeoutMs: 20_000, start: late.start })).map((c) => [c.from, c.verdict]))
       .toEqual([['printed', 'unconfirmed'], ['browser', 'ok']])
     // Not its exact form (a 42-character key): checked as any printed page, and refused for its client.
