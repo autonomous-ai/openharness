@@ -6,14 +6,16 @@
  * because no job ran it.
  *
  * `offLinuxPlatforms` reads a file's gates with TypeScript's parser: each `.skipIf(cond)` or `.runIf(cond)` on a
- * `describe`, `it` or `test` chain, its condition evaluated three-valued for each platform. It knows
- * `process.platform === 'x'` and `!== 'x'`, `!`, `&&`, `||`, parentheses and a top-level `const` of the same file;
- * anything else (an environment value, a binary found) is unknown, and an unknown gate keeps no test off Linux. Its
- * limits: a platform read another way (`os.platform()`, a constant imported from another file, an early `return`) is
- * not seen.
+ * `describe`, `it` or `test` chain, its condition's truth evaluated three-valued for each platform. It knows
+ * `process.platform === 'x'` and `!== 'x'`, `!`, `&&`, `||`, `?:`, `null`, parentheses, a top-level `const` of the
+ * file or of a file of the suite it imports by name (`rexBinary`, harness/rexSession.ts), and a function called at once
+ * as far as its `if (…) return …` lines and last `return` tell; anything else (an environment value, a binary found,
+ * any other call such as harness/dialHosts.ts's `dialHost(…)`) is unknown, and an unknown gate keeps no test off Linux.
+ * Its limits: a platform read another way (`os.platform()`, inside a function called with arguments, an early `return`
+ * in a test) is not seen, nor is a platform's branch inside a test that runs on Linux too.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import typescript from 'typescript'
 import { describe, expect, it } from 'vitest'
 
@@ -51,26 +53,68 @@ type Read = (path: string) => string | undefined
 
 const fromDisk: Read = (path) => existsSync(join(CLI, path)) ? readFileSync(join(CLI, path), 'utf8') : undefined
 
-/** A condition's value on one platform: `undefined` when the file alone cannot tell. */
+/** Whether a value is truthy on one platform: `undefined` when the files cannot tell. */
 type Truth = boolean | undefined
+
+/** A constant's initializer, with the names of the file that declares it. */
+interface Binding { initializer: ts.Expression; scope: Scope }
+type Scope = (name: string) => Binding | undefined
+
+/**
+ * The names [file] (in [folder]) declares at its top level with `const`, and those it imports by name from a file of the
+ * suite (a relative path), each read in the file that declares it. [scopes] holds each file read so far, by path.
+ */
+function scopeOf(file: ts.SourceFile, folder: string, read: Read, scopes: Map<string, Scope>): Scope {
+  const names = new Map<string, () => Binding | undefined>()
+  const scope: Scope = (name) => names.get(name)?.()
+  for (const statement of file.statements) {
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer) names.set(name.text, () => ({ initializer, scope }))
+      }
+    }
+    const specifier = ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : ''
+    const imported = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined
+    if (!specifier.startsWith('.') || !imported || !ts.isNamedImports(imported)) continue
+    const path = posix.join(folder, specifier.replace(/\.js$/, '.ts'))
+    for (const { name, propertyName } of imported.elements) {
+      names.set(name.text, () => {
+        if (!scopes.has(path)) {
+          const source = read(path)
+          scopes.set(path, source === undefined ? () => undefined
+            : scopeOf(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS), posix.dirname(path), read, scopes))
+        }
+        return scopes.get(path)!((propertyName ?? name).text)
+      })
+    }
+  }
+  return scope
+}
 
 function isProcessPlatform(node: ts.Expression): boolean {
   return ts.isPropertyAccessExpression(node) && node.name.text === 'platform'
     && ts.isIdentifier(node.expression) && node.expression.text === 'process'
 }
 
-/** [node]'s value on [platform], in Kleene's three-valued logic; [reading] are the constants being read, against a cycle. */
-function truth(node: ts.Expression, platform: string, consts: ReadonlyMap<string, ts.Expression>, reading: ReadonlySet<string>): Truth {
-  const of = (inner: ts.Expression) => truth(inner, platform, consts, reading)
+/** [node]'s truth on [platform], in Kleene's three-valued logic; [reading] are the constants being read, against a cycle. */
+function truth(node: ts.Expression, platform: string, scope: Scope, reading: ReadonlySet<ts.Node>): Truth {
+  const of = (inner: ts.Expression) => truth(inner, platform, scope, reading)
   if (ts.isParenthesizedExpression(node)) return of(node.expression)
+  if (node.kind === ts.SyntaxKind.NullKeyword) return false
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
     const value = of(node.operand)
     return value === undefined ? undefined : !value
   }
   if (ts.isIdentifier(node)) {
-    const initializer = consts.get(node.text)
-    return initializer && !reading.has(node.text) ? truth(initializer, platform, consts, new Set([...reading, node.text])) : undefined
+    const binding = scope(node.text)
+    return binding && !reading.has(binding.initializer)
+      ? truth(binding.initializer, platform, binding.scope, new Set([...reading, binding.initializer])) : undefined
   }
+  if (ts.isConditionalExpression(node)) {
+    const condition = of(node.condition), whenTrue = of(node.whenTrue), whenFalse = of(node.whenFalse)
+    return condition === undefined ? (whenTrue === whenFalse ? whenTrue : undefined) : condition ? whenTrue : whenFalse
+  }
+  if (ts.isCallExpression(node)) return node.arguments.length === 0 ? returned(node.expression, platform, scope, reading) : undefined
   if (!ts.isBinaryExpression(node)) return undefined
   const operator = node.operatorToken.kind
   if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
@@ -87,6 +131,31 @@ function truth(node: ts.Expression, platform: string, consts: ReadonlyMap<string
   return (named === platform) === (operator === ts.SyntaxKind.EqualsEqualsEqualsToken)
 }
 
+/**
+ * The truth of what a function called at once returns (`(() => { … })()`), as far as its `if (…) return …` lines and its
+ * last `return` tell: its own constants are unknown, and so is any other statement. Any other call is unknown.
+ */
+function returned(callee: ts.Expression, platform: string, scope: Scope, reading: ReadonlySet<ts.Node>): Truth {
+  while (ts.isParenthesizedExpression(callee)) callee = callee.expression
+  if (!(ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) || !ts.isBlock(callee.body)) return undefined
+  const body = callee.body.statements
+  const own = new Set(body.flatMap((statement) => ts.isVariableStatement(statement)
+    ? statement.declarationList.declarations.flatMap(({ name }) => ts.isIdentifier(name) ? [name.text] : []) : []))
+  const inner: Scope = (name) => own.has(name) ? undefined : scope(name)
+  const value = (expression: ts.Expression | undefined): Truth => expression ? truth(expression, platform, inner, reading) : false
+  const from = (index: number): Truth => {
+    const statement = body[index]
+    // Off its end, it returns undefined.
+    if (!statement) return false
+    if (ts.isVariableStatement(statement)) return from(index + 1)
+    if (ts.isReturnStatement(statement)) return value(statement.expression)
+    if (!ts.isIfStatement(statement) || statement.elseStatement || !ts.isReturnStatement(statement.thenStatement)) return undefined
+    const condition = value(statement.expression), early = value(statement.thenStatement.expression), rest = from(index + 1)
+    return condition === undefined ? (early === rest ? rest : undefined) : condition ? early : rest
+  }
+  return from(0)
+}
+
 const GATES = new Set(['skipIf', 'runIf'])
 const CHAINS = new Set(['describe', 'it', 'test'])
 
@@ -96,16 +165,10 @@ function chainRoot(node: ts.Expression): string | undefined {
   return ts.isIdentifier(node) ? node.text : undefined
 }
 
-/** The platforms, of macOS and Windows, where a gate that keeps tests off Linux may run them. */
+/** The platforms, of macOS and Windows, where a gate of an e2e file's [source] that keeps tests off Linux may run them. */
 function offLinuxPlatforms(source: string, read: Read = fromDisk): Set<Platform> {
   const file = ts.createSourceFile('e2e.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
-  const consts = new Map<string, ts.Expression>()
-  for (const statement of file.statements) {
-    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue
-    for (const declaration of statement.declarationList.declarations) {
-      if (ts.isIdentifier(declaration.name) && declaration.initializer) consts.set(declaration.name.text, declaration.initializer)
-    }
-  }
+  const scope = scopeOf(file, 'e2e', read, new Map())
   const platforms = new Set<Platform>()
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isPropertyAccessExpression(node.expression)
@@ -113,7 +176,7 @@ function offLinuxPlatforms(source: string, read: Read = fromDisk): Set<Platform>
       const condition = node.arguments[0]
       const skip = node.expression.name.text === 'skipIf'
       // Off a platform: skipIf's condition is surely true there, or runIf's surely false.
-      const off = (platform: string) => truth(condition, platform, consts, new Set()) === skip
+      const off = (platform: string) => truth(condition, platform, scope, new Set()) === skip
       if (off('linux')) for (const platform of ['darwin', 'win32'] as const) if (!off(platform)) platforms.add(platform)
     }
     ts.forEachChild(node, visit)
