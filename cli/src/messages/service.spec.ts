@@ -21,7 +21,7 @@ import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSetti
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal, type TellCheck } from './tell.js'
-import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
+import { PERSON_AGENT_ID, REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
 let root: string
 beforeEach(() => {
@@ -544,9 +544,9 @@ describe('a harness and the harnesses it started', () => {
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api'])
   })
 
-  // Queued by 0.3.75 under its `started` log, or by an older release under `relayed`: one waiting in web's inbox for its hook, and one
-  // to api, which shares a tab with lead now.
-  it.each(['started', 'relayed'])('a message an older version queued between them under no tab (%s) is never delivered, read directory or not', async (tab) => {
+  // Queued by 0.3.75 under its `started` log, by an older release under `relayed`, or under Hachi's `hachi` (#5466): one
+  // waiting in web's inbox for its hook, and one to api, which shares a tab with lead now.
+  it.each(['started', 'relayed', 'hachi'])('a message an older version queued between them under no tab (%s) is never delivered, read directory or not', async (tab) => {
     vi.useFakeTimers()
     const store = new MessageStore(join(root, 'state'))
     const old = (id: string, to: string) => ({ id, tabId: tab, at: 1, text: 'Also check the footer.',
@@ -575,6 +575,42 @@ describe('a harness and the harnesses it started', () => {
       [expect.objectContaining({ machineId: 'm1', agentId: 'api', state: 'failed', reason: 'it was sent outside any tab' })],
     ])
     t.service.stop()
+  })
+
+  // An older CLI kept Hachi's wakes under `hachi`, from the person with no engine, which no load keeps (model.ts
+  // `parseMessage`): m00000dd as it wrote one. m00000de is one a load keeps, under that tab all the same.
+  it('a wake an older CLI left for Hachi is never typed, and fails once, whatever the account\'s old hachi says', async () => {
+    vi.useFakeTimers()
+    setAgentSettingsForTest(root, { hachi: true } as Partial<AgentSettings>)
+    const store = new MessageStore(join(root, 'state'))
+    for (const [id, engine] of [['m00000dd', ''], ['m00000de', 'harness']]) {
+      store.record({ id, tabId: 'hachi', text: '[harness] api-fix @studio: done.', at: 5,
+        from: { machineId: 'm1', agentId: PERSON_AGENT_ID, name: 'Harness', engine, machine: 'studio' },
+        to: [{ machineId: 'm1', agentId: 'hachi', name: 'Hachi' }] })
+      store.status({ messageId: id, machineId: 'm1', agentId: 'hachi', state: 'queued', at: 5 })
+      store.state.local.push({ key: deliveryKey(id, 'hachi'), messageId: id, agentId: 'hachi', pane: '%1', session: 's-hachi', state: 'queued', tries: 0, nextTryAt: 0, at: 5 })
+    }
+    store.save()
+    const agents = [{ ...session('hachi', '%1'), dsh: 'autonomous/hachi' } as RegisteredSession, session('api', '%2')]
+    const history = async (s: ReturnType<typeof setup>) => (await s.ask({ action: 'history', tabId: 'hachi' })).messages
+    const t = setup({ tabs: [], agents })
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(TICK_MS * 2)
+    expect(t.delivered).toEqual([])
+    const failed = await history(t)
+    expect(failed).toEqual([expect.objectContaining({ id: 'm00000de',
+      statuses: [expect.objectContaining({ machineId: 'm1', agentId: 'hachi', state: 'failed', reason: 'it was sent outside any tab' })] })])
+    t.service.stop()
+    // A later start says nothing of it: its status stays as it was stored, and logs no line but its read of the tabs.
+    const logged: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    const again = setup({ tabs: [], agents })
+    again.service.start()
+    await vi.advanceTimersByTimeAsync(TICK_MS * 2)
+    expect(again.delivered).toEqual([])
+    expect(await history(again)).toEqual(failed)
+    expect(logged).toEqual(['[agent-messages] directory · 0 panes · 0 tabs'])
+    again.service.stop()
   })
 
   it('a hand-over an older machine logged under `started` is failed even between two in one tab', async () => {
