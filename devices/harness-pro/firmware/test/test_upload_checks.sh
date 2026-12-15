@@ -14,7 +14,10 @@ mkdir "$T/bin"
 printf '#!/bin/sh\necho "test_upload_checks: $(basename "$0") must not run" >&2; exit 99\n' > "$T/bin/stub"
 chmod +x "$T/bin/stub"
 for tool in curl gcloud gsutil idf.py; do ln -s stub "$T/bin/$tool"; done
-export PATH="$T/bin:$PATH" IDF_DIR="$T/no-idf" GCS_BUCKET="test-bucket" GCS_PUBLIC_BASE_URL="http://127.0.0.1:9/test"
+# ESP-IDF 5.5.4, as the tool requires it at IDF_DIR (#5524): a fake one, whose export.sh does nothing; the cases that
+# build put the fake idf.py first on PATH.
+mkdir "$T/idf"; echo '# a fake ESP-IDF 5.5.4' > "$T/idf/export.sh"
+export PATH="$T/bin:$PATH" IDF_DIR="$T/idf" GCS_BUCKET="test-bucket" GCS_PUBLIC_BASE_URL="http://127.0.0.1:9/test"
 # The dry run records and the release lock (#5524) live under XDG_STATE_HOME: a temp folder, never the real
 # ~/.local/state (each publish case below gets its own). No git config of this machine's reaches the temp trees.
 export XDG_STATE_HOME="$T/state" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -322,14 +325,17 @@ for a; do url="$a"; done
 case "$url" in file://*) exec cat "${FAKE_PUBLIC_MANIFEST:-${url#file://}}" ;; esac
 echo "fake curl: not a file:// URL: $url" >&2; exit 7
 SH
-# The fake idf.py: the app of the project its folder names (harness-pro/firmware -> harness_pro), stamped with
-# FAKE_BUILD_TIME, else with the clock. Real builds are reproducible now (CONFIG_APP_REPRODUCIBLE_BUILD, #5524), so
-# FAKE_BUILD_TIME is constant below, and a case unsets it for a build that differs from its dry run's.
+# The fake idf.py: logs the folder it runs in and its arguments, and writes the app of the project its folder names
+# (harness-pro/firmware -> harness_pro), stamped with FAKE_BUILD_TIME, else with the clock. Real builds are
+# reproducible now (CONFIG_APP_REPRODUCIBLE_BUILD, #5524), so FAKE_BUILD_TIME is constant below, and a case unsets it
+# for a build that differs from its dry run's.
 # FAKE_BUILD_VERSION, when set, stamps that version instead of the one asked for, as a PROJECT_VER cached in the build
-# folder would.
+# folder would. FAKE_BUILD_COMMIT, when set, is a commit someone makes in the checkout while it builds: HEAD moves.
 cat > "$FAKES/idf.py" <<'SH'
 #!/bin/sh
-echo "$*" >> "$FAKE_IDF_LOG"
+echo "PWD=$PWD $*" >> "$FAKE_IDF_LOG"
+[ -z "${FAKE_BUILD_COMMIT:-}" ] || GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+    git commit -q --no-verify --allow-empty -m 'during the build' || exit 1
 dir=""; ver=""; prev=""
 for a; do
     [ "$prev" = -B ] && dir="$a"
@@ -409,19 +415,25 @@ writes() { grep -F '["storage", "cp", ' "$W/gcloud.log" | grep -F "\"gs://test-b
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 # pub ARGS...: runs the copy with the fakes and sets out and rc.
 # From the root, by the path the Makefile's upload-pro and upload-max use: the tool cds to the firmware folder, so a
-# helper it names by a path relative to that must already be absolute (#5413).
+# helper it names by a path relative to that must already be absolute (#5413). Every run gives back the release lock
+# it took (#5524): the locks, and any moved aside, are as they were before it. VIA, when a case sets it, is the path the
+# tree is reached by instead of W (a symlink to it).
+locks() { (cd "$RECORD" 2>/dev/null && ls -d ./*.lock* 2>/dev/null); }
 pub() {
-    out="$(cd "$W" && PATH="$FAKES:$PATH" GCS_PUBLIC_BASE_URL="file://$W/bucket" FAKE_GCS_ROOT="$W/bucket" \
+    local held; held="$(locks)"
+    out="$(cd "${VIA:-$W}" && PATH="$FAKES:$PATH" GCS_PUBLIC_BASE_URL="file://$W/bucket" FAKE_GCS_ROOT="$W/bucket" \
         FAKE_GCS_STATE="$W/state.json" FAKE_GCS_LOG="$W/gcloud.log" FAKE_IDF_LOG="$W/idf.log" FAKE_SCRATCH="$W/scratch" \
         MKAPP="$T/mkapp.py" bash devices/harness-pro/firmware/scripts/upload-firmware.sh "$@" 2>&1)"; rc=$?
     [ -z "$(ls -A "$W/scratch")" ] || out="$out
 LEFTOVER temp files: $(ls "$W/scratch")"
+    [ "$(locks)" = "$held" ] || out="$out
+LEFTOVER locks: $(locks)"
 }
 # need WHAT CMD...: CMD must succeed, else WHAT joins the reasons verdict prints. verdict NAME: pass or flunk the case.
 why=""
 need() { local what="$1"; shift; "$@" >/dev/null 2>&1 || why="$why; not: $what"; }
 verdict() {
-    if [ -z "$why" ] && ! has "LEFTOVER temp files"; then pass "$1"; else flunk "$1" "rc=$rc$why: $out"; fi
+    if [ -z "$why" ] && ! has "LEFTOVER "; then pass "$1"; else flunk "$1" "rc=$rc$why: $out"; fi
     why=""
 }
 has() { printf '%s' "$out" | grep -qF -- "$1"; }
@@ -546,8 +558,8 @@ for board in pro max; do
 
     # 13f. gcloud's 404 without a URL is its other not-found form: absent, so the image goes up.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    dry --board "$board"
     FAKE_FAIL_DESCRIBE="$OBJ" FAKE_DESCRIBE_ERROR="ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: test-bucket/$OBJ" \
-        dry --board "$board"
         pub --board "$board"
     need "exit 0" [ "$rc" -eq 0 ]
     need "only $KEY set" manifest_is "$BUILT"
@@ -779,6 +791,89 @@ for board in pro max; do
     need "no build" not test -s "$W/idf.log"
     untouched "$mg"
     verdict "$board: a dirty tree is refused"
+
+    # 13r2. A build dry run needs a clean tree too: refused before the build, and nothing is recorded.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    echo 'int x;' > "$W/devices/harness-$board/firmware/extra.c"
+    pub --dry-run --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "says the tree has changes" \
+        has "refused: the tree has 1 uncommitted change(s) (devices/harness-$board/firmware/extra.c)"
+    need "no build" not test -s "$W/idf.log"
+    need "no record" not test -e "$RECORD/$board.json"
+    verdict "$board: a dry run on a dirty tree is refused"
+
+    # 13r3. An image built from uncommitted code never goes out: a restore after a dirty dry run writes no reflog entry,
+    # so only the dry run's own clean tree check stops its record, and the --no-build publish has none. build-release/
+    # holds an image of the next version, as a dirty build there would leave it.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    echo '# uncommitted' >> "$W/devices/harness-max/firmware/main/CMakeLists.txt"
+    pub --dry-run --board "$board"
+    need "the dirty dry run is refused" [ "$rc" -eq 1 ]
+    gitw restore .
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT" 7
+    pub --no-build --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "says none is recorded" has "refused: no build dry run of $board is recorded ($RECORD/$board.json)"
+    untouched "$mg"
+    verdict "$board: a dirty dry run, a restore, then a --no-build publish is refused"
+
+    # 13s. The record is of the commit and time from before the build: a commit during the dry run's build gives a
+    # record the publish refuses.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    first="$(gitw rev-parse HEAD)"
+    FAKE_BUILD_COMMIT=1 dry --board "$board"
+    need "HEAD moved during the build" [ "$(gitw rev-parse HEAD)" != "$first" ]
+    pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "names the commit before the build" has "the recorded build dry run is $board $NEXT at commit ${first:0:12}"
+    untouched "$mg"
+    verdict "$board: a commit during the dry run's build gives a record the publish refuses"
+
+    # 13t. The lock is taken before the clean tree check: a run started while another release of this board runs in
+    # this checkout (its tree changed meanwhile) is told so, and touches nothing; a lock whose process is gone is taken
+    # over (test_dry_run_record.py).
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    python3 -I "$W/devices/firmware-release/dry_run_record.py" lock "$board" $$
+    echo 'int x;' > "$W/devices/harness-$board/firmware/extra.c"
+    for args in "--board $board" "--dry-run --board $board"; do
+        # shellcheck disable=SC2086 # the cases are word lists
+        pub $args
+        need "exit 1" [ "$rc" -eq 1 ]
+        need "says another release is running" \
+            has "refused: another release of $board is running (pid $$; lock $RECORD/$board.lock)"
+        need "not the tree" not has "uncommitted"
+        need "no build" not test -s "$W/idf.log"
+        untouched "$mg"
+        verdict "$board: $args during another release in this checkout says another is running"
+    done
+    python3 -I "$W/devices/firmware-release/dry_run_record.py" unlock "$board" $$
+
+    # 13u. ESP-IDF 5.5.4 only: with no export.sh at IDF_DIR a run that builds is refused, never built by an idf.py on
+    # PATH.
+    for args in "--dry-run --board $board" "--board $board"; do
+        fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+        # shellcheck disable=SC2086 # the cases are word lists
+        IDF_DIR="$T/no-idf" pub $args
+        need "exit 1" [ "$rc" -eq 1 ]
+        need "names it" has "error: no ESP-IDF 5.5.4 at $T/no-idf: $T/no-idf/export.sh is missing."
+        need "no build" not test -s "$W/idf.log"
+        need "no record" not test -e "$RECORD/$board.json"
+        untouched "$mg"
+        verdict "$board: $args with no ESP-IDF at IDF_DIR is refused"
+    done
+
+    # 13v. A checkout reached through a symlink (macOS's /tmp is one) builds at its real paths: IDF maps only the build
+    # folder's real path out of the image (-fdebug-prefix-map), so one spelled through the link stayed in every unit's
+    # DW_AT_comp_dir, and the same commit built other bytes there.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    ln -s "$W" "$W.link"
+    real="$(cd "$W" && pwd -P)/devices/harness-$board/firmware"
+    VIA="$W.link" pub --dry-run --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "built in the real folder, into the real build folder" \
+        grep -qF -- "PWD=$real -B $real/build-release " "$W/idf.log"
+    verdict "$board: a checkout reached through a symlink builds at its real paths"
 done
 
 # 14. The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first candidate python3 with

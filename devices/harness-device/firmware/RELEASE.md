@@ -56,10 +56,10 @@ make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commit
 `make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
 next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
 `metadata.json` to GCS). The upload sends only what its build dry run built (#5524): builds are reproducible
-(`CONFIG_APP_REPRODUCIBLE_BUILD`), the dry run records the version, commit and sha256 in
-`~/.local/state/harness/firmware-dryrun/circle.json`, and the upload, from a clean tree, rebuilds and refuses unless
-that record is of the same version and commit, made since HEAD last moved, with the same sha256 (a build that changed
-names both sha256s: dry-run again). No flag skips it; `--dry-run --no-build` records nothing. The published version
+(`CONFIG_APP_REPRODUCIBLE_BUILD`), the dry run, from a clean tree, records the version, sha256 and the commit from
+before its build in `~/.local/state/harness/firmware-dryrun/circle.json`, and the upload, from a clean tree, rebuilds
+and refuses unless that record is of the same version and commit, made since HEAD last moved, with the same sha256 (a
+build that changed names both sha256s: dry-run again). No flag skips it; `--dry-run --no-build` records nothing. The published version
 lives in `metadata.json`; the script never commits or pushes `version.txt`, and puts it back after every run. When
 `metadata.json` cannot be read (a network or HTTP error, invalid
 JSON, JSON that is not an object, or a `commander` version that is not X.Y.Z), the upload stops before the build,
@@ -67,7 +67,8 @@ whatever the arguments: a stale `version.txt` could otherwise publish below the 
 `metadata.json` with no `commander` entry yet starts from `version.txt`. A version that is not higher than the
 published one (compared as numbers: 1.2.10 is higher than 1.2.9) stops the upload before the build, and no flag
 skips that check: to roll back, publish the older code under a higher version. You can call the script directly
-too. It sources ESP-IDF 5.5.4 from `~/esp/esp-idf-5.5.4` (`IDF_DIR`), as the Pro's script does.
+too. It builds only with ESP-IDF 5.5.4 from `~/esp/esp-idf-5.5.4` (`IDF_DIR`), as the Pro's script does: with no
+`export.sh` there it refuses.
 
 **Publish prerequisites:** `gcloud storage` must be installed and authenticated (`gcloud auth login` /
 service account) with write access to the bucket, and the bucket/objects must be **public-read** so

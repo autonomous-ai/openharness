@@ -14,9 +14,10 @@
 #     passes the checks and its app version is the next one (#5051): after a lost manifest race, the image uploaded.
 #
 # The upload sends only what its build dry run built (#5524, devices/firmware-release/dry_run_record.py): builds are
-# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run records {board, version, commit, sha256, at}, and the
-# upload, built or --no-build, refuses unless that record is of this board, version and commit, made since HEAD last
-# moved, with this image's sha256. --dry-run --no-build records nothing. No flag skips it.
+# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run from a clean tree records {board, version, commit,
+# sha256, at}, the commit and time from before its build, and the upload, from a clean tree, built or --no-build,
+# refuses unless that record is of this board, version and commit, made since HEAD last moved, with this image's
+# sha256. --dry-run --no-build records nothing. No flag skips it.
 #
 # --board is pro by default and given at most once. Writes only the board's key of the shared manifest
 # (data["harness-pro"] or data["harness-max"]); every other key, the round dial's included, is never touched.
@@ -275,12 +276,14 @@ MANIFEST="$(curl -q -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH"
 versions || exit 1
 
 # --- build (fresh config each time: sdkconfig is gitignored and can be stale) ---
-# The board's firmware folder, from its name: harness-<board>/firmware beside the Pro's under devices/.
-FW_DIR="$(cd "$(dirname "$0")/../../../harness-$BOARD/firmware" && pwd)"
+# The board's firmware folder, from its name: harness-<board>/firmware beside the Pro's under devices/. Its real path,
+# never one through a symlink (macOS's /tmp is one): IDF maps only the build's real paths out of the image
+# (-fdebug-prefix-map), so a build at a linked path keeps that path in it, and one commit builds other bytes.
+FW_DIR="$(cd "$(dirname "$0")/../../../harness-$BOARD/firmware" && pwd -P)"
 cd "$FW_DIR"
-# The upload publishes only a committed tree (#5524), checked before the build.
-[ "$DRY" -eq 1 ] || python3 -I "$RECORD_PY" clean || exit 1
-# A run that builds or uploads holds the board's release lock to its exit (the dry run record is written under it).
+# A run that builds or uploads holds the board's release lock to its exit, taken first, so a run started meanwhile in
+# this checkout is named as such; the lock notes HEAD and the time, which a dry run's record keeps. Then the tree must
+# be committed (#5524): what is built is a commit, and what is published only the build of one.
 ENTRY=""; LOCKED=0
 on_exit() {
     rm -f "${ENTRY:-}"
@@ -290,16 +293,25 @@ trap on_exit EXIT
 if [ "$DRY" -eq 0 ] || [ "$NO_BUILD" -eq 0 ]; then
     python3 -I "$RECORD_PY" lock "$BOARD" $$ || exit 1
     LOCKED=1
+    python3 -I "$RECORD_PY" clean || exit 1
 fi
 if [ "$NO_BUILD" -eq 0 ]; then
+    # ESP-IDF 5.5.4 (IDF_DIR) only: one commit builds one image only with one toolchain, so an idf.py that happens to
+    # be on PATH never builds a release.
+    [ -f "$IDF_DIR/export.sh" ] || {
+        echo "error: no ESP-IDF 5.5.4 at $IDF_DIR: $IDF_DIR/export.sh is missing. Install it there (or set IDF_DIR)," \
+             "or pass --no-build" >&2
+        exit 1
+    }
     # shellcheck disable=SC1091
-    [ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
+    . "$IDF_DIR/export.sh" >/dev/null
     # The builds are reproducible (sdkconfig.defaults); a tool that reads it stamps the commit's time, not the clock's.
     SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
     export SOURCE_DATE_EPOCH
     rm -rf "$BUILD_DIR"
     # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
-    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" -DPRO_PYTHON="$BAKE_PY" build
+    idf.py -B "$FW_DIR/$BUILD_DIR" -DSDKCONFIG="$FW_DIR/$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" \
+        -DPRO_PYTHON="$BAKE_PY" build
 fi
 BIN="$FW_DIR/$BUILD_DIR/$PROJECT.bin"
 check_image "$BIN" || exit 1
@@ -309,7 +321,7 @@ release_facts
 
 if [ "$DRY" -eq 1 ]; then
     print_plan
-    [ "$NO_BUILD" -eq 1 ] || python3 -I "$RECORD_PY" write "$BOARD" "$VER" "$SHA"
+    [ "$NO_BUILD" -eq 1 ] || python3 -I "$RECORD_PY" write "$BOARD" $$ "$VER" "$SHA"
     exit 0
 fi
 # Only the image the build dry run built, before any bucket call.

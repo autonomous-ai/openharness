@@ -24,14 +24,17 @@
 # merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the one
 # being published.
 # The upload sends only what its build dry run built (#5524, devices/firmware-release/dry_run_record.py): builds are
-# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run records {board, version, commit, sha256, at}, and the
-# upload, from a clean tree, built or --no-build, refuses unless that record is of this version and commit, made since
-# HEAD last moved, with this image's sha256. --dry-run --no-build records nothing. No flag skips it.
+# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run from a clean tree records {board, version, commit,
+# sha256, at}, the commit and time from before its build, and the upload, from a clean tree, built or --no-build,
+# refuses unless that record is of this version and commit, made since HEAD last moved, with this image's sha256.
+# --dry-run --no-build records nothing. No flag skips it.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
 # must be public-read so devices can download without credentials. ESP-IDF 5.5.4 at ~/esp/esp-idf-5.5.4 (IDF_DIR).
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"    # devices/harness-device/firmware
+# The real path, never one through a symlink (macOS's /tmp is one): IDF maps only the build's real paths out of the
+# image (-fdebug-prefix-map), so a build at a linked path keeps that path in it, and one commit builds other bytes.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"    # devices/harness-device/firmware
 VER_FILE="$HERE/version.txt"
 # A DEDICATED release build dir, so publishing never clobbers the interactive `build/` dir — both stay
 # warm (with ccache, near-instant rebuilds). Override BUILD_DIR via env if needed.
@@ -247,12 +250,14 @@ if [ -n "$WITHDRAWN" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int
   exit 1
 fi
 if [ -n "$NEXT_TEST" ]; then echo ">> next version: $VER"; exit 0; fi
-# The upload publishes only a committed tree (#5524), checked before version.txt is written. A run that builds or
-# uploads holds the dial's release lock to its exit (the dry run record is written under it).
-[ "$DRY" -eq 1 ] || python3 -I "$RECORD_PY" clean || exit 1
+# A run that builds or uploads holds the dial's release lock to its exit, taken first, so a run started meanwhile in
+# this checkout (whose version.txt a build changes) is named as such; the lock notes HEAD and the time, which a dry
+# run's record keeps. Then the tree must be committed (#5524): what is built is a commit, and what is published only
+# the build of one. Both before version.txt is written.
 if [ "$DRY" -eq 0 ] || [ "$DO_BUILD" -eq 1 ]; then
   python3 -I "$RECORD_PY" lock circle $$ || exit 1
   LOCKED=1
+  python3 -I "$RECORD_PY" clean || exit 1
 fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
@@ -282,29 +287,33 @@ if [ "$DRY" -eq 1 ] && [ "$DO_BUILD" -eq 1 ]; then
   rm -rf "$BUILD_DIR"
 fi
 if [ "$DO_BUILD" -eq 1 ]; then
-  # ESP-IDF 5.5.4 (IDF_DIR), as the Pro's script sources it.
-  if [ -f "$IDF_DIR/export.sh" ]; then
-    export_log="$(mktemp)"
-    # shellcheck disable=SC1091
-    set +u
-    if . "$IDF_DIR/export.sh" >"$export_log" 2>&1; then
-      set -u
-    else
-      set -u
-      echo "error: cannot source the ESP-IDF env from $IDF_DIR/export.sh:" >&2
-      sed 's/^/   /' "$export_log" >&2
-      rm -f "$export_log"
-      exit 1
-    fi
-    rm -f "$export_log"
-  fi
-  command -v idf.py >/dev/null 2>&1 || {
-    echo "error: idf.py not found. Install ESP-IDF 5.5.4 at $IDF_DIR (or set IDF_DIR), or pass --no-build" >&2
+  # ESP-IDF 5.5.4 (IDF_DIR) only, as the Pro's script: one commit builds one image only with one toolchain, so an
+  # idf.py that happens to be on PATH never builds a release.
+  [ -f "$IDF_DIR/export.sh" ] || {
+    echo "error: no ESP-IDF 5.5.4 at $IDF_DIR: $IDF_DIR/export.sh is missing. Install it there (or set IDF_DIR), or" \
+         "pass --no-build" >&2
     exit 1
   }
+  export_log="$(mktemp)"
+  # shellcheck disable=SC1091
+  set +u
+  if . "$IDF_DIR/export.sh" >"$export_log" 2>&1; then
+    set -u
+  else
+    set -u
+    echo "error: cannot source the ESP-IDF env from $IDF_DIR/export.sh:" >&2
+    sed 's/^/   /' "$export_log" >&2
+    rm -f "$export_log"
+    exit 1
+  fi
+  rm -f "$export_log"
   # The builds are reproducible (sdkconfig.defaults); a tool that reads it stamps the commit's time, not the clock's.
   SOURCE_DATE_EPOCH="$(git -C "$HERE" log -1 --format=%ct)"
   export SOURCE_DATE_EPOCH
+  # The build folder at its real path too, as HERE is: a BUILD_DIR given through a symlink is resolved.
+  mkdir -p "$BUILD_DIR"
+  BUILD_DIR="$(cd "$BUILD_DIR" && pwd -P)"
+  BIN="$BUILD_DIR/interns_commander.bin"
   # Build against a THROWAWAY sdkconfig, regenerated from sdkconfig.defaults on every release.
   #
   # A release must not inherit whatever config this machine happens to have. `sdkconfig` is gitignored and
@@ -375,7 +384,7 @@ BIN_GS="gs://${GCS_BUCKET}/${GCS_PATH}"; META_GS="gs://${GCS_BUCKET}/${METADATA_
 
 if [ "$DRY" -eq 1 ]; then
   echo ">> DRY RUN: nothing is uploaded. $VER (sha256=$SHA, $SIZE bytes) would go to $BIN_GS"
-  [ "$DO_BUILD" -eq 0 ] || python3 -I "$RECORD_PY" write circle "$VER" "$SHA"
+  [ "$DO_BUILD" -eq 0 ] || python3 -I "$RECORD_PY" write circle $$ "$VER" "$SHA"
   DONE=1
   exit 0
 fi

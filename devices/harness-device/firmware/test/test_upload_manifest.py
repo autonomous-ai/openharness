@@ -4,8 +4,8 @@ scripts/upload-firmware.sh runs with --no-build and an explicit version (or bump
 as `make upload-circle ARGS=--no-build` does), or with a fake `idf.py` build, from a temp copy of the
 firmware dir committed to a git repository of its own (so the tracked version.txt is never written), with a fake
 `gcloud` first on PATH and the published version read by curl from a file:// URL. A publish needs its build dry run
-first (#5524), whose record goes to a temp XDG_STATE_HOME. Nothing touches a real bucket, the network, ESP-IDF or the
-real ~/.local/state.
+first (#5524), whose record goes to a temp XDG_STATE_HOME; test_upload_dry_run.py tests that gate, on this file's
+fixture (UploadTree). Nothing touches a real bucket, the network, ESP-IDF or the real ~/.local/state.
 """
 from pathlib import Path
 import hashlib
@@ -179,6 +179,7 @@ print(path)
 # reproducible, as a real one is (#5524): the same version, the same bytes, unless FAKE_BUILD_NONCE adds its own.
 # Every call is appended to FAKE_IDF_LOG. FAKE_BUILD_SIGNAL=INT is a Ctrl-C mid-build: SIGINT to the whole process
 # group (the script, this build and its tee), as a terminal sends it; run_upload starts each run in its own group.
+# FAKE_BUILD_COMMIT=1 is a commit someone makes in the checkout while it builds: HEAD moves.
 FAKE_IDF = r"""
 import json, os, signal, struct, sys
 args = sys.argv[1:]
@@ -189,6 +190,10 @@ if args[-1] != 'build':
     sys.exit(0)
 if os.environ.get('FAKE_BUILD_SIGNAL'):
     os.killpg(os.getpgid(0), getattr(signal, 'SIG' + os.environ['FAKE_BUILD_SIGNAL']))
+if os.environ.get('FAKE_BUILD_COMMIT'):
+    import subprocess
+    subprocess.run(['git', '-C', src, 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'during the build'],
+                   check=True)
 version = os.environ.get('FAKE_BUILD_VERSION') or open(os.path.join(src, 'version.txt')).read().strip()
 desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
         + b'interns_commander'.ljust(32, b'\0'))
@@ -210,7 +215,9 @@ def git(repo, *args, **env):
                           env={**os.environ, **GIT_ENV, **env}).stdout.strip()
 
 
-class UploadCircle(unittest.TestCase):
+class UploadTree(unittest.TestCase):
+    """The fixture: a committed temp tree, a fake bucket, gcloud, idf.py and ESP-IDF. No tests of its own: this file's
+    UploadCircle and test_upload_dry_run.py's DryRunGate are its tests."""
     @classmethod
     def setUpClass(cls):
         # The tree every test starts from, committed to a git repository of its own once (a publish needs a clean,
@@ -273,14 +280,17 @@ class UploadCircle(unittest.TestCase):
         idf.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
-        # The dry run records and the release lock under a temp XDG_STATE_HOME; no ESP-IDF (the fake idf.py builds).
+        # The dry run records and the release lock under a temp XDG_STATE_HOME. The ESP-IDF the tool requires is a
+        # fake one: its export.sh does nothing, as the fake idf.py is already on PATH.
         self.state_home = self.tmp / 'xdg-state'
+        (self.tmp / 'idf').mkdir()
+        (self.tmp / 'idf/export.sh').write_text('# a fake ESP-IDF 5.5.4\n')
         self.record = self.state_home / 'harness/firmware-dryrun/circle.json'
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
                         GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
                         FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log),
                         FAKE_IDF_LOG=str(self.idf_log), XDG_STATE_HOME=str(self.state_home),
-                        IDF_DIR=str(self.tmp / 'no-idf'), **GIT_ENV)
+                        IDF_DIR=str(self.tmp / 'idf'), **GIT_ENV)
 
     def git(self, *args, **env):
         return git(self.tmp, *args, **env)
@@ -299,9 +309,19 @@ class UploadCircle(unittest.TestCase):
 
     def recorded(self):
         """The record a build dry run of VER leaves (#5524), written by the tool's own helper: for the tests of the
-        publish's later steps, which need one. The dry run itself, and the publish's check, are tested last."""
-        subprocess.run([sys.executable, '-I', str(self.tmp / 'devices/firmware-release/dry_run_record.py'), 'write',
-                        'circle', VER, hashlib.sha256(IMAGE).hexdigest()], env=self.env, check=True, capture_output=True)
+        publish's later steps, which need one. The dry run itself, and the publish's check, are
+        test_upload_dry_run.py's."""
+        helper = self.tmp / 'devices/firmware-release/dry_run_record.py'
+        record = ('import os, sys; sys.path.insert(0, sys.argv[1]); import dry_run_record as d; p = os.getpid(); '
+                  'd.lock("circle", p); d.write("circle", p, sys.argv[2], sys.argv[3]); d.unlock("circle", p)')
+        # -B: no __pycache__ in the tree, which must stay clean.
+        subprocess.run([sys.executable, '-I', '-B', '-c', record, str(helper.parent), VER,
+                        hashlib.sha256(IMAGE).hexdigest()], env=self.env, check=True, capture_output=True)
+
+    def locks(self):
+        """The release locks in the state folder, and any moved aside: every run gives back the one it took."""
+        folder = self.state_home / 'harness/firmware-dryrun'
+        return sorted(p.name for p in folder.glob('*.lock*')) if folder.exists() else []
 
     def seed(self, path, data):
         full = self.root / path
@@ -318,6 +338,7 @@ class UploadCircle(unittest.TestCase):
     def run_upload(self, *args, default=('--no-build', VER), **hooks):
         ver_file = self.fw / 'version.txt'
         before = ver_file.read_bytes() if ver_file.exists() else None
+        locks = self.locks()
         # Its own process group, so a FAKE_BUILD_SIGNAL reaches the script and never this test runner.
         r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or default)],
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60,
@@ -332,6 +353,7 @@ class UploadCircle(unittest.TestCase):
         elif '>> restored version.txt' in self.out:
             self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
         self.assertEqual(list(self.scratch.iterdir()), [], self.out)
+        self.assertEqual(self.locks(), locks, self.out)
         return r.returncode
 
     def calls(self):
@@ -347,6 +369,9 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(data['commander'], {
             'version': VER, 'url': f'{self.root.as_uri()}/{BIN_OBJ}',
             'sha256': hashlib.sha256(IMAGE).hexdigest(), 'size': len(IMAGE)})
+
+
+class UploadCircle(UploadTree):
 
     def test_empty_manifest_gets_commander(self):
         # An empty manifest, not a missing one: the published version must be readable (#5068).
@@ -944,99 +969,6 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.calls(), [['storage', '--help']])
         self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
         self.assertFalse((self.root / BIN_OBJ).exists())
-
-    # THE PUBLISH SENDS ONLY WHAT ITS BUILD DRY RUN BUILT (#5524). A build dry run builds into a fresh folder, prints
-    # the version and sha256, and records {board, version, commit, sha256, at}; the publish rebuilds and refuses
-    # unless that record is of this version and commit, made since HEAD last moved, with this build's sha256.
-    def test_dry_run_builds_fresh_and_the_publish_sends_its_image(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        fresh = self.fw / 'build-dryrun'
-        fresh.mkdir()
-        (fresh / 'left-over').write_text('an earlier build')
-        self.assertEqual(self.run_upload('--dry-run'), 0, self.out)
-        sha = hashlib.sha256(IMAGE).hexdigest()
-        self.assertIn(f'>> DRY RUN: nothing is uploaded. {VER} (sha256={sha}, {len(IMAGE)} bytes) would go to '
-                      f'gs://fake/{BIN_OBJ}', self.out)
-        self.assertFalse((fresh / 'left-over').exists(), 'the dry run builds into a fresh folder')
-        self.assertEqual((fresh / 'interns_commander.bin').read_bytes(), IMAGE)
-        self.assertEqual(json.loads(self.idf_log.read_text().splitlines()[-1])[3], str(fresh))
-        record = json.loads(self.record.read_text())
-        self.assertEqual({k: record[k] for k in ('board', 'version', 'commit', 'sha256')},
-                         {'board': 'circle', 'version': VER, 'commit': self.git('rev-parse', 'HEAD'), 'sha256': sha})
-        self.assertEqual([c for c in self.calls() if (destination(c) or '').startswith('gs://')], [])
-        self.assertFalse((self.root / BIN_OBJ).exists())
-        # The publish rebuilds, in build-prod/, and sends the same bytes.
-        (self.build / 'interns_commander.bin').unlink()
-        self.assertEqual(self.run_upload(default=()), 0, self.out)
-        self.assertIn(f'fake idf.py: built {VER}', self.out)
-        self.assertIn('>> matches the build dry run recorded at ', self.out)
-        self.assertEqual(hashlib.sha256((self.root / BIN_OBJ).read_bytes()).hexdigest(), record['sha256'])
-        self.assert_commander(self.manifest())
-
-    def assert_publish_refused(self, *messages, args=(), **hooks):
-        before, gen = (self.root / META).read_bytes(), self.gen(META)
-        self.assertNotEqual(self.run_upload(*args, **hooks), 0, self.out)
-        for message in messages:
-            self.assertIn(message, self.out)
-        self.assertNotIn('Traceback', self.out)
-        self.assertEqual([c for c in self.calls() if (destination(c) or '').startswith('gs://')], [])
-        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
-        self.assertFalse((self.root / BIN_OBJ).exists())
-
-    def test_a_build_that_differs_from_its_dry_run_is_refused(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.dry_run()
-        was = json.loads(self.record.read_text())['sha256']
-        self.assert_publish_refused('refused: the build changed since the dry run',
-                                    "the dry run's was " + was, 'Dry-run again (--dry-run), then publish.',
-                                    args=(VER,), FAKE_BUILD_NONCE='built later')
-        now = hashlib.sha256((self.build / 'interns_commander.bin').read_bytes()).hexdigest()
-        self.assertNotEqual(now, was)
-        self.assertIn(f"this build's sha256 is {now}", self.out)
-
-    FIRST = 'Run a build dry run first (--dry-run, without --no-build), then publish.'
-
-    def test_a_publish_with_no_dry_run_record_is_refused(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.assert_publish_refused(f'refused: no build dry run of circle is recorded ({self.record})', self.FIRST)
-        self.assertFalse(self.record.exists())
-
-    def test_a_dry_run_record_older_than_the_checkout_is_refused(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.dry_run()
-        # The same commit checked out again, later: the record is older than this checkout.
-        self.git('checkout', '-q', '--detach', 'HEAD', GIT_COMMITTER_DATE=f'@{int(time.time()) + 100} +0000')
-        self.assert_publish_refused('before HEAD last moved', self.FIRST)
-
-    def test_a_dry_run_record_of_another_version_or_commit_is_refused(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.dry_run('1.2.4')
-        self.assert_publish_refused('the recorded build dry run is circle 1.2.4 at commit', f'this publish is circle {VER}',
-                                    self.FIRST)
-        self.setUp()
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.dry_run()
-        old = self.git('rev-parse', 'HEAD')
-        self.git('commit', '-q', '--no-verify', '--allow-empty', '-m', 'next')
-        self.assert_publish_refused(f'the recorded build dry run is circle {VER} at commit {old[:12]}; this publish is '
-                                    f"circle {VER} at commit {self.git('rev-parse', '--short=12', 'HEAD')}", self.FIRST)
-
-    def test_a_dirty_tree_is_refused_before_the_build(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.dry_run()
-        (self.fw / 'extra.c').write_text('int x;\n')
-        self.assert_publish_refused('refused: the tree has 1 uncommitted change(s) '
-                                    '(devices/harness-device/firmware/extra.c)', args=(VER,))
-        self.assertEqual(self.idf_log.read_text(), '')
-        self.assertNotIn('>> version:', self.out)   # before version.txt is written
-
-    def test_dry_run_without_a_build_records_nothing(self):
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.assertEqual(self.run_upload('--dry-run', '--no-build'), 0, self.out)
-        self.assertIn(f'>> DRY RUN: nothing is uploaded. {VER} (sha256={hashlib.sha256(IMAGE).hexdigest()}', self.out)
-        self.assertEqual(self.idf_log.read_text(), '')
-        self.assertFalse(self.record.exists())
-        self.assertNotIn('recorded', self.out)
 
 
 if __name__ == '__main__':

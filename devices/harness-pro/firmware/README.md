@@ -4,7 +4,7 @@
 
 Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticated `gcloud`.
 
-1. Preview: `make upload-pro ARGS="--dry-run"`. It reads the `harness-pro` key of the shared
+1. Preview: `make upload-pro ARGS="--dry-run"`, from a clean tree. It reads the `harness-pro` key of the shared
    manifest (`harness/esp32/ota/metadata.json`), picks one patch above the higher of it and the highest image in
    `harness/esp32-pro/bin/` (0.1.0 if there is neither), builds
    into `build-release/` with a throwaway sdkconfig, checks the image, prints the gcloud commands, and records the
