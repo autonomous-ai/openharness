@@ -41,13 +41,6 @@ plain = [arg for arg in args if not arg.startswith("--")]
 if plain == ["storage"]:
     sys.exit(0)
 if plain[:2] == ["storage", "ls"]:
-    if fail == "manifest-read" and plain[2].endswith("metadata.json"):
-        print("ERROR: (gcloud.storage.ls) HTTPError 403: caller does not have storage.objects.list access.",
-              file=sys.stderr)
-        sys.exit(1)
-    if fail == "manifest-read-404-words" and plain[2].endswith("metadata.json"):
-        print("ERROR: (gcloud.auth) The credentials file /run/404/key.json was not found.", file=sys.stderr)
-        sys.exit(1)
     if not stored(plain[2]).exists():
         print(f"ERROR: (gcloud.storage.ls) One or more URLs matched no objects: {plain[2]}", file=sys.stderr)
         sys.exit(1)
@@ -112,6 +105,11 @@ elif plain[:2] == ["storage", "cp"]:
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, path)
     path.with_name(path.name + ".gen").write_text(str(written))
+    # gcloud's own retry after a write that landed: the write is there, and the retry is told 412 (#5434), once.
+    if target.endswith("metadata.json") and os.environ.get("STORE_LAND_THEN_412") and not (root / "landed").exists():
+        (root / "landed").touch()
+        print("HTTPError 412: At least one of the pre-conditions you specified did not hold.", file=sys.stderr)
+        sys.exit(1)
 else:
     raise AssertionError("unexpected gcloud call: " + repr(args))
 '''
@@ -600,7 +598,7 @@ class ManagedTmuxRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
 
 class WorkflowManifestWriteTests(unittest.TestCase):
     """The release workflows write a manifest only through scripts/gcs_manifest.py (#5421): a plain copy into the bucket
-    drops what another publish wrote in between, and runtimeManifest.mjs keeps only its newer and entry commands."""
+    drops what another publish wrote in between, and runtimeManifest.mjs keeps only its entry command."""
 
     WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 
@@ -620,7 +618,7 @@ class WorkflowManifestWriteTests(unittest.TestCase):
         for name, text in self.runs():
             with self.subTest(workflow=name):
                 commands = re.findall(r"runtimeManifest\.mjs\"?\s+(\S+)", text)
-                self.assertLessEqual(set(commands), {"newer", "entry"})
+                self.assertLessEqual(set(commands), {"entry"})
 
 
 class ManifestWriteTests(FakeStore, unittest.TestCase):
@@ -811,6 +809,16 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertIn("the manifest's pty entry is list ['xxxxxxxxxx'", result.stderr)
         self.assertLess(len(result.stderr), 400)
 
+    # --at names a bucket generation: with --local, a file, it is refused, never ignored.
+    def test_at_with_local_is_refused(self):
+        src, dst = self.values / "src.json", self.values / "dst.json"
+        src.write_text("{}")
+        result = subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), "--local", str(src),
+                                 str(dst), "keys", self.value("c.json", {"cli": {}}), "--at", "1"],
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertFalse(dst.exists())
+
     # A failed dry-run merge leaves its destination as it was.
     def test_a_dry_run_that_stops_leaves_its_destination_alone(self):
         src, dst = self.values / "src.json", self.values / "dst.json"
@@ -852,6 +860,23 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"{self.URI} changed since it was read (generation 1); nothing was written", result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}})
+
+    # A command that arrives twice does its work once, the pinned write too (#5434): when gcloud's own retry is told 412
+    # after its first try landed, the manifest already holds the change, and the write is done, never "nothing written".
+    def test_at_counts_a_write_that_landed_before_its_412_as_done(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--at", "1", STORE_LAND_THEN_412="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{self.URI} already holds pty as written", result.stdout)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}, "pty": self.PTY})
+
+    # An entry whose version is null is no release: --not-older refuses it, as runtimeManifest.mjs did, never passes it.
+    def test_not_older_refuses_a_null_version(self):
+        self.seed({"cli": {"version": None}})
+        result = self.write("keys", self.value("cli.json", {"cli": {"version": "0.7.52"}}), "--not-older", "0.7.52", "cli")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the published None (cli) is no release version", result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": None}})
 
     # --check --preview <file>: a dry run of a publish that reads the bucket gets the manifest it would write, from the
     # one pre-read, and nothing goes to the bucket (#5434).
@@ -912,6 +937,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
                        ["fields", "pty.win32-x64", self.value("pty.json", self.PTY)],
                        ["keys", self.value("c.json", {"cli": {}}), "--not-older", "1.2.3", "-cli"],
                        ["keys", self.value("c.json", {"cli": {}}), "--at", "x"],
+                       ["keys", self.value("nan.json", {"cli": {"size": float("nan")}})],
                        ["keys", self.value("c.json", {"cli": {}}), "--at", "-1"]):
             with self.subTest(change=change):
                 result = self.write(*change)

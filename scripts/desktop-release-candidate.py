@@ -40,11 +40,8 @@ put = sibling('gcs_put_once')
 
 
 def gcloud(*args):
-    """One gcloud call, its stderr the error when it fails; bounded, as every call here is a small one."""
-    result = subprocess.run(["gcloud", *args], capture_output=True, text=True, timeout=90)
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "gcloud failed")
-    return result.stdout
+    """gcs_put_once.py's gcloud (its stderr the error), bounded at the 90 s the publisher's manifest calls take."""
+    return put.gcloud(*args, timeout=90)
 
 
 Client = sibling('record-ci-validation').Client

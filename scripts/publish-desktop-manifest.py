@@ -47,20 +47,29 @@ def version_tuple(value):
     return tuple(map(int, value.split(".")))
 
 
+def run(*args):
+    """gcloud for the manifest's small calls: bounded well inside the publish job's minutes, so a hung call is reported."""
+    return manifests.gcloud(*args, timeout=90)
+
+
 def read_live(uri, allow_initialize=False):
     """The live manifest and the generation it was read at. Only gcloud's own not-found is an absent manifest, and only
     with --allow-initialize; any other failure, and a manifest that moved before its pinned read, fails closed."""
     if not re.fullmatch(r"gs://[a-z0-9._-]+/[A-Za-z0-9._/-]+", uri) or ".." in uri.split("/"):
         raise ValueError("manifest must be a literal gs://bucket/object path")
-    generation = manifests.generation(manifests.gcloud, uri)
+    generation = manifests.generation(run, uri)
     if generation == 0:
         if allow_initialize:
             return {}, 0
         raise ValueError(f"{uri} does not exist; initialization requires --allow-initialize")
     try:
-        return manifests.read(manifests.gcloud, uri, generation), generation
+        live = manifests.read(run, uri, generation)
     except manifests.Moved:
         raise ValueError(f"{uri} changed since it was read (generation {generation}); nothing was written") from None
+    # --allow-initialize starts a manifest that is not there; one that is there, empty, is never reset.
+    if not live and allow_initialize:
+        raise ValueError(f"{uri} exists but is empty; --allow-initialize only starts a manifest that is not there")
+    return live, generation
 
 
 def require_new_version(version, live, allow_initialize=False):
@@ -98,7 +107,7 @@ def publish(uri, version, parts, allow_initialize=False):
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
     # Every entry is checked newer against this read, so the write lands on its generation or not at all.
-    manifests.write(uri, [("key", key, entry) for key, entry in entries.items()], {"at": generation})
+    manifests.write(uri, [("key", key, entry) for key, entry in entries.items()], {"at": generation}, run=run)
     return dict(live, **entries)
 
 

@@ -1,6 +1,7 @@
 """Execute the real publisher/upload commands against a disposable object store."""
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -52,7 +53,9 @@ elif args[:2] == ['storage', 'cp'] and args[2].startswith('gs://'):
 elif args[:2] == ['storage', 'cp']:
     source, target = [a for a in args[2:] if not a.startswith('--')]
     obj = objects.get(target)
-    if os.environ.get('FAKE_WRITE_RACE') and target.endswith('/metadata.json'):
+    # Another writer lands just before this write, once: a pinned write must fail closed, never read and merge again.
+    if os.environ.get('FAKE_WRITE_RACE') and target.endswith('/metadata.json') and not state.get('raced'):
+        state['raced'] = True
         obj['generation'] += 1
         obj['data'] = '{"external": "preserved"}'
     expected = next((a.split('=', 1)[1] for a in args if a.startswith('--if-generation-match=')), None)
@@ -164,6 +167,11 @@ class DesktopPublicationTests(unittest.TestCase):
                 result, state = self.run_publisher(env={variable: "1"})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(json.loads(state["objects"][URI]["data"]), {"external": "preserved"})
+                # Fail closed: one write at most, at the generation checked, and never read and merged again (#5434).
+                self.assertIn("changed since it was read (generation 7); nothing was written", result.stderr)
+                writes = [call for call in state["calls"] if call[:2] == ["storage", "cp"] and call[-1] == URI]
+                self.assertLessEqual(len(writes), 1)
+                self.assertTrue(all("--if-generation-match=7" in call for call in writes))
 
     def test_initialization_is_explicit_and_permission_errors_fail_closed(self):
         for flags, success in (((), False), (("--allow-initialize",), True)):
@@ -174,6 +182,35 @@ class DesktopPublicationTests(unittest.TestCase):
         result, state = self.run_publisher(flags=("--allow-initialize",), env={"FAKE_READ_ERROR": "HTTPError 403: access denied"})
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    # --allow-initialize starts a manifest that is not there: one that is there but empty is not reset (#5434).
+    def test_initialization_never_resets_an_existing_empty_manifest(self):
+        state = self.state()
+        state["objects"][URI] = dict(generation=7, data="")
+        self.state_path.write_text(json.dumps(state))
+        result, state = self.run_publisher(flags=("--allow-initialize",))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exists but is empty", result.stderr)
+        self.assertEqual(state["objects"][URI], dict(generation=7, data=""))
+
+    # The checks against a real bucket call the publisher's and the candidate's helpers by name: each still exists, so a
+    # refactor of either never leaves them failing only where a release runs them (#5434).
+    def test_the_live_bucket_checks_call_only_helpers_that_exist(self):
+        import importlib.util
+        def module(name):
+            spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / f"scripts/{name}.py")
+            loaded = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(loaded)
+            return loaded
+        publisher, candidate = module("publish-desktop-manifest"), module("desktop-release-candidate")
+        for script, prefixes in (("check-desktop-publication-gcs.py", {"publisher.": publisher}),
+                                 ("check-desktop-candidate-gcs.py", {"candidate.publisher.": publisher,
+                                                                    "candidate.": candidate})):
+            text = (ROOT / "scripts" / script).read_text()
+            for prefix, owner in prefixes.items():
+                for name in sorted(set(re.findall(r"(?<![\w./-])" + re.escape(prefix) + r"(\w+)", text))):
+                    with self.subTest(script=script, name=prefix + name):
+                        self.assertTrue(hasattr(owner, name), f"{script} calls {prefix}{name}, which does not exist")
 
     def test_corrupt_or_empty_live_manifest_is_not_silently_reset(self):
         for payload in ("not json", "[]", "{}", '{"desktop-macos":{"version":"bad"}}'):

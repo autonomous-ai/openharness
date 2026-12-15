@@ -53,14 +53,6 @@ function shim(root: string) {
 printf '%s\\n' "$*" >> "$SHIM_ROOT/gcloud.log"
 [ "$1" = storage ] || exit 91
 case "$2" in
-  ls)
-    case "$SHIM_MODE" in
-      unknown) echo 'ERROR: Reauthentication failed' >&2; exit 1 ;;
-      exists-arm) case "$3" in *arm64.zip) exit 0;; esac ;;
-      missing-metadata) ;;
-      *) case "$3" in *metadata.json) exit 0;; esac ;;
-    esac
-    echo 'One or more URLs matched no objects' >&2; exit 1 ;;
   objects)
     [ "$3" = describe ] || exit 92
     case "$4" in

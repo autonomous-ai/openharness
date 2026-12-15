@@ -54,7 +54,7 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
   it('aborts, uploading nothing, when gcloud fails for a reason other than not found', () => {
     const root = scratch()
     const { dist, path } = bundle(root, "console.log('{\"off\":true}')\n")
-    writeFileSync(join(root, 'shim', 'gcloud'), `#!/bin/sh\necho "$@" >> '${join(root, 'gcloud.log')}'\nif [ "$2" = ls ] || [ "$2" = objects ]; then echo "ERROR: Reauthentication failed" >&2; exit 1; fi\nexit 0\n`, { mode: 0o755 })
+    writeFileSync(join(root, 'shim', 'gcloud'), `#!/bin/sh\necho "$@" >> '${join(root, 'gcloud.log')}'\nif [ "$2" = objects ]; then echo "ERROR: Reauthentication failed" >&2; exit 1; fi\nexit 0\n`, { mode: 0o755 })
     const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path, CLI_DIST_DIR: dist })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Reauthentication failed')

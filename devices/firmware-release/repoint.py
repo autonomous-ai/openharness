@@ -129,6 +129,20 @@ def read_manifest(url, stop=refuse):
         stop(f'{url} changed while it was read')
     except manifests.Stop as e:
         stop(f'the manifest: {e}')
+    except (OSError, subprocess.SubprocessError) as e:   # gcloud missing, or past its timeout
+        stop(f'gcloud failed reading {url}: {e}')
+
+
+def write_manifest(meta_url, key, entry, generation):
+    """This key, whole, over the generation checked alone; every other key as read there."""
+    try:
+        manifests.write(meta_url, [('key', key, entry)], {'at': generation}, log=lambda line: None)
+    except manifests.Stop as e:
+        refuse(f'the manifest changed since it was read (generation {generation}), or the write failed: {e}. '
+               'Most likely nothing was written; run it again: a repeat run says what holds.')
+    except (OSError, subprocess.SubprocessError) as e:
+        refuse(f'the manifest write may have landed or not (gcloud: {e}): check {meta_url} before anything else; '
+               'a repeat run says what holds.')
 
 
 def manifest_entry(manifest, key):
@@ -211,12 +225,7 @@ def repoint(board, version, dry_run, sha256):
     # The image must still be the one checked: a generation that moved means someone wrote it since.
     if describe(image_url)[0] != image_gen:
         refuse(f'{image_url} changed since it was read; nothing written')
-    # Over the generation checked above alone: every other key as read there, this key whole.
-    try:
-        manifests.write(meta_url, [('key', key, entry_now)], {'at': meta_gen}, log=lambda line: None)
-    except manifests.Stop as e:
-        refuse(f'the manifest changed since it was read (generation {meta_gen}), or the write failed: {e}. '
-               'Most likely nothing was written; run it again: a repeat run says what holds.')
+    write_manifest(meta_url, key, entry_now, meta_gen)
     # Read back: this key as written, and the image it names still the one checked. Another board's key may have moved
     # since: that is its release, not ours. Every stop from here on says the write landed.
     def written(why):

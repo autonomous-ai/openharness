@@ -104,8 +104,9 @@ def usage(message):
 def load(path):
     try:
         with open(path) as source:
-            value = json.load(source)
-    except (OSError, ValueError) as error:
+            # The same JSON the write gives back: never NaN or Infinity, which --check would pass and the write refuse.
+            value = json.load(source, parse_constant=no_constant, parse_float=finite)
+    except (OSError, ValueError, RecursionError) as error:
         usage(f"{path} does not read as JSON ({error})")
     if not isinstance(value, dict):
         usage(f"{path} does not hold a JSON object")
@@ -169,6 +170,8 @@ def parse(argv):
         usage("an entry a change names is a top-level key, with no dot")
     if "preview" in checks and not check:
         usage("--preview goes with --check: a write previews nothing")
+    if "at" in checks and len(target) == 2:
+        usage("--at names a bucket generation: --local has none")
     if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
         usage("each entry keys names is a JSON object")
     return target, changes, checks, check
@@ -229,9 +232,12 @@ def check(document, checks):
         return
     version, paths = checks["not_older"]
     for path in paths:
-        held = (entry(document, path) or {}).get("version")
-        if held is None:
+        named = entry(document, path) or {}
+        if "version" not in named:
             continue
+        held = named["version"]   # null is no release, never an absent entry (runtimeManifest.mjs refused it too)
+        if held is None:
+            raise Stop(f"the published None ({path}) is no release version")
         if release(held) is None:
             raise Stop(f"the published {held} ({path}) is no release version")
         if release(version) < release(held):
@@ -273,14 +279,15 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
             document = read(run, uri, at)
         except Moved:
             if pinned is not None:
-                raise moved from None
+                done_or(moved, uri, changes, names, run, log)
+                return
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
         merged = merge(document, changes)
         # A command that arrives twice does its work once: a write that already landed (gcloud's own retry then saw a
         # 412, or the run was repeated) is done, never "someone published meanwhile".
-        if merged == document and not dry:
+        if merged == document and not dry and pinned is None:
             log(f">> {uri} already holds {names} as written (generation {at}); nothing to write")
             return
         check(document, checks)
@@ -301,7 +308,8 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
             if not LOST_RACE.search(str(error)):
                 raise Stop(f"cannot write {uri}: {error}") from None
             if pinned is not None:
-                raise moved from None
+                done_or(moved, uri, changes, names, run, log)
+                return
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
@@ -311,6 +319,19 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
         return
     raise Stop(f"{uri} changed while it was written {TRIES} times (generations {', '.join(map(str, seen))}); "
                "nothing was written: run the publish again")
+
+
+def done_or(moved, uri, changes, names, run, log):
+    """A pinned write that met another generation: done when the manifest now holds this change as written (gcloud's own
+    retry told 412 after its first try landed; a command that arrives twice does its work once), else the stop."""
+    try:
+        at = generation(run, uri)
+        document = read(run, uri, at)
+    except (Moved, Stop):
+        raise moved from None
+    if merge(document, changes) != document:
+        raise moved
+    log(f">> {uri} already holds {names} as written (generation {at}); nothing to write")
 
 
 def merge_local(src, dst, changes, checks):
