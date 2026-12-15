@@ -1872,7 +1872,10 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     writeFileSync(join(dir, 'notify.mjs'), 'old')
     stage(dir, Buffer.from('new'), Buffer.from('new'), '9.9.9', 'darwin', v22)
     writeFileSync(currentNode, `${v24}\n`)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(restore(dir)).toBe(v22)
+    // One line, with its code, and no path: the log leaves the machine with an export.
+    expect(said.mock.calls.map((call) => call.join(' '))).toEqual(['[update] ✗ Node back on the one before: rolled-back'])
     expect(readFileSync(currentNode, 'utf8')).toBe(`${v22}\n`)
     expect(statSync(currentNode).mode & 0o777).toBe(0o600)
     expect(nodeMigration(dir)).toBe('rolled-back')
