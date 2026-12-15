@@ -510,7 +510,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.copy("scripts/gcs_manifest.py")
+        self.copy("scripts/gcs_manifest.py", "scripts/gcs_put_once.py")
         self.values = self.root / "values"
         self.values.mkdir()
 
