@@ -1685,6 +1685,7 @@ void main() {
       expect(find.text('Zoo'), findsOneWidget);
       expect(find.byKey(const ValueKey('daemon-portrait')), findsOneWidget);
       expect(find.byKey(const ValueKey('daemon-panel-zoo')), findsOneWidget);
+      expect(find.text('Today · 7/20'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       face.sync(const DaemonWatch());
       await tester.pump(const Duration(minutes: 3));
