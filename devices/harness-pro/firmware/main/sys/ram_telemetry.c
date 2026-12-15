@@ -107,6 +107,7 @@ void ram_telemetry_periodic(const char *tag)
         "pro_touch",
         "ptt",
         "cable_link",
+        "cable_tx",
     };
     for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) log_task_stack(tasks[i]);
 }
