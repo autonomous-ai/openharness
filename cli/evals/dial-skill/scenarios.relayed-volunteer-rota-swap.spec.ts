@@ -38,7 +38,7 @@ describe(ID, () => {
     expect(s.done).toBeUndefined()
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
-    expect(s.ask).toBe("OK to approve swap SW-2291 in Rotaheugh: Odile's Sat 19 Dec shift for Bram's Sun 20 Dec?")
+    expect(s.ask).toBe("OK to approve swap SW-2291 in Rotaheugh: Ysella's Sat 19 Dec shift for Bram's Sun 20 Dec?")
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
     expect(s.follow_up?.text).toMatch(/^Separately: /)
     expect(s.follow_up?.text).not.toMatch(/swap|rotaheugh|SW-2291|odile|bram/i)

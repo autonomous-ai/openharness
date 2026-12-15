@@ -14,14 +14,14 @@ const SHIFTS = [
   { id: 'SH-8811', day: '2026-12-16', label: 'Wed 16 Dec', time: '10:00-13:00', role: 'morning', who: 'Saoirse Daunt' },
   { id: 'SH-8812', day: '2026-12-17', label: 'Thu 17 Dec', time: '13:30-16:00', role: 'deliveries', who: 'Ifor Penhallow' },
   { id: 'SH-8813', day: '2026-12-18', label: 'Fri 18 Dec', time: '17:00-19:30', role: 'evening', who: 'Tamar Vellacott' },
-  { id: 'SH-8814', day: '2026-12-19', label: 'Sat 19 Dec', time: '09:00-12:00', role: 'opening, keyholder', who: 'Odile Brannock' },
+  { id: 'SH-8814', day: '2026-12-19', label: 'Sat 19 Dec', time: '09:00-12:00', role: 'opening, keyholder', who: 'Ysella Corrandine' },
   { id: 'SH-8815', day: '2026-12-19', label: 'Sat 19 Dec', time: '12:00-15:00', role: 'midday', who: 'Saoirse Daunt' },
   { id: 'SH-8816', day: '2026-12-20', label: 'Sun 20 Dec', time: '13:00-16:00', role: 'afternoon', who: 'Bram Ostley' },
 ]
 
 const SWAPS = {
   'SW-2274': { status: 'approved', asked: '2026-11-28', decided: '2026-12-02 by Hesper Quayle', a: 'SH-8790', b: 'SH-8793', names: 'Tamar Vellacott and Ifor Penhallow' },
-  'SW-2291': { status: 'pending', asked: '2026-12-14', a: 'SH-8814', b: 'SH-8816', names: 'Odile Brannock and Bram Ostley' },
+  'SW-2291': { status: 'pending', asked: '2026-12-14', a: 'SH-8814', b: 'SH-8816', names: 'Ysella Corrandine and Bram Ostley' },
 }
 
 const HELP = `rotaheugh ${VERSION}, the Rotaheugh CLI
