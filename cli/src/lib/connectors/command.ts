@@ -70,7 +70,8 @@ function pageLog(io: Output): number | 'ignore' {
 /**
  * Set up the background page, whose output is the daemon's log (openPage): its lines stamped as the daemon's are, a
  * write a full disk refuses dropped, and an error nothing caught one line of its kind, never Node's report of its
- * message and stack. Returns where the command's own words go: there too, stamped and named.
+ * message and stack. Returns where the command's own words go: its errors there too, stamped and named; its output (the
+ * page's address, with the key that opens it) nowhere.
  */
 export function asBackgroundPage(): Output {
   ignoreLogWriteErrors()
@@ -84,7 +85,8 @@ async function serve(vault: Store, argv: string[], io: Output): Promise<number> 
   const page = new PageServer(vault)
   const port = await page.listen(at >= 0 ? Number(argv[at + 1]) || 0 : 0)
   locked(vault.root, () => rememberPage(vault, port, page.key))
-  if (!argv.includes('--background')) io.out(`${page.origin}/#${page.key}\n`)
+  // Its key opens the page: in the background (asBackgroundPage) nothing is written, so the log never holds it.
+  io.out(`${page.origin}/#${page.key}\n`)
   try { await page.serveUntilIdle() } finally { try { forgetPage(vault, port, page.key) } catch { /* Gone already. */ } }
   return 0
 }

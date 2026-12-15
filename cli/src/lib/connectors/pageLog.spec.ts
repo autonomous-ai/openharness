@@ -70,7 +70,8 @@ describe('the page started in the background (#5437)', () => {
       const said: string[] = []
       expect(await connectionsCommand([], { out: text => said.push(text), err: text => said.push(text) }, vault)).toBe(0)
       expect(started[0].stdio).toEqual(['ignore', 'ignore', 'ignore'])
-      expect(said).toEqual(['The Harness log could not be opened (EISDIR): Connections will not be logged.', 'Connections opened in the browser.\n'])
+      // The error's code, whatever the platform names it; never the log's path.
+      expect(said).toEqual([expect.stringMatching(/^The Harness log could not be opened \([A-Z]+\): Connections will not be logged\.$/), 'Connections opened in the browser.\n'])
     } finally { rmSync(DAEMON_LOG_FILE, { recursive: true, force: true }) }
   })
 
@@ -79,9 +80,16 @@ describe('the page started in the background (#5437)', () => {
     const io = asBackgroundPage()
     expect(setUp).toEqual(['ignoreLogWriteErrors', 'installTimestampedConsole', 'exitOnFatal [connections page] 2'])
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     try {
       io.err('A connection is being changed elsewhere. Try again.')
       expect(warn.mock.calls).toEqual([['[connections page] A connection is being changed elsewhere. Try again.']])
-    } finally { warn.mockRestore() }
+      // The page's address carries the key that opens it: never written to the log.
+      io.out('http://127.0.0.1:1/#the-key\n')
+      expect(log).not.toHaveBeenCalled()
+      expect(write).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally { warn.mockRestore(); log.mockRestore(); write.mockRestore() }
   })
 })
