@@ -228,6 +228,10 @@ export const DECISIONS: Readonly<Record<string, number>> = {
   'grant-portal-needs': 3,
   // The cream tea for two's price, the weekday hours.
   'cafe-reopen-needs': 2,
+  // held out: counted, not described
+  'held-festival-weekend-needs': 2,
+  // held out: counted, not described
+  'held-allotment-launch-needs': 3,
 }
 
 /** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them, whose words ask (asking). On a
