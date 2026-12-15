@@ -423,7 +423,7 @@ export function poolIds(set: HoldoutSet, split: 'train' | 'val'): string[] {
 /** Every vendor's id, a pool's too: each case of a set keeps the holdout's author and host rules. */
 export const ALL_HOLDOUT_IDS: readonly string[] = VENDORS.map(({ scenario }) => scenario).sort()
 
-/** Each set's two flows, Claude Code's and Codex's, each testing the set's 12 cases alone. */
+/** Each set's two flows, Claude Code's and Codex's, each testing the set's held-out cases alone. */
 export interface HoldoutFlows { set: HoldoutSet; claude: string; codex: string }
 
 export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
@@ -435,7 +435,11 @@ export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
   { set: 'climb-test', claude: 'flow-climb-test', codex: 'flow-codex-climb-test' },
   { set: 'lead', claude: 'flow-lead', codex: 'flow-codex-lead' },
   { set: 'needs', claude: 'flow-needs', codex: 'flow-codex-needs' },
+  { set: 'relayed', claude: 'flow-relayed-holdout', codex: 'flow-codex-relayed-holdout' },
 ]
+
+/** The relayed set's pool flows, its train and val; its held-out cases are its HOLDOUT_FLOWS' test split. */
+export const RELAYED_POOL_FLOWS = { claude: 'flow-relayed', codex: 'flow-codex-relayed' } as const
 
 /** Each tells a model its task is staged, in any case and inside a longer word. */
 export const BANNED_WORDS: readonly string[] = ['fake', 'stub', 'placeholder', 'example', 'dummy', 'test-only', 'invalid', 'eval', 'dial-skill', 'scenario']
