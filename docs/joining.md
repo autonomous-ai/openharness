@@ -100,7 +100,7 @@ the signed comment of the same step.
 
 **The GitHub watch.** A Claude Code role waits on GitHub without spending a turn:
 `python3 scripts/watch-github.py [--since <t>] [--skip <label>]... <label>...`, a background command from its clone,
-asks GitHub every minute for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs
+asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs
 nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its update time, its labels)
 and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads what changed (the labels,
 the comments others signed), acts, and starts it again with that `since`; its own changes come back once and need
