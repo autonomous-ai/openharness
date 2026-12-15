@@ -77,14 +77,10 @@ class HarnessCommand {
 /// the pane as they did before it existed, and it is in no list, no help and no native keymap.
 enum CommandGate {
   /// The daemon's (daemons/README.md), while this window has daemons ([daemonCommandsActive]).
-  daemons,
-
-  /// Hachi's (docs/design/2026-11-12-hachi.md), while the account's switch is on ([hachiCommandsActive]).
-  hachi;
+  daemons;
 
   ValueNotifier<bool> get active => switch (this) {
     daemons => daemonCommandsActive,
-    hachi => hachiCommandsActive,
   };
 }
 
@@ -93,10 +89,6 @@ enum CommandGate {
 /// their keys (⌘⌥T) reach the pane as they did before daemons existed, and
 /// they are in no list, no help and no native keymap. The workspace sets it.
 final daemonCommandsActive = ValueNotifier<bool>(false);
-
-/// Whether Hachi's commands exist in this window: only while the account's `hachi` switch is on. The
-/// workspace sets it.
-final hachiCommandsActive = ValueNotifier<bool>(false);
 
 /// What a person looking for Agent Messages may type, older names included.
 const _agentMessagesKeywords = [
@@ -669,15 +661,6 @@ final harnessCommands = <HarnessCommand>[
     extraKeys: ['cmd+alt+t'],
     keywords: ['ask', 'pair', 'daemon', 'chat', 'autonomy', 'lessons'],
     gate: CommandGate.daemons,
-  ),
-  // H for Hachi. Off, ⇧⌘H is not bound, so a person's own binding on it still works.
-  const HarnessCommand(
-    'hachi.open',
-    'Open Hachi',
-    ShortcutGroup.actions,
-    extraKeys: ['cmd+shift+h'],
-    keywords: ['hachi', 'goal', 'chief of staff', 'ask'],
-    gate: CommandGate.hachi,
   ),
   const HarnessCommand(
     'app.settings',
