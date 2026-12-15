@@ -114,6 +114,26 @@ describe('a folder whose stamp cannot move', () => {
     expect(new NativeFiles().entries(dir)).toHaveLength(4000)
   })
 
+  // #5423: under cli-core's 4 workers another test's file in the shared temporary folder moved this folder's route
+  // (every ancestor's stamp, nativeFiles.directoryRoute) during the listing, and entries rightly looked again.
+  it('lists a folder older than the racy window once while other tests write in the shared temporary folder', () => {
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(dir, past, past)
+    const busy = join(realpathSync(tmpdir()), `native-files-busy-${process.pid}`)
+    vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
+      writeFileSync(busy, '')
+      return actual.opendirSync(path, options)
+    })
+    try {
+      const files = new NativeFiles()
+      expect(files.entries(dir)).toEqual(['t.jsonl'])
+      expect(() => files.verify()).not.toThrow()
+      expect(vi.mocked(fs.opendirSync).mock.calls.filter(([path]) => path === dir)).toHaveLength(1)
+    } finally {
+      rmSync(busy, { force: true })
+    }
+  })
+
   it('lists a folder older than the racy window once, for its entries and its verify', () => {
     const past = new Date(Date.now() - 60_000)
     utimesSync(dir, past, past)
