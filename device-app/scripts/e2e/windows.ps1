@@ -958,9 +958,10 @@ function Clean-Up {
     $opened = @(Url-Processes $token | ForEach-Object { [int]$_.ProcessId })
     if ($opened.Count) { Stop-Tree $opened }
   }
-  # The holder denies PROCESS_TERMINATE so that Restart Manager cannot end it, so this clean-up cannot either: it is
-  # told to let go, and ends by HOLD_CAP at the latest; until then the uninstaller cannot remove the file it holds.
-  # Waited for before the evidence is saved, so the hold's record keeps its last line.
+  # The holder is told to let go, and ends by HOLD_CAP at the latest; until then the uninstaller cannot remove the file
+  # it holds. Its deny of PROCESS_TERMINATE refuses the Stop-Process above only on an account without the debug
+  # privilege: on the runner's full administrator token that ended it already, with no last line in its record.
+  # Elsewhere it is waited for before the evidence is saved, so the hold's record keeps its last line.
   if ($script:holder) {
     [IO.File]::WriteAllText($letGo, '')
     Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null
@@ -1073,9 +1074,13 @@ function Installed-Version {
 # 10 s, not less, so that the second installer, however slow its cold start, reaches its wait while the file is held.
 # args[4] is how it shares the file: `read`, so nobody may move it aside either, or `read-delete`, as a virus scanner
 # opens a file, so it may be moved aside or deleted under the hold, which follows it. It denies PROCESS_TERMINATE to
-# everyone, so Restart Manager cannot end it as it ends an app; nor can the test's clean-up, so it also lets go once the
-# file args[3] is there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started`
-# and `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
+# everyone, which refuses only a caller without the debug privilege, as on a standard account: a full administrator
+# token passes it, and on the runner the template's RmShutdown(RmForceShutdown) ended a holder it listed (#5444), as
+# Stop-Process ends one. So no check rests on the deny: no installer's Restart Manager step lists a `read` or
+# `read-delete` hold, as one that meets the hold quits in the hook, or has moved the file aside first, and is asked
+# about a path the hold no longer holds (Scanned-Checks); a `block` holds no file. It lets go once the file args[3] is
+# there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started` and
+# `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
 # With args[4] `block` it holds no file: it writes `watching`, and when the hook moves harness-device.exe aside it makes
 # a folder of that name first, so the installer's copy is refused, then `blocked` and, 8 s later, the folder removed,
 # `let go`; or `saw no harness-device.exe.old` at the cap or the signal, `lost: <why>` when the copy made the file

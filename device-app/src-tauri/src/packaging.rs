@@ -86,6 +86,18 @@ fn the_windows_installer_hooks_call_no_plugin_of_tauris() {
     assert!(!file("windows/installer-hooks.nsh").contains("nsis_tauri_utils::"));
 }
 
+/// Tauri's template declares its variables, as $UpdateMode, only after it includes the hooks, so .onInstFailed,
+/// compiled at the include, would read one as plain text, never 1 (#5444): it reads only the hooks' own.
+#[test]
+fn the_windows_installer_hooks_on_inst_failed_reads_no_variable_of_tauris() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let failed = &hooks[hooks.find("Function .onInstFailed").unwrap()..];
+    let failed = &failed[..failed.find("FunctionEnd").unwrap()];
+    for tauris in ["$PassiveMode", "$UpdateMode", "$NoShortcutMode", "$WixMode", "$OldMainBinaryName"] {
+        assert!(!failed.contains(tauris), "{tauris}");
+    }
+}
+
 #[test]
 fn linux_is_an_appimage() {
     let linux = &config("tauri.linux.conf.json")["bundle"];
