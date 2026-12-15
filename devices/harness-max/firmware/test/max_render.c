@@ -313,7 +313,9 @@ int main(int argc, char **argv)
                            "runs in a row pass on macOS and Linux. The fix is one line in checkout.spec.ts.";
         if (!strcmp(name, "recap-scrolled"))
             strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
-                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.");
+                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.\nThe "
+                          "retry wrapper that hid it is gone, so a flake shows at once.\nNext: the same wait in the "
+                          "signup suite.");
         max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
