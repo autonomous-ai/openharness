@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { cardAct, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
+import { cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
@@ -670,6 +670,65 @@ it('the rows are every one of them, oldest first, whatever their kind', () => {
   needs.pane('a2', 'req-1', 'Which scope?')
   state.cards = [card({ at: CLOCK }), ...Array.from({ length: 9 }, (_, n) => card({ id: `late000${n}`, at: CLOCK + 1_500 }))]
   expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait', ...Array<string>(9).fill('card'), 'pane'])
+})
+
+// A dialog the engine waits on in a Harness pane (#5479): a pane row with its fixed line, no Reply, under an id of its own.
+describe('a dialog in a pane (#5479)', () => {
+  const LINE = 'Choose a Claude account'
+  const id = `d${createHash('sha256').update('d_1').digest('hex').slice(0, 8)}`
+  /** A desk whose first dial came long ago. */
+  const plugged = () => {
+    const d = desk()
+    d.state.now = -60_000
+    d.needs.attached(true)
+    d.state.now = 1_000
+    return d
+  }
+
+  it('its row', () => {
+    const { needs, row } = plugged()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(row()).toEqual({
+      id, agentId: 'a1', engine: 'claude', text: LINE, at: CLOCK, kind: 'pane', act: '', where: 'Harness', newAt: 1_000,
+      takes: true,
+    })
+    expect(row().id).toMatch(DIALOG_ROW_ID)
+    expect(row().id).not.toMatch(QUOTA_ROW_ID)
+  })
+
+  it('rings only past the settle', () => {
+    const { needs, advance } = desk()
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
+    needs.paneClosed('a1', 'd_1')
+    needs.attached(true)
+    advance(4_999)
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
+    needs.paneClosed('a1', 'd_1')
+    advance(1)
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('rang')
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('same')
+  })
+
+  it('✕ hides it until it closes', () => {
+    const { needs } = plugged()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(needs.ignore(id, 'pane')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('same')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('back after its close it rings once', () => {
+    const { needs, advance } = plugged()
+    const { items } = dial()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(items(needs.rows())).toMatchObject([{ id, text: LINE, ring: true }])
+    advance(3_000)
+    needs.paneClosed('a1', 'd_1')
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('rang')
+    expect(items(needs.rows())).toMatchObject([{ id, text: LINE, ring: true }])
+    expect(items(needs.rows())).toBeUndefined()
+  })
 })
 
 // An agent stopped on its usage quota (#5343): one row an agent, kind pane, beside its pane's question, rung under the
