@@ -139,7 +139,8 @@ mkdir "$T/real-curl"; ln -s "$REAL_CURL" "$T/real-curl/curl"
 HARNESS_FLASHER_CACHE="$T/empty" PATH="$T/real-curl:$PATH" expect "no esptool: refused with the reason" 1 \
     "error: no esptool for this Mac (Darwin-arm64)" --check-only "$T/pro.bin"
 
-# 6. The merge sets only the board's key (--merge-test merges and verifies).
+# 6. The merge sets only the board's key (--merge-test merges through scripts/gcs_manifest.py --local, which also checks
+# that every other key is as it was: test_release_uploads.py's ManifestWriteTests).
 echo '{"commander":{"version":"1.0.0"},"flasher":{"version":"2.0.0"},"harness-pro":{"version":"0.1.25"}}' > "$T/ok.json"
 out="$(bash "$S" --board max --merge-test "$T/ok.json" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && python3 -I -c 'import json,sys;d=json.loads(sys.argv[1]);assert d["commander"]=={"version":"1.0.0"} and d["flasher"]=={"version":"2.0.0"} and d["harness-pro"]=={"version":"0.1.25"} and d["harness-max"]["version"]=="9.9.9",d' "$out"
@@ -149,14 +150,6 @@ out="$(bash "$S" --merge-test "$T/ok.json" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && python3 -I -c 'import json,sys;d=json.loads(sys.argv[1]);assert d["commander"]=={"version":"1.0.0"} and d["flasher"]=={"version":"2.0.0"} and d["harness-pro"]["version"]=="9.9.9" and "harness-max" not in d,d' "$out"
 then pass "pro merge keeps commander and flasher, sets harness-pro"
 else flunk "pro merge" "rc=$rc: $out"; fi
-
-# 7. A merge that touches any other key aborts (--verify-test only verifies).
-echo '{"commander":{"version":"1.0.0"},"flasher":{"version":"2.0.0"},"harness-pro":{"version":"9.9.9"},"harness-max":{"version":"9.9.9"}}' > "$T/changed.json"
-expect "max merge that changes harness-pro aborts" 1 "changed or dropped a key other than harness-max" \
-    --board max --verify-test "$T/ok.json" "$T/changed.json"
-echo '{"commander":{"version":"1.0.1"},"harness-pro":{"version":"9.9.9"}}' > "$T/dropped.json"
-expect "pro merge that drops or changes a key aborts" 1 "changed or dropped a key other than harness-pro" \
-    --verify-test "$T/ok.json" "$T/dropped.json"
 
 # 8. The next version: the key's patch + 1, 0.1.0 when the key is absent. Beside it the key's current version, which
 # the upload also reads from the bucket's copy and must find unchanged: both are read for the board's own key.
@@ -217,13 +210,13 @@ done
 # 9. The --dry-run plan names only the board's folder and key.
 out="$(bash "$S" --board max --plan-test 0.1.0 "$T/max.bin" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'harness/esp32-max/bin/0.1.0.bin' \
-    && printf '%s' "$out" | grep -qF 'data["harness-max"]' \
+    && printf '%s' "$out" | grep -qF 'fields harness-max ENTRY.json --held harness-max' \
     && ! printf '%s' "$out" | grep -qE 'esp32-pro|harness-pro|harness_pro'
 then pass "max plan names esp32-max and harness-max only"
 else flunk "max plan" "rc=$rc: $out"; fi
 out="$(bash "$S" --plan-test 0.1.0 "$T/pro.bin" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'harness/esp32-pro/bin/0.1.0.bin' \
-    && printf '%s' "$out" | grep -qF 'data["harness-pro"]' \
+    && printf '%s' "$out" | grep -qF 'fields harness-pro ENTRY.json --held harness-pro' \
     && ! printf '%s' "$out" | grep -qE 'esp32-max|harness-max|harness_max'
 then pass "pro plan names esp32-pro and harness-pro only"
 else flunk "pro plan" "rc=$rc: $out"; fi
@@ -242,7 +235,7 @@ done
 
 # 10b. A flag missing its value, or given an empty one, gets the usage line too, and nothing is read.
 for args in "--board maxx --check-only" "--check-only" "--board max --check-only" "--merge-test" \
-            "--verify-test $T/ok.json" "--verify-test" "--version-test" "--plan-test 0.1.0" "--plan-test"; do
+            "--version-test" "--plan-test 0.1.0" "--plan-test"; do
     # shellcheck disable=SC2086 # the cases are word lists
     out="$(bash "$S" $args 2>&1)"; rc=$?
     if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--no-build] [--dry-run | --check-only BIN] | [--board pro|max] --repoint X.Y.Z [--dry-run] [--sha256 HEX]" ]
@@ -255,7 +248,7 @@ expect "usage for an empty --check-only" 64 "usage:" --check-only ""
 echo '[1,2]' > "$T/arr.json"
 expect "non-object manifest aborts" 1 "not a JSON object" --merge-test "$T/arr.json"
 echo 'not json' > "$T/bad.json"
-expect "unparseable manifest aborts" 1 "not valid JSON" --merge-test "$T/bad.json"
+expect "unparseable manifest aborts" 1 "bad.json is not a JSON object" --merge-test "$T/bad.json"
 
 # 12. A Max release needs the hello's update offer (README, "Release over the cable"): unless the Max's
 # main/CMakeLists.txt defines CABLE_HELLO_OTA=1, --dry-run and the upload refuse before the manifest is read. The
@@ -363,6 +356,8 @@ fresh() {
     cp "$(dirname "$S")/../../../firmware-release/repoint.py" "$W/devices/firmware-release/repoint.py"
     # And the one check before each versioned upload (#5413), at the repository's root.
     mkdir -p "$W/scripts"; cp "$(dirname "$S")/../../../../scripts/gcs_put_once.py" "$W/scripts/gcs_put_once.py"
+    # And the one manifest write (#5421), beside it.
+    cp "$(dirname "$S")/../../../../scripts/gcs_manifest.py" "$W/scripts/gcs_manifest.py"
     cp ../../../website/src/app/flash-circle.sh/flash-circle.sh "$W/website/src/app/flash-circle.sh/"
     echo 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' > "$W/devices/harness-max/firmware/main/CMakeLists.txt"
     echo '{"counter": 100, "gens": {}, "headers": {}}' > "$W/state.json"
@@ -506,7 +501,8 @@ for board in pro max; do
             FAKE_FAIL_DESCRIBE="$what" FAKE_DESCRIBE_ERROR="$err" pub --board "$board"
             need "exit 1" [ "$rc" -eq 1 ]
             if [ "$what" = "$META" ]; then
-                need "abort names the describe" has "abort: cannot describe gs://test-bucket/$what: $err"
+                need "the write names the describe" has "error: cannot read gs://test-bucket/$what's generation: $err"
+                need "abort before any upload" has "abort: cannot publish to gs://test-bucket/$what (the reason is above); nothing was uploaded"
             else
                 # The image is described by the one check (#5413), which stops on the error and names it.
                 need "the check names the error" has "error: $err"
@@ -538,7 +534,7 @@ for board in pro max; do
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
     FAKE_DESCRIBE_STDOUT_FOR="$META" FAKE_DESCRIBE_STDOUT="" pub --board "$board"
     need "exit 1" [ "$rc" -eq 1 ]
-    need "abort names it" has "abort: cannot describe gs://test-bucket/$META: generation '' is not a number"
+    need "names it" has "error: gs://test-bucket/$META's generation '' is not a number"
     untouched "$mg"
     verdict "$board: a describe that prints no generation stops"
 
@@ -596,19 +592,26 @@ for board in pro max; do
     need "no gcloud" not test -s "$W/gcloud.log"
     verdict "$board: --dry-run --no-build prints the plan without building"
 
-    # 13l. A lost manifest race says to re-run with --no-build, and that re-run publishes the image already uploaded.
+    # 13l. Another board publishing between this release's manifest read and its write is read again and kept, and the
+    # release is published over the new generation (#5421; before, it stopped to be run again with --no-build).
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"
-    FAKE_BUMP_AFTER_READ="$META" pub --board "$board"
-    need "exit 1" [ "$rc" -eq 1 ]
-    need "says re-run with --no-build" has "Re-run with --no-build: the uploaded image stays and is accepted."
-    need "the image stayed" cmp -s "$W/bucket/$OBJ" "$BUILT"
-    verdict "$board: a lost manifest race says to re-run with --no-build"
-    cp "$BUILT" "$T/first.bin"
-    pub --board "$board" --no-build
+    FAKE_BUMP_AFTER_READ="$META" FAKE_BUMP_AT=2 pub --board "$board"
     need "exit 0" [ "$rc" -eq 0 ]
-    need "accepted" has "already uploaded: gs://test-bucket/$OBJ"
-    need "only $KEY set beside the racer's key" manifest_is "$T/first.bin" "$T/manifest-racer.json"
-    verdict "$board: the --no-build re-run after a lost race publishes"
+    need "says it read again" has "gs://test-bucket/$META changed since it was read"
+    need "published" has ">> published $KEY $NEXT"
+    need "only $KEY set beside the racer's key" manifest_is "$BUILT" "$T/manifest-racer.json"
+    verdict "$board: another board's write in between is read again and kept"
+
+    # 13l2. Someone publishing this board's key meanwhile stops it: the release counted $NEXT from $CUR. The image stays
+    # and the manifest keeps their entry.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    FAKE_BUMP_AFTER_READ="$META" FAKE_BUMP_AT=2 FAKE_BUMP_KEY="$KEY" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "names it" has "$KEY holds 9.9.9, not $CUR: someone published meanwhile"
+    need "says re-run" has "Re-run with --no-build: the uploaded image stays and is accepted."
+    need "the image stayed" cmp -s "$W/bucket/$OBJ" "$BUILT"
+    need "their entry stays" eval 'python3 -I -c "import json,sys; assert json.load(open(sys.argv[1]))[sys.argv[2]] == {\"version\": \"9.9.9\"}" "$W/bucket/$META" "$KEY"'
+    verdict "$board: its own key published meanwhile stops it"
 
     # 13m. The user's .curlrc is never read (#5109). Read by the real curl over file://, one that says `include` put
     # the response headers before the body, so the manifest was not JSON and a good release stopped.
@@ -629,8 +632,8 @@ for board in pro max; do
     FAKE_PUBLIC_MANIFEST="$T/manifest.json" pub --board "$board"
     need "exit 1" [ "$rc" -eq 1 ]
     need "the public read was good" has ">> next version: $NEXT (public manifest has: $CUR)"
-    need "the reason" has "abort: manifest $KEY entry is array [1, 2], not an object"
-    need "names the bucket's copy" has "abort: cannot read the bucket's manifest gs://test-bucket/$META#$mg"
+    need "the reason" has "the manifest's $KEY entry is list [1, 2], not an object"
+    need "stops before any upload" has "abort: cannot publish to gs://test-bucket/$META (the reason is above); nothing was uploaded"
     need "no claim of a non-object manifest" not has "not a JSON object"
     need "no traceback" not has "Traceback"
     need "manifest unchanged" cmp -s "$W/bucket/$META" "$W/entry-array.json"
@@ -747,8 +750,6 @@ for board in pro max; do
         --board "$board" --version-test "$T/both.json"
     UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --merge-test needs no Pillow" 0 '"commander"' \
         --board "$board" --merge-test "$T/ok.json"
-    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --verify-test needs no Pillow" 1 "changed or dropped a key" \
-        --board "$board" --verify-test "$T/ok.json" "$T/dropped.json"
     UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --plan-test needs no Pillow" 0 ">> DRY RUN" \
         --board "$board" --plan-test 0.1.0 "$T/$board.bin"
     for args in "--no-build --board $board" "--dry-run --no-build --board $board"; do

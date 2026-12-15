@@ -26,7 +26,7 @@ BUILD_DIR="build-release"
 
 usage() { echo "$USAGE" >&2; exit 64; }
 # A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.
-BOARD=""; DRY=0; NO_BUILD=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
+BOARD=""; DRY=0; NO_BUILD=0; CHECK_ONLY=""; MERGE_TEST=""; VERSION_TEST=""; PLAN_TEST=""
 REPOINT=""; SHA_PIN=""; NEXT_TEST=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -39,7 +39,6 @@ while [ $# -gt 0 ]; do
         --sha256) [ -n "${2:-}" ] && [ -z "$SHA_PIN" ] || usage; SHA_PIN="$2"; shift 2 ;;
         --next-test) [ -n "${2:-}" ] || usage; NEXT_TEST="$2"; shift 2 ;;     # hidden, offline tests
         --merge-test) [ -n "${2:-}" ] || usage; MERGE_TEST="$2"; shift 2 ;;   # hidden, offline tests
-        --verify-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; VERIFY_TEST="$2"; VERIFY_DST="$3"; shift 3 ;;
         --version-test) [ -n "${2:-}" ] || usage; VERSION_TEST="$2"; shift 2 ;;
         --plan-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; PLAN_TEST="$2"; PLAN_BIN="$3"; shift 3 ;;
         *) usage ;;
@@ -60,9 +59,12 @@ REPOINT_PY="$(dirname "$0")/../../../firmware-release/repoint.py"
 # The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop. Absolute:
 # the tool cds to the board's firmware folder before it uploads, and the Makefile names it by a relative path.
 PUT_ONCE="$(cd "$(dirname "$0")/../../../../scripts" && pwd)/gcs_put_once.py"
+# The one manifest write of every release (#5421), beside it: generation-checked, read and merged again when another
+# board published meanwhile.
+MANIFEST_PY="$(dirname "$PUT_ONCE")/gcs_manifest.py"
 if [ -n "$REPOINT" ]; then
     # Only --dry-run and --sha256 go with it: a repoint builds, checks and uploads no image.
-    [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ] || usage
+    [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ] || usage
     REPOINT_ARGS=(repoint "$BOARD" "$REPOINT")
     [ "$DRY" -eq 0 ] || REPOINT_ARGS+=(--dry-run)
     [ -z "$SHA_PIN" ] || REPOINT_ARGS+=(--sha256 "$SHA_PIN")
@@ -86,7 +88,7 @@ print("%s\t%d.%d\t%s" % (sys.executable, sys.version_info[0], sys.version_info[1
 # PROBE_RE: that line, split on its tabs alone, so an empty sys.executable is still a field.
 PROBE_RE=$'^(.*)\t([0-9]+)\\.([0-9]+)\t([^\t]+)$'
 BAKE_PY=""
-if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ]; then
+if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ]; then
     if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
     else CANDIDATES=(/usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 "$(command -v python3 || true)"); fi
     # tried: what each candidate has. fix_py: the first that is Python 3.10 or later, the oldest Pillow 12.1.1 takes.
@@ -112,21 +114,6 @@ if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TES
     }
 fi
 
-# MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
-MERGE_PY='import json,sys
-src,dst,key,version,url,sha,size=sys.argv[1:8]
-try: data=json.load(open(src))
-except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
-if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
-old=data.get(key); w=old.get("withdrawn") if isinstance(old,dict) else None
-data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
-if w: data[key]["withdrawn"]=w   # the versions repoints withdrew (#5361) outlive the release
-json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
-CHECK_PY='import json,sys
-src,dst,key=sys.argv[1:4]
-a,b=json.load(open(src)),json.load(open(dst))
-if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
-    sys.exit("abort: merge changed or dropped a key other than %s" % key)'
 # READ_PY KEY < manifest, the start of NEXT_PY and KEY_PY: cur, the key's version, and m, its X.Y.Z parts; cur is None
 # only when the key is missing or null, as in the round dial's script (#5109). Anything else stops with the reason: not
 # JSON, not an object, an entry that is not an object (a falsy one too: [] once gave 0.1.0), or one whose version is
@@ -155,27 +142,20 @@ if not isinstance(w, list) or not all(isinstance(v, str) and re.fullmatch(r"[0-9
 print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
-# gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
-# Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never any
-# message that merely says "not found" or holds "404". stderr goes to DESCRIBE_ERR, apart: gcloud may print a notice
-# there after a describe that succeeded, and it is not part of the generation.
-gcs_generation() {
-    local out
-    if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>"$DESCRIBE_ERR")"; then
-        [[ "$out" =~ ^[0-9]+$ ]] || { echo "abort: cannot describe $1: generation '$out' is not a number" >&2; return 1; }
-        printf '%s' "$out"
-    elif grep -qE 'not found: 404\.|HTTPError 404:' "$DESCRIBE_ERR"; then echo 0
-    else echo "abort: cannot describe $1: $(cat "$DESCRIBE_ERR")" >&2; return 1; fi
+# entry_json FILE: the board's release entry, for gcs_manifest.py's fields change: these four fields are set and every
+# other field the entry holds stays (the versions repoints withdrew, #5361, outlive the release).
+entry_json() {
+    python3 -I -c 'import json,sys; v,u,h,n,f=sys.argv[1:6]; json.dump({"version":v,"url":u,"sha256":h,"size":int(n)},open(f,"w"))' \
+        "$VER" "$URL" "$SHA" "$SIZE" "$1"
 }
 
 if [ -n "$MERGE_TEST" ]; then
-    D="$(mktemp)"; python3 -I -c "$MERGE_PY" "$MERGE_TEST" "$D" "$OTA_KEY" 9.9.9 u s 1 || exit 1
-    python3 -I -c "$CHECK_PY" "$MERGE_TEST" "$D" "$OTA_KEY" || exit 1
-    cat "$D"; rm -f "$D"; exit 0
+    D="$(mktemp)"; E="$(mktemp)"; VER=9.9.9 URL=u SHA=s SIZE=1 entry_json "$E"
+    python3 -I "$MANIFEST_PY" --local "$MERGE_TEST" "$D" fields "$OTA_KEY" "$E" || { rm -f "$D" "$E"; exit 1; }
+    cat "$D"; rm -f "$D" "$E"; exit 0
 fi
-if [ -n "$VERIFY_TEST" ]; then python3 -I -c "$CHECK_PY" "$VERIFY_TEST" "$VERIFY_DST" "$OTA_KEY"; exit $?; fi
 
-# key_version < manifest: the board key's version, the one reader of both PREV (public) and GOT (the bucket's copy).
+# key_version < manifest: the board key's version, read from the public copy (PREV).
 key_version() { python3 -I -c "$KEY_PY" "$OTA_KEY"; }
 
 # versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them. VER is one patch
@@ -211,12 +191,10 @@ release_facts() {
 # print_plan: the gcloud commands the upload would run for release_facts' image; PREV is the key's public version.
 print_plan() {
     echo ">> DRY RUN: nothing is uploaded. Would run:"
-    echo "GEN=\$(gcloud storage objects describe $META_GS --format='value(generation)')   # 0 only if not found; other errors abort"
-    echo "gcloud storage cp $META_GS#\$GEN SRC.json   # {} only when GEN=0; aborts unless $OTA_KEY version == '${PREV:-none}'"
-    echo "python3 -I -c '<set data[\"$OTA_KEY\"]={version:$VER,url:$URL,sha256:$SHA,size:$SIZE}; abort if not an object>' SRC.json DST.json"
-    echo "python3 -I -c '<abort if any other key of SRC.json is missing or changed in DST.json>' SRC.json DST.json"
+    echo "ENTRY.json = {version:$VER,url:$URL,sha256:$SHA,size:$SIZE}"
+    echo "python3 -I scripts/gcs_manifest.py --check $META_GS fields $OTA_KEY ENTRY.json --held $OTA_KEY '$PREV'   # reads, merges, checks; writes nothing"
     echo "python3 -I scripts/gcs_put_once.py '$BIN' $BIN_GS --sha256 $SHA '$NOCACHE'   # nothing there: create-only; the same bytes: accepted; other bytes: abort"
-    echo "gcloud storage cp --if-generation-match=\$GEN --content-type=application/json '$NOCACHE' DST.json $META_GS"
+    echo "python3 -I scripts/gcs_manifest.py $META_GS fields $OTA_KEY ENTRY.json --held $OTA_KEY '$PREV'   # generation-checked; another board's write is read again and kept"
 }
 
 # The plan --dry-run prints, for a given version and app: no manifest read, no build.
@@ -309,25 +287,21 @@ release_facts
 if [ "$DRY" -eq 1 ]; then print_plan; exit 0; fi
 
 echo ">> uploading $VER ($SIZE bytes, sha256=$SHA)"
-SRC="$(mktemp)"; DST="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"
-trap 'rm -f "$SRC" "$DST" "$DESCRIBE_ERR"' EXIT
-GEN="$(gcs_generation "$META_GS")" || exit 1
-if [ "$GEN" = 0 ]; then printf '{}' > "$SRC"
-else gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
-fi
-# key_version prints its own reason (an abort line) on stderr; this names the copy it was about.
-GOT="$(key_version < "$SRC")" || { echo "abort: cannot read the bucket's manifest $META_GS#$GEN (the reason is above)" >&2; exit 1; }
-[ "$GOT" = "$PREV" ] || { echo "abort: $OTA_KEY is '$GOT' in the bucket but '$PREV' publicly; someone published meanwhile" >&2; exit 1; }
-python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
-python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
+ENTRY="$(mktemp)"; trap 'rm -f "$ENTRY"' EXIT
+entry_json "$ENTRY"
+# The manifest is read, merged and checked first, so a manifest that cannot be written stops before the image goes up.
+# --held: the release counted VER from PREV; a key that moved since (someone published or repointed it) stops it.
+python3 -I "$MANIFEST_PY" --check "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+    || { echo "abort: cannot publish to $META_GS (the reason is above); nothing was uploaded" >&2; exit 1; }
 # A published <ver>.bin is never overwritten (#5051), through the one check (scripts/gcs_put_once.py): nothing there
-# uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a lost manifest race
+# uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a stopped manifest write
 # finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
 # bucket holds.
 python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
     || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race," \
               "re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
-gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-    || { echo "abort: manifest changed since it was read (generation $GEN); someone else published." \
-              "Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
+# Written over the generation it was read at: another board's write in between is read again and kept (#5421).
+python3 -I "$MANIFEST_PY" "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+    || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image" \
+              "stays and is accepted." >&2; exit 1; }
 echo ">> published $OTA_KEY $VER: $URL"

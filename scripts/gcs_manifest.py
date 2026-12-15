@@ -188,7 +188,7 @@ def merge(document, changes):
         raise Stop("the merge changed or dropped an entry it does not name")
     for kind, name, value in changes:
         if kind == "fields":
-            held = document.get(name, {})
+            held = entry(document, name) or {}
             if any(merged[name].get(field) != kept for field, kept in held.items() if field not in value):
                 raise Stop(f"the merge changed or dropped a field of {name} it does not name")
     return merged
