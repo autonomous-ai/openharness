@@ -1,6 +1,6 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { QuestionView } from '../lib/questionController.js'
+import { questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createQuestionResponse, createQuestions, type QuestionDeps } from './questions.js'
 
@@ -254,6 +254,19 @@ describe('questions', () => {
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'commander_question', agentId: 'a1',
         payload: expect.objectContaining({ questions: [{ key: REGION, q: REGION, options: HOOK[0].options, multi: false, canText: true }] }) }))
     }
+  })
+
+  // What lets a turn's end, or a window's, close a dialog answered here but still drawn (QuestionWatcher.noteAnswered).
+  it('tells the watcher of an answer that went in, under its session and request id', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const question: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
+      rows: [option('1', 'Tea'), option('2', 'Coffee')] }
+    const readQuestion = vi.fn(async () => null as QuestionView | null).mockResolvedValueOnce(question)
+    const { asking } = setup({ readQuestion, questionControlFor: () => ({ apply: async () => true }) })
+    const noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
+    const requestId = questionRequestId('s1', question)
+    expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
+    expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
   })
 
   it('answers from the hook questions the watcher keeps', () => {
