@@ -19,7 +19,7 @@ class HarnessCommand {
     this.context = KeymapContext.workspace,
     this.repeatable = false,
     this.hidden = false,
-    this.gate,
+    this.daemon = false,
   });
   final String id, label;
   final ShortcutGroup group;
@@ -69,19 +69,9 @@ class HarnessCommand {
   /// Review commands still use the shared keymap, but stay out of normal help.
   final bool hidden;
 
-  /// What it exists only while: null for always.
-  final CommandGate? gate;
-}
-
-/// The switches a command can exist behind. Off, a gated command is not bound at all: its keys reach
-/// the pane as they did before it existed, and it is in no list, no help and no native keymap.
-enum CommandGate {
-  /// The daemon's (daemons/README.md), while this window has daemons ([daemonCommandsActive]).
-  daemons;
-
-  ValueNotifier<bool> get active => switch (this) {
-    daemons => daemonCommandsActive,
-  };
+  /// One of the daemon's (daemons/README.md): it exists only while this
+  /// window has daemons ([daemonCommandsActive]).
+  final bool daemon;
 }
 
 /// Whether the daemon's commands exist in this window: only while daemons are
@@ -117,7 +107,7 @@ const _sharedTabKeywords = [
 
 /// Whether [id] is a command this window has now.
 bool harnessCommandActive(String id) =>
-    harnessCommandById[id]?.gate?.active.value ?? true;
+    harnessCommandById[id]?.daemon != true || daemonCommandsActive.value;
 
 final _workspaceKeysByPlatform =
     <TargetPlatform, Map<ShortcutAction, List<String>>>{};
@@ -650,7 +640,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     keywords: ['hatch', 'egg', 'zoo', 'pair', 'nap', 'buddy', 'companion'],
     nativeAction: 'daemon',
-    gate: CommandGate.daemons,
+    daemon: true,
   ),
   // ⌘⌥Space is macOS's Finder search; ⌘⌥ plus y, n, s or g answers the
   // daemon's line. T for talk.
@@ -660,7 +650,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     extraKeys: ['cmd+alt+t'],
     keywords: ['ask', 'pair', 'daemon', 'chat', 'autonomy', 'lessons'],
-    gate: CommandGate.daemons,
+    daemon: true,
   ),
   const HarnessCommand(
     'app.settings',
