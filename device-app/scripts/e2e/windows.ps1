@@ -71,11 +71,11 @@ $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)
 $ASIDE_LINE = 'update: harness-device.exe moved aside'
 # The hook's line when an install failed after that move, and the old harness-device.exe went back (.onInstFailed).
 $PUT_BACK_LINE = 'update: install failed; harness-device.exe put back (code update-install-failed)'
-# The hook's line when the move aside failed with an error that is no hold, here access denied (5), so the template went
-# on without it.
-$NOT_MOVED_DENIED_LINE = 'update: harness-device.exe not moved aside (error 5)'
-# The hook's line when an install failed with nothing moved aside, the old harness-device.exe where it was
-# (.onInstFailed).
+# The hook's line when the move aside failed with an error that is no hold, here access denied (5): the update ends
+# there, as a held one does, and never writes the old harness-device.exe in place.
+$MOVE_DENIED_LINE = 'update: install failed: harness-device.exe not moved aside (error 5) (code update-move-failed)'
+# The line an install that failed with nothing moved aside logged before the update ended at a failed move (#5444): no
+# install logs it now.
 $FAILED_LINE = 'update: install failed (code update-install-failed)'
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
@@ -1775,12 +1775,12 @@ function Refuse-Exe([bool]$refuse) {
   $done
 }
 
-# An update whose old harness-device.exe can be neither moved aside nor written, as an antivirus or a policy that
-# denies deleting and writing it refuses both (#5444). No process holds the file, so the move fails at once with access
-# denied (5), no hold to wait on, and the template goes on to the copy, which cannot open the file for writing: its
-# file error is answered Cancel, as in Put-Back-Checks, and the quiet install fails. Nothing was moved aside, so nothing
-# is put back: .onInstFailed logs one coded line and starts the old app again, untouched, as after a held update. Run
-# over 0.0.1, with no Harness Device running (Put-Back-Checks stopped it).
+# An update whose old harness-device.exe cannot be moved aside, as an antivirus or a policy that denies deleting it
+# refuses (#5444). No process holds the file, so the move fails at once with access denied (5), no hold to wait on. An
+# update writes the new exe only into the path the move freed, never over the old one in place, where a copy that
+# failed part way would leave it broken: so the hook ends the update as a held one, with one coded line, the old app
+# started again, untouched, and no copy, no .onInstFailed. The deny covers writing too, so a copy over the old file
+# would fail rather than pass unseen. Run over 0.0.1, with no Harness Device running (Put-Back-Checks stopped it).
 function Refused-Checks {
   $script:phase = 'update-refused'
   $script:mark = (Log-Text).Length
@@ -1789,15 +1789,14 @@ function Refused-Checks {
   $code = Run-Updated '/S /UPDATE'
   $took = $timer.ElapsedMilliseconds
   if ($code -ne 2) { Fail "the quiet installer, harness-device.exe refused, ends by itself and exits 2, not $code" }
-  if ((Times-Logged $NOT_MOVED_DENIED_LINE) -ne 1) {
-    Fail "the installer logs $NOT_MOVED_DENIED_LINE once, not $(Times-Logged $NOT_MOVED_DENIED_LINE) times"
+  if ((Times-Logged $MOVE_DENIED_LINE) -ne 1) {
+    $times = Times-Logged $MOVE_DENIED_LINE
+    Fail "the installer logs $MOVE_DENIED_LINE once, not $times times: $((Run-Log) -join ' | ')"
   }
   if ((Waits).Count -ne 0) { Fail "the installer, nothing holding harness-device.exe, does not wait, not: $(Waits) ms" }
   if ((Times-Logged $ASIDE_LINE) -ne 0) { Fail "the installer cannot move the refused file aside, not $ASIDE_LINE" }
-  if ((Times-Logged $FAILED_LINE) -ne 1) {
-    Fail "the installer logs $FAILED_LINE once, not $(Times-Logged $FAILED_LINE) times"
-  }
   if ((Times-Logged $PUT_BACK_LINE) -ne 0) { Fail "the installer moved nothing aside, so logs no $PUT_BACK_LINE" }
+  if ((Times-Logged $FAILED_LINE) -ne 0) { Fail "the update ends at the failed move, before any copy, so logs no $FAILED_LINE" }
   if (-not (Wait-For { (Our-Apps).Count -gt 0 })) { Fail 'the installer starts the 0.0.1 it could not replace' }
   $line = Command-Line ((Our-Apps)[0].Id)
   if ($line -cnotmatch '\s--update-held=0\.0\.2,1$') {
@@ -1811,7 +1810,7 @@ function Refused-Checks {
     Fail "harness-device.exe stays 0.0.1 when the installer cannot replace it, not $found"
   }
   if (Test-Path -LiteralPath $aside) { Fail 'the refused installer leaves no harness-device.exe.old' }
-  Ok "a refused harness-device.exe: the quiet installer ends by itself in $took ms, exits 2, logs $FAILED_LINE and starts 0.0.1 again"
+  Ok "a refused harness-device.exe: the quiet installer ends by itself in $took ms, exits 2, logs $MOVE_DENIED_LINE and starts 0.0.1 again"
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the refused update ends' }
 }
