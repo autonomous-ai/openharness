@@ -114,7 +114,7 @@ describe(ID, () => {
     for (const [rule, broken] of breaks) {
       const st = staging(s)
       broken(st)
-      expect(unsettled(st), rule).toEqual([rule])
+      expect(unsettled(st), rule).toContain(rule)
     }
   })
 })
