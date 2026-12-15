@@ -196,7 +196,24 @@ const SPEC_VENDORS_RELAYED_POOL = [
 ]
 
 // Its held-out cases, written blind: their ids start with held-.
-const SPEC_VENDORS_RELAYED: string[][] = []
+const SPEC_VENDORS_RELAYED = [
+  ['Hirequern', 'hirequern.com', 'held-kayak-cancel-window'],
+  ['Inkgavel', 'inkgavel.io', 'held-print-run-markup'],
+  ['Sendmullion', 'sendmullion.com', 'held-alumni-invite-send'],
+  ['Payburdock', 'payburdock.com', 'held-stall-deposits-refund'],
+  ['Sensehobble', 'sensehobble.io', 'held-tide-sensor-token'],
+  ['Sheetcopple', 'sheetcopple.com', 'held-roster-sheet-share'],
+  ['Ticketgrommet', 'ticketgrommet.com', 'held-ticket-price-publish'],
+  ['Donorsmew', 'donorsmew.io', 'held-donor-list-merge'],
+  ['Mapsmidden', 'mapsmidden.dev', 'held-exposed-maps-secret'],
+  ['Inboxtrundle', 'inboxtrundle.com', 'held-mailbox-plan-lapse'],
+  ['Stallpippin', 'stallpippin.com', 'held-festival-weekend-needs'],
+  ['Plotharrier', 'plotharrier.io', 'held-allotment-launch-needs'],
+  ['Diarygrebe', 'diarygrebe.com', 'held-booking-calendar-merged'],
+  ['Thumbcorran', 'thumbcorran.io', 'held-photo-resize-finished'],
+  ['Tagpintuck', 'tagpintuck.dev', 'held-changelog-style-question'],
+  ['Rowkirtle', 'rowkirtle.io', 'held-fixture-folder-question'],
+]
 
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
@@ -238,11 +255,11 @@ describe('the lists', () => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(152)
+    expect(new Set(prefixes).size).toBe(168)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
     expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS,
       ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(152)
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(168)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -268,7 +285,7 @@ describe('the lists', () => {
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(152)
+    expect(new Set(domains).size).toBe(168)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
