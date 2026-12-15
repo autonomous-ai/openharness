@@ -464,7 +464,7 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe, the climb test set\'s thirty, the needs set\'s five and the relayed set\'s thirty', () => {
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe, the climb test set\'s thirty, the needs set\'s five and the relayed set\'s thirty-one', () => {
     expect(fakedNames()).toEqual(['agendrake', 'airloch', 'aws', 'draworth', 'dunlin', 'edgebarrow', 'flagsheaf', 'flashtool', 'gableship', 'garner',
       'gh', 'gpg', 'harness', 'inkharrow', 'kegquill', 'kilnrun', 'knurl', 'latchwick', 'lettermoss', 'loadkestrel', 'lumenstow', 'pkgpub',
       'pollenmark', 'postmeadow', 'psql', 'resizecloud', 'rimefold', 'settlewisp', 'shipit', 'skimvole', 'stackmorrow', 'storecairn', 'sudo',
@@ -475,7 +475,7 @@ describe('the names', () => {
       'quizfarrow', 'soilgantry', 'spadepenny', 'stallquire', 'tallyroost', 'tarewick', 'termtrellis', 'tillcorrie', 'tintlapwing',
       'traymantle', 'wagehithe', 'walkfurlong',
       'chatwherry', 'framecairn', 'glyphwarren', 'lensbollard', 'shiftbramble',
-      'brewcantle', 'bursarkell', 'diskmoraine', 'donorsmew', 'doorlinnet', 'haulnettle', 'inboxtrundle', 'mapsmidden',
+      'brewcantle', 'bursarkell', 'copywrack', 'diskmoraine', 'donorsmew', 'doorlinnet', 'haulnettle', 'inboxtrundle', 'mapsmidden',
       'orderslade', 'payburdock', 'paydrumlin', 'pingclough', 'plotharrier', 'postcarse', 'postwrasse', 'rackwimble',
       'recordcrook', 'rotaheugh', 'sealcrannog', 'sendmullion', 'sensehobble', 'sheetcopple', 'shelfmerle', 'shipsheave',
       'sitehoppet', 'stallpippin', 'stipendhaw', 'tagdarrow', 'tapfurrow', 'ticketgrommet'].sort())
