@@ -24,9 +24,9 @@ import { dirname, join, sep } from 'path'
 import { env } from '../config/env.js'
 import { SpawnLockBusyError, describeSpawnLockOwner } from './daemonSpawnLock.js'
 import { errorKind } from './log.js'
-import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
+import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf, nodeVersionOf } from './nodeRuntime.js'
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
-import { failedNode, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
+import { NODE_TRIES, failedNode, nodeMigration, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
 import { patientDeadline } from './patientExec.js'
 import { removeQuietly } from './removePath.js'
@@ -816,19 +816,33 @@ export function startSelfUpdater(opts: {
     if (toldProtocol !== version) console.log(`[update] ${version} needs pty protocol ${needs}; this machine's host speaks ${host} — waiting for its payload`)
     toldProtocol = version
   }
-  /** The Node [version] moves the daemon to, or null to stay: one at the minimum that has not failed here before. */
-  const nodeToMoveTo = async (ensure: NonNullable<typeof opts.node>['ensure'], version: string): Promise<string | null> => {
+  /**
+   * The Node the build moves the daemon to, or null to stay: one at the minimum that has not failed here before, or one
+   * a rollback moved the daemon off fewer than [NODE_TRIES] times. A rollback cannot tell whether the build or the Node
+   * failed, and the release that moves the Node may be rolled back for its own fault. Each try and each hold is one
+   * line: the pin and the try, nothing else (the log leaves the machine with an export).
+   */
+  const nodeToMoveTo = async ({ ensure, running }: NonNullable<typeof opts.node>): Promise<string | null> => {
     const ensured = await ensure()
     // Whatever comes of it: what `harness status` and the counts compare the daemon's Node with.
     if (ensured.pin !== null) recordNodePin(opts.dir, ensured.pin)
+    const pin = ensured.pin ?? (ensured.node === null ? null : nodeVersionOf(ensured.node))
     const failed = failedNode(opts.dir)
     if (ensured.node !== null && ensured.node === failed) {
-      // The record stands, reason and all, until the manifest offers another Node.
-      console.log(`[update] ${failed} did not hold up here before — ${version} stays on the Node the daemon runs on`)
-      return null
+      const tries = nodeTries(opts.dir, failed)
+      if (nodeMigration(opts.dir) !== 'rolled-back' || tries >= NODE_TRIES) {
+        // The record stands, reason and all, until the manifest offers another Node.
+        console.log(`[update] node-held: ${pin}, after try ${Math.max(tries, 1)} of ${NODE_TRIES}`)
+        return null
+      }
+      // The record stands too: the next rollback counts against this Node.
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+      return ensured.node
     }
     recordNodeMigration(opts.dir, ensured.reason)
-    return ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    const next = ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    if (next !== null && next !== running) console.log(`[update] node-try: ${pin}, try ${nodeTries(opts.dir, next) + 1} of ${NODE_TRIES}`)
+    return next
   }
 
   const now = opts.now ?? Date.now
@@ -902,7 +916,7 @@ export function startSelfUpdater(opts: {
       if (!verified.canaried) {
         // Asked once a build. A canary that could not be written (a full disk) is tried again at the next check, and
         // the Node asked again there fetched its archive each minute while the disk had no room for it.
-        if (verified.node === undefined) verified.node = opts.node ? await nodeToMoveTo(opts.node.ensure, entry.version) : null
+        if (verified.node === undefined) verified.node = opts.node ? await nodeToMoveTo(opts.node) : null
         let next = verified.node
         if (halted) return
         let result = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, next ?? managedNodePath(), verified.inboxBuf)

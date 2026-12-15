@@ -29,8 +29,16 @@ describe('the node migration record', () => {
     expect(nodeMigration(dir)).toBe('manifest-unreachable')
     expect(failedNode(dir)).toBe('/h/runtime/node-v24.22.2-darwin-arm64/bin/node')
     recordNodeMigration(dir, null)
+    // The rollback's count stays (#5431): it is what bounds the tries of that Node.
+    expect({ reason: nodeMigration(dir), failed: failedNode(dir), tries: nodeTries(dir, '/h/runtime/node-v24.22.2-darwin-arm64/bin/node') })
+      .toEqual({ reason: null, failed: null, tries: 1 })
+  })
+
+  it('removes the record when nothing is in it', () => {
+    fresh()
+    recordNodeMigration(dir, 'manifest-unreachable')
+    recordNodeMigration(dir, null)
     expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
-    expect(failedNode(dir)).toBeNull()
   })
 
   it('is cleared by a core that runs on Node 24, and kept by one below it', () => {
@@ -39,7 +47,7 @@ describe('the node migration record', () => {
     settleNodeMigration(dir, '22.23.2')
     expect(nodeMigration(dir)).toBe('rolled-back')
     settleNodeMigration(dir, '24.22.2')
-    expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
+    expect({ reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ reason: null, failed: null })
   })
 
   it('keeps the pin the updater last saw through every outcome, success included', () => {
@@ -56,7 +64,7 @@ describe('the node migration record', () => {
     // Nothing holds the daemon back: the pin is still what the counts compare with.
     recordNodeMigration(dir, null)
     expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ pin: '24.22.3', reason: null, failed: null })
-    expect(Object.keys(JSON.parse(readFileSync(join(dir, NODE_MIGRATION_FILE), 'utf8'))).sort()).toEqual(['at', 'pin'])
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, NODE_MIGRATION_FILE), 'utf8'))).sort()).toEqual(['at', 'pin', 'tried', 'tries'])
   })
 
   // A rollback from one Node 24 to another leaves the core on 24: cleared there, the Node that failed was tried again at
@@ -88,7 +96,7 @@ describe('the node migration record', () => {
     writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.2-darwin-arm64/bin/node' }))
     expect({ pin: nodePin(dir), reason: nodeMigration(dir) }).toEqual({ pin: null, reason: 'rolled-back' })
     settleNodeMigration(dir, '24.22.2')
-    expect(existsSync(join(dir, NODE_MIGRATION_FILE))).toBe(false)
+    expect({ pin: nodePin(dir), reason: nodeMigration(dir), failed: failedNode(dir) }).toEqual({ pin: null, reason: null, failed: null })
   })
 
   it('the save goes through a temporary file renamed onto the target', () => {
@@ -133,7 +141,7 @@ describe('the node migration record', () => {
   // A rollback cannot tell the build from the Node: a Node gets two (#5431). The count outlives the core's start on it,
   // which clears the reason while the build is still on probation, so a third rollback cannot start the count over.
   it('counts the rollbacks of one Node, and keeps the count when a core on the pin settles the record', () => {
-    const dir = tempDir()
+    fresh()
     const v3 = '/h/runtime/node-v24.22.3-darwin-arm64/bin/node'
     recordNodePin(dir, '24.22.3')
     expect(nodeTries(dir, v3)).toBe(0)
@@ -151,7 +159,7 @@ describe('the node migration record', () => {
   })
 
   it('reads a rollback recorded before the count as one try of its Node', () => {
-    const dir = tempDir()
+    fresh()
     writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.3-darwin-arm64/bin/node' }))
     expect(nodeTries(dir, '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')).toBe(1)
   })
