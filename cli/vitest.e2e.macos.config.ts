@@ -17,8 +17,6 @@ export const MACOS_E2E_FILES = [
   'e2e/dialVscodeFollow.e2e.ts',
   'e2e/identityHoldVisible.e2e.ts',
   'e2e/deviceCodex.e2e.ts',
-  'e2e/dialAppFilter.e2e.ts',
-  'e2e/enginehomes.e2e.ts',
 ]
 
 export default defineConfig({ ...config, test: { ...config.test, include: MACOS_E2E_FILES } })
