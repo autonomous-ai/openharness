@@ -33,6 +33,11 @@
   running agents finish and land. Only the leader's next word lifts it.
 - **Replaced:** stay stopped on that item whatever wakes you; only the leader's "resume" restarts it, through Resuming.
   You are free for another item meanwhile, in another worktree.
+- **A wait check.** On Claude Code, a turn that ends while a subagent or a background command still runs creates a
+  one-shot CronCreate job 30 minutes out: "Builder: check what you wait on." Each wake deletes it (CronDelete) and
+  creates it again while something still runs. When it fires, a subagent or command that ended without a notification,
+  or whose output has not grown in 30 minutes, is cut off: start its work again once, as Resuming says (steps 2 and 4).
+  Cut off again: comment on the issue and ping the leader. Codex waits inside its turn and needs none.
 -  **Resuming** (woken after a usage limit, a stop or a crash, or the user starting you again): read the state file in
   each item worktree beside the clone (`git -C <clone> worktree list`); an item it shows replaced stays stopped, and one
   it shows `ready-to-merge` only waits for its merge (Done in phases.md). With one other, tell the leader on its issue
