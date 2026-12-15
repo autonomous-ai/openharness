@@ -27,11 +27,12 @@ Function HarnessMoveInstallFolder
 FunctionEnd
 
 ; The macros below run where the template inserts NSIS_HOOK_PREINSTALL, in its Install section, after it has defined
-; MAINBINARYNAME and BUNDLEID and declared $UpdateMode: a macro's ${...} are read where it is inserted.
+; MAINBINARYNAME, BUNDLEID and VERSION, declared $UpdateMode and included FileFunc.nsh (GetParameters, GetOptions): a
+; macro's ${...} are read where it is inserted.
 
 ; One line in the app's own log, as log.rs writes it: `<UTC time> <text>` in the UTC day's `app-YYYYMMDD.log`, in the
 ; folder the app logs to (its identifier's folder in the local app data, then `logs`). A file that cannot be opened
-; loses the line, as the app's own lines are lost. The installer writes only fixed text and a count of milliseconds, so
+; loses the line, as the app's own lines are lost. The installer writes only fixed text and counts of milliseconds, so
 ; the log's redaction rule (device-app/AGENTS.md) holds without a redaction here.
 Var HarnessLogLine
 !macro HARNESS_LOG _text
@@ -110,6 +111,51 @@ Var HarnessLogLine
   Pop $1
 !macroend
 
+; The one argument the old harness-device.exe is started again with when an update finds it held, in
+; $HarnessHeldArgument: `--update-held=${VERSION},<tries>`. The app (app.rs) then waits for this version as for one
+; whose install failed <tries> times: two checks for one try, then four, eight, up to an hour, so a file held for good
+; costs a growing wait, not a download every half minute. <tries> is 1, or one more than the tries of an
+; `--update-held=` for this same version among the updater's /ARGS, read as the template reads /ARGS: the updater passes
+; there the arguments of the app that started this update, so the count goes on from one held update to the next. It
+; stops at 99, so the text stays bounded. Only this version and a count this macro checked reach the argument: no other
+; text of the command line. The app reads no other argument, so none is passed on. After an update that installs, the
+; template's /R start passes the same /ARGS to the new version, which is then told to wait for its own version:
+; harmless, as no check offers a version that is not newer.
+Var HarnessHeldArgument
+!macro HARNESS_HELD_ARGUMENT
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $2 1
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/ARGS" $1
+  ${IfNot} ${Errors}
+    ${GetOptions} $1 "--update-held=" $0
+    ${IfNot} ${Errors}
+      StrLen $1 "${VERSION},"
+      StrCpy $HarnessHeldArgument $0 $1
+      ${If} $HarnessHeldArgument == "${VERSION},"
+        StrCpy $0 $0 "" $1
+        IntOp $1 $0 + 0
+        ; Only a count written plain: "4", not "04", "4a" or "0x4", which IntOp reads too.
+        ${If} $1 == $0
+        ${AndIf} $1 >= 1
+          ${If} $1 >= 99
+            StrCpy $2 99
+          ${Else}
+            IntOp $2 $1 + 1
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $HarnessHeldArgument "--update-held=${VERSION},$2"
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 ; The updater starts this installer (/UPDATE) and then exits the app, so harness-device.exe can still be held, by the
 ; app still exiting, when the template copies it: Restart Manager finds no app to end, and the copy's "Error opening
 ; file for writing" dialog waits on a person (#5444). So an update first waits, every 250 ms for HARNESS_RELEASE_WAIT_MS
@@ -119,10 +165,12 @@ Var HarnessLogLine
 ; handles by clearing the flag, ends the wait at once and the template carries on as before. Only an update waits: in
 ; any other install a held file is an app that runs, which Restart Manager offers to end at once. A fresh install has no
 ; file to wait on.
-; Still held past the wait, the update fails with one coded line in the app's log and the old version left working: the
-; old harness-device.exe is untouched and started again unless it runs, so the app, which checks for updates as it
-; starts, tries again. It quits with no page or dialog, so nothing waits on a person, and ends nothing. Every update
-; that waited logs how long, to set the bound from.
+; Still held past the wait, by Harness Device itself, which runs from harness-device.exe hung or slow to exit, the
+; template's Restart Manager step that follows ends it, as it did before the wait, and the install goes on: one line
+; says so. Held by another program, the update fails with one coded line in the app's log and the old version left
+; working: the old harness-device.exe is untouched and started again, with HARNESS_HELD_ARGUMENT, so the app, which
+; checks for updates as it starts, tries again once its wait for this version is over. It quits with no page or
+; dialog, so nothing waits on a person, and ends nothing. Every update that waited logs how long, to set the bound from.
 !define HARNESS_RELEASE_WAIT_MS 30000
 !macro HARNESS_WAIT_FOR_MAIN_BINARY
   ${If} $UpdateMode = 1
@@ -162,14 +210,18 @@ Var HarnessLogLine
       IntOp $3 $3 - $1
       !insertmacro HARNESS_LOG "update: waited $3 ms for ${MAINBINARYNAME}.exe"
     ${EndIf}
+    ; $3 is the wait's length: it ran out, so it waited.
     ${If} $4 = 0
-      !insertmacro HARNESS_LOG "update: install failed: ${MAINBINARYNAME}.exe held (code update-held)"
       !insertmacro HARNESS_MAIN_BINARY_RUNS
-      ${If} $0 = 0
-        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+      ${If} $0 = 1
+        !insertmacro HARNESS_LOG "update: ${MAINBINARYNAME}.exe still runs after $3 ms; Restart Manager ends it"
+      ${Else}
+        !insertmacro HARNESS_LOG "update: install failed: ${MAINBINARYNAME}.exe held (code update-held)"
+        !insertmacro HARNESS_HELD_ARGUMENT
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$HarnessHeldArgument"
+        SetErrorLevel 2
+        Quit
       ${EndIf}
-      SetErrorLevel 2
-      Quit
     ${EndIf}
     Pop $4
     Pop $3

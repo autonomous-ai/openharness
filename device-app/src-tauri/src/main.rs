@@ -208,13 +208,14 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
     }
 
-    let (app, first) = App::new(
+    let (mut app, mut first) = App::new(
         saved,
         runner.find_cli(),
         SystemDesktopApp.installed(),
         clock.now(),
         harness_device::update::install_exits_app(),
     );
+    first.extend(app.launched(&std::env::args_os().skip(1).collect::<Vec<_>>()));
     let looping = handle.clone();
     thread::spawn(move || run_loop(&looping, &log, app, &runner, first, queue));
 

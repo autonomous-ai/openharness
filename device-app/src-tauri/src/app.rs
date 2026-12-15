@@ -8,6 +8,8 @@ use crate::types::{
     Action, AppState, AppUpdate, CliState, Daemon, Effect, Event, LoginEvent, LogsExport, MenuAction, MenuItem,
     NotifyMode, Phase, Saved, Screen, UpdateFailure, View,
 };
+use crate::update::plain_version;
+use std::ffi::OsString;
 
 /// The menu reads the account and the CLI's version again at most this often.
 const READ_EVERY_SECS: u64 = 60;
@@ -21,6 +23,9 @@ const CHECK_EVERY_SECS: u64 = 60;
 
 /// The longest a version whose download, signature or install failed waits to be tried again.
 const RETRY_MAX_SECS: u64 = 3_600;
+
+/// The one launch argument the app reads, from its Windows installer (installer-hooks.nsh).
+const HELD_ARGUMENT: &str = "--update-held=";
 
 /// Where a person whose app cannot replace itself gets the new one. Fixed: nothing of the manifest reaches `open`.
 const DEVICE_PAGE: &str = "https://harness.autonomous.ai/device";
@@ -142,6 +147,29 @@ impl App {
         self.apply(event, &mut effects);
         self.send_menu(&mut effects);
         effects
+    }
+
+    /// The launch's arguments, after the program's own path. The app reads one, which only its Windows installer
+    /// passes: `--update-held=<version>,<tries>` when an update found harness-device.exe held, installed nothing and
+    /// started this app again (installer-hooks.nsh). That version then waits as one whose install failed `tries` times,
+    /// from this start, so a file held for good costs a growing wait, not a download every half minute; a newer version
+    /// is tried at once. An installer that did install passes the same argument on to the version it installed, which
+    /// is then told to wait for itself: harmless, as no check offers a version that is not newer. Anything else is
+    /// ignored and said once, without its text.
+    pub fn launched(&mut self, args: &[OsString]) -> Vec<Effect> {
+        let held = match args {
+            [arg] => arg.to_str().and_then(held_argument),
+            _ => None,
+        };
+        match held {
+            Some((version, tries)) => {
+                let line = format!("update: held {version} (try {tries}), retry after {} s", retry_wait(tries));
+                self.failed = Some(Failed { version, tries, at: self.now });
+                vec![Effect::Log(line)]
+            }
+            None if args.is_empty() => Vec::new(),
+            None => vec![Effect::Log("update: ignored launch argument".into())],
+        }
     }
 
     /// The binary keeps the view each Show hands it; only the tests ask the rules.
@@ -354,8 +382,7 @@ impl App {
                 // two checks, then four, eight, up to an hour, as the CLI's updater waits on a build it refused. A
                 // newer version is tried at once.
                 if let Some(failed) = self.failed.as_ref().filter(|failed| failed.version == version) {
-                    let wait = (CHECK_EVERY_SECS << failed.tries.min(6)).min(RETRY_MAX_SECS);
-                    if self.now.abs_diff(failed.at) < wait {
+                    if self.now.abs_diff(failed.at) < retry_wait(failed.tries) {
                         self.updating = false;
                         return;
                     }
@@ -671,6 +698,23 @@ struct Failed {
     version: String,
     tries: u32,
     at: u64,
+}
+
+/// How long a version that failed `tries` times waits: two checks, then four, eight, up to an hour.
+fn retry_wait(tries: u32) -> u64 {
+    (CHECK_EVERY_SECS << tries.min(6)).min(RETRY_MAX_SECS)
+}
+
+/// `--update-held=<version>,<tries>` and nothing else: a version as the manifest's (X.Y.Z, `plain_version`), and tries
+/// from 1 to 99 written plain, as the installer writes them. None for any other text.
+pub fn held_argument(arg: &str) -> Option<(String, u32)> {
+    let (version, tries) = arg.strip_prefix(HELD_ARGUMENT)?.split_once(',')?;
+    let plain =
+        matches!(tries.len(), 1 | 2) && !tries.starts_with('0') && tries.bytes().all(|byte| byte.is_ascii_digit());
+    if !plain {
+        return None;
+    }
+    Some((plain_version(version)?, tries.parse().ok()?))
 }
 
 fn screen_at(screen: Screen, phase: Phase, lines: Vec<String>) -> View {
