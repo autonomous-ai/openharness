@@ -102,12 +102,12 @@ describe('closing agents no window shows', () => {
 
   describe('what an agent is doing', () => {
     it('uses the registry and turn holds when the core has no separate native recovery gate', async () => {
-      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toBe('idle')
+      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toEqual({ activity: 'idle', dialog: null })
     })
 
     it('reads its newest lines first, then its screen, its turn and whether it is asking', async () => {
       const { deps, close } = setup()
-      expect(await close.activity(row())).toBe('idle')
+      expect(await close.activity(row())).toEqual({ activity: 'idle', dialog: null })
       expect(deps.watcher.pollSession).toHaveBeenCalledWith('s1')
       expect(deps.captureTerminal).toHaveBeenCalledWith('a1', 80)
       expect(deps.sessionTurnState).toHaveBeenCalledWith('s1')
@@ -131,7 +131,8 @@ describe('closing agents no window shows', () => {
       expect(await at({ readScreen: vi.fn(async () => null), openQuestions: { has: vi.fn(() => true) } }))
         .toEqual({ activity: 'needs_input', dialog: null })
       expect(await at({ sessionTurnState: vi.fn(() => true) })).toEqual({ activity: 'working', dialog: null })
-      expect(await at({})).toEqual({ activity: 'idle', dialog: null })
+      // A screen with no composer it knows is unknown, and still no dialog.
+      expect(await at({})).toEqual({ activity: 'unknown', dialog: null })
     })
 
     it('with no session yet, has no lines to read', async () => {
@@ -146,7 +147,7 @@ describe('closing agents no window shows', () => {
       const pollSession = vi.fn().mockRejectedValueOnce(Object.assign(new Error(code), { code })).mockResolvedValue(undefined)
       const session = row({ engine: 'codex' })
       const { deps, close } = setup({ watcher: { pollSession } as unknown as ClosingDeps['watcher'] }, [], session)
-      expect(await close.activity(session)).toBe('idle')
+      expect(await close.activity(session)).toEqual({ activity: 'idle', dialog: null })
       expect(deps.engineReady).toHaveBeenCalledWith('codex', CLOSE_READ_RECONNECT_MS)
       expect(pollSession).toHaveBeenCalledTimes(2)
     })

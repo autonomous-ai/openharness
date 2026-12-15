@@ -72,7 +72,7 @@ beforeEach(async () => {
   const checkpoints = new SessionCheckpointStore(checkpointDirectory)
   service = new CloseAgentService({
     registry, stop, changed: vi.fn(),
-    activity: async session => inspectCloseActivity(session, screen, undefined, false),
+    activity: async session => ({ activity: inspectCloseActivity(session, screen, undefined, false), dialog: null }),
     checkpoint: (session, phase) => checkpoints.save(session, { screen: phase === 'before' ? screen : null }),
   })
 })

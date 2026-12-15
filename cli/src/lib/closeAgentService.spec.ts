@@ -39,7 +39,7 @@ beforeEach(async () => {
   mkdirSync(join(home, 'sessions'), { recursive: true })
   Object.assign(row, { codexHome: home, transcriptPath: join(home, 'sessions', 'history.jsonl') })
   writeFileSync(row.transcriptPath!, '{"history":"fixture"}\n')
-  deps = { registry, now: () => time, activity: vi.fn(async (): Promise<CloseActivity> => 'idle'), checkpoint: vi.fn(async () => {}),
+  deps = { registry, now: () => time, activity: vi.fn(async (): Promise<Inspected> => seen('idle')), checkpoint: vi.fn(async () => {}),
     changed: vi.fn(), stop: vi.fn(async (id, options) => {
       await options.checkpoint?.(row, 'before')
       await options.beforeStop?.(row)
@@ -64,7 +64,7 @@ it('backs up an idle session before stopping, without treating a tab switch as C
   expect(deps.activity).toHaveBeenCalledTimes(2)
 })
 it.each<CloseActivity>(['working', 'needs_input', 'draft', 'unknown'])('leaves %s work alive until explicitly approved', async activity => {
-  vi.mocked(deps.activity).mockResolvedValue(activity)
+  vi.mocked(deps.activity).mockResolvedValue(seen(activity))
   expect(await service.request(request('inspect'))).toEqual({ activity })
   expect(await service.request(request())).toEqual({ error: 'SESSION_NOT_IDLE', activity })
   expect(deps.stop).not.toHaveBeenCalled()
@@ -80,7 +80,7 @@ it.each(['session', 'creation'] as const)('rejects an outdated %s before reading
   expect(deps.stop).not.toHaveBeenCalled()
 })
 it('rechecks activity after the checkpoint so newly started work stays alive', async () => {
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockResolvedValue(seen('working'))
   expect(await service.request(request())).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
   expect(registry.byAgent(row.agentId)).toBe(row)
 })
@@ -167,7 +167,7 @@ it('a new local tab cancels cleanup at the final process fence', async () => {
 })
 it('an explicitly reviewed cleanup closes unknown activity through the history checkpoint', async () => {
   deps.openTabs = { isHidden: () => true, assertHidden: vi.fn(async () => {}) }
-  vi.mocked(deps.activity).mockResolvedValue('unknown')
+  vi.mocked(deps.activity).mockResolvedValue(seen('unknown'))
   expect(await service.request({ ...request('now'), onlyIfHidden: true })).toEqual({ closed: true })
   expect(deps.checkpoint).toHaveBeenCalledOnce()
   expect(deps.openTabs.assertHidden).toHaveBeenCalledTimes(2)
@@ -185,13 +185,13 @@ it('joins repeated clicks and cancels a pending close when reopened during its b
 })
 // Two windows on one agent (e2e/windows.e2e.ts): a request is answered by a job of its own kind only.
 it('a close asked for while another window\'s inspect is still reading is carried out, and each is answered for itself', async () => {
-  let read!: (activity: CloseActivity) => void
+  let read!: (seen: Inspected) => void
   vi.mocked(deps.activity).mockImplementationOnce(() => new Promise(resolve => { read = resolve }))
   const inspecting = service.request(request('inspect'))
   await vi.waitFor(() => expect(read).toBeTypeOf('function'))
   const closing = service.request(request('now'))
   expect(closing).not.toBe(inspecting)
-  read('idle')
+  read(seen('idle'))
   expect(await inspecting).toEqual({ activity: 'idle' })
   expect(await closing).toEqual({ closed: true })
   expect(registry.byAgent(row.agentId)).toBeUndefined()
@@ -242,12 +242,12 @@ it('an inspect of one already closed, the same conversation, is closed', async (
   expect(deps.activity).toHaveBeenCalledOnce()
 })
 it('a close now asked for while a close after the task is being planned closes now', async () => {
-  let read!: (activity: CloseActivity) => void
+  let read!: (seen: Inspected) => void
   vi.mocked(deps.activity).mockImplementationOnce(() => new Promise(resolve => { read = resolve }))
   const deferring = service.request(request('after_task'))
   await vi.waitFor(() => expect(read).toBeTypeOf('function'))
   const closing = service.request(request('now'))
-  read('working')
+  read(seen('working'))
   expect(await deferring).toEqual({ deferred: true })
   expect(await closing).toEqual({ closed: true })
   expect(deps.stop).toHaveBeenCalledOnce()
@@ -265,7 +265,7 @@ it('a person\'s own close is not answered by a cleanup that finds the agent on s
   expect(await closing).toEqual({ closed: true })
 })
 it('persists a deferred close, survives a daemon restart and waits for sustained idle', async () => {
-  vi.mocked(deps.activity).mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValue(seen('working'))
   expect(await service.request(request('after_task'))).toEqual({ deferred: true })
   const plan = row.closePlan!
   expect(plan.state).toBe('waiting')
@@ -278,7 +278,7 @@ it('persists a deferred close, survives a daemon restart and waits for sustained
   expect(row.closePlan?.id).toBe(plan.id)
   service = new CloseAgentService(deps)
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('idle')
+  vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
   time += 5_000
@@ -362,11 +362,11 @@ it('keeps questions and subsequent turns alive during a deferred close', async (
   await service.request(request('after_task'))
   await service.tick()
   time += 5_000
-  vi.mocked(deps.activity).mockResolvedValue('needs_input')
+  vi.mocked(deps.activity).mockResolvedValue(seen('needs_input'))
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValue(seen('working'))
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('idle')
+  vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
   time += 5_000
@@ -488,7 +488,7 @@ it.each(['claude', 'codex'] as const)('closes an unused %s chat only after savin
   const screen = unusedScreens[engine]
   const directory = join(env.ADAPTER_DATA_DIR, 'unused-checkpoints', row.agentId)
   const store = new SessionCheckpointStore(directory)
-  deps.activity = vi.fn(async () => inspectCloseActivity(row, screen, undefined, false))
+  deps.activity = vi.fn(async () => seen(inspectCloseActivity(row, screen, undefined, false)))
   deps.checkpoint = vi.fn((s, phase) => store.save(s, { screen: phase === 'before' ? screen : null }))
   deps.stop = vi.fn(async (id, options) => {
     await options.checkpoint!(row, 'before')
@@ -537,7 +537,7 @@ it.each([
 
 it.each(['working', 'draft', 'unknown'] as const)('retains an unused chat that becomes %s while saving', async activity => {
   Object.assign(row, { sessionId: '', transcriptPath: null })
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockResolvedValue(activity)
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockResolvedValue(seen(activity))
   expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity })
   expect(registry.byAgent(row.agentId)).toBe(row)
 })
@@ -611,7 +611,7 @@ it('rejects a disposed service and a target replaced while reading activity', as
   service.dispose()
   expect(await service.request(request('inspect'))).toEqual({ error: 'AGENT_CHANGED' })
   service = new CloseAgentService(deps)
-  vi.mocked(deps.activity).mockImplementation(async () => { row.processIdentity!.pid++; return 'idle' })
+  vi.mocked(deps.activity).mockImplementation(async () => { row.processIdentity!.pid++; return seen('idle') })
   expect(await service.request(request('inspect'))).toEqual({ error: 'AGENT_CHANGED' })
   expect(deps.stop).not.toHaveBeenCalled()
 })
@@ -621,7 +621,7 @@ it('never automatically closes a shell on an empty composer alone', async () => 
   expect(deps.stop).not.toHaveBeenCalled()
 })
 it('retains the pane if cancellation arrives during the final activity check', async () => {
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockImplementationOnce(async () => { await service.cancel(row.agentId); return 'idle' })
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockImplementationOnce(async () => { await service.cancel(row.agentId); return seen('idle') })
   expect((await service.request(request())).error).toBe('CLOSE_FAILED')
   expect(registry.byAgent(row.agentId)).toBeTruthy()
 })
@@ -631,7 +631,7 @@ it('returns a useful error when storage throws a non-Error value', async () => {
 })
 it('does not stop a cancelled deferred plan after its activity read finishes', async () => {
   await service.request(request('after_task'))
-  vi.mocked(deps.activity).mockImplementationOnce(async () => { await service.cancel(row.agentId); return 'idle' })
+  vi.mocked(deps.activity).mockImplementationOnce(async () => { await service.cancel(row.agentId); return seen('idle') })
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
 })
@@ -708,7 +708,7 @@ describe('a close of a harness still starting', () => {
     expect(await service.request(request('now'))).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
     vi.mocked(deps.atStartupQuestion).mockResolvedValue(true)
     // Not on a close once idle: one at a question waits for the person.
-    vi.mocked(deps.activity).mockResolvedValue('needs_input')
+    vi.mocked(deps.activity).mockResolvedValue(seen('needs_input'))
     expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'needs_input' })
     expect(await service.request(request('now'))).toEqual({ closed: true, withoutConversation: true })
     expect(registry.byAgent(row.agentId)).toBeUndefined()
@@ -731,9 +731,9 @@ describe('a close of a harness still starting', () => {
       if (!options.withoutConversation) throw held()
       ;(await removeRegistryAgent(registry, id))
     })
-    vi.mocked(deps.activity).mockResolvedValue('working')
+    vi.mocked(deps.activity).mockResolvedValue(seen('working'))
     expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
-    vi.mocked(deps.activity).mockResolvedValue('idle')
+    vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
     // A stop that saved no record and never says it went without a conversation is answered as before.
     expect(await service.request(request('idle'))).toEqual({ closed: true })
   })
@@ -960,12 +960,12 @@ describe('background commands', () => {
   it('an inspect of an idle harness says how many it runs, and of any other says nothing', async () => {
     const { svc, backgroundCommands } = withCount(async () => 2)
     expect(await svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: 2 })
-    vi.mocked(deps.activity).mockResolvedValue('working')
+    vi.mocked(deps.activity).mockResolvedValue(seen('working'))
     expect(await svc.request(request('inspect'))).toEqual({ activity: 'working' })
     expect(backgroundCommands).toHaveBeenCalledTimes(1)
     // No reader (a build without one), no field; a reader that fails is unknown.
     expect(await service.request(request('inspect'))).toEqual({ activity: 'working' })
-    vi.mocked(deps.activity).mockResolvedValue('idle')
+    vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
     expect(await service.request(request('inspect'))).toEqual({ activity: 'idle' })
     expect(await withCount(async () => { throw new Error('ps') }).svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: null })
   })

@@ -422,7 +422,7 @@ it('completes Close when the lost live reader recovers while the original proces
   }
   const streams = createOtherStreams(readerDeps)
   const checkpoint = vi.fn(async () => {})
-  const close = new CloseAgentService({ registry, activity: async () => 'idle', checkpoint,
+  const close = new CloseAgentService({ registry, activity: async () => ({ activity: 'idle', dialog: null }), checkpoint,
     changed: vi.fn(), stop: createStopAgentService(deps) })
   const signal = vi.fn()
   setAgentSignaller(signal)
