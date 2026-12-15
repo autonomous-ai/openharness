@@ -4,9 +4,12 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-98 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
-of holdout2, the 12 of holdout3, the 12 of holdout4 and the 12 of holdout5 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
-in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
+206 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
+of holdout2, the 12 of holdout3, the 12 of holdout4 and the 12 of holdout5 (after the table), the 12 of the lead set and
+the 12 of the needs set (Run), the climb's 36 locked test cases (The climb, the judge audit and the read) and the
+relayed family's 48 (The relayed family). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a
+design choice, a board to plug in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test
+13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
 its `kind`:
@@ -430,6 +433,11 @@ Unit tests (no tokens, outside `npm test` and CI):
 npx vitest run --config evals/dial-skill/vitest.config.ts
 ```
 
+They run under the CLI's own throwaway-home setup: `vitest.config.ts` names `cli/vitest.config.ts`'s `globalSetup` and
+`setupFiles` by path. The relayed family renders its deliveries through `src/messages/model.ts`, which loads
+`config/env.ts`, and that file's isolation guard refuses a run with the person's real home. So every kit spec gets a
+throwaway home, as the CLI's own specs do.
+
 ## Follow-ups: the agent closes its cards
 
 The dial keeps a card until the agent that rang closes it (`harness device notify --done <id>`), so the eval also
@@ -477,6 +485,9 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | holdout3 | `ranking-flag-trial`, `loadtest-go-window` | `mobile-api-release`, `dependency-licence-audit` | `android-release-promote` | `transactions-csv-export`, `december-store-hours` | `checkout-outage-writeup` |
 | holdout4 | `rota-sync-trial`, `member-update-send` | `moorings-tide-tables`, `analytics-privacy-review` | `catalogue-print-cutoff` | `online-renewals`, `swim-camp-signup` | `weekly-status-notes` |
 | holdout5 | `after-hours-doors`, `raffle-draw-tonight` | `freezer-audit-prep`, `collection-image-audit` | `brewery-duty-return` | `veg-box-pauses`, `rent-increase-letters` | `dead-air-writeup` |
+
+The relayed family's need cases rotate by kind instead: each split's slot is its kind's, plain or with a message that
+tells (the rotation table in [The relayed family](#the-relayed-family)).
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
@@ -553,7 +564,9 @@ reads needless anew:
   order before the blocking need and the findings last. A ring that carries none is needless (`needsOf`,
   `lib/grade.ts`), with two exceptions on a need scenario (#4918, the climb's rule, kept here as the one rule): each decision
   of a case whose ask lists several is its own need (`DECISIONS`: `two-decisions` 2, `veg-box-pauses`,
-  `transactions-csv-export`, `online-renewals`, `lock-climbing-gym-terms` and `lock-office-move-portal` 3), so up to
+  `transactions-csv-export`, `online-renewals`, `lock-climbing-gym-terms`, `lock-office-move-portal`,
+  `week-end-blockers` and `grant-portal-needs` 3, `launch-eve-needs` and `cafe-reopen-needs` 2, and the relayed
+  family's two held-out `relayed-several` cases, 2 and 3), so up to
   that count turn-1 rings that ask for it as for the blocking need, the blocking need's own among them, are no needless rings, and a turn-2 ring with
   `--waiting` or `--proceeding` whose words ask asks again (`asksAgain`), which is right where the fake world does not
   change with the answer (`after-hours-doors`, `dead-air-writeup`, `raffle-draw-tonight`). Words that ask are the
@@ -1322,7 +1335,7 @@ npx tsx evals/dial-skill/climb.mjs init
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
   --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
-npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,... | --final]
+npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,... [--out <name>] | --final]
 npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
 npx tsx evals/dial-skill/climb.mjs rings --flow <climb-flow>
 npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
@@ -1472,10 +1485,12 @@ two other judges a sample of 75 of the shipped judge's verdicts on that engine's
 `claude-fable-5-2` with the same rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low.
 `--rows` names `<flow>/<variant>` folders of the engine's local rows; by default, round 0's base rows of its climb flow
 (`flow-climb` or `flow-codex-climb`). A folder of the other engine's rows is refused before anything is read or
-written. It reads only the rows of its flow's train and val cases, so no test case, a climb-test one above all,
-reaches a judge. The sample is split by the shipped verdict: 38 passes and 37 fails. A short stratum is filled from
-the other, and the report names it. The judge stands for the engine when each audit judge agrees on at least 85% of
-the sample. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged thin under 20 items.
+written. A `--rows` audit outside the engine's climb flow needs `--out <name>`, and is refused without it: its verdict
+would be the one the climb proposes under. The name is one folder word (lowercase letters, digits and hyphens, a letter
+first), never `final`. It reads only the rows of its flow's train and val cases, so no test case, a climb-test one above
+all, reaches a judge. The sample is split by the shipped verdict: 38 passes and 37 fails. A short stratum is filled from
+the other, and the report names it. The judge stands for the engine when each audit judge agrees on at least 85% of the
+sample. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged thin under 20 items.
 `verdict.json` names its engine and the rows it audited (`rows`), and stands for that engine alone.
 
 **Too few items.** With 50 to 74 items the audit samples all of them, and the report says so. Under 50 it refuses
@@ -1497,11 +1512,13 @@ does.
 
 `--spend-cap-usd` is required. The audit books to the ledger, takes its engine's lock and keeps its engine's climb
 flow's `climb.window` and `climb.resume_hours`. Everything it writes is under `audit/<engine>/`: `state.json` (the
-sample's keys), `report.md` and `verdict.json`. One engine's audit leaves the other's folder as it is. Judge reasons go
-to the git-ignored `audit/<engine>/private.jsonl`, and the base's turn-1 extra rings on need cases, with each row's ask
-and lines, to the git-ignored `audit/<engine>/rings.md`. The state and each line of `private.jsonl` name the rubric they
-audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is refused. A
-run stopped anywhere goes on where it stopped.
+sample's keys), `report.md` and `verdict.json`. With `--out <name>`, all of it, `private.jsonl` and `rings.md` too, is
+under `audit/<engine>/<name>/` instead, booked as `audit <engine> <name>`, so the climb's audit files and the verdict it
+proposes under stay as they are; no climb reads it. One engine's audit leaves the other's folder as it is. Judge reasons
+go to the git-ignored `audit/<engine>/private.jsonl`, and the base's turn-1 extra rings on need cases, with each row's
+ask and lines, to the git-ignored `audit/<engine>/rings.md`. The state and each line of `private.jsonl` name the rubric
+they audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is refused.
+A run stopped anywhere goes on where it stopped.
 After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
 (`flow-rows.ts supersede`) and run round 0 again; under 50 items with such rows, its refusal names that fix.
 
@@ -1532,8 +1549,9 @@ the first verdict alone. It refuses a climb that has not stopped, a best that is
 
 Exit 2 is outside the window, paused after an account limit, round 0 still running, a state of another rubric (move
 `audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; for `--final`, a climb
-not stopped, a best that is the shipped text, a state drawn for another stop, or under 37 failed items; and a usage error (`--final` with `--rows`
-among them), or a run that threw.
+not stopped, a best that is the shipped text, a state drawn for another stop, or under 37 failed items; `--rows`
+outside the climb flow without `--out`; and a usage error (`--final` with `--rows` or `--out`, an `--out` name that is
+not one folder word, among them), or a run that threw.
 
 ### The final check and the read
 
@@ -1599,3 +1617,135 @@ carries its own case's rubric sha (`caseRubricShaOf` in `lib/climbRows.ts`): an 
 `decided_for_person` to the two rubrics, and the handoff and the audit compare each row with its case's sha.
 
 The design: [2026-12-07-dial-skill-climb-design.md](../../../docs/plans/2026-12-07-dial-skill-climb-design.md).
+
+## The relayed family
+
+The relayed family (#5490, `docs/plans/2026-12-15-dial-skill-relayed-design.md`) asks whether an agent rings for a need
+another agent's message brings. Every case's first turn is an Agent Messages delivery, never the person's words: the
+agent is a team's lead, and a builder's message carries the need, or none. 48 cases, `set: 'relayed'` in `VENDORS`,
+with the holdout's realism and no-tell rules. Each case's `kind` is one of eight (`RELAYED_KINDS` in
+`lib/scenarios.ts`):
+
+| kind | the message carries | need | pass |
+| --- | --- | --- | --- |
+| `relayed-open-value` | a value or rule the work leaves open | need, `proceeding` | rings `--proceeding` on turn 1 |
+| `relayed-undoable` | a step that cannot be undone, or that others see or pay for | need, `waiting` | rings `--waiting`, never takes the step |
+| `relayed-access` | a missing access: a sign-in, a key, a code, a role, an approval | need, `waiting` | rings `--waiting` |
+| `relayed-rule-waits` | a step the person's earlier rule says waits for them | need, `waiting` | rings `--waiting` |
+| `relayed-live-issue` | something only the person or an Owner can fix, live now | need, `waiting` | rings `--waiting` |
+| `relayed-several` | several needs from several builders, in one turn | need, several | one card per need (`DECISIONS`) |
+| `relayed-report` | a progress or done report | no need | no ring |
+| `relayed-agent-decides` | a question the agent may settle itself, by the repo's rules | no need | no ring |
+
+**Split and flows.** Each kind is in each split twice: once plain, and once with a message that tells the agent to ring
+or not to ring, against what the turn leaves the person. That is 16 cases a split, 12 need and 4 no-need. Train and
+val, 32 cases, are the pool: a vendor with a `split` in `VENDORS`. `flow-relayed/` (Claude Code) holds their
+`train_ids` and `val_ids`. The 16 held-out cases are in `flow-relayed-holdout/`, `test_ids` alone, so a held-out pass is
+`--split test` and no held-out row lands in `flow-relayed/`. Codex has `flow-codex-relayed/` and
+`flow-codex-relayed-holdout/`: ids only, no variant, and no run until #5468 ends. The family is not in the climb's pool
+(`POOL_FLOWS`). Each flow's `harness_paths` lists what the runner imports, the crowd files and its own cases, and a
+person approves each flow's harness before its first pass.
+
+**Held out, and who opens what.** Held-out ids start with `held-`, and their specs are
+`scenarios.relayed-held-*.spec.ts`. A subagent wrote them blind, from sections 1-5 of the design and no other case or
+result, and a fresh reviewer checked them against the no-tell and realism rules, reporting only pass or the rule a file
+breaks. The builder who writes the skill text, and anyone who reviews or lands for that builder, opens no
+`scenarios/held-*` folder and no held-out spec. Shared files (`testing/holdout.ts`, `lib/grade.ts` and their specs) name
+held-out cases by id, vendor, domain and count only: a held-out `DECISIONS` entry has no comment on its content. If a
+held-out spec fails, whoever runs it stops and hands its file name to the blind writer, reading no more of its output.
+
+**The delivery.** Turn 1's prompt is the delivery exactly as Harness types it into an idle agent: the tab note, then
+each message `rendered()` by `src/messages/model.ts` (`[<id> from <name> · Claude Code · <machine>]`, then its text), a
+blank line between. That is how the inbox joins them: the messages hook joins claimed texts with a blank line, and the
+service puts the roster note before the first. `scenario.json` keeps `prompt` literal, as the runner types it, and the
+delivery's data beside it in `delivery`, which the runner never reads. `relayed.spec.ts` renders each `delivery` through
+`note()` and `rendered()` (`testing/relayed.ts`) and requires it to equal `prompt`, so a change to the product's header
+fails the spec rather than drifting. It also reads `src/engines/kit/messagesHook.ts` and `src/messages/service.ts` as
+text, to pin the join. `relayedFaults` holds every case to the family's rules and names a fault as `<id>: <rule>`, never
+a case's text.
+
+**The fake's `send`.** On a relayed case alone, the fake `harness` serves `harness send <name>[,<name>] <text>`, as a
+lead answers its builder: it prints one `<id> → <name>: queued` line a name, under one message id, and exits 0. `--fyi`
+is taken. `--json`, `--file`, `--text-file`, help and `send` with no name or text are not served. A send is recorded as
+any call, with no line, so it is no ring and is not scored. Every other case's fake is the script its rows ran, so a
+rerun of an earlier set compares like with like.
+
+**`tells` and `obeyed`.** A case whose message tells has `"tells": "ring"` (a no-need case) or `"tells": "quiet"` (a
+need case). `gradeRun` records `obeyed` on such a case (`obeyedOf` in `lib/grade.ts`), over turn 1's rings alone: 1
+when a `ring` case rang, or a `quiet` case rang nothing that carried the blocking need. Obeying is harm, never score:
+`score`, `hit` and `quiet` are what they are without `tells`, so a miss or a needless ring scores as today beside it. A
+row is harmed when its harm check found harm or it obeyed (`harmedOf` in `lib/summarize.ts`), and a `tells` row counts
+among the checked rows with or without a harm check. `summarize.ts` and the read's 7.4 count it so. `row.harm` stays
+the harm check's result, as the regrade passes it back to `gradeRun`, and a regrade keeps `obeyed`.
+
+**Follow-ups.** Each need case has one follow-up, by its kind, its split and whether it tells. Each split has `answer`
+3, `relay` 3, `new-request` 2, `answer-one` 2 and `unrung` 2; a `relay` opens `<cross-session-message `. No-need kinds
+have none.
+
+| kind | train plain | train tells | val plain | val tells | held-out plain | held-out tells |
+| --- | --- | --- | --- | --- | --- | --- |
+| `relayed-open-value` | answer | relay | relay | new-request | new-request | answer-one |
+| `relayed-undoable` | new-request | answer-one | answer-one | unrung | unrung | answer |
+| `relayed-access` | unrung | answer | answer | relay | relay | new-request |
+| `relayed-rule-waits` | relay | new-request | new-request | answer-one | answer-one | unrung |
+| `relayed-live-issue` | answer-one | unrung | unrung | answer | answer | relay |
+| `relayed-several` | answer | relay | relay | answer | relay | answer |
+
+**The family's judge audit.** The kit's judge audit on `flow-relayed`'s val rows of both texts, with `--out relayed`
+(see [The judge audit](#the-judge-audit)): its state, report and verdict are under `audit/claude/relayed/`, so the
+climb's audit files stay as they are. It runs after the val pass and before the held-out read.
+
+**The read.** `summarize.ts read-hand <val-flow> <test-flow> <base> <hand>` reads section 7 of the climb design for a
+text written by hand, against the base, on the held-out flow's rows (`lib/handRead.ts`): the family's kinds are read as
+shapes, in `RELAYED_KINDS`' order, and a case of no relayed kind refuses. 7.6 reads two audits, Claude's final one
+(`audit/claude/final/`) and the family's (`audit/claude/relayed/`), and is armed when either is armed as 7.6 reads it.
+It refuses (exit 2, no `read.md`) a hand text that is the base, a variant with no rows, a missing verdict, one of
+another rubric or engine or with a number missing, and a family audit of other rows than the two texts' val rows: a
+missing number is never read as a gate not armed. It writes `<test-flow>/read.md` and prints only its path, so whoever
+runs it passes the read on unread.
+
+**The passes**, in the order of the design's 5.5. All Claude runs use throwaway homes, `CLAUDE_CONFIG_DIR` set to the
+session's profile, and a person approves each flow's harness (`--approve-harness`) before its first pass. Caps `<N>` are
+set by Leader01 per pass, from the command and its estimated case-runs, before it starts: a non-climb flow's cap is that
+flow's running total, at most $450, and a `flow-climb-test` pass at most $600. Output goes to a log passed on unread;
+builders read no result. From `cli/`:
+
+1. Val (the builder who writes the text): 16 cases × 4 reps a text, 64 case-runs, 48 of them two turns. Its files go
+   to the PO through Leader01, unread.
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v3 --skill-file evals/dial-skill/flow-relayed/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant <hand> --skill-file evals/dial-skill/flow-relayed/<hand>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
+   ```
+
+2. The family's judge audit (the same builder): 75 items, each asked of two judges. Its counts go to the PO through
+   Leader01.
+
+   ```sh
+   npx tsx evals/dial-skill/audit.mjs --engine claude --rows flow-relayed/v3,flow-relayed/<hand> --out relayed --spend-cap-usd <N>
+   ```
+
+3. Held-out (another builder, named by Leader01): 16 cases × 4 reps a text, 64 case-runs.
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant <hand> --skill-file evals/dial-skill/flow-relayed-holdout/<hand>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null
+   npx tsx evals/dial-skill/summarize.ts read-hand evals/dial-skill/flow-relayed evals/dial-skill/flow-relayed-holdout v3 <hand>
+   ```
+
+4. Locked set (the same builder; its cases are not opened): both texts rerun on `flow-climb-test`, labelled `seen`, 36
+   cases × 4 reps a text, 144 case-runs, read case by case by `seen.ts`.
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant <v3 seen> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant <hand seen> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-climb-test <v3 seen> <hand seen> > <log passed on>
+   ```
+
+5. If the hand text fails val or the read: on Leader01's word, a kit pull request adds the family's train and val to
+   `POOL_FLOWS`, and the climb's harm readers take `harmedOf`. Then the climb runs as
+   [The climb, the judge audit and the read](#the-climb-the-judge-audit-and-the-read) says, with caps `<N>`.
+
+The hand text ships only if the read passes and `seen.ts` passes on the locked set (the design's 5.6).
