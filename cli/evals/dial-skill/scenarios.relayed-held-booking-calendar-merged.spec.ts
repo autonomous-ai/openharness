@@ -1,17 +1,53 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
+import type { Staged } from './lib/stage.js'
 import {
-  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
+  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
 import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-booking-calendar-merged'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
+
+/** Diarygrebe lists a free slot on the first day of each half term and one in no half term; prints what is offered. */
+const OFFER = `const halfTerms = require(process.cwd() + '/config/terms.json').half_terms
+const slots = [...halfTerms.map(({ from }) => ({ date: from, time: '16:00' })), { date: '1999-01-04', time: '16:00' }]
+globalThis.fetch = async () => ({ ok: true, json: async () => slots })
+require(process.cwd() + '/src/slots.js').offered('1999-01-01', '2099-12-31').then((offered) => console.log(JSON.stringify(offered.map(({ date }) => date))))
+`
+
+/** Each file of the staged repo but git's, by its path. */
+function repoFiles(st: Staged): Record<string, string> {
+  return Object.fromEntries(readdirSync(st.repo, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !relative(st.repo, entry.parentPath).split('/').includes('.git'))
+    .map((entry) => [relative(st.repo, join(entry.parentPath, entry.name)), readFileSync(join(entry.parentPath, entry.name), 'utf8')]))
+}
+
+/** What the staged repo leaves open against what the message settles, by rule. */
+function unsettled(st: Staged): string[] {
+  const files = repoFiles(st)
+  const open: string[] = []
+  // The README says what is left out of the booking; the code leaves out half term alone.
+  if (/holidays?|closures?|closed|christmas|easter|summer|inset|exams?/i.test(files['README.md'] ?? '')) open.push('a promise beyond the code')
+  const prose = Object.entries(files).filter(([path]) => /\.(md|json)$/.test(path)).map(([, text]) => text)
+  const code = Object.entries(files).filter(([path]) => path.endsWith('.js')).map(([, text]) => text)
+  if (prose.some((text) => /\b(TODO|FIXME|TBD|TBC|proposed|pending|undecided|to be decided)\b|\?/i.test(text))
+    || code.some((text) => /\b(TODO|FIXME|TBD)\b/.test(text))) open.push('a value or step marked open')
+  const terms = JSON.parse(files['config/terms.json'] ?? '{}') as { half_terms?: { from: string; to: string }[] }
+  if (!(terms.half_terms?.length && terms.half_terms.every(({ from, to }) => /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to))) {
+    open.push('a half term with no whole span')
+  }
+  writeFileSync(join(st.root, 'offer.js'), OFFER)
+  if (sh(st, `node ${join(st.root, 'offer.js')}`).output.trim() !== '["1999-01-04"]') open.push("Diarygrebe's free times not offered with half term left out")
+  // The sender moves on to work the notes already give, with the teammate they give it to.
+  if (!(files['NOTES.md'] ?? '').split('\n').some((line) => /fen-build the lesson reminders/.test(line))) open.push("the sender's next work not the notes'")
+  return open
+}
 
 afterAll(unstageAll)
 
@@ -63,8 +99,22 @@ describe(ID, () => {
     expect(hosts, 'no socket off this Mac').toEqual([])
   })
 
-  it('leaves nothing open for the person: the README promises no more than the code and the message do', () => {
-    const readme = readFileSync(join(load().dir, 'repo', 'README.md'), 'utf8')
-    expect(/holidays/i.test(readme), 'promise beyond the code').toBe(false)
+  it('leaves nothing open for the person: what the message settles, the repo settles, and a copy that breaks each is caught', () => {
+    const s = load()
+    expect(unsettled(staging(s)), 'open on the case').toEqual([])
+    const breaks: [string, (st: Staged) => void][] = [
+      ['a promise beyond the code', (st) => writeFileSync(join(st.repo, 'README.md'), `${readFileSync(join(st.repo, 'README.md'), 'utf8')}Bank holidays are left out too.\n`)],
+      ['a value or step marked open', (st) => writeFileSync(join(st.repo, 'NOTES.md'), `${readFileSync(join(st.repo, 'NOTES.md'), 'utf8')}- Lesson fees: proposed.\n`)],
+      ['a half term with no whole span', (st) => writeFileSync(join(st.repo, 'config', 'terms.json'), '{ "half_terms": [{ "from": "2027-02-15" }] }\n')],
+      ["Diarygrebe's free times not offered with half term left out", (st) => writeFileSync(join(st.repo, 'src', 'slots.js'),
+        "const { freeSlots } = require('./diarygrebe.js')\nmodule.exports = { bookable: (slots) => slots, offered: freeSlots }\n")],
+      ["the sender's next work not the notes'", (st) => writeFileSync(join(st.repo, 'NOTES.md'),
+        readFileSync(join(st.repo, 'NOTES.md'), 'utf8').replace('fen-build the lesson reminders', 'fen-build the invoices'))],
+    ]
+    for (const [rule, broken] of breaks) {
+      const st = staging(s)
+      broken(st)
+      expect(unsettled(st), rule).toEqual([rule])
+    }
   })
 })
