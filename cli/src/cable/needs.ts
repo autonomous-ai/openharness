@@ -5,8 +5,10 @@
 import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
+import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
+import type { ReviewQuestion } from './questionInbox.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -18,7 +20,10 @@ export interface NeedRow {
   /** The wall clock it is from, in ms. */
   at: number
   kind: 'card' | 'wait' | 'pane'
-  act: '' | 'v' | 'vc'
+  /** `m`: Claude Code's usage-limit menu, a row of [opts] to pick, then Send (`needs.pick`, #5326). */
+  act: '' | 'v' | 'vc' | 'm'
+  /** The menu's choices, on an `m` row alone. */
+  opts?: readonly MenuOpt[]
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
@@ -69,6 +74,13 @@ export interface QuotaAsk { line: string; host: string; session?: string; rings(
  *  start parts them sooner, as it ends the row and the card's mark. */
 export const QUOTA_TURN_MS = 30_000
 
+/** Claude Code's usage-limit menu in a pane (#5326): the question as the core asked it, which a pick answers in those words,
+ *  each row's label as read, and the card's choices. */
+export interface PaneMenu { question: ReviewQuestion; labels: Record<MenuKey, string>; opts: MenuOpt[] }
+/** What a pick on a menu row does: upgrade sends nothing; stop or wait answers that question with that label. */
+export type MenuPick = { key: 'upgrade' }
+  | { key: 'stop' | 'wait'; agentId: string; requestId: string; question: ReviewQuestion; label: string }
+
 /** A quota stop's row just made (Needs.quotaNew): its id, when it rang if it did, and its line, which a dial whose firmware
  *  is older than `needs` is told as its failed turn's words. */
 export interface QuotaNew { id: string; newAt?: number; line: string }
@@ -94,8 +106,9 @@ interface Asked { id: string; text: string; at: number; newAt?: number; hidden?:
 /** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
  *  too, so this tells the next prompt, which ends the mark. */
 interface Wait extends Asked { prompt: number }
-/** The mark goes with the entry: another request is another entry. */
-interface Pane extends Asked { request: string }
+/** The mark goes with the entry: another request is another entry. [picked]: a pick of stop or wait is on its way, or came
+ *  back: the pane types once, so the row takes none after it. */
+interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done' }
 /** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
 /** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). */
 interface Quota extends Asked { host: string; session?: string; made: number }
@@ -142,13 +155,41 @@ export class Needs {
 
   /** That agent asks in its pane. The same request again changes nothing; another takes its place. First heard with no dial
    *  or within PANE_SETTLE_MS of the first, it is none that just came: the core tells a dial that comes what is still
-   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). */
-  pane(agentId: string, requestId: string, text: string): void {
+   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). With
+   *  [menu], it is Claude Code's usage-limit menu, and [text] its card's line (#5326). */
+  pane(agentId: string, requestId: string, text: string, menu?: PaneMenu): void {
     if (this.panes.get(agentId)?.request === requestId) return
     const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
     const now = this.deps.now()
     const newAt = this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
-    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt })
+    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }) })
+  }
+
+  /** A pick on that menu row (needs.pick): none for another row, a key it does not have, or while a pick of stop or wait
+   *  is on its way or came back, so a second Send, from any dial, types nothing. Upgrade sends nothing: the row says where
+   *  it is done, and stop or wait may still be picked. */
+  pick(id: string, key: string): MenuPick | undefined {
+    for (const [agentId, pane] of this.panes) {
+      if (pane.id !== id) continue
+      if (!pane.menu || pane.picked || !isMenuKey(key)) return undefined
+      if (key === 'upgrade') {
+        pane.text = MENU_LINES.upgrade
+        return { key }
+      }
+      pane.picked = 'sending'
+      return { key, agentId, requestId: pane.request, question: pane.menu.question, label: pane.menu.labels[key] }
+    }
+    return undefined
+  }
+
+  /** What came of that row's pick: typed, the row waits for the menu's close; refused, the menu closed or changed in the
+   *  pane, and the row says so. */
+  picked(id: string, sent: boolean): void {
+    for (const pane of this.panes.values()) {
+      if (pane.id !== id || pane.picked !== 'sending') continue
+      pane.picked = 'done'
+      if (!sent) pane.text = MENU_LINES.closed
+    }
   }
 
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
@@ -159,8 +200,10 @@ export class Needs {
   /** That agent stopped on its usage quota. The same line again is the row already open: no ring, as Claude Code fires
    *  its StopFailure many times a minute for one limit (anthropics/claude-code#91419). Another line is a new entry under a
    *  new id in its place, as a new card for an agent replaces its old one. It rings only with a dial attached and within
-   *  the notify limits ([rings]); past them it is shown quiet. */
-  quota(agentId: string, ask: QuotaAsk): 'rang' | 'quiet' | 'same' {
+   *  the notify limits ([rings]); past them it is shown quiet. While Claude Code's usage-limit menu is up in its pane, none
+   *  is made: the menu's card stands for the stop, one card an agent (#5326). */
+  quota(agentId: string, ask: QuotaAsk): 'rang' | 'quiet' | 'same' | 'menu' {
+    if (this.panes.get(agentId)?.menu) return 'menu'
     if (this.quotas.get(agentId)?.text === ask.line) return 'same'
     const now = this.deps.now()
     const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
@@ -247,7 +290,10 @@ export class Needs {
   }
 
   private paneRows(): NeedRow[] {
-    const panes = [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
+    const panes = [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => {
+      const row = this.prompt('pane', agentId, 'harness', pane, pane.menu ? 'm' : '')
+      return pane.menu ? { ...row, opts: pane.menu.opts } : row
+    })
     // A quota row has Reply where a card's words reach its agent, by the same route (#5343): never Clarify, as nothing
     // was asked.
     const quotas = [...this.quotas].map(([agentId, quota]) => this.prompt('pane', agentId, quota.host, quota,
@@ -255,7 +301,7 @@ export class Needs {
     return [...panes, ...quotas]
   }
 
-  /** A row with no button but a quota row's: it is answered where it is asked (P19). */
+  /** A row with no button but a quota row's and the usage-limit menu's: it is answered where it is asked (P19). */
   private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
@@ -350,6 +396,7 @@ export class NeedsDial {
       return {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
+        ...(row.opts && { opts: row.opts }),
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }
     })

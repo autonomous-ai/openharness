@@ -15,6 +15,7 @@ import { heardClip } from '../cable/__fixtures__/heardClip.js'
 import { AT_C, QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { CableSession } from '../cable/cableSession.js'
 import { localOffsetMin } from '../cable/dialClock.js'
+import { limitMenu, menuCard } from '../cable/limitMenu.js'
 import { DialLog } from '../cable/dialLog.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
@@ -12638,6 +12639,116 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       /** A dial whose firmware is older than `needs`: it gets no row. */
       const OLDER = ROUND
       const AT_TIME = 'You’ve hit your usage limit. Try again at 1:36 PM.'
+
+      // Claude Code's own menu after a turn that ended on its limit, as the core announces it (#5326): one card of the
+      // agent, its row picked on the dial and sent once through the core's reviewed answer, which reads the pane again.
+      describe("Claude Code's usage-limit menu (#5326)", () => {
+        const MENU_Q = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+          options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+        const menuAsked = (requestId = 'm1') => question(requestId, [MENU_Q])
+        /** The menu's card on this computer's clock, as the quota row's line is. */
+        const card = () => menuCard(limitMenu(MENU_Q, Date.now())!, Date.now(), { h24: host().localClock().h24, offsetMin: localOffsetMin })
+        const menuRow = () => rows().find(({ act }) => act === 'm')
+        const menuLines = () => logs.filter((line) => line.startsWith('[device] limit menu'))
+        /** The answer the core is asked to type: the menu in its words, and that row's label. */
+        const answer = (label: string) => ({ agentId: 'h1', requestId: 'm1', questions: [MENU_Q],
+          answers: { [MENU_Q.key]: label }, selections: { [MENU_Q.key]: [label] } })
+        beforeEach(() => { vi.setSystemTime(AT_C) })
+
+        it('its row takes the quota row\'s place, with act m and its choices, and no quota row is made while it is up', async () => {
+          const { port, listener } = withNeeds()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          expect(rows().map(({ id }) => id)).toEqual([expect.stringMatching(QUOTA_ROW_ID)])
+          port.card(menuAsked())
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', act: 'm', text: card().line, opts: card().opts })])
+          expect(card().opts.map(({ key }) => key)).toEqual(['stop', 'wait', 'upgrade'])
+          // StopFailure fires again and again for one limit: the menu stays the agent's one card.
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          expect(rows().map(({ act }) => act)).toEqual(['m'])
+          expect(quotaLines().slice(1)).toEqual(['[device] quota · closed · menu', '[device] quota · claude · weekly · menu'])
+          port.card(closed('m1'))
+          expect(rows()).toEqual([])
+        })
+
+        it('another question with three rows is a plain pane row, beside the quota row', async () => {
+          const { port, listener } = withNeeds()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          port.card(question('r2', [{ ...MENU_Q, options: ['Run the tests', 'Open a pull request', 'Stop here'] }]))
+          const [pane, quota] = [rows().filter(({ id }) => !QUOTA_ROW_ID.test(id)), rows().filter(({ id }) => QUOTA_ROW_ID.test(id))]
+          expect(pane.map(({ act, opts }) => [act, opts])).toEqual([['', undefined]])
+          expect(quota).toHaveLength(1)
+        })
+
+        it('stop is answered through the core once, in the menu\'s words; a second Send types nothing; the row goes as the menu closes', async () => {
+          const core = bound()
+          vi.mocked(core.questions.answerReviewed).mockResolvedValue(true)
+          const { port } = withNeeds({ core })
+          port.card(menuAsked())
+          const { id } = menuRow()!
+          expect(host().needsPick(id, 'stop')).toBe(true)
+          // From this dial or another, while the first is on its way and after it came back.
+          expect(host().needsPick(id, 'stop')).toBe(false)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(host().needsPick(id, 'wait')).toBe(false)
+          expect(vi.mocked(core.questions.answerReviewed).mock.calls).toEqual([[answer(MENU_Q.options[0])]])
+          expect(core.questions.answer).not.toHaveBeenCalled()
+          expect(menuRow()).toMatchObject({ id, text: card().line })
+          expect(menuLines()).toEqual(['[device] limit menu · stop · sent'])
+          port.card(closed('m1'))
+          expect(rows()).toEqual([])
+        })
+
+        it.each<[string, () => Promise<boolean>]>([
+          ['refused', async () => false], ['failed', async () => { throw new Error('core gone') }],
+        ])('a pick the core %s types nothing, and the row says the menu closed', async (_, outcome) => {
+          const core = bound()
+          vi.mocked(core.questions.answerReviewed).mockImplementation(outcome)
+          const { port } = withNeeds({ core })
+          port.card(menuAsked())
+          const { id } = menuRow()!
+          expect(host().needsPick(id, 'wait')).toBe(true)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(vi.mocked(core.questions.answerReviewed).mock.calls).toEqual([[answer(MENU_Q.options[1])]])
+          expect(menuRow()).toMatchObject({ id, act: 'm', text: 'Not sent: the menu closed on your computer.' })
+          expect(host().needsPick(id, 'stop')).toBe(false)
+          expect(core.questions.answerReviewed).toHaveBeenCalledTimes(1)
+          expect(menuLines()).toEqual(['[device] limit menu · wait · not sent'])
+        })
+
+        it('upgrade sends nothing to the agent; the row says where it is done', async () => {
+          const core = bound()
+          const { port } = withNeeds({ core })
+          port.card(menuAsked())
+          const { id } = menuRow()!
+          expect(host().needsPick(id, 'upgrade')).toBe(true)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(menuRow()).toMatchObject({ id, text: 'Upgrade on your computer.' })
+          expect([core.questions.answerReviewed, core.questions.answer, core.turns.send].map((fn) => vi.mocked(fn).mock.calls)).toEqual([[], [], []])
+          expect(menuLines()).toEqual(['[device] limit menu · upgrade'])
+        })
+
+        it('a dial that says needs is told the row and its choices, and its needs.pick reaches the core once', async () => {
+          const core = bound()
+          vi.mocked(core.questions.answerReviewed).mockResolvedValue(true)
+          const { port } = devices({ core })
+          port.swarms(null)
+          await plugged([NEEDS], async ([dial]) => {
+            expect(framed(dial, 'welcome').at(-1)?.features).toContain('needsPick')
+            port.card(menuAsked())
+            await vi.advanceTimersByTimeAsync(0)
+            const item = items(framed(dial, 'needs').at(-1))!.find(({ agentId }) => agentId === 'h1') as unknown as Record<string, unknown>
+            expect(item).toMatchObject({ kind: 'pane', act: 'm', opts: card().opts, text: card().line })
+            dial.say({ t: 'needs.pick', id: item.id, key: 'stop' })
+            dial.say({ t: 'needs.pick', id: item.id, key: 'stop' })
+            await vi.advanceTimersByTimeAsync(0)
+            await eventually(() => expect(vi.mocked(core.questions.answerReviewed).mock.calls).toEqual([[answer(MENU_Q.options[0])]]))
+          })
+        })
+      })
 
       it.each(CODEX.filter((c) => c.stop !== null).map((c) => [c.text, c] as const))(
         'a Codex pane\'s turn that failed on it is a ringing row of its agent, and no failed-turn card beside it: %s', async (_, c) => {

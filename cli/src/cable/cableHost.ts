@@ -38,6 +38,7 @@ import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
+import type { MenuKey } from './limitMenu.js'
 import type { NeedRow } from './needs.js'
 import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
@@ -164,6 +165,8 @@ export interface CableHostWiring {
   needRows?: () => NeedRow[]
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
   needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
+  /** Send on a usage-limit menu's row (CableHost.needsPick, #5326). */
+  needsPick?: (id: string, key: MenuKey) => boolean
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone, but not
    *  a quota stop's, whose row or failed turn in the row's words stands for it (#5343). Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
@@ -1098,6 +1101,10 @@ export class DaemonCableHost implements CableHost {
 
   needsIgnore(id: string, kind: NeedRow['kind']): boolean {
     return this.wiring.needsIgnore?.(id, kind) ?? false
+  }
+
+  needsPick(id: string, key: MenuKey): boolean {
+    return this.wiring.needsPick?.(id, key) ?? false
   }
 
   /** The offset is read at each call, as a daylight-saving change or a move moves it; the hour cycle once, as the

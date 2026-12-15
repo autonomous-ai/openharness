@@ -37,6 +37,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
+import { isMenuKey, type MenuKey } from './limitMenu.js'
 import { NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
@@ -262,7 +263,8 @@ const CLARIFIES_MAX = 16
 const NEEDS_TEXT_PER_SECOND = 4
 /** A dial's presses of ✕ on its rows, taken a second: each is answered at once with that dial's rows, and one that
  *  clears a row sends every dial theirs. A press of an unknown id counts too. The presses refused past them are answered
- *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them. */
+ *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them.
+ *  A dial's Sends on a usage-limit menu's row are taken as many, apart (needsPick, #5326). */
 const NEEDS_IGNORE_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
@@ -671,6 +673,9 @@ export interface CableHost {
    *  `ignored`, and a wait or a pane question is hidden from every dial until its prompt is over. Nothing reaches its
    *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
   needsIgnore?(id: string, kind: NeedRow['kind']): boolean
+  /** Send on Claude Code's usage-limit menu's row, a pane row of act `m`, with that choice (#5326): upgrade sends nothing,
+   *  stop and wait answer the menu in its pane, once. True when the pick was taken. Absent: no dial is offered it. */
+  needsPick?(id: string, key: MenuKey): boolean
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
   localClock?(): { offsetMin: number; h24: boolean }
@@ -966,6 +971,8 @@ export class CableSession {
   private readonly needsTextAsks: number[] = []
   /** The same for the `needs.ignore` presses. */
   private readonly needsIgnoreAsks: number[] = []
+  /** The same for the `needs.pick` presses (#5326). */
+  private readonly needsPickAsks: number[] = []
   /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
   private ignoresOwed: ReturnType<typeof setTimeout> | undefined
   /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
@@ -1840,6 +1847,9 @@ export class CableSession {
             // its ✕ sets the row aside.
             ...(this.needs ? ['needs', 'needsText'] : []),
             ...(this.needs && this.host.needsIgnore ? ['needsIgnore'] : []),
+            // The dial sends Send on a usage-limit menu's row only when told this daemon takes it: else the row is
+            // answered on the computer, as any pane question (#5326).
+            ...(this.needs && this.host.needsPick ? ['needsPick'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -2372,6 +2382,9 @@ export class CableSession {
         return
       case 'needs.ignore':
         await this.needsIgnore(msg.id)
+        return
+      case 'needs.pick':
+        await this.needsPick(msg.id, msg.key)
         return
       case 'voice.begin': {
         this.voiceAnswer = undefined
@@ -3011,7 +3024,7 @@ export class CableSession {
     const now = performance.now()
     if (!this.paced(this.needsIgnoreAsks, NEEDS_IGNORE_PER_SECOND, now)) {
       this.logAsk('cable: needs.ignore · fast', now)
-      this.oweIgnores(now)
+      this.oweIgnores(this.needsIgnoreAsks, now)
       return
     }
     const kind = this.needs && typeof id === 'string' ? this.needsDial.kind(id) : undefined
@@ -3020,15 +3033,33 @@ export class CableSession {
     await this.rowsFirst()
   }
 
-  /** The presses refused as too fast at [now] are answered once, with the dial's rows, when their second ends and a press
-   *  is taken again: each answered at once let a dial that loops have the daemon build and queue a frame of up to 7,936 B
-   *  for every press, some 2,000 a second (review of #5179). One timer at most, and none while no press is refused. */
-  private oweIgnores(now: number): void {
+  /** Send on a usage-limit menu's row (#5326): a choice on a pane row of the last frame this dial was sent, which the host
+   *  does (an answer to the pane goes once, whichever dial sends it). Answered as ✕ is: with the dial's rows at once, taken
+   *  or refused, and those refused as too fast as their second ends, from a budget of their own. The log says fixed
+   *  words, never the id. */
+  private async needsPick(id: unknown, key: unknown): Promise<void> {
+    const now = performance.now()
+    if (!this.paced(this.needsPickAsks, NEEDS_IGNORE_PER_SECOND, now)) {
+      this.logAsk('cable: needs.pick · fast', now)
+      this.oweIgnores(this.needsPickAsks, now)
+      return
+    }
+    const taken = this.needs && typeof id === 'string' && isMenuKey(key) && this.needsDial.kind(id) === 'pane'
+      && this.host.needsPick?.(id, key) === true
+    this.logAsk(`cable: needs.pick · ${taken ? key : 'unknown'}`, now)
+    await this.rowsFirst()
+  }
+
+  /** The presses refused as too fast at [now], by [asks], are answered once, with the dial's rows, when their second ends
+   *  and a press is taken again: each answered at once let a dial that loops have the daemon build and queue a frame of up
+   *  to 7,936 B for every press, some 2,000 a second (review of #5179). One timer at most, and none while no press is
+   *  refused: it answers ✕'s and Send's alike. */
+  private oweIgnores(asks: readonly number[], now: number): void {
     if (this.ignoresOwed) return
     this.ignoresOwed = setTimeout(() => {
       this.ignoresOwed = undefined
       void this.rowsFirst()
-    }, this.needsIgnoreAsks[0] + 1_000 - now)
+    }, asks[0] + 1_000 - now)
     this.ignoresOwed.unref?.()
   }
 

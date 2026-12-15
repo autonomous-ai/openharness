@@ -78,8 +78,8 @@ daemon to dial. It is the whole list, replaced on arrival: sent at attach after 
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
-only once its welcome lists `needs`. A Pro that says it gets at most 14 names in all (`needsText` and `needsIgnore`
-among them), depending on the host, under the 16 its firmware reads.
+only once its welcome lists `needs`. A Pro that says it gets at most 15 names in all (`needsText`, `needsIgnore` and
+`needsPick` among them), depending on the host, under the 16 its firmware reads.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -93,7 +93,8 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
-| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
+| `.act` | `""`, `"v"`, `"vc"`, `"m"` | | `v`: Voice answers it; `c`: Clarify too (below); `m`: Claude Code's usage-limit menu, a pane row whose `opts` are picked, then sent (`needs.pick`, below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
+| `.opts` | array or absent | 3 | on an `m` row alone: `[{key, label}]`, `key` `"stop"`, `"wait"` or `"upgrade"`, `label` at most 41 B (`Stop and wait`, `Wait, then continue at Dec 17 12:50 PM`, `Upgrade`). A dial that does not know it ignores it |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
@@ -127,7 +128,7 @@ nothing was asked, so the words go as they are, unquoted; its row goes once they
 question or a menu types nothing and answers `Not sent. Answer on the computer.`, the row kept.
 
 **`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md). `welcome.features` lists
-`needsText` only beside `needs` (at most 14 names in all to a Pro, depending on the host). The dial then asks, by
+`needsText` only beside `needs` (at most 15 names in all to a Pro, depending on the host). The dial then asks, by
 row id, for the whole text of the page on the glass and of the next page, and draws the row's `text` until it lands.
 
 | Message | Field | Type | Limit | Meaning |
@@ -147,7 +148,7 @@ The person knows, and wants the row gone without sending the agent anything.
 
 | | |
 |---|---|
-| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
+| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (15 names at most to a Pro) |
 | Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
 | Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
 
@@ -162,6 +163,27 @@ a session; a faster one is dropped. The log says `cable: needs.ignore · card`, 
 each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
 presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
 second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
+
+**`needs.pick`: Send on Claude Code's usage-limit menu** (#5326). Claude Code draws "What do you want to do?" as a turn
+ends on a usage limit. Its row is a pane row with `act: "m"`, the quota stop's line as its `text`, and three `opts`.
+While it is up, the agent has no quota stop's row: the menu's is its one card.
+
+| | |
+|---|---|
+| Feature | `needsPick` in `welcome.features`, beside `needs` (15 names at most to a Pro) |
+| Message | `needs.pick` (dial to daemon): `{t:"needs.pick", id, key}`, `id` a pane row of the last `needs` frame sent to that dial, `key` one of its `opts` |
+| Answer | that dial's `needs` list, at once, taken or refused, as `needs.ignore`'s; the row's `text` says what came of it in a later list |
+
+- `upgrade` sends nothing. The row's `text` becomes `Upgrade on your computer.`, and `stop` or `wait` may still be sent.
+- `stop` and `wait` answer the menu in its pane, through the core, which reads the pane again and types the row only
+  while the menu is as read. Typed, the row goes when the menu closes. Refused (the menu closed or changed), nothing is
+  typed, and the row's `text` becomes `Not sent: the menu closed on your computer.`
+- One pick a row: a second `stop` or `wait`, from any dial, while one is on its way or after it came back, is refused.
+- At most 4 a second a session, apart from `needs.ignore`'s; past them as `needs.ignore`'s. The log says
+  `cable: needs.pick · stop`, `wait`, `upgrade`, `unknown` or `fast`, at most once a second each, with no id.
+
+A dial that does not know `m` draws the row as any pane question's, answered on the computer. An older daemon names no
+`needsPick`, and sends no `m` row the dial could pick on.
 
 **`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
 in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it
@@ -240,7 +262,7 @@ still does. So `agents.end` can say `tab: ""` while the last `swarms` still hold
 when the last `agents.end` has a non-empty `tab`, or the last `swarms` holds a tab. A device without `members-v1` (the
 round dial) gets an empty `swarms` on an app's ring, as before.
 
-**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 14 names in `features`
+**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 15 names in `features`
 (past 16 the firmware reads none of them, `cable_features.c`).
 
 Order of arrival the firmware tolerates: any. Every field above is optional on the device side; a missing one

@@ -814,6 +814,94 @@ describe("a quota stop's row (#5343)", () => {
   })
 })
 
+// Claude Code's own menu after a turn that ended on a usage limit (#5326): its pane row, with its three choices, picked on
+// the dial and then sent.
+describe("the usage-limit menu's row (#5326)", () => {
+  const LINE = 'Usage limit reached · Resets Thu 15:50'
+  const QUESTION = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+    options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+  const OPTS = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Thu 15:50' },
+    { key: 'upgrade', label: 'Upgrade' }] as const
+  const MENU = {
+    question: QUESTION, opts: [...OPTS],
+    labels: { stop: QUESTION.options[0], wait: QUESTION.options[1], upgrade: QUESTION.options[2] },
+  }
+  const plugged = () => {
+    const d = desk()
+    d.needs.attached(true)
+    return d
+  }
+  const menu = (d = plugged()) => {
+    d.needs.pane('a1', 'r1', LINE, MENU)
+    return { ...d, id: d.row().id }
+  }
+
+  it('is a pane row with its line, act m and its choices', () => {
+    const { row } = menu()
+    expect(row()).toMatchObject({ agentId: 'a1', kind: 'pane', act: 'm', text: LINE, opts: OPTS })
+    // Any other pane question has none.
+    const { needs } = plugged()
+    needs.pane('a1', 'r2', 'Deploy?')
+    expect(needs.rows()[0]).not.toHaveProperty('opts')
+    expect(needs.rows()[0].act).toBe('')
+  })
+
+  it('makes no quota row while it is up, and the agent\'s next stop is one again once it closed', () => {
+    const { needs } = menu()
+    expect(needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('menu')
+    expect(needs.rows().map(({ act }) => act)).toEqual(['m'])
+    // Another agent's stop is its own row.
+    expect(needs.quota('a2', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('rang')
+    needs.paneClosed('a1', 'r1')
+    expect(needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('rang')
+  })
+
+  it('a pick of stop or wait gives what to answer, once while it is on its way, and none after', () => {
+    const { needs, id, row } = menu()
+    expect(needs.pick(id, 'stop')).toEqual({ key: 'stop', agentId: 'a1', requestId: 'r1', question: QUESTION, label: QUESTION.options[0] })
+    // A second Send, from this dial or another, while the first is on its way.
+    expect(needs.pick(id, 'stop')).toBeUndefined()
+    expect(needs.pick(id, 'wait')).toBeUndefined()
+    expect(needs.pick(id, 'upgrade')).toBeUndefined()
+    needs.picked(id, true)
+    // Typed: the row waits for the menu's close, and a repeat does nothing more.
+    expect(needs.pick(id, 'stop')).toBeUndefined()
+    expect(row().text).toBe(LINE)
+  })
+
+  it('a pick the pane refused says the menu closed, and takes no other', () => {
+    const { needs, id, row } = menu()
+    expect(needs.pick(id, 'wait')).toMatchObject({ key: 'wait', label: QUESTION.options[1] })
+    needs.picked(id, false)
+    expect(row()).toMatchObject({ text: 'Not sent: the menu closed on your computer.', act: 'm' })
+    expect(needs.pick(id, 'stop')).toBeUndefined()
+  })
+
+  it('upgrade sends nothing: its line says where, and stop or wait may still be picked', () => {
+    const { needs, id, row } = menu()
+    expect(needs.pick(id, 'upgrade')).toEqual({ key: 'upgrade' })
+    expect(row().text).toBe('Upgrade on your computer.')
+    expect(needs.pick(id, 'stop')).toMatchObject({ key: 'stop' })
+  })
+
+  it('a pick of an unknown key, another row or a question with no menu is none', () => {
+    const { needs, id } = menu()
+    needs.pane('a2', 'r2', 'Deploy?')
+    const plain = needs.rows().find(({ agentId }) => agentId === 'a2')!.id
+    expect([needs.pick(id, 'later'), needs.pick(plain, 'stop'), needs.pick('q00000000', 'stop')]).toEqual([undefined, undefined, undefined])
+    // A refusal heard after the menu closed changes nothing.
+    needs.paneClosed('a1')
+    needs.picked(id, false)
+    expect(needs.rows().map(({ agentId }) => agentId)).toEqual(['a2'])
+  })
+
+  it('goes to the dial with its choices', () => {
+    const { needs } = menu()
+    const [item] = dial().frame(needs.rows())!.items as Array<Record<string, unknown>>
+    expect(item).toMatchObject({ act: 'm', text: LINE, opts: OPTS })
+  })
+})
+
 // A card whose session is gone is left out of the rows alone: not closed, as its agent may be listed again (#4829).
 describe('a card whose agent is not listed', () => {
   it('leaves the rows, and comes back as it was', () => {
@@ -1242,6 +1330,17 @@ describe("a frame's bytes", () => {
     }))
     for (const item of frame!.items) expect(item).not.toHaveProperty('once')
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
+  })
+
+  // A menu row's text is the daemon's own line, so its choices, the daemon's own words too, fit in what its text leaves
+  // (#5326): eight menu rows with every other field at its widest stay within the cap.
+  it('are within the cap with eight usage-limit menus', () => {
+    const opts = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Dec 17 12:50 PM' },
+      { key: 'upgrade', label: 'Upgrade' }] as const
+    const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] })
+    expect(frame?.items).toHaveLength(8)
+    expect(frame?.items).toMatchObject(Array(8).fill({ act: 'm', opts }))
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(widest())))
   })
 
   // The whole text stays in the daemon: a dial asks for it by needs.text (PM, 2026-12-02).

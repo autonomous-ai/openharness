@@ -100,6 +100,8 @@ import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
+import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
@@ -1697,6 +1699,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (cleared) count((usage) => usage.needsIgnored(kind))
       return cleared
     },
+    // Send on Claude Code's usage-limit menu's row (#5326). Upgrade is done on the computer: nothing reaches the agent. Stop
+    // and wait go through the core's reviewed answer, which reads the pane again under its lock and types the row only when
+    // the menu is still there as it was read: one pick a row (needs.pick), so it types once. Its log line holds fixed words.
+    needsPick: (id, key) => {
+      const pick = needs.pick(id, key)
+      if (!pick) return false
+      if (pick.key === 'upgrade') {
+        log('[device] limit menu · upgrade')
+        needsChanged()
+        return true
+      }
+      const { agentId, requestId, question, label } = pick
+      count((usage) => {
+        usage.used()
+        usage.answeredOnDial(questionWait(agentId, requestId))
+      })
+      void core.questions.answerReviewed({ agentId, requestId, questions: [question],
+        answers: { [question.key]: label }, selections: { [question.key]: [label] } })
+        .catch(() => false)
+        .then((sent) => {
+          needs.picked(id, sent)
+          log(`[device] limit menu · ${pick.key} · ${sent ? 'sent' : 'not sent'}`)
+          // Typed, the row goes with the menu's close; refused, it says so now.
+          if (!sent) needsChanged()
+        })
+      return true
+    },
     // A source that lists agents runs only beside the observed one.
     wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
     notificationRead: (machineId, agentId, readToken) =>
@@ -2462,7 +2491,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** That agent's quota row goes ([id]: only while it is that row), for [why]: said in fixed words, as its making is, so a
    *  row that left the dials is seen in the log (#5343). */
-  const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied', id?: string): void => {
+  const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied' | 'menu', id?: string): void => {
     if (!needs.quotaClosed(agentId, id)) return
     log(`[device] quota · closed · ${why}`)
     needsChanged()
@@ -3926,7 +3955,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const said = needs.quota(agentId, { line, host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
-    if (said === 'same') return line
+    if (said === 'same' || said === 'menu') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring
     // a stop), on each dial as that dial can (CableSession.quotaReplaced), and that turn's end is the stop's (noteTurn). A
@@ -4061,9 +4090,26 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  masked as the inbox masks the question's, so the row and the question read the same. */
   const paneAsked = (agentId: string, requestId: string, questions: unknown): void => {
     if (agentId.startsWith('cloud_')) return
-    const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
-    needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
+    const first = (questions as Array<{ q?: unknown } | null>)[0]
+    const menu = (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
+    if (menu) {
+      // Claude Code's usage-limit menu (#5326): one card of the agent, the menu's, as it stands for the stop and answers it.
+      quotaGone(agentId, 'menu')
+      const { opts, line } = menuCard(menu.read, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
+      needs.pane(agentId, requestId, line, { question: menu.question, labels: menu.read.labels, opts })
+    } else {
+      const q = first?.q
+      needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
+    }
     needsChanged()
+  }
+  /** A pane question, as the core asked it, when it is Claude Code's usage-limit menu: the question kept in its words, which
+   *  a pick answers in, and the menu as read. */
+  const limitMenuAsked = (asked: unknown): { question: ReviewQuestion; read: LimitMenu } | undefined => {
+    const { key, q, options, multi } = (asked ?? {}) as Record<string, unknown>
+    if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return undefined
+    const read = limitMenu({ q, options }, Date.now())
+    return read ? { question: { key, q, options: [...options], multi: multi === true }, read } : undefined
   }
   /** The agents whose turn the core told failed before its start was told (#5343), at most FAILED_KEPT. The core tells a
    *  failure as it reads it (core/turns/funnel.ts announceTurnAborted), and the recaps in the edge process tell that turn's
