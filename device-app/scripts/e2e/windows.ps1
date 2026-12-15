@@ -741,11 +741,13 @@ function Launch([string]$phase) {
 }
 
 # The installer's /S, per user. The state is seeded before, so no launch ever reaches the install line on its own.
+# Clean-Up ends it if the run fails first.
 function Install-Silently {
   Save-State $true $true $true
   $script:installed = $true
   $script:ranInstaller = $true
   $setup = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru
+  $started.Add($setup)
   # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
   $null = $setup.Handle
   if (-not $setup.WaitForExit(300000)) { Fail 'the installer ends within 5 minutes' }
@@ -1084,7 +1086,7 @@ function Installed-Version {
 # With args[4] `block` it holds no file: it writes `watching`, and when the hook moves harness-device.exe aside it makes
 # a folder of that name first, so the installer's copy is refused, then `blocked` and, 8 s later, the folder removed,
 # `let go`; or `saw no harness-device.exe.old` at the cap or the signal, `lost: <why>` when the copy made the file
-# first, or `kept: <why>` when the folder does not go.
+# first, or `kept: <why>` when the folder does not go within 2 s.
 $holderSource = @'
 using System;
 using System.Diagnostics;
@@ -1166,8 +1168,11 @@ static class ExeHolder {
   // so the quiet install fails; the put back cannot move a file over one (access denied), so it tries again until the
   // folder goes. Kept BLOCK_MS, longer than the 5 s the put back once gave up after, within its 30 s, then removed.
   // Polled without a pause, so the copy, which comes after the hook's log line and Restart Manager's look at the path,
-  // is always later. CreateDirectoryW, not Directory.CreateDirectory, which succeeds on a folder already there.
+  // is always later. CreateDirectoryW, not Directory.CreateDirectory, which succeeds on a folder already there. A
+  // virus scanner can open the new folder without sharing its deletion, so its removal is tried again every 100 ms, for
+  // REMOVE_MS at most.
   const int BLOCK_MS = 8000;
+  const int REMOVE_MS = 2000;
   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
   static extern bool CreateDirectoryW(string path, IntPtr security);
   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -1188,9 +1193,14 @@ static class ExeHolder {
     }
     Write("blocked");
     Thread.Sleep(BLOCK_MS);
-    if (!RemoveDirectoryW(exe)) {
-      Write("kept: error " + Marshal.GetLastWin32Error());
-      return;
+    DateTime removeBy = DateTime.UtcNow.AddMilliseconds(REMOVE_MS);
+    while (!RemoveDirectoryW(exe)) {
+      int error = Marshal.GetLastWin32Error();
+      if (DateTime.UtcNow >= removeBy) {
+        Write("kept: error " + error);
+        return;
+      }
+      Thread.Sleep(100);
     }
     Write("let go");
   }
@@ -1521,6 +1531,8 @@ function Full-Disk-Checks {
   Save-State $true $true $true
   $script:ranInstaller = $true
   $setup = Start-Process -FilePath $Installer -ArgumentList "/S /D=$dir" -PassThru
+  # Clean-Up ends it if the run fails first: running, it holds the disk, whose detach would fail.
+  $started.Add($setup)
   # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
   $null = $setup.Handle
   if (-not $setup.WaitForExit(300000)) {

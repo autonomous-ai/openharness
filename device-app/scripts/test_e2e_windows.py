@@ -38,6 +38,20 @@ class CleanUpTests(unittest.TestCase):
         clean_up = function("Clean-Up")
         self.assertLess(clean_up.index("Refuse-Exe $false"), clean_up.index("'uninstall.exe'"))
 
+    def test_every_installer_the_test_runs_is_one_the_clean_up_ends(self):
+        # A run that times out leaves what it started to Clean-Up: an installer it does not know keeps running, and
+        # holds its install folder, or the full disk's, so the virtual disk's detach fails (#5444). So every installer
+        # run is listed in $started before it is waited on.
+        text = WINDOWS_PS1.read_text()
+        runs = list(re.finditer(r"\$(\w+) = Start-Process -FilePath \$(?:Installer|updated) ", text))
+        self.assertEqual(len(runs), 3)
+        for run in runs:
+            name = run.group(1)
+            waited = text.index(f"${name}.WaitForExit(", run.end())
+            with self.subTest(line=text.count("\n", 0, run.start()) + 1):
+                self.assertIn(f"$started.Add(${name})", text[run.end() : waited])
+        self.assertIn("foreach ($process in $started)", function("Clean-Up"))
+
 
 class UpdateReadsTests(unittest.TestCase):
     def test_the_exe_is_read_only_once_no_updater_installer_runs(self):
