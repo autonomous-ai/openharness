@@ -246,6 +246,24 @@ describe('the e2e files kept off Linux', () => {
     ]) expect(offLinuxPlatforms(source), source).toEqual(new Set())
   })
 
+  it("the macOS job's workflow runs its config, and each filtered file in a -t step", () => {
+    const reasons = { 'e2e/a.e2e.ts': FILTERED, 'e2e/b.e2e.ts': 'why' }
+    const workflow = (...runs: string[]) => [
+      'jobs:',
+      '  e2e-macos:',
+      '    steps:',
+      '      - run: npm ci',
+      ...runs.flatMap((run) => ['      - run: >-', ...run.split('\n').map((line) => `          ${line}`)]),
+    ].join('\n')
+    const config = 'npx vitest run --config vitest.e2e.macos.config.ts\n--reporter=default'
+    const filtered = "npx vitest run --config vitest.e2e.config.ts e2e/a.e2e.ts\n-t 'its darwin test'"
+    expect(workflowMisses(workflow(config, filtered), reasons)).toEqual([])
+    expect(workflowMisses(workflow(filtered), reasons)).toEqual(['e2e-macos: --config vitest.e2e.macos.config.ts'])
+    expect(workflowMisses(workflow(config), reasons)).toEqual(['e2e-macos: e2e/a.e2e.ts -t'])
+    expect(workflowMisses(workflow(config, 'npx vitest run --config vitest.e2e.config.ts e2e/a.e2e.ts'), reasons))
+      .toEqual(['e2e-macos: e2e/a.e2e.ts -t'])
+  })
+
   describe('in this tree', () => {
     const files = new Map(readdirSync(join(CLI, 'e2e')).filter((name) => name.endsWith('.e2e.ts')).sort()
       .map((name) => [`e2e/${name}`, readFileSync(join(CLI, 'e2e', name), 'utf8')]))
@@ -259,6 +277,11 @@ describe('the e2e files kept off Linux', () => {
     it('every e2e file kept off Linux runs in its OS job or names why', async () => {
       expect(uncovered(files, { ...await lists(), reasons: REASONS }),
         'name each in vitest.e2e.macos.config.ts, vitest.e2e.windows.config.ts or REASONS').toEqual([])
+    })
+
+    it("cli-e2e.yml's macOS job runs the macOS config and each filtered file's -t step", () => {
+      expect(workflowMisses(readFileSync(join(CLI, '..', '.github', 'workflows', 'cli-e2e.yml'), 'utf8'), REASONS),
+        "add the step to cli-e2e.yml's e2e-macos job").toEqual([])
     })
 
     it('each listed file exists and is kept off Linux on its platform', async () => {
