@@ -267,6 +267,18 @@ describe('harness ps', () => {
     expect(rows.find((r) => r.name === 'a0')!.needsYou).toBeUndefined()
   })
 
+  // An agent's ps lists its own first: their screens are read first too, or with 16 others live before them in the list
+  // its own waiting on a dialog said idle (#5479).
+  it('reads an agent\'s own harnesses\' screens first, never past the cap (#5479)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead', { engine: 'claude' }), ...Array.from({ length: 16 }, (_, i) => frame(`o${i}`)), frame('kid')]
+    d.extra.agent_close = (p) => p.agentId === 'kid' ? { activity: 'needs_input', dialog: 'account' } : { activity: 'idle' }
+    const h = harness(d)
+    started(h.ledger, 'lead', 'kid')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.join('\n')).toMatch(/^kid +Codex +needs-input +you .*\n  needs you · Choose a Claude account$/m)
+  })
+
   it('prints JSON for programs, and asks for stopped ones with --all', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead'), frame('old', { status: 'stopped' })]
