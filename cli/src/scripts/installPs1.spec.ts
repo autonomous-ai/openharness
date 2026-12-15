@@ -1032,6 +1032,38 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
+  it('restarts 50 times in a row over a `harness start` that exits at once, each time True (#5527)', async () => {
+    // CI once read 'did-not-start' here, with nothing on stderr: Start-Process's ExitCode was not 0 for a fake that
+    // exits 0 at once. Fifty restarts in one session, each answer counted.
+    const harness = fakeHarness('running - backend connected')
+    const run = await ps(`$answers = @(1..50 | ForEach-Object { Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1' 6>$null }); "answers: $(($answers | Group-Object | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count }) -join ' ')"`)
+    expect(last(run.stdout), run.stderr).toBe('answers: True=50')
+  })
+
+  it('PROBE (#5527, this run only): what a process that exits at once leaves in ExitCode, by how it was started', async () => {
+    // Printed, not asserted: the numbers the fix is chosen by. 50 starts of `cmd /c exit 0` and of the fake harness each.
+    const harness = fakeHarness('running - backend connected')
+    const run = await ps(`
+      function Probe([string]$Name, [scriptblock]$Start) {
+        $seen = @(1..50 | ForEach-Object {
+          $p = & $Start
+          $handle = try { $null = $p.Handle; 'handle' } catch { 'handle-threw' }
+          $p.WaitForExit()
+          $code = if ($null -eq $p.ExitCode) { 'null' } else { $p.ExitCode }
+          "$handle/code=$code"
+        })
+        "$Name :: $(($seen | Group-Object | Sort-Object Name | ForEach-Object { '{0} x{1}' -f $_.Name, $_.Count }) -join ', ')"
+      }
+      $fake = '${harness.command}'
+      Probe 'Start-Process -NoNewWindow -PassThru, cmd /c exit 0' { Start-Process -FilePath $env:ComSpec -ArgumentList '/c exit 0' -NoNewWindow -PassThru }
+      Probe 'Start-Process -NoNewWindow -PassThru, the fake harness.cmd start' { Start-Process -FilePath $fake -ArgumentList 'start' -NoNewWindow -PassThru }
+      Probe 'Start-Process -WindowStyle Hidden -PassThru (ShellExecuteEx), cmd /c exit 0' { Start-Process -FilePath $env:ComSpec -ArgumentList '/c exit 0' -WindowStyle Hidden -PassThru }
+      Probe '[Diagnostics.Process]::Start, UseShellExecute off, the fake harness.cmd start' { $i = New-Object System.Diagnostics.ProcessStartInfo; $i.FileName = $fake; $i.Arguments = 'start'; $i.UseShellExecute = $false; [System.Diagnostics.Process]::Start($i) }
+    `)
+    console.log(`#5527 probe on ${process.env.RUNNER_NAME ? 'a GitHub runner' : 'this computer'}:\n${run.stdout}\n${run.stderr}`)
+    expect(run.stdout).toContain('::')
+  })
+
   it('goes on once `harness start` has started the daemon, which holds the handles it was given for as long as it runs', async () => {
     // The daemon `harness start` leaves running inherits that command's output handles (seen on the VM: the installer
     // waited on `harness start | ForEach-Object` for as long as the new daemon ran). Here a process left behind holds
