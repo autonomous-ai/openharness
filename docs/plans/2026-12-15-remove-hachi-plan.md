@@ -24,9 +24,10 @@ decisions).
 - The core PR (Part 2) removes code and adds nothing to the core: no new rule, list or record; the start and tell gates
   keep exactly their normal checks; `cli/src/architecture.coreFiles.txt`, `cli/src/architecture.coreSpecs.txt` and
   `docs/design/2026-11-12-core-audit/files.tsv` only lose lines (a changed note is not a new line).
-- Only code that exists for Hachi alone goes. `harness watch`, `ps --machines`, `gateway/harnessWatch.ts`, the relay's
+- Only code that exists for Hachi alone goes. `harness watch`, `ps --machines`, the relay's
   tool connection rule (`backend/src/lib/registry.ts`), the ledger, the agent cleanup, the Store and the quiet delivery
-  stay, with Hachi taken out of their comments.
+  stay, with Hachi taken out of their comments. The push watch of another machine's harnesses (`gateway/harnessWatch.ts`)
+  goes too: review found Hachi its only user (leader's decision in P4, task C11 below).
 - `'builtin:hachi'` stays as a plain source string in `isHiddenBuiltin`, beside `'builtin:pair'`. The prisma `hachi`
   column stays, unread, with a comment. `docs/design/2026-11-12-hachi.md` is deleted in Part 3.
 - Unmaintained areas (`desktop/lib/screens/swarm_screen.dart`'s Swarm parts, `desktop/lib/web/`, `cli/evals/dial-skill`)
@@ -776,7 +777,9 @@ it('keeps an older client\'s report minus its Hachi counters', async () => {
 ### Task B3: The last comments and the Hachi design doc
 
 **Files:** Modify `backend/src/lib/registry.ts` (`:40`: the rule stays, "(Hachi, docs/design/…)" goes),
-`backend/src/lib/webWsHarnessWatch.test.ts` (`:4`). Delete `docs/design/2026-11-12-hachi.md`.
+`backend/src/lib/webWsHarnessWatch.test.ts` (`:4`; it is the backend's only test of the tool connection rule, which
+every daemon background relay uses: rename and reword it around that rule, its sample frame no longer `harness_event`,
+which no CLI sends since C11). Delete `docs/design/2026-11-12-hachi.md`.
 
 No failing test (words, and a doc no code links to; one commit).
 
