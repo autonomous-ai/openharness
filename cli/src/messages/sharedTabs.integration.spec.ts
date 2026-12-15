@@ -557,11 +557,11 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     relay2.goAway(bob2.id)
     await until(() => expect(relay2.live.has(`${tab}:${bob2.id}`)).toBe(false))
     const sent = await alice2.ask({ action: 'send', pane: '%1', to: 'api', text: 'when you are back' }) as { id: string; recipients: Array<Record<string, unknown>> }
-    expect(sent.recipients).toEqual([{ name: 'bob/api-api', state: 'queued', reason: 'bob\'s computer is away: handed over once it is back' }])
+    expect(sent.recipients).toEqual([{ name: 'bob/api-api', state: 'queued', reason: 'bob\'s computer is away: handed over once it is back.' }])
     // Tried again while he is away: still waiting, never dropped.
     await tick(60_000)
     await tick()
-    expect(await statusOf(alice2, sent.id)).toMatchObject({ state: 'queued', reason: 'bob\'s computer is away: handed over once it is back' })
+    expect(await statusOf(alice2, sent.id)).toMatchObject({ state: 'queued', reason: 'bob\'s computer is away: handed over once it is back.' })
     expect(typedOf(bob2, sent.id)).toEqual([])
     relay2.comeBack(bob2.id)
     await until(() => expect(relay2.live.has(`${tab}:${bob2.id}`)).toBe(true))
@@ -623,7 +623,7 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     carol2.relay.closeAll()
     await until(() => expect(relay2.live.has(`${tab}:${carol2!.id}`)).toBe(false))
     const sent = await alice2.ask({ action: 'send', pane: '%1', to: 'web', text: 'are you there?' }) as { id: string; recipients: Array<Record<string, unknown>> }
-    const away = { state: 'queued', reason: 'carol\'s computer is away: handed over once it is back' }
+    const away = { state: 'queued', reason: 'carol\'s computer is away: handed over once it is back.' }
     expect(sent.recipients).toEqual([{ name: 'carol/web-web', ...away }])
     for (let i = 0; i < 6; i++) await tick(60_000)
     expect(await statusOf(alice2, sent.id)).toMatchObject(away)

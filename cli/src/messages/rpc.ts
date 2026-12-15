@@ -18,7 +18,15 @@ import { MessageError } from './model.js'
 /** The machine answered, and its answer was a refusal: told apart from a machine that could not be asked, so that a
  *  forwarded request's refusal (sharedTabs.ts `addHarness`) reaches the person by that machine's code rather than as a
  *  machine away. */
-export class RefusedError extends MessageError {}
+export class RefusedError extends MessageError {
+  /** Its daemon was trusted as this computer's own (`refusalOf`'s honoured [own]): its line is that daemon's, never a
+   *  command's line by code (`lineByCode`). */
+  readonly own: boolean
+  constructor(kind: MessageLineKind, options: Fill & { code?: string } = {}, own = false) {
+    super(kind, options)
+    this.own = own
+  }
+}
 
 /** The request never left this computer: the machine could not be asked (no daemon here, not paired, away), so nothing
  *  it asked was done. Told apart from a line that failed after the request went, whose work may be done (keySend.ts). */
@@ -152,20 +160,21 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
 export function refusalOf(payload: Record<string, unknown>, own: boolean): RefusedError {
   const code = codeOf(payload.error, 'REFUSED')
   const { kind } = payload
-  if (own && typeof kind === 'string' && Object.hasOwn(MESSAGE_LINES, kind)) return new RefusedError(kind as MessageLineKind, { code, ...fillOf(payload.fill) })
+  if (own && typeof kind === 'string' && Object.hasOwn(MESSAGE_LINES, kind)) return new RefusedError(kind as MessageLineKind, { code, ...fillOf(payload.fill) }, true)
   const byCode = kindOfCode(code)
-  return new RefusedError(own && byCode === 'REFUSED' ? 'own_refused' : byCode, { code })
+  return new RefusedError(own && byCode === 'REFUSED' ? 'own_refused' : byCode, { code }, own)
 }
 
 /** A command's own lines for the codes another computer sends alone, as `KEYS_KIND` is `harness keys`'s: `harness tell`'s
  *  (tell.ts) and `harness reply`'s (replyLocal.ts). */
 export type CodeLines = Readonly<Record<string, { kind: MessageLineKind; count?: number }>>
 
-/** [error]'s line. Another computer's refusal ([own] false) says only its code, so [lines] word it when they hold it:
- *  the code's own line would be another command's ("That request did not come from the computer it names." for a tell
- *  its harness's starter may not give). Anything else keeps its line (#5378). */
-export function lineByCode(error: MessageError, own: boolean, lines: CodeLines): string {
-  const said = !own && error instanceof RefusedError && Object.hasOwn(lines, error.code) ? lines[error.code] : undefined
+/** [error]'s line. Another computer's refusal says only its code, so [lines] word it when they hold it: the code's own
+ *  line would be another command's ("That request did not come from the computer it names." for a tell its harness's
+ *  starter may not give). The trust is the line's, not the target's claim: a target marked own but reached by relay is
+ *  another computer's refusal (`RefusedError.own`). Anything else keeps its line (#5378). */
+export function lineByCode(error: MessageError, lines: CodeLines): string {
+  const said = error instanceof RefusedError && !error.own && Object.hasOwn(lines, error.code) ? lines[error.code] : undefined
   return said ? lineOf(MESSAGE_LINES, said.kind, said.count === undefined ? {} : { count: said.count }) : error.message
 }
 

@@ -75,6 +75,12 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   ...SHARED_TAB_LINES,   // messages/sharedTabLines.ts: FORBIDDEN … NOT_SIGNED_IN, unchanged
   // Another computer's code this table does not hold (#5378)
   REFUSED: 'That computer refused it.',
+  // This computer's own Harness's code this table does not hold (rpc.ts `refusalOf`)
+  own_refused: 'Harness refused it. Try again in a moment.',                                          // → REFUSED
+  // messages/service.ts's and sharedTabs.ts's answer to a failure they did not expect
+  MESSAGES_UNAVAILABLE: 'Agent Messages are unavailable right now. Nothing was sent.',
+  // The core's while the Agent Messages service is not running (core/serviceLinks.ts)
+  SERVICE_UNAVAILABLE: 'Agent Messages are restarting. Try again in a moment.',
   // lib/github.ts, messages/tasks.ts
   GH_MISSING: 'The GitHub CLI (gh) is not installed on this computer.',
   GH_SIGNED_OUT: 'gh is not signed in on this computer: run `gh auth login`.',
@@ -281,7 +287,7 @@ Use --json for structured output.`,                                             
 }
 ```
 
-`<…>` marks text to paste whole (`send_usage`, `messages_off_not_sent`): Task 2's spec pins both. 201 kinds; 186 written here, 15 by the two spreads.
+`<…>` marks text to paste whole (`send_usage`, `messages_off_not_sent`): Task 2's spec pins both. 204 kinds; 189 written here, 15 by the two spreads.
 
 `lib/unreachable.ts` (Task 2): `UNREACHABLE_LINES: KnownLines<UnreachableKind>` holds its three constants' words verbatim (`daemon_not_running` = `NOT_RUNNING`, `daemon_sandboxed` = `SANDBOXED`, `daemon_start_outside` = `START_OUTSIDE`); the three exports become `lineOf(UNREACHABLE_LINES, …)` reads, `unreachableText(e)` becomes `lineOf(UNREACHABLE_LINES, unreachableKind(e))`.
 
@@ -309,6 +315,8 @@ Use --json for structured output.`,                                             
 | agentClient/commands.ts `harness tell` to another of your computers | that computer's detail | by its code in a tell's own line: `NOT_YOURS` → `You did not start that harness, as its machine records it, so you may not tell it. Only the person can.`; `RATE_LIMITED` → `You told your harnesses {count} times in 10 minutes. Wait for their answers first.` (`LIMITS.perSender`); `TOO_LONG` → `A message holds at most {count} characters.` (`LIMITS.text`); any other code, its code's line |
 | agentClient/commands.ts `harness reply` to another of your computers | that computer's detail | `RATE_LIMITED` → `Programs replied to your harnesses {count} times in 10 minutes. Wait for their answers first.`; `TOO_LONG` → `A message holds at most {count} characters.`; any other code, its code's line |
 | service.ts `tabReason` (another account's `MAILBOX_FULL`, `DIRECTORY_UNAVAILABLE`, `FILE_INCOMPLETE`) | `{Account}'s computer did not take it: {its detail} It is handed over again later` (`…Try again once some are delivered. It is handed over again later`, `…Try again in a moment. It is handed over again later`, `…It is handed over again once it is. It is handed over again later`) | `{Account}'s computer did not take it: ` + `Too many messages are waiting on that machine. It is handed over again later.` / `Harness could not read who is in which tab. It is handed over again later.` / `That message's file is not whole here yet. It is handed over again once it is.` |
+| service.ts `tabReason`, another account's code not in `HANDED_LATER` (`MESSAGES_UNAVAILABLE`, `SERVICE_UNAVAILABLE`, `ROSTER_INVALID`, `ACCOUNT_UNAVAILABLE`, `SHARES_UNAVAILABLE`, `NOT_SHARED`, an unknown code) | its code's line, then ` It is handed over again later` (`…Agent Messages are unavailable right now. Nothing was sent. It is handed over again later`, `…Try again in a moment. It is handed over again later`) | `{Account}'s computer did not take it: That computer refused it. It is handed over again later.` (`REFUSED`'s line: no code's own line says "Nothing was sent." or "Try again" beside a hand-over that goes again by itself) |
+| service.ts `tabReason`, the relay held elsewhere and the computer away | `…it is handed over once this computer has the tab again`, `{Account}'s computer is away: handed over once it is back` (no full stop) | the same words, each ending in a full stop: every `tabReason` result ends in exactly one |
 | service.ts `press` (press_keys' refusal detail, to the asking computer) | `{name}` the asking computer's `to.name` | this computer's own name for the harness, or `the teammate` when it has no record of it; the asking computer shows its own line by code |
 | agentClient/commands.ts `accountTarget` (`harness show <Name-xxxx>`) | this computer's daemon's detail as it came | rebuilt by `refusalOf(answer, true)`: the same words from today's daemon (its kind and parts); an older daemon's, `Harness refused it. Try again in a moment.` |
 
@@ -323,7 +331,7 @@ words of an ordinary value do not change. `own` is honoured only on this compute
 
 How the area logs today, read in full: `console.log` with a fixed tag and numbers or codes (`[agent-messages] directory · N panes`, `[agent-messages] refused · ${answer.error}`, `[agent-files] sweep failed · … · ${String((error as …)?.code ?? 'ERROR')}`), the builders `fileLog({ …, code })` and `keysLogLine(side, keys, code)`, `deps.log(…)` in keyPress.ts and keySend.ts, and outside messages/ `log(… ${errorKind(error)})` (hachiHandOver.ts, agentCleanup.ts). No log reaches a line's words today.
 
-**Rule `logged-line`:** in the messages area (a file under `messages/`, or one importing `messages/model.ts`, `messages/rpc.ts` or `messages/messageLines.ts`), a log call (`console.<any>(…)`, `log(…)`, `<x>.log(…)`) holds none of: a property read named `message` or `detail` that ends its chain (`error.message`, `answer.detail`; `entry.message.id` passes); any read of `.fill`; a call of `lineOf` or `shownLine`; the enclosing catch clause's own variable used as a value (`console.log(error)`, `` `${error}` ``, `String(error)`), except to read a field or as the argument of `errorKind` or `codeOrLength`. The log keeps the code: `MessageError.code` is code-shaped (`codeOf`, the log's own rule), and `errorKind(error)` gives `MessageError UNKNOWN_RECIPIENT`, never a part.
+**Rule `logged-line`:** in the messages area (a file under `messages/`, or one importing `messages/model.ts`, `messages/rpc.ts` or `messages/messageLines.ts`), a log call (`console.<any>(…)`; a logger called straight, `log(…)`, `logger(…)`, `<x>.log(…)`, `<x>.logger(…)`; a logger's every level, `log.<any>(…)`, `logger.<any>(…)`, `<x>.logger.<any>(…)`; `process.stderr.write(…)`) holds none of: a property read named `message` or `detail` that ends its chain, by name or by key (`error.message`, `error['message']`, `error.message.slice(…)`, `answer.detail`; `entry.message.id` passes); any read of `.fill`; a call of `lineOf` or `shownLine`; the enclosing catch clause's own variable, or a name it destructures, used as a value (`console.log(error)`, `` `${error}` ``, `String(error)`, `catch ({ message })`), except to read a field or as the argument of `errorKind` or `codeOrLength`. The log keeps the code: `MessageError.code` is code-shaped (`codeOf`, the log's own rule), and `errorKind(error)` gives `MessageError UNKNOWN_RECIPIENT`, never a part.
 
 **The real tree passes it unchanged.** Every log call in scope today: directory.ts:197, service.ts:1574, 1822, 2005, 2020, 2224, 2269, 2284, 2406, 2856, 2861, 2868, 3224, 3229, keyPress.ts:116, keySend.ts:195, 201, agentCleanup.ts:101–289, hachiHandOver.ts:66–76, command.ts:424–425 and agentClient/commands.ts:225–226 (`console.*(line)`: the CLI's screen). A tree-wide rule would fail on 30 CLI screen lines (8 in cli.ts) that print a `.message` to the terminal, which is the person's own screen: hence the scope.
 
@@ -756,7 +764,7 @@ What the built tasks changed from the plan above, which now says what was built:
 
 - **Task 4:** `command.ts:229` and `:251` keep `{folder}` and `{path}`, their `_unnamed` twins keep `{path}`: no detail dropped.
 - **Task 8:** gh's line is the leader's, with `gh_failed_exit {count}` (gh's exit code) as a kind of its own; the table has
-  201 kinds.
+  204 kinds (with `own_refused`, `MESSAGES_UNAVAILABLE` and `SERVICE_UNAVAILABLE`, the second review's).
 - **Task 12:** the check also fails a `satisfies`, an instantiation expression, an interface method's parameter and a
   class's `implements` naming `Shown` or `Fill`, and logs of `error['message']`, `error.message.slice(…)` and a
   destructured `{ message }`. So `rpc.ts`'s `LineOptions` alias went; it spells `Fill & { code?: string }`.
@@ -768,3 +776,10 @@ What the built tasks changed from the plan above, which now says what was built:
     and found no code the table does not hold but `FILE_EXPIRED`, a recipient's status code.
   - Also gone: a missing file's OS code (`command.ts`, `hostReadFile.ts`), the host's `reader_old` cause, and the gh test
     stub's `stderr`. No line read any of them.
+- **Review round 3 (fix review):**
+  - `tabReason` says another account's code in `HANDED_LATER`'s line, any other code in `REFUSED`'s with ` It is handed
+    over again later.`; every result ends in one full stop ("Words that change").
+  - `RefusedError.own` records the trust `refusalOf` gave (its honoured `own`), and `lineByCode(error, lines)` reads it:
+    a target marked own but reached by relay is told by its code in the command's line.
+  - `checkHandedOver`'s coded refusal is typed `{ refused: 'tab_recipient_not_put'; code: 'NOT_IN_TAB' }`.
+  - The log rule also takes a logger called straight: `logger(…)`, `<x>.logger(…)`.

@@ -12,7 +12,7 @@ import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
 import { MESSAGE_LINES } from './messageLines.js'
 import type { MessageError } from './model.js'
-import { createMessagesRpc, messagesRpc, NotSentError, openMessagesLine, RefusedError } from './rpc.js'
+import { type CodeLines, createMessagesRpc, lineByCode, messagesRpc, NotSentError, openMessagesLine, RefusedError } from './rpc.js'
 
 type Behave = (ws: WebSocket, frame: { type: string; payload: Record<string, unknown> }) => void
 
@@ -227,6 +227,25 @@ describe('one Agent Messages request through the daemon', () => {
       const refused = await messagesRpc(target({ own: true }), { action: 'send' }).catch((failure: unknown) => failure)
       expect(refused, JSON.stringify(connected)).toMatchObject({ code: 'USAGE', kind })
     }
+  })
+
+  // A command's own line for a code (tell.ts `TELL_BY_CODE`) follows the trust given, not the target's claim: a target
+  // marked own but reached by relay is another computer's refusal, said by its code in that line.
+  it('a command\'s line by code follows the trust given on the line, not the target\'s claim (#5378)', async () => {
+    const lines: CodeLines = { NOT_YOURS: { kind: 'tell_not_yours' } }
+    for (const [connected, message] of [
+      [LOCAL_LINK, MESSAGE_LINES.NOT_YOURS],
+      [{ type: 'connected', payload: {} }, MESSAGE_LINES.tell_not_yours],
+    ] as const) {
+      behave = (ws, frame) => {
+        if (frame.type === 'machine_select') ws.send(JSON.stringify(connected))
+        else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: 'NOT_YOURS', kind: 'NOT_YOURS', fill: {} } }))
+      }
+      const refused = await messagesRpc(target({ own: true }), { action: 'tell' }).catch((failure: unknown) => failure) as MessageError
+      expect(lineByCode(refused, lines), JSON.stringify(connected)).toBe(message)
+    }
+    // An error that is no refusal keeps its own line, whatever its code.
+    expect(lineByCode(new NotSentError('MACHINE_UNAVAILABLE', { code: 'NOT_YOURS' }), lines)).toBe(MESSAGE_LINES.MACHINE_UNAVAILABLE)
   })
 
   it('this computer\'s own daemon\'s name is cleaned and cut at 200 in its line (#5378)', async () => {

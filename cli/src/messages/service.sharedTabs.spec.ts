@@ -1317,7 +1317,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.start()
     await t.settle()
     const reply = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'when you are back' }) as { id: string; recipients: unknown[] }
-    expect(reply.recipients).toEqual([{ name: 'bob/api-b0b0', state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back' }])
+    expect(reply.recipients).toEqual([{ name: 'bob/api-b0b0', state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back.' }])
     // Its computer was asked for a session (this one's id is the lower: a hello).
     expect(t.relay.send).toHaveBeenCalledWith(THEIRS, 'mb', expect.objectContaining({ kind: 'hello' }))
     const bob = await bobConnects(t)
@@ -1509,7 +1509,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     for (const l of t.listeners) l({ sharedTabId: THEIRS, closed: { code: 4409, reason: 'taken over' } })
     await t.settle()
     expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'still here' })).toMatchObject({ recipients: [{ name: 'bob/api-0', state: 'queued',
-      reason: 'carol\'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again' }] })
+      reason: 'carol\'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again.' }] })
     expect(await historyOf(t)).toHaveLength(2)
     t.service.stop()
   })
@@ -1541,7 +1541,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.settle()
     await tick()
     expect(t.rpcCalls.filter(([machineId]) => machineId === 'mb' || machineId === 'm-gone')).toEqual([])
-    expect(await statusesOf(t)).toEqual([expect.objectContaining({ state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back' }),
+    expect(await statusesOf(t)).toEqual([expect.objectContaining({ state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back.' }),
       expect.objectContaining({ machineId: 'm-gone', state: 'queued', reason: HELD_LEFT_REASON })])
     // The route is kept with it from now on.
     const saved = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { outbox: unknown[] }
@@ -2374,12 +2374,18 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
-    // Its code chooses the line: one this computer knows in that line, any other in the general one.
     // A code whose line says when it goes again is told in this computer's own variant of it, which says it is handed
-    // over later: never "Try again in a moment." beside it, nor "handed over again" twice.
+    // over later. Any other code is told in the general line: its own may say "Nothing was sent." or "Try again in a
+    // moment.", which a hand-over that goes again by itself contradicts, nor "handed over again" twice.
+    const general = 'Bob\'s computer did not take it: That computer refused it. It is handed over again later.'
     const reasons = [
-      ['NOT_SHARED', 'Bob\'s computer did not take it: This computer holds no such shared tab. It is handed over again later'],
-      ['ODD', 'Bob\'s computer did not take it: That computer refused it. It is handed over again later'],
+      ['NOT_SHARED', general],
+      ['ODD', general],
+      ['MESSAGES_UNAVAILABLE', general],
+      ['SERVICE_UNAVAILABLE', general],
+      ['ROSTER_INVALID', general],
+      ['ACCOUNT_UNAVAILABLE', general],
+      ['SHARES_UNAVAILABLE', general],
       ['MAILBOX_FULL', 'Bob\'s computer did not take it: Too many messages are waiting on that machine. It is handed over again later.'],
       ['DIRECTORY_UNAVAILABLE', 'Bob\'s computer did not take it: Harness could not read who is in which tab. It is handed over again later.'],
       ['FILE_INCOMPLETE', 'Bob\'s computer did not take it: That message\'s file is not whole here yet. It is handed over again once it is.'],
@@ -2390,6 +2396,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       expect(await sending, error).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
       expect(reason.match(/handed over again/g), error).toHaveLength(1)
       expect(reason, error).not.toContain('Try again')
+      expect(reason, error).not.toContain('Nothing was sent')
+      expect(reason, error).toMatch(/[^.]\.$/)
     }
     expect((await historyOf(t)).map((m) => m.statuses[0].reason)).toEqual(reasons.map(([, reason]) => reason))
     expect(logged.join('\n')).not.toContain('OUTSIDE-WORDS')

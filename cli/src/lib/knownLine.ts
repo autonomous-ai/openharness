@@ -57,9 +57,9 @@ export function fillOf(value: unknown): Fill {
 const SLOT = /\{(status|count|wait|name|names|path|folder)\}/g
 
 /** [lines][kind], each slot filled from its own field of [fill]: a number when it is `isSlotNumber`, a string when it
- *  is one, else `?`. A string is cleaned again here (`shownText`, one pass over a capped part): the type keeps a caller
- *  to `Shown`, but a value typed `any` passes the type, and no control or bidi character may reach a line through it.
- *  One pass, so a part's own text is never read as a slot (#5366, #5378). */
+ *  is one, else `?`. A string is cleaned again here (`shownText`): the type keeps a caller to `Shown`, already capped,
+ *  but a value typed `any` passes the type uncapped, and is cleaned here, not capped, so no control or bidi character
+ *  reaches a line through it. One replace, so a part's own text is never read as a slot (#5366, #5378). */
 export function lineOf<K extends string>(lines: KnownLines<K>, kind: K, fill: Fill = {}): string {
   return lines[kind].replace(SLOT, (_, slot: keyof Fill) => {
     const value: unknown = fill[slot]

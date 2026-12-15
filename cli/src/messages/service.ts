@@ -1732,21 +1732,22 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return (accountId && accountsIn(all).get(accountId)?.name) || 'Its owner'
   }
 
-  /** Why a hand-over through a shared tab waits, as the person reads it. */
+  /** Why a hand-over through a shared tab waits, as the person reads it: one sentence or more, ending in one full stop. */
   function tabReason(error: unknown, sharedTabId: string, machineId: string): string {
-    // The line is the table's, a sentence of its own with its full stop (#5378). A code whose own line says when to try
-    // again is said in its variant that says it goes again by itself, or its own line when that already does: "Try
-    // again in a moment." would ask the person for what this computer does, and "handed over again" would come twice.
+    // Another account's refusal is said by its code (#5378). A code in HANDED_LATER is said in this computer's line that
+    // says it goes again by itself. Any other code is said in the general line: its own may say "Nothing was sent." or
+    // "Try again in a moment.", which this hand-over, going again by itself, contradicts.
     if (error instanceof RefusedError) {
       const later = Object.hasOwn(HANDED_LATER, error.code) ? HANDED_LATER[error.code as keyof typeof HANDED_LATER] : undefined
-      return `${accountName(machineId)}'s computer did not take it: ${later ? lineOf(MESSAGE_LINES, later) : `${error.message} It is handed over again later`}`
+      const line = later ? lineOf(MESSAGE_LINES, later) : `${lineOf(MESSAGE_LINES, 'REFUSED')} It is handed over again later.`
+      return `${accountName(machineId)}'s computer did not take it: ${line}`
     }
     if (error instanceof MessageError && error.code === 'RELAY_TAKEN') {
       const roster = rosters?.current(sharedTabId)?.roster
       const owner = (roster && accountsIn([roster]).get(roster.owner.accountId)?.name) || 'The shared'
-      return `${owner}'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again`
+      return `${owner}'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again.`
     }
-    return `${accountName(machineId)}'s computer is away: handed over once it is back`
+    return `${accountName(machineId)}'s computer is away: handed over once it is back.`
   }
 
   function setStatuses(entry: Entry, machineId: string, status: Pick<DeliveryStatus, 'state' | 'reason' | 'code'>): void {

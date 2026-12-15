@@ -70,7 +70,8 @@ export type TabRefusalKind = 'tab_sender_machine' | 'tab_own_account' | 'tab_oth
  * again later (final review of 1b). Consent gated only watching (sharing/rosterGrants.ts) before; such a harness still
  * took other accounts' messages. The owner's own tab needs no asking, as there.
  */
-export function checkHandedOver(roster: Roster, ctx: TabContext, message: Message, self: HandOverSelf): { ok: true; message: Message } | { refused: TabRefusalKind; code?: 'NOT_IN_TAB' } {
+export function checkHandedOver(roster: Roster, ctx: TabContext, message: Message, self: HandOverSelf): { ok: true; message: Message }
+  | { refused: Exclude<TabRefusalKind, 'tab_recipient_not_put'>; code?: undefined } | { refused: 'tab_recipient_not_put'; code: 'NOT_IN_TAB' } {
   const from = message.from
   if (from.machineId !== ctx.from.machineId) return { refused: 'tab_sender_machine' }
   // This account's machines hand messages over through its own paired relay (service.ts `route`), never a tab's.

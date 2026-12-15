@@ -1275,7 +1275,7 @@ async function replyInPane(s: Setup, o: Opened, t: Target, text: string, at: str
   // This computer's own daemon's refusal keeps its line; another computer's is told by its code (rpc.ts `refusalOf`).
   const own = t.machineId === o.where.machineId
   try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
-    if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, own, REPLY_BY_CODE))
+    if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, REPLY_BY_CODE))
     throw error
   }
   // As a tell's: `wait` and `show` then hold the answer to the work before until it has taken these words, and the
@@ -1396,7 +1396,7 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       let reply: Record<string, unknown>
       // `here`: this computer's own daemon, whose refusal keeps its line (rpc.ts `refusalOf`).
       try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: here }, payload, 20_000) } catch (error) {
-        if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, here, TELL_BY_CODE))
+        if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, TELL_BY_CODE))
         throw error
       }
       try { o.ledger.append({ at: s.now(), by: { machineId: caller.machineId, agentId: caller.agentId }, told: { machineId: t.machineId, agentId: t.frame.id }, probe: flat(text).slice(0, PROBE_CHARS) }) }
