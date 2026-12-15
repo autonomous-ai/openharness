@@ -328,11 +328,13 @@ export function kindOfCode(code: string): MessageLineKind {
 /** The codes a delivery status is told by, each in a line that reads as why a message was not delivered: those a
  *  receiving computer sends (EXPIRED, NOT_IN_TAB), and those this computer saved before it marked its own words
  *  (`ownReason`). A closed list: another computer's code never picks any other line, a consent prompt or "Nothing was
- *  sent." among them (#5446). A delivery's EXPIRED, and a file's, is the days it waited, where the code's own line is the
- *  shared-tab invitation's. */
+ *  sent." among them (#5446). FILE_LOST and NOT_YOURS are out though this computer saved them too: no receiving computer
+ *  sends either, and pushed by one they would tell the person a false thing about their own disk or their own request;
+ *  only an old status saved before the mark loses its line. A delivery's EXPIRED, and a file's, is the days it waited,
+ *  where the code's own line is the shared-tab invitation's. */
 const DELIVERY_KIND_OF_CODE: Readonly<Record<string, MessageLineKind>> = {
   EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
-  FILE_CORRUPT: 'FILE_CORRUPT', FILE_LOST: 'FILE_LOST', NOT_YOURS: 'NOT_YOURS',
+  FILE_CORRUPT: 'FILE_CORRUPT',
 }
 
 /** The line a delivery status's code is told in, or none for a code outside `DELIVERY_KIND_OF_CODE`. */

@@ -19,7 +19,7 @@ import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
-import { MESSAGE_LINES } from './messageLines.js'
+import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
 import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
@@ -2183,11 +2183,24 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     expect(await statusesOf(t, id)).toEqual([waitingBy(id, 'TELL_OFF')])
   })
 
+  it('a failed status by FILE_LOST or NOT_YOURS reads as refused: a receiving computer never sends them, so their lines would be false', async () => {
+    const t = setup()
+    for (const code of ['FILE_LOST', 'NOT_YOURS']) {
+      const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+      expect(await t.ask(pushed(id, { state: 'failed', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      const [status] = await statusesOf(t, id)
+      expect(status, code).toEqual({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: REFUSED_LINE, at: expect.any(Number) })
+      expect(JSON.stringify(status), code).not.toContain(lineOf(MESSAGE_LINES, code as MessageLineKind))
+      const waiting = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+      expect(await t.ask(pushed(waiting, { state: 'queued', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await statusesOf(t, waiting), code).toEqual([waitingBy(waiting, code)])
+    }
+  })
+
   it('each delivery code reads its own line, also from a status saved before the mark', async () => {
     const expired = `Not delivered in ${LIMITS.expiry / (24 * 60 * 60_000)} days.`
     const lines: Record<string, string> = { EXPIRED: expired, FILE_EXPIRED: expired, NOT_IN_TAB: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'),
-      TOO_LARGE: lineOf(MESSAGE_LINES, 'TOO_LARGE'), FILE_CORRUPT: lineOf(MESSAGE_LINES, 'FILE_CORRUPT'), FILE_LOST: lineOf(MESSAGE_LINES, 'FILE_LOST'),
-      NOT_YOURS: NOT_FROM_ASKER.detail }
+      TOO_LARGE: lineOf(MESSAGE_LINES, 'TOO_LARGE'), FILE_CORRUPT: lineOf(MESSAGE_LINES, 'FILE_CORRUPT') }
     const ids = Object.keys(lines).map((code) => [code, savedWith({ code })] as const)
     const t = setup()
     for (const [code, id] of ids) expect(await statusesOf(t, id), code).toEqual([{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: lines[code], at: 5 }])

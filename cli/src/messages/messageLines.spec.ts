@@ -22,7 +22,7 @@ describe('the messages lines (#5378)', () => {
 
   it('a delivery status\'s code is told only by the delivery codes\' lines, any other by none (#5446)', () => {
     const delivery = { EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
-      FILE_CORRUPT: 'FILE_CORRUPT', FILE_LOST: 'FILE_LOST', NOT_YOURS: 'NOT_YOURS' }
+      FILE_CORRUPT: 'FILE_CORRUPT' }
     // Every code the table knows, and outside words: only the delivery codes pick a line.
     const codes = new Set([...Object.keys(MESSAGE_LINES).map((k) => codeOfKind(k as MessageLineKind)), ...Object.keys(MESSAGE_LINES), 'ODD_CODE', '<b>x</b>'])
     for (const code of codes) expect(deliveryKindOfCode(code), code).toBe(delivery[code as keyof typeof delivery])
