@@ -31,6 +31,9 @@ attempt 1 (job 152683558287), on PR #5530, failed 14 of 302 tests: every test in
   152689186748). The launcher tests took 20 s against 3.5 s, and the whole suite 105 s against 18 s.
 - **These tests use the inbox console.** The unit-test exe has no `conpty.dll` beside it, and `LoadLibraryExW` reads
   only the exe's folder. The bundled OpenConsole is therefore not involved.
+- **It was seen before.** `an_engine_that_exits_hands_its_pane_to_the_shell_given_with_its_status` already moved its
+  engine to `cmd.exe`, because "two PowerShell starts passed the 20 s wait once under the whole suite's load"
+  (`panes.rs`).
 - **It is rare.** It appears once in the CI runs since 2026-12-11; the other `windows-pty` failure in that span was a
   setup error.
 
