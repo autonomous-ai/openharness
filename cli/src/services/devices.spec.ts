@@ -12654,7 +12654,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             port.card(frame)
             await vi.advanceTimersByTimeAsync(0)
             expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(QUOTA_ROW_ID), agentId: 'h1', engine: 'codex',
-              text: line, kind: 'pane', act: 'v', where: 'Harness' })])
+              text: line, kind: 'pane', act: 'v', where: 'Tim' })])
             expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line, ring: true })])
             // The row is the turn's one entry on the dial: its turn ends there with no card, silent or not.
             await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
@@ -12725,7 +12725,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(listener.quota({ engine: 'claude', sessionId: 's-h1', ...c.stop })).toBeUndefined()
         expect(listener.quota({ engine: 'claude', sessionId: 'sess-1', ...c.stop })).toBeUndefined()
         const line = lineOf(c.stop!, c.now)
-        expect(rows().map(({ agentId, kind, text, where }) => [agentId, kind, text, where])).toEqual([['h1', 'pane', line, 'Harness'], [ID, 'pane', line, 'Orca']])
+        expect(rows().map(({ agentId, kind, text, where }) => [agentId, kind, text, where])).toEqual([['h1', 'pane', line, 'Tim'], [ID, 'pane', line, 'Orca']])
       })
 
       it('a stop of a session no list holds has no row, and its log line says so', () => {
