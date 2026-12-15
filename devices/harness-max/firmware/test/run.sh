@@ -98,7 +98,7 @@ cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk
 fwu_inc=(-I"$pro/main" -I"$pro/main/sys" -I"$pro/test/host_esp")
 cc "${cflags[@]}" -DFW_UPDATE_HOST_TEST -Wframe-larger-than=1024 "${fwu_inc[@]}" -c -o "$out/fw_update.o" \
    "$pro/main/sys/fw_update.c"
-cc "${cflags[@]}" "${fwu_inc[@]}" -o "$out/test_fw_update" "$pro/test/test_fw_update.c" "$out/fw_update.o"
+cc "${cflags[@]}" "${fwu_inc[@]}" -o "$out/test_fw_update" "$pro/test/test_fw_update.c" "$out/fw_update.o" "$pro/main/sys/boot_guard.c"
 "$out/test_fw_update"
 
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It

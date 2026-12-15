@@ -165,7 +165,7 @@ cc "${cc_flags[@]}" -o "$out/test_ram_line" "$here/test_ram_line.c"
 # fw_update: the OTA receiver over an in-memory partition (host_esp has the esp_ota_ops / partition / sha256 stand-ins;
 # the cable and UI hooks are recorded by the test). Stack-capped like the rest of the cable task's code.
 cc "${cc_flags[@]}" -DFW_UPDATE_HOST_TEST -Wframe-larger-than=1024 -c -o "$out/fw_update.o" "$fw/main/sys/fw_update.c"
-cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_fw_update" "$here/test_fw_update.c" "$out/fw_update.o"
+cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_fw_update" "$here/test_fw_update.c" "$out/fw_update.o" "$fw/main/sys/boot_guard.c"
 "$out/test_fw_update"
 
 # crash_record: the RTC breadcrumb record's phases and text (the pure half of last_words.c).

@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "boot_guard.h"
+
 // Confirm THIS image if this boot is a freshly installed one. With CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE an
 // app booted from an OTA slot starts PENDING_VERIFY and the bootloader REVERTS it at the next reset unless told
 // otherwise (an unconfirmed image keeps running until then). Do not call it directly: use the fw_confirm_*
@@ -30,6 +32,12 @@ void fw_confirm_session_up(uint32_t uptime_ms);   // pro_cable's welcome: the se
 void fw_confirm_session_down(void);               // the session ended: the 30 s count starts over
 bool fw_confirm_tick(uint32_t uptime_ms);
 bool fw_confirm_pending(void);   // not confirmed (or decided) yet: keep ticking
+
+// The boot-loop guard (#5470), first thing in app_main: at BG_LIMIT abnormal boots in a row (last_words counts them),
+// boot.fallback, the other OTA slot if it holds a valid image (it restarts into it and does not return); BG_HOLD when it
+// holds none (the caller shows its one line and stops); BG_STAY below the limit. The boot that becomes good, the first
+// fw_confirm_tick whose rule holds, clears the count.
+bg_act_t fw_boot_guard(void);
 
 // The first frame never painted within the wait: if this image is still on trial, revert to the previous one
 // now (does not return) instead of leaving a dark, unconfirmed image running.

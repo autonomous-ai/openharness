@@ -23,6 +23,7 @@
 #include "pro_display.h"
 #include "ram_telemetry.h"
 #include "sys/fw_update.h"
+#include "pro_hold.h"
 
 #include "esp_log.h"
 #include "esp_random.h"
@@ -43,6 +44,8 @@ void app_main(void)
     ram_telemetry_init();
     ram_telemetry_checkpoint("boot");
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
+    // The boot-loop guard (#5470), before anything that could be what keeps crashing: boot.fallback does not return.
+    const bool hold = fw_boot_guard() == BG_HOLD;
     board_detect();
     power_init();
     config_store_init();
@@ -52,6 +55,10 @@ void app_main(void)
     if (!board_i2c_get()) ESP_LOGE(TAG, "shared I2C bus did not come up; touch will stay off");
 
     pro_display_init();
+    if (hold) {   // no image to fall back to: one plain line, no app, until a power-on clears the count
+        pro_hold_line("Restart failed. Unplug and plug in.");
+        for (;;) vTaskDelay(portMAX_DELAY);
+    }
     pro_voice_init();    // the PSRAM ring and the microphone, while the heap is unfragmented
     audio_beep_init();   // the ES8311 speaker for the notification beep
     pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
