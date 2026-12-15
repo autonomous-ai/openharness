@@ -58,7 +58,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -189,8 +189,9 @@ export const SWEEP_AFTER_MS = 10 * 60_000
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
  *  it fails. */
 export const HELD_OUTSIDE_MS = 5 * 60_000
-export const HELD_OFF_REASON = 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails'
-export const HELD_LEFT_REASON = 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails'
+/** Why a message waits, held, for a recipient no tab carries now: the receiving computer's words for one here
+ *  (`verdict`), and this computer's own for one of its messages waiting to be handed over (`carriedNow`). */
+export const HELD_LEFT_REASON = deliveryLine('NO_TAB_HELD')
 /** The words the release before the account's rules refuses a delivery with by its tab rule, with no code: frozen, as
  *  that release no longer changes (`applyRemote`). */
 const OLD_TAB_REFUSALS = new Set(['it is not in a tab with the sender', 'it is no longer in a tab with the sender'])
@@ -560,9 +561,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * the directory is read too: the hook takes what waits in a pane's inbox without asking, and a directory that
    * cannot be read (signed out, the backend down) would otherwise leave it there to be taken.
    */
-  function forbidden(delivery: LocalDelivery): string | null {
+  function forbidden(delivery: LocalDelivery): Why | null {
     const tab = store.entry(delivery.messageId)?.message.tabId
-    return tab !== undefined && outsideAnyTab(tab) ? 'it was sent outside any tab' : null
+    // No code: only a release from before 2026-10-11 sent a message outside any tab.
+    return tab !== undefined && outsideAnyTab(tab) ? { reason: 'it was sent outside any tab' } : null
   }
 
   /** When the tabs stopped carrying each local delivery (`messageId agentId`), while they do not. */
@@ -614,9 +616,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * of the mouse and on again a minute later failed the message waiting in it (owner, 2026-10-12): held, it goes on
    * once it is carried again.
    */
-  function verdict(delivery: LocalDelivery): { refused: string } | { held: string } | null {
+  function verdict(delivery: LocalDelivery): { refused: Why } | { held: Why } | null {
     const entry = store.entry(delivery.messageId)
-    if (!entry) return { refused: 'the message is no longer kept' }
+    // No code: its status is in no history any more, so no other computer is told it.
+    if (!entry) return { refused: { reason: 'the message is no longer kept' } }
     const never = forbidden(delivery)
     if (never) return { refused: never }
     // Told by its starter: no tab carries it, so the tabs say nothing. The switch, and who started it as this machine
@@ -624,13 +627,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
       const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
-      return refusal ? { refused: lineOf(MESSAGE_LINES, refusal.kind) } : null
+      // No code: these lines speak to the agent that told it, a consent prompt among them, which a sender's delivery
+      // lines never are (#5446).
+      return refusal ? { refused: { reason: lineOf(MESSAGE_LINES, refusal.kind) } } : null
     }
 
     // A program's reply for the person: the switch is looked at again at each look, as a tell's is.
-    if (entry.message.tabId === REPLIED_TAB) return replyOn() ? null : { refused: 'programs-reply was turned off' }
+    if (entry.message.tabId === REPLIED_TAB) return replyOn() ? null : { refused: { reason: 'programs-reply was turned off' } }
     // Hachi's wake: none is typed once Hachi is off (docs/design/2026-11-12-hachi.md, "Turned off while Hachi runs").
-    if (entry.message.tabId === HACHI_TAB) return hachiOn() ? null : { refused: HACHI_OFF_REASON }
+    if (entry.message.tabId === HACHI_TAB) return hachiOn() ? null : { refused: { reason: HACHI_OFF_REASON } }
     if (!directory.current() && directory.on()) return null
     const key = `${delivery.messageId} ${delivery.agentId}`
     const recipient = { machineId: self(), agentId: delivery.agentId }
@@ -641,10 +646,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const since = outsideSince.get(key) ?? now()
     if (now() - since < HELD_OUTSIDE_MS) {
       outsideSince.set(key, since)
-      return { held: off ? HELD_OFF_REASON : HELD_LEFT_REASON }
+      return { held: why(off ? 'OFF_HELD' : 'NO_TAB_HELD') }
     }
     outsideSince.delete(key)
-    return { refused: off ? 'Agent Messages were turned off on its computer' : 'it is no longer in a tab the sender reaches' }
+    return { refused: why(off ? 'OFF_ENDED' : 'NO_TAB_ENDED') }
   }
 
   function localChanged(status: DeliveryStatus, delivery: LocalDelivery): void {
@@ -2384,7 +2389,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** Why a hand-over's recipient here is not carried to it: Agent Messages off here, or no tab its sender reaches. */
-  const unreachedReason = (): string => (directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer')
+  const unreachedWhy = (): Why => why(directory.on() ? 'NO_TAB' : 'OFF_THERE')
 
   /** A hand-over that reaches no one here, answered as failed for each of its recipients here and kept nowhere; its file,
    *  begun or whole, is ended as a message taken ends it, and the sweep takes what stays. Only its own sender's: a file
@@ -2397,7 +2402,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     const at = now()
     return { statuses: message.to.filter((r) => r.machineId === self())
-      .map((r): DeliveryStatus => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: unreachedReason(), at })) }
+      .map((r): DeliveryStatus => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...unreachedWhy(), at })) }
   }
 
   /**
@@ -2564,7 +2569,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
         if (!carried(message.from, r, account)) {
-          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...ownReason(unreachedReason()), at: now() })
+          const { reason, code } = unreachedWhy()
+          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...ownReason(reason), code, at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
           mailbox.accept(message, r.agentId)

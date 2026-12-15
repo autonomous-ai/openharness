@@ -65,6 +65,11 @@ const CODE_OF = {
   not_this_machine_add: 'NOT_THIS_MACHINE', machine_away_add: 'MACHINE_AWAY', machine_away_key: 'MACHINE_AWAY',
   is_owner_leave: 'IS_OWNER', too_large_for_tab: 'TOO_LARGE', computer_no_answer: 'UNCONFIRMED',
   computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED', delivery_expired: 'EXPIRED',
+  delivery_working: 'AGENT_WORKING', delivery_no_tool_call: 'NO_TOOL_CALL', delivery_news: 'NEWS_WAITS', delivery_draft: 'PANE_DRAFT',
+  delivery_dialog: 'PANE_DIALOG', delivery_pane_unavailable: 'PANE_UNAVAILABLE', delivery_write_waiting: 'PANE_WRITE_WAITING',
+  delivery_withheld: 'ENTER_WITHHELD', delivery_unconfirmed: 'PANE_UNCONFIRMED', delivery_stopped: 'STOPPED', delivery_off_there: 'OFF_THERE',
+  delivery_off_held: 'OFF_HELD', delivery_off_ended: 'OFF_ENDED', delivery_no_tab: 'NO_TAB', delivery_no_tab_held: 'NO_TAB_HELD',
+  delivery_no_tab_ended: 'NO_TAB_ENDED',
 } as const satisfies Readonly<Record<string, string>>
 
 /** A line that is a variant of its code's, which `CODE_OF` names. */
@@ -84,6 +89,25 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // A message or file that waited LIMITS.expiry (messages/model.ts), whichever computer ended it: a delivery's EXPIRED
   // and FILE_EXPIRED (`deliveryKindOfCode`), never the shared-tab invitation's.
   delivery_expired: 'Not delivered in {count} days.',
+  // Why a message waits or ended on the computer it was handed over to, which that computer writes beside its code and
+  // the sender tells by that code (`DELIVERY_CODES`, #5463): the mailbox's (messages/mailbox.ts), then the tabs' and the
+  // switch's (messages/service.ts). Each is the receiving computer's words as they were before it sent a code.
+  delivery_working: 'working: arrives at its next tool call',
+  delivery_no_tool_call: 'working, and no tool call has taken it: it may have started before Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once',
+  delivery_news: 'news: arrives at its next tool call, or when it reads its messages; it starts no turn',
+  delivery_draft: 'someone is typing in its pane',
+  delivery_dialog: 'a dialog is open in its pane',
+  delivery_pane_unavailable: 'its pane is unavailable',
+  delivery_write_waiting: 'waiting to be written',
+  delivery_withheld: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
+  delivery_unconfirmed: 'unconfirmed: inspect its pane',
+  delivery_stopped: 'its harness is stopped',
+  delivery_off_there: 'Agent Messages are off on its computer',
+  delivery_off_held: 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails',
+  delivery_off_ended: 'Agent Messages were turned off on its computer',
+  delivery_no_tab: 'it is in no tab the sender reaches',
+  delivery_no_tab_held: 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails',
+  delivery_no_tab_ended: 'it is no longer in a tab the sender reaches',
   // messages/service.ts's and sharedTabs.ts's answer to a failure they did not expect
   MESSAGES_UNAVAILABLE: 'Agent Messages are unavailable right now. Nothing was sent.',
   // The core's while the Agent Messages service is not running: started again on demand (core/serviceLinks.ts).
@@ -325,19 +349,31 @@ export function kindOfCode(code: string): MessageLineKind {
   return Object.hasOwn(MESSAGE_LINES, code) && !Object.hasOwn(CODE_OF, code) ? code as MessageCodeKind : 'REFUSED'
 }
 
-/** The codes a delivery status is told by, each in a line that reads as why a message was not delivered: those a
- *  receiving computer sends (EXPIRED, NOT_IN_TAB), and those this computer saved before it marked its own words
- *  (`ownReason`). A closed list: another computer's code never picks any other line, a consent prompt or "Nothing was
- *  sent." among them (#5446). FILE_LOST and NOT_YOURS are out though this computer saved them too: no receiving computer
- *  sends either, and pushed by one they would tell the person a false thing about their own disk or their own request;
- *  only an old status saved before the mark loses its line. A delivery's EXPIRED, and a file's, is the days it waited,
- *  where the code's own line is the shared-tab invitation's. */
-const DELIVERY_KIND_OF_CODE: Readonly<Record<string, MessageLineKind>> = {
+/** The codes a delivery status is told by, each in a line that reads as why a message waits or was not delivered: those
+ *  a receiving computer sends (EXPIRED, NOT_IN_TAB, and since #5463 one beside each of its own reasons, which the sender
+ *  showed no words for after #5446), and those this computer saved before it marked its own words (`ownReason`). One
+ *  closed list, which the receiving computer writes its codes by (model.ts `deliveryLine`) and the sender tells them by
+ *  (`DELIVERY_KIND_OF_CODE`), so the two never drift: another computer's code never picks any other line, a consent
+ *  prompt or "Nothing was sent." among them (#5446). FILE_LOST and NOT_YOURS are out though this computer saved them
+ *  too: no receiving computer sends either, and pushed by one they would tell the person a false thing about their own
+ *  disk or their own request; only an old status saved before the mark loses its line. */
+export const DELIVERY_CODES = ['EXPIRED', 'FILE_EXPIRED', 'NOT_IN_TAB', 'TOO_LARGE', 'FILE_CORRUPT', 'AGENT_WORKING', 'NO_TOOL_CALL',
+  'NEWS_WAITS', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'STOPPED',
+  'OFF_THERE', 'OFF_HELD', 'OFF_ENDED', 'NO_TAB', 'NO_TAB_HELD', 'NO_TAB_ENDED'] as const
+export type DeliveryCode = typeof DELIVERY_CODES[number]
+
+/** Each delivery code's line. A delivery's EXPIRED, and a file's, is the days it waited, where the code's own line is the
+ *  shared-tab invitation's. */
+const DELIVERY_KIND_OF_CODE: Readonly<Record<DeliveryCode, MessageLineKind>> = {
   EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
-  FILE_CORRUPT: 'FILE_CORRUPT',
+  FILE_CORRUPT: 'FILE_CORRUPT', AGENT_WORKING: 'delivery_working', NO_TOOL_CALL: 'delivery_no_tool_call', NEWS_WAITS: 'delivery_news',
+  PANE_DRAFT: 'delivery_draft', PANE_DIALOG: 'delivery_dialog', PANE_UNAVAILABLE: 'delivery_pane_unavailable',
+  PANE_WRITE_WAITING: 'delivery_write_waiting', ENTER_WITHHELD: 'delivery_withheld', PANE_UNCONFIRMED: 'delivery_unconfirmed',
+  STOPPED: 'delivery_stopped', OFF_THERE: 'delivery_off_there', OFF_HELD: 'delivery_off_held', OFF_ENDED: 'delivery_off_ended',
+  NO_TAB: 'delivery_no_tab', NO_TAB_HELD: 'delivery_no_tab_held', NO_TAB_ENDED: 'delivery_no_tab_ended',
 }
 
-/** The line a delivery status's code is told in, or none for a code outside `DELIVERY_KIND_OF_CODE`. */
+/** The line a delivery status's code is told in, or none for a code outside `DELIVERY_CODES`. */
 export function deliveryKindOfCode(code: string): MessageLineKind | undefined {
-  return Object.hasOwn(DELIVERY_KIND_OF_CODE, code) ? DELIVERY_KIND_OF_CODE[code] : undefined
+  return Object.hasOwn(DELIVERY_KIND_OF_CODE, code) ? DELIVERY_KIND_OF_CODE[code as DeliveryCode] : undefined
 }
