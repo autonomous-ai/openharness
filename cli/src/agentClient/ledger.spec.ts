@@ -328,3 +328,23 @@ describe('a harness handed to the person', () => {
     expect(parseHanded('{')).toBeNull()
   })
 })
+
+// Hachi left the product (#5466), and with it its hand-over: what older CLIs wrote for it is read as ordinary lines.
+describe('lines an older CLI wrote for Hachi', () => {
+  it('reads a Handed line as nothing: the harness is still its starter\'s', () => {
+    const ledger = fresh()
+    const lead = { machineId: 'm', agentId: 'lead' }, kid = { machineId: 'm', agentId: 'kid' }
+    ledger.append(row('lead', 'kid', 1, 1))
+    writeFileSync(ledger.path, `${readFileSync(ledger.path, 'utf8')}${JSON.stringify({ at: 2, from: lead, handed: kid })}\n`)
+    expect(ledger.parentOf(kid)?.by).toMatchObject({ agentId: 'lead' })
+    expect(ledger.depthOf(kid)).toBe(1)
+    expect(ledger.childrenOf(lead).map((r) => r.child.agentId)).toEqual(['kid'])
+    expect(ledger.all()).toEqual([row('lead', 'kid', 1, 1)])
+  })
+
+  it('reads a starter marked hachi as an ordinary starter, in a started line and a pending one', () => {
+    const by = { machineId: 'm', agentId: 'h', name: 'Hachi', engine: 'claude' }
+    expect(parseStarted(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, child: { machineId: 'm', agentId: 'k', name: 'k' } }))?.by).toEqual(by)
+    expect(parsePending(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, creation: { machineId: 'm', creationId: 'c' } }))?.by).toEqual(by)
+  })
+})

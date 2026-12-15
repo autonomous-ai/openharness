@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAgentLife } from '../core/agentLife.js'
 import { emptyPorts } from '../core/api.js'
@@ -254,6 +254,45 @@ describe('handing what Hachi started to the person, however Hachi closes', () =>
     t.advance(LOOK_EVERY_MS)
     await t.cleanup.look()
     expect(tell).toHaveBeenCalledTimes(2)
+  })
+})
+
+// Hachi left the product, and its hand-over with it (#5466): what an older CLI wrote for it in the ledger is read as
+// ordinary lines, and the harnesses the former Hachi harness started close as any agent's do.
+describe('what the former Hachi harness started, as anything an agent started', () => {
+  /** The ledger as an older CLI left it: [lines] written whole. */
+  const written = (...lines: object[]) => {
+    mkdirSync(dirname(ledgerPath(dir)), { recursive: true })
+    writeFileSync(ledgerPath(dir), lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+  }
+  const HACHI = { machineId: 'machine-1', agentId: 'hachi' }
+  const startedByHachi = (agentId: string, machineId = 'machine-1') =>
+    ({ at: NOW - MIN, depth: 1, by: { ...HACHI, name: 'Hachi', engine: 'claude', hachi: true }, child: { machineId, agentId, name: agentId } })
+  const handed = (agentId: string) => ({ at: NOW - MIN / 2, from: HACHI, handed: { machineId: 'machine-1', agentId } })
+
+  it('closes what it started when it stops, as any starter\'s, one handed when it closed before too, and asks no machine', async () => {
+    // `rev` was handed to the person when Hachi closed once; the harness (dsh `autonomous/hachi`) was resumed since.
+    written(startedByHachi('api'), startedByHachi('rev'), startedByHachi('far', 'machine-2'), handed('rev'))
+    const lines = readFileSync(ledgerPath(dir), 'utf8')
+    const t = setup([kid('api', { parentAgentId: 'hachi' }), kid('rev', { parentAgentId: 'hachi' })])
+    await t.cleanup.closeStartedBy('hachi')
+    expect(t.closeStarted.mock.calls).toEqual([['api', 'now'], ['rev', 'now']])
+    expect(t.log.mock.calls.map(([line]) => line)).toEqual([
+      '[agent-cleanup] closed api: the harness that started it was closed. Its conversation is kept.',
+      '[agent-cleanup] closed rev: the harness that started it was closed. Its conversation is kept.',
+    ])
+    // No hand-over written here, nor asked of the machine `far` runs on.
+    expect(readFileSync(ledgerPath(dir), 'utf8')).toBe(lines)
+  })
+
+  it('closes one an older CLI handed to the person once it has sat idle, with its one line', async () => {
+    written(startedByHachi('kid'), handed('kid'))
+    const t = setup([kid('kid', { parentAgentId: 'hachi' })], { kid: IDLE_CLOSE_MS })
+    await t.cleanup.look()
+    t.advance(IDLE_CLOSE_MS)
+    await t.cleanup.look()
+    expect(t.closeStarted.mock.calls).toEqual([['kid', 'idle']])
+    expect(t.log.mock.calls).toEqual([['[agent-cleanup] closed kid: another agent started it, and it has sat idle 30 minutes. Its conversation is kept.']])
   })
 })
 

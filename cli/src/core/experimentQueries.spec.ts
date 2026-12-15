@@ -293,9 +293,11 @@ describe('what the add-ons of a device that is this machine ask of the core', ()
     expect(answerDaemonQuery(core, 'wifi', 'daemon')).toBeNull()
   })
 
-  it('is told to Hachi\'s service and the agent cleanup, which reach this daemon and the owner\'s other machines as a tool does', () => {
+  // Hachi's service and its hand-over in the agent cleanup asked it too, to reach the owner's other machines (#5466).
+  it('is told to no service but the add-ons: not the agent cleanup, nor the former Hachi\'s', () => {
     const core = fakeCore({ daemon: { machineId: () => 'm_account' } as never })
-    for (const service of ['hachi', 'agentCleanup']) expect(answerDaemonQuery(core, service, 'daemon')).toMatchObject({ port: 18473, machineId: 'm_account' })
+    for (const service of ['hachi', 'agentCleanup']) expect(answerDaemonQuery(core, service, 'daemon')).toBeNull()
+    expect(answerDaemonQuery(core, 'machineAddons', 'daemon')).toMatchObject({ port: 18473, machineId: 'm_account' })
   })
 })
 

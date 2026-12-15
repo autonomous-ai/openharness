@@ -154,7 +154,8 @@ describe('the agent cleanup in its own process', () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {})
       options.onEvent!({ kind: 'agent', event: { kind: 'stopped', agentId: 'lead' } })
       await vi.advanceTimersByTimeAsync(0)
-      expect(query.mock.calls).toEqual([['live', {}], ['daemon', {}], ['closeStarted', { agentId: 'k1', mode: 'now' }]])
+      // It asks nothing of the owner's other machines, so never how this daemon is reached (#5466).
+      expect(query.mock.calls).toEqual([['live', {}], ['closeStarted', { agentId: 'k1', mode: 'now' }]])
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[agent-cleanup\] closed k1: the harness that started it was closed/))
       service.stop()
     } finally { vi.useRealTimers() }
