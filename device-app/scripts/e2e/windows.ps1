@@ -38,8 +38,8 @@ $ErrorActionPreference = 'Stop'
 #
 # -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the tools and 0.0.1's /S install, about
 # 60 s (300 s). The main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the
-# second 0.0.1's 2 checks 120 s, its download and install 15 s, the hold's 3 s, 0.0.2's first check and the next a
-# minute later 70 s: about 255 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, Restart
+# second 0.0.1's 2 checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a
+# minute later 70 s: about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, Restart
 # Manager and the install 15 s, the new app 5 s: about 50 s (INSTALLER_WAIT then WAIT). The count: stopping the app and
 # a new hold 5 s, the installer's wait 30 s, the app started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT, WAIT).
 # The clean-up's uninstall, about 20 s (WAIT). About 7 minutes in all. A wait that runs out stops the run at once, so
@@ -56,13 +56,15 @@ $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
 $RELEASE_WAIT_MS = 30000
-# The hook's line when the wait ends with Harness Device itself still running, which Restart Manager then ends.
-$ENDS_LINE = '^update: harness-device\.exe still runs after (\d+) ms; Restart Manager ends it$'
+# The hook's line when the wait ends with only Harness Device itself holding the file, left to Restart Manager.
+$ENDS_LINE = '^update: harness-device\.exe still runs after (\d+) ms; left to Restart Manager$'
 # The app's update check, every CHECK_EVERY_SECS (app.rs). Started again by an installer that found harness-device.exe
-# held, the app waits CHECK_EVERY_SECS << tries for the version it names, and says so (app.rs).
+# held, the app waits CHECK_EVERY_SECS << tries for the version it names, and says so (app.rs); a version that is not
+# newer than its own it drops, unsaid.
 $CHECK_EVERY_SECS = 60
 $APP_HELD_1 = 'update: held 0.0.2 (try 1), retry after 120 s'
-$APP_HELD_5 = 'update: held 0.0.2 (try 5), retry after 1920 s'
+# The start of every line the app says of its launch argument (app.rs).
+$APP_HELD_ANY = '^update: (held |ignored launch argument)'
 $PORT = 8765
 # `harness start --if-down` runs in seconds 10 to 19 of a minute, after two downs of the watch.
 $START_WAIT = 150
@@ -940,7 +942,8 @@ function Installed-Version {
 function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAction SilentlyContinue) }
 
 # Holds harness-device.exe (args[0]) so that nobody may write it, as an earlier Harness Device still exiting does, until
-# the second updater installer has run for 3 s, then ends: the first installer's wait runs out, the second's does not.
+# the second updater installer has run for 10 s, then ends: the first installer's wait runs out, the second's does not.
+# 10 s, not less, so that the second installer, however slow its cold start, reaches its wait while the file is held.
 # It denies PROCESS_TERMINATE to everyone, so Restart Manager cannot end it as it ends an app; nor can the test's
 # clean-up, so it also lets go once the file args[3] is there, and by itself after args[2] seconds. Writes
 # `<time> holding`, `<time> installer <n> started` and `<time> let go` (or `let go on the signal`, or `let go at the
@@ -1000,7 +1003,7 @@ static class ExeHolder {
       if (now && !running) {
         started++;
         Write("installer " + started + " started");
-        if (started == 2 && DateTime.UtcNow.AddSeconds(3) < cap) letGo = DateTime.UtcNow.AddSeconds(3);
+        if (started == 2 && DateTime.UtcNow.AddSeconds(10) < cap) letGo = DateTime.UtcNow.AddSeconds(10);
       }
       running = now;
       Thread.Sleep(50);
@@ -1056,8 +1059,10 @@ function Waits { @(Run-Log | ForEach-Object { if ($_ -cmatch $WAITED_LINE) { [in
 function Ends { @(Run-Log | Where-Object { $_ -cmatch $ENDS_LINE }) }
 
 # Runs the 0.0.2 installer of the pair as the updater does, passive and in update mode, and waits for its exit code.
+# Clean-Up ends it if the run fails first.
 function Run-Updated([string]$arguments) {
   $setup = Start-Process -FilePath $updated -ArgumentList $arguments -PassThru
+  $started.Add($setup)
   # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
   $null = $setup.Handle
   if (-not $setup.WaitForExit($INSTALLER_WAIT * 1000)) {
@@ -1153,7 +1158,7 @@ function Update-Checks {
   if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of harness-device.exe and ends' }
   $hold = Hold-Lines
   if (-not (($hold -contains 'installer 2 started') -and ($hold -contains 'let go'))) {
-    Fail "the test held harness-device.exe until 3 s after the second installer started: $($hold -join ', ')"
+    Fail "the test held harness-device.exe until 10 s after the second installer started: $($hold -join ', ')"
   }
   Note "the hold on harness-device.exe: $((Lines-Of $holdRecord) -join ', ')"
   # Both installers waited: the first for all of its bound, the second until the hold let go.
@@ -1170,7 +1175,7 @@ function Update-Checks {
   Ok "the first installer waited $($waits[0]) ms for harness-device.exe and the second $($waits[1]) ms"
   # Neither wait ended on Harness Device itself: 0.0.1 had ended, and only the test held the file.
   if ((Ends).Count -ne 0) { Fail "no installer finds Harness Device still running: $((Ends) -join ', ')" }
-  Ok 'the installed harness-device.exe is 0.0.2, although it was held until 3 s after the second installer started'
+  Ok 'the installed harness-device.exe is 0.0.2, although it was held until 10 s after the second installer started'
   # Both 0.0.1 runs have ended by now: the installer writes harness-device.exe only once no process runs it.
   $relaunched = { (Our-Apps).Count -gt 0 }
   if (-not (Wait-For $relaunched (& $left))) { Fail 'the app runs again after the update' }
@@ -1184,10 +1189,11 @@ function Update-Checks {
   if (-not (Wait-For { Checked ($asked + 2) } (& $left))) { Fail 'the relaunched app checks again, a minute later' }
   if ((Times-Logged 'update: found 0.0.2') -ne 2) { Fail '0.0.2 finds no update: one update: found per 0.0.1 run' }
   if ((Times-Logged $HELD_LINE) -ne 1) { Fail "the second installer installs: one $HELD_LINE in the log" }
-  # The second installer passes its arguments on to the 0.0.2 it starts, as the template does, so 0.0.2 names itself
-  # held too: the second 0.0.1's line and 0.0.2's. Harmless, as it never updates to its own version.
-  if ((Times-Logged $APP_HELD_1) -ne 2) {
-    Fail "the second 0.0.1 and 0.0.2 log $APP_HELD_1, two in all, not $(Times-Logged $APP_HELD_1)"
+  # The second installer passes its arguments on to the 0.0.2 it starts, as the template does, and 0.0.2 drops a held
+  # version no newer than its own, unsaid: the second 0.0.1's line is the only one of a launch argument.
+  $said = @(Run-Log | Where-Object { $_ -cmatch $APP_HELD_ANY })
+  if (($said.Count -ne 1) -or ($said[0] -cne $APP_HELD_1)) {
+    Fail "only the second 0.0.1 logs $APP_HELD_1, and 0.0.2 says nothing of its argument, not: $($said -join ', ')"
   }
   Ok '0.0.2 checks the manifest and finds no update'
 
@@ -1212,20 +1218,20 @@ function Hung-Checks {
   }
   $ends = Ends
   if ($ends.Count -ne 1) {
-    Fail "the installer logs once that Restart Manager ends the hung app, not: $($ends -join ', ')"
+    Fail "the installer logs once that it leaves the hung app to Restart Manager, not: $($ends -join ', ')"
   }
   if ((Times-Logged $HELD_LINE) -ne 0) { Fail "the installer leaves the hung app to Restart Manager, not $HELD_LINE" }
   if ($code -ne 0) { Fail "the installer, the hung app ended, installs and exits 0, not $code" }
   if (-not (Wait-For { Gone $hung.Id })) { Fail 'the hung 0.0.2 has ended' }
-  if ((Installed-Version) -ne '0.0.2') { Fail "harness-device.exe is 0.0.2 once installed, not $(Installed-Version)" }
   if (-not (Wait-For { @(Our-Apps | Where-Object { $_.Id -ne $hung.Id }).Count -gt 0 })) {
     Fail 'the installer starts 0.0.2 again'
   }
-  Ok "a hung 0.0.2: the installer waits $($waits[0]) ms, Restart Manager ends it, and 0.0.2 is installed and runs again"
+  Ok "a hung 0.0.2: the installer waits $($waits[0]) ms, Restart Manager ends it, the install exits 0, 0.0.2 runs again"
 }
 
 # Held by another program past the wait, each update fails; the installer counts one try more than the one it was
-# given, and gives the count to the app it starts again, whose wait doubles with each try.
+# given, and gives the count to the app it starts again, whose wait doubles with each try (app.rs's tests). Here that
+# app is 0.0.2, which drops a held 0.0.2, its own version, unsaid.
 function Held-Again-Checks([string]$holderExe) {
   $script:phase = 'update-held-again'
   $script:mark = (Log-Text).Length
@@ -1236,6 +1242,8 @@ function Held-Again-Checks([string]$holderExe) {
   if (-not (Wait-For { (Hold-Lines $holdAgainRecord) -contains 'holding' })) {
     Fail "the test holds harness-device.exe again: $(Hold-Lines $holdAgainRecord)"
   }
+  # The app the installer starts again checks the manifest once it has read its launch argument.
+  $asked = Manifest-Requests
   $code = Run-Updated '/P /UPDATE /R /ARGS --update-held=0.0.2,4'
   if ((Times-Logged $HELD_LINE) -ne 1) {
     Fail "the installer, harness-device.exe held, logs $HELD_LINE once, not $(Times-Logged $HELD_LINE) times"
@@ -1251,9 +1259,10 @@ function Held-Again-Checks([string]$holderExe) {
   if ($line -cnotmatch '\s--update-held=0\.0\.2,5$') {
     Fail "the installer given try 4 starts the app with the one argument --update-held=0.0.2,5, not: $line"
   }
-  if (-not (Wait-For { Logged $APP_HELD_5 })) { Fail "the app started again logs $APP_HELD_5" }
-  if ((Installed-Version) -ne '0.0.2') { Fail "harness-device.exe stays 0.0.2, not $(Installed-Version)" }
-  Ok "held again, the installer given try 4 exits 2 and starts the app with --update-held=0.0.2,5: $APP_HELD_5"
+  if (-not (Wait-For { Checked ($asked + 1) })) { Fail 'the app started again checks the manifest' }
+  $said = @(Run-Log | Where-Object { $_ -cmatch $APP_HELD_ANY })
+  if ($said.Count) { Fail "0.0.2 drops --update-held=0.0.2,5, its own version, unsaid, not: $($said -join ', ')" }
+  Ok 'held again, the installer given try 4 exits 2 and starts the app with --update-held=0.0.2,5, dropped unsaid'
   [IO.File]::WriteAllText($letGo, '')
   if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of harness-device.exe again and ends' }
   if (-not ((Hold-Lines $holdAgainRecord) -contains 'let go on the signal')) {

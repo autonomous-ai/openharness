@@ -27,8 +27,8 @@ Function HarnessMoveInstallFolder
 FunctionEnd
 
 ; The macros below run where the template inserts NSIS_HOOK_PREINSTALL, in its Install section, after it has defined
-; MAINBINARYNAME, BUNDLEID and VERSION, declared $UpdateMode and included FileFunc.nsh (GetParameters, GetOptions): a
-; macro's ${...} are read where it is inserted.
+; MAINBINARYNAME, BUNDLEID and VERSION, declared $UpdateMode, and included FileFunc.nsh (GetOptions) and
+; Win\RestartManager.nsh (RestartManager_*): a macro's ${...} are read where it is inserted.
 
 ; One line in the app's own log, as log.rs writes it: `<UTC time> <text>` in the UTC day's `app-YYYYMMDD.log`, in the
 ; folder the app logs to (its identifier's folder in the local app data, then `logs`). A file that cannot be opened
@@ -72,64 +72,167 @@ Var HarnessLogLine
   Pop $0
 !macroend
 
-; $0 is 1 when a process runs from the installed harness-device.exe, else 0. At most 4096 processes are looked at.
-!macro HARNESS_MAIN_BINARY_RUNS
-  Push $1
+; The identity of the file at _path, which may be a register, as the file system knows it: $R4 its volume's serial
+; number, $R5 and $R6 its index's high and low halves, and $R8 1; $R8 0 when the file does not open or tell. So two
+; paths that reach one file by different text, through a junction or a short name, are the same file. $R7 is a
+; BY_HANDLE_FILE_INFORMATION of 52 bytes the caller made. FILE_READ_ATTRIBUTES is no read or write of the file's data,
+; so no share mode, not even that of a process that holds it, bars it.
+!macro HARNESS_FILE_ID _path
+  StrCpy $R8 0
+  ; FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING.
+  System::Call 'kernel32::CreateFileW(w s, i 0x80, i 7, p 0, i 3, i 0, p 0) p .R4' "${_path}"
+  ${If} $R4 P<> -1
+    System::Call 'kernel32::GetFileInformationByHandle(p R4, p R7) i .R8'
+    System::Call 'kernel32::CloseHandle(p R4)'
+    ${If} $R8 <> 0
+      StrCpy $R8 1
+      ; dwVolumeSerialNumber at 28, then nFileIndexHigh and nFileIndexLow at 44 and 48: attributes 4, three FILETIMEs
+      ; 24, and serial, size high, size low and links 4 each, every member 4-byte aligned.
+      IntPtrOp $R4 $R7 + 28
+      System::Call '*$R4(i .R4)'
+      IntPtrOp $R5 $R7 + 44
+      System::Call '*$R5(i .R5, i .R6)'
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Who holds the installed harness-device.exe, as Restart Manager, which the template's CheckIfAppIsRunning ends it with,
+; sees it: $0 is 1 when it lists one process or more and every one runs from that file, else 0; $1 is 1 when any it
+; lists does. A process is ours when the file of its image, by QueryFullProcessImageNameW, is the installed file
+; (HARNESS_FILE_ID): by identity, not by the text of the path. $0 is 0 when any call fails, when Restart Manager lists
+; no process (it cannot see every holder), and past 64 processes. The session ends on every path.
+!define HARNESS_RM_MAX_PROCESSES 64
+!macro HARNESS_RM_HOLDERS_ARE_OURS
   Push $2
   Push $3
   Push $4
   Push $5
-  StrCpy $0 0
-  System::Alloc 16384
-  Pop $1
-  System::Call 'kernel32::K32EnumProcesses(p r1, i 16384, *i .r2) i .r3'
-  ${If} $3 <> 0
-    ; The last pid's index.
-    IntOp $2 $2 / 4
-    IntOp $2 $2 - 1
-    ${For} $3 0 $2
-      IntOp $4 $3 * 4
-      IntPtrOp $4 $1 + $4
-      System::Call '*$4(i .r4)'
-      ; PROCESS_QUERY_LIMITED_INFORMATION
-      System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p .r5'
-      ${If} $5 P<> 0
-        System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN})'
-        System::Call 'kernel32::CloseHandle(p r5)'
-        ${If} $4 == "$INSTDIR\${MAINBINARYNAME}.exe"
-          StrCpy $0 1
-          ${Break}
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  Push $R8
+  Push $R9
+  ; $5 the processes listed, $6 1 once the whole list was read, $8 the ones that are ours.
+  StrCpy $5 0
+  StrCpy $6 0
+  StrCpy $8 0
+  System::Alloc 52
+  Pop $R7
+  !insertmacro HARNESS_FILE_ID "$INSTDIR\${MAINBINARYNAME}.exe"
+  StrCpy $R1 $R4
+  StrCpy $R2 $R5
+  StrCpy $R3 $R6
+  ${If} $R8 = 1
+    !insertmacro RestartManager_StartSession $R0
+    ${If} $R0 != ""
+      ; Sets $0: 0 is ERROR_SUCCESS.
+      !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${If} $0 = 0
+        ; First the count: ERROR_SUCCESS with none, ERROR_MORE_DATA with $2 needed. Then the list, into an array of that
+        ; many, as RmGetList documents; a list grown in between answers ERROR_MORE_DATA again, and is foreign.
+        System::Call 'RSTRTMGR::RmGetList(i R0, *i 0 .r2, *i 0 .r5, p 0, *i 0 .r4) i .r3'
+        StrCpy $5 0
+        ${If} $3 = ${ERROR_MORE_DATA}
+        ${AndIf} $2 > 0
+        ${AndIf} $2 <= ${HARNESS_RM_MAX_PROCESSES}
+          ; RM_PROCESS_INFO (RestartManager.h) is 668 bytes on x86, x64 and arm64: RM_UNIQUE_PROCESS (dwProcessId at
+          ; 0, then the FILETIME ProcessStartTime, two DWORDs) 12, strAppName WCHAR[CCH_RM_MAX_APP_NAME + 1 = 256]
+          ; 512, strServiceShortName WCHAR[CCH_RM_MAX_SVC_NAME + 1 = 64] 128, then ApplicationType, AppStatus,
+          ; TSSessionId and bRestartable 4 each; no pointer, and every member 4-byte aligned, so no padding.
+          IntOp $3 $2 * 668
+          System::Alloc $3
+          Pop $7
+          StrCpy $5 $2
+          System::Call 'RSTRTMGR::RmGetList(i R0, *i 0 .r2, *i r5 .r5, p r7, *i 0 .r4) i .r3'
+          ${If} $3 = 0
+            StrCpy $6 1
+            ${If} $5 > 0
+              IntOp $3 $5 - 1
+              ${For} $1 0 $3
+                ; The entry's RM_UNIQUE_PROCESS.dwProcessId, at its offset 0.
+                IntOp $R9 $1 * 668
+                IntPtrOp $R9 $7 + $R9
+                System::Call '*$R9(i .R9)'
+                ; PROCESS_QUERY_LIMITED_INFORMATION
+                System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i R9) p .r0'
+                ${If} $0 P<> 0
+                  System::Call 'kernel32::QueryFullProcessImageNameW(p r0, i 0, w .r9, *i ${NSIS_MAX_STRLEN}) i .R9'
+                  System::Call 'kernel32::CloseHandle(p r0)'
+                  ${If} $R9 <> 0
+                    !insertmacro HARNESS_FILE_ID $9
+                    ${If} $R8 = 1
+                    ${AndIf} $R4 = $R1
+                    ${AndIf} $R5 = $R2
+                    ${AndIf} $R6 = $R3
+                      IntOp $8 $8 + 1
+                    ${EndIf}
+                  ${EndIf}
+                ${EndIf}
+              ${Next}
+            ${EndIf}
+          ${EndIf}
+          System::Free $7
         ${EndIf}
       ${EndIf}
-    ${Next}
+      !insertmacro RestartManager_EndSession $R0
+    ${EndIf}
   ${EndIf}
-  System::Free $1
+  System::Free $R7
+  StrCpy $0 0
+  ${If} $6 = 1
+  ${AndIf} $5 > 0
+  ${AndIf} $8 = $5
+    StrCpy $0 1
+  ${EndIf}
+  StrCpy $1 0
+  ${IfThen} $8 > 0 ${|} StrCpy $1 1 ${|}
+  Pop $R9
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
   Pop $5
   Pop $4
   Pop $3
   Pop $2
-  Pop $1
 !macroend
 
 ; The one argument the old harness-device.exe is started again with when an update finds it held, in
 ; $HarnessHeldArgument: `--update-held=${VERSION},<tries>`. The app (app.rs) then waits for this version as for one
 ; whose install failed <tries> times: two checks for one try, then four, eight, up to an hour, so a file held for good
 ; costs a growing wait, not a download every half minute. <tries> is 1, or one more than the tries of an
-; `--update-held=` for this same version among the updater's /ARGS, read as the template reads /ARGS: the updater passes
-; there the arguments of the app that started this update, so the count goes on from one held update to the next. It
-; stops at 99, so the text stays bounded. Only this version and a count this macro checked reach the argument: no other
-; text of the command line. The app reads no other argument, so none is passed on. After an update that installs, the
-; template's /R start passes the same /ARGS to the new version, which is then told to wait for its own version:
-; harmless, as no check offers a version that is not newer.
+; `--update-held=` for this same version among the updater's /ARGS, read as the template reads /ARGS, from $CMDLINE
+; with GetOptions: the updater passes there the arguments of the app that started this update, so the count goes on
+; from one held update to the next. It stops at 99, so the text stays bounded. Only this version and a count this macro
+; checked reach the argument: no other text of the command line. The app reads no other argument, so none is passed
+; on. After an update that installs, the template's /R start passes the same /ARGS to the new version, which drops a
+; held version that is not newer than its own, unsaid.
 Var HarnessHeldArgument
 !macro HARNESS_HELD_ARGUMENT
   Push $0
   Push $1
   Push $2
   StrCpy $2 1
-  ${GetParameters} $0
   ClearErrors
-  ${GetOptions} $0 "/ARGS" $1
+  ${GetOptions} $CMDLINE "/ARGS" $1
   ${IfNot} ${Errors}
     ${GetOptions} $1 "--update-held=" $0
     ${IfNot} ${Errors}
@@ -165,10 +268,12 @@ Var HarnessHeldArgument
 ; handles by clearing the flag, ends the wait at once and the template carries on as before. Only an update waits: in
 ; any other install a held file is an app that runs, which Restart Manager offers to end at once. A fresh install has no
 ; file to wait on.
-; Still held past the wait, by Harness Device itself, which runs from harness-device.exe hung or slow to exit, the
-; template's Restart Manager step that follows ends it, as it did before the wait, and the install goes on: one line
-; says so. Held by another program, the update fails with one coded line in the app's log and the old version left
-; working: the old harness-device.exe is untouched and started again, with HARNESS_HELD_ARGUMENT, so the app, which
+; Still held past the wait, the holders are asked of Restart Manager itself (HARNESS_RM_HOLDERS_ARE_OURS). When every
+; process it lists is Harness Device, which runs from harness-device.exe hung or slow to exit, the template's Restart
+; Manager step that follows ends it, as it did before the wait, and the install goes on: one line says so. Held by
+; anything else, a process that is not ours or a holder Restart Manager does not list, or when it cannot tell, the
+; update fails with one coded line in the app's log and the old version left working: the old harness-device.exe is
+; untouched and, unless Harness Device still runs from it, started again with HARNESS_HELD_ARGUMENT, so the app, which
 ; checks for updates as it starts, tries again once its wait for this version is over. It quits with no page or
 ; dialog, so nothing waits on a person, and ends nothing. Every update that waited logs how long, to set the bound from.
 !define HARNESS_RELEASE_WAIT_MS 30000
@@ -212,13 +317,16 @@ Var HarnessHeldArgument
     ${EndIf}
     ; $3 is the wait's length: it ran out, so it waited.
     ${If} $4 = 0
-      !insertmacro HARNESS_MAIN_BINARY_RUNS
+      !insertmacro HARNESS_RM_HOLDERS_ARE_OURS
       ${If} $0 = 1
-        !insertmacro HARNESS_LOG "update: ${MAINBINARYNAME}.exe still runs after $3 ms; Restart Manager ends it"
+        !insertmacro HARNESS_LOG "update: ${MAINBINARYNAME}.exe still runs after $3 ms; left to Restart Manager"
       ${Else}
         !insertmacro HARNESS_LOG "update: install failed: ${MAINBINARYNAME}.exe held (code update-held)"
-        !insertmacro HARNESS_HELD_ARGUMENT
-        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$HarnessHeldArgument"
+        ; From Restart Manager's list, as above: a second Harness Device leaves the one still running (instance.rs).
+        ${If} $1 = 0
+          !insertmacro HARNESS_HELD_ARGUMENT
+          nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$HarnessHeldArgument"
+        ${EndIf}
         SetErrorLevel 2
         Quit
       ${EndIf}

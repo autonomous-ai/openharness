@@ -50,6 +50,17 @@ pub fn plain_version(version: &str) -> Option<String> {
     plain.then(|| version.to_string())
 }
 
+/// Whether `version` is newer than `than`, both plain X.Y.Z (`plain_version`), part by part as numbers. A version that
+/// is not plain is newer than nothing.
+pub fn newer(version: &str, than: &str) -> bool {
+    fn parts(version: &str) -> Option<[u32; 3]> {
+        let plain = plain_version(version)?;
+        let mut parts = plain.split('.').map(|part| part.parse().ok());
+        Some([parts.next()??, parts.next()??, parts.next()??])
+    }
+    matches!((parts(version), parts(than)), (Some(version), Some(than)) if version > than)
+}
+
 /// The bundle an executable runs from: <name>.app/Contents/MacOS/<exe>.
 pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
@@ -281,6 +292,19 @@ mod tests {
             &long,
         ] {
             assert_eq!(plain_version(version), None, "{version:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_is_newer_part_by_part_as_numbers() {
+        for (version, than) in [("0.1.4", "0.1.3"), ("0.1.10", "0.1.9"), ("0.2.0", "0.1.99"), ("1.0.0", "0.99.99")] {
+            assert!(newer(version, than), "{version} {than}");
+            assert!(!newer(than, version), "{than} {version}");
+        }
+        assert!(!newer("0.1.3", "0.1.3"));
+        // Not plain: newer than nothing, and nothing is newer than it.
+        for (version, than) in [("0.1.4-rc", "0.1.3"), ("0.1.4", "0.1.3-rc"), ("v0.1.4", "0.1.3"), ("0.1.4", "")] {
+            assert!(!newer(version, than), "{version:?} {than:?}");
         }
     }
 

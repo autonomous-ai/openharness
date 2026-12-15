@@ -215,7 +215,8 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         clock.now(),
         harness_device::update::install_exits_app(),
     );
-    first.extend(app.launched(&std::env::args_os().skip(1).collect::<Vec<_>>()));
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    first.extend(app.launched(&args, &handle.package_info().version.to_string()));
     let looping = handle.clone();
     thread::spawn(move || run_loop(&looping, &log, app, &runner, first, queue));
 
