@@ -38,6 +38,9 @@ void app_main(void)
     // USB2's VBUS off), before logging, NVS, display or I2C.
     power_hold_init();
     board_pro_hold_coprocessor();   // the unused C5 stays in reset from the first instant
+    // cJSON's nodes and strings in PSRAM first, before any task can parse a frame: with plain malloc each small one
+    // went to internal RAM, beside the DMA strips, and the RAM line's json_fb counted nothing (#5476).
+    ram_telemetry_init();
     ram_telemetry_checkpoint("boot");
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
     board_detect();
