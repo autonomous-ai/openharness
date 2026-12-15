@@ -119,7 +119,7 @@ plain TypeScript in `ui/`.
   read of that folder: join path segments one by one, and name other components only in comments.
 - **`HARNESS_DEVICE_CLI`** (the fake CLI for tests) is read by debug builds only.
 - **One launch argument.** The app reads `--update-held=<version>,<tries>`, which only its Windows installer passes,
-  after a held update (`app.rs`, `windows/installer-hooks.nsh`).
+  after a held update or one it put back (`app.rs`, `windows/installer-hooks.nsh`).
 
 PR CI compiles and tests the app on Linux and Windows (`device-app-checks`), and runs it end to end there, each suite
 for the paths `DEVICE_APP_PATHS` in `scripts/ci-plan.py` gives it, and each for the jobs' setup action

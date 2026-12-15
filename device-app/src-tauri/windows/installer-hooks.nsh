@@ -237,16 +237,16 @@ Var HarnessLogLine
   Pop $1
 !macroend
 
-; The one argument the old harness-device.exe is started again with when an update finds it held, in
-; $HarnessHeldArgument: `--update-held=${VERSION},<tries>`. The app (app.rs) then waits for this version as for one
-; whose install failed <tries> times: two checks for one try, then four, eight, up to an hour, so a file held for good
-; costs a growing wait, not a download every half minute. <tries> is 1, or one more than the tries of an
-; `--update-held=` for this same version among the updater's /ARGS, read as the template reads /ARGS, from $CMDLINE
-; with GetOptions: the updater passes there the arguments of the app that started this update, so the count goes on
-; from one held update to the next. It stops at 99, so the text stays bounded. Only this version and a count this macro
-; checked reach the argument: no other text of the command line. The app reads no other argument, so none is passed
-; on. After an update that installs, the template's /R start passes the same /ARGS to the new version, which drops a
-; held version that is not newer than its own, unsaid.
+; The one argument the old harness-device.exe is started again with when an update finds it held, or puts it back after
+; a failed install, in $HarnessHeldArgument: `--update-held=${VERSION},<tries>`. The app (app.rs) then waits for this
+; version as for one whose install failed <tries> times: two checks for one try, then four, eight, up to an hour, so a
+; file held for good costs a growing wait, not a download every half minute. <tries> is 1, or one more than the tries of
+; an `--update-held=` for this same version among the updater's /ARGS, read as the template reads /ARGS, from $CMDLINE
+; with GetOptions: the updater passes there the arguments of the app that started this update, so the count goes on from
+; one held update to the next. It stops at 99, so the text stays bounded. Only this version and a count this macro
+; checked reach the argument: no other text of the command line. The app reads no other argument, so none is passed on.
+; After an update that installs, the template's /R start passes the same /ARGS to the new version, which drops a held
+; version that is not newer than its own, unsaid.
 Var HarnessHeldArgument
 !macro HARNESS_HELD_ARGUMENT
   Push $0
@@ -279,6 +279,18 @@ Var HarnessHeldArgument
   Pop $2
   Pop $1
   Pop $0
+!macroend
+
+; An update that installed nothing starts the old harness-device.exe again with $HarnessHeldArgument, which
+; HARNESS_MOVE_MAIN_BINARY_ASIDE set, so the app, which checks for updates as it starts, tries again once its wait for
+; this version is over. Not while Harness Device still runs from the file: a second one leaves the one still running
+; (instance.rs). Uses $0. Also inserted in .onInstFailed, a function compiled where this file is included, so it reads
+; no define of the template's, such as VERSION.
+!macro HARNESS_START_HELD
+  !insertmacro HARNESS_OUR_APPS 0
+  ${If} $0 = 0
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${HARNESS_EXE}" "$HarnessHeldArgument"
+  ${EndIf}
 !macroend
 
 ; One try at moving harness-device.exe aside, to HARNESS_ASIDE, first deleting one an earlier update left. $4 is 1 when
@@ -317,13 +329,12 @@ Var HarnessHeldArgument
 ; Past the wait with Harness Device still running from the file, hung or too slow to exit, the hook ends it, and only
 ; it, by the file's identity, waiting HARNESS_END_WAIT_MS at most for it to exit: one line says so, and the file is
 ; moved aside as above. Held by anything else, a process that is not ours or one ours that did not end, the update fails
-; with one coded line in the app's log and the old version left working: harness-device.exe is untouched and, unless
-; Harness Device still runs from it, started again with HARNESS_HELD_ARGUMENT, so the app, which checks for updates as
-; it starts, tries again once its wait for this version is over. It quits with no page or dialog, so nothing waits on a
-; person; NSIS runs no .onInstFailed after Quit, and none is needed, as nothing was moved. Every update that waited logs
-; how long, to set the bound from. The lines hold fixed text and numbers only: no path and no user name. Only an
-; update moves the file: in any other install a held file is an app that runs, which the template's Restart Manager
-; step offers to end. A fresh install has no file to move.
+; with one coded line in the app's log and the old version left working: harness-device.exe is untouched and started
+; again (HARNESS_START_HELD). It quits with no page or dialog, so nothing waits on a person; NSIS runs no .onInstFailed
+; after Quit, and none is needed, as nothing was moved. Every update that waited logs how long, to set the bound from.
+; The lines hold fixed text and numbers only: no path and no user name. Only an update moves the file: in any other
+; install a held file is an app that runs, which the template's Restart Manager step offers to end. A fresh install has
+; no file to move.
 !define HARNESS_RELEASE_WAIT_MS 30000
 ; 1 from the move until the copy is in place (NSIS_HOOK_POSTINSTALL): what .onInstFailed puts back.
 Var HarnessMovedAside
@@ -368,6 +379,8 @@ Var HarnessMovedAside
         !insertmacro HARNESS_TRY_MOVE_ASIDE
       ${EndIf}
     ${EndIf}
+    ; Here, where VERSION is defined, for HARNESS_START_HELD below or in .onInstFailed.
+    !insertmacro HARNESS_HELD_ARGUMENT
     ${If} $4 = 1
       StrCpy $HarnessMovedAside 1
       !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} moved aside"
@@ -375,11 +388,7 @@ Var HarnessMovedAside
       !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} not moved aside (error $6)"
     ${Else}
       !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} held (code update-held)"
-      ; A second Harness Device leaves the one still running (instance.rs).
-      ${If} $0 = 0
-        !insertmacro HARNESS_HELD_ARGUMENT
-        nsis_tauri_utils::RunAsUser "$INSTDIR\${HARNESS_EXE}" "$HarnessHeldArgument"
-      ${EndIf}
+      !insertmacro HARNESS_START_HELD
       SetErrorLevel 2
       Quit
     ${EndIf}
@@ -420,7 +429,8 @@ Var HarnessMovedAside
 ; template's Abort do: a silent install as it ends, any other once the person closes the page that says it failed. One
 ; MoveFileExW with MOVEFILE_REPLACE_EXISTING puts it back over a new harness-device.exe, whole or partial, when there is
 ; one. That one still held, as by whatever failed the copy, it tries again every 250 ms for HARNESS_PUT_BACK_WAIT_MS at
-; most, then says it could not, with a code: a HARNESS_ASIDE gone is such a failure too.
+; most, then says it could not, with a code: a HARNESS_ASIDE gone is such a failure too. Put back, it is started again
+; as after a held update (HARNESS_START_HELD), as the template starts the app only after an install that succeeded.
 !define HARNESS_PUT_BACK_WAIT_MS 5000
 Function .onInstFailed
   ${If} $HarnessMovedAside = 1
@@ -439,6 +449,7 @@ Function .onInstFailed
     ${If} $0 <> 0
       StrCpy $HarnessMovedAside 0
       !insertmacro HARNESS_LOG "update: install failed; ${HARNESS_EXE} put back"
+      !insertmacro HARNESS_START_HELD
     ${Else}
       !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} not put back (code update-put-back)"
     ${EndIf}
