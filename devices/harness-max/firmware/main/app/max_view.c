@@ -144,7 +144,7 @@
 #define CARD_NAME_W 620    // the agent's name; its app's icon and name follow on the same line, at the same size
 #define CARD_APP_GAP 24
 #define CARD_ICON_GAP 12
-#define CARD_ROW_RIGHT 1410   // the name's line and the letter end here, 40 px short of the buttons
+#define CARD_ROW_RIGHT 1410   // the name's line ends here, 40 px short of the touch boxes
 // The card's ✕: 70 % of Talk's 96 px disc, in the corner; its touch box stays at least the 96 px square the old ✕
 // drew, and ends 24 px above Reply's, so a near miss of either hits nothing.
 #define CARD_CLOSE 68
@@ -153,14 +153,18 @@
 #define CARD_CLOSE_HIT_X 1792   // x 1792..1920, y 0..112
 #define CARD_CLOSE_HIT_H 112
 #define LETTER_X 340
-#define LETTER_W (CARD_ROW_RIGHT - LETTER_X)
+#define LETTER_W (BUTTON_DRAWN_X - 40 - LETTER_X)   // to x 1476, 40 px before the drawn buttons (#5480)
 #define LETTER_TOP 120     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
 #define LETTER_SHOW 4      // a line is drawn once 4 px of it are in the window (ph_need_text.c)
 #define LETTER_FADE 28
-#define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890, as wide as before
-#define BUTTON_W 440
-#define BUTTON_H 120
-#define BUTTON_R 28
+#define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890. The touch box, which keeps its size and the 24 px
+#define BUTTON_W 440       // gaps round it; the button is drawn 70 % of it, centred in it, its label at the Max's
+#define BUTTON_H 120       // smallest full face (#5480)
+#define BUTTON_DRAWN_X (BUTTON_X + (BUTTON_W - BUTTON_DRAWN_W) / 2)   // x 1516: Answer in, Tap to open and k/N centre here
+#define BUTTON_DRAWN_W 308
+#define BUTTON_DRAWN_H 84
+#define BUTTON_R 20
+#define BUTTON_FACE mx_sb_28
 #define REPLY_Y 136        // 24 px under the ✕'s touch box
 #define REPLY_ALONE_Y 208
 #define CLARIFY_Y 280
@@ -171,9 +175,9 @@
 #define OPEN_X 330         // the text opens the agent's app; with no buttons the whole card does
 #define OPEN_Y 110
 #define OPEN_W 1090        // to x 1420, 30 px short of the buttons
-#define OPEN_H 300
+#define OPEN_H 370         // to the glass's foot, past the letter's seventh row (y 456)
 #define OPEN_ALL_W 1450    // to x 1780, short of the ✕'s touch box
-#define OPEN_ALL_H 330
+#define OPEN_ALL_H 370
 #define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
 #define OPEN_EDGE_Y 136    // `Answer in <app>` ends
 #define OPEN_EDGE_H 304
@@ -273,8 +277,8 @@
 #define SHOWN_PAD 24
 
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
-// main/CMakeLists.txt), six lines of 48 px, five under a line (#5458).
-_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 288 && HT_NEEDS_WINDOW_LINE == 240,
+// main/CMakeLists.txt), seven lines of 48 px, six under a line (#5480).
+_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
@@ -1138,22 +1142,24 @@ static unsigned mix(unsigned a, unsigned b, unsigned pct)
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY_BUTTON = {VOICE, REPLY_FILL, VOICE, 3}, CLARIFY_BUTTON = {RIM, CARD, INK, 2};
 
-// A button at (BUTTON_X, y): its rim round its fill, and its label centred in it, after the mic glyph when `with_mic`.
+// A button whose touch box is (BUTTON_X, y), drawn 70 % of it in its middle: its rim round its fill, and its label
+// centred in it, after the mic glyph when `with_mic`.
 // Off, every colour is mixed DIM_PCT over the ground, and the caller adds no hit for it.
 static void button(ht_scene_t *s, int y, const button_t *b, const char *label, bool with_mic, bool on)
 {
     const unsigned pct = on ? 100 : DIM_PCT, ink = mix(b->ink, GROUND, pct);
-    ht_pro_rect_aa(s, BUTTON_X, y, BUTTON_W, BUTTON_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
-    ht_pro_rect_aa(s, BUTTON_X + b->edge, y + b->edge, BUTTON_W - 2 * b->edge, BUTTON_H - 2 * b->edge,
+    const int dx = BUTTON_X + (BUTTON_W - BUTTON_DRAWN_W) / 2, dy = y + (BUTTON_H - BUTTON_DRAWN_H) / 2;
+    ht_pro_rect_aa(s, dx, dy, BUTTON_DRAWN_W, BUTTON_DRAWN_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
+    ht_pro_rect_aa(s, dx + b->edge, dy + b->edge, BUTTON_DRAWN_W - 2 * b->edge, BUTTON_DRAWN_H - 2 * b->edge,
                    BUTTON_R - b->edge, ht_rgb(mix(b->fill, GROUND, pct)));
-    const int ty = y + (BUTTON_H - mx_sb_34.height) / 2;
+    const int ty = y + (BUTTON_H - BUTTON_FACE.height) / 2;
     if (!with_mic) {
-        centred(s, BUTTON_X, BUTTON_W, ty, &mx_sb_34, ink, label);
+        centred(s, BUTTON_X, BUTTON_W, ty, &BUTTON_FACE, ink, label);
         return;
     }
-    const int tw = ht_pro_width(&mx_sb_34, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
+    const int tw = ht_pro_width(&BUTTON_FACE, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
     mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
-    ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
+    ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &BUTTON_FACE, ht_rgb(ink), label);
 }
 
 static bool continuation(char c) { return ((unsigned char)c & 0xc0) == 0x80; }
@@ -1310,14 +1316,14 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         if (row->kind != HT_NEED_PANE) {
             char answer[sizeof row->where + 16];
             snprintf(answer, sizeof answer, "Answer in %s", row->where);
-            centred(s, BUTTON_X, BUTTON_W, ANSWER_Y, &mx_sb_34, INK, answer);
+            centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, ANSWER_Y, &mx_sb_34, INK, answer);
         }
-        centred(s, BUTTON_X, BUTTON_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
+        centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
     }
     if (n->total >= 2) {
         char kn[24];
         snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-        centred(s, BUTTON_X, BUTTON_W, KN_Y, &mx_sb_30, DIM, kn);
+        centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, KN_Y, &mx_sb_30, DIM, kn);
     }
 
     if (row->act) {

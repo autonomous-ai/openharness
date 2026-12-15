@@ -2,18 +2,20 @@
  * Codex and Claude Code signed in from the phone on real Windows: each login starts from npm's own `.cmd` shim as a launch
  * of it does, its script under node, and its page reaches the phone (#5390). engineSignIn.windows.spec.ts has what each
  * install starts, on any OS; engineSignIn.real.spec.ts has real logins on macOS and Linux. Each engine is a fake, a Node
- * script behind npm's shim in a throwaway home: the real one is never run. Windows only; it runs on Windows CI
+ * script behind npm's shim in a throwaway home, but for one case: today's Claude Code from npm, whose login is ended once
+ * its pages are read (#5460). Windows only; it runs on Windows CI
  * (scripts/ci-plan.py WINDOWS_SPECS).
  *   cd cli && npx vitest run src/lib/engineSignIn.windows.real.spec.ts
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeRoot } from '../testing/removeRoot.js'
-import { EngineSignIns, loopbackRedirectOf, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+import { EngineSignIns, loopbackRedirectOf, signInPage, startEngineLogin, type EngineLogin } from './engineSignIn.js'
 import { processExists } from './processLiveness.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
@@ -59,17 +61,26 @@ server.listen(PORT, '127.0.0.1', () => {
 })
 `
 
-/** `claude auth login --claudeai` on Windows, which reads no BROWSER: it prints its page for a browser elsewhere, whose end
- *  is Claude's code page, and takes the code that page shows on its input. It notes its arguments, its page and the code,
- *  in files named by its pid, and ends with 0 once it has the code, by itself after 60 s. */
+/** `claude auth login --claudeai` on Windows as Claude Code 2.1.347 is online (#5460): it hands BROWSER its localhost page
+ *  as its npm builds do on win32, one argument, the page in quotes of its own, run by execa's cross-spawn (cmd.exe, each
+ *  part caret-escaped), and prints its opaque page for a browser elsewhere; it takes the code that page shows on its input.
+ *  It notes its pages and the code, in files named by its pid, and ends with 0 once it has the code, by itself after 60 s. */
 const CLAUDE_FAKE = String.raw`
+const { spawnSync } = require('node:child_process')
 const { appendFileSync } = require('node:fs')
 const { join } = require('node:path')
 const dir = DIR
 const at = (name) => join(dir, process.pid + '.' + name)
 setTimeout(() => process.exit(1), 60000)
-const page = 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri='
-  + encodeURIComponent('https://platform.claude.com/oauth/code/callback') + '&state=' + process.pid
+const local = 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code'
+  + '&redirect_uri=' + encodeURIComponent('http://localhost:57823/callback') + '&scope=user%3Aprofile&state=' + process.pid
+appendFileSync(at('local'), local)
+// cross-spawn's escaping for cmd.exe (lib/parse.js, lib/util/escape.js), of Claude Code's '"' + page + '"'.
+const meta = /([()\][%!^"\x60<>&|;, *?])/g
+const argument = ('"' + ('"' + local + '"').replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"').replace(meta, '^$1')
+spawnSync(process.env.ComSpec, ['/d', '/s', '/c', '"' + process.env.BROWSER.replace(meta, '^$1') + ' ' + argument + '"'],
+  { windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore' })
+const page = 'https://claude.ai/oauth/authorize?z-' + 'aB3_-xYz9Q'.repeat(4) + 'k7M'
 appendFileSync(at('printed'), page)
 process.stdout.write("Opening browser to sign in...\nIf the browser didn't open, visit: " + page + '\nPaste code here if prompted > ')
 let typed = ''
@@ -152,7 +163,7 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
     expect(logins).toHaveLength(1)
   })
 
-  it("Claude Code starts its login from npm's shim, its script under node, gives the code page it printed and takes its code",
+  it("Claude Code starts its login from npm's shim, its script under node, gives the page it handed BROWSER beside the opaque one it printed, and takes its code",
     async () => {
       // Installed with npm for Harness (lib/engineInstall.ts), as Codex is above: npm's shim, its form for this package.
       mkdirSync(dirname(at('.local', CLAUDE_SCRIPT)), { recursive: true })
@@ -172,14 +183,55 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
       const { child } = logins[0]!
       expect([child.spawnfile.toLowerCase(), ...child.spawnargs.slice(1)])
         .toEqual([NODE.toLowerCase(), at('.local', CLAUDE_SCRIPT), 'auth', 'login', '--claudeai'])
-      // No BROWSER on Windows: the code page is the page, at once.
-      const printed = noted(child.pid!, 'printed')
-      expect(answer).toEqual({ ok: true, state: 'page', url: printed, codeUrl: printed })
+      // BROWSER, a `.cmd` run by cmd.exe with the page caret-escaped, wrote its command line; the page in it passed (#5460).
+      expect(answer).toEqual({ ok: true, state: 'page', url: noted(child.pid!, 'local'), codeUrl: noted(child.pid!, 'printed') })
       expect(await ask({ code: 'abc#def' })).toEqual({ ok: true, state: 'checking' })
       await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
       expect(noted(child.pid!, 'code')).toBe('abc#def\n')
       expect(logins).toHaveLength(1)
     })
+
+  // #5460: today's Claude Code itself, taken as the weekly guard takes it (#5454): its own Windows package from npm, with
+  // no install script (the main package's only places this same claude.exe), on the search path where Harness finds it
+  // on Windows. Its login runs in this throwaway home and is ended once its pages are read. They reach the phone only
+  // through the daemon's check, so a Claude Code that stops handing BROWSER its page, or hands it one the pins refuse,
+  // fails here. Needs npm's registry, as Windows CI has; prints the pages' shapes, never a value.
+  it("today's Claude Code from npm hands BROWSER a page that passes the pins, beside the page it prints", async () => {
+    const name = `@anthropic-ai/claude-code-win32-${process.arch}`
+    const npm = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    execFileSync(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock',
+      '--prefix', at('engines'), `${name}@latest`], { encoding: 'utf8', timeout: 240_000, windowsHide: true })
+    const folder = at('engines', 'node_modules', ...name.split('/'))
+    const { version } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { version: string }
+    expect(existsSync(join(folder, 'claude.exe'))).toBe(true)
+    // Its folder first, then Node's, System32 and Git's, as on a computer it runs on.
+    const git = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd')
+    const path = [folder, dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32'), ...existsSync(git) ? [git] : []]
+    for (const key of Object.keys(process.env)) if (key.toLowerCase() === 'path') vi.stubEnv(key, path.join(';'))
+    const said: string[] = []
+    const signIns = new EngineSignIns((engine) => {
+      const login = startEngineLogin(engine)
+      logins.push(login)
+      return login
+    }, undefined, undefined, () => {}, () => {}, (line) => { said.push(line) })
+    const ask = () => signIns.read({ operationId: 'op1', engine: 'claude' })
+    const answer = await vi.waitFor(async () => {
+      const answer = await ask()
+      expect(answer.state).not.toBe('starting')
+      return answer
+    }, { timeout: 60_000, interval: 100 })
+    const shape = (page: unknown): string => {
+      const url = new URL(String(page))
+      return `${url.host}${url.pathname} ${[...url.searchParams.keys()].map((key) => key.startsWith('z-') ? 'z-…' : key).join(',')}`
+    }
+    console.log(`[#5460] Claude Code ${version}, Windows ${process.arch}: ${answer.state === 'page'
+      ? `BROWSER ${shape(answer.url)}; printed ${shape(answer.codeUrl)}` : said.join(' | ')}`)
+    expect(answer, said.join(' | ')).toMatchObject({ ok: true, state: 'page' })
+    // A failure names the refusal alone, never the page, whose query this run's CI log would keep.
+    expect(signInPage('claude', String(answer.url), 'browser')).not.toHaveProperty('refused')
+    expect(loopbackRedirectOf(String(answer.url))).not.toBeNull()
+    expect(typeof answer.codeUrl).toBe('string')
+  }, 300_000)
 
   // Ending node.exe alone, cmd.exe ends with its job and ping runs on. The tree is read from the host's table, as a
   // launch's is (`harness-pty ps`): Windows CI builds it (HARNESS_PTY_BIN).

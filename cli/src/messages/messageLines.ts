@@ -64,7 +64,7 @@ const CODE_OF = {
   roster_newer_here: 'STALE_ROSTER', is_owner_retrust: 'IS_OWNER', not_a_member: 'NOT_SHARED', owner_pane_add: 'OWNER_PANE',
   not_this_machine_add: 'NOT_THIS_MACHINE', machine_away_add: 'MACHINE_AWAY', machine_away_key: 'MACHINE_AWAY',
   is_owner_leave: 'IS_OWNER', too_large_for_tab: 'TOO_LARGE', computer_no_answer: 'UNCONFIRMED',
-  computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED',
+  computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED', delivery_expired: 'EXPIRED',
 } as const satisfies Readonly<Record<string, string>>
 
 /** A line that is a variant of its code's, which `CODE_OF` names. */
@@ -81,6 +81,9 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // This computer's own Harness's code this table does not hold: the core's (INTERNAL, UNSUPPORTED), or an older or
   // newer daemon's that sends no kind this build knows (rpc.ts `refusalOf`). Never "That computer": it is this one.
   own_refused: 'Harness refused it. Try again in a moment.',
+  // A message or file that waited LIMITS.expiry (messages/model.ts), whichever computer ended it: a delivery's EXPIRED
+  // and FILE_EXPIRED (`deliveryKindOfCode`), never the shared-tab invitation's.
+  delivery_expired: 'Not delivered in {count} days.',
   // messages/service.ts's and sharedTabs.ts's answer to a failure they did not expect
   MESSAGES_UNAVAILABLE: 'Agent Messages are unavailable right now. Nothing was sent.',
   // The core's while the Agent Messages service is not running: started again on demand (core/serviceLinks.ts).
@@ -320,4 +323,21 @@ export function codeOfKind(kind: MessageLineKind): string {
  *  general line. A variant's kind is never a code, so its words are never chosen by what another computer sends. */
 export function kindOfCode(code: string): MessageLineKind {
   return Object.hasOwn(MESSAGE_LINES, code) && !Object.hasOwn(CODE_OF, code) ? code as MessageCodeKind : 'REFUSED'
+}
+
+/** The codes a delivery status is told by, each in a line that reads as why a message was not delivered: those a
+ *  receiving computer sends (EXPIRED, NOT_IN_TAB), and those this computer saved before it marked its own words
+ *  (`ownReason`). A closed list: another computer's code never picks any other line, a consent prompt or "Nothing was
+ *  sent." among them (#5446). FILE_LOST and NOT_YOURS are out though this computer saved them too: no receiving computer
+ *  sends either, and pushed by one they would tell the person a false thing about their own disk or their own request;
+ *  only an old status saved before the mark loses its line. A delivery's EXPIRED, and a file's, is the days it waited,
+ *  where the code's own line is the shared-tab invitation's. */
+const DELIVERY_KIND_OF_CODE: Readonly<Record<string, MessageLineKind>> = {
+  EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
+  FILE_CORRUPT: 'FILE_CORRUPT',
+}
+
+/** The line a delivery status's code is told in, or none for a code outside `DELIVERY_KIND_OF_CODE`. */
+export function deliveryKindOfCode(code: string): MessageLineKind | undefined {
+  return Object.hasOwn(DELIVERY_KIND_OF_CODE, code) ? DELIVERY_KIND_OF_CODE[code] : undefined
 }

@@ -28,6 +28,10 @@ import 'swarm_state_test.dart' show MemoryStore, createApp;
 import 'swarm_screen_test.dart' show terminal;
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 
+/// The id a Desktop with Hachi on gave Hachi's tab, the same on every computer of the account
+/// (#5466: a desk may still hold it).
+const hachiId = '8ac10000000000000000000000000000';
+
 DeskTab tab(
   String id, {
   String name = 'Tab',
@@ -465,9 +469,73 @@ void main() {
         expect(isDeskId('swarm-3'), isFalse);
       },
     );
+
+    test(
+      'the panes of a tab under Hachi\'s old id carry their index on the desk',
+      () {
+        final ops = deskDiff(const [], [
+          const DeskTab(
+            id: hachiId,
+            name: 'Hachi',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'h1')],
+          ),
+        ]);
+        expect(
+          ops.where((op) => op['op'] == 'pane.add').map((op) => op['index']),
+          [0],
+        );
+      },
+    );
+
+    test('a pane added to a tab under Hachi\'s old id already on the desk carries its index', () {
+      const before = DeskTab(id: hachiId, name: 'Hachi', nameIsCustom: true);
+      final ops = deskDiff(
+        const [before],
+        [
+          const DeskTab(
+            id: hachiId,
+            name: 'Hachi',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'h1')],
+          ),
+        ],
+      );
+      expect(
+        ops.where((op) => op['op'] == 'pane.add').map((op) => op['index']),
+        [0],
+      );
+    });
   });
 
   group('the window and the desk', () {
+    test('a tab under Hachi\'s old id is placed, renamed, moved, numbered and closed as any tab', () async {
+      final api = _DeskApi()
+        ..doc = DeskDoc(
+          revision: 1,
+          tabs: [
+            tab('d1', name: 'Work', custom: true, agents: ['a1']),
+            tab(hachiId, name: 'Hachi', custom: true, agents: ['h1']),
+          ],
+        );
+      final app = createApp()..api = api;
+      addTearDown(app.dispose);
+      // This window's starter tab, seeded after the desk's own tabs.
+      final starter = app.activeSwarm;
+
+      await app.deskStartForTest();
+      expect(app.swarms.map((s) => s.id), ['d1', hachiId, starter.id]);
+      app.selectSwarmByIndex(1);
+      expect(app.activeSwarmId, hachiId);
+      app.renameSwarm(hachiId, 'Mine');
+      expect(app.swarms[1].name, 'Mine');
+      app.reorderSwarm('d1', 1);
+      expect(app.swarms.map((s) => s.id), [hachiId, 'd1', starter.id]);
+      await app.requestCloseSwarm(hachiId);
+      expect(app.swarms.map((s) => s.id), ['d1', starter.id]);
+      expect(app.canReopenLastClosed, isTrue);
+    });
+
     for (final destinationFirst in [false, true]) {
       for (final closeSource in [false, true]) {
         test(

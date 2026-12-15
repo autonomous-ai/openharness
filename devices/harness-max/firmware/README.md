@@ -26,7 +26,8 @@ The ES8311 records 16 kHz mono through its ADC.
 M3 adds Needs you, on the Pro's card (`pod_card.c`) and the round dial's rules. A question that may take the glass
 opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card shows the
 agent's pet with its `?`, its name with the app's icon and name after it on the same line (no age), the question in
-six lines, and in the right column under ✕ Reply and Clarify, Reply alone, or `Answer in <app>` and `Tap to open`
+seven lines (six under the daemon's line) running to 40 px before the buttons, and in the right column under ✕ Reply
+and Clarify (drawn smaller in touch boxes that keep their size), Reply alone, or `Answer in <app>` and `Tap to open`
 when the question has no buttons. The question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it
 scrolls it. `k/N` shows when several wait, and a sideways swipe turns to the next or the previous one. ✕, drawn at
 70 % of Talk's, sets the card aside; its touch box stays 128 x 112 px and ends 24 px above Reply's, so a near miss of

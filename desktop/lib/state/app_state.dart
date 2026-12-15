@@ -42,7 +42,6 @@ import '../companions/coding_memory_connection.dart';
 import 'first_arrival.dart';
 import 'harness_monitor_controller.dart';
 import 'essential_harness_controller.dart';
-import 'hachi.dart';
 import 'agent_handoff_file.dart';
 import 'agent_switch_handoff.dart';
 import '../agent_messages/agent_messages.dart';
@@ -1626,23 +1625,12 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
-  late final experimentalFeatures =
-      ExperimentalFeaturesStore(
-          retryDelays: kUnderTest
-              ? const []
-              : ExperimentalFeaturesStore.failureRetries,
-          seen: inSight,
-        )
-        ..onTurned = _experimentTurned
-        // Off, Hachi's tab goes as the switch does, in every window.
-        ..addListener(() => hachi.settle());
-
-  void _experimentTurned(ExperimentalFeature feature, bool on) {
-    if (feature != ExperimentalFeature.hachi) return;
-    productMeasurement.hachiCounted(
-      on ? HachiMeasure.switchOn : HachiMeasure.switchOff,
-    );
-  }
+  late final experimentalFeatures = ExperimentalFeaturesStore(
+    retryDelays: kUnderTest
+        ? const []
+        : ExperimentalFeaturesStore.failureRetries,
+    seen: inSight,
+  );
 
   final ExperimentalSettingsTransport? experimentalSettingsTransport;
   ApiClient? _experimentApi;
@@ -2664,20 +2652,6 @@ class AppNotifier extends ChangeNotifier {
     selectSwarm(swarm.id);
   }
 
-  /// Hachi's tab, first in the row and empty, selected ([HachiController]).
-  void openHachiTab() {
-    if (!swarms.any((swarm) => swarm.isHachi)) {
-      swarms.insert(
-        0,
-        Swarm(id: hachiTabId, name: hachiEssential.name, nameIsCustom: true),
-      );
-    }
-    selectSwarm(hachiTabId);
-  }
-
-  /// Hachi's tab gone, as its switch went off: its harness is the daemon's to stop.
-  Future<void> closeHachiTab() => closeSwarm(hachiTabId, remember: false);
-
   /// The Harness Store takes over the tab it was opened from — the New Tab
   /// whose start page carries the card — exactly as the first agent takes
   /// over a New Tab. One store tab per window, like one New Tab: when it is
@@ -3280,14 +3254,10 @@ class AppNotifier extends ChangeNotifier {
   /// Command-number follows the current visual tab order, retaining each tab's
   /// focused pane. A missing position is a no-op, never a pane selection.
   void selectSwarmByIndex(int index) {
-    final view = numberedSwarms;
+    final view = profileSwarms;
     if (index < 0 || index >= view.length) return;
     selectSwarm(view[index].id);
   }
-
-  /// The tabs ⌘1…⌘9 reach, in order: every tab this profile shows but Hachi's, which stands before ⌘1.
-  List<Swarm> get numberedSwarms =>
-      profileSwarms.where((swarm) => !swarm.isHachi).toList();
 
   void stepSwarm(int delta) {
     final view = profileSwarms;
@@ -3317,7 +3287,7 @@ class AppNotifier extends ChangeNotifier {
     final clean = name.trim();
     if (clean.isEmpty) return;
     final swarm = swarms.where((s) => s.id == id).firstOrNull;
-    if (swarm == null || swarm.isHachi) return;
+    if (swarm == null) return;
     swarm.name = clean.length > 80 ? clean.substring(0, 80) : clean;
     swarm.nameIsCustom = true;
     _persistLayout();
@@ -3327,11 +3297,9 @@ class AppNotifier extends ChangeNotifier {
   void reorderSwarm(String id, int destination) {
     final view = List<Swarm>.of(profileSwarms);
     final from = view.indexWhere((swarm) => swarm.id == id);
-    if (from < 0 || view[from].isHachi) return;
+    if (from < 0) return;
     final moved = view.removeAt(from);
-    // Nothing goes before Hachi's tab.
-    final first = view.isNotEmpty && view.first.isHachi ? 1 : 0;
-    view.insert(destination.clamp(first, view.length), moved);
+    view.insert(destination.clamp(0, view.length), moved);
     if (view.length == swarms.length) {
       swarms
         ..clear()
@@ -3348,12 +3316,7 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// [remember] false closes it out of Recently Closed: Hachi's tab, which only the switch closes.
-  Future<void> closeSwarm(
-    String id, {
-    bool persist = true,
-    bool remember = true,
-  }) async {
+  Future<void> closeSwarm(String id, {bool persist = true}) async {
     if (cancelSwarmDraft(id)) return;
     final index = swarms.indexWhere((s) => s.id == id);
     if (index < 0) return;
@@ -3376,25 +3339,23 @@ class AppNotifier extends ChangeNotifier {
       swarms.add(replacement);
     }
     final historyId = 'closed-${_nextClosedHistoryId++}';
-    if (remember) {
-      _rememberClosed(
-        ClosedSwarm(
-          removed,
-          historyId: historyId,
-          index: index,
-          replacement: replacement,
-          engine: removed.panes.length == 1
-              ? stateOf(removed.panes.single.machineId)?.agents
-                        .where(
-                          (agent) => agent.id == removed.panes.single.agentId,
-                        )
-                        .firstOrNull
-                        ?.identityEngine ??
-                    removed.panes.single.session?.engineId
-              : null,
-        ),
-      );
-    }
+    _rememberClosed(
+      ClosedSwarm(
+        removed,
+        historyId: historyId,
+        index: index,
+        replacement: replacement,
+        engine: removed.panes.length == 1
+            ? stateOf(removed.panes.single.machineId)?.agents
+                      .where(
+                        (agent) => agent.id == removed.panes.single.agentId,
+                      )
+                      .firstOrNull
+                      ?.identityEngine ??
+                  removed.panes.single.session?.engineId
+            : null,
+      ),
+    );
     if (_activeSwarmId == id) {
       // The next full-list tab may belong to another computer. Land on the
       // next tab this profile still shows. With none left the profile shows
@@ -3436,8 +3397,7 @@ class AppNotifier extends ChangeNotifier {
   /// view closes.
   Future<void> requestCloseSwarm(String id) {
     final tab = swarms.where((s) => s.id == id).firstOrNull;
-    // Hachi's tab has no ×, and ⌘W there does nothing: only its switch closes it.
-    if (tab == null || tab.isHachi) return Future.value();
+    if (tab == null) return Future.value();
     final captured = tab.panes.toList();
     return _afterCloseGuards(
       captured,
@@ -3473,7 +3433,6 @@ class AppNotifier extends ChangeNotifier {
 
   Future<void> requestClosePane(int paneId) {
     final tab = activeSwarm;
-    if (tab.isHachi) return Future.value();
     final pane = tab.panes.where((p) => p.id == paneId).firstOrNull;
     if (pane == null) return Future.value();
     if (tab.isCompanions || tab.isDevices) return requestCloseSwarm(tab.id);
@@ -12201,7 +12160,6 @@ class AppNotifier extends ChangeNotifier {
   /// Model Manager keeps the original package ID for installed workspaces.
   static const gridHarness = 'autonomous/autonomous-grid';
   late final harnessMonitor = HarnessMonitorController(this);
-  late final hachi = HachiController(this);
   late final _essentials = <String, EssentialHarnessController>{
     harnessMonitorId: harnessMonitor,
   };
@@ -14159,13 +14117,11 @@ class AppNotifier extends ChangeNotifier {
     }
   };
 
-  /// [title] names the notice when it is not the agent's own news (Hachi's finished goal).
   void _raiseAlert(
     MachineState machine,
     String agentId,
     AlertKind kind, {
     String? message,
-    String? title,
   }) {
     // Nothing at all for the agent on screen in front of you. A sound, a banner
     // and a count are three ways of saying "look over here", and all three are
@@ -14197,11 +14153,9 @@ class AppNotifier extends ChangeNotifier {
       agentId: agentId,
       // The agent's own name, and its id only when it has none — a banner
       // naming a uuid tells nobody which pane to look at.
-      title:
-          title ??
-          ((agent?.name.trim().isNotEmpty ?? false)
-              ? agent!.name.trim()
-              : agentId),
+      title: (agent?.name.trim().isNotEmpty ?? false)
+          ? agent!.name.trim()
+          : agentId,
       kind: kind,
       at: DateTime.now(),
     );
@@ -20913,9 +20867,6 @@ class AppNotifier extends ChangeNotifier {
     for (final (index, swarm) in localOnly) {
       ordered.insert(index.clamp(0, ordered.length), swarm);
     }
-    // Hachi's tab stands first, wherever a computer that did not know it put it.
-    final hachiAt = ordered.indexWhere((swarm) => swarm.isHachi);
-    if (hachiAt > 0) ordered.insert(0, ordered.removeAt(hachiAt));
     final placed = <String>{};
     final duplicates = <String>[];
     swarms.clear();
@@ -20977,7 +20928,6 @@ class AppNotifier extends ChangeNotifier {
     _announceAppFocus();
     notifyListeners();
     _placeSharedPanesSoon();
-    hachi.settle();
   }
 
   void _ensureProfileFocus() {
@@ -22321,16 +22271,6 @@ class AppNotifier extends ChangeNotifier {
             );
             unawaited(_syncPendingDevices());
           }
-        }
-        break;
-      case 'hachi_goal_done':
-        // `harness goal done` on Hachi's home: the one thing Hachi notifies, never for the pane in view.
-        final hachiId = payload['agentId'];
-        if (hachiId is! String || _isBeingWatched(machineId, hachiId)) {
-          break;
-        }
-        if (hachi.goalDone(payload) case final title?) {
-          _raiseAlert(machine, hachiId, AlertKind.done, title: title);
         }
         break;
       case 'desk_changed':

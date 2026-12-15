@@ -24,6 +24,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
+import { DialPlainText } from './dialPlainText.js'
 import { VoiceSegments, realTimer } from './voiceSegments.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -894,6 +895,10 @@ export class CableSession {
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
   private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0 }
+  /** The device's own lines among the bytes the decoder steps over, for its log (#5469); made at the first byte, as
+   *  the dial's log names its cap. */
+  private plainText: DialPlainText | null = null
+  private get plain(): DialPlainText { return this.plainText ??= new DialPlainText(this.dialLog.dir) }
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
@@ -1368,6 +1373,7 @@ export class CableSession {
       // dial if the user unplugged theirs and plugged ours into the same socket.
       this.foreignRetryAt = Date.now() + 60_000
       this.log(`cable: ${serialPortName(this.link.path)} is not a Harness dial (${this.bytesSinceOpen} B, no frames) — releasing it`)
+      this.logPlain(true)
       this.reportForeign(this.link.path, `${this.bytesSinceOpen} B, no frames`)
       await this.link.close('not ours')
       this.link = null
@@ -1644,9 +1650,24 @@ export class CableSession {
   private logLink(label: string): void {
     const t = this.traffic
     this.keepRun()
-    this.log(`cable: ${label} · tx ${t.tx} B in ${t.txFrames} frames · rx ${t.rx} B in ${t.rxFrames} frames · corrupt ${this.decoder.corruptFrames - t.corrupt} · discarded ${this.decoder.discardedBytes - t.discarded} B${t.noise ? ` · non-frame text ${t.noise} chars` : ''}`)
+    const plain = this.plain.keptSince()
+    this.log(`cable: ${label} · tx ${t.tx} B in ${t.txFrames} frames · rx ${t.rx} B in ${t.rxFrames} frames · corrupt ${this.decoder.corruptFrames - t.corrupt} · discarded ${this.decoder.discardedBytes - t.discarded} B${t.noise ? ` · non-frame text ${t.noise} chars` : ''}${plain ? ` · plain lines ${plain}` : ''}`)
     t.at = Date.now()
     t.noise = 0
+    this.logPlain(label === 'link at close')
+  }
+
+  /** The device's own plain lines since the last time, when its bound lets them in: a boot loop's or a panic's, which
+   *  come as no frame and were only counted (#5469). Redacted and bounded in DialPlainText. */
+  private logPlain(last: boolean): void {
+    // Only a dial of ours, which greeted in this process: another product's port keeps its text to itself.
+    if (!this.plain.ours()) { this.plainText = null; return }
+    if (last) this.plain.flush()
+    const tail = this.plain.take(Date.now())
+    if (!tail) return
+    // The dial's log alone: the device's own text is read there, beside its frames, and not in the devices process's.
+    this.dialLog.daemon(`plain text from the dial, last ${tail.lines.length} lines${tail.held ? ` (${tail.held} held back)` : ''}:`)
+    for (const line of tail.lines) this.dialLog.daemon(`| ${line}`)
   }
 
   /** Count the current run of printable discarded bytes into the minute's text, if it is long enough to read. */
@@ -1657,6 +1678,7 @@ export class CableSession {
   }
 
   private noted = (bytes: Uint8Array): void => {
+    this.plain.feed(bytes)
     for (const b of bytes) {
       if (b >= 0x20 && b < 0x7f) {
         this.traffic.run++
@@ -1859,6 +1881,7 @@ export class CableSession {
           this.expectedAppFocusEchoUntil = 0
           this.log(`cable: dial ${mac} ${returning ? 'back ' : ''}on fw ${fw} proto ${msg.proto}${hw ? ` hw ${hw}` : ''}${board ? ` board ${board}` : ''}${this.capabilitiesNamed()}`)
           this.dialLog.greeted()
+          this.plain.greeted()
           this.report({ fw })
           // BEFORE the state push, not after: the push reads the selected machine, and for a remote one
           // that means an RPC over a lane this is what re-opens.
