@@ -96,7 +96,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
     cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
-    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'private fixture',
+    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
     storeOf: async () => holds.store ?? null, concurrency: 1, refused })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
     tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },

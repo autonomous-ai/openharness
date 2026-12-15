@@ -1441,7 +1441,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     captureTerminal,
     emit: (sessionId, events, read) => (turnHooksRef?.transcript ?? emitSessionEvents)(sessionId, events, read),
     // Built further down: read when an attach starts watching a pane, never now.
-    questionWatcher: { start: (sessionId) => questionWatcher.start(sessionId) },
+    questionWatcher: { linger: (sessionId, after) => questionWatcher.linger(sessionId, after) },
     terminalLabel: primaryTerminalLabel,
     storeOf,
     concurrency: ATTACH_CONCURRENCY,

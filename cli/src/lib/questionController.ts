@@ -617,6 +617,10 @@ const PROMPT_BASELINE_MS = 120_000
 // live question off the dial's screen — the exact failure this feature exists to prevent, inverted.
 // Two ticks costs 1.5s of delay on a real close and makes a flicker unable to cause one.
 const GONE_TICKS = 2
+// How long a pane is read on after its turn ends, or from an attach that finds no turn open (linger). An engine can
+// draw a dialog as its turn ends, after that end is read (#5326); a window, not the rest of the session, so an idle
+// agent costs no reads once it has passed.
+const AFTER_TURN_MS = 10_000
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
@@ -640,11 +644,14 @@ export function pollsQuestions(engine: AgentEngine): boolean {
  * message's creation time, not its write time), so a device would only ever learn about a question after
  * it no longer exists. The dialog itself, on the other hand, is on screen the whole time it is waiting.
  *
- * So while a turn is open we read the pane. This also means the question survives an adapter restart and
- * re-announces to a device that attaches mid-question — neither of which a one-shot event could do.
+ * So while a turn is open, and for a while after it or an attach (linger), we read the pane. This also means
+ * the question survives an adapter restart and re-announces to a device that attaches mid-question — neither
+ * of which a one-shot event could do.
  */
 export class QuestionWatcher {
   private readonly watching = new Set<string>()
+  /** sessionId → when its watch ends (linger). A watched session not here has a turn open, and is read until it ends. */
+  private readonly until = new Map<string, number>()
   private timer: NodeJS.Timeout | undefined
   private readonly pendingPolls = new Map<string, { cancelled: boolean }>()
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
@@ -742,19 +749,40 @@ export class QuestionWatcher {
     this.beforePrompt.set(sessionId, { fingerprint: dialog, at: Date.now() })
   }
 
-  /** Poll this session's pane while its turn is open (called on turn_started). */
+  /** Poll this session's pane while its turn is open (called on turn_started): until the turn ends (linger) or stop. */
   start(sessionId: string): void {
-    if (this.watching.has(sessionId)) return
+    // A turn that starts inside a window is read until it ends, not until the window passes.
+    this.until.delete(sessionId)
+    this.watch(sessionId)
+  }
+
+  /**
+   * Poll this session's pane for AFTER_TURN_MS from now, and past that while a question announced on it is open; then
+   * stop. After `'turn'`: its turn just ended, so a turn's watch ends with the window too. After `'attach'`: no turn is
+   * known to be open, but one may be (an attach that runs again in a long turn), so a turn's watch is left as it is.
+   * Both keep one deadline per watched session, read by the poll the watch already runs: no clock of its own.
+   */
+  linger(sessionId: string, after: 'turn' | 'attach'): void {
+    // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
+    if (after === 'turn') this.hooks.delete(sessionId)
+    if (after === 'attach' && this.watching.has(sessionId) && !this.until.has(sessionId)) return
+    if (this.watch(sessionId)) this.until.set(sessionId, Date.now() + AFTER_TURN_MS)
+  }
+
+  /** Is this session's pane polled, now or from here on? */
+  private watch(sessionId: string): boolean {
+    if (this.watching.has(sessionId)) return true
     const session = this.deps.getSession(sessionId)
     // Only the engines that actually paint a question dialog: Claude and Command Code share one shape,
     // devin has its own (parseDevinQuestionPane). Polling any other pane would be pure waste.
-    if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return
+    if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
     this.watching.add(sessionId)
     // One clock also starts the reads in one event-loop turn, allowing the tmux
     // backend to batch them without delaying polls or caching terminal content.
     this.timer ??= setInterval(() => {
       for (const id of this.watching) void this.tick(id)
     }, POLL_MS)
+    return true
   }
 
   /**
@@ -793,17 +821,14 @@ export class QuestionWatcher {
   /**
    * Stop polling — and CLOSE any question still outstanding on this session.
    *
-   * ⚠️ THIS IS THE COMMON CASE, NOT THE EDGE ONE, and leaving it out made the whole close mechanism look
-   * like it did not work. `stop()` is called on turn_ended, and answering the question is precisely what
-   * lets the turn end — so the dialog leaving the pane and the watcher being torn down happen within a
-   * second or two of each other, far inside the two-tick confirmation. Measured on hardware: the answer
-   * landed at ~16:50:19 and the turn ended at 16:50:29 with no close ever announced.
-   *
-   * No confirmation is needed here and none is wanted: the turn is over, so whatever we announced is
-   * definitively not waiting for anybody any more. The same holds for the other callers — an agent that
-   * was removed cannot answer either.
+   * Its callers are a turn cancelled and an agent removed: neither can answer, so whatever we announced is
+   * definitively not waiting for anybody any more, and no confirmation is wanted. A linger's window ends here
+   * too, with no question open. A turn that ends is watched on (linger) rather than stopped, so its question's
+   * close is the confirmed miss: answering a question is what lets a turn end, and the dialog leaves the pane
+   * before the end is read (measured on hardware: the answer landed at ~16:50:19, the turn ended at 16:50:29).
    */
   stop(sessionId: string): void {
+    this.until.delete(sessionId)
     this.cancelPending(sessionId)
     this.preTurn.delete(sessionId)
     this.blocked.delete(sessionId)
@@ -822,6 +847,7 @@ export class QuestionWatcher {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     this.watching.clear()
+    this.until.clear()
     for (const pending of this.pendingPolls.values()) pending.cancelled = true
     for (const pending of this.pendingBaselines.values()) pending.cancelled = true
     this.preTurn.clear()
@@ -899,6 +925,10 @@ export class QuestionWatcher {
 
 
   private async tick(sessionId: string): Promise<void> {
+    // The window of a linger has passed: read no more, unless a question announced here is still open, which is read
+    // on until its close is confirmed (noteGone), as it would be in a turn.
+    const until = this.until.get(sessionId)
+    if (until !== undefined && Date.now() >= until && !this.lastId.has(sessionId)) { this.stop(sessionId); return }
     // A capture can take longer than POLL_MS. Keep one outstanding poll per
     // session, including a cancelled capture that has not returned yet.
     if (this.pendingPolls.has(sessionId)) return

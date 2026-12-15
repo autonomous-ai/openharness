@@ -331,6 +331,113 @@ describe('a hook said a dialog is coming', () => {
   })
 })
 
+// An engine can draw a dialog as its turn ends, after the turn's end is read (#5326), and an attach finds a session
+// with no turn known: both are watched for a while, not until the next turn nor forever.
+describe('the watch after a turn ends, and from an attach', () => {
+  const POLL_MS = 1_500, AFTER_TURN_MS = 10_000
+  const watching = () => {
+    vi.useFakeTimers()
+    const current = row(), onQuestion = vi.fn(), onQuestionGone = vi.fn()
+    const pane: { view: PaneView } = { view: null }
+    const capture = vi.fn(async (): Promise<string | null> => 'pane')
+    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => true,
+      readQuestion: async () => pane.view, onQuestion, onQuestionGone })
+    // What a minute more of the clock reads: nothing, once the watch has stopped.
+    const readsIn = async (ms: number) => { const before = capture.mock.calls.length; await vi.advanceTimersByTimeAsync(ms); return capture.mock.calls.length - before }
+    return { watcher, capture, pane, current, onQuestion, onQuestionGone, readsIn, id: current.sessionId }
+  }
+
+  it('announces a dialog drawn after its turn ended, inside the window', async () => {
+    const { watcher, pane, onQuestion, id } = watching()
+    watcher.start(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.stopAll()
+  })
+  it('with no dialog, reads nothing once the window has passed', async () => {
+    const { watcher, readsIn, id } = watching()
+    watcher.start(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    expect(await readsIn(AFTER_TURN_MS)).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(await readsIn(60_000)).toBe(0)
+  })
+  it('a turn that starts inside the window is watched on until it ends', async () => {
+    const { watcher, readsIn, id } = watching()
+    watcher.start(id)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+    watcher.start(id)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await readsIn(POLL_MS)).toBe(1)
+    watcher.stopAll()
+  })
+  it('the pane ending inside the window ends the watch at once', async () => {
+    const { watcher, current, readsIn, id } = watching()
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    current.active = false
+    expect(await readsIn(60_000)).toBe(0)
+  })
+  it('a question open when the window passes is watched until it closes, and then the watch stops', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS * 3)
+    expect(await readsIn(POLL_MS)).toBe(1)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    pane.view = null
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    expect(await readsIn(60_000)).toBe(0)
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  it('an attach announces a dialog already open at its first read', async () => {
+    const { watcher, pane, onQuestion, id } = watching()
+    pane.view = view
+    watcher.linger(id, 'attach')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.stopAll()
+  })
+  it('an attach announces a dialog drawn inside its window', async () => {
+    const { watcher, pane, onQuestion, id } = watching()
+    watcher.linger(id, 'attach')
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS - POLL_MS)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.stopAll()
+  })
+  it('an attach to a session whose turn is open leaves that turn watched until it ends', async () => {
+    const { watcher, readsIn, id } = watching()
+    watcher.start(id)
+    watcher.linger(id, 'attach')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await readsIn(POLL_MS)).toBe(1)
+    watcher.stopAll()
+  })
+  // The measure of #5326: the reads of one idle attached agent in its first minute, and in each minute after. An attach
+  // watched it as an open turn (start), read every POLL_MS forever; it is now watched for the window only.
+  it('reads one idle attached agent 6 times in its first minute and never after, where a watch with no end read it 40 times a minute', async () => {
+    const before = watching()
+    before.watcher.start(before.id)
+    expect([await before.readsIn(60_000), await before.readsIn(60_000)]).toEqual([40, 40])
+    before.watcher.stopAll()
+    const after = watching()
+    after.watcher.linger(after.id, 'attach')
+    expect([await after.readsIn(60_000), await after.readsIn(60_000)]).toEqual([6, 0])
+  })
+})
+
 describe('the log of an answer that was not keyed', () => {
   // The question and the answer are the person's words: the log names the harness and their sizes, never the words.
   const QUESTION = 'SECRET-QUESTION-MARKER?'

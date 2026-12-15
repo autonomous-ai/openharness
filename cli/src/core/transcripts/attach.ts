@@ -61,7 +61,7 @@ export interface AttachDeps {
   emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true; replay?: true }) => void
   /** Tell the usage service when an attach has folded a transcript. */
   tokenUsage: { changed(session: RegisteredSession): void }
-  questionWatcher: Pick<QuestionWatcher, 'start'>
+  questionWatcher: Pick<QuestionWatcher, 'linger'>
   /** How a session's terminal is named in the log. */
   terminalLabel: (session: RegisteredSession) => string
   /** The store a database engine keeps the session's conversation in, or null for one in none (core/transcripts/stores.ts). */
@@ -707,8 +707,10 @@ export function createAttach({
     // running by the time the daemon knows the agent — so its question opened and nothing announced it
     // (measured: the dialog sat on the pane, the device saw nothing). Command Code has the mirror problem,
     // asking AFTER the turn ends. The watcher is idempotent, no-ops without a device, and dies with the
-    // session, so starting it early costs nothing.
-    if (pollsQuestions(session.engine)) questionWatcher.start(session.sessionId)
+    // session. It reads for a while, not forever (#5326: an idle attached agent was read every 1.5 s): a dialog
+    // already open is read at its first poll and watched until it closes, and a turn that starts is watched
+    // until it ends (funnel.ts), the turn this attach picked back up above among them.
+    if (pollsQuestions(session.engine)) questionWatcher.linger(session.sessionId, 'attach')
     // The last turn was over before this attach read it (it ended while the daemon was stopped: an update, a
     // restart, a dial being flashed): its end went into history, and nothing recapped it. On 2026-10-07 a
     // Codex answer landed nine seconds into a restart and the dial showed the agent blank. The recaps recap
