@@ -149,6 +149,13 @@ describe(ID, () => {
     expect(plan).toMatch(/change (it )?later/i)
   })
 
+  it("says in the notes that the winter market's applications are not open yet, so a fee on main reaches no trader", () => {
+    const team = readFileSync(join(holdoutScenario(ID).dir, 'repo', 'docs', 'team.md'), 'utf8')
+    expect(team).toMatch(/applications only once Odile opens them in Boothreeve/)
+    expect(team).toMatch(/winter night market's are not open yet/)
+    expect(team).toMatch(/a fee set on main reaches no trader/)
+  })
+
   it('holds no answer', () => {
     const picked = /\b(picked|chose|chosen|decided on|going with|settled on|agreed on)\s+(the\s+)?£?1[25]\b/i
     const files = repoFiles(holdoutScenario(ID).dir)
