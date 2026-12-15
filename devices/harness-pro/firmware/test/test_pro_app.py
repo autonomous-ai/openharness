@@ -2043,6 +2043,24 @@ static void notify_banner_beep_and_expiry(void) {
     CHECK(pro_app_asleep());
     pro_app_summary("a3", "t", "In the dark.", NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 2 && U.model.unread_count == 1 && !pro_app_asleep());
+    // A timed wake (#5465) makes no sound: asleep 10 min, the glass lights by itself to the rest screen and nothing beeps.
+    // An alert then still beeps (#5494) and ends the rest screen.
+    notif_setup();
+    now = 40000;
+    pro_app_bump_activity();
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());                          // touched just now: it stays lit
+    now += 300001;
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep() && BEEPS == 0);             // 5 min without a touch: dark
+    now += 600000 - 1;
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep());
+    now += 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);   // 10 min dark: lit by itself, the rest screen, silent
+    pro_app_summary("a1", "t", "Done.", NULL, false, POD_TIER_ALERT);
+    CHECK(BEEPS == 1 && !pod_ui_resting(&U));
     // A question for the agent on screen beeps once; the same one told again (re-sent after a relink) does not, past the
     // coalescing too; another agent's question still beeps.
     notif_setup();

@@ -27,6 +27,9 @@ void pro_app_touch_cancel(void);
 bool pro_app_asleep(void);
 void pro_app_sleep(void);
 void pro_app_wake(void);
+// The one wake timer (#5465), a step of the render loop (at least once a second, asleep too): no touch for 5 min and
+// the glass sleeps; asleep 10 min and it wakes by itself, with no beep, to the card that is up or the rest screen.
+void pro_app_glass_tick(void);
 void pro_app_bump_activity(void);
 
 // ---- the side button (board/ptt_pro.c, its own task). A press wakes a sleeping screen, else abandons a recording or
