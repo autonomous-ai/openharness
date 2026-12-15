@@ -625,16 +625,16 @@ with `OFF` (`:23`) and `AGENT_SETTING_EXPERIMENTS` (`:34`) losing `hachi`.
 
 ### Task C8: Hachi's counters
 
-**Files:** Modify `cli/src/lib/productUsageContract.ts` (`PRODUCT_USAGE_HACHI_LAUNCH_ENGINES`,
-`PRODUCT_USAGE_HACHI_METRICS`, its spread `:319`), `cli/src/lib/serviceMetrics.ts` (`HACHI_DAEMON_METRICS`,
-`HachiDaemonMetric`, the comment; `SERVICE_METRICS` keeps the rest), `cli/src/lib/appProductUsageReport.ts`
-(+spec: `APP_HACHI_METRICS`), `cli/src/gateway/productUsage.ts` (+spec: `hachiEngine`, `HachiLaunchEngine`,
+**Files:** Modify `cli/src/lib/serviceMetrics.ts` (`HACHI_DAEMON_METRICS`,
+`HachiDaemonMetric`, the comment; `SERVICE_METRICS` keeps the rest), `cli/src/gateway/productUsage.ts` (+spec: `hachiEngine`, `HachiLaunchEngine`,
 `hachiPersonDay` in `State`, `fresh` and both field lists, `hachi_person_turn_days`, the launch twins),
 `cli/src/gateway/usageEvents.ts` (+spec), `cli/src/lib/productUsageSignals.ts` (+spec: `hachiStarted`),
 `cli/src/core/usageOutcomes.ts` (+spec: `startedByHachi`), `cli/src/core/api.ts` (`UsageRequest.hachiStarted` and its
 doc words `:1710-1714`; the vocabulary history's "10:" entry says the names left in #5466, the number stays),
 `cli/src/backendSocket.spec.ts` (`:2120-2129`), `cli/src/core/messagesLink.spec.ts` (`:148`: `'hachi_person_turn_days'`
-leaves the list; `'not_a_metric'` covers an unknown name)
+leaves the list; `'not_a_metric'` covers an unknown name). `cli/src/lib/productUsageContract.ts` and
+`APP_HACHI_METRICS` in `cli/src/lib/appProductUsageReport.ts` stay until Part 3 (B2, the leader's decision of
+2026-12-15), with the older-Desktop-report test below.
 
 **Interfaces:** Consumes C3 (`api.ts`; the goals' and wakes' counts gone) and C5 (the hand-over's count gone).
 `APP_USAGE_VOCABULARY` stays 11.
@@ -642,7 +642,7 @@ leaves the list; `'not_a_metric'` covers an unknown name)
 - [ ] **Step 1: Write the failing tests.**
 
 ```ts
-// appProductUsageReport.spec.ts
+// appProductUsageReport.spec.ts (moved to Part 3, B2)
 it('forwards an older Desktop\'s report without its Hachi names, and says so once', () => {
   // `native` (the spec's fixture report, with its context) with counters
   //   { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 }
@@ -652,8 +652,9 @@ it('forwards an older Desktop\'s report without its Hachi names, and says so onc
 it('loads a saved state an older CLI wrote with hachiPersonDay, its counts kept', () => { /* state file with hachiPersonDay; counts read back */ })
 ```
 
-`appProductUsageReport.spec.ts:147`'s daemon-name loop loses its Hachi names (or takes non-Hachi daemon names).
-- [ ] **Step 2:** Run `cd cli && npx vitest run src/lib/appProductUsageReport.spec.ts`. Expected: FAIL (forwarded whole).
+`appProductUsageReport.spec.ts:147`'s daemon-name loop loses its Hachi names (or takes non-Hachi daemon names) in
+Part 3 (B2).
+- [ ] **Step 2:** Run `cd cli && npx vitest run src/lib/appProductUsageReport.spec.ts`. Expected: FAIL (forwarded whole). Moved to Part 3 (B2).
 - [ ] **Step 3:** Remove the above.
 - [ ] **Step 4:** Run `cd cli && npm run typecheck && npx vitest run src/lib src/gateway src/core/usageOutcomes.spec.ts src/core/messagesLink.spec.ts src/backendSocket.spec.ts && npm run test:core`. Expected: PASS.
 - [ ] **Step 5:** Commit `CLI: Hachi's counters go; older reports are kept minus their names (#5466)`.
