@@ -2589,9 +2589,13 @@ class GitPlanTests(unittest.TestCase):
         self.assertNotEqual(set(plan["suites"]), planner.SUITES)
 
     def test_a_change_to_the_node_pin_runs_every_suite(self):
-        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass.
+        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass, and
+        # windows.yml fetches the Windows Node the install ships by it, on both legs.
         self.ci_files_base()
-        self.assertEverySuite(self.ci_file_plan(".node-version"), ".node-version")
+        plan = self.ci_file_plan(".node-version")
+        self.assertEqual(set(plan["suites"]), planner.SUITES)
+        self.assertEqual(plan["reasons"][".node-version"], sorted(planner.SUITES))
+        self.assertTrue(plan["e2e"]["windows_arm64"])
 
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()
