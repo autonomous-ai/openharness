@@ -20,6 +20,8 @@ import time
 import unittest
 from unittest import mock
 
+import git_fixture
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("local_receipt_planner", SCRIPTS / "ci-plan.py")
 planner = importlib.util.module_from_spec(spec)
@@ -764,15 +766,12 @@ class GitFixture:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.git("init", "-q")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "maintenance.auto", "false")
+        git_fixture.init(self.root)
         self.write("README.md")
         self.base = self.commit()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, text=True, stderr=subprocess.PIPE).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, text="fixture\n"):
         target = self.root / path

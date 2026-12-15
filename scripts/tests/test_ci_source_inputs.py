@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import git_fixture
+
 spec = importlib.util.spec_from_file_location("ci_inputs", Path(__file__).resolve().parents[1] / "ci-source-inputs.py")
 inputs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inputs)
@@ -27,18 +29,17 @@ class SourceInputTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n")
         (self.root / "backend/.gitignore").write_text("*.log\n")  # its own blob, never in the sparse checkout
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         self.git("add", ".")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "source")
+        self.git("commit", "-qm", "source")
         self.sha = self.git("rev-parse", "HEAD")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def sparse(self, paths):
-        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=self.root,
-                       input="\n".join("/" + path for path in paths) + "\n", text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        git_fixture.git(self.root, "sparse-checkout", "set", "--no-cone", "--stdin",
+                        stdin="".join("/" + path + "\n" for path in paths))
 
     def test_process_checkout_removes_unrelated_source_but_keeps_every_declared_input(self):
         self.sparse(inputs.ci.SOURCE_INPUTS["process"])
@@ -99,16 +100,14 @@ class SourceInputTests(unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         clone = Path(outside.name) / "clone"
-        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--depth=1",
-                        self.root.as_uri(), str(clone)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=clone, check=True)
+        # No checkout yet: its lazy fetch would start git's background jobs before the clone turned them off.
+        git_fixture.clone(self.root.as_uri(), clone, "--filter=blob:none", "--no-checkout", "--depth=1")
+        git_fixture.git(clone, "config", "core.sparseCheckout", "true")
         (clone / ".git/info/sparse-checkout").write_text(
             "".join("/" + path + "\n" for path in inputs.ci.SOURCE_INPUTS["process"]))
-        subprocess.run(["git", "checkout", "-q", "--force", self.sha], cwd=clone, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        git_fixture.git(clone, "checkout", "-q", "--force", self.sha)
         # Any lazy fetch from here on fails, as a slow GitHub fetch would time out.
-        subprocess.run(["git", "remote", "set-url", "origin", (Path(outside.name) / "gone").as_uri()],
-                       cwd=clone, check=True)
+        git_fixture.git(clone, "remote", "set-url", "origin", (Path(outside.name) / "gone").as_uri())
         return clone
 
     def test_blobless_sparse_checkout_is_verified_without_fetching_blobs(self):

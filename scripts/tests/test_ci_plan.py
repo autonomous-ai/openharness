@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 import zipfile
 
+import git_fixture
 import test_release_reads_no_tests as release_reads
 
 spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).resolve().parents[1] / "ci-plan.py")
@@ -181,8 +182,7 @@ def windows_folder_spec_imports(root):
     """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
     outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
     from cli/, among the files cli/vitest.config.ts includes."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
-               if path}
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
     filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
     imports = {}
@@ -234,8 +234,7 @@ PYTHON_IMPORT = re.compile(r"(?m)^\s*(?:from\s+\.?(\w+)\s+import|import\s+(\w+(?
 def store_checks_files(root):
     """store/tools/'s files, and those store-checks runs (a folder it names: every file in it) or reads by name, through
     those files alone. The scan sees only `../` and root-quoted reads; this follows the reads beside a file too."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z", "--", "store/tools/"], cwd=root,
-                                                       text=True).split("\0") if path}
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z", "--", "store/tools/").split("\0") if path}
 
     def named(name):
         return {path for path in tracked if path == name or path.startswith(name.rstrip("/") + "/")}
@@ -300,8 +299,7 @@ def eye_build_reads(root):
     walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/'s text aside)
     that names another device's, or a tracked Eye symlink that resolves outside the three, fails it."""
     eye, dial, pro = eye_folders(root)
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/firmware"], cwd=root,
-                                      text=True).split("\0")
+    tracked = git_fixture.git(root, "ls-files", "-z", "--", "devices/harness-eye/firmware").split("\0")
     reached = set()
     for path in filter(None, tracked):
         if (root / path).is_symlink():
@@ -665,8 +663,8 @@ class SelectionTests(unittest.TestCase):
                 (root / path).symlink_to(content)
             else:
                 (root / path).write_text(content)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        git_fixture.init(root)
+        git_fixture.git(root, "add", "-A")
 
     def test_the_scan_follows_an_angle_include_through_the_builds_include_folders(self):
         # A board header named like a system one shadows it through the build's include folders (#5393): the Eye's
@@ -1250,8 +1248,8 @@ class SelectionTests(unittest.TestCase):
                                ("cli/src/lib/taken.ts", "export {}\n")]:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            git_fixture.init(root)
+            git_fixture.git(root, "add", "-A")
             self.assertEqual(windows_folder_spec_imports(root), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
                 "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
@@ -1988,14 +1986,12 @@ class GitPlanTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
         self.write("README.md", "base")
         self.base = self.commit()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value="content"):
         target = self.root / path
@@ -2785,7 +2781,7 @@ class FakeEvidence:
         self.gates, self.failure, self.lookups = {}, None, []
 
     def add(self, root, sha, suites, run_id, reused=None):
-        tree = subprocess.check_output(["git", "rev-parse", f"{sha}^{{tree}}"], cwd=root, text=True).strip()
+        tree = git_fixture.git(root, "rev-parse", f"{sha}^{{tree}}")
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=sha, source_tree=tree,
                        event="pull_request", suites=sorted(suites), reused=reused or {}, run_id=run_id, run_attempt=1)
         self.gates[sha] = dict(run_id=run_id, run_attempt=1, url=f"https://github.com/o/r/actions/runs/{run_id}",
@@ -2815,9 +2811,7 @@ class ReuseFixture(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
         for path in ["README.md", "docs/guide.md", "docs/images/poster.png", "mobile/lib/app.dart", "backend/src/app.ts",
                      "backend/src/types/productUsage.ts", "cli/src/a.ts", "desktop/lib/a.dart", "scripts/ci-plan.py",
                      ".github/workflows/ci.yml", "Makefile", "store/catalog.json", "cli/package-lock.json",
@@ -2827,7 +2821,7 @@ class ReuseFixture(unittest.TestCase):
         self.evidence = FakeEvidence()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value):
         target = self.root / path
@@ -3519,12 +3513,10 @@ class MainPlannerTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def commit_scripts(self, planner_source):
         scripts = Path(__file__).resolve().parents[1]
@@ -3561,13 +3553,13 @@ class CrossReadTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         for path in ["backend/src/types/productUsage.ts", "backend/src/app.ts", "cli/src/lib/a.ts", "desktop/lib/devices/x.dart",
                      "docs/contracts/store/v1.json", "docs/guide.md", "store/catalog.json"]:
             self.write(path, "data")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value):
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -3644,7 +3636,7 @@ class CrossReadTests(unittest.TestCase):
     def test_a_checkout_without_a_scanned_file_refuses_rather_than_finding_nothing(self):
         # CI's process-checks checkout is sparse: its files are listed but absent, and the scan found no read there.
         self.write("mobile/test/a_test.dart", "File('../backend/src/app.ts');")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        self.git("commit", "-qm", "fixture")
         self.git("sparse-checkout", "set", "--no-cone", "/backend/", "/cli/")
         with self.assertRaisesRegex(ValueError, "mobile/test/a_test.dart"):
             planner.undeclared_reads(self.root, "mobile")
@@ -3653,7 +3645,7 @@ class CrossReadTests(unittest.TestCase):
         # The refusal lands in the job summary's Markdown and the merge receipt: a path with a newline or a backtick in
         # it is not written there.
         self.write("mobile/test/café\n`x`_test.dart", "File('../backend/src/app.ts');")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        self.git("commit", "-qm", "fixture")
         self.git("sparse-checkout", "set", "--no-cone", "/backend/", "/cli/")
         with self.assertRaises(ValueError) as refused:
             planner.undeclared_reads(self.root, "mobile")
@@ -4000,7 +3992,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         tree = self.git("write-tree")
         self.onto = self.git("commit-tree", tree, "-m", "onto")
         self.main = self.git("commit-tree", tree, "-p", self.onto, "-m", "main")
@@ -4011,8 +4003,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         self.evidence = planner.GitHubEvidence(self.github, self.root, self.main)
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", *args],
-                                       cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def test_an_earlier_run_counts_only_as_a_prs_merge_of_its_head_into_a_commit_on_main(self):
         # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
