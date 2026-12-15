@@ -191,9 +191,10 @@ bool axp2101_limits_set(const axp_bus_t *bus, char *line, size_t n)
 
 // ---- the supply, read once a minute (#5474) ----
 // The ADC results, high register first, 14 bits (the high register's top two bits are not the value's): REG 38H/39H
-// VBUS and REG 3AH/3BH VSYS at 1 mV per LSB, REG 3CH/3DH the die temperature, about 22 + (7274 - raw) / 20 °C. These
-// registers and the formula are general AXP2101 knowledge (the XPowersLib driver), not checked against the datasheet
-// here. Each register is read alone, as that driver does: the chip's auto-increment is not confirmed, so no burst read.
+// VBUS and REG 3AH/3BH VSYS at 1 mV per LSB, REG 3CH/3DH the AXP2101's own die temperature (pmic_c, not the P4's),
+// about 22 + (7274 - raw) / 20 °C. These registers and the formula are general AXP2101 knowledge (the XPowersLib
+// driver), not checked against the datasheet here. Each register is read alone, as that driver does: the chip's
+// auto-increment is not confirmed, so no burst read.
 #define AXP_REG_VBUS_H 0x38
 #define AXP_REG_VSYS_H 0x3A
 #define AXP_REG_DIE_H  0x3C
@@ -218,7 +219,7 @@ static bool adc_read(const axp_bus_t *bus, uint8_t reg_h, uint16_t *out)
 }
 
 // 22 + (7274 - raw) / 20 °C to the nearest degree, halves up: floor((440 + 7274 - raw + 10) / 20) in twentieths.
-static int16_t die_c(uint16_t raw)
+static int16_t pmic_c(uint16_t raw)
 {
     const int32_t t = 22 * 20 + 7274 - (int32_t)raw + 10;
     return (int16_t)(t >= 0 ? t / 20 : -((-t + 19) / 20));
@@ -234,7 +235,7 @@ bool axp2101_supply_read(const axp_bus_t *bus, axp_supply_t *out)
     *out = (axp_supply_t){
         .vbus_mv = vbus,
         .vsys_mv = vsys,
-        .die_c = die_c(die),
+        .pmic_c = pmic_c(die),
         .vbus_good = (s1 >> AXP_STATUS1_VBUS_SH) & 1u,
         .ilim_active = (s1 >> AXP_STATUS1_ILIM_SH) & 1u,
         .thermal = (s1 >> AXP_STATUS1_THERMAL_SH) & 1u,
@@ -247,9 +248,10 @@ int axp2101_supply_line(char *line, size_t n, const axp_supply_log_t *log)
 {
     const axp_supply_t *s = &log->last;
     return snprintf(line, n,
-                    "power tag=alive vbus_mv=%u vsys_mv=%u die_c=%d vbus_good=%u ilim_active=%u thermal=%u limits_set=%u "
+                    "power tag=alive vbus_mv=%u vsys_mv=%u pmic_c=%d vbus_good=%u ilim_active=%u thermal=%u "
+                    "limits_set=%u "
                     "power_reads=%lu power_read_fails=%lu power_skips=%lu",
-                    (unsigned)s->vbus_mv, (unsigned)s->vsys_mv, (int)s->die_c, (unsigned)s->vbus_good,
+                    (unsigned)s->vbus_mv, (unsigned)s->vsys_mv, (int)s->pmic_c, (unsigned)s->vbus_good,
                     (unsigned)s->ilim_active, (unsigned)s->thermal, (unsigned)log->limits_set,
                     (unsigned long)log->reads, (unsigned long)log->read_fails, (unsigned long)log->skips);
 }

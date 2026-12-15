@@ -183,7 +183,7 @@ static void wrong_id(void)
     power_read_supply();
     assert(s_xfers == xfers && s_nwrites == 0);
     assert(s_nlog == logs + 1);
-    assert(strcmp(s_log[logs], "power tag=alive vbus_mv=0 vsys_mv=0 die_c=0 vbus_good=0 ilim_active=0 thermal=0 "
+    assert(strcmp(s_log[logs], "power tag=alive vbus_mv=0 vsys_mv=0 pmic_c=0 vbus_good=0 ilim_active=0 thermal=0 "
                                "limits_set=0 power_reads=0 power_read_fails=1 power_skips=0") == 0);
 }
 #endif
@@ -214,8 +214,8 @@ static void clean_boot(void)
     const int logs = s_nlog;
     power_read_supply();
     assert(s_nlog == logs + 1);
-    assert(strcmp(s_log[logs], "power tag=alive vbus_mv=5000 vsys_mv=4750 die_c=41 vbus_good=1 ilim_active=0 thermal=0 "
-                               "limits_set=1 power_reads=1 power_read_fails=0 power_skips=0") == 0);
+    assert(strcmp(s_log[logs], "power tag=alive vbus_mv=5000 vsys_mv=4750 pmic_c=41 vbus_good=1 ilim_active=0 "
+                               "thermal=0 limits_set=1 power_reads=1 power_read_fails=0 power_skips=0") == 0);
 }
 #endif
 
@@ -312,9 +312,9 @@ int main(void)
     power_read_supply();
     s_beep = false;
     assert(s_xfers == before && s_nlog == at + 2);
-    assert(strcmp(s_log[at], "power tag=alive vbus_mv=0 vsys_mv=0 die_c=0 vbus_good=0 ilim_active=0 thermal=0 "
+    assert(strcmp(s_log[at], "power tag=alive vbus_mv=0 vsys_mv=0 pmic_c=0 vbus_good=0 ilim_active=0 thermal=0 "
                              "limits_set=0 power_reads=0 power_read_fails=0 power_skips=1") == 0);
-    assert(strcmp(s_log[at + 1], "power tag=alive vbus_mv=0 vsys_mv=0 die_c=0 vbus_good=0 ilim_active=0 thermal=0 "
+    assert(strcmp(s_log[at + 1], "power tag=alive vbus_mv=0 vsys_mv=0 pmic_c=0 vbus_good=0 ilim_active=0 thermal=0 "
                                  "limits_set=0 power_reads=0 power_read_fails=0 power_skips=2") == 0);
 
     // A read: the values as decoded, each transfer bounded at 50 ms, nothing written.
@@ -325,7 +325,7 @@ int main(void)
     assert(s_xfers > before && s_nwrites == writes);
     for (int i = before; i < s_xfers; i++) assert(s_timeouts[i] == 50);
     assert(s_nlog == at + 1);
-    assert(strcmp(s_log[at], "power tag=alive vbus_mv=5000 vsys_mv=4750 die_c=41 vbus_good=1 ilim_active=1 thermal=1 "
+    assert(strcmp(s_log[at], "power tag=alive vbus_mv=5000 vsys_mv=4750 pmic_c=41 vbus_good=1 ilim_active=1 thermal=1 "
                              "limits_set=0 power_reads=1 power_read_fails=0 power_skips=2") == 0);
 
     // A register that does not answer: a failed read counted, and the last good values stay.
@@ -335,7 +335,7 @@ int main(void)
     power_read_supply();
     s_fail_read = -1;
     assert(s_nlog == at + 1);
-    assert(strcmp(s_log[at], "power tag=alive vbus_mv=5000 vsys_mv=4750 die_c=41 vbus_good=1 ilim_active=1 thermal=1 "
+    assert(strcmp(s_log[at], "power tag=alive vbus_mv=5000 vsys_mv=4750 pmic_c=41 vbus_good=1 ilim_active=1 thermal=1 "
                              "limits_set=0 power_reads=1 power_read_fails=1 power_skips=2") == 0);
 
     printf("test_power_pins: ok\n");

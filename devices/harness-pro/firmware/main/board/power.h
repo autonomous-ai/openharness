@@ -18,9 +18,9 @@ bool power_init(void);
 // the dial log. Nothing kept, nothing logged.
 void power_report(void);
 
-// The supply's minute read, on the render task's heartbeat: VBUS, VSYS, the die temperature and REG 0x00's status bits,
-// logged on a line of their own with whether the boot's limits and the ADC enable held and the reads since boot (boot
-// logs never reach the dial log; this line does). Skipped (and counted) while a recording or a beep is on; a read that
-// fails is counted and the last good values stay. Each I2C transfer has a 50 ms timeout per wait; the read's whole
-// bound is in the heartbeat's comment in pro_app.c.
+// The supply's minute read, on the render task's heartbeat: VBUS, VSYS, the AXP2101's own temperature and REG 0x00's
+// status bits, logged on a line of their own with whether the boot's limits and the ADC enable held and the reads since
+// boot (boot logs never reach the dial log; this line does). Skipped (and counted) while a recording or a beep is on; a
+// read that fails is counted and the last good values stay. Each I2C transfer has a 50 ms timeout per wait; the read's
+// whole bound is in the heartbeat's comment in pro_app.c.
 void power_read_supply(void);

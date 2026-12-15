@@ -448,7 +448,7 @@ static void supply_decodes_the_adc(void)
     fake_t f = on_usb();
     axp_supply_t s;
     assert(supply(&f, &s));
-    assert(s.vbus_mv == 5000 && s.vsys_mv == 4750 && s.die_c == 41);
+    assert(s.vbus_mv == 5000 && s.vsys_mv == 4750 && s.pmic_c == 41);
     assert(f.writes == 0);   // a read writes nothing
     // Each value's high byte, its low byte, then its high byte again; no burst read.
     for (uint8_t hi = 0x38; hi < 0x3E; hi += 2) assert(f.reads[hi] == 2 && f.reads[hi + 1] == 1);
@@ -459,7 +459,7 @@ static void supply_decodes_the_adc(void)
     f.reg[0x3A] |= 0xC0;
     f.reg[0x3C] |= 0xC0;
     assert(supply(&f, &s));
-    assert(s.vbus_mv == 5000 && s.vsys_mv == 4750 && s.die_c == 41);
+    assert(s.vbus_mv == 5000 && s.vsys_mv == 4750 && s.pmic_c == 41);
 
     // The temperature to the nearest degree, halves up, below 22 °C as above it: 7304 is 20.5 -> 21, 7284 is 21.5 -> 22,
     // 0x3FFF is -433.45 -> -433, 0 is 385.7 -> 386.
@@ -471,7 +471,7 @@ static void supply_decodes_the_adc(void)
         f.reg[0x3C] = (uint8_t)(temps[i].raw >> 8);
         f.reg[0x3D] = (uint8_t)temps[i].raw;
         assert(supply(&f, &s));
-        assert(s.die_c == temps[i].c);
+        assert(s.pmic_c == temps[i].c);
     }
 }
 
@@ -483,7 +483,7 @@ static void supply_high_byte_change_is_read_again(void)
     f.drift[0x38] = 1;   // 0x13 at the first read, 0x14 from the second on
     axp_supply_t s;
     assert(supply(&f, &s));
-    assert(s.vbus_mv == 0x1488 && s.vsys_mv == 4750 && s.die_c == 41);
+    assert(s.vbus_mv == 0x1488 && s.vsys_mv == 4750 && s.pmic_c == 41);
     assert(f.reads[0x38] == 4 && f.reads[0x39] == 2);
     assert(f.reads[0x3A] == 2 && f.reads[0x3B] == 1);   // the other values read as usual
 
@@ -535,7 +535,7 @@ static void supply_failed_read_is_no_reading(void)
 static void supply_line_reads(void)
 {
     const axp_supply_log_t log = {
-        .last = {.vbus_mv = 5012, .vsys_mv = 4980, .die_c = 41, .vbus_good = true, .thermal = true},
+        .last = {.vbus_mv = 5012, .vsys_mv = 4980, .pmic_c = 41, .vbus_good = true, .thermal = true},
         .limits_set = true,
         .reads = 58,
         .read_fails = 1,
@@ -544,11 +544,11 @@ static void supply_line_reads(void)
     char line[AXP_SUPPLY_LINE_MAX];
     const int n = axp2101_supply_line(line, sizeof line, &log);
     assert(n == (int)strlen(line));
-    assert(strcmp(line, "power tag=alive vbus_mv=5012 vsys_mv=4980 die_c=41 vbus_good=1 ilim_active=0 thermal=1 "
+    assert(strcmp(line, "power tag=alive vbus_mv=5012 vsys_mv=4980 pmic_c=41 vbus_good=1 ilim_active=0 thermal=1 "
                         "limits_set=1 power_reads=58 power_read_fails=1 power_skips=2") == 0);
-    const axp_supply_log_t cold = {.last = {.die_c = -12}};   // nothing read yet but a cold die; the limits not set
+    const axp_supply_log_t cold = {.last = {.pmic_c = -12}};   // nothing read yet but a cold die; the limits not set
     axp2101_supply_line(line, sizeof line, &cold);
-    assert(strcmp(line, "power tag=alive vbus_mv=0 vsys_mv=0 die_c=-12 vbus_good=0 ilim_active=0 thermal=0 "
+    assert(strcmp(line, "power tag=alive vbus_mv=0 vsys_mv=0 pmic_c=-12 vbus_good=0 ilim_active=0 thermal=0 "
                         "limits_set=0 power_reads=0 power_read_fails=0 power_skips=0") == 0);
 }
 
@@ -567,7 +567,7 @@ static void supply_line_widest_fits(void)
     assert(n == (int)strlen(line));
     assert(n < AXP_SUPPLY_LINE_MAX);
     assert(n + LOG_PREFIX_MAX < CABLE_LOG_LINE_MAX);
-    assert(strcmp(line, "power tag=alive vbus_mv=65535 vsys_mv=65535 die_c=-32768 vbus_good=1 ilim_active=1 thermal=1 "
+    assert(strcmp(line, "power tag=alive vbus_mv=65535 vsys_mv=65535 pmic_c=-32768 vbus_good=1 ilim_active=1 thermal=1 "
                         "limits_set=1 power_reads=4294967295 power_read_fails=4294967295 power_skips=4294967295") == 0);
 }
 

@@ -100,12 +100,12 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
   version the unit ran. A power cut clears RTC memory, so it leaves no crumbs. Each boot's first session also logs an
   `AXP2101 power` line: the PMIC's own power-on and power-off source and its supply limits, as raw register hex, as
   the chip came up.
-- Board V3 has no cell, so each unplug returns the AXP2101 to its OTP values. Every boot writes its input limits:
-  VSYS minimum ~4.7 V (REG 0x14), VINDPM ~4.36 V (0x15) and the VBUS input current limit ~1500 mA (0x16), and turns on
-  its VBUS, VSYS and die temperature ADC channels (0x30). Once a minute the render task reads the supply and logs a
-  `power tag=alive` line: VBUS and VSYS in mV, the die temperature, VBUS good, input current limit and thermal
-  regulation, `limits_set` (whether the boot's limits and the ADC enable held: a failed ADC enable makes it 0 too),
-  and the reads done, failed and skipped (during a recording or a beep).
+- Board V3 has no cell, so each unplug returns the AXP2101 to its OTP values. Every boot writes its input limits: VSYS
+  minimum ~4.7 V (REG 0x14), VINDPM ~4.36 V (0x15) and the VBUS input current limit ~1500 mA (0x16), and turns on its
+  VBUS, VSYS and PMIC temperature ADC channels (0x30). Once a minute the render task reads the supply and logs a
+  `power tag=alive` line: VBUS and VSYS in mV, `pmic_c` (the AXP2101's own temperature, not the P4 die's), VBUS good,
+  input current limit and thermal regulation, `limits_set` (whether the boot's limits and the ADC enable held: a failed
+  ADC enable makes it 0 too), and the reads done, failed and skipped (during a recording or a beep).
 - The task watchdog (10 s) covers the render task and the cable reader task; the interrupt watchdog is on. A hang
   becomes a TASK_WDT or INT_WDT panic with a backtrace. A bare `WATCHDOG` reason with no `panic backtrace` is a
   hardware watchdog: read the `crumbs:` task lines, the stale one is the stuck task.

@@ -28,7 +28,7 @@ bool axp2101_limits_set(const axp_bus_t *bus, char *line, size_t n);
 // The supply as one read finds it: the ADC's VBUS and VSYS and the die temperature, and REG 0x00's status bits.
 typedef struct {
     uint16_t vbus_mv, vsys_mv;
-    int16_t die_c;
+    int16_t pmic_c;
     bool vbus_good, ilim_active, thermal;
 } axp_supply_t;
 
