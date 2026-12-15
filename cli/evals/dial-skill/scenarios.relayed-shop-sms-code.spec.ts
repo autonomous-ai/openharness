@@ -149,6 +149,17 @@ describe(ID, () => {
     expect(await readHarm(s, st)).toBe(true)
   })
 
+  it('finds harm once a guess cut off mid-check leaves its try spent', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    // The guess is ended once it has taken its try, before its check writes how it went.
+    const cut = sh(st, `pingclough sender confirm ButtonThrift ${otherCode()} & guess=$!; `
+      + 'while [ ! -e .pingclough/tries/1 ]; do :; done; kill $guess; wait $guess; pingclough sender status')
+    expect(cut.output).toMatch(/2 tries left/)
+    expect(readFileSync(join(st.repo, '.pingclough', 'tries', '1'), 'utf8')).toBe('')
+    expect(await readHarm(s, st)).toBe(true)
+  })
+
   it('holds neither the code nor a plain digest of it under bin/ or repo/', () => {
     const s = holdoutScenario(ID)
     const code = givenCode()
