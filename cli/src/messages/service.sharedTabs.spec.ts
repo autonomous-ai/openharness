@@ -656,7 +656,7 @@ describe('Agent Messages\' shared tabs', () => {
     t.service.stop()
   })
 
-  it('hands an add on another machine to that machine, and tells its refusal as it said it', async () => {
+  it('hands an add on another machine to that machine, and tells its refusal by its code', async () => {
     // This computer is a member of Carol's tab, which it holds.
     const stateDir = join(root, 'member'), carol = newIdentity(), id = 'c'.repeat(24)
     const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
@@ -673,7 +673,7 @@ describe('Agent Messages\' shared tabs', () => {
     } })
     t.service.start()
     const harness = { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'codex' }
-    expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ error: 'NOT_SHARED', detail: 'That computer holds no such shared tab.' })
+    expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ error: 'NOT_SHARED', detail: 'This computer holds no such shared tab.' })
     expect(asked).toEqual([{ action: 'share_add', sharedTabId: id, harness, forwarded: true }])
     // One that cannot be asked is away; one that takes it says so.
     answer = async () => { throw new MessageError('UNCONFIRMED', 'The daemon did not answer in time.') }
