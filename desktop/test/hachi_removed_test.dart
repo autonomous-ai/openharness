@@ -20,12 +20,10 @@ import 'package:harness/state/swarm_catalog.dart' show SwarmProjectStore;
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'desk_sync_test.dart' show hachiId;
 import 'support/desk_api.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_state_test.dart' show MemoryStore;
-
-/// The id a Desktop with Hachi on gave Hachi's tab, the same on every computer of the account.
-const hachiId = '8ac10000000000000000000000000000';
 
 const hachiAgent = Agent(
   id: 'h1',
@@ -185,6 +183,9 @@ void main() {
     'Settings ▸ Experimental shows no Hachi, though the account still says it is on',
     (tester) async {
       final app = await window(tester);
+      // The old answer loads whole: the name it no longer knows is skipped, not an error.
+      expect(app.experimentalFeatures.loaded, isTrue);
+      expect(app.experimentalFeatures.error, isNull);
       await mount(tester, app);
       await chord(tester, LogicalKeyboardKey.comma);
       await tester.pumpAndSettle();

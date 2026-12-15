@@ -487,6 +487,25 @@ void main() {
         );
       },
     );
+
+    test('a pane added to a tab under Hachi\'s old id already on the desk carries its index', () {
+      const before = DeskTab(id: hachiId, name: 'Hachi', nameIsCustom: true);
+      final ops = deskDiff(
+        const [before],
+        [
+          const DeskTab(
+            id: hachiId,
+            name: 'Hachi',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'h1')],
+          ),
+        ],
+      );
+      expect(
+        ops.where((op) => op['op'] == 'pane.add').map((op) => op['index']),
+        [0],
+      );
+    });
   });
 
   group('the window and the desk', () {
