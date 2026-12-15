@@ -55,6 +55,20 @@ describe('merge-manifest.mjs', () => {
     expect(JSON.parse(readFileSync(dst, 'utf8'))).toEqual({ commander, cli: cliEntry })
   })
 
+  // A manifest that is there but does not read as one object stops the merge: starting from {} would publish a
+  // manifest that drops every other key (#5406). Only a missing or empty one starts from {}.
+  it('refuses a manifest that does not parse or holds no object, and writes nothing', () => {
+    for (const existing of ['{"commander": ', '[]', '"cli"', 'null']) {
+      const { run, dst } = merge(existing, base)
+      expect(run.status, existing).not.toBe(0)
+      expect(run.stderr).toMatch(/src\.json/)
+      expect(existsSync(dst)).toBe(false)
+    }
+    const { run, dst } = merge('', base)
+    expect(run.status, run.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(dst, 'utf8'))).toEqual({ cli: cliEntry })
+  })
+
   it('refuses one or two of the inbox arguments, and writes nothing', () => {
     for (const extra of [inbox.slice(0, 1), inbox.slice(0, 2)]) {
       const { run, dst } = merge('{}', [...base, ...extra])

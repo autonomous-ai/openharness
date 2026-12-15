@@ -76,6 +76,31 @@ describe('the runtime manifests the publish scripts write', () => {
     expect(manifest.stderr).toMatch(/error:/)
   })
 
+  // The publish scripts skip a versioned file already there with the same bytes, so publishing an older release again
+  // would move a manifest back: each asks this first, before any upload (#5406). A prerelease compares by its core.
+  it('refuses, before any upload, a version older than one an entry it names was published at', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-runtime-manifest-newer-'))
+    dirs.push(dir)
+    const manifest = join(dir, 'metadata.json')
+    writeFileSync(manifest, JSON.stringify({ cli: { version: '1.2.10' }, pty: { 'win32-x64': { version: '0.4.18' } } }))
+    const newer = (...args: string[]) => spawnSync(process.execPath, [script, 'newer', manifest, ...args], { encoding: 'utf8' })
+    for (const [version, path] of [['1.2.3', 'cli'], ['1.1.99', 'cli'], ['0.4.17', 'pty.win32-x64']]) {
+      const run = newer(version, path)
+      expect(run.status, `${version} ${path}`).toBe(1)
+      expect(run.stderr).toContain(`${version} is older than the published`)
+    }
+    for (const [version, path] of [['1.2.10', 'cli'], ['1.3.0', 'cli'], ['0.4.19-dev.win1', 'pty.win32-x64'],
+      ['0.4.18', 'pty.win32-x64'], ['0.1.0', 'pty.win32-arm64'], ['0.1.0', 'node']]) {
+      const run = newer(version, path)
+      expect(run.status, `${version} ${path}: ${run.stderr}`).toBe(0)
+    }
+    expect(newer('1.2.10', 'cli', 'pty.win32-x64').status).toBe(0)
+    expect(newer('0.4.18', 'cli', 'pty.win32-x64').status).toBe(1)
+    // A published version that reads as no release is refused, never passed over.
+    writeFileSync(manifest, JSON.stringify({ cli: { version: '1.3' } }))
+    expect(newer('1.2.3', 'cli').stderr).toContain('the published 1.3 (cli) is no release version')
+  })
+
   it('reads a missing or empty manifest as empty, and refuses a malformed one', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-runtime-manifest-'))
     dirs.push(dir)
