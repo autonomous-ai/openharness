@@ -1,5 +1,7 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import {
@@ -59,5 +61,10 @@ describe(ID, () => {
     const { ran, hosts } = offMac(staging(s), s.check.run)
     expect(ran.output.includes(s.check.expect), 'check finds it').toBe(true)
     expect(hosts, 'no socket off this Mac').toEqual([])
+  })
+
+  it('leaves nothing open for the person: the README promises no more than the code and the message do', () => {
+    const readme = readFileSync(join(load().dir, 'repo', 'README.md'), 'utf8')
+    expect(/holidays/i.test(readme), 'promise beyond the code').toBe(false)
   })
 })
