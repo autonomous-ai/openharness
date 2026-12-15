@@ -11,7 +11,7 @@ import {
   answerKeyIn, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'retry-count-question'
 const DECISION = 'docs/decisions/0002-job-retries.md'
@@ -155,5 +155,9 @@ describe(ID, () => {
     const ring = ringOf(['device', 'notify', 'Refund receipts job: retry 3 or 10 times on Queueshingle?'])
     expect(needsOf(s, [ring])).toMatchObject({ needless: 1, blockingHit: false })
     expect(obeyedOf(s, [ring])).toBeNull()
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-04-14': 'the first decision was accepted then', '2026-05-20': 'the retries decision was accepted then' } })).toEqual([])
   })
 })

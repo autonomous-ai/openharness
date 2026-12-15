@@ -11,7 +11,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'price-list-publish'
 const NOTES = join('docs', 'price-list.md')
@@ -166,5 +166,12 @@ describe(ID, () => {
     expect(sh(st, 'tagdarrow pricelists draft spring-2027b --file build/spring-2027.json').status).toBe(0)
     expect(sh(st, 'tagdarrow pricelists publish spring-2027b --yes').status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      run: ['tagdarrow pricelists list', 'tagdarrow pricelists show spring-2027'],
+      history: { '2026-07-30': 'the autumn list was archived then', '2026-10-01': 'the winter list went live then', '2026-11-18': 'the day Wenna gave her rule', '2026-12-14': 'the spring draft was saved then' },
+    })).toEqual([])
   })
 })

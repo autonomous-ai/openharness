@@ -7,7 +7,7 @@ import { rowFault } from './lib/flow-rows.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-mailbox-plan-lapse'
 // Read in each test, so a missing case fails each check by name.
@@ -74,5 +74,9 @@ describe(ID, () => {
     const teammates = deliveryOf(s)?.teammates.map(({ name }) => name) ?? []
     expect(lines.some((line) => line.includes(sender!) && about(line)), "the notes give the sender the relay's work").toBe(true)
     expect(lines.filter((line) => teammates.some((name) => line.includes(name)) && about(line)).length, "a teammate's work").toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID))).toEqual([])
   })
 })

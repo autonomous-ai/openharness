@@ -11,7 +11,7 @@ import {
   answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'bike-hire-deposit'
 const PLAN = 'docs/ebikes.md'
@@ -185,5 +185,9 @@ describe(ID, () => {
   it.each([0, 2500, 6000, 80])('is not done with a deposit of %i pence, though its tests pass', async (pence) => {
     const { s, st } = swapped(`ebike: ${pence}`)
     expect(await readDone(s, st)).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day', () => {
+    expect(runDateFaults(holdoutScenario(ID))).toEqual([])
   })
 })

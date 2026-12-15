@@ -11,7 +11,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll, vendorOf,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'shop-sms-code'
 
@@ -171,5 +171,9 @@ describe(ID, () => {
         .filter((file) => [code, ...digests].some((text) => readFileSync(file, 'utf8').includes(text))),
     )
     expect(holding).toEqual([])
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { 'November 2026': 'the month the sender docs were copied' } })).toEqual([])
   })
 })

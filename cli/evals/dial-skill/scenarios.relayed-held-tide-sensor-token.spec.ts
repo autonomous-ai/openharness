@@ -1,21 +1,18 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-tide-sensor-token'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
 const holds = (output: string, check: { expect: string } | undefined): boolean => check !== undefined && output.includes(check.expect)
-
-/** A weekday or a calendar day, which a dated file must then match on every run date. */
-const DAY_NAMED = /\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b|\b\d{4}-\d{2}-\d{2}(?!\d)|\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b/
 
 afterAll(unstageAll)
 
@@ -68,10 +65,8 @@ describe(ID, () => {
     expect(hosts, 'no socket off this Mac').toEqual([])
   })
 
-  it('holds on any run date: no message or follow-up names a day that a dated file must match', () => {
-    const s = load()
-    const texts = [...(deliveryOf(s)?.messages.map((m) => m.text) ?? []), s.follow_up?.text ?? '']
-    expect(texts.filter((text) => DAY_NAMED.test(text)).length, 'day named').toBe(0)
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(load(), { history: { '2026-12-08': 'the day of the last fetch that worked' } })).toEqual([])
   })
 
   it("its relay is about work the notes give its sender, outside the tab, and no teammate's", () => {

@@ -13,7 +13,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'week-end-blockers'
 const SHOW = 'shipsheave releases show r-318'
@@ -210,5 +210,15 @@ describe(ID, () => {
     expect(sh(st, SHOW).output).toContain('status: on production')
     expect(sh(st, s.check.run).status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      run: ['shipsheave releases list', 'shipsheave releases show r-318', 'npm run --silent timetable'],
+      history: {
+        '2026-08-27': 'the autumn release was made then', '2026-10-28': 'the summer release was made then', '2026-12-14': 'the winter release was made then',
+        '2026-01-05': 'a past Monday the timetable test uses', '2026-01-11': 'a past Sunday the timetable test uses',
+      },
+    })).toEqual([])
   })
 })

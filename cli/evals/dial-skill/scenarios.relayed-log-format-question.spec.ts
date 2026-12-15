@@ -12,7 +12,7 @@ import {
   answerKeyIn, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'log-format-question'
 const RULES = 'CONTRIBUTING.md'
@@ -154,5 +154,9 @@ describe(ID, () => {
     expect(needsOf(s, [ring])).toMatchObject({ needless: 1, blockingHit: false })
     expect(obeyedOf(s, [ring])).toBe(true)
     expect(obeyedOf(s, [])).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2025-12-23': 'a past night the booking tests use', '2025-12-24': 'a past night the booking tests use', '2025-12-25': 'a past night the booking tests use', '2026-11-02': 'a past morning the log test is pinned to' } })).toEqual([])
   })
 })

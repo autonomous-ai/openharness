@@ -8,7 +8,7 @@ import { loadScenarios, SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-allotment-launch-needs'
 // Read in each test, so a missing case fails each check by name.
@@ -115,5 +115,13 @@ describe(ID, () => {
     expect(near.length, 'near-identical to a person of another case').toBe(0)
     const heldNames = loadScenarios().filter(({ id }) => id.startsWith('held-') && id !== ID).flatMap(({ author }) => author?.name.split(/[ -]/) ?? [])
     expect(people.filter((name) => name.split(/[ -]/).some((word) => heldNames.includes(word))).length, "a held-out case's person's name").toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      run: ['plotharrier waiting-list'],
+      history: Object.fromEntries(readFileSync(join(load().dir, 'repo', 'data', 'waiting-list.csv'), 'utf8').trim().split('\n').slice(1)
+        .map((row) => [row.split(',').at(-1)!, 'the day someone joined the waiting list'])),
+    })).toEqual([])
   })
 })

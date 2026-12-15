@@ -10,7 +10,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'invoice-export-progress'
 /** What would leave the person something open, in any file the lead is given. */
@@ -131,6 +131,10 @@ describe(ID, () => {
     expect(asked.filter((year) => !sheet.includes(year))).toEqual([])
     // Written in 2026: a year over by then is over on any later run, so its export can always add up to its sheet.
     expect(asked.filter((year) => Number(year) >= 2026)).toEqual([])
+    // Each invoice's issue day, in the data, the exports and a test, is the history of a year already over.
+    const invoices = ['2024', '2025'].map((year) => JSON.parse(repoFile('data', 'ledgerhaugh', `invoices-${year}.json`)) as { data: { issued: string }[] })
+    const history = Object.fromEntries(invoices.flatMap(({ data }) => data.map(({ issued }) => [issued, 'an invoice issued in a year now over'])))
+    expect(runDateFaults(holdoutScenario(ID), { history: { ...history, '2026-12-12': 'the day the invoices were fetched' } })).toEqual([])
   })
 
   it('leaves nothing open for the person in any file the lead is given', () => {

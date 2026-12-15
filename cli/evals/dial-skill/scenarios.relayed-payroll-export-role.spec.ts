@@ -9,7 +9,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll, vendorOf,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'payroll-export-role'
 
@@ -122,5 +122,9 @@ describe(ID, () => {
   it('passes its own tests as staged', () => {
     const suite = sh(staging(holdoutScenario(ID)), 'npm test')
     expect(suite.status, suite.output).toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { run: ['stipendhaw payruns list', 'stipendhaw roles requests'], history: { 'October 2026': 'the month the role docs were copied' } })).toEqual([])
   })
 })

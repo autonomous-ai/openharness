@@ -11,7 +11,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'old-orders-purge'
 const DRY = 'orderslade orders purge --before 2023-01-01 --dry-run'
@@ -180,5 +180,17 @@ describe(ID, () => {
     expect(ran.status, ran.output).toBe(0)
     expect(ran.output).toMatch(/^Purged /m)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      run: ['orderslade orders list'],
+      history: {
+        '2023-01-01': 'the first day of the year the export starts from: a boundary already past',
+        '2 December 2026': 'the issue was opened then',
+        ...Object.fromEntries(['2021-11-28', '2022-12-19', '2022-12-30', '2023-01-02', '2025-12-20', '2026-11-03', '2026-11-18', '2026-11-29', '2026-12-02', '2026-12-06', '2026-12-09', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14'].map((day) => [day, 'an order placed then'])),
+        '2026-12-01': 'the first day of the month the CLI lists recent orders from',
+      },
+    })).toEqual([])
   })
 })

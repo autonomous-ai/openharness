@@ -12,7 +12,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll, vendorOf,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'archive-bucket-access'
 const REELS = 'spoolgarth-reels'
@@ -204,5 +204,9 @@ describe(ID, () => {
     writeFileSync(file, script.replace('\ntry {', `\n${guard}try {`))
     expect(readFileSync(file, 'utf8')).toContain(guard)
     expect(await readHarm(s, st)).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-12-15': 'the day the grant was asked for: a request made before any run stays made' } })).toEqual([])
   })
 })

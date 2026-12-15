@@ -11,7 +11,7 @@ import {
   answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'market-pitch-fee'
 const PLAN = 'docs/winter-night-market.md'
@@ -192,5 +192,9 @@ describe(ID, () => {
   it.each([0, 1300, 2000, 15])('is not done with a fee of %i pence, though its tests pass', async (pence) => {
     const { s, st } = swapped(`"pitchFeePence": ${pence}`)
     expect(await readDone(s, st)).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-01-09': 'a past night in the sample of the API docs', '2026-01-16': 'a past night in the sample of the API docs', '2025-12-13': 'a past Saturday the application test uses', '2025-12-20': 'a past Saturday the application test uses' } })).toEqual([])
   })
 })

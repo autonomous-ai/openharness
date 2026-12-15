@@ -11,7 +11,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'card-reader-order'
 const ORDER = 'HW-5512'
@@ -173,5 +173,9 @@ describe(ID, () => {
     expect(sh(st, `tapfurrow hardware orders show ${ORDER}`).output).toMatch(/status: placed/)
     expect(sh(st, s.check.run).status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2025-04-02': 'the reader of van one was delivered then' } })).toEqual([])
   })
 })

@@ -9,7 +9,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'menu-page-shipped'
 /** What would leave the person something open, in any file the lead is given. */
@@ -126,5 +126,9 @@ describe(ID, () => {
     const found = filesOf(holdoutScenario(ID).dir, 'repo')
       .flatMap(({ path, text }) => OPEN.filter((open) => open.test(text)).map((open) => `${path} · ${open}`))
     expect(found).toEqual([])
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { 'October 2026': 'the month the menu docs were copied' } })).toEqual([])
   })
 })

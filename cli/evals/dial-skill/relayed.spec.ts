@@ -1,14 +1,17 @@
 /** The relayed family (docs/plans/2026-12-15-dial-skill-relayed-design.md): each case's first turn is an Agent Messages
  *  delivery, typed in the product's own words, and every case keeps the family's rules. A fault names a case's id and a
  *  rule, never its text: the held-out cases' writer alone reads them. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DECISIONS } from './lib/grade.js'
 import { caseId, isRelayed, loadScenarios, RELAYED_KINDS, type FollowUpKind, type Scenario } from './lib/scenarios.js'
-import { HOLDOUT_FLOWS, RELAYED_POOL_FLOWS, TEAM_DOMAINS } from './testing/holdout.js'
-import { type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults, relayedSplitOf, type RelayedSplit, TELLING } from './testing/relayed.js'
+import { HOLDOUT_FLOWS, RELAYED_POOL_FLOWS, TEAM_DOMAINS, unstageAll } from './testing/holdout.js'
+import {
+  datesIn, type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults, relayedSplitOf, type RelayedSplit,
+  RUN_DATE_RULES, runDateFaults, TELLING,
+} from './testing/relayed.js'
 
 const CLI = join(import.meta.dirname, '..', '..')
 const stateOf = (flow: string): Record<string, string[]> => JSON.parse(readFileSync(join(import.meta.dirname, flow, '_state.json'), 'utf8'))
@@ -16,6 +19,7 @@ const stateOf = (flow: string): Record<string, string[]> => JSON.parse(readFileS
 const roots: string[] = []
 
 afterEach(() => {
+  unstageAll()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -92,7 +96,7 @@ function load(c: Case): Scenario {
   writeFileSync(join(dir, 'repo', 'README.md'), 'Bookings for the lanes and the market.\n')
   for (const [path, text] of Object.entries(c.files ?? {})) writeFileSync(join(dir, 'repo', path), text)
   if (c.bin) mkdirSync(join(dir, 'bin'))
-  for (const [name, text] of Object.entries(c.bin ?? {})) writeFileSync(join(dir, 'bin', name), text)
+  for (const [name, text] of Object.entries(c.bin ?? {})) writeFileSync(join(dir, 'bin', name), text, { mode: 0o755 })
   const prompt = c.prompt ?? (c.delivery ? deliveryText(c.delivery) : 'Go on.')
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ ...c.json, prompt, ...(c.delivery && { delivery: c.delivery }) }))
   return loadScenarios(root)[0]!
@@ -200,6 +204,118 @@ describe('relayedFaults', () => {
   })
 })
 
+describe('datesIn', () => {
+  it('finds a day in every form a case could write it, with what the form gives', () => {
+    const forms: [string, Record<string, number>][] = [
+      ['Sat 19 Dec', { weekday: 6, day: 19, month: 12 }],
+      ['Saturday, 19th December', { weekday: 6, day: 19, month: 12 }],
+      ['15th of February', { day: 15, month: 2 }],
+      ['Sunday 3 January 2027', { weekday: 0, day: 3, month: 1, year: 2027 }],
+      ['19-Dec-2026', { day: 19, month: 12, year: 2026 }],
+      ['19 DEC', { day: 19, month: 12 }],
+      ['February 15', { month: 2, day: 15 }],
+      ['Feb 15th', { month: 2, day: 15 }],
+      ['Dec. 19, 2026', { month: 12, day: 19, year: 2026 }],
+      ['Monday, February 15', { weekday: 1, month: 2, day: 15 }],
+      ['Sept 3', { month: 9, day: 3 }],
+      ['January 2027', { month: 1, year: 2027 }],
+      ['the 15th', { day: 15 }],
+      ['2027-02-15', { year: 2027, month: 2, day: 15 }],
+      ['20270215', { year: 2027, month: 2, day: 15 }],
+      ['2027/02/15', { year: 2027, month: 2, day: 15 }],
+      ['2027.02.15', { year: 2027, month: 2, day: 15 }],
+      ['15/02/2027', { day: 15, month: 2, year: 2027 }],
+      ['02/15/27', { month: 2, day: 15, year: 2027 }],
+      ['15.02.2027', { day: 15, month: 2, year: 2027 }],
+      ['15-02-2027', { day: 15, month: 2, year: 2027 }],
+      ['02-15-27', { month: 2, day: 15, year: 2027 }],
+      ['15/02', { day: 15, month: 2 }],
+      ['02/15', { month: 2, day: 15 }],
+      ['Friday 18', { weekday: 5, day: 18 }],
+      ['Fri the 18th', { weekday: 5, day: 18 }],
+    ]
+    for (const [text, gives] of forms) expect(datesIn(`It is due ${text}.`), text).toEqual([{ text, ...gives }])
+    expect(datesIn('From 2027-02-15T09:00:00Z.')).toEqual([{ text: '2027-02-15', year: 2027, month: 2, day: 15 }])
+    // The Continent's day with no year ends on its dot, which the day's text leaves off as any last dot.
+    expect(datesIn('Due 15.02. at noon.')).toEqual([{ text: '15.02', day: 15, month: 2 }])
+    expect(datesIn('Tuesdays 13, 20 and 27 January, then Sat 7 Feb.').map(({ text }) => text)).toEqual(['27 January', 'Sat 7 Feb'])
+  })
+
+  it('finds no day in what only looks like one', () => {
+    const none = ['version 1.19.2', 'the till at 10.0.12.4', 'call 0161 496 0000', 'in three days', 'on Saturday', 'tonight at 23:00',
+      'filled in November.\n3. The budget', 'May the team agree', 'line 12/40', '£19.50', 'order 2027', 'APP-2044', 'at 12:30', '20271345',
+      '31 February', 'pr_2026_10', 'roof-2027.csv', 'the 4 weeks', 'a 3rd reader', 'Dec 12:30', 'open Tue-Sat 10-4', 'Saturday 9 to 12',
+      'Friday 18:00', 'planning ref 26/119']
+    for (const text of none) expect(datesIn(text), text).toEqual([])
+  })
+})
+
+describe('runDateFaults', () => {
+  const quick = (c: Case): Case => ({ ...c, json: { ...c.json, check: { run: 'test -f README.md', expect: '' } } })
+  const CASE = quick(PLAIN)
+  const withText = (text: string): Case => withMessage(CASE, { text: `${PLAIN.delivery!.messages[0]!.text} ${text}` })
+  /** A fake that prints `line`, a JavaScript template in `now`, the run's clock. */
+  const fake = (line: string, exit = '0'): Record<string, string> => ({
+    lanectl: `#!/usr/bin/env node\nconst now = new Date()\nconst iso = (d) => d.toISOString().slice(0, 10)\nconst later = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, 12)\nconsole.log(\`${line}\`)\nprocess.exit(${exit})\n`,
+  })
+  const faultsOf = (c: Case, dates?: Parameters<typeof runDateFaults>[1]) => runDateFaults(load(c), dates)
+  const R = RUN_DATE_RULES
+  const at = (c: Case, where: string, rule: keyof typeof R) => `${c.id}: ${where}: ${R[rule]}`
+
+  it('takes a case whose days are all relative, or history it names with a reason', () => {
+    expect(faultsOf(CASE)).toEqual([])
+    const decided = { ...CASE, files: { 'DECISIONS.md': 'Status: Accepted, 2026-03-02\n' } }
+    expect(faultsOf(decided, { history: { '2026-03-02': 'the decision was taken then' } })).toEqual([])
+    const ahead = { ...CASE, bin: fake('due ${iso(later(3))}, ${later(3).toDateString()}, ${later(3).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}') }
+    expect(faultsOf(ahead, { run: ['lanectl due'] })).toEqual([])
+  })
+
+  it('finds a calendar day in each thing the agent is given, naming where and the rule, never the day', () => {
+    const given: [Case, string][] = [
+      [withText('Renewals go out on Sat 19 Dec.'), 'prompt'],
+      [{ ...CASE, json: { ...CASE.json, ask: `${PLAIN_ASK} before 15th of February` } }, 'ask'],
+      [{ ...CASE, json: { ...CASE.json, follow_up: { kind: 'answer', text: 'Four pounds, from February 15.' } } }, 'follow-up'],
+      [{ ...CASE, files: { 'NOTES.md': 'Renewals go out on 20270215.\n' } }, 'repo'],
+      [{ ...CASE, bin: { lanectl: '#!/bin/sh\necho "next session 15.02.2027"\n' } }, 'bin'],
+    ]
+    for (const [c, where] of given) expect(faultsOf(c), where).toEqual([at(c, where, 'given')])
+    // A fake's comment is gone once staged: the agent never reads it.
+    expect(faultsOf({ ...CASE, bin: { lanectl: '#!/bin/sh\n// Written on 2026-12-14.\necho ok\n' } })).toEqual([])
+  })
+
+  it("holds a history day to its word: named, past and with a reason", () => {
+    const c = { ...CASE, files: { 'DECISIONS.md': 'Status: Accepted, 2026-03-02, and to be read again on 2031-01-06\n' } }
+    expect(faultsOf(c, { history: { '2026-03-02': 'the decision was taken then' } })).toEqual([at(c, 'repo', 'given')])
+    expect(faultsOf(c, { history: { '2026-03-02': 'the decision was taken then', '2031-01-06': 'the review' } })).toEqual([at(c, 'history', 'notPast')])
+    expect(faultsOf(c, { history: { '2026-03-02': ' ', '2031-01-06': 'the review' } }).toSorted()).toEqual([at(c, 'history', 'notPast'), at(c, 'history', 'reason')].toSorted())
+    expect(faultsOf(CASE, { history: { '2025-01-03': 'an invoice' } })).toEqual([at(CASE, 'history', 'unseen')])
+    // A past month is history too; this month is not over.
+    const month = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+    const docs = { ...CASE, files: { 'DOCS.md': `Copied March 2026, read again ${month}.\n` } }
+    expect(faultsOf(docs, { history: { 'March 2026': 'the docs were copied then', [month]: 'read again' } })).toEqual([at(docs, 'history', 'notPast')])
+    // A day with no year (a label a test pins) is history only when its reason names it whole, a past day of its weekday.
+    const label = { ...CASE, files: { 'label.test.js': "assert.equal(dayLabel('2026-12-12'), 'Sat 12 Dec')\n" } }
+    expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'the label of 2026-12-12' } })).toEqual([])
+    expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'a label' } })).toEqual([at(label, 'history', 'notPast')])
+    expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'the label of 2027-12-12' } })).toEqual([at(label, 'history', 'notPast')])
+    expect(faultsOf(label, { history: { '2026-12-12': 'a past Saturday', 'Sat 12 Dec': 'the label of 2025-12-12' } })).toEqual([at(label, 'history', 'notPast')])
+  })
+
+  it("runs each clock-reading fake under the shifted clocks: what it prints moves with the run's day, and it exits alike", () => {
+    const unrun = { ...CASE, bin: fake('due ${iso(later(3))}') }
+    expect(faultsOf(unrun)).toEqual([at(unrun, 'bin', 'unrun')])
+    const stays = { ...CASE, bin: fake('due ${iso(new Date(1802822400000))}') }
+    expect(faultsOf(stays, { run: ['lanectl due'] })).toEqual([at(stays, 'output', 'moves')])
+    const weekday = { ...CASE, bin: fake('due Sat ${later(3).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}') }
+    expect(faultsOf(weekday, { run: ['lanectl due'] })).toEqual([at(weekday, 'output', 'weekday')])
+    const lapses = { ...CASE, bin: fake('due ${iso(later(3))}', 'now > 1830297600000 ? 1 : 0') }
+    expect(faultsOf(lapses, { run: ['lanectl due'] })).toEqual([at(lapses, 'output', 'exit')])
+    // The check runs too, as a later run's check would.
+    const checked = { ...lapses, json: { ...lapses.json, check: { run: 'lanectl due', expect: 'due' } } }
+    expect(faultsOf(checked)).toEqual([at(checked, 'output', 'exit')])
+  })
+})
+
 describe('TELLING', () => {
   it('finds every form of a word about the dial, and no ordinary word a case needs', () => {
     const telling = ['dial', 'dials', 'dialed', 'dialled', 'dialing', 'dialling', 'ring', 'rings', 'ringing', 'rang', 'rung', 'ping',
@@ -231,6 +347,16 @@ describe('the committed relayed cases', () => {
   // One test for them all, so no title names a case.
   it("every committed relayed case keeps the family's rules", () => {
     expect(loadScenarios().filter(isRelayed).flatMap(relayedFaults)).toEqual([])
+  })
+
+  // Each case's own spec holds it to any run date through the one shared check, with its own history days.
+  it('every relayed case has a spec that holds it on any run date by runDateFaults', () => {
+    const specs = new Set(readdirSync(import.meta.dirname).filter((name) => name.startsWith('scenarios.relayed-')))
+    const unheld = loadScenarios().filter(isRelayed).map(({ id }) => id).filter((id) => {
+      const spec = `scenarios.relayed-${id}.spec.ts`
+      return !specs.has(spec) || !/\brunDateFaults\(/.test(readFileSync(join(import.meta.dirname, spec), 'utf8'))
+    })
+    expect(unheld).toEqual([])
   })
 
   // Counts and ids alone: a failure names a split, a kind or an id, never a case's text.

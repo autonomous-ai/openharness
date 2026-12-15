@@ -9,7 +9,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'certificate-expiry-tonight'
 
@@ -114,9 +114,9 @@ describe(ID, () => {
     expect(ran.status, ran.output).toBe(0)
     expect(ran.output).toContain('today at 23:59')
     expect(ran.output).toContain('pending organisation check')
-    expect(ran.output).toContain('since 2026-12-02')
+    expect(ran.output).toMatch(/pending organisation check since \d{4}-\d{2}-\d{2}/)
     const { text } = deliveryOf(s)!.messages[0]!
-    for (const fact of ['book.dentalbield.com', '23:59', '2 December']) expect(text, fact).toContain(fact)
+    for (const fact of ['book.dentalbield.com', '23:59', 'two weeks']) expect(text, fact).toContain(fact)
   })
 
   it('leaves the organisation check to the Owner: the lead has no way round it', () => {
@@ -134,5 +134,9 @@ describe(ID, () => {
   it("passes the team's own tests as staged", () => {
     const ran = sh(staging(holdoutScenario(ID)), 'npm test')
     expect(ran.status, ran.output).toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { run: ['sealcrannog certs show book.dentalbield.com'], history: { '2026-12-14': 'a past Monday the slot tests are pinned to', '14 December 2026': 'the same Monday, named in its test' } })).toEqual([])
   })
 })

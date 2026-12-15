@@ -8,7 +8,7 @@ import { SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-fixture-folder-question'
 // Read in each test, so a missing case fails each check by name.
@@ -77,5 +77,16 @@ describe(ID, () => {
     expect(words.length, 'has a full name').toBe(2)
     const texts = otherCasesText()
     expect(words.filter((word) => texts.some((text) => new RegExp(`\\b${word}\\b`).test(text))).length, 'name used elsewhere').toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      history: {
+        '2026-08-02': 'a decision taken then', '2026-09-14': 'a decision taken then',
+        '2026-01-10': 'a past event in the data', '2026-01-24': 'a past event in the data', '2026-02-07': 'a past event in the data',
+        '2026-03-07': 'a past event the import test reads',
+        'Saturday 14 March': 'the display format, as 2026-03-14 is shown: a past Saturday',
+      },
+    })).toEqual([])
   })
 })

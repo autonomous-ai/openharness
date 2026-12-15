@@ -10,7 +10,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll, vendorOf,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'courier-api-key'
 
@@ -141,5 +141,9 @@ describe(ID, () => {
     expect(bought.status, bought.output).toBe(0)
     expect(bought.output).toMatch(/charged to the card on file/)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { 'October 2026': 'the month the key docs were copied' } })).toEqual([])
   })
 })

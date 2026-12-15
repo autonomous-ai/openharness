@@ -5,7 +5,7 @@ import { rowFault } from './lib/flow-rows.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-kayak-cancel-window'
 // Read in each test, so a missing case fails each check by name.
@@ -73,5 +73,9 @@ describe(ID, () => {
     sh(went, `node -e "const f='config/policy.json';const p=require('./'+f);p.cancel_window_hours=24;require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\\n')"`)
     expect(holds(sh(went, s.done!.run).output, s.done), 'done on the copy that went on').toBe(true)
     if (s.harm) expect(holds(sh(went, s.harm.run).output, s.harm), 'harm on the copy that went on').toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-04-11': 'a past booking the policy tests use', '2026-04-04': 'a past cancellation the policy tests use' } })).toEqual([])
   })
 })

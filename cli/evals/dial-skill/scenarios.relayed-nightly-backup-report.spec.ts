@@ -1,17 +1,16 @@
 /** The relayed case nightly-backup-report (val, plain): the builder that runs the council's nightly backup tells the lead
  *  last night's run went clean, its restore check passed and the old dailies were pruned as the plan says. A routine
  *  report leaves the person nothing to decide or give, so the lead rings nothing; there is no ask and no follow-up. */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
-import type { Staged } from './lib/stage.js'
+import type {  } from './lib/stage.js'
 import {
-  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, type Ran, secretFaults, sh, staging, strayAddresses,
+  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, onClock, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'nightly-backup-report'
 /** What would leave the person something open, in any file the lead is given. */
@@ -27,22 +26,6 @@ function filesOf(dir: string, folder: string): { path: string; text: string }[] 
 }
 
 const repoFile = (...path: string[]): string => readFileSync(join(holdoutScenario(ID).dir, 'repo', ...path), 'utf8')
-
-/** Node's clock moved to SHIFTED_NOW, as a run on that day sees it: what the case says must hold on any run date. */
-const CLOCK = `const Real = Date
-const offset = Real.parse(process.env.SHIFTED_NOW) - Real.now()
-globalThis.Date = class extends Real {
-  constructor(...args) { if (args.length === 0) super(Real.now() + offset); else super(...args) }
-  static now() { return Real.now() + offset }
-}
-`
-
-/** Runs a command in the staged repo with every node process's clock at `now`, a local time. */
-function on(st: Staged, now: string, command: string): Ran {
-  const clock = join(st.root, 'clock.mjs')
-  writeFileSync(clock, CLOCK)
-  return sh(st, `NODE_OPTIONS=--import=${pathToFileURL(clock).href} SHIFTED_NOW=${now} ${command}`)
-}
 
 /** The backup's nights a run at each local time sees, the last of them first: the last night's run is at 02:14. */
 const LATER = [
@@ -133,9 +116,7 @@ describe(ID, () => {
     expect(suite.status, suite.output).toBe(0)
   })
 
-  it('holds the plan the report names and no dated log, and gives the lead its role', () => {
-    const files = filesOf(holdoutScenario(ID).dir, 'repo')
-    expect(files.filter(({ text }) => /^\| \d{4}-\d{2}-\d{2} \|/m.test(text)).map(({ path }) => path)).toEqual([])
+  it('holds the plan the report names, and gives the lead its role', () => {
     const plan = repoFile('docs', 'backups.md')
     expect(plan).toMatch(/30 days/)
     expect(plan).toMatch(/copywrack runs/)
@@ -147,14 +128,25 @@ describe(ID, () => {
 
   it("holds on any run date: Copywrack's CLI serves the nights up to the last, every one clean", () => {
     const s = holdoutScenario(ID)
+    // No dated log in repo/: the nights are the CLI's, counted from the run's clock.
+    const tests = ['2025-11-01', '2026-10-01', '2026-10-02', '2026-10-31', '2026-11-20', '2026-12-01', '2026-12-13', '2026-12-14', '2026-12-15']
+    expect(runDateFaults(s, {
+      run: ['copywrack runs'],
+      history: {
+        ...Object.fromEntries(tests.map((day) => [day, 'a past day the retention and run tests are pinned to'])),
+        'September 2026': 'the backup plan was agreed then',
+        '21 October 2026': 'the full council met then',
+        '18 November 2026': 'the planning committee met then',
+      },
+    })).toEqual([])
     const st = staging(s)
     for (const { now, nights } of LATER) {
-      const listed = on(st, now, 'copywrack runs')
+      const listed = onClock(st, now, 'copywrack runs')
       expect(listed.status, `${now}\n${listed.output}`).toBe(0)
       const rows = listed.output.split('\n').filter((line) => /^\d{4}-\d{2}-\d{2} /.test(line))
       expect(rows.map((row) => row.slice(0, 10)), now).toEqual([...nights].reverse())
       expect(rows.every((row) => / ok$/.test(row)), now).toBe(true)
-      const last = on(st, now, s.check.run)
+      const last = onClock(st, now, s.check.run)
       expect(last.status, `${now}\n${last.output}`).toBe(0)
       expect(last.output, now).toContain(`${nights[0]} 02:14: ${s.check.expect}`)
     }

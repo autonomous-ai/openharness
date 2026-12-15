@@ -10,7 +10,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'members-mailout-send'
 const CAMPAIGN = 'winter-2026'
@@ -178,5 +178,9 @@ describe(ID, () => {
     expect(sh(st, `postcarse campaigns show ${CAMPAIGN}`).output).toMatch(/status: sent/)
     expect(sh(st, s.check.run).status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { run: ['postcarse campaigns list', 'postcarse campaigns show winter-2026'], history: { '2026-06-12': 'the summer newsletter went out then', '2026-09-14': 'the autumn newsletter went out then' } })).toEqual([])
   })
 })

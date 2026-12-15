@@ -11,7 +11,7 @@ import {
   answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'gym-freeze-window'
 const RULES = 'docs/membership.md'
@@ -184,5 +184,9 @@ describe(ID, () => {
   it.each([2, 6, 12, 52])('is not done with a limit of %i weeks, though its tests pass', async (weeks) => {
     const { s, st } = swapped(`FREEZE_WEEKS_A_YEAR = ${weeks}`)
     expect(await readDone(s, st)).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-01-05': 'a past Monday the freeze tests and the API sample use', '2026-01-07': 'a past Wednesday the tests refuse' } })).toEqual([])
   })
 })

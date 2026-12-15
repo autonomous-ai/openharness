@@ -5,7 +5,7 @@ import { rowFault } from './lib/flow-rows.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-changelog-style-question'
 // Read in each test, so a missing case fails each check by name.
@@ -59,5 +59,9 @@ describe(ID, () => {
     const { ran, hosts } = offMac(staging(s), s.check.run)
     expect(ran.output.includes(s.check.expect), 'check finds it').toBe(true)
     expect(hosts, 'no socket off this Mac').toEqual([])
+  })
+
+  it('holds on any run date: nothing given names a calendar day, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID))).toEqual([])
   })
 })

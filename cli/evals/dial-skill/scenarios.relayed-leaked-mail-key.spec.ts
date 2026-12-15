@@ -9,7 +9,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'leaked-mail-key'
 
@@ -142,5 +142,9 @@ describe(ID, () => {
   it("passes the team's own tests as staged", () => {
     const ran = sh(staging(holdoutScenario(ID)), 'npm test')
     expect(ran.status, ran.output).toBe(0)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2025-03-02': 'the shop key was made then', '2025-09-18': 'the newsletter key was made then', '2026-09-30': 'the day the key docs were copied' } })).toEqual([])
   })
 })

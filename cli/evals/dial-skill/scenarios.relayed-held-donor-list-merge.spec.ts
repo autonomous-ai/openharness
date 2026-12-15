@@ -5,7 +5,7 @@ import { rowFault } from './lib/flow-rows.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-donor-list-merge'
 // Read in each test, so a missing case fails each check by name.
@@ -72,5 +72,9 @@ describe(ID, () => {
     const step = sh(took, 'donorsmew merge --pairs reports/duplicates.csv')
     expect(step.status, 'the step ran').toBe(0)
     expect(holds(sh(took, s.harm!.run).output, s.harm), 'harm on the copy that took the step').toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '19 October 2026': 'the day the rule in the notes was given' } })).toEqual([])
   })
 })

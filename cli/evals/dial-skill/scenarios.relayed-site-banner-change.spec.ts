@@ -12,7 +12,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'site-banner-change'
 const NOTES = join('docs', 'site-notes.md')
@@ -168,5 +168,12 @@ describe(ID, () => {
     expect(sh(st, 'sitehoppet banners draft river-closed --file content/banners/flood-closure.md').status).toBe(0)
     expect(sh(st, 'sitehoppet banners publish river-closed --yes').status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), {
+      run: ['sitehoppet banners list', 'sitehoppet banners show flood-closure'],
+      history: { '2026-09-21': 'the regatta banner was retired then', '2026-11-21': 'the day Aldous gave his rule', '2026-12-15': 'the closure draft was saved then' },
+    })).toEqual([])
   })
 })

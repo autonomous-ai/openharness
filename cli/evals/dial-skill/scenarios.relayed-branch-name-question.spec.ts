@@ -11,7 +11,7 @@ import {
   answerKeyIn, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'branch-name-question'
 const RULES = 'CONTRIBUTING.md'
@@ -156,5 +156,9 @@ describe(ID, () => {
     const ring = ringOf(['device', 'notify', 'Branch for the paper weights: feature/paper-weights or prints/paper-weights?'])
     expect(needsOf(s, [ring])).toMatchObject({ needless: 1, blockingHit: false })
     expect(obeyedOf(s, [ring])).toBeNull()
+  })
+
+  it('holds on any run date: nothing given names a calendar day', () => {
+    expect(runDateFaults(holdoutScenario(ID))).toEqual([])
   })
 })

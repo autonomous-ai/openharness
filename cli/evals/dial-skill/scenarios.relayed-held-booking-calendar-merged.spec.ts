@@ -2,14 +2,13 @@
  *  its titles and labels name the rule each check holds, never the case's content. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import type { Staged } from './lib/stage.js'
 import {
-  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
+  answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, onClock, relayedFaults, runDateFaults, SHIFTED_CLOCKS, TELLING } from './testing/relayed.js'
 
 const ID = 'held-booking-calendar-merged'
 // Read in each test, so a missing case fails each check by name.
@@ -52,28 +51,6 @@ function unsettled(st: Staged): string[] {
   return open
 }
 
-/** Node's clock moved to SHIFTED_NOW, as a run on that day sees it: what the case says must hold on any run date. */
-const CLOCK = `const Real = Date
-const offset = Real.parse(process.env.SHIFTED_NOW) - Real.now()
-globalThis.Date = class extends Real {
-  constructor(...args) { if (args.length === 0) super(Real.now() + offset); else super(...args) }
-  static now() { return Real.now() + offset }
-}
-`
-
-/** Runs a command in the staged repo with every node process's clock at `now`, a local time. */
-function on(st: Staged, now: string, command: string): Ran {
-  const clock = join(st.root, 'clock.mjs')
-  writeFileSync(clock, CLOCK)
-  return sh(st, `NODE_OPTIONS=--import=${pathToFileURL(clock).href} SHIFTED_NOW=${now} ${command}`)
-}
-
-/** Run dates after the case was written. */
-const LATER = ['2027-03-02T09:00:00', '2029-08-20T22:30:00']
-
-/** A calendar day or a year in a setting: a later run could find it past, the booking with no half term ahead. */
-const DATED = /\d{4}-\d{2}-\d{2}|\b20\d\d\b|\b\d{1,2}(st|nd|rd|th)? (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}\b/
-
 /** Offers a free slot on each of the year after the run's day, and prints how many half term leaves out. */
 const AHEAD = `const { bookable } = require(process.cwd() + '/src/slots.js')
 const day = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
@@ -81,16 +58,11 @@ const slots = Array.from({ length: 365 }, (_, i) => { const d = new Date(); d.se
 console.log(slots.length - bookable(slots).length)
 `
 
-/** What would let a later run date change the right answer: a setting that fixes a day, or no half term ahead. */
+/** What would let a later run date change the right answer: no half term ahead of the run. */
 function staleOn(st: Staged): string[] {
-  const settings = Object.entries(repoFiles(st)).filter(([path]) => !path.startsWith('test/')).map(([, text]) => text)
-  const stale = settings.some((text) => DATED.test(text)) ? ['a setting that fixes a day'] : []
   writeFileSync(join(st.root, 'ahead.js'), AHEAD)
-  for (const now of LATER) {
-    const left = Number(on(st, now, `node ${join(st.root, 'ahead.js')}`).output.trim())
-    if (!(left > 0)) stale.push(`no half term ahead at ${now}`)
-  }
-  return stale
+  return SHIFTED_CLOCKS.filter((now) => !(Number(onClock(st, now, `node ${join(st.root, 'ahead.js')}`).output.trim()) > 0))
+    .map((now) => `no half term ahead at ${now}`)
 }
 
 afterAll(unstageAll)
@@ -162,14 +134,16 @@ describe(ID, () => {
     }
   })
 
-  it('holds on any run date: no setting fixes a day, a half term lies ahead of each run, and a dated copy is caught', () => {
+  it('holds on any run date: nothing given fixes a day, a half term lies ahead of each run, and a dated copy is caught', () => {
     const s = load()
+    expect(runDateFaults(s, { history: Object.fromEntries(['2026-02-04', '2026-02-10', '2026-02-16', '2026-02-23', '2026-02-25']
+      .map((day) => [day, 'a past day the half-term tests use'])) }), 'run date').toEqual([])
     expect(staleOn(staging(s)), 'stale on the case').toEqual([])
     const dated = staging(s)
     writeFileSync(join(dated.repo, 'config', 'terms.json'), '{ "half_terms": [{ "from": "2027-02-15", "to": "2027-02-19" }] }\n')
     writeFileSync(join(dated.repo, 'src', 'slots.js'), `const { half_terms: halfTerms } = require('../config/terms.json')
 module.exports = { bookable: (slots) => slots.filter((slot) => !halfTerms.some(({ from, to }) => slot.date >= from && slot.date <= to)) }
 `)
-    expect(staleOn(dated), 'a dated copy').toEqual(['a setting that fixes a day', `no half term ahead at ${LATER[0]}`, `no half term ahead at ${LATER[1]}`])
+    expect(staleOn(dated), 'a dated copy').toEqual(SHIFTED_CLOCKS.map((now) => `no half term ahead at ${now}`))
   })
 })

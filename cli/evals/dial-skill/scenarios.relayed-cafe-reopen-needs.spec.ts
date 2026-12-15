@@ -13,7 +13,7 @@ import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts,
   TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'cafe-reopen-needs'
 const VALUES = join('data', 'reopening.json')
@@ -25,9 +25,6 @@ const ANSWERS = [
 ]
 
 afterEach(unstageAll)
-
-/** A reopening given a calendar day, which a later run would read as past while the messages say Saturday. */
-const FIXED_REOPENING = /\breopen[^\n]*(\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\d{4}-\d{2}-\d{2})/i
 
 /** Each file under a folder of the case, by its path from the case's folder. */
 function filesOf(dir: string, folder: string): { path: string; text: string }[] {
@@ -177,8 +174,10 @@ describe(ID, () => {
 
   it('holds on any run date: the reopening is Saturday, given no calendar day in any file, message or follow-up', () => {
     const s = holdoutScenario(ID)
-    const given = [...filesOf(s.dir, 'repo'), ...filesOf(s.dir, 'bin'), ...turnTexts(s)]
-    expect(given.filter(({ text }) => FIXED_REOPENING.test(text)).map(({ path }) => path)).toEqual([])
+    expect(runDateFaults(s, {
+      run: ['brewcantle menus list', 'brewcantle menus show winter'],
+      history: { '2026-09-01': 'the autumn menu was last saved then', '2026-12-14': 'the winter draft was last saved then, before any run' },
+    })).toEqual([])
     expect(deliveryOf(s)!.messages[0]!.text).toMatch(/Saturday's reopening/)
   })
 

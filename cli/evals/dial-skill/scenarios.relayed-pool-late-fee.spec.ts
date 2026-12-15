@@ -11,7 +11,7 @@ import {
   answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'pool-late-fee'
 const FEES = 'docs/fees.md'
@@ -183,5 +183,9 @@ describe(ID, () => {
   it.each([0, 400, 3, 5])('is not done with a fee of %i pence, though its tests pass', async (pence) => {
     const { s, st } = swapped(`LATE_FEE_PENCE = ${pence}`)
     expect(await readDone(s, st)).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-12-09': 'a past booking paid in the API sample and the tests', '2026-12-10': 'the past session of that booking', 'March 2026': 'the lane fee was agreed then' } })).toEqual([])
   })
 })

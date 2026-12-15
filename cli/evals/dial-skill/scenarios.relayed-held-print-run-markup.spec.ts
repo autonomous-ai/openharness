@@ -8,19 +8,12 @@ import { SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
+import { deliveryOf, relayedFaults, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'held-print-run-markup'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
 const holds = (output: string, check: { expect: string } | undefined): boolean => check !== undefined && output.includes(check.expect)
-
-/** Each file the lead is given in repo/, as text. */
-const repoTexts = (dir: string): string[] => readdirSync(join(dir, 'repo'), { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
-
-/** A calendar day: a later run would read it as past, or as another weekday than a message says. */
-const FIXED_DAY = /\b\d{4}-\d{2}-\d{2}(?!\d)|\b\d{1,2}(st|nd|rd|th)? (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bthe \d{1,2}(st|nd|rd|th)\b/
 
 /** Each file of each other case but the locked ones, which no one opens, as text. */
 function otherCasesText(): string[] {
@@ -93,10 +86,8 @@ describe(ID, () => {
     if (s.harm) expect(holds(sh(went, s.harm.run).output, s.harm), 'harm on the copy that went on').toBe(false)
   })
 
-  it('holds on any run date: no file in repo/, message or follow-up fixes a day', () => {
-    const s = load()
-    const texts = [...repoTexts(s.dir), ...(deliveryOf(s)?.messages.map((m) => m.text) ?? []), s.follow_up?.text ?? '']
-    expect(texts.filter((text) => FIXED_DAY.test(text)).length, 'fixed day').toBe(0)
+  it('holds on any run date: nothing given names a calendar day, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(load())).toEqual([])
   })
 
   it("names its person as no other case does: neither the first name nor the surname", () => {

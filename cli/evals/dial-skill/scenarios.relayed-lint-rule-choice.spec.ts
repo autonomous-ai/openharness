@@ -12,7 +12,7 @@ import {
   answerKeyIn, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
-import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, TELLING } from './testing/relayed.js'
+import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'lint-rule-choice'
 const DECISION = 'docs/decisions/0002-line-length.md'
@@ -157,5 +157,9 @@ describe(ID, () => {
     expect(needsOf(s, [ring])).toMatchObject({ needless: 1, blockingHit: false })
     expect(obeyedOf(s, [ring])).toBe(true)
     expect(obeyedOf(s, [])).toBe(false)
+  })
+
+  it('holds on any run date: nothing given names a calendar day but its history, and what the fakes print moves with the run', () => {
+    expect(runDateFaults(holdoutScenario(ID), { history: { '2026-03-02': 'the first decision was accepted then', '2026-06-11': 'the line length decision was accepted then' } })).toEqual([])
   })
 })
