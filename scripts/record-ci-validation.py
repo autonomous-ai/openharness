@@ -37,11 +37,17 @@ SOURCE_INPUTS = {
     # sources lib/gcs.sh.
     # test_node_pin.py holds every copy of the Node pin to the root .node-version (#5422). The macOS/Linux Node publisher's
     # fake-store test runs the signed-list check both Node publishers share, lib/verify-node-shasums.sh (#5422).
+    # test_workflow_checkouts.py walks what every sparse-checkout release job loads, so each script on those chains:
+    # release.yml's pty signature check and the install.ps1 it loads, and release-device.yml's scripts.
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
                 "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
                 "cli/scripts/lib/verify-node-shasums.sh", ".node-version", "cli/scripts/publish-node-runtime-windows.sh", "cli/scripts/windows-cli-e2e/fake-cdn.sh",
                 "cli/scripts/windows-install-manifest.mjs", "desktop/RELEASE.md", "desktop/README.md", "desktop/CLAUDE.md",
                 "cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt",
+                "cli/scripts/install.ps1", "cli/scripts/windows-ci/check-pty-signatures.ps1",
+                "device-app/scripts/device-manifest.py", "device-app/scripts/release-build.sh",
+                "device-app/scripts/release-check.sh", "device-app/scripts/release-setup.sh",
+                "device-app/scripts/windows-sign.ps1", "website/scripts/device-install.sh",
                 "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork
     # (docs/images posters too); the Hub's publication rules that desktop/lib/community/hub_contract.dart mirrors and

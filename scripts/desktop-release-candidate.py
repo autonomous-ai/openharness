@@ -71,6 +71,8 @@ BUILD_INPUTS = {
     # Linux: sign-linux's pinned minisign, and the key its signatures are checked against.
     'device-app/scripts/release-setup.sh': 'blob',
     'device-app/src-tauri/tauri.conf.json': 'blob',
+    # macOS: upload-desktop.sh's hash (sha256_of), which it sources.
+    'cli/scripts/lib/gcs.sh': 'blob',
     WORKFLOW: 'blob',
     'mobile/pubspec.lock': None,  # included when present in the shared pub-cache key
     '.gitattributes': None,

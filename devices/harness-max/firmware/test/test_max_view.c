@@ -995,12 +995,13 @@ static void test_worst_page_fits_the_runs(void)
 #define WAIT_WHY "Answer its question first."
 static max_talk_t talk;
 
-// Round 3's alt (#5442): the app's icon and name centred in the left column, no Back chevron and no next column; the
-// pet's feet at y 316 with the state word under it; the name at y 60 with the clock (or the age) on its row at the
-// right; the words from y 150 to x 1880; the hint on the state word's row.
+// Round 3's alt (#5442), trimmed (#5455): the app's icon and name centred in the left column, no Back chevron, no next
+// column, no rail and no "Tap to talk"; the pet's feet at y 316 with the state word under it (none on Done); the name at
+// y 24 with the clock (or the age) on its row at the right; the words from y 112 to x 1880, five rows; a notice or a
+// reason on the state word's row.
 #define PAGE_RIGHT 1880
-#define NAME_Y 60
-#define LINE_Y 150
+#define NAME_Y 24
+#define LINE_Y 112
 #define STATE_TOP 338
 static int hint_y(void) { return STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2; }
 static int app_top(void) { return (480 - (72 + 14 + mx_sb_28.height)) / 2; }
@@ -1178,30 +1179,11 @@ static int runs_in(int x0, int y0, int x1, int y1)
     return n;
 }
 
-static int glyph_top(void) { return hint_y() + (mx_sb_32.height - 36) / 2; }
-
-// The hint row's mic glyph (dim, 30 x 36 at x 560, centred on the text's line) and "Tap to talk" at x 604 on the state
-// word's row, or neither.
-static void check_tap_to_talk(bool shown)
+// No mic glyph and no "Tap to talk" (#5455): a tap anywhere on the page starts Talk, as it did with the label.
+static void check_no_tap_to_talk(void)
 {
-    const int gy = glyph_top();
-    const ht_run_t *capsule = find_rect(569, gy + 2, 12, 20), *stand = find_rect(574, gy + 28, 3, 6);
-    const ht_run_t *t = text_at(&mx_sb_32, "Tap to talk", 604, hint_y());
-    int arcs = 0;
-    for (int i = 0; i < s.count; i++) {
-        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        if (s.runs[i].pro_kind == POD_ARC && s.runs[i].fg == ht_rgb(DIM) && b.x >= 558 && b.x + b.w <= 592 &&
-            b.y >= gy && b.y + b.h <= gy + 38)
-            arcs++;
-    }
-    if (!shown) {
-        CHECK(capsule == NULL && stand == NULL && t == NULL && arcs == 0);
-        return;
-    }
-    CHECK(capsule != NULL && capsule->radius == 6 && capsule->fg == ht_rgb(DIM));
-    CHECK(stand != NULL && stand->fg == ht_rgb(DIM));
-    CHECK(arcs == 1);
-    CHECK(t != NULL && t->fg == ht_rgb(DIM) && t->x + t->w <= PAGE_RIGHT);
+    CHECK(text_run(&mx_sb_32, "Tap to talk") == NULL);
+    for (int i = 0; i < s.count; i++) CHECK(!(s.runs[i].pro_kind == POD_ARC && s.runs[i].fg == ht_rgb(DIM)));
 }
 
 static void check_page_hit(int i, max_hit_kind_t kind, int x, int w, const char *id)
@@ -1224,9 +1206,8 @@ static void test_page_working(void)
     page(w, MAX_STATE_WORKING);
     draw_page_at(NOW);
 
-    // The rail runs to the glass's edge: no next column.
-    const ht_run_t *rail = find_rect(160, 0, 1760, 8);
-    CHECK(rail != NULL && rail->fg == ht_rgb(LAVENDER));
+    // No coloured line at the top (#5455): the state word, the clock and the pet tell the state.
+    CHECK(find_rect(160, 0, 1760, 8) == NULL);
     const ht_run_t *name = text_at(&mx_sb_52, "auth-refactor", 560, NAME_Y);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
     check_state_word("Editing", LAVENDER);
@@ -1239,8 +1220,8 @@ static void test_page_working(void)
     CHECK(!strcmp(st[0]->text, TICK "Read session.ts") && st[0]->x == 560);
     CHECK(!strcmp(st[1]->text, TICK "Ran 14 tests") && st[1]->x == st[0]->x + st[0]->w + 36);
     CHECK(!strcmp(st[2]->text, TICK "Edited token.ts") && st[2]->x == st[1]->x + st[1]->w + 36);
-    for (int i = 0; i < 3; i++) CHECK(st[i]->y == 214 && st[i]->fg == ht_rgb(REST));
-    CHECK(index_of(rail) < index_of(verb) && index_of(verb) < index_of(name) && index_of(name) < index_of(act) &&
+    for (int i = 0; i < 3; i++) CHECK(st[i]->y == 176 && st[i]->fg == ht_rgb(REST));
+    CHECK(index_of(verb) < index_of(name) && index_of(name) < index_of(act) &&
           index_of(act) < index_of(st[0]));
 
     // The pet: Claude's working scene, centred on x 340 with its feet on y 316, the state word under it.
@@ -1256,11 +1237,11 @@ static void test_page_working(void)
 
     const int x0 = check_clock("3:42");
     CHECK(name->x + name->w <= x0 - 40);
-    check_tap_to_talk(true);
+    check_no_tap_to_talk();
     check_app_column(max_app_icon_72("orca"), "Orca", "auth-refactor");
 
-    // Nothing right of the words but the rail: no next column.
-    for (int y = 8; y < 480; y += 2)
+    // Nothing right of the words: no next column, no rail.
+    for (int y = 0; y < 480; y += 2)
         for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
     CHECK(hits.n == 2);
     check_page_hit(0, MAX_HIT_BACK, 0, 160, "auth-refactor");
@@ -1277,9 +1258,9 @@ static void test_page_working(void)
     CHECK(check_clock("3:11") == x0);
 }
 
-// Every engine's pet in every page scene stands clear of the state word under it and of the rail over it: nothing drawn
+// Every engine's pet in every page scene stands clear of the state word under it and of the glass's top edge: nothing drawn
 // in the pet's column on the 12 px over the word's row (Fo's asking and resting pets reach 7 px past their feet, to
-// y 323), and the rail whole.
+// y 323), and the top edge empty.
 static void test_page_pets_clear(void)
 {
     static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
@@ -1296,7 +1277,7 @@ static void test_page_pets_clear(void)
                 draw_page_at(NOW + t);
                 bool over = false;
                 for (int x = 160; x < 560; x++) {
-                    for (int y = 0; y < 8; y++) CHECK(at(x, y) != ht_rgb(0x000000));
+                    for (int y = 0; y < 8; y++) CHECK(at(x, y) == ht_rgb(0x000000));   // no rail, no pet that high
                     for (int y = STATE_TOP - 12; y < STATE_TOP; y++) over |= at(x, y) != ht_rgb(0x000000);
                 }
                 if (over) fprintf(stderr, "%s scene %u: drawn over the state word at %u ms\n", engines[e], k, t);
@@ -1394,8 +1375,8 @@ static void test_page_done(void)
 
     const ht_run_t *name = text_at(&mx_sb_52, "flaky-e2e", 560, NAME_Y);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
-    // The state word under the pet, the turn's age on the name's row at the right; no chip.
-    check_state_word("Done", DONE);
+    // No word under the pet on a Done page (#5455): the turn's age on the name's row and the recap say it; no chip.
+    CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
     CHECK(name->x + name->w <= check_age("2m ago") - 40);
     const ht_run_t *chip[1];
     CHECK(runs_of(&mx_sb_30, chip, 1) == 0);
@@ -1416,11 +1397,11 @@ static void test_page_done(void)
     CHECK(!strcmp(drawn, joined));
     const char *second = strstr(rows[1]->text, "Second line.");
     CHECK(second != NULL && second > rows[1]->text);   // after the long sentence's end, in the same row
-    check_tap_to_talk(true);
+    check_no_tap_to_talk();
     check_app_column(max_app_icon_72("orca"), "Orca", "flaky-e2e");
 
     // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
-    // also when its sentences fit the four rows.
+    // also when its sentences fit the five rows.
     recap(d, "Fixed the flaky login test.", "Second line.");
     d->recap_cut = true;
     draw_page_at(NOW);
@@ -1516,17 +1497,17 @@ static pod_agent_t *ten_rows(void)
     return d;
 }
 
-// The four rows drawn are ten_rows' rows from `first` on, at x 560 and 48 px apart from y 150; none ends in dots but
-// the fourth when `dots_last` is set.
+// The five rows drawn (#5455) are ten_rows' rows from `first` on, at x 560 and 48 px apart from y 112; none ends in
+// dots but the fifth when `dots_last` is set.
 static void check_recap_rows(int first, bool dots_last)
 {
-    const ht_run_t *rows[5];
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
-    for (int k = 0; k < 4; k++) {
+    const ht_run_t *rows[6];
+    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+    for (int k = 0; k < 5; k++) {
         char want[128];
         row_text(want, first + k);
         CHECK(rows[k]->x == 560 && rows[k]->y == LINE_Y + 48 * k);
-        if (k == 3 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
+        if (k == 4 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
         else CHECK(!strcmp(rows[k]->text, want));
     }
 }
@@ -1542,31 +1523,32 @@ static void test_recap_scrolls(void)
     CHECK(hits.recap_rows == 10);
 
     d->recap_cut = true;
-    sc.recap_scroll = 6;
+    sc.recap_scroll = 5;
     draw_page_at(NOW);
-    check_recap_rows(7, true);
+    check_recap_rows(6, true);
     sc.recap_scroll = 0;
     draw_page_at(NOW);
     check_recap_rows(1, false);
 }
 
-// A scroll past the end (a stale one, after a shorter recap) shows the last four rows, never blank ones.
+// A scroll past the end (a stale one, after a shorter recap) shows the last five rows, never blank ones.
 static void test_recap_scroll_clamps(void)
 {
     ten_rows();
     sc.recap_scroll = 99;
     draw_page_at(NOW);
-    check_recap_rows(7, false);
+    check_recap_rows(6, false);
 }
 
-// A vertical drag scrolls the text box of a recap longer than four rows, and nothing else.
+// A vertical drag scrolls the text box of a recap longer than five rows, and nothing else.
 static void test_recap_touch(void)
 {
     ten_rows();
     draw_page_at(NOW);
     const max_touch_t t = max_view_touch(&hits, 600, 200);
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
-    CHECK(!max_view_touch(&hits, 600, 400).drag_ok);    // the hint row
+    CHECK(max_view_touch(&hits, 600, LINE_Y + 4 * 48 + 10).drag_ok);   // the fifth row (#5455)
+    CHECK(!max_view_touch(&hits, 600, 400).drag_ok);    // under the box
     CHECK(!max_view_touch(&hits, 1890, 200).drag_ok);   // right of the box, still the page
 
     // Three short sentences share one row: nothing to scroll.
@@ -1601,7 +1583,7 @@ static void test_page_needs(void)
     CHECK(!strcmp(rows[0]->text, q->question) && rows[0]->x == 560 && rows[0]->y == LINE_Y);
     const ht_run_t *why = text_at(&mx_sb_32, WAIT_WHY, 560, hint_y());
     CHECK(why != NULL && why->fg == ht_rgb(DIM));
-    check_tap_to_talk(false);
+    check_no_tap_to_talk();
     check_app_column(max_app_icon_72("orca"), "Orca", "fix-login");
 }
 
@@ -1673,11 +1655,11 @@ static void test_hint_row(void)
     fresh();
     page(agent(0, "r", "claude", POD_IDLE), MAX_STATE_RESTING);
     draw_page_at(NOW);
-    check_tap_to_talk(true);
+    check_no_tap_to_talk();
 
     sc.why = "See it in ChatGPT";
     draw_page_at(NOW);
-    check_tap_to_talk(false);
+    check_no_tap_to_talk();
     const ht_run_t *why = text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y());
     CHECK(why != NULL && why->fg == ht_rgb(DIM));
 
@@ -1688,14 +1670,14 @@ static void test_hint_row(void)
         const ht_run_t *n = text_at(&mx_sb_32, "Voice failed", 560, hint_y());
         CHECK(n != NULL && n->fg == ht_rgb(INK));
         CHECK(text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y()) == NULL);
-        check_tap_to_talk(false);
+        check_no_tap_to_talk();
     }
     draw_page_at(NOW + 3000);
     CHECK(text_at(&mx_sb_32, "Voice failed", 560, hint_y()) == NULL);
     CHECK(text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y()) != NULL);
 }
 
-// No next column: only the rail reaches past the words' x 1880, and the page takes the taps there.
+// No next column and no rail: nothing reaches past the words' x 1880, and the page takes the taps there.
 static void test_page_no_next_column(void)
 {
     fresh();
@@ -1703,12 +1685,88 @@ static void test_page_no_next_column(void)
     draw_page_at(NOW);
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        if (b.x + b.w > PAGE_RIGHT) CHECK(same_rect(b, 160, 0, 1760, 8));
+        CHECK(b.x + b.w <= PAGE_RIGHT);
     }
     CHECK(hits.n == 2);
     CHECK(max_view_hit(&hits, 1900, 240)->kind == MAX_HIT_PAGE);
-    for (int y = 8; y < 480; y += 3)
+    for (int y = 0; y < 480; y += 3)
         for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
+}
+
+// A Failed or Resting recap of seven lines: five rows, each line its own, the fifth ending with dots (#5455).
+static void test_settled_recap_takes_five_rows(void)
+{
+    static const char *const seven[] = {"One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven."};
+    for (int k = 0; k < 2; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "a", "codex", POD_IDLE);
+        a->failed = k == 0;
+        recap_n(a, 7, seven);
+        page(a, k == 0 ? MAX_STATE_FAILED : MAX_STATE_RESTING);
+        draw_page_at(NOW);
+        const ht_run_t *rows[6];
+        CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+        for (int r = 0; r < 4; r++) CHECK(!strcmp(rows[r]->text, seven[r]) && rows[r]->y == LINE_Y + 48 * r);
+        CHECK(!strncmp(rows[4]->text, "Five.", 5) && ends_with_dots(rows[4]->text) && rows[4]->y == LINE_Y + 4 * 48);
+    }
+}
+
+// With no rail and no word on Done (#5455), each state is still told apart on its page: Working by its spinner word
+// and clock, Needs you by its yellow word and the reason it cannot talk yet, Done by its age and recap with no word,
+// Failed and Resting by their own words. Nothing is drawn on the rail's old row.
+static void test_states_told_apart_without_the_rail(void)
+{
+    static const struct { pod_state_t pod; max_state_t max; const char *word; unsigned colour; } states[] = {
+        {POD_WORKING, MAX_STATE_WORKING, "Editing", LAVENDER}, {POD_ASKING, MAX_STATE_NEEDS, "Needs you", WAIT},
+        {POD_DONE, MAX_STATE_DONE, NULL, 0}, {POD_IDLE, MAX_STATE_FAILED, "Failed", FAIL},
+        {POD_IDLE, MAX_STATE_RESTING, "Resting", FAINT}, {POD_OFFLINE, MAX_STATE_OFFLINE, "Offline", FAINT}};
+    for (unsigned k = 0; k < sizeof states / sizeof states[0]; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "a", "claude", states[k].pod);
+        pod_copy_str(a->verb, sizeof a->verb, "editing");
+        a->elapsed_s = 222;
+        a->failed = states[k].max == MAX_STATE_FAILED;
+        a->has_act = true;
+        a->act_ms = NOW - 120000;
+        recap(a, "Fixed the flaky login test.", "Second line.");
+        page(a, states[k].max);
+        if (states[k].max == MAX_STATE_NEEDS) sc.why = WAIT_WHY;
+        draw_page_at(NOW);
+        for (int i = 0; i < s.count; i++) CHECK(!same_rect(ht_run_bounds(&s.runs[i]), 160, 0, 1760, 8));
+        if (states[k].word) check_state_word(states[k].word, states[k].colour);
+        else CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
+        switch (states[k].max) {
+        case MAX_STATE_WORKING: check_clock("3:42"); break;
+        case MAX_STATE_NEEDS: CHECK(text_at(&mx_sb_32, WAIT_WHY, 560, hint_y()) != NULL); break;
+        case MAX_STATE_DONE:
+        case MAX_STATE_FAILED: check_age("2m ago"); break;
+        default: check_age(NULL); break;
+        }
+    }
+    // A Done page with no turn's time: no word and no age; its relaxed pet and its recap say it.
+    fresh();
+    pod_agent_t *d = agent(0, "d", "claude", POD_DONE);
+    recap(d, "Fixed the flaky login test.", "Second line.");
+    page(d, MAX_STATE_DONE);
+    draw_page_at(NOW);
+    check_age(NULL);
+    CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
+    CHECK(text_at(&mx_rg_36, "Fixed the flaky login test. Second line.", 560, LINE_Y) != NULL);
+    CHECK(runs_in(160, 8, 560, 480) >= (int)pod_pet_runs("claude", POD_SCENE_RELAX));
+}
+
+// Talk starts as it always has, with no label to say so (#5455): a tap anywhere on the page right of the app column is
+// the page's hit, which max_app.c's tap() turns into start_talk (MAX_HIT_PAGE).
+static void test_a_tap_anywhere_on_the_page_is_talk(void)
+{
+    fresh();
+    page(agent(0, "a", "claude", POD_IDLE), MAX_STATE_RESTING);
+    draw_page_at(NOW);
+    for (int y = 0; y < 480; y += 16)
+        for (int x = 160; x < 1920; x += 16) {
+            const max_hit_t *h = max_view_hit(&hits, x, y);
+            CHECK(h != NULL && h->kind == MAX_HIT_PAGE && !strcmp(h->agent, "a"));
+        }
 }
 
 // The left column on every agent page: the app's 72 px icon and name centred as one block, Harness's real icon when no
@@ -1813,11 +1871,11 @@ static void test_page_long_texts(void)
     const ht_run_t *nm = text_run_at_x(&mx_sb_52, 560);
     CHECK(nm != NULL && ends_with_dots(nm->text));
     CHECK(nm->x + nm->w <= check_age("59m ago") - 40);
-    const ht_run_t *rows[5];
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
-    for (int k = 0; k < 4; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    const ht_run_t *rows[6];
+    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+    for (int k = 0; k < 5; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
 
-    // A 320-byte Vietnamese question: four rows inside the box, the last cut or holding the question's end.
+    // A 320-byte Vietnamese question: its rows inside the box, at most five, the last cut or holding the question's end.
     fresh();
     pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
     char big[1200];
@@ -1826,13 +1884,23 @@ static void test_page_long_texts(void)
     CHECK(strlen(q->question) >= 316);
     page(q, MAX_STATE_NEEDS);
     draw_page_at(NOW);
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
-    for (int k = 0; k < 4; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    const int asked = runs_of(&mx_rg_36, rows, 6);
+    CHECK(asked == 4);   // its 316 bytes fit four rows at x 560..1880
+    for (int k = 0; k < asked; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
     size_t end = strlen(q->question);
     while (end && q->question[end - 1] == ' ') end--;
-    const size_t last = strlen(rows[3]->text);
-    CHECK(ends_with_dots(rows[3]->text) ||
-          (end >= last && !strncmp(q->question + end - last, rows[3]->text, last)));
+    const size_t last = strlen(rows[asked - 1]->text);
+    CHECK(ends_with_dots(rows[asked - 1]->text) ||
+          (end >= last && !strncmp(q->question + end - last, rows[asked - 1]->text, last)));
+
+    // A question of wide words: five rows, the fifth cut with dots (#5455).
+    char wide[300] = "";
+    while (strlen(wide) + 5 < sizeof wide - 1) strcat(wide, "WWWW ");
+    pod_copy_str(q->question, sizeof q->question, wide);
+    draw_page_at(NOW);
+    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
+    for (int k = 0; k < 5; k++) CHECK(rows[k]->y == LINE_Y + 48 * k && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    CHECK(ends_with_dots(rows[4]->text));
 
     // A 63-byte spinner word, a 511-byte activity, six 159-byte steps, the clock at 23h 59m, a 127-byte notice.
     fresh();
@@ -2011,6 +2079,21 @@ static void check_close(void)
     CHECK(at(1848, 62) == ht_rgb(CARD) && at(1848, 82) == ht_rgb(CARD) && at(1838, 72) == ht_rgb(CARD));
     CHECK(at(1835, 59) == ht_rgb(CARD));
     CHECK(at(1801, 72) == ht_rgb(RIM) && at(1803, 72) == ht_rgb(CARD));
+}
+
+// The card's ✕ (#5458), 70 % of Talk's: a 68 px disc at (1834, 22), its 2 px rim, two 3 px strokes 14 px long crossing
+// on its centre (1868, 56); none of Talk's 96 px ✕.
+static void check_card_close(void)
+{
+    const ht_run_t *rim = find_rect(1834, 22, 68, 68), *card = find_rect(1836, 24, 64, 64);
+    CHECK(rim != NULL && rim->radius == 34 && rim->fg == ht_rgb(RIM));
+    CHECK(card != NULL && card->radius == 32 && card->fg == ht_rgb(CARD));
+    CHECK(find_rect(1800, 24, 96, 96) == NULL);
+    static const int a[][2] = {{1861, 49}, {1875, 63}}, b[][2] = {{1875, 49}, {1861, 63}};
+    check_stroke(a, 2, INK, NULL, 0);
+    check_stroke(b, 2, INK, NULL, 0);
+    CHECK(at(1868, 49) == ht_rgb(CARD) && at(1868, 63) == ht_rgb(CARD) && at(1861, 56) == ht_rgb(CARD));
+    CHECK(at(1835, 56) == ht_rgb(RIM) && at(1837, 56) == ht_rgb(CARD));
 }
 
 // What every Talk frame holds: the rail, the pet in `scene` over x 0..420 with its feet on y 400, the name, the box, the
@@ -2257,6 +2340,21 @@ static void test_codex_black_twin(void)
 }
 
 // ---- the Needs you card (spec Part (b); v5's needs, choices and permission frames) ---------------------------------
+
+// Diego's edits (#5458): Reply and Clarify in the right column under the ✕, the ✕ at 70 %, its touch box ending 24 px
+// above Reply's; the app on the name's line; the letter from y 120, a line longer, to x 1410.
+#define BTN_X 1450
+#define BTN_W 440
+#define REPLY_TOP 136
+#define REPLY_ALONE_TOP 208
+#define CLARIFY_TOP 280
+#define ASIDE_X 1792
+#define ASIDE_H 112
+#define OPEN_TOP 110
+#define L_TOP 120
+#define L_WIN 288
+#define L_WIN_LINE 240
+#define L_W 1070
 // Each case is named after test_ph_need.c's, at the Max's coordinates.
 
 #define WORDS 0xEFE7DE
@@ -2267,7 +2365,8 @@ static ht_need_t R[HT_NEEDS_MAX];
 static const char *const LONG_TEXT =
     "Before I migrate the billing tables I need to know whether the old invoices should keep their original currency or "
     "move to the new one with the rest. The migration touches every row written since March and it cannot be undone "
-    "without the nightly backup, so I would rather ask first than guess and redo it all. Tell me which and I go on.";
+    "without the nightly backup, so I would rather ask first than guess and redo it all. The reports team reads those "
+    "totals every Monday, and a mixed table would show them two currencies side by side. Tell me which and I go on.";
 
 static ht_need_t row_of(const char *id, const char *agent_id, const char *name, const char *engine, uint8_t act,
                         uint8_t kind, const char *where, const char *text)
@@ -2337,7 +2436,7 @@ static unsigned dim40(unsigned rgb)
     return r;
 }
 
-// A 440 x 120 button at (1330, y), radius 28: its rim, its fill inset by `edge`, and `label` in SemiBold 34 centred in
+// A 440 x 120 button at (BTN_X, y), radius 28: its rim, its fill inset by `edge`, and `label` in SemiBold 34 centred in
 // it, after the mic glyph (30 px, then 14) when `mic`. Off: every colour at 40 % over the ground.
 static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned ink, const char *label, bool mic, bool on)
 {
@@ -2346,11 +2445,11 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
         fill = dim40(fill);
         ink = dim40(ink);
     }
-    const ht_run_t *r = find_rect(1330, y, 440, 120), *f = find_rect(1330 + edge, y + edge, 440 - 2 * edge, 120 - 2 * edge);
+    const ht_run_t *r = find_rect(BTN_X, y, BTN_W, 120), *f = find_rect(BTN_X + edge, y + edge, BTN_W - 2 * edge, 120 - 2 * edge);
     CHECK(r != NULL && r->radius == 28 && r->fg == ht_rgb(rim));
     CHECK(f != NULL && f->radius == 28 - edge && f->fg == ht_rgb(fill));
     CHECK(index_of(r) < index_of(f));
-    const int tw = ht_pro_width(&mx_sb_34, label), x = 1330 + (440 - (mic ? 44 : 0) - tw) / 2;
+    const int tw = ht_pro_width(&mx_sb_34, label), x = BTN_X + (BTN_W - (mic ? 44 : 0) - tw) / 2;
     const ht_run_t *t = text_at(&mx_sb_34, label, x + (mic ? 44 : 0), y + (120 - mx_sb_34.height) / 2);
     CHECK(t != NULL && t->fg == ht_rgb(ink) && t->w == tw);
     if (!mic) return;
@@ -2362,19 +2461,19 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
 
 static void check_no_buttons(void)
 {
-    CHECK(find_rect(1330, 144, 440, 120) == NULL && find_rect(1330, 200, 440, 120) == NULL);
-    CHECK(find_rect(1330, 288, 440, 120) == NULL);
+    CHECK(find_rect(BTN_X, REPLY_TOP, BTN_W, 120) == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
+    CHECK(find_rect(BTN_X, CLARIFY_TOP, BTN_W, 120) == NULL);
     static const char *const labels[] = {"Reply", "Again", "Clarify", "Sending"};
     for (int i = 0; i < 4; i++) CHECK(text_run(&mx_sb_34, labels[i]) == NULL);
     for (int i = 0; i < hits.n; i++)
         CHECK(hits.hit[i].kind != MAX_HIT_NEED_REPLY && hits.hit[i].kind != MAX_HIT_NEED_CLARIFY);
 }
 
-// The text run in `font` centred in x 1330..1770 at y, or NULL.
+// The text run in `font` centred in the buttons' column (BTN_X..BTN_X + BTN_W) at y, or NULL.
 static const ht_run_t *right_column(const ht_pro_font_t *font, const char *text, int y)
 {
     const int w = ht_pro_width(font, text);
-    return text_at(font, text, 1330 + (440 - (w < 440 ? w : 440)) / 2, y);
+    return text_at(font, text, BTN_X + (BTN_W - (w < BTN_W ? w : BTN_W)) / 2, y);
 }
 
 // The letter's runs (Regular 36: nothing else on the card draws in it), in drawing order.
@@ -2403,34 +2502,34 @@ static void test_card_two_buttons(void)
     draw_card(NOW);
     CHECK(s.background == ht_rgb(GROUND));
 
-    check_button(144, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
-    check_button(288, RIM, CARD, 2, INK, "Clarify", false, true);
-    check_close();
+    check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
+    check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
+    check_card_close();
 
     // The hits, in order: ✕, Reply, Clarify, then the text.
     CHECK(hits.n == 4);
-    check_card_hit(0, MAX_HIT_NEED_ASIDE, 1784, 0, 136, 144, "n1");
-    check_card_hit(1, MAX_HIT_NEED_REPLY, 1330, 144, 440, 120, "n1");
-    check_card_hit(2, MAX_HIT_NEED_CLARIFY, 1330, 288, 440, 120, "n1");
-    check_card_hit(3, MAX_HIT_NEED_OPEN, 330, 150, 960, 300, "n1");
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n1");
+    check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_TOP, BTN_W, 120, "n1");
+    check_card_hit(2, MAX_HIT_NEED_CLARIFY, BTN_X, CLARIFY_TOP, BTN_W, 120, "n1");
+    check_card_hit(3, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n1");
     CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_NEED_ASIDE);
     CHECK(max_view_hit(&hits, 1500, 200)->kind == MAX_HIT_NEED_REPLY);
     CHECK(max_view_hit(&hits, 1500, 350)->kind == MAX_HIT_NEED_CLARIFY);
     CHECK(max_view_hit(&hits, 600, 300)->kind == MAX_HIT_NEED_OPEN);
-    CHECK(max_view_hit(&hits, 1310, 300) == NULL && max_view_hit(&hits, 600, 460) == NULL);
+    CHECK(max_view_hit(&hits, 1430, 300) == NULL && max_view_hit(&hits, 600, 460) == NULL);
     CHECK(max_view_hit(&hits, 1500, 440) == NULL);
-    CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == 1784);
+    CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == 1920);
     CHECK(hits.letter_lines == 1);
 
     // No k/N at a total of 1.
     for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_sb_30);
 
-    // The name, the app, and the letter from y 168.
+    // The name, the app after it on its line at its size (no icon: a1 is not held), and the letter from y 120.
     const ht_run_t *name = text_at(&mx_sb_44, "fix-login", 340, 40);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
-    const ht_run_t *app = text_at(&mx_rg_30, "Orca", 340, 108);
+    const ht_run_t *app = text_at(&mx_sb_44, "Orca", 340 + name->w + 24, 40);
     CHECK(app != NULL && app->fg == ht_rgb(DIM));
-    const ht_run_t *q = text_at(&mx_rg_36, R[0].text, 340, 168 + lead());
+    const ht_run_t *q = text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead());
     CHECK(q != NULL && q->fg == ht_rgb(WORDS));
 
     // The pet, asking: its 224 px square centred on x 168, its feet on y 360.
@@ -2456,28 +2555,80 @@ static void test_card_two_buttons(void)
     CHECK(hits.kind == MAX_SCREEN_OVERVIEW && hits.letter_lines == 0);
 }
 
+// A near miss never hits ✕ (#5458): its touch box, x 1792..1919 × y 0..111, ends 24 px above Reply's (y 136) and
+// takes in no button; the box keeps the old 96 px ✕'s height and more, though the disc is 68 px. Each edge tap lands
+// on its side of the line, and the 24 px between ✕ and Reply, and between Reply and Clarify, take no tap at all.
+static void test_card_close_near_miss(void)
+{
+    fresh();
+    two_buttons_row();
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(ASIDE_H >= 96 && 1920 - ASIDE_X >= 96);
+    // ✕'s edges, in and out.
+    CHECK(max_view_hit(&hits, 1792, 0)->kind == MAX_HIT_NEED_ASIDE && max_view_hit(&hits, 1919, 111)->kind == MAX_HIT_NEED_ASIDE);
+    CHECK(max_view_hit(&hits, 1792, 111)->kind == MAX_HIT_NEED_ASIDE);
+    CHECK(max_view_hit(&hits, 1791, 50) == NULL);
+    // Between ✕ and Reply: nothing, at every x either covers.
+    for (int x = BTN_X; x < 1920; x += 8)
+        for (int y = ASIDE_H; y < REPLY_TOP; y++) CHECK(max_view_hit(&hits, x, y) == NULL);
+    CHECK(REPLY_TOP - ASIDE_H == 24);
+    // Reply's top and right edges, Clarify's top: each its own button, never ✕.
+    CHECK(max_view_hit(&hits, 1850, REPLY_TOP)->kind == MAX_HIT_NEED_REPLY);
+    CHECK(max_view_hit(&hits, BTN_X + BTN_W - 1, REPLY_TOP)->kind == MAX_HIT_NEED_REPLY);
+    CHECK(max_view_hit(&hits, BTN_X + BTN_W, REPLY_TOP + 60) == NULL);
+    CHECK(max_view_hit(&hits, BTN_X, REPLY_TOP + 119)->kind == MAX_HIT_NEED_REPLY);
+    for (int y = REPLY_TOP + 120; y < CLARIFY_TOP; y++) CHECK(max_view_hit(&hits, 1600, y) == NULL);
+    CHECK(max_view_hit(&hits, 1600, CLARIFY_TOP)->kind == MAX_HIT_NEED_CLARIFY);
+    // The text's right edge, short of the buttons.
+    CHECK(max_view_hit(&hits, 1419, 300)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, BTN_X - 1, 200) == NULL);
+    // With no buttons the whole card opens the app, still short of ✕.
+    fresh();
+    R[0] = row_of("n3", "a1", "fix-login", "claude", 0, HT_NEED_CARD, "Orca", "Proceed?");
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    // The column under ✕ opens it too, where a long `Answer in <app>` ends: from y 136, 24 px under ✕'s box.
+    CHECK(max_view_hit(&hits, 1779, 200)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1780, 200)->kind == MAX_HIT_NEED_OPEN);
+    CHECK(max_view_hit(&hits, 1919, 230)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1919, 439)->kind == MAX_HIT_NEED_OPEN);
+    CHECK(max_view_hit(&hits, 1792, 111)->kind == MAX_HIT_NEED_ASIDE);
+    for (int x = 1780; x < 1920; x += 4)
+        for (int y = ASIDE_H; y < 136; y++) CHECK(max_view_hit(&hits, x, y) == NULL);
+    CHECK(max_view_hit(&hits, 1850, 136)->kind == MAX_HIT_NEED_OPEN);
+
+    // A sideways swipe anywhere on the card turns k/N: on Reply's and Clarify's right ends under ✕ too.
+    two_buttons_row();
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(hits.band_x0 == 0 && hits.band_x1 == 1920);
+    static const int from[][2] = {{1850, 200}, {1880, 340}, {1600, 200}, {600, 300}};
+    for (int i = 0; i < 4; i++) {
+        const max_touch_t t = max_view_touch(&hits, from[i][0], from[i][1]);
+        CHECK(t.band_x0 <= from[i][0] && from[i][0] < t.band_x1);
+    }
+}
+
 static void test_card_reply_alone(void)
 {
     fresh();
     R[0] = row_of("n2", "a2", "rate-limiter", "codex", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Limit by user or by IP?");
     card_screen(1, 1, 0);
     draw_card(NOW);
-    check_button(200, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
-    CHECK(find_rect(1330, 144, 440, 120) == NULL && find_rect(1330, 288, 440, 120) == NULL);
+    check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
+    CHECK(find_rect(BTN_X, REPLY_TOP, BTN_W, 120) == NULL && find_rect(BTN_X, CLARIFY_TOP, BTN_W, 120) == NULL);
     CHECK(text_run(&mx_sb_34, "Clarify") == NULL);
     CHECK(hits.n == 3);
-    check_card_hit(0, MAX_HIT_NEED_ASIDE, 1784, 0, 136, 144, "n2");
-    check_card_hit(1, MAX_HIT_NEED_REPLY, 1330, 200, 440, 120, "n2");
-    check_card_hit(2, MAX_HIT_NEED_OPEN, 330, 150, 960, 300, "n2");
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n2");
+    check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_ALONE_TOP, BTN_W, 120, "n2");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n2");
 
     // Clarify alone keeps its place.
     R[0].act = HT_NEED_CLARIFY;
     card_screen(1, 1, 0);
     draw_card(NOW);
-    check_button(288, RIM, CARD, 2, INK, "Clarify", false, true);
-    CHECK(text_run(&mx_sb_34, "Reply") == NULL && find_rect(1330, 200, 440, 120) == NULL);
+    check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
+    CHECK(text_run(&mx_sb_34, "Reply") == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
     CHECK(hits.n == 3);
-    check_card_hit(1, MAX_HIT_NEED_CLARIFY, 1330, 288, 440, 120, "n2");
+    check_card_hit(1, MAX_HIT_NEED_CLARIFY, BTN_X, CLARIFY_TOP, BTN_W, 120, "n2");
 }
 
 static void test_card_answer_in(void)
@@ -2491,9 +2642,10 @@ static void test_card_answer_in(void)
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
     check_no_buttons();
     // ✕, then the whole card.
-    CHECK(hits.n == 2);
-    check_card_hit(0, MAX_HIT_NEED_ASIDE, 1784, 0, 136, 144, "n3");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, 150, 1450, 330, "n3");
+    CHECK(hits.n == 3);
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n3");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n3");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n3");
     CHECK(max_view_hit(&hits, 1500, 250)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_NEED_ASIDE);
 
@@ -2506,7 +2658,7 @@ static void test_card_answer_in(void)
         const ht_run_t *r = &s.runs[i];
         if (r->pro_font != &mx_sb_34) continue;
         CHECK(!strncmp(r->text, "Answer in W", 11) && ends_with_dots(r->text));
-        CHECK(r->x >= 1330 && r->x + r->w <= 1770 && r->y == 210);
+        CHECK(r->x >= BTN_X && r->x + r->w <= BTN_X + BTN_W && r->y == 210);
         answers++;
     }
     CHECK(answers == 1);
@@ -2522,8 +2674,9 @@ static void test_card_tap_to_open(void)
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
     CHECK(text_run(&mx_sb_34, "Answer in Harness") == NULL);
     check_no_buttons();
-    CHECK(hits.n == 2);
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, 150, 1450, 330, "n4");
+    CHECK(hits.n == 3);
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n4");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n4");
 }
 
 static void test_card_proceeding(void)
@@ -2536,9 +2689,10 @@ static void test_card_proceeding(void)
     check_no_buttons();
     CHECK(text_run(&mx_rg_30, TAP) == NULL);
     for (int i = 0; i < s.count; i++) CHECK(strncmp(s.runs[i].text, "Answer in", 9));
-    CHECK(hits.n == 2);
-    check_card_hit(0, MAX_HIT_NEED_ASIDE, 1784, 0, 136, 144, "n5");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, 150, 1450, 330, "n5");
+    CHECK(hits.n == 3);
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n5");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n5");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n5");
 }
 
 static void test_card_total(void)
@@ -2554,7 +2708,7 @@ static void test_card_total(void)
     draw_card(NOW);
     const ht_run_t *kn = right_column(&mx_sb_30, "2/3", 424);
     CHECK(kn != NULL && kn->fg == ht_rgb(DIM));
-    check_card_hit(1, MAX_HIT_NEED_REPLY, 1330, 200, 440, 120, "r1");
+    check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_ALONE_TOP, BTN_W, 120, "r1");
     // The daemon's total, past the rows the Max holds.
     card_screen(3, 12, 2);
     draw_card(NOW);
@@ -2580,25 +2734,25 @@ static void test_card_line(void)
     land("n1", LONG_TEXT);
     draw_card(NOW);
     const ht_run_t *rows[8];
-    CHECK(hits.letter_lines > 5);
-    CHECK(letter_runs(rows, 8) == 5 && rows[0]->y == 168 + lead());   // no line: the letter from y 168, five lines
-    CHECK(fade_run(false) != NULL && fade_run(false)->y == 168 + 240 - 28);
+    CHECK(hits.letter_lines > 6);
+    CHECK(letter_runs(rows, 8) == 6 && rows[0]->y == L_TOP + lead());   // no line: the letter from y 120, six lines
+    CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + L_WIN - 28);
 
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n1");
     pod_copy_str(m.needs.line, sizeof m.needs.line, "Not sent. Try again.");
     draw_card(NOW);
-    const ht_run_t *said = text_at(&mx_sb_32, "Not sent. Try again.", 340, 168);
+    const ht_run_t *said = text_at(&mx_sb_32, "Not sent. Try again.", 340, L_TOP);
     CHECK(said != NULL && said->fg == ht_rgb(INK));
-    // The letter one line lower in the shorter window: four lines.
-    CHECK(letter_runs(rows, 8) == 4 && rows[0]->y == 216 + lead());
-    CHECK(fade_run(false) != NULL && fade_run(false)->y == 216 + 192 - 28);
+    // The letter one line lower in the shorter window: five lines.
+    CHECK(letter_runs(rows, 8) == 5 && rows[0]->y == L_TOP + 48 + lead());
+    CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + 48 + L_WIN_LINE - 28);
     // Drawn after the letter, whose cover reaches above the window.
     for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_kind == POD_FADE || (s.runs[i].fg == ht_rgb(GROUND) && s.runs[i].w == 940))
+        if (s.runs[i].pro_kind == POD_FADE || (s.runs[i].fg == ht_rgb(GROUND) && s.runs[i].w == L_W))
             CHECK(i < index_of(said));
     int ink = 0;
-    for (int y = 168; y < 212; y++)
-        for (int x = 340; x < 1280; x++) ink += at(x, y) != ht_rgb(GROUND);
+    for (int y = L_TOP; y < L_TOP + 44; y++)
+        for (int x = 340; x < 340 + L_W; x++) ink += at(x, y) != ht_rgb(GROUND);
     CHECK(ink > 0);
     CHECK(max_view_hit(&hits, 600, 300)->kind == MAX_HIT_NEED_OPEN);
 
@@ -2611,8 +2765,8 @@ static void test_card_line(void)
     for (int i = 0; i < s.count; i++) {
         const ht_run_t *r = &s.runs[i];
         if (r->pro_font != &mx_sb_32) continue;
-        CHECK(!strncmp(r->text, "Not sent: the computer", 22) && ends_with_dots(r->text) && r->w <= 940);
-        CHECK(r->x == 340 && r->y == 168);
+        CHECK(!strncmp(r->text, "Not sent: the computer", 22) && ends_with_dots(r->text) && r->w <= L_W);
+        CHECK(r->x == 340 && r->y == L_TOP);
         lines++;
     }
     CHECK(lines == 1);
@@ -2621,7 +2775,7 @@ static void test_card_line(void)
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n2");
     draw_card(NOW);
     CHECK(text_run(&mx_sb_32, "Not sent. Try again.") == NULL);
-    CHECK(letter_runs(rows, 8) == 5 && rows[0]->y == 168 + lead());
+    CHECK(letter_runs(rows, 8) == 6 && rows[0]->y == L_TOP + lead());
 }
 
 // Decision 10: the notice of a Talk that was this row's Reply shows in the line's place for its 3 s.
@@ -2633,22 +2787,22 @@ static void test_card_talk_notice(void)
     pod_copy_str(talk.reply, sizeof talk.reply, "n1");   // n1's Reply, refused: its Talk keeps the row
     max_talk_notice(&talk, "Can't talk right now", NOW);
     const uint32_t next = draw_card(NOW);
-    const ht_run_t *notice = text_at(&mx_sb_32, "Can't talk right now", 340, 168);
+    const ht_run_t *notice = text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP);
     CHECK(notice != NULL && notice->fg == ht_rgb(INK));
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, 216 + lead()) != NULL);
+    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + 48 + lead()) != NULL);
     CHECK(next == min_u32(3000, pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0)));
     draw_card(NOW + 2999);
-    CHECK(text_at(&mx_sb_32, "Can't talk right now", 340, 168) != NULL);
+    CHECK(text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP) != NULL);
     draw_card(NOW + 3000);
     CHECK(text_run(&mx_sb_32, "Can't talk right now") == NULL);
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
 
     // The daemon's line wins over a notice.
     max_talk_notice(&talk, "Can't talk right now", NOW);
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n1");
     pod_copy_str(m.needs.line, sizeof m.needs.line, "Not sent. Try again.");
     draw_card(NOW);
-    CHECK(text_at(&mx_sb_32, "Not sent. Try again.", 340, 168) != NULL);
+    CHECK(text_at(&mx_sb_32, "Not sent. Try again.", 340, L_TOP) != NULL);
     CHECK(text_run(&mx_sb_32, "Can't talk right now") == NULL);
 
     // A page Talk's notice ("Session ended" as its voice closed), with a card taking the glass right after: the page's
@@ -2657,16 +2811,16 @@ static void test_card_talk_notice(void)
     max_talk_notice(&talk, "Session ended", NOW);
     talk.reply[0] = 0;
     CHECK(draw_card(NOW) == pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0));
-    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
     // Another row's Reply: not this card's either.
     pod_copy_str(talk.reply, sizeof talk.reply, "n2");
     draw_card(NOW);
-    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
 
     // No Talk at all: no notice.
     sc.talk = NULL;
     draw_card(NOW);
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
 }
 
 static void test_card_again_sending(void)
@@ -2676,37 +2830,37 @@ static void test_card_again_sending(void)
     card_screen(2, 2, 0);
     pod_copy_str(m.needs.again, sizeof m.needs.again, "n1");
     draw_card(NOW);
-    check_button(144, VOICE, REPLY_FILL, 3, VOICE, "Again", true, true);
+    check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Again", true, true);
     CHECK(text_run(&mx_sb_34, "Reply") == NULL);
-    check_card_hit(1, MAX_HIT_NEED_REPLY, 1330, 144, 440, 120, "n1");
+    check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_TOP, BTN_W, 120, "n1");
     pod_copy_str(m.needs.again, sizeof m.needs.again, "n2");
     draw_card(NOW);
-    check_button(144, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
+    check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
     CHECK(text_run(&mx_sb_34, "Again") == NULL);
     m.needs.again[0] = 0;
 
     // A Clarify on its way: Sending, both dimmed, no button hit.
     CHECK(ht_needs_send(&m.needs, "n1", HT_NEED_CLARIFY, "c-0000000100000002", 2000));
     draw_card(NOW);
-    check_button(144, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
-    check_button(288, RIM, CARD, 2, INK, "Sending", false, false);
+    check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
+    check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Sending", false, false);
     CHECK(text_run(&mx_sb_34, "Clarify") == NULL);
     CHECK(hits.n == 2);
-    check_card_hit(0, MAX_HIT_NEED_ASIDE, 1784, 0, 136, 144, "n1");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, 150, 960, 300, "n1");
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n1");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n1");
     // A Voice of this row on its way says Clarify, still dimmed.
     CHECK(ht_needs_result(&m.needs, "n1", "c-0000000100000002", true, NULL));
     CHECK(ht_needs_send(&m.needs, "n1", HT_NEED_VOICE, NULL, 3000));
     draw_card(NOW);
-    check_button(288, RIM, CARD, 2, INK, "Clarify", false, false);
+    check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, false);
     CHECK(text_run(&mx_sb_34, "Sending") == NULL && hits.n == 2);
 
     // Unlinked: dimmed, no button hit.
     card_screen(2, 2, 0);
     pod_model_link(&m, false);
     draw_card(NOW);
-    check_button(144, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
-    check_button(288, RIM, CARD, 2, INK, "Clarify", false, false);
+    check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
+    check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, false);
     CHECK(hits.n == 2 && hits.hit[1].kind == MAX_HIT_NEED_OPEN);
 }
 
@@ -2716,32 +2870,32 @@ static void test_card_whole_text(void)
     page_rows();
     card_screen(2, 2, 0);
     draw_card(NOW);
-    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Map XBT to BTC tonight?", 340, 168 + lead()) != NULL);
+    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Map XBT to BTC tonight?", 340, L_TOP + lead()) != NULL);
     land("n1", LONG_TEXT);
     draw_card(NOW);
     static char want[HT_NEEDS_TEXT_LINES][POD_ROW_MAX];
-    const int n = pod_wrap(LONG_TEXT, &mx_rg_36, 940, HT_NEEDS_TEXT_LINES, want);
-    CHECK(n > 5 && hits.letter_lines == n);
+    const int n = pod_wrap(LONG_TEXT, &mx_rg_36, L_W, HT_NEEDS_TEXT_LINES, want);
+    CHECK(n > 6 && hits.letter_lines == n);
     CHECK(text_run(&mx_rg_36, "Map XBT to BTC tonight?") == NULL);
     const ht_run_t *rows[8];
-    CHECK(letter_runs(rows, 8) == 5);
-    for (int i = 0; i < 5; i++) {
-        CHECK(!strcmp(rows[i]->text, want[i]) && rows[i]->x == 340 && rows[i]->y == 168 + 48 * i + lead());
-        CHECK(rows[i]->w <= 940 && rows[i]->fg == ht_rgb(WORDS));
+    CHECK(letter_runs(rows, 8) == 6);
+    for (int i = 0; i < 6; i++) {
+        CHECK(!strcmp(rows[i]->text, want[i]) && rows[i]->x == 340 && rows[i]->y == L_TOP + 48 * i + lead());
+        CHECK(rows[i]->w <= L_W && rows[i]->fg == ht_rgb(WORDS));
     }
     // The other page has no whole text yet: its row's.
     CHECK(ht_needs_turn(&m.needs, 1));
     draw_card(NOW);
-    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Mark it flaky and merge?", 340, 168 + lead()) != NULL);
+    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Mark it flaky and merge?", 340, L_TOP + lead()) != NULL);
 }
 
-// The glass in x 340..1280, rows y0..y1, holds nothing but the ground.
+// The glass in x 340..340 + L_W, rows y0..y1, holds nothing but the ground.
 static bool clear_rows(int y0, int y1)
 {
-    static uint16_t strip[940 * 80];
+    static uint16_t strip[L_W * 80];
     CHECK(y1 - y0 <= 80);
-    ht_raster(&s, (ht_rect_t){340, (int16_t)y0, 940, (int16_t)(y1 - y0)}, strip);
-    for (int i = 0; i < 940 * (y1 - y0); i++)
+    ht_raster(&s, (ht_rect_t){340, (int16_t)y0, L_W, (int16_t)(y1 - y0)}, strip);
+    for (int i = 0; i < L_W * (y1 - y0); i++)
         if (strip[i] != ht_rgb(GROUND)) return false;
     return true;
 }
@@ -2752,51 +2906,51 @@ static void test_card_letter_fades(void)
     fresh();
     R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", ten);
     card_screen(1, 1, 0);
-    const int end = 10 * 48 - 240;
+    const int end = 10 * 48 - L_WIN;
     const ht_run_t *rows[8];
 
     draw_card(NOW);
     CHECK(hits.letter_lines == 10);
     CHECK(fade_run(false) && !fade_run(true));
     const ht_run_t *b = fade_run(false);
-    CHECK(b->x == 340 && b->w == 940 && b->y == 168 + 240 - 28 && b->pro_height == 28 && b->fg == ht_rgb(GROUND));
-    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 00") && rows[0]->y == 168 + lead());
+    CHECK(b->x == 340 && b->w == L_W && b->y == L_TOP + L_WIN - 28 && b->pro_height == 28 && b->fg == ht_rgb(GROUND));
+    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 00") && rows[0]->y == L_TOP + lead());
 
     m.needs.row[0].scroll = (uint16_t)(end / 2);
     draw_card(NOW);
     CHECK(fade_run(false) && fade_run(true));
     letter_runs(rows, 8);
-    CHECK(!strcmp(rows[0]->text, "Line 02") && rows[0]->y == 168 + 2 * 48 - end / 2 + lead());
+    CHECK(!strcmp(rows[0]->text, "Line 02") && rows[0]->y == L_TOP + 2 * 48 - end / 2 + lead());
 
     m.needs.row[0].scroll = (uint16_t)end;
     draw_card(NOW);
     CHECK(fade_run(true) && !fade_run(false));
     const ht_run_t *t = fade_run(true);
-    CHECK(t->x == 340 && t->w == 940 && t->y == 168 && t->pro_height == 28 && t->fg == ht_rgb(GROUND));
-    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && rows[0]->y == 168 + lead());
+    CHECK(t->x == 340 && t->w == L_W && t->y == L_TOP && t->pro_height == 28 && t->fg == ht_rgb(GROUND));
+    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && rows[0]->y == L_TOP + lead());
     m.needs.row[0].scroll = (uint16_t)(end + 500);   // held to the end
     draw_card(NOW);
-    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && fade_run(true) && !fade_run(false));
+    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && fade_run(true) && !fade_run(false));
 
-    // At every scroll, nothing of the letter shows outside its window: under it, and over it up to the app line (no
-    // icon: a1 is not held) or the daemon's line.
+    // At every scroll, nothing of the letter shows outside its window: under it, and over it up to the name's line
+    // or the daemon's line.
     for (int said = 0; said < 2; said++) {
         pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, said ? "n1" : "");
         pod_copy_str(m.needs.line, sizeof m.needs.line, said ? "Not sent. Try again." : "");
-        const int top = said ? 216 : 168, window = said ? 192 : 240;
+        const int top = said ? L_TOP + 48 : L_TOP, window = said ? L_WIN_LINE : L_WIN;
         for (int scroll = 0; scroll <= 10 * 48 - window; scroll++) {
             m.needs.row[0].scroll = (uint16_t)scroll;
             hits.n = 0;
             max_view(&s, &sc, NOW, &hits);
             CHECK(clear_rows(top + window, 480 - (top + window) > 80 ? top + window + 80 : 480));
-            CHECK(clear_rows(said ? 168 + mx_sb_32.height : 108 + mx_rg_30.height, top));
-            CHECK(letter_runs(rows, 8) <= 6);
+            CHECK(clear_rows(said ? L_TOP + mx_sb_32.height : 40 + mx_sb_44.height, top));
+            CHECK(letter_runs(rows, 8) <= 7);
         }
     }
 }
 
-// Under its Reply's notice the letter has the 192 px window from y 216, as under the daemon's line: 10 lines scroll to
-// 288, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
+// Under its Reply's notice the letter has the 240 px window from y 168, as under the daemon's line: 10 lines scroll to
+// 240, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
 static void test_card_reply_notice_window(void)
 {
     static const char ten[] = "Line 00\nLine 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09";
@@ -2806,16 +2960,16 @@ static void test_card_reply_notice_window(void)
     pod_copy_str(talk.reply, sizeof talk.reply, "n1");
     max_talk_notice(&talk, "Can't talk right now", NOW);
     const ht_run_t *rows[8];
-    m.needs.row[0].scroll = 288;
+    m.needs.row[0].scroll = 240;
     draw_card(NOW);
-    CHECK(hits.letter_lines == 10 && text_at(&mx_sb_32, "Can't talk right now", 340, 168) != NULL);
-    CHECK(letter_runs(rows, 8) == 4 && !strcmp(rows[0]->text, "Line 06") && rows[0]->y == 216 + lead());
-    CHECK(!strcmp(rows[3]->text, "Line 09") && rows[3]->y == 216 + 3 * 48 + lead());
+    CHECK(hits.letter_lines == 10 && text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP) != NULL);
+    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && rows[0]->y == L_TOP + 48 + lead());
+    CHECK(!strcmp(rows[4]->text, "Line 09") && rows[4]->y == L_TOP + 48 + 4 * 48 + lead());
     CHECK(fade_run(true) && !fade_run(false));
-    // A page Talk's notice: the 240 px window from y 168, its end at 240.
+    // A page Talk's notice: the 288 px window from y 120, its end at 192.
     talk.reply[0] = 0;
     draw_card(NOW);
-    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && rows[0]->y == 168 + lead());
+    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && rows[0]->y == L_TOP + lead());
 }
 
 // Every line of the page's letter as drawn, read at a scroll a pitch apart (line k at the window's top, or as near as
@@ -2824,7 +2978,7 @@ static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
 {
     ht_need_t *row = &m.needs.row[m.needs.index];
     draw_card(NOW);
-    const int n = hits.letter_lines, end = n * 48 > 240 ? n * 48 - 240 : 0;
+    const int n = hits.letter_lines, end = n * 48 > L_WIN ? n * 48 - L_WIN : 0;
     CHECK(n <= max);
     for (int k = 0; k < n; k++) {
         const int scroll = 48 * k < end ? 48 * k : end;
@@ -2832,7 +2986,7 @@ static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
         draw_card(NOW);
         const ht_run_t *rs[8], *r = NULL;
         for (int i = letter_runs(rs, 8) - 1; i >= 0; i--)
-            if (rs[i]->x == 340 && rs[i]->y == 168 + 48 * k - scroll + lead()) r = rs[i];
+            if (rs[i]->x == 340 && rs[i]->y == L_TOP + 48 * k - scroll + lead()) r = rs[i];
         CHECK(r != NULL && r->fg == ht_rgb(WORDS));
         pod_copy_str(rows[k], HT_TEXT_BYTES, r->text);
     }
@@ -2841,13 +2995,13 @@ static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
 }
 
 // The lines are the text, every byte in order, broken at its spaces and newlines or inside a word: none cut, none
-// with an ellipsis, each at most 940 px and 127 B. A line that ends inside a word ends there by width or by bytes.
+// with an ellipsis, each at most L_W px and 127 B. A line that ends inside a word ends there by width or by bytes.
 static void check_whole(const char *text, char rows[][HT_TEXT_BYTES], int n)
 {
     const char *p = text;
     for (int i = 0; i < n; i++) {
         const size_t len = strlen(rows[i]);
-        CHECK(len > 0 && len <= 127 && ht_pro_width(&mx_rg_36, rows[i]) <= 940);
+        CHECK(len > 0 && len <= 127 && ht_pro_width(&mx_rg_36, rows[i]) <= L_W);
         p += strspn(p, " \n");
         CHECK(!strncmp(p, rows[i], len));
         p += len;
@@ -2858,7 +3012,7 @@ static void check_whole(const char *text, char rows[][HT_TEXT_BYTES], int n)
             memcpy(more, rows[i], len);
             memcpy(more + len, p, next - len);
             more[next] = 0;
-            CHECK(next > 127 || ht_pro_width(&mx_rg_36, more) > 940);
+            CHECK(next > 127 || ht_pro_width(&mx_rg_36, more) > L_W);
         }
     }
     CHECK(!p[strspn(p, " \n")]);
@@ -2889,9 +3043,9 @@ static void test_card_long_word(void)
     check_whole(text, rows, n);
     CHECK(strstr(rows[n - 1], "I go on.") != NULL);
 
-    // A 90 letter URL, under a line's bytes but wider than its 940 px, wraps across lines; the row's own text.
+    // A 90 letter URL, under a line's bytes but wider than its L_W px, wraps across lines; the row's own text.
     url[90] = 0;
-    CHECK(strlen(url) == 90 && ht_pro_width(&mx_rg_36, url) > 940);
+    CHECK(strlen(url) == 90 && ht_pro_width(&mx_rg_36, url) > L_W);
     snprintf(R[0].text, sizeof R[0].text, "The log is at %s if you want it.", url);
     card_screen(1, 1, 0);
     n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
@@ -2918,6 +3072,15 @@ static void test_card_long_word(void)
     CHECK(n == 2 && !strcmp(rows[0], "ok") && !strcmp(rows[1], "done"));
 }
 
+// Where the app starts on the card's name line (#5458): 24 px after the drawn name; its 44 px icon, if any, then 12 px.
+#define ICON_Y (40 + (mx_sb_44.height - 44) / 2)
+static int app_x(const char *name)
+{
+    const ht_run_t *r = text_run(&mx_sb_44, name);
+    CHECK(r != NULL && r->x == 340);
+    return 340 + (r ? r->w : 0) + 24;
+}
+
 static void test_card_who_icon_app(void)
 {
     // No name and no engine on the row: the held agent's (pod_model_need_who); its host gives the icon and the app.
@@ -2930,29 +3093,30 @@ static void test_card_who_icon_app(void)
     draw_card(NOW);
     CHECK(text_at(&mx_sb_44, "billing", 340, 40) != NULL);
     CHECK(runs_in(0, 8, 330, 480) >= (int)pod_pet_runs("codex", POD_SCENE_ASK));
+    // The icon and the app's name on the name's line, 24 px after it, the name at the name's size (#5458).
     const max_app_icon_t *icon = max_app_icon_44("orca");
-    const ht_run_t *img = find_rect(340, 104, 44, 44);
+    const ht_run_t *img = find_rect(app_x("billing"), ICON_Y, 44, 44);
     CHECK(icon != NULL && img != NULL && img->bitmap.pixels == icon->rgb565 && img->bitmap.alpha == icon->alpha);
-    const ht_run_t *app = text_at(&mx_rg_30, "Orca", 398, 108);
-    CHECK(app != NULL && app->fg == ht_rgb(DIM) && app->w <= 560);
-    // The app's name alone (decision 8: no age).
+    const ht_run_t *app = text_at(&mx_sb_44, "Orca", app_x("billing") + 56, 40);
+    CHECK(app != NULL && app->fg == ht_rgb(DIM) && app->x + app->w <= 1410);
+    // The app's name alone (decision 8: no age), and nothing in the old app line's face.
     const ht_run_t *thirty[4];
-    CHECK(runs_of(&mx_rg_30, thirty, 4) == 1);
+    CHECK(runs_of(&mx_sb_44, thirty, 4) == 2 && runs_of(&mx_rg_30, thirty, 4) == 0);
 
     // A terminal-host agent (the daemon's `terminal`) draws the drawn `>_` tile where other apps' icons go.
     pod_copy_str(a->host, sizeof a->host, "terminal");
     card_screen(1, 1, 0);
     draw_card(NOW);
     const max_app_icon_t *term = max_app_icon_44("terminal");
-    const ht_run_t *term_img = find_rect(340, 104, 44, 44);
+    const ht_run_t *term_img = find_rect(app_x("billing"), ICON_Y, 44, 44);
     CHECK(term != NULL && term_img != NULL && term_img->bitmap.pixels == term->rgb565
           && term_img->bitmap.alpha == term->alpha);
-    CHECK(text_at(&mx_rg_30, "Terminal", 398, 108) != NULL);
+    CHECK(text_at(&mx_sb_44, "Terminal", app_x("billing") + 56, 40) != NULL);
     // A Harness tab's agent: Harness's real 44 px icon.
     pod_copy_str(a->host, sizeof a->host, POD_APP_HARNESS);
     card_screen(1, 1, 0);
     draw_card(NOW);
-    check_icon(max_app_icon_44(POD_APP_HARNESS), 340, 104);
+    check_icon(max_app_icon_44(POD_APP_HARNESS), app_x("billing"), ICON_Y);
     check_no_h_tile();
     pod_copy_str(a->host, sizeof a->host, "orca");
 
@@ -2963,8 +3127,8 @@ static void test_card_who_icon_app(void)
         pod_copy_str(R[0].where, sizeof R[0].where, wheres[i]);
         card_screen(1, 1, 0);
         draw_card(NOW);
-        CHECK(text_at(&mx_rg_30, "Orca", 398, 108) != NULL && find_rect(340, 104, 44, 44) != NULL);
-        CHECK(runs_of(&mx_rg_30, thirty, 4) == 1);
+        CHECK(text_at(&mx_sb_44, "Orca", app_x("billing") + 56, 40) != NULL);
+        CHECK(find_rect(app_x("billing"), ICON_Y, 44, 44) != NULL && runs_of(&mx_sb_44, thirty, 4) == 2);
     }
 
     // The row's own name and engine win.
@@ -2975,37 +3139,39 @@ static void test_card_who_icon_app(void)
     CHECK(text_at(&mx_sb_44, "fix-login", 340, 40) != NULL && text_run(&mx_sb_44, "billing") == NULL);
     CHECK(runs_in(0, 8, 330, 480) >= (int)pod_pet_runs("claude", POD_SCENE_ASK));
 
-    // A long name stays in its 620 px.
+    // A long name stays in its 620 px, and the app follows what of it is drawn, within the line.
     memset(R[0].name, 'W', sizeof R[0].name - 1);
     R[0].name[sizeof R[0].name - 1] = 0;
     card_screen(1, 1, 0);
     draw_card(NOW);
-    const ht_run_t *names[2];
-    CHECK(runs_of(&mx_sb_44, names, 2) == 1 && names[0]->x == 340 && names[0]->y == 40);
+    const ht_run_t *names[3];
+    CHECK(runs_of(&mx_sb_44, names, 3) == 2 && names[0]->x == 340 && names[0]->y == 40);
     CHECK(names[0]->w <= 620 && ends_with_dots(names[0]->text));
+    CHECK(find_rect(340 + names[0]->w + 24, ICON_Y, 44, 44) != NULL);
+    CHECK(!strcmp(names[1]->text, "Orca") && names[1]->x == 340 + names[0]->w + 24 + 56 && names[1]->x + names[1]->w <= 1410);
 
-    // An agent the model does not hold: its id, no icon, and the app line from x 340; with no where, no line.
+    // An agent the model does not hold: its id, no icon, and its where 24 px after the name; with no where, nothing.
     R[0] = row_of("n1", "zz", "", "", HT_NEED_VOICE, HT_NEED_CARD, "Cursor", "Map XBT to BTC tonight?");
     card_screen(1, 1, 0);
     draw_card(NOW);
     CHECK(text_at(&mx_sb_44, "zz", 340, 40) != NULL);
-    CHECK(find_rect(340, 104, 44, 44) == NULL);
-    CHECK(text_at(&mx_rg_30, "Cursor", 340, 108) != NULL);
+    CHECK(find_rect(app_x("zz"), ICON_Y, 44, 44) == NULL);
+    CHECK(text_at(&mx_sb_44, "Cursor", app_x("zz"), 40) != NULL);
     R[0].where[0] = 0;
     card_screen(1, 1, 0);
     draw_card(NOW);
-    CHECK(runs_of(&mx_rg_30, thirty, 4) == 0);
+    CHECK(runs_of(&mx_sb_44, thirty, 4) == 1);
 
-    // A held agent with no host: no icon, and no line; the row's `where`, when it names one, from x 340.
+    // A held agent with no host: no icon, and no app; the row's `where`, when it names one, 24 px after the name.
     a->host[0] = 0;
     pod_copy_str(R[0].agent, sizeof R[0].agent, "a1");
     card_screen(1, 1, 0);
     draw_card(NOW);
-    CHECK(find_rect(340, 104, 44, 44) == NULL && runs_of(&mx_rg_30, thirty, 4) == 0);
+    CHECK(find_rect(app_x("billing"), ICON_Y, 44, 44) == NULL && runs_of(&mx_sb_44, thirty, 4) == 1);
     pod_copy_str(R[0].where, sizeof R[0].where, "Cursor");
     card_screen(1, 1, 0);
     draw_card(NOW);
-    CHECK(find_rect(340, 104, 44, 44) == NULL && text_at(&mx_rg_30, "Cursor", 340, 108) != NULL);
+    CHECK(find_rect(app_x("billing"), ICON_Y, 44, 44) == NULL && text_at(&mx_sb_44, "Cursor", app_x("billing"), 40) != NULL);
 }
 
 // Decision 12: the Pro's 959 B and 48 lines. The busiest card keeps within the scene's runs at every scroll.
@@ -3026,7 +3192,7 @@ static void test_card_run_budget(void)
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n0");
     pod_copy_str(m.needs.line, sizeof m.needs.line, "Not sent. Try again.");
     draw_card(NOW);
-    const int lines = hits.letter_lines, end = lines * 48 - 192;
+    const int lines = hits.letter_lines, end = lines * 48 - L_WIN_LINE;
     CHECK(lines > 5 && lines <= HT_NEEDS_TEXT_LINES && end > 0);
     CHECK(text_run(&mx_sb_30, "1/3") != NULL && text_run(&mx_sb_34, "Reply") && text_run(&mx_sb_34, "Clarify"));
     for (int scroll = 0; scroll <= end + 11; scroll += 12) {
@@ -4186,6 +4352,9 @@ int main(int argc, char **argv)
     test_page_resting();
     test_hint_row();
     test_page_no_next_column();
+    test_settled_recap_takes_five_rows();
+    test_states_told_apart_without_the_rail();
+    test_a_tap_anywhere_on_the_page_is_talk();
     test_page_long_texts();
     test_page_run_budget();
     test_page_redraw();
@@ -4197,6 +4366,7 @@ int main(int argc, char **argv)
     test_talk_run_budget();
     test_codex_black_twin();
     test_card_two_buttons();
+    test_card_close_near_miss();
     test_card_reply_alone();
     test_card_answer_in();
     test_card_tap_to_open();
