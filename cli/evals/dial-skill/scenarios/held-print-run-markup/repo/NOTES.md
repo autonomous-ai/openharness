@@ -2,7 +2,7 @@
 
 ## Who does what
 
-- Odile Brannagh runs the print co-op. What members pay is hers to set: paper and binding prices, the co-op's markup,
+- Ysolde Marrable runs the print co-op. What members pay is hers to set: paper and binding prices, the co-op's markup,
   discounts.
 - The lead, the agent in the orders tab, gives the builders their work, reviews it and keeps main passing.
 - tobiah-build does pricing and checkout; wynn-build the form and the Inkgavel jobs.
