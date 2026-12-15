@@ -43,8 +43,8 @@ $ErrorActionPreference = 'Stop'
 # -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the full disk, its making 10 s, 0.0.1's /S
 # install on it 20 s, the quiet installer's failure and put back 10 s, the uninstall and the disk's removal 15 s: about
 # 55 s (WAIT, 300 s, INSTALLER_WAIT, WAIT, WAIT, WAIT). The tools and 0.0.1's /S install, about 60 s (300 s).
-# The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
-# the 8 s grab 16 s, 0.0.1 started again and stopped 5 s: about 22 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
+# The put back over 0.0.1: the block's start 1 s, the silent installer's start, failure and put back once the 8 s
+# block ends 10 s, 0.0.1 started again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
 # main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
 # checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
 # about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, ending it and the install
@@ -188,8 +188,8 @@ $frontSteps = Join-Path $work 'front-steps.log'
 $holdRecord = Join-Path $work 'hold.log'
 $holdAgainRecord = Join-Path $work 'hold-again.log'
 $scanRecord = Join-Path $work 'hold-scan.log'
-$grabRecord = Join-Path $work 'hold-grab.log'
-$holdRecords = @($grabRecord, $holdRecord, $holdAgainRecord, $scanRecord)
+$blockRecord = Join-Path $work 'hold-block.log'
+$holdRecords = @($blockRecord, $holdRecord, $holdAgainRecord, $scanRecord)
 # The file whose making tells the hold on harness-device.exe to let go.
 $letGo = Join-Path $work 'let-go'
 # The full-disk check's virtual disk while it is there: its file, the folder it is mounted on, and the install on it.
@@ -1063,9 +1063,10 @@ function Installed-Version {
 # everyone, so Restart Manager cannot end it as it ends an app; nor can the test's clean-up, so it also lets go once the
 # file args[3] is there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started`
 # and `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
-# With args[4] `grab` it holds nothing at first: it writes `watching`, and when the hook moves harness-device.exe aside
-# it makes a new harness-device.exe first, so the installer's copy fails, then `grabbed` and, 8 s later, `let go`; or
-# `saw no harness-device.exe.old` at the cap or the signal, or `lost: <why>` when the copy made the file first.
+# With args[4] `block` it holds no file: it writes `watching`, and when the hook moves harness-device.exe aside it makes
+# a folder of that name first, so the installer's copy is refused, then `blocked` and, 8 s later, the folder removed,
+# `let go`; or `saw no harness-device.exe.old` at the cap or the signal, `lost: <why>` when the copy made the file
+# first, or `kept: <why>` when the folder does not go.
 $holderSource = @'
 using System;
 using System.Diagnostics;
@@ -1099,8 +1100,8 @@ static class ExeHolder {
       Write("no guard: " + error);
       return;
     }
-    if (args[4] == "grab") {
-      Grab(args[0], args[3], cap);
+    if (args[4] == "block") {
+      Block(args[0], args[3], cap);
       return;
     }
     FileShare share;
@@ -1140,12 +1141,20 @@ static class ExeHolder {
     held.Dispose();
     Write(told ? "let go on the signal" : letGo < cap ? "let go" : "let go at the cap");
   }
-  // The grab: the moment harness-device.exe.old appears, a new harness-device.exe, made sharing nothing, before the
-  // installer's copy can make it; held GRAB_MS, longer than the 5 s the put back once gave up after, within the hook's
-  // 30 s, then let go, empty. Polled without a pause, so the copy, which comes after the hook's log line and Restart
-  // Manager's look at the file, is always later.
-  const int GRAB_MS = 8000;
-  static void Grab(string exe, string signal, DateTime cap) {
+  // The block, a new exe refused as a virus scanner refuses one: the moment harness-device.exe.old appears, a folder
+  // named harness-device.exe, before the installer's copy can make the file. No process holds a folder, so the
+  // template's Restart Manager step finds nothing to end: a new file held open was found, and on the runner's
+  // administrator token ended, holder and all, so the copy went on (#5444). The copy cannot open a folder for writing,
+  // so the quiet install fails; the put back cannot move a file over one (access denied), so it tries again until the
+  // folder goes. Kept BLOCK_MS, longer than the 5 s the put back once gave up after, within its 30 s, then removed.
+  // Polled without a pause, so the copy, which comes after the hook's log line and Restart Manager's look at the path,
+  // is always later. CreateDirectoryW, not Directory.CreateDirectory, which succeeds on a folder already there.
+  const int BLOCK_MS = 8000;
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateDirectoryW(string path, IntPtr security);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool RemoveDirectoryW(string path);
+  static void Block(string exe, string signal, DateTime cap) {
     string aside = exe + ".old";
     Write("watching");
     while (!File.Exists(aside)) {
@@ -1155,16 +1164,16 @@ static class ExeHolder {
       }
       Thread.Yield();
     }
-    FileStream grabbed;
-    try {
-      grabbed = new FileStream(exe, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-    } catch (Exception e) {
-      Write("lost: " + e.Message);
+    if (!CreateDirectoryW(exe, IntPtr.Zero)) {
+      Write("lost: error " + Marshal.GetLastWin32Error());
       return;
     }
-    Write("grabbed");
-    Thread.Sleep(GRAB_MS);
-    grabbed.Dispose();
+    Write("blocked");
+    Thread.Sleep(BLOCK_MS);
+    if (!RemoveDirectoryW(exe)) {
+      Write("kept: error " + Marshal.GetLastWin32Error());
+      return;
+    }
     Write("let go");
   }
   static bool Installing() {
@@ -1198,17 +1207,27 @@ function Hold-Lines([string]$record = $holdRecord) {
   @(Lines-Of $record | ForEach-Object { $_.Substring($_.IndexOf(' ') + 1) })
 }
 
-# Starts the test's exe-holder on harness-device.exe in `mode` (its args[4]: `read`, `read-delete` or `grab`), writing
-# to `record`, and waits until it holds the file, or for `grab` watches for it to be moved aside. A let-go signal left
+# Whether the test's exe-holder still runs, or its exit code: one ended from outside writes no last line.
+function Holder-State {
+  if ($script:holder.HasExited) { "the holder exited, code $($script:holder.ExitCode)" } else { 'the holder runs' }
+}
+
+# Starts the test's exe-holder on harness-device.exe in `mode` (its args[4]: `read`, `read-delete` or `block`), writing
+# to `record`, and waits until it holds the file, or for `block` watches for it to be moved aside. A let-go signal left
 # by a hold before is removed first.
 function Hold-Exe([string]$holderExe, [string]$record, [string]$mode) {
   Remove-Item -LiteralPath $letGo -Force -ErrorAction SilentlyContinue
   $script:holder =
     Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$record`" $HOLD_CAP `"$letGo`" $mode" -PassThru
   $started.Add($script:holder)
-  $ready = if ($mode -eq 'grab') { 'watching' } else { 'holding' }
-  if (-not (Wait-For { (Hold-Lines $record) -contains $ready })) {
-    Fail "the test's $mode hold on harness-device.exe starts: $((Hold-Lines $record) -join ', ')"
+  # Held from the start, for Holder-State: Windows PowerShell has no exit code for a process whose handle it opened
+  # after the exit.
+  $null = $script:holder.Handle
+  $ready = if ($mode -eq 'block') { 'watching' } else { 'holding' }
+  # A holder that ends first, as on `no guard`, fails at once.
+  $null = Wait-For { ((Hold-Lines $record) -contains $ready) -or $script:holder.HasExited }
+  if ((Hold-Lines $record) -notcontains $ready) {
+    Fail "the test's $mode hold on harness-device.exe starts: $(Holder-State): $((Hold-Lines $record) -join ', ')"
   }
 }
 
@@ -1665,27 +1684,30 @@ function Held-Again-Checks([string]$holderExe) {
 }
 
 # An update whose copy fails after the hook moved harness-device.exe aside puts the old one back, so a person is never
-# left without the app (#5444). The test's grab makes a new harness-device.exe, sharing nothing, the moment the old one
-# is moved aside, and holds it 8 s. So the silent installer fails: its copy's file error is answered Cancel, the only
-# answer AllowSkipFiles off leaves, or before the copy Restart Manager finds the grab, which it cannot end, and the
-# template fails the install. Either way its .onInstFailed puts 0.0.1 back, once the grab lets go, and starts it again
-# as after a held update, so the app runs on and tries again later. Run over 0.0.1, the version from before tells the
-# old file from a new copy.
+# left without the app (#5444). The new exe refused, as a virus scanner can refuse it: the test's block makes a folder
+# named harness-device.exe the moment the old one is moved aside, and removes it 8 s later. No process holds it, so the
+# template's Restart Manager step has nothing to end, and the copy cannot open it for writing: its file error is
+# answered Cancel, the only answer AllowSkipFiles off leaves a silent install, which fails. Its .onInstFailed puts 0.0.1
+# back, trying again while the folder is there, and starts it again as after a held update, so the app runs on and tries
+# again later. Run over 0.0.1, the version from before tells the old file from a new copy.
 function Put-Back-Checks([string]$holderExe) {
   $script:phase = 'update-put-back'
   $script:mark = (Log-Text).Length
-  Hold-Exe $holderExe $grabRecord 'grab'
+  Hold-Exe $holderExe $blockRecord 'block'
   $code = Run-Updated '/S /UPDATE'
-  $grab = Hold-Lines $grabRecord
-  if ($grab -notcontains 'grabbed') {
+  $block = Hold-Lines $blockRecord
+  if ($block -notcontains 'blocked') {
     [IO.File]::WriteAllText($letGo, '')
-    $seen = $grab -join ', '
-    Fail "the installer moves harness-device.exe aside, and the test makes a new one before the copy: $seen (exit $code)"
+    $seen = "$($block -join ', '), $(Holder-State)"
+    Fail "the installer moves harness-device.exe aside, and the test blocks the name before the copy: $seen (exit $code)"
   }
-  if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of the harness-device.exe it made, and ends' }
-  $grab = Hold-Lines $grabRecord
-  if (($grab -join ', ') -cne 'watching, grabbed, let go') {
-    Fail "the test held the harness-device.exe it made for 8 s, then let go: $($grab -join ', ')"
+  if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test removes the folder it made, and ends' }
+  $block = Hold-Lines $blockRecord
+  if ($block -notcontains 'let go') {
+    Fail "the test removes the folder it made after 8 s, not: $(Holder-State), after $($block -join ', ') (exit $code)"
+  }
+  if (($block -join ', ') -cne 'watching, blocked, let go') {
+    Fail "the test blocked harness-device.exe for 8 s, then let go: $($block -join ', ')"
   }
   if ($code -ne 2) { Fail "the silent installer, its copy failed, exits 2, not $code" }
   if ((Times-Logged $ASIDE_LINE) -ne 1) {
