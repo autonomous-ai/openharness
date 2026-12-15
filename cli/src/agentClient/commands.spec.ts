@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, GOAL_USAGE, goalCommand, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
+import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
@@ -2652,9 +2653,19 @@ describe('harness tell', () => {
     started(h.ledger, 'lead', 'far', 'm2')
     expect(await tellCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(h.err.join('\n')).toBe(MESSAGE_LINES.tell_not_yours)
-    h = harness(d, { record: r.record, others: { m2: far } })
-    expect(await tellCommand(['far', '--', 'x'], h.deps)).toBe(EXIT.refused)
-    expect(h.err.join('\n')).toBe(MESSAGE_LINES.NOT_YOURS)
+    // Another computer's code alone, said in a tell's own words as keySend says a key command's (#5378): never its kind,
+    // parts or words, and a code a tell has no line of in the code's own.
+    for (const [error, line] of [
+      ['NOT_YOURS', MESSAGE_LINES.tell_not_yours],
+      ['RATE_LIMITED', `You told your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`],
+      ['TOO_LONG', `A message holds at most ${LIMITS.text} characters.`],
+      ['MAILBOX_FULL', MESSAGE_LINES.MAILBOX_FULL],
+      ['ODD_CODE', MESSAGE_LINES.REFUSED],
+    ]) {
+      h = harness(d, { record: told({ error, kind: 'too_long' }).record, others: { m2: far } })
+      expect(await tellCommand(['far', '--', 'x'], h.deps), error).not.toBe(EXIT.ok)
+      expect(h.err.join('\n'), error).toBe(line)
+    }
   })
 
   it('wait does not return on the answer to the work before, until the harness takes the new work', async () => {
@@ -3237,6 +3248,22 @@ describe('harness reply to a harness in a pane (a program acting for the person)
     const working = program(d, { record: replied({ error: 'NOT_IDLE', kind: 'not_idle_working' }).record })
     expect(await replyCommand(['kid', '--', 'x'], working.deps)).toBe(EXIT.failed)
     expect(working.err.join('\n')).toBe(MESSAGE_LINES.not_idle_working)
+  })
+
+  it('says another computer\'s refusal by its code alone, in a reply\'s own words (#5378)', async () => {
+    const d = new FakeDaemon(), office = new FakeDaemon('m2')
+    office.frames = [frame('lamp-skill', { engine: 'claude' })]
+    for (const [error, line] of [
+      ['RATE_LIMITED', `Programs replied to your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`],
+      ['TOO_LONG', `A message holds at most ${LIMITS.text} characters.`],
+      ['NOT_IDLE', MESSAGE_LINES.NOT_IDLE],
+      ['ODD_CODE', MESSAGE_LINES.REFUSED],
+    ]) {
+      const h = program(d, { record: replied({ error, kind: 'too_long' }).record, others: { m2: office } })
+      h.deps.machines = async () => [{ machineId: 'm', label: 'studio', current: true }, { machineId: 'm2', label: 'office', current: false }] as never
+      expect(await replyCommand(['--machine', 'office', 'lamp-skill', '--', 'x'], h.deps), error).not.toBe(EXIT.ok)
+      expect(h.err.join('\n'), error).toBe(line)
+    }
   })
 
   it('wait holds the answer to the work before until the harness takes the words', async () => {

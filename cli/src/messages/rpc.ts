@@ -10,7 +10,7 @@ import { localWsTarget } from '../lib/localTransport.js'
 import type { LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
 import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import { pipeWebSocket } from '../lib/windows/pipeClient.js'
-import { codeOf, type Fill, fillOf } from '../lib/knownLine.js'
+import { codeOf, type Fill, fillOf, lineOf } from '../lib/knownLine.js'
 import { pidIn, type UnreachableKind, unreachableKind } from '../lib/unreachable.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { MessageError } from './model.js'
@@ -155,6 +155,18 @@ export function refusalOf(payload: Record<string, unknown>, own: boolean): Refus
   if (own && typeof kind === 'string' && Object.hasOwn(MESSAGE_LINES, kind)) return new RefusedError(kind as MessageLineKind, { code, ...fillOf(payload.fill) })
   const byCode = kindOfCode(code)
   return new RefusedError(own && byCode === 'REFUSED' ? 'own_refused' : byCode, { code })
+}
+
+/** A command's own lines for the codes another computer sends alone, as `KEYS_KIND` is `harness keys`'s: `harness tell`'s
+ *  (tell.ts) and `harness reply`'s (replyLocal.ts). */
+export type CodeLines = Readonly<Record<string, { kind: MessageLineKind; count?: number }>>
+
+/** [error]'s line. Another computer's refusal ([own] false) says only its code, so [lines] word it when they hold it:
+ *  the code's own line would be another command's ("That request did not come from the computer it names." for a tell
+ *  its harness's starter may not give). Anything else keeps its line (#5378). */
+export function lineByCode(error: MessageError, own: boolean, lines: CodeLines): string {
+  const said = !own && error instanceof RefusedError && Object.hasOwn(lines, error.code) ? lines[error.code] : undefined
+  return said ? lineOf(MESSAGE_LINES, said.kind, said.count === undefined ? {} : { count: said.count }) : error.message
 }
 
 export const openMessagesLine = createMessagesLines()

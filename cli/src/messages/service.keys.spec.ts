@@ -453,10 +453,15 @@ describe('harness keys, on the teammate\'s computer', () => {
   it('names the target in its log as this computer names it, never as the command does', async () => {
     const t = setup()
     expect(await t.ask(pressOf({ to: { ...api, name: 'lead-lead' } }), LAPTOP)).toEqual({ state: 'sent' })
-    // A refusal's line too: the pane now runs another engine than the command says.
-    await t.ask(pressOf({ id: 'm0000002', to: { ...api, name: 'lead-lead' }, engine: 'codex' }), LAPTOP)
+    // A refusal's line too: the pane now runs another engine than the command says. Its answer names the harness as this
+    // computer does, never by the name the asking computer sent (#5378).
+    expect(await t.ask(pressOf({ id: 'm0000002', to: { ...api, name: 'lead-lead' }, engine: 'codex' }), LAPTOP))
+      .toEqual({ error: 'CHANGED', detail: 'api-api changed, ask again.' })
     expect(await t.history()).toEqual([expect.objectContaining({ id: 'm0000001', to: [toApi] }),
       expect.objectContaining({ id: 'm0000002', to: [toApi], statuses: [expect.objectContaining({ code: 'CHANGED', reason: 'api-api changed, ask again.' })] })])
+    // A harness this computer has no record of has no name here: a fixed word, never the one the request says.
+    expect(await t.ask(pressOf({ id: 'm0000003', to: { machineId: 'm1', agentId: 'gone', name: 'PEER-WORDS' } }), LAPTOP))
+      .toEqual({ error: 'OTHER_ACCOUNT', detail: 'the teammate is another account\'s.' })
   })
 
   it('answers a command again from what became of it, and never under an id another sender or a message holds', async () => {

@@ -15,6 +15,8 @@
  */
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES } from './messageLines.js'
+import { LIMITS } from './model.js'
+import type { CodeLines } from './rpc.js'
 
 /** The tab id a replied message is kept under. No desk tab has it: ids there are the backend's. */
 export const REPLIED_TAB = 'replied'
@@ -24,6 +26,13 @@ export const PERSON_AGENT_ID = 'person'
 
 /** Said when the person has not allowed it: the program asks them, and starts a new harness if they say no. */
 export const REPLY_OFF_TEXT = lineOf(MESSAGE_LINES, 'REPLY_OFF')
+
+/** A reply's refusal from another of the owner's computers, which sends its code alone: each code a reply's own line
+ *  stands for, in that line (rpc.ts `lineByCode`), as `TELL_BY_CODE` is a tell's (#5378). */
+export const REPLY_BY_CODE: CodeLines = {
+  RATE_LIMITED: { kind: 'reply_rate_limited', count: LIMITS.perSender },
+  TOO_LONG: { kind: 'too_long', count: LIMITS.text },
+}
 
 /** A refusal by its code, which a program reads, and its line's kind in `MESSAGE_LINES` (#5378). */
 export interface ReplyRefusal { code: 'REPLY_OFF' | 'NOT_RUNNING' | 'NOT_IDLE'; kind: 'REPLY_OFF' | 'NOT_RUNNING' | 'not_idle_working' | 'NOT_IDLE' }

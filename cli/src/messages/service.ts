@@ -60,7 +60,7 @@ import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
-import { kindOfCode, MESSAGE_LINES } from './messageLines.js'
+import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -172,6 +172,14 @@ const WHO_IDS = 64
 const ANSWER_MAX = 200 * LIMITS.recipients
 /** What another computer said of one of its harnesses in its answer to `who`, and when it was asked. */
 type Told = { name: string; engine: string; project?: string; branch?: string; at: number }
+/** Another account's refusal through a shared tab whose code's line says when to try again, said in the line that says
+ *  it is handed over again by itself (`tabReason`, #5378). */
+const HANDED_LATER = {
+  MAILBOX_FULL: 'mailbox_full_later',
+  DIRECTORY_UNAVAILABLE: 'directory_unavailable_later',
+  FILE_INCOMPLETE: 'FILE_INCOMPLETE',
+} as const satisfies Readonly<Record<string, MessageLineKind>>
+
 /** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
  *  its reason. A key command's are logged and counted with its keys (keySend.ts, keyPress.ts). */
 const ACCOUNT_REFUSALS = new Map<string, typeof AGENT_MESSAGES_REFUSALS[number]>([['UNKNOWN_RECIPIENT', 'unknown'],
@@ -1726,8 +1734,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** Why a hand-over through a shared tab waits, as the person reads it. */
   function tabReason(error: unknown, sharedTabId: string, machineId: string): string {
-    // The line is the table's, a sentence of its own with its full stop (#5378).
-    if (error instanceof RefusedError) return `${accountName(machineId)}'s computer did not take it: ${error.message} It is handed over again later`
+    // The line is the table's, a sentence of its own with its full stop (#5378). A code whose own line says when to try
+    // again is said in its variant that says it goes again by itself, or its own line when that already does: "Try
+    // again in a moment." would ask the person for what this computer does, and "handed over again" would come twice.
+    if (error instanceof RefusedError) {
+      const later = Object.hasOwn(HANDED_LATER, error.code) ? HANDED_LATER[error.code as keyof typeof HANDED_LATER] : undefined
+      return `${accountName(machineId)}'s computer did not take it: ${later ? lineOf(MESSAGE_LINES, later) : `${error.message} It is handed over again later`}`
+    }
     if (error instanceof MessageError && error.code === 'RELAY_TAKEN') {
       const roster = rosters?.current(sharedTabId)?.roster
       const owner = (roster && accountsIn([roster]).get(roster.owner.accountId)?.name) || 'The shared'
@@ -2292,7 +2305,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!('error' in result)) return { state: 'sent' }
     // Counted here, as `fromAsker` counts it for every other request: the asking computer learns only that it failed.
     if (result.error === 'NOT_YOURS') core.count?.('agent_messages_refused_not_yours')
-    throw keysError(result.error, { name: request.to.name, computer: machineName(self()) })
+    // Named as this computer names its harness, and only one it has: the name in the request is the asking computer's
+    // word. One with no record here is keysFill's fixed word (#5378).
+    const to = { machineId: self(), agentId: request.to.agentId }
+    const name = localAgent(to.agentId) ? namesOf([to]).get(key(to)) : undefined
+    throw keysError(result.error, { ...(name ? { name } : {}), computer: machineName(self()) })
   }
 
   // ── another machine's requests ───────────────────────────────────────────────────────────────────

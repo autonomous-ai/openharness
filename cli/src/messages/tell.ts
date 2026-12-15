@@ -17,13 +17,23 @@
 import type { Ledger, LedgerMember } from '../agentClient/ledger.js'
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES } from './messageLines.js'
-import { cleanEngine, engineName, shown, type Message } from './model.js'
+import { cleanEngine, engineName, LIMITS, shown, type Message } from './model.js'
+import type { CodeLines } from './rpc.js'
 
 /** The tab id a told message is kept under. No desk tab has it: ids there are the backend's. */
 export const TOLD_TAB = 'told'
 
 /** Said when the person has not allowed it: the agent asks them, and retries only after their yes. */
 export const TELL_OFF_TEXT = lineOf(MESSAGE_LINES, 'TELL_OFF')
+
+/** A tell's refusal from another of the owner's computers, which sends its code alone: each code a tell's own line
+ *  stands for, in that line (rpc.ts `lineByCode`). NOT_YOURS there is the starter check's (`tellRefusal`) or the
+ *  relay's record's, and the tell's line is the one its agent can act on (#5378). */
+export const TELL_BY_CODE: CodeLines = {
+  NOT_YOURS: { kind: 'tell_not_yours' },
+  RATE_LIMITED: { kind: 'tell_rate_limited', count: LIMITS.perSender },
+  TOO_LONG: { kind: 'too_long', count: LIMITS.text },
+}
 
 /** A refusal by its code, which a program reads, and its line's kind in `MESSAGE_LINES` (#5378). */
 export interface TellRefusal { code: 'TELL_OFF' | 'NOT_YOURS' | 'NOT_RUNNING'; kind: 'TELL_OFF' | 'tell_not_yours' | 'NOT_RUNNING' }

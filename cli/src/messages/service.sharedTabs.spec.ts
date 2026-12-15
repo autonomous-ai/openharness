@@ -2375,15 +2375,23 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.settle()
     const bob = await bobConnects(t)
     // Its code chooses the line: one this computer knows in that line, any other in the general one.
-    for (const [error, line] of [['NOT_SHARED', 'This computer holds no such shared tab.'], ['ODD', 'That computer refused it.']]) {
+    // A code whose line says when it goes again is told in this computer's own variant of it, which says it is handed
+    // over later: never "Try again in a moment." beside it, nor "handed over again" twice.
+    const reasons = [
+      ['NOT_SHARED', 'Bob\'s computer did not take it: This computer holds no such shared tab. It is handed over again later'],
+      ['ODD', 'Bob\'s computer did not take it: That computer refused it. It is handed over again later'],
+      ['MAILBOX_FULL', 'Bob\'s computer did not take it: Too many messages are waiting on that machine. It is handed over again later.'],
+      ['DIRECTORY_UNAVAILABLE', 'Bob\'s computer did not take it: Harness could not read who is in which tab. It is handed over again later.'],
+      ['FILE_INCOMPLETE', 'Bob\'s computer did not take it: That message\'s file is not whole here yet. It is handed over again once it is.'],
+    ]
+    for (const [error, reason] of reasons) {
       const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })
       await bob.answer('deliver', () => ({ error, detail: OUTSIDE }))
-      const reason = `Bob's computer did not take it: ${line} It is handed over again later`
-      expect(await sending).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
+      expect(await sending, error).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
+      expect(reason.match(/handed over again/g), error).toHaveLength(1)
+      expect(reason, error).not.toContain('Try again')
     }
-    expect((await historyOf(t)).map((m) => m.statuses[0].reason)).toEqual([
-      'Bob\'s computer did not take it: This computer holds no such shared tab. It is handed over again later',
-      'Bob\'s computer did not take it: That computer refused it. It is handed over again later'])
+    expect((await historyOf(t)).map((m) => m.statuses[0].reason)).toEqual(reasons.map(([, reason]) => reason))
     expect(logged.join('\n')).not.toContain('OUTSIDE-WORDS')
     t.service.stop()
   })
