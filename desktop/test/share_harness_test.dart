@@ -1047,7 +1047,7 @@ void main() {
 
   // The dialog's clock, fixed: read from the real one, a run that crossed
   // midnight read today's spans as yesterday's (#5419).
-  final historyNow = DateTime(2026, 12, 15, 0, 0, 1);
+  final historyNow = DateTime(2026, 12, 14, 16);
   testWidgets(
     'opens History',
     (tester) => withClock(Clock.fixed(historyNow), () async {
