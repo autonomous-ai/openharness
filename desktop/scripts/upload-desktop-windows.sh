@@ -53,30 +53,18 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 if [ -n "$BRIDGE" ]; then
   mkdir "$WORK/bridge"
-  # Entries are rewritten with their own names, times, modes and order, so a rerun derives the same bytes and skips
-  # what it uploaded before.
-  python3 - "$DIR" "$WORK/bridge" <<'PY'
-import shutil
-import sys
-import zipfile
-
-folder, out = sys.argv[1:3]
-ROOT = {"Tim.exe": "Harness.exe", "Tim.ico": "Harness.ico"}
-for arch in ("x64", "arm64"):
-    with zipfile.ZipFile(f"{folder}/Tim-windows-{arch}.zip") as source, \
-            zipfile.ZipFile(f"{out}/Harness-windows-{arch}.zip", "w") as target:
-        for info in source.infolist():
-            data = source.read(info)
-            info.filename = ROOT.get(info.filename, info.filename)
-            target.writestr(info, data, compress_type=info.compress_type)
-shutil.copyfile(f"{folder}/Tim-install.exe", f"{out}/harness-install.exe")
-PY
+  # The one rename the update pair runs too. It copies each entry's compressed bytes and fixes every header field, so a
+  # rerun derives the same bytes and skips what it uploaded before.
+  for arch in x64 arm64; do
+    python3 -I "$REPO/desktop/scripts/harness_shaped_zip.py" "$DIR/Tim-windows-$arch.zip" "$WORK/bridge/Harness-windows-$arch.zip"
+  done
+  cp "$DIR/Tim-install.exe" "$WORK/bridge/harness-install.exe"
   FILES+=("$WORK/bridge/Harness-windows-x64.zip" "$WORK/bridge/Harness-windows-arm64.zip" "$WORK/bridge/harness-install.exe")
 fi
 for path in "${FILES[@]}"; do
   name="$(basename "$path")"
   case "$name" in
-    *-windows-*.zip) python3 "$REPO/desktop/scripts/check-windows-zip.py" "$path" "$VERSION" "${name%%-*}" ;;
+    *-windows-*.zip) python3 -I "$REPO/desktop/scripts/check-windows-zip.py" "$path" "$VERSION" "${name%%-*}" ;;
     *)
       [ "$(head -c 2 "$path")" = MZ ] || {
         echo "error: $path is not a Windows program; nothing was uploaded." >&2
@@ -89,7 +77,7 @@ done
 # (a rerun of the release goes on), other bytes fail naming the path and are never overwritten.
 PUT_ONCE="$REPO/scripts/gcs_put_once.py"
 mkdir "$WORK/parts"
-python3 - "$WORK/parts" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "${FILES[@]}" <<'PY'
+python3 -I - "$WORK/parts" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "${FILES[@]}" <<'PY'
 import hashlib
 import json
 import pathlib

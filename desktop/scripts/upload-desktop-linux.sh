@@ -50,7 +50,7 @@ PUT_ONCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/gcs_put_on
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 # Every file is checked, and both parts written, before the first upload, so a bad file uploads nothing.
-python3 - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" "${SHAPES[@]}" <<'PY'
+python3 -I - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" "${SHAPES[@]}" <<'PY'
 import base64
 import hashlib
 import json

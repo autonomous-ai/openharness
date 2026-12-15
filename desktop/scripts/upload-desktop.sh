@@ -237,7 +237,7 @@ NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
 # BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
 # second read racing the first upload, and whichever landed last would drop the other key.
 merge_manifest() {
-  python3 - "$1" "$2" \
+  python3 -I - "$1" "$2" \
     "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" \
     "$DMG_KEY" "$VER" "$DMG_URL" "$DMG_SHA" "$DMG_SIZE" <<'PY'
 import json, sys

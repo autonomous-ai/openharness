@@ -192,6 +192,23 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 step = steps(self.job(job))[self.step(self.job(job), tool)]
                 self.assertIn("${DESKTOP_BRIDGE:-}", step)
 
+    def test_the_bridges_preflight_asks_for_a_passed_update_pair_of_the_release_commit(self):
+        job = self.job("preflight")
+        check = steps(job)[self.step(job, "--check-only")]
+        self.assertIn('[[ -z "${DESKTOP_BRIDGE:-}" ]] || args+=(--update-pair "$GITHUB_SHA")', check)
+        self.assertIn("GH_TOKEN: ${{ github.token }}\n", check)
+        # The token reads runs: the workflow grants actions: read, and the job narrows nothing.
+        text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
+        self.assertRegex(text.split("\njobs:\n", 1)[0], r"(?m)^permissions:\n(?:  .*\n)*  actions: read\b")
+        self.assertNotIn("\n    permissions:", header(job))
+
+    def test_upload_windows_checks_out_every_script_its_upload_runs(self):
+        # The bridge's rename runs there from a sparse checkout: a file left out fails it with "can't open file".
+        upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
+        ran = {f"desktop/scripts/{name}" for name in re.findall(r'"\$REPO/desktop/scripts/([\w.-]+)"', upload)}
+        self.assertIn("desktop/scripts/harness_shaped_zip.py", ran)
+        self.assertLessEqual(ran, checkout(self.job("upload-windows")))
+
     def test_build_windows_names_tims_files_and_signing_keeps_them(self):
         build = self.job("build-windows")
         self.assertIn("-Destination 'windows-release/Tim-windows-${{ matrix.arch }}.zip'", build)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The shared parts of the update-pair check (README.md): the versions, the bridge's Windows zip and the manifest.
+"""The shared parts of the update-pair check (README.md): the versions and the manifest. The bridge's Windows zip is
+the release's own tool's, desktop/scripts/harness_shaped_zip.py.
 
   pair.py versions <vX.Y.Z_desktop>                      prints `old=X.Y.Z` and `new=X.Y.(Z+1)`, one a line
-  pair.py harness-zip <Tim zip> <out zip>                the bridge's Windows zip: Tim.exe and Tim.ico named Harness
   pair.py manifest <os> <arch> <version> <file> <serve folder> <base url> [<signature file>]
   pair.py seed-state <state.json> <token>                puts the run's marker among the app's settings
   pair.py state-keys <state.json> <out>                  writes the names of the settings there now, one a line
@@ -21,7 +21,6 @@ import json
 import re
 import shutil
 import sys
-import zipfile
 from pathlib import Path
 
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -36,8 +35,6 @@ KEYS = {
     ("windows", "x64"): ("desktop-windows-x64",),
     ("windows", "arm64"): ("desktop-windows-arm64",),
 }
-# The only root names an old Windows updater takes. upload-desktop-windows.sh --bridge renames the same two.
-HARNESS_ROOT = {"Tim.exe": "Harness.exe", "Tim.ico": "Harness.ico"}
 
 
 class Refused(Exception):
@@ -52,23 +49,6 @@ def versions(tag):
     old = match.group(1)
     major, minor, patch = (int(part) for part in old.split("."))
     return old, f"{major}.{minor}.{patch + 1}"
-
-
-def harness_zip(source, target):
-    """[source], Tim's Windows zip, again with its launcher and icon named as before Tim; every other entry as it is."""
-    with zipfile.ZipFile(source) as tim:
-        names = [info.filename for info in tim.infolist()]
-        missing = [name for name in HARNESS_ROOT if name not in names]
-        if missing:
-            raise Refused(f"{source} has no {', '.join(missing)} at its root")
-        taken = [name for name in HARNESS_ROOT.values() if name in names]
-        if taken:
-            raise Refused(f"{source} already holds {', '.join(taken)}")
-        with zipfile.ZipFile(target, "w") as harness:
-            for info in tim.infolist():
-                data = tim.read(info)
-                info.filename = HARNESS_ROOT.get(info.filename, info.filename)
-                harness.writestr(info, data, compress_type=info.compress_type)
 
 
 def sha256(path):
@@ -164,9 +144,6 @@ def main(argv):
         elif len(argv) == 2 and argv[0] == "versions":
             old, new = versions(argv[1])
             print(f"old={old}\nnew={new}")
-        elif len(argv) == 3 and argv[0] == "harness-zip":
-            harness_zip(argv[1], argv[2])
-            print(f"pair: {argv[2]} is {argv[1]} with Harness.exe and Harness.ico")
         elif len(argv) in (7, 8) and argv[0] == "manifest":
             document = manifest(*argv[1:])
             entry = next(iter(document.values()))
@@ -174,7 +151,7 @@ def main(argv):
         else:
             print(__doc__.split("\n\n")[1], file=sys.stderr)
             return 2
-    except (Refused, OSError, zipfile.BadZipFile) as error:
+    except (Refused, OSError) as error:
         print(f"pair: {error}", file=sys.stderr)
         return 1
     return 0

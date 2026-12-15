@@ -7,7 +7,8 @@
 # build: N-1 from the release tag's checkout (its launcher from pty, its app, its package-windows.ps1), as that
 # release's version; N from this checkout, the next patch: its launcher from pty (the Windows-only pty/src/desktop the
 # move runs in), its app, its package-windows.ps1, then the bridge's Harness-windows zip (Tim.exe and Tim.ico named
-# Harness, as upload-desktop-windows.sh --bridge renames them), checked by check-windows-zip.py. Unsigned, as a release
+# Harness by desktop/scripts/harness_shaped_zip.py, the tool upload-desktop-windows.sh --bridge runs), checked by
+# check-windows-zip.py. Unsigned, as a release
 # is while WINDOWS_SIGNING is off. Both ask only 127.0.0.1:8899's manifest (DESKTOP_UPDATE_METADATA_URL), which offers N
 # on the old key.
 # run: installs N-1 with its own launcher's --install from the extracted zip, adds the person's shortcuts and one that
@@ -121,7 +122,10 @@ function Build-Pair {
 
   $tim = Build-Install $repo $newVersion 'n'
   $bridge = Join-Path $Out "Harness-windows-$arch.zip"
-  Pair harness-zip $tim $bridge | Write-Output
+  # The release's own rename (upload-desktop-windows.sh --bridge runs the same tool).
+  $renamed = & python -I (Join-Path $desktop 'scripts\harness_shaped_zip.py') $tim $bridge 2>&1
+  if ($LASTEXITCODE -ne 0) { Fail "the bridge's zip could not be made: $renamed" }
+  Write-Output $renamed
   $checked = & python -I (Join-Path $desktop 'scripts\check-windows-zip.py') $bridge $newVersion Harness 2>&1
   if ($LASTEXITCODE -ne 0) { Fail "the bridge's zip is not an install an old updater takes: $checked" }
   Pair manifest windows $arch $newVersion $bridge (Join-Path $Out 'serve') $BaseUrl | Write-Output

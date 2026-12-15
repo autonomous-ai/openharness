@@ -8,6 +8,7 @@ import argparse
 import atexit
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -111,6 +112,36 @@ def require_shape(live, bridge):
                          "must be the bridge (--bridge)")
 
 
+UPDATE_PAIR = "desktop-update-pair.yml"
+
+
+def gh_api(path):
+    result = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise RuntimeError("could not ask GitHub for the update pair's runs: "
+                           + (result.stderr.strip() or f"gh exited {result.returncode}"))
+    return json.loads(result.stdout)
+
+
+def require_update_pair(repository, sha, api=gh_api):
+    """The bridge moves every install from before Tim, so it is released only from a commit whose update pair
+    (.github/workflows/desktop-update-pair.yml) passed: that exact commit, found with one call. Returns the run."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise ValueError(f"--update-pair takes the release's full commit SHA, not {sha!r}")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository or ""):
+        raise ValueError("GITHUB_REPOSITORY names no owner/repository")
+    answer = api(f"repos/{repository}/actions/workflows/{UPDATE_PAIR}/runs?head_sha={sha}&status=success&per_page=10")
+    runs = answer.get("workflow_runs") if isinstance(answer, dict) else None
+    if not isinstance(runs, list):
+        raise ValueError("GitHub's answer about the update pair holds no workflow_runs")
+    for run in runs:
+        if (isinstance(run, dict) and run.get("head_sha") == sha and run.get("status") == "completed"
+                and run.get("conclusion") == "success" and run.get("path") == f".github/workflows/{UPDATE_PAIR}"):
+            return run
+    raise ValueError(f"no successful {UPDATE_PAIR} run for {sha}: the bridge moves every install from before Tim, so it "
+                     "is released only from a commit whose update pair passed; run it on this commit first")
+
+
 def read_parts(directory, version, bridge=False):
     expected = parts_for(bridge)
     files = {path.name for path in directory.glob("*.json")}
@@ -153,15 +184,22 @@ def main(argv=None):
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--allow-initialize", action="store_true", help="only for an explicitly new scratch manifest")
     parser.add_argument("--bridge", action="store_true", help="the bridge release: Tim's keys and, once, the old ones")
+    parser.add_argument("--update-pair", metavar="SHA",
+                        help="with --bridge --check-only: the release commit, which a passed update pair must name")
     args = parser.parse_args(argv)
     if not args.check_only and args.parts is None:
         parser.error("publication requires --parts")
+    if args.check_only and args.bridge and not args.update_pair:
+        parser.error("--bridge --check-only needs --update-pair <the release commit>")
     try:
         version_tuple(args.version)
         if args.check_only:
             live, _ = read_live(args.manifest, args.allow_initialize)
             require_new_version(args.version, live, args.allow_initialize)
             require_shape(live, args.bridge)
+            if args.bridge:
+                run = require_update_pair(os.environ.get("GITHUB_REPOSITORY", ""), args.update_pair)
+                print(f"The update pair passed for {args.update_pair}: run {run.get('id')}, {run.get('html_url')}")
             print(f"Desktop {args.version} is newer than the live manifest")
         else:
             publish(args.manifest, args.version, args.parts, args.allow_initialize, args.bridge)

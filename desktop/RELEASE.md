@@ -76,7 +76,9 @@ the `tim-*` keys, and on the nine `desktop-*` keys with today's file names (`Har
 `Harness-linux-<arch>.AppImage`, `Harness-windows-<arch>.zip`, `harness-install.exe`). Every Harness-shaped package
 holds the same signed bytes as Tim's: the macOS bundle is the same build renamed `Harness.app` (a bundle's folder name
 is outside its signature) and packaged, notarized and stapled on its own; the Linux AppImage is a copy signed for its
-own file name; the Windows zip is Tim's signed zip with its launcher and icon renamed at upload. After the bridge the
+own file name; the Windows zip is Tim's signed zip with its launcher and icon renamed at upload by
+`desktop/scripts/harness_shaped_zip.py`, the rename the update pair runs too. That tool copies each entry's compressed
+bytes and fixes every header field, so a rerun derives the same bytes and `gcs_put_once.py` skips them. After the bridge the
 `desktop-*` keys stay frozen at its version: an install that skips releases still reaches the bridge, moves, and
 follows `tim-*` from then on.
 
@@ -89,12 +91,22 @@ input, so a candidate has its release's shape. The manifest tools hold the line 
 - `publish-desktop-manifest.py` refuses `--bridge` once any `tim-*` key is live (the old keys are frozen), and refuses a
   release without it while the live manifest has `desktop-*` keys and no `tim-*` key (installs from before Tim would be
   left behind). `--check-only` says so in preflight, before anything builds.
+- **The update pair gates the bridge.** Its preflight (`--check-only --bridge --update-pair "$GITHUB_SHA"`) refuses
+  unless `.github/workflows/desktop-update-pair.yml` has a completed, successful run for that exact commit: one GitHub
+  API call (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`) with the workflow's own
+  token and its `actions: read`. It logs the run it found (its id and URL) or why it refused. So run the update pair on
+  the commit the bridge releases (a candidate's branch head, then main's merge commit the tag names) before preparing or
+  tagging it. Releases after the bridge do not ask.
 - Every release must be newer than every `desktop-*` and `tim-*` version live, and `make release-desktop` bumps from the
   highest of them.
 - The bridge's parts are twelve (`harness-*.json` beside Tim's six) and its verification checks eighteen downloads.
 
 **After the bridge**, the next release removes the `DESKTOP_BRIDGE` line and the Harness-shaped code (`--bridge` in the
 tools, `BRIDGE_PARTS`, `BRIDGE_KEYS` and the Harness names in `FILES`). The publisher refuses to release until it does.
+
+**No escape hatch for the old keys.** Nothing here writes a `desktop-*` key again once `tim-*` keys are live: not the
+publisher, not `make upload-desktop`, and no flag or input turns that off. Undoing the bridge, or publishing on the
+old keys after it, is its own reviewed item.
 
 **Order.** The bridge publishes `tim-*` for the first time, so the website's download routes and install script, which
 read only `tim-*`, answer 503 until it is live: release the website after the bridge. `install.ps1 -App` and

@@ -213,16 +213,20 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
+      # The bridge also needs a passed desktop-update-pair.yml run of this exact commit: one call to GitHub, with the
+      # workflow's actions: read (desktop/RELEASE.md, "Tim: the bridge release").
       - name: Reject a version already published or superseded
         env:
           VERSION: ${{ needs.version.outputs.version }}
           METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
+          [[ -z "${DESKTOP_BRIDGE:-}" ]] || args+=(--update-pair "$GITHUB_SHA")
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
             "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}" ${DESKTOP_BRIDGE:-}
       - name: Verify GCS write access
@@ -720,6 +724,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /desktop/scripts/check-windows-zip.py
+            /desktop/scripts/harness_shaped_zip.py
             /desktop/scripts/upload-desktop-windows.sh
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false

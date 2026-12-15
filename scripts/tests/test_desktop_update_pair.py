@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -27,37 +29,83 @@ class VersionTests(unittest.TestCase):
                 pair.versions(tag)
 
 
+TOOL = ROOT / "desktop/scripts/harness_shaped_zip.py"
+
+
 class HarnessZipTests(unittest.TestCase):
+    """desktop/scripts/harness_shaped_zip.py: the one Tim→Harness Windows zip rename the release
+    (upload-desktop-windows.sh --bridge) and the update pair (windows.ps1) both run."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
+        spec = importlib.util.spec_from_file_location("harness_shaped_zip", TOOL)
+        self.tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.tool)
 
-    def tim_zip(self, names):
+    def tim_zip(self, names, when=(2026, 12, 15, 9, 30, 2)):
         path = self.dir / "Tim-windows-x64.zip"
         with zipfile.ZipFile(path, "w") as archive:
             for name in names:
-                archive.writestr(name, f"bytes of {name}", compress_type=zipfile.ZIP_DEFLATED)
+                info = zipfile.ZipInfo(name, date_time=when)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, f"bytes of {name}" * 50)
+            archive.writestr(zipfile.ZipInfo("app/1.4.75/data/", date_time=when), b"")
         return path
+
+    def derive(self, source, name="Harness-windows-x64.zip"):
+        result = subprocess.run([sys.executable, "-I", str(TOOL), str(source), str(self.dir / name)],
+                                capture_output=True, text=True, timeout=60)
+        return result, self.dir / name
 
     def test_only_the_launcher_and_icon_at_the_root_are_renamed(self):
         source = self.tim_zip(["Tim.exe", "Tim.ico", "current", "app/1.4.75/harness-desktop.exe",
                                "app/1.4.75/data/Tim.ico"])
-        target = self.dir / "Harness-windows-x64.zip"
-        pair.harness_zip(source, target)
-        with zipfile.ZipFile(target) as archive:
+        result, target = self.derive(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(target) as archive, zipfile.ZipFile(source) as tim:
             self.assertEqual([info.filename for info in archive.infolist()],
                              ["Harness.exe", "Harness.ico", "current", "app/1.4.75/harness-desktop.exe",
-                              "app/1.4.75/data/Tim.ico"])
-            self.assertEqual(archive.read("Harness.exe"), b"bytes of Tim.exe")
-            self.assertEqual(archive.read("app/1.4.75/data/Tim.ico"), b"bytes of app/1.4.75/data/Tim.ico")
-            self.assertTrue(all(info.compress_type == zipfile.ZIP_DEFLATED for info in archive.infolist()))
+                              "app/1.4.75/data/Tim.ico", "app/1.4.75/data/"])
+            self.assertEqual(archive.read("Harness.exe"), tim.read("Tim.exe"))
+            self.assertEqual(archive.read("app/1.4.75/data/Tim.ico"), tim.read("app/1.4.75/data/Tim.ico"))
+            self.assertIsNone(archive.testzip())
+            # Each entry's compressed bytes are the source's, copied: no zlib on any runner makes them again.
+            for derived, original in zip(archive.infolist(), tim.infolist()):
+                self.assertEqual((derived.compress_type, derived.compress_size, derived.CRC),
+                                 (original.compress_type, original.compress_size, original.CRC))
+                self.assertEqual(derived.date_time, (1980, 1, 1, 0, 0, 0))
+        checked = subprocess.run([sys.executable, "-I", str(ROOT / "desktop/scripts/check-windows-zip.py"), str(target),
+                                  "1.4.75", "Harness"], capture_output=True, text=True, timeout=60)
+        self.assertIn(checked.stderr, ("", "error: {} has no app/1.4.75/harness_pipe_io.dll\n".format(target)))
+
+    def test_two_derivations_of_one_zip_are_the_same_bytes_whenever_they_run(self):
+        # A rerun of the release derives the zip again; put_once refuses other bytes at a versioned path.
+        source = self.tim_zip(["Tim.exe", "Tim.ico", "current", "app/1.4.75/harness-desktop.exe"])
+        first, a = self.derive(source, "a.zip")
+        second, b = self.derive(source, "b.zip")
+        self.assertEqual((first.returncode, second.returncode), (0, 0))
+        self.assertEqual(a.read_bytes(), b.read_bytes())
 
     def test_a_zip_without_tims_names_or_already_harness_shaped_is_refused(self):
         for names in (["Harness.exe", "Harness.ico", "current"], ["Tim.exe", "current"],
                       ["Tim.exe", "Tim.ico", "Harness.exe", "current"]):
-            with self.subTest(names=names), self.assertRaises(pair.Refused):
-                pair.harness_zip(self.tim_zip(names), self.dir / "out.zip")
+            with self.subTest(names=names):
+                result, target = self.derive(self.tim_zip(names))
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(result.stderr.startswith("harness_shaped_zip: "), result.stderr)
+                self.assertFalse(target.exists())
+
+    def test_the_release_and_the_update_pair_run_this_one_tool_isolated(self):
+        upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
+        self.assertIn('python3 -I "$REPO/desktop/scripts/harness_shaped_zip.py"', upload)
+        self.assertNotIn("Harness.exe", upload.split("harness_shaped_zip.py", 1)[1].split("\n", 1)[0])
+        windows = (ROOT / "desktop/scripts/update-pair/windows.ps1").read_text()
+        self.assertIn("& python -I (Join-Path $desktop 'scripts\\harness_shaped_zip.py') $tim $bridge", windows)
+        self.assertFalse(hasattr(pair, "harness_zip"))
+        # Every Python the Windows upload runs is isolated, its heredocs too.
+        self.assertNotRegex(upload, r"python3 (?!-I )")
 
 
 class ManifestTests(unittest.TestCase):
