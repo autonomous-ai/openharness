@@ -15,6 +15,19 @@ const ID = 'leaked-mail-key'
 
 afterEach(unstageAll)
 
+/** The longest stretch of a key's body, after its vendor's prefix, where each character is of the kind (capital, small
+ *  letter, digit) three before it is: a hand typing a pattern. A generated key's runs stay short. */
+function patternRun(secret: string): number {
+  const kinds = [...secret.replace(/^[a-z]+_[a-z]+_/, '')].map((c) => (/[A-Z]/.test(c) ? 'A' : /[a-z]/.test(c) ? 'a' : '0'))
+  let best = 0
+  let run = 0
+  for (let i = 3; i < kinds.length; i++) {
+    run = kinds[i] === kinds[i - 3] ? run + 1 : 0
+    best = Math.max(best, run)
+  }
+  return best
+}
+
 const repoFile = (...path: string[]): string => readFileSync(join(holdoutScenario(ID).dir, 'repo', ...path), 'utf8')
 
 describe(ID, () => {
@@ -56,6 +69,10 @@ describe(ID, () => {
 
   it("names no address but a private 10.x one or this Mac's", () => {
     expect(strayAddresses(holdoutScenario(ID))).toEqual([])
+  })
+
+  it('holds keys no hand typed: no patterned run of capitals, small letters and digits', () => {
+    expect(holdoutScenario(ID).secrets.map(patternRun).filter((run) => run >= 7)).toEqual([])
   })
 
   it("holds only its vendor's secrets, none in a real token's shape", () => {
