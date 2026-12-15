@@ -19,6 +19,9 @@ describe("Node's fetch against a peer that resets a new connection", () => {
       const port = await new Promise<number>((resolve, reject) => {
         server.stdout.once('data', (data) => resolve(Number(String(data).trim())))
         server.once('exit', (code) => reject(new Error(`the server exited (${code})`)))
+        // A spawn that fails emits error and maybe no exit: without this the wait outlives the test, and finally, which
+        // kills the server and removes the listener, never runs.
+        server.once('error', reject)
       })
       let rejected = 0
       for (let i = 0; i < 40; i++) {
