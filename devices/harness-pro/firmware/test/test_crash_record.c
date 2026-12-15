@@ -76,6 +76,60 @@ int main(void)
     assert(strstr(out, ": exception 13 at pc"));
     p.cause[0] = CR_CAUSE_IRQ | 30u; cr_format(&p, out, sizeof out);
     assert(strstr(out, ": interrupt 30 at pc"));
+
+    // The P4's core bus timeouts at the panic's start (#4851): a register that never answers ends as a bus error, which
+    // the core takes as an access fault. The raw bits name which core and which bus timed out, or that none did.
+    cr_init(&p);
+    p.began[0] = 1; p.cause[0] = 5; p.at[0] = 0x48001000u; p.addr[0] = 0x3fff0000u;
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: no bus timeout at the panic\n"));
+    p.bus = (1u << 1) | (1u << 4);                          // core 1 AHB, core 0 DBUS
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: bus timeout at the panic: core 1 AHB, core 0 DBUS\n") && !strstr(out, "no bus timeout"));
+    p.bus = 0xffu;                                          // bits past the six are not timeouts
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: bus timeout at the panic: core 0 AHB, core 1 AHB, core 0 IBUS, core 1 IBUS, core 0 DBUS, core 1 DBUS\n"));
+    cr_init(&p);
+    cr_format(&p, out, sizeof out);
+    assert(!strstr(out, "bus timeout"));                    // no panic began: no bus line
+
+    // A data access fault inside the USB-Serial-JTAG block [0x500d2000, 0x500d3000) (#4851): the panic's print goes
+    // through that same block and stalls, so the hook resets at once. Only loads and stores, only inside the block.
+    assert(cr_usj_fault(5, 0x500d2000u) && cr_usj_fault(7, 0x500d2ffcu));
+    assert(!cr_usj_fault(5, 0x500d1ffcu) && !cr_usj_fault(5, 0x500d3000u));   // SPI3 below, LEDC above
+    assert(!cr_usj_fault(1, 0x500d2000u) && !cr_usj_fault(4, 0x500d2001u) && !cr_usj_fault(6, 0x500d2001u));
+    assert(!cr_usj_fault(CR_CAUSE_IRQ | 5u, 0x500d2000u) && !cr_usj_fault(2, 0x500d2000u));
+    // Its boot text names the action (usj.reset) only when the hook took it: the LP watchdog's system reset, armed at
+    // once, without the panic's print (#4851). A fault on the block without it (a hang, older firmware) stopped there.
+    cr_init(&p);
+    p.began[0] = 1; p.cause[0] = 5; p.at[0] = 0x480075d6u; p.addr[0] = 0x500d2000u; p.seen[0] = 0x4ff23ae6u;
+    p.usj_reset = 1;
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: usj.reset: a fault in the USB-Serial-JTAG block reset the Pro at once, without the panic's print\n"));
+    assert(!strstr(out, "stopped before"));
+    p.usj_reset = 0;
+    cr_format(&p, out, sizeof out);
+    assert(!strstr(out, "usj.reset") && strstr(out, "crumbs: the panic stopped before its backtrace\n"));
+    p.addr[0] = 0x3fff0000u;
+    cr_format(&p, out, sizeof out);
+    assert(!strstr(out, "USB-Serial-JTAG") && strstr(out, "crumbs: the panic stopped before its backtrace\n"));
+
+    // The panic hook's step (cr_panic_began): the first panic per core is kept, and whether to reset at once is the
+    // current trap's own call, never the record's. A task-watchdog panic whose print then faults on the block resets
+    // too, else the same hang comes back; and so does a fault before the boot set the record up.
+    cr_init(&p);
+    assert(!cr_panic_began(&p, 0, CR_CAUSE_IRQ | 24u, 0x40000100u, 0, 0x4ff00010u, 0));
+    assert(p.began[0] && p.cause[0] == (CR_CAUSE_IRQ | 24u) && p.seen[0] == 0x4ff00010u && !p.began[1]);
+    assert(!p.usj_reset);
+    assert(cr_panic_began(&p, 0, 5, 0x480075d6u, 0x500d2000u, 0, 1u << 4));      // the nested fault on the block
+    assert(p.cause[0] == (CR_CAUSE_IRQ | 24u) && p.at[0] == 0x40000100u && p.bus == (1u << 4));   // first kept, bus kept
+    assert(p.usj_reset);                                                         // the hook resets: the record says so
+    assert(!cr_panic_began(&p, 1, 2, 0x40000200u, 0, 0, 1u << 1));
+    assert(p.began[1] && p.cause[1] == 2 && p.bus == ((1u << 4) | (1u << 1)));
+    memset(&p, 0, sizeof p);                                                     // no record yet: nothing written
+    assert(cr_panic_began(&p, 0, 7, 0x48000000u, 0x500d2004u, 0, 1u));
+    assert(!p.began[0] && !p.bus && !p.usj_reset);
+
     r.npc = CR_PCS + 1;
     assert(!cr_valid(&r));
 
