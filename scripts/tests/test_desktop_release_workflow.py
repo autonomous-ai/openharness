@@ -293,6 +293,21 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             "publication-test")} | {"desktop-internal-build.yml:build-macos"})
 
 
+class ManifestWriteCheckoutTests(unittest.TestCase):
+    def test_every_job_that_publishes_macos_checks_out_the_manifest_write(self):
+        # upload-desktop.sh writes its keys through scripts/gcs_manifest.py (#5421), checks them with it before it
+        # uploads, and sources lib/gcs.sh for its hash: a sparse checkout without one fails the macOS publish.
+        upload = (ROOT / "desktop/scripts/upload-desktop.sh").read_text()
+        self.assertIn('MANIFEST_PY="$APP_DIR/../scripts/gcs_manifest.py"', upload)
+        self.assertIn('source "$APP_DIR/../cli/scripts/lib/gcs.sh"', upload)
+        for workflow in ("release-desktop.yml", "desktop-internal-build.yml"):
+            with self.subTest(workflow=workflow):
+                job = jobs((ROOT / ".github/workflows" / workflow).read_text())["build-macos"]
+                self.assertIn("build-macos-variants.py", job)
+                self.assertLessEqual({"scripts/gcs_manifest.py", "scripts/gcs_put_once.py", "cli/scripts/lib/gcs.sh"},
+                                     checkout(job))
+
+
 class InternalBuildWorkflowTests(unittest.TestCase):
     def test_the_internal_build_hands_out_tims_dmg_from_where_the_uploader_packaged_it(self):
         build = jobs((ROOT / ".github/workflows/desktop-internal-build.yml").read_text())["build-macos"]
