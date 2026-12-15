@@ -56,7 +56,7 @@ const RENEWS_MS = 60_000
 const BESIDE_MS = 5 * 60_000
 /** How many go on beside the current one: two in all. */
 const MAX_BESIDE = 1
-const MAX_OUTPUT = 64 * 1024
+export const MAX_OUTPUT = 64 * 1024
 const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
 /** The engines the phone signs in here. */
@@ -76,6 +76,14 @@ const PRINTED_PAGE: Record<SignInEngine, RegExp> = {
  *  colour codes taken out already, each leaving a line break, which ends the page there (#5385). */
 export function printedSignInPageOf(engine: SignInEngine, output: string): string | null {
   return PRINTED_PAGE[engine].exec(output)?.[1] ?? null
+}
+
+/** The page [engine]'s login printed in its whole [output] so far, as read: the whole output, not its last chunk, so a
+ *  colour code split across two chunks is taken out too; each code, from ESC or C1's one-byte CSI, which are taken out
+ *  alike, leaves a line break where it was, so the text after one is not joined to the page (#5385, #5390). The weekly
+ *  pin guard reads the real logins' pages with it (scripts/lib/signInPins.ts, #5412). */
+export function printedPageIn(engine: SignInEngine, output: string): string | null {
+  return printedSignInPageOf(engine, stripVTControlCharacters(output.replace(/[\x1b\x9b]/g, '\n$&')))
 }
 
 /** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.340, 2.1.341, 2.1.345, 2.1.346 and 2.1.347 print
@@ -136,7 +144,7 @@ export const SIGN_IN_PINS = {
 /** Which check refused a page: its characters or its reading as a URL (`form`), its scheme, its host, its path, a
  *  fragment, its client or its redirect. The log names it, never the page, so a page Claude Code or Codex changed is told
  *  from another program's (#5411). `unconfirmed`: Claude's opaque page with no page from BROWSER that passed (#5460). */
-type SignInRefusal = 'form' | 'scheme' | 'host' | 'path' | 'fragment' | 'client' | 'redirect' | 'unconfirmed'
+export type SignInRefusal = 'form' | 'scheme' | 'host' | 'path' | 'fragment' | 'client' | 'redirect' | 'unconfirmed'
 
 /** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else the check that refused it. Each is read
  *  from the engine's mixed output, so another program's line can be caught there, or, Claude's, is whatever
@@ -172,6 +180,17 @@ export function signInPage(engine: SignInEngine, page: string, from: SignInPageF
   const loopback = loopbackRedirectOf(url.href)
   return loopback && loopback.pathname === returns.path && (!returns.ports || (ports ?? returns.ports).includes(Number(loopback.port)))
     ? { page: url.href } : { refused: 'redirect' }
+}
+
+/** [printed], an engine's printed page, as the daemon takes it: put through [signInPage], or Claude Code's opaque page in
+ *  its exact form ([OPAQUE_CLAUDE_PAGE]), taken but `opaque`: it names no login, so it is sent only beside the page BROWSER
+ *  was handed, once that one passed ([EngineSignIns] `look`) (#5460). The weekly pin guard reads pages through it too
+ *  (scripts/lib/signInPins.ts, #5412). */
+export function printedPage(engine: SignInEngine, printed: string, ports?: readonly number[]):
+  { page: string; opaque: boolean } | { refused: SignInRefusal } {
+  if (engine === 'claude' && OPAQUE_CLAUDE_PAGE.test(printed)) return { page: printed, opaque: true }
+  const checked = signInPage(engine, printed, 'printed', ports)
+  return 'refused' in checked ? checked : { page: checked.page, opaque: false }
 }
 
 /** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
@@ -270,7 +289,7 @@ const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCo
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
 /** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
-const LOCAL_PAGE_WAIT_MS = 3_000
+export const LOCAL_PAGE_WAIT_MS = 3_000
 
 export class EngineSignIns {
   private job: Job | null = null
@@ -436,14 +455,10 @@ export class EngineSignIns {
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.state !== 'starting') return
-      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code, from ESC or
-      // C1's one-byte CSI, which are taken out alike, leaves a line break where it was, so the text after one is not
-      // joined to the page (#5385, #5390).
-      const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/[\x1b\x9b]/g, '\n$&')))
+      const printed = printedPageIn(engine, job.output)
       if (!printed) return
       // Claude's opaque page, in its exact form alone: held until BROWSER's page passes ([look]) (#5460).
-      const opaque = engine === 'claude' && OPAQUE_CLAUDE_PAGE.test(printed)
-      const checked = opaque ? { page: printed } : signInPage(engine, printed, 'printed', this.codexPorts)
+      const checked = printedPage(engine, printed, this.codexPorts)
       if ('refused' in checked) return this.refuse(job, checked.refused)
       // Codex's is its localhost page, its only one (#5390).
       if (engine === 'codex') {
@@ -451,7 +466,7 @@ export class EngineSignIns {
         return
       }
       job.codeUrl = checked.page
-      job.opaque = opaque
+      job.opaque = checked.opaque
       job.codeAt = this.now()
     }
     child.stdout?.on('data', read)
