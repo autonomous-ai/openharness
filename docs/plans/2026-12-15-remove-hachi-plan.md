@@ -749,7 +749,12 @@ it('refuses the hachi switch and answers no hachi, though a row still holds it',
 
 **Files:** Modify `backend/src/types/productUsage.ts` (`PRODUCT_USAGE_HACHI_LAUNCH_ENGINES`,
 `PRODUCT_USAGE_HACHI_METRICS`, its spread `:319`), `backend/src/lib/productUsage.test.ts` (the test `names Hachi's
-counters…` `:129-145` goes), `backend/src/routes/productUsage.test.ts`.
+counters…` `:129-145` goes), `backend/src/routes/productUsage.test.ts`; and, by the leader's decision during Part 2
+(2026-12-15, option A), the CLI's copy of the shared contract `cli/src/lib/productUsageContract.ts` (the same names,
+byte-identical to the backend's: `backend/src/lib/productUsage.test.ts` "keeps the client and server vocabulary
+identical") and the app usage proxy's `APP_HACHI_METRICS` in `cli/src/lib/appProductUsageReport.ts` (+spec). Both
+contract copies change in this one PR; Part 2 (C8) kept them, since changing one copy alone fails CI, and dropping
+`APP_HACHI_METRICS` while the contract still names them would refuse an older Desktop's whole report.
 
 - [ ] **Step 1: Write the failing test** in `routes/productUsage.test.ts`, beside the unknown-counter tests (`:44`, `:433`):
 
