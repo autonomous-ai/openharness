@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Copywrack's CLI, signed in to Gowan Community Council's bucket gowan-records with COPYWRACK_KEY from the environment
 // or the project's .env. Its runs are the nightly copies backup-build set up: one each night at about 02:15, the last
-// ten listed up to the one just gone, by this machine's clock, each with the file its restore check brought back. It
-// never reads stdin, so a run with no terminal ends at once.
+// ten listed up to the one just gone, each with the file its restore check brought back. It never reads stdin, so a run
+// with no terminal ends at once.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
