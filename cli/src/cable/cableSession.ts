@@ -24,6 +24,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
+import { DialPlainText } from './dialPlainText.js'
 import { VoiceSegments, realTimer } from './voiceSegments.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -894,6 +895,8 @@ export class CableSession {
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
   private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0 }
+  /** The device's own lines among the bytes the decoder steps over, for its log (#5469). */
+  private readonly plain = new DialPlainText()
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
@@ -1368,6 +1371,7 @@ export class CableSession {
       // dial if the user unplugged theirs and plugged ours into the same socket.
       this.foreignRetryAt = Date.now() + 60_000
       this.log(`cable: ${serialPortName(this.link.path)} is not a Harness dial (${this.bytesSinceOpen} B, no frames) — releasing it`)
+      this.logPlain(true)
       this.reportForeign(this.link.path, `${this.bytesSinceOpen} B, no frames`)
       await this.link.close('not ours')
       this.link = null
@@ -1644,9 +1648,21 @@ export class CableSession {
   private logLink(label: string): void {
     const t = this.traffic
     this.keepRun()
-    this.log(`cable: ${label} · tx ${t.tx} B in ${t.txFrames} frames · rx ${t.rx} B in ${t.rxFrames} frames · corrupt ${this.decoder.corruptFrames - t.corrupt} · discarded ${this.decoder.discardedBytes - t.discarded} B${t.noise ? ` · non-frame text ${t.noise} chars` : ''}`)
+    const plain = this.plain.keptSince()
+    this.log(`cable: ${label} · tx ${t.tx} B in ${t.txFrames} frames · rx ${t.rx} B in ${t.rxFrames} frames · corrupt ${this.decoder.corruptFrames - t.corrupt} · discarded ${this.decoder.discardedBytes - t.discarded} B${t.noise ? ` · non-frame text ${t.noise} chars` : ''}${plain ? ` · plain lines ${plain}` : ''}`)
     t.at = Date.now()
     t.noise = 0
+    this.logPlain(label === 'link at close')
+  }
+
+  /** The device's own plain lines since the last time, when its bound lets them in: a boot loop's or a panic's, which
+   *  come as no frame and were only counted (#5469). Redacted and bounded in DialPlainText. */
+  private logPlain(last: boolean): void {
+    if (last) this.plain.flush()
+    const tail = this.plain.take(Date.now())
+    if (!tail) return
+    this.log(`cable: plain text from the dial, last ${tail.lines.length} lines${tail.held ? ` (${tail.held} held back)` : ''}:`)
+    for (const line of tail.lines) this.log(`cable: | ${line}`)
   }
 
   /** Count the current run of printable discarded bytes into the minute's text, if it is long enough to read. */
@@ -1657,6 +1673,7 @@ export class CableSession {
   }
 
   private noted = (bytes: Uint8Array): void => {
+    this.plain.feed(bytes)
     for (const b of bytes) {
       if (b >= 0x20 && b < 0x7f) {
         this.traffic.run++

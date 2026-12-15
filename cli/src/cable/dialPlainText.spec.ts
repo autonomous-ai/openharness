@@ -1,0 +1,132 @@
+/**
+ * A dial's plain text in its log (#5469): what a boot loop or a panic printed outside frames is kept as the device's own
+ * lines, redacted and bounded; a broken frame's bytes, where a person's words can be, never are.
+ */
+import { describe, expect, it } from 'vitest'
+import { DialPlainText, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR } from './dialPlainText.js'
+
+const feed = (plain: DialPlainText, text: string | Buffer): void => {
+  plain.feed(typeof text === 'string' ? Buffer.from(text, 'latin1') : text)
+}
+
+// One boot of a looping Pro as its console prints it: the ROM, the bootloader, colour-coded log lines and a panic.
+const BOOT = [
+  'ESP-ROM:esp32p4-eco2-20240710',
+  'rst:0xc (SW_CPU_RESET),boot:0x30f (SPI_FAST_FLASH_BOOT)',
+  'load:0x4ff33ce0,len:0x164c',
+  'entry 0x4ff2a3d4',
+  '\x1b[0;32mI (2510) boot: reset reason: software (esp_restart)\x1b[0m',
+  '\x1b[0;33mW (2422) boot: last 4096 bytes of log before that reset follow\x1b[0m',
+  'I (2431) fw: reading /spiffs/config/agents.json for fix-login',
+  'E (2440) cable: owner dev@example.com token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789',
+  "Guru Meditation Error: Core  0 panic'ed (Load access fault). Exception was unhandled.",
+  'MEPC    : 0x480075d6  RA      : 0x48007674',
+  'assert failed: i2s_channel_disable C:\\esp\\idf\\components\\esp_driver_i2s\\i2s_common.c:1234',
+  'Rebooting...',
+].join('\r\n') + '\r\n'
+
+describe('a dial\'s plain text (#5469)', () => {
+  it('keeps a boot loop\'s ROM, log and panic lines, with their kinds and timestamps, and drops a JSON-ish line', () => {
+    const plain = new DialPlainText()
+    feed(plain, BOOT)
+    // A frame of the dial's that arrived broken: its JSON is stepped over as noise, and its words are the person's.
+    feed(plain, '{"t":"turn.send","agentId":"a1","text":"SECRET-TEXT-MARKER ship it"}\n')
+    feed(plain, 'I (2450) pro_cable: agents: 3 "quoted words"\n')
+    const tail = plain.take(0)
+    expect(tail).not.toBeNull()
+    expect(tail!.lines).toEqual([
+      'ESP-ROM:esp32p4-eco2-20240710',
+      'rst:0xc (SW_CPU_RESET),boot:0x30f (SPI_FAST_FLASH_BOOT)',
+      'load:0x4ff33ce0,len:0x164c',
+      'entry 0x4ff2a3d4',
+      'I (2510) boot: reset reason: software (esp_restart)',
+      'W (2422) boot: last 4096 bytes of log before that reset follow',
+      'I (2431) fw: reading <path> for fix-login',
+      'E (2440) cable: owner <email> token <token>',
+      "Guru Meditation Error: Core  0 panic'ed (Load access fault). Exception was unhandled.",
+      'MEPC    : 0x480075d6  RA      : 0x48007674',
+      'assert failed: i2s_channel_disable <path>',
+      'Rebooting...',
+    ])
+    expect(tail!.held).toBe(0)
+    const all = tail!.lines.join('\n')
+    expect(all).not.toContain('SECRET')
+    expect(all).not.toContain('quoted')
+  })
+
+  it('keeps no line of any other shape: prose, a broken frame\'s binary, an over-long line', () => {
+    const plain = new DialPlainText()
+    feed(plain, 'hello there, this is just some words\n')
+    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x01, 0x00, 0x20]), Buffer.from('I (1) x: kept after binary\n')]))
+    feed(plain, 'I (2) tag: ' + 'y'.repeat(600) + '\n')
+    feed(plain, 'Iamnotalog (3) tag: no\n')
+    expect(plain.take(0)!.lines).toEqual(['I (1) x: kept after binary'])
+  })
+
+  it('reads a line split across chunks and a colour code split across them', () => {
+    const plain = new DialPlainText()
+    feed(plain, '\x1b[0;3')
+    feed(plain, '1mE (77) pro')
+    feed(plain, ': fault\x1b[0m\n')
+    expect(plain.take(0)!.lines).toEqual(['E (77) pro: fault'])
+  })
+
+  it('cuts a kept line at 200 characters', () => {
+    const plain = new DialPlainText()
+    feed(plain, 'I (9) tag: ' + 'word '.repeat(60) + '\n')
+    const [line] = plain.take(0)!.lines
+    expect(line.length).toBe(200)
+  })
+
+  it('holds its last lines only, within the line and byte bounds', () => {
+    const plain = new DialPlainText()
+    for (let i = 0; i < 500; i++) feed(plain, `I (${i}) tag: line ${i} ${'z'.repeat(150)}\n`)
+    const { lines } = plain.take(0)!
+    expect(lines.length).toBeLessThanOrEqual(PLAIN_LINES)
+    expect(lines.join('\n').length).toBeLessThanOrEqual(4096)
+    expect(lines[lines.length - 1]).toContain('line 499')
+  })
+
+  it('gives a tail at most once in 10 minutes and 6 times an hour, and counts the ones held back', () => {
+    const plain = new DialPlainText()
+    const hour = 60 * 60_000
+    const takes: number[] = []
+    let held = 0
+    for (let t = 0; t < 2 * hour; t += 60_000) {
+      feed(plain, `E (${t}) boot: loop\n`)
+      const tail = plain.take(t)
+      if (tail) { takes.push(t); held += tail.held }
+    }
+    expect(PLAIN_EVERY_MS).toBe(10 * 60_000)
+    for (let i = 1; i < takes.length; i++) expect(takes[i] - takes[i - 1]).toBeGreaterThanOrEqual(PLAIN_EVERY_MS)
+    for (const t of takes) expect(takes.filter((u) => u > t - hour && u <= t).length).toBeLessThanOrEqual(PLAIN_PER_HOUR)
+    expect(takes.length).toBe(12)
+    // A tail every 10 minutes: the 9 minutes between two were held back, and each is counted on the next tail.
+    expect(held).toBe(11 * 9)
+  })
+
+  it('gives nothing when no line was kept since the last tail', () => {
+    const plain = new DialPlainText()
+    expect(plain.take(0)).toBeNull()
+    feed(plain, 'just words\n')
+    expect(plain.take(0)).toBeNull()
+    feed(plain, 'I (1) t: one\n')
+    expect(plain.take(0)!.lines).toEqual(['I (1) t: one'])
+    expect(plain.take(PLAIN_EVERY_MS)).toBeNull()
+  })
+
+  it('ends the line under way when the port goes, so its last line is not lost', () => {
+    const plain = new DialPlainText()
+    feed(plain, 'I (5) boot: last line with no break')
+    expect(plain.take(0)).toBeNull()
+    plain.flush()
+    expect(plain.take(0)!.lines).toEqual(['I (5) boot: last line with no break'])
+  })
+
+  it('counts the lines kept since it was last asked', () => {
+    const plain = new DialPlainText()
+    feed(plain, 'I (1) t: a\nI (2) t: b\nwords\n')
+    expect(plain.keptSince()).toBe(2)
+    expect(plain.keptSince()).toBe(0)
+  })
+})
