@@ -949,7 +949,9 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
 # The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
 # .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
-EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
+# .node-version is the Node every Node job sets up (test_node_pin.py): a new one is every suite's to pass.
+EVERY_SUITE_FILES = frozenset({
+    "makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules", ".node-version"})
 # A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
 WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
 EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
