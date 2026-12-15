@@ -5,7 +5,7 @@ name: CLI end to end
 # 46958371109 and 47017827062, 2026-12), run one file at a time; until this workflow it ran only on
 # developers' machines, and a full run held a laptop for over an hour. Here it is ten shards on
 # standard Linux runners, free for a public repository: a run holds twelve runners at once, with the
-# macOS full-disk job and the dial's hosts.
+# macOS job (the full-disk tests and the files only macOS runs) and the dial's hosts.
 #
 # The full suite is ADVISORY until it has stayed green, and so it does not run on pull requests.
 # PR CI runs a PR's own e2e files instead (ci.yml's `linux-e2e`, set up through the same action as
@@ -117,10 +117,16 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # The tests that need macOS: a data folder on a small disk image that fills (hdiutil). Opt-in
-  # locally (DISKFULL=1); here on one macOS runner, filtered to those tests alone, a few minutes.
-  e2e-macos-disk:
-    name: e2e (macOS, full disk)
+  # The tests that need macOS, on one macOS runner. First the full-disk tests: a data folder on a small
+  # disk image that fills (hdiutil), opt-in locally (DISKFULL=1), filtered to those tests alone. Then
+  # the files only macOS runs (vitest.e2e.macos.config.ts), which every Linux job skips: sandbox.e2e.ts
+  # went red unseen for a month because no job ran it (#5514). A file whose whole run takes over 3
+  # minutes for one darwin test runs that test alone with -t. src/testing/e2eOsCoverage.spec.ts holds
+  # every file kept off Linux to a list here, the Windows config or a reason.
+  # Timeout: 2 x (4.5 min of the full-disk job's slowest nightly + 4.3 min of these files on a busy
+  # Mac, 2026-12-15) + 10 min for the install and each run's bundle, about 28; at least 30.
+  e2e-macos:
+    name: e2e (macOS)
     if: ${{ !inputs.agent_browser_podman && !inputs.dial_hosts }}
     runs-on: macos-15
     timeout-minutes: 30
@@ -144,11 +150,61 @@ jobs:
         run: >-
           npx vitest run --config vitest.e2e.config.ts e2e/diskfull.e2e.ts e2e/updateHostile.e2e.ts
           -t 'a full disk|an update on a disk that fills'
+      - name: The files only macOS runs
+        if: ${{ !cancelled() }}
+        env:
+          E2E_BUNDLE: '1'
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-daemon-logs
+        run: >-
+          npx vitest run --config vitest.e2e.macos.config.ts
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/files.json"
+      - name: The darwin test of dialAppFilter
+        if: ${{ !cancelled() }}
+        env:
+          E2E_BUNDLE: '1'
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-daemon-logs
+        run: >-
+          npx vitest run --config vitest.e2e.config.ts e2e/dialAppFilter.e2e.ts
+          -t 'app.pick of VS Code runs one open -b com.microsoft.VSCode, and VS Code then settling in front changes nothing on the dial'
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/dialAppFilter.json"
+      - name: The darwin test of enginehomes
+        if: ${{ !cancelled() }}
+        env:
+          E2E_BUNDLE: '1'
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-daemon-logs
+        run: >-
+          npx vitest run --config vitest.e2e.config.ts e2e/enginehomes.e2e.ts
+          -t 'Codex binding does not wait for the optional native discovery cooldown'
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/enginehomes.json"
+      # A file whose every test skips here (no sandbox-exec, a tool missing, a -t name that no longer
+      # matches) reads as a pass, as agent-browser-podman's Podman does: each file of the three runs
+      # must pass a test, and none fail. A test that skips beside a passing one is fine.
+      - name: Every listed file passes a test, none only skipped
+        if: ${{ !cancelled() }}
+        env:
+          RESULTS: ${{ runner.temp }}/e2e-macos
+        run: >-
+          node -e 'const fs = require("node:fs"), path = require("node:path");
+          const runs = fs.readdirSync(process.env.RESULTS).filter((name) => name.endsWith(".json"))
+          .map((name) => JSON.parse(fs.readFileSync(path.join(process.env.RESULTS, name), "utf8")));
+          const files = runs.flatMap((run) => run.testResults);
+          const passedNone = files.filter((file) => !file.assertionResults.some((test) => test.status === "passed")).map((file) => file.name);
+          for (const name of passedNone) console.log("passed no test: " + name);
+          if (files.length === 0 || runs.some((run) => run.numFailedTests > 0) || passedNone.length > 0) process.exit(1)'
+      - name: Preserve the test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-e2e-macos
+          path: ${{ runner.temp }}/e2e-macos/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Preserve the failing tests' daemon logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
-          name: cli-e2e-daemon-logs-macos-disk
+          name: cli-e2e-daemon-logs-macos
           path: ${{ runner.temp }}/e2e-daemon-logs/
           if-no-files-found: ignore
           overwrite: true
