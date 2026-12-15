@@ -4078,7 +4078,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     startsBehind.set(agentId, { at: monotonic(), heard: false })
     if (startsBehind.size > FAILED_KEPT) startsBehind.delete(startsBehind.keys().next().value!)
   }
-  /** Whether that start or working card is of a turn the core told failed before it. */
+  /** Whether that start, or a card after it (`working`: its working cards and its end), is of a turn the core told failed
+   *  before it. */
   const behindEnd = (agentId: string, kind: 'start' | 'working'): boolean => {
     const behind = startsBehind.get(agentId)
     if (!behind) return false
@@ -4160,7 +4161,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!event.subagent) {
       // Read before this card is noted: whether its turn's start was told.
       if (event.kind === 'error') failedAhead(event.agentId)
-      else if (event.kind !== 'processing') startsBehind.delete(event.agentId)
+      else if (event.kind !== 'processing') {
+        // The end of a turn told failed before its start: its start reading and sums came after its failure dropped them,
+        // and a failed turn's must not reach the dial, as in the usual order.
+        if (behindEnd(event.agentId, 'working')) { stats.take(event.agentId); starts.delete(event.agentId) }
+        startsBehind.delete(event.agentId)
+      }
       // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
       else if (behindEnd(event.agentId, 'working')) return
     }
