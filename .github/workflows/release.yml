@@ -207,9 +207,9 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          # THE runtime pin — the managed Node the shipped CLI actually executes on (see the same
-          # pin and its full rationale in ci.yml's `pin` step). Bump the two together, never one.
-          node-version: 24.22.2
+          # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
+          # test_node_pin.py holds every copy a sparse checkout needs (ci.yml's CLI_NODE_VERSION) to it.
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
 
@@ -394,7 +394,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
       - uses: actions/download-artifact@v4
         with:
           pattern: harness-pty-windows-*
@@ -522,7 +522,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:

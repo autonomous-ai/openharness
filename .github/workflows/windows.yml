@@ -97,8 +97,8 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: actions/setup-node@v7
         with:
-          # Same runtime pin as release.yml / ci.yml.
-          node-version: 24.22.2
+          # The runtime pin, the root .node-version.
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
       # The pinned ConPTY payload (pty/scripts/fetch-conpty.ps1): its hash is checked on every run.
@@ -310,7 +310,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      NODE_VERSION: v24.22.2
+      NODE_VERSION: v24.22.3
       CLI_VERSION: 0.0.0-dev.ci${{ github.run_id }}
     steps:
       - uses: actions/checkout@v7
@@ -318,7 +318,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - uses: actions/download-artifact@v4

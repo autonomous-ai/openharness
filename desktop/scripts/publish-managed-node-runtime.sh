@@ -7,13 +7,13 @@
 # production is an explicit METADATA_PATH=harness/runtime/metadata.json, after the staging E2E passes.
 # DRY_RUN=1 downloads and verifies, prints the object paths and touches no bucket.
 #
-# Usage: bash scripts/publish-managed-node-runtime.sh 24.22.2
+# Usage: bash scripts/publish-managed-node-runtime.sh 24.22.3
 set -euo pipefail
 set +x
 
 VERSION="${1:-}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: $0 <Node version, e.g. 24.22.2>" >&2
+  echo "usage: $0 <Node version, e.g. 24.22.3>" >&2
   exit 2
 fi
 
