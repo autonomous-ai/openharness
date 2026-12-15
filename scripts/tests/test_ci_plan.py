@@ -182,8 +182,7 @@ def windows_folder_spec_imports(root):
     """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
     outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
     from cli/, among the files cli/vitest.config.ts includes."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
-               if path}
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
     filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
     imports = {}
@@ -235,8 +234,7 @@ PYTHON_IMPORT = re.compile(r"(?m)^\s*(?:from\s+\.?(\w+)\s+import|import\s+(\w+(?
 def store_checks_files(root):
     """store/tools/'s files, and those store-checks runs (a folder it names: every file in it) or reads by name, through
     those files alone. The scan sees only `../` and root-quoted reads; this follows the reads beside a file too."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z", "--", "store/tools/"], cwd=root,
-                                                       text=True).split("\0") if path}
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z", "--", "store/tools/").split("\0") if path}
 
     def named(name):
         return {path for path in tracked if path == name or path.startswith(name.rstrip("/") + "/")}
@@ -301,8 +299,7 @@ def eye_build_reads(root):
     walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/'s text aside)
     that names another device's, or a tracked Eye symlink that resolves outside the three, fails it."""
     eye, dial, pro = eye_folders(root)
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/firmware"], cwd=root,
-                                      text=True).split("\0")
+    tracked = git_fixture.git(root, "ls-files", "-z", "--", "devices/harness-eye/firmware").split("\0")
     reached = set()
     for path in filter(None, tracked):
         if (root / path).is_symlink():

@@ -17,6 +17,8 @@ import unittest
 from unittest import mock
 import zipfile
 
+import git_fixture
+
 spec = importlib.util.spec_from_file_location("merge_pr", Path(__file__).resolve().parents[1] / "merge-validated-pr.py")
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
@@ -40,9 +42,7 @@ class MergeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "source"
         self.root.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.test")
+        git_fixture.init(self.root)
         (self.root / "source.txt").write_text("base\n")
         (self.root / "cli/src/cable").mkdir(parents=True)
         (self.root / "cli/src/cable/cableSession.ts").write_text("".join(f"line {n}\n" for n in range(1, 6)))
@@ -71,7 +71,7 @@ class MergeTests(unittest.TestCase):
                 self.addCleanup(signal.signal, number, signal.getsignal(number))
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def at_main(self):
         """Checks out main's live commit, clean, as the PM does before each PR; a main this clone lacks stays out."""
@@ -95,14 +95,9 @@ class MergeTests(unittest.TestCase):
         """A commit on main beside the PR, made without touching the checkout, which stays clean."""
         repo = repo or self.root
         index = Path(self.tmp.name) / "main-index"
-        # The identity rides in the env: a repo it commits into, such as a bare origin, has no user config, and CI's
-        # runner has no global identity for git to fall back on.
-        env = dict(os.environ, GIT_INDEX_FILE=str(index), GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
-                   GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test")
 
         def git(*args, stdin=None):
-            return subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, check=True, capture_output=True,
-                                  text=True).stdout.strip()
+            return git_fixture.git(repo, *args, stdin=stdin, env={"GIT_INDEX_FILE": str(index)})
         parent = parent or self.base
         git("read-tree", parent)
         for path, text in files.items():
@@ -818,7 +813,7 @@ class MergeTests(unittest.TestCase):
         self.pr_commit({"cli/src/cable/cableSession.ts": "line 1\nline 2\nline 3\nline 4\nline 5 (PR)\n"})
         main = self.client.actual_base = self.main_commit(
             {"cli/src/cable/cableSession.ts": "line 1 (main)\nline 2\nline 3\nline 4\nline 5\n"})
-        subprocess.run(["git", "merge-tree", "--write-tree", self.head, main], cwd=self.root, check=True, capture_output=True)
+        self.git("merge-tree", "--write-tree", self.head, main)
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "not_merged")
         self.assertIn("cli/src/cable/cableSession.ts", result["error"])
@@ -1276,9 +1271,9 @@ class MergeTests(unittest.TestCase):
     def test_main_missing_locally_is_fetched_from_origin_by_sha(self):
         # The PM fetched origin/main, then main moved again during the CI wait: its commit is not in this clone yet.
         origin = Path(self.tmp.name) / "origin.git"
-        subprocess.run(["git", "clone", "--bare", "-q", str(self.root), str(origin)], check=True, capture_output=True)
+        git_fixture.clone(self.root, origin, "--bare")
         main = self.main_commit({"source.txt": "main\n"}, repo=origin)
-        subprocess.run(["git", "update-ref", "refs/heads/main", main], cwd=origin, check=True, capture_output=True)
+        git_fixture.git(origin, "update-ref", "refs/heads/main", main)
         self.git("remote", "add", "origin", str(origin))
         original = merger.preflight
 

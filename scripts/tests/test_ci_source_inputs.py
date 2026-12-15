@@ -39,7 +39,7 @@ class SourceInputTests(unittest.TestCase):
 
     def sparse(self, paths):
         git_fixture.git(self.root, "sparse-checkout", "set", "--no-cone", "--stdin",
-                        input="".join("/" + path + "\n" for path in paths))
+                        stdin="".join("/" + path + "\n" for path in paths))
 
     def test_process_checkout_removes_unrelated_source_but_keeps_every_declared_input(self):
         self.sparse(inputs.ci.SOURCE_INPUTS["process"])
@@ -100,10 +100,8 @@ class SourceInputTests(unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         clone = Path(outside.name) / "clone"
-        git_fixture.git(outside.name, "clone", "-q", "--filter=blob:none", "--no-checkout", "--depth=1",
-                        self.root.as_uri(), str(clone))
-        # The checkout's lazy fetch starts git's background jobs.
-        git_fixture.quiet(clone)
+        # No checkout yet: its lazy fetch would start git's background jobs before the clone turned them off.
+        git_fixture.clone(self.root.as_uri(), clone, "--filter=blob:none", "--no-checkout", "--depth=1")
         git_fixture.git(clone, "config", "core.sparseCheckout", "true")
         (clone / ".git/info/sparse-checkout").write_text(
             "".join("/" + path + "\n" for path in inputs.ci.SOURCE_INPUTS["process"]))
