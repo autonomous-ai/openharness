@@ -797,7 +797,8 @@ export function startSelfUpdater(opts: {
   // they passed their canary: when the lock was busy (a `harness start` or `harness update`
   // mid-flight), or the canary could not be written, the next tick should try again from there, not
   // from the whole download.
-  let verified: (CliBuild & { entry: string; version: string; canaried: boolean; ptyProtocol: number; node: string | null }) | null = null
+  // `node`: the Node the build moves the daemon to, null to stay, undefined until asked.
+  let verified: (CliBuild & { entry: string; version: string; canaried: boolean; ptyProtocol: number; node: string | null | undefined }) | null = null
   // The manifest's build, when it failed in a way it would fail again, and when it may be tried again.
   let refused: { entry: string; tries: number; until: number } | null = null
   // Said once per version: the check repeats every interval.
@@ -895,11 +896,14 @@ export function startSelfUpdater(opts: {
           refuse(`does not match its manifest (${errorKind(error)})`)
           return
         }
-        verified = { ...build, entry: key, version: entry.version, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: null }
+        verified = { ...build, entry: key, version: entry.version, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: undefined }
       }
       if (halted) return
       if (!verified.canaried) {
-        let next = opts.node ? await nodeToMoveTo(opts.node.ensure, entry.version) : null
+        // Asked once a build. A canary that could not be written (a full disk) is tried again at the next check, and
+        // the Node asked again there fetched its archive each minute while the disk had no room for it.
+        if (verified.node === undefined) verified.node = opts.node ? await nodeToMoveTo(opts.node.ensure, entry.version) : null
+        let next = verified.node
         if (halted) return
         let result = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, next ?? managedNodePath(), verified.inboxBuf)
         if (halted) return
