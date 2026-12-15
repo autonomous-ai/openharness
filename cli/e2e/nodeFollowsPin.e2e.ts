@@ -13,18 +13,18 @@
  *
  * Not on Windows: the archive there is a zip, the master hands over through harness-launch.exe rather than re-execute,
  * which a daemon under test here does not ship, and the processes are read with `ps`; nor on a Node whose copy cannot
- * run (e2e/nodeReferences.e2e.ts).
+ * run (harness/nodeCopy.ts).
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { refuseRosettaNode } from '../src/testing/placeNode.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { copyNode, nodeCopyRuns } from './harness/nodeCopy.js'
 import { atVersion } from './harness/release.js'
 
 const FIRST = '41.1.1'
@@ -34,19 +34,7 @@ const PINNED = 'v24.22.3'
 const KEY = `${process.platform}-${process.arch}`
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 type Row = Record<string, any>
-
-/** Whether a copy of this Node runs by itself (e2e/nodeReferences.e2e.ts): one built against a shared libnode does not. */
-const copies = ((): boolean => {
-  if (process.platform === 'win32') return false
-  refuseRosettaNode()
-  const dir = mkdtempSync(join(tmpdir(), 'harnessd-node-copy-'))
-  try {
-    copyFileSync(process.execPath, join(dir, 'node'), constants.COPYFILE_FICLONE)
-    chmodSync(join(dir, 'node'), 0o755)
-    execFileSync(join(dir, 'node'), ['-e', ''], { stdio: 'ignore', timeout: 20_000 })
-    return true
-  } catch { return false } finally { rmSync(dir, { recursive: true, force: true }) }
-})()
+const copies = nodeCopyRuns()
 
 describe.skipIf(!copies)('an installed Node follows the published pin', { timeout: 600_000 }, () => {
   let scratch = ''
@@ -109,8 +97,7 @@ describe.skipIf(!copies)('an installed Node follows the published pin', { timeou
     const old = join(runtime, `node-${OLD_NODE}-${KEY}`, 'bin', 'node')
     mkdirSync(join(old, '..'), { recursive: true })
     mkdirSync(cli, { recursive: true })
-    copyFileSync(process.execPath, old, constants.COPYFILE_FICLONE)
-    chmodSync(old, 0o755)
+    copyNode(old)
     writeFileSync(join(runtime, 'current-node'), `${old}\n`)
     writeFileSync(join(cli, 'cli.js'), builds.get(FIRST)!)
     writeFileSync(join(cli, 'notify.mjs'), notify)
@@ -236,8 +223,7 @@ describe.skipIf(!copies)('an installed Node follows the published pin', { timeou
   it('moves the daemon to the pinned Node with the next CLI update, an agent mid-turn coming through', async () => {
     const started = Date.now()
     const { runtime, cli, daemon: d, asked, offer } = await installed('moves', (root) => {
-      copyFileSync(process.execPath, join(root, 'bin', 'node'), constants.COPYFILE_FICLONE)
-      chmodSync(join(root, 'bin', 'node'), 0o755)
+      copyNode(join(root, 'bin', 'node'))
     })
     const master = d.pid!
     expect(await running(d)).toBe(FIRST)
@@ -275,8 +261,7 @@ describe.skipIf(!copies)('an installed Node follows the published pin', { timeou
     const { runtime, cli, daemon: d, offer } = await installed('rolls-back', (root, runtimeDir) => {
       const real = join(root, 'libexec', 'harnessd', 'node-real')
       mkdirSync(join(real, '..'), { recursive: true })
-      copyFileSync(process.execPath, real, constants.COPYFILE_FICLONE)
-      chmodSync(real, 0o755)
+      copyNode(real)
       const unpacked = join(runtimeDir, `node-${PINNED}-${KEY}`, 'libexec', 'harnessd', 'node-real')
       writeFileSync(join(root, 'bin', 'node'), `#!/bin/sh\nfor arg in "$@"; do [ "$arg" = "__run" ] && exit 3; done\nexec '${unpacked}' "$@"\n`, { mode: 0o755 })
     })
