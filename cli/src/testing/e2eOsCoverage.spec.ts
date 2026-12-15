@@ -13,11 +13,15 @@
  * any other call such as harness/dialHosts.ts's `dialHost(…)`) is unknown, and an unknown gate keeps no test off Linux.
  * Its limits: a platform read another way (`os.platform()`, inside a function called with arguments, an early `return`
  * in a test) is not seen, nor is a platform's branch inside a test that runs on Linux too.
+ *
+ * It reads cli-e2e.yml's macOS job too, so a step dropped there fails here: the run of the macOS config, and the `-t`
+ * run of each file REASONS filters to its darwin test.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import typescript from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 
 // Read through the alias, the package's proxy runs once rather than at every read (architecture.failureLogs.spec.ts).
 import ts = typescript
@@ -191,6 +195,21 @@ function uncovered(files: ReadonlyMap<string, string>, lists: { macos: readonly 
   const listed: Record<Platform, readonly string[]> = { darwin: lists.macos, win32: lists.windows }
   return [...files].flatMap(([file, source]) => Object.hasOwn(lists.reasons, file) ? []
     : [...offLinuxPlatforms(source)].filter((platform) => !listed[platform].includes(file)).map((platform) => `${file}: ${platform}`))
+}
+
+/**
+ * `e2e-macos: <words>` for each run cli-e2e.yml's macOS job lacks in [workflow]: the macOS config's, and a `-t` run of
+ * each file [reasons] filters to its darwin test.
+ */
+function workflowMisses(workflow: string, reasons: Readonly<Record<string, string>>): string[] {
+  const steps = (parse(workflow) as { jobs?: Record<string, { steps?: Array<{ run?: unknown }> }> }).jobs?.['e2e-macos']?.steps
+  const runs = (steps ?? []).flatMap(({ run }) => typeof run === 'string' ? [run.split(/\s+/)] : [])
+  const config = runs.some((words) => words.some((word, at) => word === '--config' && words[at + 1] === 'vitest.e2e.macos.config.ts'))
+  return [
+    ...config ? [] : ['e2e-macos: --config vitest.e2e.macos.config.ts'],
+    ...Object.keys(reasons).filter((file) => reasons[file] === FILTERED
+      && !runs.some((words) => words.includes(file) && words.includes('-t'))).map((file) => `e2e-macos: ${file} -t`),
+  ]
 }
 
 describe('the e2e files kept off Linux', () => {

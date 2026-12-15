@@ -352,7 +352,8 @@ macOS disk images, with `DISKFULL=1`, then the files only macOS runs (`cli/vites
 a file whose whole run takes over 3 minutes for one darwin test, and whose other tests have no darwin
 branch, runs that test alone with `-t`), and fails when one of those files passes no test.
 `cli/src/testing/e2eOsCoverage.spec.ts` holds every e2e file kept off Linux to the macOS or Windows
-config, or names in its `REASONS` why it is in neither.
+config, or names in its `REASONS` why it is in neither; it reads the job too, which must run the macOS
+config and each file `REASONS` filters with `-t`.
 `e2e-summary` applies the default suite's rule: every
 discovered file exactly once, every shard passing. Its summary records each file's duration;
 `scripts/cli-e2e-durations.py` refreshes the hints from passing runs' summaries, and the summary

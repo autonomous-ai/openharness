@@ -123,7 +123,7 @@ jobs:
   # went red unseen for a month because no job ran it (#5514). A file whose whole run takes over 3
   # minutes for one darwin test, and whose other tests have no darwin branch, runs that test alone
   # with -t. src/testing/e2eOsCoverage.spec.ts holds every file kept off Linux to a list here, the
-  # Windows config or a reason.
+  # Windows config or a reason, and reads this job: its config's step and each filtered file's -t step.
   # Timeout: 2 x (4.5 min of the full-disk job's slowest nightly + 8.1 min of these runs on a busy
   # Mac, 2026-12-15: 4.3 with dialAppFilter's darwin test alone, less its 0.2, plus its whole 4.0)
   # + 10 min for the install and each run's bundle, about 35.
