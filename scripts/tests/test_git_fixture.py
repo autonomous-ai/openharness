@@ -164,6 +164,35 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(sorted(set(named) & set(env)), [])
         self.assertEqual({name: env.get(name) for name in kept}, kept)
 
+    def test_quiet_sets_its_keys_in_the_config_git_reads_whatever_the_layout(self):
+        # A linked worktree or a separate git dir has a .git file, not a folder: its config is not root/config.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        work, separate, bare = (Path(folder.name, name) for name in ("work", "separate.git", "bare.git"))
+        work.mkdir()
+        git_fixture.git(work, "init", "-q", "-b", "main", f"--separate-git-dir={separate}")
+        git_fixture.git(folder.name, "init", "-q", "--bare", str(bare))
+        for root in (work, bare):
+            with self.subTest(root=root.name):
+                git_fixture.quiet(root)
+                config = {key: git_fixture.git(root, "config", "--local", "--default", "unset", "--get", key)
+                          for key in QUIET}
+                self.assertEqual(config, QUIET)
+        self.assertFalse(Path(work, "config").exists())
+
+    def test_a_fixture_repository_takes_no_hook_from_an_inherited_template(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        template, root = Path(folder.name, "template"), Path(folder.name, "root")
+        (template / "hooks").mkdir(parents=True)
+        (template / "hooks/pre-commit").write_text("#!/bin/sh\nexit 1\n")
+        (template / "hooks/pre-commit").chmod(0o755)
+        root.mkdir()
+        with mock.patch.dict(os.environ, GIT_TEMPLATE_DIR=str(template)):
+            git_fixture.init(root)
+        hooks = [path.name for path in (root / ".git/hooks").glob("*") if not path.name.endswith(".sample")]
+        self.assertEqual(hooks, [])
+
     def test_a_failed_git_call_says_what_git_said(self):
         root = self.enterContext(tempfile.TemporaryDirectory())
         git_fixture.init(root)
