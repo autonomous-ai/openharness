@@ -56,7 +56,7 @@ const RENEWS_MS = 60_000
 const BESIDE_MS = 5 * 60_000
 /** How many go on beside the current one: two in all. */
 const MAX_BESIDE = 1
-const MAX_OUTPUT = 64 * 1024
+export const MAX_OUTPUT = 64 * 1024
 const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
 /** The engines the phone signs in here. */
@@ -289,7 +289,7 @@ const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCo
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
 /** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
-const LOCAL_PAGE_WAIT_MS = 3_000
+export const LOCAL_PAGE_WAIT_MS = 3_000
 
 export class EngineSignIns {
   private job: Job | null = null

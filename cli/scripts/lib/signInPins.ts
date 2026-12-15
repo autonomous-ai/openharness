@@ -6,8 +6,8 @@
  * BROWSER page passed, as the daemon sends it only then (#5460). The login is ended once its pages are read, or at the time given. codex-hook-trust.yml
  * runs it in a container with no network (cli/e2e/signInPins/), on the latest Claude Code and Codex from npm.
  */
-import { printedPage, printedPageIn, signInPage, startEngineLogin, type EngineLogin, type SignInEngine,
-  type SignInPageFrom, type SignInRefusal } from '../../src/lib/engineSignIn.js'
+import { LOCAL_PAGE_WAIT_MS, MAX_OUTPUT, printedPage, printedPageIn, signInPage, startEngineLogin, type EngineLogin,
+  type SignInEngine, type SignInPageFrom, type SignInRefusal } from '../../src/lib/engineSignIn.js'
 
 /** A page's result: it passes (`ok`), the check that refused it, or no page came (`none`). Fixed words only. */
 export type PinVerdict = 'ok' | SignInRefusal | 'none'
@@ -23,8 +23,6 @@ export interface PinOptions {
 /** The pages each engine gives on Linux: Claude Code prints its code page and hands BROWSER its localhost one; Codex
  *  prints its localhost page (lib/engineSignIn.ts, #5390). */
 const PAGES: Record<SignInEngine, readonly SignInPageFrom[]> = { claude: ['printed', 'browser'], codex: ['printed'] }
-/** The output kept: a printed page comes in its first lines. */
-const MAX_OUTPUT = 256 * 1024
 const POLL_MS = 50
 
 export async function checkSignInPins(engine: SignInEngine, options: PinOptions): Promise<PinCheck[]> {
@@ -41,9 +39,12 @@ export async function checkSignInPins(engine: SignInEngine, options: PinOptions)
   login.child.once('close', () => { exited = true })
   // Read before the login is done: done takes its folder away, with the BROWSER page in it.
   let pages: (string | null)[] = []
+  // When each page was first read: the daemon waits LOCAL_PAGE_WAIT_MS after the printed page for BROWSER's.
+  const at: (number | null)[] = PAGES[engine].map(() => null)
   try {
     for (;;) {
       pages = PAGES[engine].map(pageOf)
+      pages.forEach((page, i) => { if (page !== null && at[i] === null) at[i] = performance.now() })
       if (pages.every((page) => page !== null) || exited || performance.now() >= deadline) break
       await new Promise((resolve) => setTimeout(resolve, POLL_MS))
     }
@@ -58,8 +59,11 @@ export async function checkSignInPins(engine: SignInEngine, options: PinOptions)
     if ('refused' in checked) return { engine, from, page, verdict: checked.refused }
     return { engine, from, page, verdict: 'opaque' in checked && checked.opaque ? 'unconfirmed' : 'ok' }
   })
-  // Claude Code's opaque printed page passes as the daemon sends it: beside a BROWSER page that passed (#5460).
-  const browser = checks.find((c) => c.from === 'browser')
-  for (const c of checks) if (c.verdict === 'unconfirmed' && browser?.verdict === 'ok') c.verdict = 'ok'
+  // Claude Code's opaque printed page passes as the daemon sends it: beside a BROWSER page that passed, and came within
+  // the daemon's wait after it (#5460).
+  const printedAt = at[PAGES[engine].indexOf('printed')], browserAt = at[PAGES[engine].indexOf('browser')]
+  const browserOk = checks.find((c) => c.from === 'browser')?.verdict === 'ok'
+    && printedAt !== null && browserAt !== null && browserAt - printedAt <= LOCAL_PAGE_WAIT_MS
+  for (const c of checks) if (c.verdict === 'unconfirmed' && browserOk) c.verdict = 'ok'
   return checks
 }

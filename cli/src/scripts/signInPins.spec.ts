@@ -25,7 +25,7 @@ interface Fake { logins: EngineLogin[]; ended: () => boolean }
 
 /** A login that prints `printed` (in chunks, as given) and, for Claude, writes `browser` where its BROWSER would; it
  *  lives on until it is ended. */
-function fake(printed: string[], browser: string | null = null): Fake & { start: (engine: SignInEngine) => EngineLogin } {
+function fake(printed: string[], browser: string | null = null, browserAfterMs = 0): Fake & { start: (engine: SignInEngine) => EngineLogin } {
   const folder = mkdtempSync(join(tmpdir(), 'sign-in-pins-'))
   folders.push(folder)
   const page = join(folder, 'page')
@@ -36,7 +36,7 @@ function fake(printed: string[], browser: string | null = null): Fake & { start:
     let i = 0
     const next = () => { if (i < chunks.length) { process.stderr.write(chunks[i++]); setTimeout(next, 20) } }
     next()
-    ${browser === null ? '' : `require('node:fs').writeFileSync(${JSON.stringify(page)}, ${JSON.stringify(browser + '\n')})`}
+    ${browser === null ? '' : `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(page)}, ${JSON.stringify(browser + '\n')}), ${browserAfterMs})`}
     setInterval(() => {}, 1000)`
   return {
     logins,
@@ -94,6 +94,10 @@ describe('the sign-in pin guard (#5412)', () => {
     const alone = fake(['visit: ' + opaque + '\n'])
     expect((await checkSignInPins('claude', { timeoutMs: 1_500, start: alone.start })).map((c) => [c.from, c.verdict]))
       .toEqual([['printed', 'unconfirmed'], ['browser', 'none']])
+    // BROWSER's page later than the daemon waits for it after the printed one: the daemon refuses the opaque page then.
+    const late = fake(['visit: ' + opaque + '\n'], claudePage('http://localhost:40411/callback'), 3_600)
+    expect((await checkSignInPins('claude', { timeoutMs: 20_000, start: late.start })).map((c) => [c.from, c.verdict]))
+      .toEqual([['printed', 'unconfirmed'], ['browser', 'ok']])
     // Not its exact form (a 42-character key): checked as any printed page, and refused for its client.
     const near = fake(['visit: ' + opaque.slice(0, -1) + '\n'], claudePage('http://localhost:40411/callback'))
     expect((await checkSignInPins('claude', { timeoutMs: 20_000, start: near.start })).map((c) => c.verdict)).toEqual(['client', 'ok'])
