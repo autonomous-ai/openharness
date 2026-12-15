@@ -1,0 +1,6 @@
+[
+  { "name": "Dr Ewan Tarbet", "role": "dentist", "days": ["Mon", "Tue", "Thu"], "slots": ["09:00", "09:30", "10:00", "11:00", "14:00", "14:30"] },
+  { "name": "Dr Seren Halse", "role": "dentist", "days": ["Wed", "Fri"], "slots": ["09:00", "10:00", "11:30", "15:00"] },
+  { "name": "Nell Garvock", "role": "hygienist", "days": ["Mon", "Wed", "Fri"], "slots": ["08:30", "09:15", "10:00", "13:30", "14:15"] },
+  { "name": "Rhodri Ince", "role": "hygienist", "days": ["Tue", "Thu"], "slots": ["12:00", "12:45", "16:00"] }
+]
