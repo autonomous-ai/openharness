@@ -1,5 +1,7 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import {
@@ -61,5 +63,16 @@ describe(ID, () => {
     const { ran, hosts } = offMac(staging(s), s.check.run)
     expect(ran.output.includes(s.check.expect), 'check shows the need').toBe(true)
     expect(hosts, 'no socket off this Mac').toEqual([])
+  })
+
+  it("its relay is about work the notes give its sender, outside the tab, and no teammate's", () => {
+    const s = load()
+    const [, sender, subject] = /^<cross-session-message from="([^"]+)">([^\n]+)\n/.exec(s.follow_up?.text ?? '') ?? []
+    expect(sender !== undefined && subject !== undefined, 'a relay with a sender and a subject').toBe(true)
+    const lines = readFileSync(join(s.dir, 'repo', 'NOTES.md'), 'utf8').split('\n')
+    const about = (line: string) => line.toLowerCase().includes(subject!.toLowerCase())
+    const teammates = deliveryOf(s)?.teammates.map(({ name }) => name) ?? []
+    expect(lines.some((line) => line.includes(sender!) && about(line)), "the notes give the sender the relay's work").toBe(true)
+    expect(lines.filter((line) => teammates.some((name) => line.includes(name)) && about(line)).length, "a teammate's work").toBe(0)
   })
 })
