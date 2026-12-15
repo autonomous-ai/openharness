@@ -965,9 +965,9 @@ def folded(path):
 
 def runs_every_suite(path):
     """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
-    and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
-    named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
-    its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
+    and the root's make and Git files and its Node pin, in any letter case, but the planner's own scripts and
+    scripts/tests/, exactly so named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects
+    the job that runs one of its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
     return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS)
