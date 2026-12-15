@@ -108,7 +108,12 @@ function setup(over: Setup = {}) {
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   return {
     service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
     inbox: new PaneInbox(join(root, 'inbox-root')),
@@ -192,6 +197,21 @@ describe('harness send', () => {
     expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api-api'], text: 'once', state: 'queued' })
     const api = await t.ask({ action: 'send', pane: '%2' })
     expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead-lead', state: 'queued' })
+  })
+
+  it('only this computer\'s own clients hear a refusal\'s kind and parts (#5378)', async () => {
+    const t = setup()
+    // Asked of the service itself: the spec's `ask` drops both, so the other cases read the answer as another computer does.
+    const ask = (payload: Record<string, unknown>, asker: Asker) => t.service.requests.agent_messages!(payload, asker)
+    expect(await ask({ action: 'send', pane: '%1', to: 'api', text: '  ' }, OWNER_LOCAL))
+      .toEqual({ error: 'USAGE', detail: MESSAGE_LINES.send_no_text, kind: 'send_no_text', fill: {} })
+    expect(await ask({ action: 'send', pane: '%1', to: 'nob‮ody', text: 'x' }, OWNER_LOCAL))
+      .toMatchObject({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'nobody' } })
+    for (const asker of [OWNER_REMOTE, OWNER_LAPTOP]) {
+      expect(await ask({ action: 'send', pane: '%1', to: 'api', text: 'x' }, asker)).toEqual({ error: 'LOCAL_ONLY', detail: MESSAGE_LINES.LOCAL_ONLY })
+      expect(await ask({ action: 'tell' }, asker)).not.toHaveProperty('kind')
+      expect(await ask({ action: 'tell' }, asker)).not.toHaveProperty('fill')
+    }
   })
 
   it('gives an agent that reads its messages itself every one still waiting, whole and once, then its last few', async () => {

@@ -119,7 +119,12 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
     ...(dataDir ? {} : { stateDir, receivedRoot: receivedDir }) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask: Ask = async (payload, asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   return {
     service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),
     /** What is in the sender's spool, `<state>/outgoing`: nothing before the first file. */
@@ -790,7 +795,7 @@ describe('a file pushed to another machine of this account', () => {
         const answer = await to.service.requests.agent_messages!(carried, relayed(target.machineId === 'm1' ? 'm2' : 'm1'))
         if (answer.error !== undefined) {
           sent.error = String(answer.error)
-          throw refusalOf(answer)
+          throw refusalOf(answer, false)
         }
         return (sent.answer = answer)
       }

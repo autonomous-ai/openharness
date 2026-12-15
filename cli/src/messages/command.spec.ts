@@ -204,7 +204,7 @@ describe('what harness send prints', () => {
   // code's shape) is still its words, so only a code Harness lists is passed on (#5366).
   it('says an unlisted code as FAILED in --json, and a listed one as it is', async () => {
     const out: string[] = []
-    const refusing = (code: string): Rpc => async () => { throw refusalOf({ error: code }) }
+    const refusing = (code: string): Rpc => async () => { throw refusalOf({ error: code }, false) }
     const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('CALL_18005550100_TO_UNLOCK') })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'That computer refused it.' })
@@ -233,6 +233,18 @@ describe('what harness send prints', () => {
       expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: async () => { throw refusal } }), kind).toBe(1)
       expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: refusal.message })
     }
+  })
+
+  it('harness send hears its own computer\'s refusal in its own line, its parts made again (#5378)', async () => {
+    const out: string[] = [], err: string[] = [], targets: RpcTarget[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    // As rpc.ts reads this computer's daemon's answer: its kind and parts only when the target is its own.
+    const answering = (payload: Record<string, unknown>): Rpc => async (target) => { targets.push(target); throw refusalOf(payload, target.own === true) }
+    expect(await sendCommand(['api'], { ...io, rpc: answering({ error: 'USAGE', kind: 'send_no_text', fill: {} }) })).toBe(1)
+    expect(err.at(-1)).toBe('Write the message: harness send <name> "text"')
+    expect(targets.at(-1)).toMatchObject({ own: true })
+    expect(await sendCommand(['ev‮il', 'x', '--json'], { ...io, rpc: answering({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'ev‮il' } }) })).toBe(1)
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "evil" in your account. harness send lists them.' })
   })
 
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.

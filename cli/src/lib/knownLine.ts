@@ -37,6 +37,19 @@ export type Fill = {
   folder?: Shown
 }
 
+/** The parts another process of ours sent, made again here: a number slot kept only when it is an integer, a name by
+ *  `shownPart` at the name's cap, the longer ones at `SHOWN_LONG_MAX`, anything else dropped. Its parts went through
+ *  JSON, so nothing about them is taken on trust (#5378). */
+export function fillOf(value: unknown): Fill {
+  const fill: Fill = {}
+  if (typeof value !== 'object' || value === null) return fill
+  const said = value as Record<string, unknown>
+  for (const slot of ['status', 'count', 'wait'] as const) if (Number.isInteger(said[slot])) fill[slot] = said[slot] as number
+  if (typeof said.name === 'string') fill.name = shownPart(said.name, SHOWN_NAME_MAX)
+  for (const slot of ['names', 'path', 'folder'] as const) if (typeof said[slot] === 'string') fill[slot] = shownPart(said[slot], SHOWN_LONG_MAX)
+  return fill
+}
+
 const SLOT = /\{(status|count|wait|name|names|path|folder)\}/g
 
 /** [lines][kind], each slot filled from its own field of [fill]: a number when it is an integer, a `Shown` when it is

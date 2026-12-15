@@ -142,7 +142,12 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages(payload, asker)
+    return answer
+  }
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
   return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, listeners, notices, rpcCalls, identity, phone, settle, delivered, deliveryIds,
     deliveryEvent: (event: TurnDelivery) => { for (const l of heard) l(event) }, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }

@@ -3216,8 +3216,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           default: return unknownAction()
         }
       }).catch((error: unknown) => {
+        // This computer's own clients (`harness send`, `tell`, `reply`) rebuild the line from its kind and parts (rpc.ts
+        // `refusalOf`); another computer hears the code alone, so neither leaves it (#5378).
         const answer = error instanceof MessageError
-          ? { error: error.code, detail: error.message }
+          ? { error: error.code, detail: error.message, ...(asker.local ? { kind: error.kind, fill: error.fill } : {}) }
           : { error: 'MESSAGES_UNAVAILABLE', detail: 'Agent Messages are unavailable right now. Nothing was sent.' }
         // A file a pane here was refused to send: its measure, by its code alone (files.ts `fileLog`).
         const fileRefused = asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))

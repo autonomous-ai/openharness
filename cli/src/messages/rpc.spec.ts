@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { fillOf, SHOWN_LONG_MAX, SHOWN_NAME_MAX, shownPart } from '../lib/knownLine.js'
 import { refusedLineText } from '../lib/localJsonLimit.js'
 import { listenLocalSocket, localSocketPath, pipeProofOf } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
 import { MESSAGE_LINES } from './messageLines.js'
+import type { MessageError } from './model.js'
 import { createMessagesRpc, messagesRpc, NotSentError, openMessagesLine, RefusedError } from './rpc.js'
 
 type Behave = (ws: WebSocket, frame: { type: string; payload: Record<string, unknown> }) => void
@@ -157,6 +159,44 @@ describe('one Agent Messages request through the daemon', () => {
       expect(refused, error).toMatchObject({ code, message })
       expect(JSON.stringify({ ...(refused as object), message: (refused as Error).message }), error).not.toContain('OUTSIDE-WORDS')
     }
+  })
+
+  it('this computer\'s own daemon\'s refusal keeps its line, each part made again (#5378)', async () => {
+    const refusing = (payload: Record<string, unknown>): Behave => (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, detail: 'OUTSIDE-WORDS-5378', ...payload } }))
+    }
+    const asked = (own: boolean) => messagesRpc(target({ own }), { action: 'send' }).catch((failure: unknown) => failure)
+    behave = refusing({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'bo‮b', count: '7' } })
+    const own = await asked(true)
+    expect(own).toBeInstanceOf(RefusedError)
+    expect(own).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', message: 'No harness named "bob" in your account. harness send lists them.' })
+    // A string where a number goes is no number: the part is dropped, never shown.
+    expect((own as MessageError).fill).toEqual({ name: 'bob' })
+    // Another computer's answer is told by its code alone, whatever kind and parts it says.
+    expect(await asked(false)).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'REFUSED', message: 'That computer refused it.', fill: {} })
+    // A newer daemon's kind this CLI lacks: its code's own line, here the general one.
+    behave = refusing({ error: 'UNKNOWN_RECIPIENT', kind: 'kind_of_a_newer_daemon', fill: { name: 'bob' } })
+    expect(await asked(true)).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'REFUSED', message: 'That computer refused it.' })
+    behave = refusing({ error: 'NOT_SHARED', kind: 'toString', fill: {} })
+    expect(await asked(true)).toMatchObject({ code: 'NOT_SHARED', kind: 'NOT_SHARED', message: 'This computer holds no such shared tab.' })
+  })
+
+  it('this computer\'s own daemon\'s name is cleaned and cut at 200 in its line (#5378)', async () => {
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: `‮${'x'.repeat(300)}` } } }))
+    }
+    const refused = await messagesRpc(target({ own: true }), { action: 'send' }).catch((failure: unknown) => failure) as MessageError
+    expect(refused.message).toBe(`No harness named "${'x'.repeat(SHOWN_NAME_MAX - 1)}…" in your account. harness send lists them.`)
+    expect(refused.message).not.toContain('‮')
+  })
+
+  it('every part a line takes is made again, a number only when an integer (#5378)', () => {
+    expect(fillOf({ status: 404, count: 7, wait: 3, name: 'a‮b', names: 'c or d', path: `/${'p'.repeat(2000)}`, folder: '/tmp​/', other: 'x' }))
+      .toEqual({ status: 404, count: 7, wait: 3, name: 'ab', names: 'c or d', path: shownPart(`/${'p'.repeat(2000)}`, SHOWN_LONG_MAX), folder: '/tmp/' })
+    expect(fillOf({ status: '404', count: 1.5, wait: NaN, name: 7, names: null, path: {}, folder: ['x'] })).toEqual({})
+    for (const value of [undefined, null, 'x', 7, ['a']]) expect(fillOf(value)).toEqual({})
   })
 
   it('a machine the relay refuses keeps a code, never words (#5378)', async () => {

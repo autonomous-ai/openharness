@@ -211,7 +211,12 @@ function setup(over: Setup = {}) {
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   /** What became of a message for one recipient, as this computer's log keeps it. */
   const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)
     .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)

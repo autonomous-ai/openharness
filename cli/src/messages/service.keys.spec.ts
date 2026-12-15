@@ -181,7 +181,12 @@ function setup(over: Setup = {}) {
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   const history = async (tabId = 'app') => (await ask({ action: 'history', tabId })).messages as Array<Record<string, unknown>>
   const frames = () => windows.filter((f) => f.type === 'messages_changed').map((f) => f.payload)
   return { service, ask, history, frames, pressKeys, count, rpcCalls, pressTimes, tabs, stateDir, tick: (ms: number) => { clock += ms } }
@@ -193,7 +198,7 @@ function pair(over: Setup = {}) {
   const m2 = setup({ ...over, machineId: 'm2', agents: M2_AGENTS })
   const m1 = setup({ ...over, rpc: async (_target, payload) => {
     const answer = await m2.ask(payload, STUDIO)
-    if (answer.error !== undefined) throw refusalOf(answer)
+    if (answer.error !== undefined) throw refusalOf(answer, false)
     return answer
   } })
   return { m1, m2 }

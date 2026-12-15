@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, GOAL_USAGE, goalCommand, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
+import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
@@ -2538,11 +2539,12 @@ describe('a cloud harness (#1444)', () => {
 })
 
 describe('harness tell', () => {
-  const told = (over: { state?: string; error?: string } = {}) => {
+  const told = (over: { state?: string; error?: string; kind?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw refusalOf({ error: over.error })
+      // As rpc.ts reads the answer: the daemon's kind and parts only from this computer's own.
+      if (over.error) throw refusalOf({ error: over.error, kind: over.kind }, target.own === true)
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -2631,6 +2633,21 @@ describe('harness tell', () => {
     expect(await tellCommand(['kid', '--json', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(JSON.parse(h.out.join('\n'))).toMatchObject({ error: 'NOT_YOURS', code: 'NOT_YOURS' })
     expect(h.ledger.toldBy({ machineId: 'm', agentId: 'lead' }, { machineId: 'm', agentId: 'kid' })).toBeNull()
+  })
+
+  it('says this computer\'s refusal in its own line, another computer\'s by its code alone (#5378)', async () => {
+    const d = new FakeDaemon(), far = new FakeDaemon('m2')
+    d.frames = [frame('lead', { engine: 'claude' }), frame('kid')]
+    far.frames = [frame('far')]
+    const r = told({ error: 'NOT_YOURS', kind: 'tell_not_yours' })
+    let h = harness(d, { record: r.record, others: { m2: far } })
+    started(h.ledger, 'lead', 'kid')
+    started(h.ledger, 'lead', 'far', 'm2')
+    expect(await tellCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
+    expect(h.err.join('\n')).toBe(MESSAGE_LINES.tell_not_yours)
+    h = harness(d, { record: r.record, others: { m2: far } })
+    expect(await tellCommand(['far', '--', 'x'], h.deps)).toBe(EXIT.refused)
+    expect(h.err.join('\n')).toBe(MESSAGE_LINES.NOT_YOURS)
   })
 
   it('wait does not return on the answer to the work before, until the harness takes the new work', async () => {
@@ -3129,11 +3146,12 @@ describe('the tell and reply of an agent another agent started, with no starter 
 })
 
 describe('harness reply to a harness in a pane (a program acting for the person)', () => {
-  const replied = (over: { state?: string; error?: string } = {}) => {
+  const replied = (over: { state?: string; error?: string; kind?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw refusalOf({ error: over.error })
+      // As rpc.ts reads the answer: the daemon's kind and parts only from this computer's own.
+      if (over.error) throw refusalOf({ error: over.error, kind: over.kind }, target.own === true)
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -3208,6 +3226,10 @@ describe('harness reply to a harness in a pane (a program acting for the person)
     expect(await replyCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(h.err.join('\n')).toContain('Programs may not give more work')
     expect(h.ledger.toldBy({ machineId: 'm', agentId: 'person' }, { machineId: 'm', agentId: 'kid' })).toBeNull()
+    // This computer's own daemon's line, rebuilt from its kind (#5378).
+    const working = program(d, { record: replied({ error: 'NOT_IDLE', kind: 'not_idle_working' }).record })
+    expect(await replyCommand(['kid', '--', 'x'], working.deps)).toBe(EXIT.failed)
+    expect(working.err.join('\n')).toBe(MESSAGE_LINES.not_idle_working)
   })
 
   it('wait holds the answer to the work before until the harness takes the words', async () => {

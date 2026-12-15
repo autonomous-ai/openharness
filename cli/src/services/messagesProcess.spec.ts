@@ -293,7 +293,7 @@ describe('Agent Messages in its own process', () => {
         'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks']
       for (const action of ACTIONS) {
         expect(await options.requests.agent_messages!({ action, tabId: 'app', sharedTabId: 'a1b2c3d4e5f6a1b2c3d4e5f6' }, OWNER), action)
-          .toEqual({ error: 'DAEMON_TOO_OLD', detail: CORE_TOO_OLD_TEXT })
+          .toEqual({ error: 'DAEMON_TOO_OLD', detail: CORE_TOO_OLD_TEXT, kind: 'DAEMON_TOO_OLD', fill: {} })
       }
       expect(CORE_TOO_OLD_TEXT).toContain('restart')
       expect(CORE_TOO_OLD_TEXT).not.toMatch(/`/)

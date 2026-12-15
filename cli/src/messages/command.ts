@@ -428,7 +428,8 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   const owner = (deps.owner ?? paneOwner)(pane)
   let machineId = readAuthSession()?.machineId ?? env.ADAPTER_COMPUTER_ID ?? ''
   if (!machineId) try { machineId = readFileSync(env.ADAPTER_COMPUTER_ID_FILE, 'utf8').trim() } catch { /* asked below */ }
-  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId }
+  // The pane's own daemon, on this computer: its refusal is told in its own line (rpc.ts `refusalOf`).
+  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId, own: true }
   try {
     const reply = await (command.exchange?.(args, pane, target)
       ?? (deps.rpc ?? messagesRpc)(target, command.payload(args, pane), command.timeoutMs))

@@ -10,9 +10,9 @@ import { localWsTarget } from '../lib/localTransport.js'
 import type { LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
 import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import { pipeWebSocket } from '../lib/windows/pipeClient.js'
-import { codeOf, type Fill } from '../lib/knownLine.js'
+import { codeOf, type Fill, fillOf } from '../lib/knownLine.js'
 import { pidIn, type UnreachableKind, unreachableKind } from '../lib/unreachable.js'
-import { kindOfCode, type MessageLineKind } from './messageLines.js'
+import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { MessageError } from './model.js'
 
 /** The machine answered, and its answer was a refusal: told apart from a machine that could not be asked, so that a
@@ -24,7 +24,14 @@ export class RefusedError extends MessageError {}
  *  it asked was done. Told apart from a line that failed after the request went, whose work may be done (keySend.ts). */
 export class NotSentError extends MessageError {}
 
-export interface RpcTarget { port: number; machineId: string; dataDir?: string; signal?: AbortSignal }
+export interface RpcTarget {
+  port: number
+  machineId: string
+  dataDir?: string
+  signal?: AbortSignal
+  /** The machine asked is this computer's own: its daemon is our code, so its refusal's kind and parts are its line. */
+  own?: boolean
+}
 export type Rpc = (target: RpcTarget, payload: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>
 
 /** A line to one machine's daemon, open once that machine is selected. */
@@ -109,7 +116,7 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
           if (request) {
             waiting.delete(frame.payload.requestId)
             clearTimeout(request.timer)
-            if (frame.payload.error) request.failed(refusalOf(frame.payload))
+            if (frame.payload.error) request.failed(refusalOf(frame.payload, target.own === true))
             else request.answered(frame.payload)
           }
         } catch { end('INVALID_RESPONSE') }
@@ -131,10 +138,13 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
   })
 }
 
-/** A daemon's refusal, told by its code alone in this computer's words: its `detail` is another program's text, and a
- *  code that could be words is `REFUSED` (#5378). */
-export function refusalOf(payload: Record<string, unknown>): RefusedError {
+/** A daemon's refusal, in this computer's words: its `detail` is never shown, and a code that could be words is
+ *  `REFUSED`. This computer's own daemon ([own]) is our code, so a kind it names that this table holds is its line, each
+ *  part made again; any other daemon's, or a kind this build lacks (a newer daemon's), is told by its code alone (#5378). */
+export function refusalOf(payload: Record<string, unknown>, own: boolean): RefusedError {
   const code = codeOf(payload.error, 'REFUSED')
+  const { kind } = payload
+  if (own && typeof kind === 'string' && Object.hasOwn(MESSAGE_LINES, kind)) return new RefusedError(kind as MessageLineKind, { code, ...fillOf(payload.fill) })
   return new RefusedError(kindOfCode(code), { code })
 }
 

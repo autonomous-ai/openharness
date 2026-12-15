@@ -1267,7 +1267,9 @@ async function replyInPane(s: Setup, o: Opened, t: Target, text: string, at: str
   if (listedStateOf(t.frame) === 'starting') throw new AgentClientError('NOT_IDLE', `${name} is starting: wait for it, then reply.`)
   if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting on a question or a permission, which the person answers, or any harness of your account with harness keys.`)
   let reply: Record<string, unknown>
-  try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
+  // This computer's own daemon's refusal keeps its line; another computer's is told by its code (rpc.ts `refusalOf`).
+  const own = t.machineId === o.where.machineId
+  try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
     if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
     throw error
   }
@@ -1387,7 +1389,8 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ? { action: 'tell', pane: s.pane, machine: o.machine, agentId: t.frame.id, text }
         : { action: 'tell', from: { machineId: caller.machineId, agentId: caller.agentId }, machine: o.machine, agentId: t.frame.id, text }
       let reply: Record<string, unknown>
-      try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, payload, 20_000) } catch (error) {
+      // `here`: this computer's own daemon, whose refusal keeps its line (rpc.ts `refusalOf`).
+      try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: here }, payload, 20_000) } catch (error) {
         if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
         throw error
       }
