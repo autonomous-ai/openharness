@@ -1902,7 +1902,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
   /** Each outside agent's last prompt by the person, or by the dial for them, on the monotonic clock, oldest first. */
   const prompted = new Map<string, number>()
-  /** At most PRESENT_MS before [now], and not after it: a wall clock set back since reads not present. */
+  /** At most PRESENT_MS before [now], and not after it. */
   const recent = (at: number | undefined, now: number): boolean => at !== undefined && at <= now && now - at <= PRESENT_MS
   /** The person prompted it lately, its own app is known and is the one in front, and the dial that moved last shows it:
    *  of five agents in one app, only the one the person is on. */

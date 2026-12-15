@@ -20,10 +20,10 @@
  * - a block the engine lost: its end told once, when the hold goes quiet;
  * - a late report holds the end until it comes; no report: told at 6 s, and the session no longer waited for; a
  *   session that never reported rests on the grace, as before;
- * - a Harness agent's yes, its report after its turn's done as Claude Code's reader ends the turn first: its continuation's
- *   notice rings with its tile on screen, and its next stop, inside the once rule, is still reminded of its open card. The fake engine runs no plugin hook and continues on no
- *   block, so a turn sent to the agent stands in for its continuation, which reaches the devices as one does: its first
- *   card after the yes, and its done.
+ * - a Harness agent's yes, its report after its turn's done as Claude Code's reader ends the turn first: its
+ *   continuation's notice rings with its tile on screen, and its next stop, inside the once rule, is still reminded of
+ *   its open card. The fake engine runs no plugin hook and continues on no block, so a turn sent to the agent stands in
+ *   for its continuation, which reaches the devices as one does: its first card after the yes, and its done.
  * The reminder of open cards (docs/plans/2026-12-08-dial-needs-list-design.md, section 2): a card from an earlier turn
  * and a question at one stop print one line, the yes then the reminder; a stop with an open card and no question gets
  * the reminder alone, once in 30 minutes; a turn that rang or ran `--done` gets none, and the devices' word for each.
