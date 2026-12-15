@@ -310,6 +310,15 @@ describe('Autonomous device local-agent service', () => {
       expect(status.openQuestion).toEqual({ requestId: 'q', questions: [] })
     })
 
+  // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+  it('opens no question for a dialog the engine waits on', async () => {
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+    expect(f.events.filter(e => e.kind === 'question.open')).toEqual([])
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    expect(status.openQuestion).toBeNull()
+  })
+
   it('rejects stale questions and validates all answer fields', async () => {
     const f = fixture()
     const req = { type: 'question.answer', requestId: randomUUID(), machineId: 'machine', agentId: 'agent', idempotencyKey: 'q1', questionRequestId: 'question1', answers: { branch: 'main' } }

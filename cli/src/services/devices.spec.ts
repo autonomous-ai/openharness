@@ -48,7 +48,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
+import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { env } from '../config/env.js'
@@ -16400,6 +16400,136 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const counts = await counted(port)
         expect(counts).toMatchObject({ dial_notice_reminded: 2, dial_needs_ignored_card: 1 })
         expect(counts).not.toHaveProperty('dial_notice_reminder_closed')
+      })
+    })
+
+    // The engine waits on a dialog no one answers from a dial (#5479): a row with its fixed line and no Reply, rung and
+    // counted by its kind only when it rings a dial that says `needs`, and no question for any dial.
+    describe('a dialog in a Harness pane (#5479)', () => {
+      beforeEach(() => { vi.setSystemTime(NOON_UTC) })
+      const LINE_OF_ACCOUNT = 'Choose a Claude account'
+      const dialog = (dialog: unknown = 'account', requestId = 'd_1') =>
+        ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [], dialog } })
+      /** The dialog rings alone. */
+      const dialogs = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_dialog_')))
+      /** The devices beside h1, with a round dial and one that says `needs`, past the settle: what [run] leaves counted. */
+      const aDialog = async (run: (port: DevicesPort, dials: Dial[]) => Promise<void>, hellos = [ROUND, NEEDS]) => {
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged(hellos, async (dials) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          await run(port, dials)
+        })
+        return counted(port)
+      }
+
+      it('rings a dial that says needs once, with its line and no Reply, and asks it no question', async () => {
+        const counts = await aDialog(async (port, [round, needs]) => {
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(DIALOG_ROW_ID), kind: 'pane', act: '', text: LINE_OF_ACCOUNT })])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining(
+            { id: rows()[0].id, agentId: 'h1', kind: 'pane', act: '', text: LINE_OF_ACCOUNT, ring: true })])
+          expect(rang(needs)).toEqual([`${rows()[0].id} take`])
+          for (const dial of [round, needs]) expect(framed(dial, 'question')).toEqual([])
+        })
+        expect(calls('question')).toEqual([])
+        expect(dialogs(counts)).toEqual({ dial_needs_dialog_account: 1 })
+        // The kind alone: never its line.
+        expect(logs).toContain('[device] dialog · account · rang')
+        expect(logs.join('\n')).not.toContain(LINE_OF_ACCOUNT)
+      })
+
+      it('its close leaves no row and no ring', async () => {
+        await aDialog(async (port, [, needs]) => {
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          const rung = rang(needs)
+          port.card(closed('d_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([])
+          expect(rang(needs)).toEqual(rung)
+        })
+      })
+
+      // The core says it again as a dial comes, and after a repaint's one-tick miss: the row already open.
+      it('said again while open, it rings and counts nothing', async () => {
+        const counts = await aDialog(async (port, [, needs]) => {
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rang(needs)).toHaveLength(1)
+          expect(rows()).toHaveLength(1)
+        })
+        expect(dialogs(counts)).toEqual({ dial_needs_dialog_account: 1 })
+        expect(logs).toContain('[device] dialog · account · same')
+      })
+
+      it('✕ hides it; back after its close, it rings once more', async () => {
+        const counts = await aDialog(async (port, [, needs]) => {
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          needs.say({ t: 'needs.ignore', id })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          // A moment later, as a dialog comes back: a ring of the same instant is the one told already.
+          await vi.advanceTimersByTimeAsync(1_000)
+          port.card(closed('d_1'))
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id, text: LINE_OF_ACCOUNT })])
+          expect(rang(needs)).toEqual([`${id} take`, `${id} take`])
+        })
+        expect(dialogs(counts)).toEqual({ dial_needs_dialog_account: 2 })
+      })
+
+      it('counts nothing within the settle or with no dial that says needs', async () => {
+        const settling = devices({ core: bound() })
+        settling.port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          settling.port.card(dialog())
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          expect(rows()).toEqual([expect.objectContaining({ text: LINE_OF_ACCOUNT })])
+          expect(rang(needs)).toEqual([])
+        })
+        expect(dialogs(await counted(settling.port))).toEqual({})
+        expect(dialogs(await aDialog(async (port, [round]) => {
+          port.card(dialog('trust'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ text: 'Trust this folder?' })])
+          expect([framed(round, 'question'), framed(round, 'needs')]).toEqual([[], []])
+        }, [ROUND]))).toEqual({})
+      })
+
+      // The round dial opens a pane row by its read: the line, and no wait it could answer.
+      it('a tap on its row answers no wait', async () => {
+        const counts = await aDialog(async (port, [, needs]) => {
+          port.card(dialog())
+          await vi.advanceTimersByTimeAsync(0)
+          needs.say({ t: 'question.read', agentId: 'h1', requestId: 'read-1' })
+          await eventually(() => expect(framed(needs, 'question.state')).toEqual([expect.objectContaining({ ok: false, error: LINE_OF_ACCOUNT })]))
+          port.card(closed('d_1'))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(Object.keys(counts).filter((name) => /^dial_(wait|value)_/.test(name))).toEqual([])
+      })
+
+      it('a dialog the devices do not know makes no row and no question', async () => {
+        const counts = await aDialog(async (port, dials) => {
+          port.card(dialog('rewind'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          for (const dial of dials) expect(framed(dial, 'question')).toEqual([])
+        })
+        expect(calls('question')).toEqual([])
+        expect(dialogs(counts)).toEqual({})
       })
     })
 
