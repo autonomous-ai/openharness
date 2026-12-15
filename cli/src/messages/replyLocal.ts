@@ -13,7 +13,8 @@
  *
  * Its messages are kept under the pseudo-tab `replied`, as `tell`'s are under `told`: no tab carries them.
  */
-import { askThePersonFirst } from '../lib/agentSettings.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from './messageLines.js'
 
 /** The tab id a replied message is kept under. No desk tab has it: ids there are the backend's. */
 export const REPLIED_TAB = 'replied'
@@ -22,9 +23,10 @@ export const REPLIED_TAB = 'replied'
 export const PERSON_AGENT_ID = 'person'
 
 /** Said when the person has not allowed it: the program asks them, and starts a new harness if they say no. */
-export const REPLY_OFF_TEXT = `Programs may not give more work to your harnesses yet. ${askThePersonFirst('programs-reply', 'start a new harness with the whole task.')}`
+export const REPLY_OFF_TEXT = lineOf(MESSAGE_LINES, 'REPLY_OFF')
 
-export interface ReplyRefusal { code: 'REPLY_OFF' | 'NOT_RUNNING' | 'NOT_IDLE'; message: string }
+/** A refusal by its code, which a program reads, and its line's kind in `MESSAGE_LINES` (#5378). */
+export interface ReplyRefusal { code: 'REPLY_OFF' | 'NOT_RUNNING' | 'NOT_IDLE'; kind: 'REPLY_OFF' | 'NOT_RUNNING' | 'not_idle_working' | 'NOT_IDLE' }
 
 export interface ReplyCheck {
   /** The switch, as this machine keeps the account's experiments. */
@@ -37,14 +39,12 @@ export interface ReplyCheck {
 
 /** Why a program may not reply to a harness on this machine, or null. */
 export function replyRefusal(check: ReplyCheck): ReplyRefusal | null {
-  if (!check.on) return { code: 'REPLY_OFF', message: REPLY_OFF_TEXT }
-  if (!check.live) return { code: 'NOT_RUNNING', message: 'That harness is no longer running: it was closed or stopped. Start a new harness with the whole task.' }
+  if (!check.on) return { code: 'REPLY_OFF', kind: 'REPLY_OFF' }
+  if (!check.live) return { code: 'NOT_RUNNING', kind: 'NOT_RUNNING' }
   // Working, it would get the words at its next tool call, inside work the person did not ask to change. Unknown, it
   // may wait on a question or a permission, which the person answers, or any harness of the account with harness keys.
   if (check.activity !== 'idle') {
-    return { code: 'NOT_IDLE', message: check.activity === 'working'
-      ? 'That harness is working. Wait for it to finish (harness wait), then reply.'
-      : "That harness is not idle: it may be waiting on a question or a permission, which the person answers, or any harness of your account with harness keys." }
+    return { code: 'NOT_IDLE', kind: check.activity === 'working' ? 'not_idle_working' : 'NOT_IDLE' }
   }
   return null
 }

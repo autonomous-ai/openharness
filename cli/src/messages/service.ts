@@ -49,6 +49,7 @@ import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
+import { lineOf } from '../lib/knownLine.js'
 import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
@@ -59,6 +60,7 @@ import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -228,7 +230,7 @@ const MiB = 1024 * 1024
  *  receiver (final review). */
 const fileCost = (size: number): number => Math.max(size, CHUNK_BYTES)
 /** The answer to a request this daemon does not know: a daemon from before files gives it to a file's, too. */
-const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.') }
+const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION') }
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
@@ -258,7 +260,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
   function notYours(): never {
     core.count?.('agent_messages_refused_not_yours')
-    throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
+    throw new MessageError('NOT_YOURS')
   }
   /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
    *  `status` answer, the push, applyRemote). */
@@ -618,7 +620,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
       const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
-      return refusal ? { refused: refusal.message } : null
+      return refusal ? { refused: lineOf(MESSAGE_LINES, refusal.kind) } : null
     }
 
     // A program's reply for the person: the switch is looked at again at each look, as a tell's is.
@@ -1037,7 +1039,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** A tab's tasks for a request or a note, only for a roster this computer holds: `gh` is never run for any other id. */
   function tasksOf(sharedTabId: string): Promise<TaskResult> {
-    if (!/^[a-f0-9]{24}$/.test(sharedTabId) || !rosters?.current(sharedTabId)) return Promise.reject(new MessageError('NOT_SHARED', 'This computer holds no such shared tab.'))
+    if (!/^[a-f0-9]{24}$/.test(sharedTabId) || !rosters?.current(sharedTabId)) return Promise.reject(new MessageError('NOT_SHARED'))
     return tasks(sharedTabId)
   }
 
@@ -1052,7 +1054,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // The listing at hand answers for a tab it has; only a tab it lacks may be new, and asks the backend again.
     if (!onDesk()) await directory.refresh()
     const tab = onDesk()
-    if (!tab) throw new MessageError('NOT_A_TAB', 'That tab is not on your desk.')
+    if (!tab) throw new MessageError('NOT_A_TAB')
     return tasks(key)
   }
 
@@ -1108,9 +1110,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function started(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseStarted(JSON.stringify(payload.row ?? null))
-    if (!row || row.child.machineId !== self() || row.by.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    if (!row || row.child.machineId !== self() || row.by.machineId === self()) throw new MessageError('INVALID_RECORD')
     fromAsker(row.by.machineId, asker)
-    if (!core.agents.live().some((s) => s.agentId === row.child.agentId)) throw new MessageError('UNKNOWN_HARNESS', 'No such harness on this machine.')
+    if (!core.agents.live().some((s) => s.agentId === row.child.agentId)) throw new MessageError('UNKNOWN_HARNESS')
     lineage.append(row)
     return { recorded: true }
   }
@@ -1124,12 +1126,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function handed(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseHanded(JSON.stringify(payload.row ?? null))
-    if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD')
     fromAsker(row.from.machineId, asker)
     if (lineage.handedAt(row.handed) !== null) return { handed: true }
     const parent = lineage.parentOf(row.handed)
     if (!parent?.by.hachi || parent.by.machineId !== row.from.machineId || parent.by.agentId !== row.from.agentId) {
-      throw new MessageError('NOT_YOURS', 'That harness was not started by that Hachi, as this machine records it.')
+      throw new MessageError('not_hachis')
     }
     lineage.append({ ...row, at: Math.max(row.at, parent.at) })
     return { handed: true }
@@ -1150,30 +1152,30 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (asker.local) {
       const pane = typeof payload.pane === 'string' ? payload.pane : ''
       const caller = PANE.test(pane) ? sessionForPaneId(live(), pane) : undefined
-      if (!caller) throw new MessageError('NOT_A_HARNESS', 'Run harness tell from the pane of the harness that started it.')
+      if (!caller) throw new MessageError('tell_not_a_pane')
       from = { machineId: self(), agentId: caller.agentId }
     } else {
       const claimed = payload.from as Record<string, unknown> | null | undefined
       if (typeof claimed?.machineId !== 'string' || !claimed.machineId || typeof claimed.agentId !== 'string' || !claimed.agentId) {
-        throw new MessageError('INVALID_REQUEST', 'Say which harness tells it.')
+        throw new MessageError('tell_no_from')
       }
       // This machine's own harnesses tell from their pane.
-      if (claimed.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A harness on this machine tells from its pane, not over the relay.')
+      if (claimed.machineId === self()) throw new MessageError('tell_from_pane')
       fromAsker(claimed.machineId, asker)
       from = { machineId: claimed.machineId, agentId: claimed.agentId }
     }
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const text = typeof payload.text === 'string' ? payload.text : ''
-    if (!agentId) throw new MessageError('USAGE', 'Name the harness to tell.')
-    if (!text.trim()) throw new MessageError('USAGE', 'Say what to do: harness tell <name> -- <work>')
-    if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+    if (!agentId) throw new MessageError('tell_no_name')
+    if (!text.trim()) throw new MessageError('tell_no_work')
+    if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
-    if (refusal) throw new MessageError(refusal.code, refusal.message)
+    if (refusal) throw new MessageError(refusal.kind)
     const key = `${from.machineId}/${from.agentId}`
     const times = (toldAt.get(key) ?? []).filter((t) => now() - t < LIMITS.window)
-    if (times.length >= LIMITS.perSender) throw new MessageError('RATE_LIMITED', `You told your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`)
+    if (times.length >= LIMITS.perSender) throw new MessageError('tell_rate_limited', { count: LIMITS.perSender })
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. Try again once some are delivered.')
+      throw new MessageError('MAILBOX_FULL')
     }
     // Named as it was started: who started it is this machine's record, not the request's.
     const started = lineage.parentOf({ machineId: self(), agentId })!
@@ -1211,17 +1213,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function replyLocal(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const text = typeof payload.text === 'string' ? payload.text : ''
-    if (!agentId) throw new MessageError('USAGE', 'Name the harness to reply to.')
-    if (!text.trim()) throw new MessageError('USAGE', 'Give the words: harness reply <name> -- <words>')
-    if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+    if (!agentId) throw new MessageError('reply_no_name')
+    if (!text.trim()) throw new MessageError('reply_no_words')
+    if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const session = localAgent(agentId)
     const activity = session ? (await core.agents.activity([agentId]))[agentId] ?? 'unknown' : 'unknown'
     const refusal = replyRefusal({ on: replyOn(), live: !!session, activity })
-    if (refusal) throw new MessageError(refusal.code, refusal.message)
+    if (refusal) throw new MessageError(refusal.kind)
     while (repliedAt.length && now() - repliedAt[0] >= LIMITS.window) repliedAt.shift()
-    if (repliedAt.length >= LIMITS.perSender) throw new MessageError('RATE_LIMITED', `Programs replied to your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`)
+    if (repliedAt.length >= LIMITS.perSender) throw new MessageError('reply_rate_limited', { count: LIMITS.perSender })
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. Try again once some are delivered.')
+      throw new MessageError('MAILBOX_FULL')
     }
     const machine = typeof payload.machine === 'string' && payload.machine.trim() ? payload.machine.trim().slice(0, 200) : machineName(self())
     const message: Message = {
@@ -1248,12 +1250,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * pseudo-tab `hachi`, as a tell's are under `told`.
    */
   function wakeHachi(payload: Record<string, unknown>): Record<string, unknown> {
-    if (!hachiOn()) throw new MessageError('HACHI_OFF', 'Hachi is off for this account.')
+    if (!hachiOn()) throw new MessageError('HACHI_OFF')
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const session = localAgent(agentId)
-    if (session?.dsh !== HACHI_ID) throw new MessageError('NOT_HACHI', 'Only the Hachi harness here is woken.')
+    if (session?.dsh !== HACHI_ID) throw new MessageError('NOT_HACHI')
     const text = wakeLine(wakeItems(payload.items))
-    if (!text) throw new MessageError('USAGE', 'Name a harness, its machine, and a state that wakes Hachi.')
+    if (!text) throw new MessageError('wake_usage')
     const message: Message = {
       id: messageId(), tabId: HACHI_TAB, text, at: now(),
       to: [{ machineId: self(), agentId, name: core.agents.displayName(session) || agentId.slice(0, 8) }],

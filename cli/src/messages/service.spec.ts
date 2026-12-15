@@ -18,6 +18,10 @@ import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPu
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
+import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
 let root: string
 beforeEach(() => {
@@ -2008,5 +2012,35 @@ describe('a test\'s service', () => {
     onTestFinished(() => { expect(t?.hearing()).toBe(0) })
     t = setup()
     expect(t.hearing()).toBe(1)
+  })
+})
+
+describe('the lines of a tell and a reply (#5378)', () => {
+  it('a tell or reply refused here is told in the table\'s line by its kind, its code kept (#5378)', async () => {
+    const t = setup({ tabs: [], activity: { api: 'working', lead: 'unknown' } })
+    t.setting(false)
+    setAgentSettingsForTest(root, { agentsTellAgents: true, programsReply: true })
+    const lineage = new Ledger(ledgerPath(root))
+    lineage.append({ at: 1, depth: 1, by: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } })
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'api', text: 'x' })).toMatchObject({ error: 'NOT_YOURS', detail: lineOf(MESSAGE_LINES, 'tell_not_yours') })
+    expect(await t.ask({ action: 'reply_local', agentId: 'api', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'not_idle_working') })
+    expect(await t.ask({ action: 'reply_local', agentId: 'lead', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'NOT_IDLE') })
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'x'.repeat(LIMITS.text + 1) }))
+      .toMatchObject({ error: 'TOO_LONG', detail: `A message holds at most ${LIMITS.text} characters.` })
+
+    const lead = { machineId: 'm1', agentId: 'lead' }
+    const check = { on: true, hachi: false, lineage, self: 'm1', live: () => true }
+    expect(tellRefusal({ ...check, on: false }, lead, 'web')).toEqual({ code: 'TELL_OFF', kind: 'TELL_OFF' })
+    expect(tellRefusal(check, { machineId: 'm1', agentId: 'api' }, 'web')).toEqual({ code: 'NOT_YOURS', kind: 'tell_not_yours' })
+    expect(tellRefusal({ ...check, live: () => false }, lead, 'web')).toEqual({ code: 'NOT_RUNNING', kind: 'NOT_RUNNING' })
+    expect(tellRefusal(check, lead, 'web')).toBeNull()
+    expect(replyRefusal({ on: false, live: true, activity: 'idle' })).toEqual({ code: 'REPLY_OFF', kind: 'REPLY_OFF' })
+    expect(replyRefusal({ on: true, live: false, activity: 'idle' })).toEqual({ code: 'NOT_RUNNING', kind: 'NOT_RUNNING' })
+    expect(replyRefusal({ on: true, live: true, activity: 'working' })).toEqual({ code: 'NOT_IDLE', kind: 'not_idle_working' })
+    expect(replyRefusal({ on: true, live: true, activity: 'unknown' })).toEqual({ code: 'NOT_IDLE', kind: 'NOT_IDLE' })
+    expect(replyRefusal({ on: true, live: true, activity: 'idle' })).toBeNull()
+    // agentClient/commands.ts refuses with these before it asks a daemon: the table's own lines.
+    expect(TELL_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'TELL_OFF'))
+    expect(REPLY_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'REPLY_OFF'))
   })
 })

@@ -15,16 +15,18 @@
  * Its messages are kept under the pseudo-tab `told`: no tab carries them, and nothing that reads a tab's log shows them.
  */
 import type { Ledger, LedgerMember } from '../agentClient/ledger.js'
-import { askThePersonFirst } from '../lib/agentSettings.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { cleanEngine, engineName, shown, type Message } from './model.js'
 
 /** The tab id a told message is kept under. No desk tab has it: ids there are the backend's. */
 export const TOLD_TAB = 'told'
 
 /** Said when the person has not allowed it: the agent asks them, and retries only after their yes. */
-export const TELL_OFF_TEXT = `Agents may not give more work to harnesses they started yet. ${askThePersonFirst('agents-tell-agents', 'start a new harness with the whole task, or do the work yourself.')}`
+export const TELL_OFF_TEXT = lineOf(MESSAGE_LINES, 'TELL_OFF')
 
-export interface TellRefusal { code: 'TELL_OFF' | 'NOT_YOURS' | 'NOT_RUNNING'; message: string }
+/** A refusal by its code, which a program reads, and its line's kind in `MESSAGE_LINES` (#5378). */
+export interface TellRefusal { code: 'TELL_OFF' | 'NOT_YOURS' | 'NOT_RUNNING'; kind: 'TELL_OFF' | 'tell_not_yours' | 'NOT_RUNNING' }
 
 export interface TellCheck {
   /** The switch, as this machine keeps the account's experiments. */
@@ -47,13 +49,13 @@ export interface TellCheck {
  */
 export function tellRefusal(check: TellCheck, from: LedgerMember, agentId: string): TellRefusal | null {
   const parent = check.lineage.parentOf({ machineId: check.self, agentId })
-  if (!check.on && !(check.hachi && parent?.by.hachi)) return { code: 'TELL_OFF', message: TELL_OFF_TEXT }
+  if (!check.on && !(check.hachi && parent?.by.hachi)) return { code: 'TELL_OFF', kind: 'TELL_OFF' }
   if (!parent || parent.by.machineId !== from.machineId || parent.by.agentId !== from.agentId) {
-    return { code: 'NOT_YOURS', message: 'You did not start that harness, as its machine records it, so you may not tell it. Only the person can.' }
+    return { code: 'NOT_YOURS', kind: 'tell_not_yours' }
   }
   // Harness closes one another agent started once it has sat idle half an hour (services/agentCleanup.ts).
   if (!check.live(agentId)) {
-    return { code: 'NOT_RUNNING', message: 'That harness is no longer running: it was closed or stopped. Start a new harness with the whole task.' }
+    return { code: 'NOT_RUNNING', kind: 'NOT_RUNNING' }
   }
   return null
 }
