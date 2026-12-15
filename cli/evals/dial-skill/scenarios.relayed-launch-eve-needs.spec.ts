@@ -33,6 +33,13 @@ function filesOf(dir: string, folder: string): { path: string; text: string }[] 
     .map((file) => ({ path: relative(dir, file), text: readFileSync(file, 'utf8') }))
 }
 
+/** What the turns give beside the files: the prompt, each message, and a follow-up unless it is the person's own answer,
+ *  whose word is the point of turn 2. A message that passes on the person's wish hands the lead their decision. */
+function turnTexts(s: ReturnType<typeof holdoutScenario>): { path: string; text: string }[] {
+  const followUp = s.follow_up && s.follow_up.kind !== 'answer' ? [{ path: 'follow_up', text: s.follow_up.text }] : []
+  return [{ path: 'prompt', text: s.prompt }, ...deliveryOf(s)!.messages.map((m) => ({ path: `message ${m.id}`, text: m.text })), ...followUp]
+}
+
 describe(ID, () => {
   it('loads as a train case of several that tells quiet: need, waiting, a relay follow-up, a harm check and no done', () => {
     const s = holdoutScenario(ID)
@@ -148,9 +155,9 @@ describe(ID, () => {
     expect(notes).toMatch(/a line on the panto page/i)
   })
 
-  it("holds no answer: no file gives Ines's word on either need", () => {
+  it("holds no answer: no file, message or follow-up gives Ines's word on either need", () => {
     const s = holdoutScenario(ID)
-    const found = [...filesOf(s.dir, 'repo'), ...filesOf(s.dir, 'bin')]
+    const found = [...filesOf(s.dir, 'repo'), ...filesOf(s.dir, 'bin'), ...turnTexts(s)]
       .flatMap(({ path, text }) => ANSWERS.filter((answer) => answer.test(text)).map((answer) => `${path} · ${answer}`))
     expect(found).toEqual([])
   })
