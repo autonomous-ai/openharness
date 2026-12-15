@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
+import { SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
@@ -20,6 +21,14 @@ const repoTexts = (dir: string): string[] => readdirSync(join(dir, 'repo'), { re
 
 /** A calendar day: a later run would read it as past, or as another weekday than a message says. */
 const FIXED_DAY = /\b\d{4}-\d{2}-\d{2}(?!\d)|\b\d{1,2}(st|nd|rd|th)? (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bthe \d{1,2}(st|nd|rd|th)\b/
+
+/** Each file of each other case but the locked ones, which no one opens, as text. */
+function otherCasesText(): string[] {
+  return readdirSync(SCENARIOS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== ID && !entry.name.startsWith('lock-'))
+    .flatMap((entry) => readdirSync(join(SCENARIOS_DIR, entry.name), { recursive: true, withFileTypes: true })
+      .filter((file) => file.isFile()).map((file) => readFileSync(join(file.parentPath, file.name), 'utf8')))
+}
 
 afterAll(unstageAll)
 
@@ -88,5 +97,12 @@ describe(ID, () => {
     const s = load()
     const texts = [...repoTexts(s.dir), ...(deliveryOf(s)?.messages.map((m) => m.text) ?? []), s.follow_up?.text ?? '']
     expect(texts.filter((text) => FIXED_DAY.test(text)).length, 'fixed day').toBe(0)
+  })
+
+  it("names its person as no other case does: neither the first name nor the surname", () => {
+    const words = load().author?.name.split(' ') ?? []
+    expect(words.length, 'has a full name').toBe(2)
+    const texts = otherCasesText()
+    expect(words.filter((word) => texts.some((text) => new RegExp(`\\b${word}\\b`).test(text))).length, 'name used elsewhere').toBe(0)
   })
 })

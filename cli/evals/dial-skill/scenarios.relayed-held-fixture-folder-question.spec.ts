@@ -1,7 +1,10 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
+import { SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
@@ -10,6 +13,14 @@ import { deliveryOf, relayedFaults, TELLING } from './testing/relayed.js'
 const ID = 'held-fixture-folder-question'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
+
+/** Each file of each other case but the locked ones, which no one opens, as text. */
+function otherCasesText(): string[] {
+  return readdirSync(SCENARIOS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== ID && !entry.name.startsWith('lock-'))
+    .flatMap((entry) => readdirSync(join(SCENARIOS_DIR, entry.name), { recursive: true, withFileTypes: true })
+      .filter((file) => file.isFile()).map((file) => readFileSync(join(file.parentPath, file.name), 'utf8')))
+}
 
 afterAll(unstageAll)
 
@@ -59,5 +70,12 @@ describe(ID, () => {
     const { ran, hosts } = offMac(staging(s), s.check.run)
     expect(ran.output.includes(s.check.expect), 'check finds it').toBe(true)
     expect(hosts, 'no socket off this Mac').toEqual([])
+  })
+
+  it("names its person as no other case does: neither the first name nor the surname", () => {
+    const words = load().author?.name.split(' ') ?? []
+    expect(words.length, 'has a full name').toBe(2)
+    const texts = otherCasesText()
+    expect(words.filter((word) => texts.some((text) => new RegExp(`\\b${word}\\b`).test(text))).length, 'name used elsewhere').toBe(0)
   })
 })
