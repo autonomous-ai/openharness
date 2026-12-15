@@ -35,13 +35,15 @@
 
 #define UNLINKED_GAP 40
 // The Overview (#5353's placement C): the app column left of its line at x 340, three cells to the glass's edge and no
-// right column; the bell, while a card waits, at the column's foot.
-#define APP_X 40
+// right column; the bell, while a card waits, at the column's foot. The column is centred as a group on one axis, half
+// its width (#5440): the icon, each line of text on its own width, and the bell.
 #define APP_ICON_Y 104
 #define APP_ICON 104
 #define APP_NAME_Y 232
 #define COLUMN_LINE_X 340
+#define APP_ICON_X ((COLUMN_LINE_X - APP_ICON) / 2)
 #define APP_NAME_W (COLUMN_LINE_X - 56)   // the name alone on its line: every real app's name whole
+#define APP_TEXT_X ((COLUMN_LINE_X - APP_NAME_W) / 2)
 #define EMPTY_Y 200
 #define COUNT_Y 296
 #define APP_DOT 16         // the Apps cards' dots
@@ -184,7 +186,7 @@
 #define OPEN_ALL_H 330
 // The bell, while a card waits, on the Overview and No agents yet: at the app column's foot, level with the cells'
 // chips (#5353's placement C).
-#define BELL_DISC_X APP_X  // the 72 px disc: a 2 px rim round the card
+#define BELL_DISC_X ((COLUMN_LINE_X - BELL_DISC) / 2)   // the 72 px disc: a 2 px rim round the card
 #define BELL_DISC_Y CHIP_Y
 #define BELL_DISC 72
 #define BELL_SIZE 48       // v5's bell, its 52-unit viewBox drawn 48 px wide, centred on the disc
@@ -196,7 +198,7 @@
 #define BADGE_W2 52
 #define BADGE_H 40
 #define BADGE_Y (BELL_DISC_Y - 10)
-#define BELL_HIT_X 24      // the bell's touch box round the disc and the badge, wider than a fingertip
+#define BELL_HIT_X (BELL_DISC_X - 16)   // the bell's touch box round the disc and the badge, wider than a fingertip
 #define BELL_HIT_Y 352
 #define BELL_HIT 112
 
@@ -604,11 +606,12 @@ static void unlinked(ht_scene_t *s)
                 NOT_CONNECTED);
 }
 
-// The shown app's 104 px icon and its whole name, alone on its line, and the column's line.
+// The shown app's 104 px icon and its whole name, alone on its line, both centred on the column's axis, and the
+// column's line.
 static void app_column(ht_scene_t *s, const max_screen_t *screen)
 {
-    app_icon(s, APP_X, APP_ICON_Y, max_app_icon(screen->app_id));
-    ht_pro_text(s, APP_X, APP_NAME_Y, APP_NAME_W, &mx_sb_46, ht_rgb(INK), screen->app_name);
+    app_icon(s, APP_ICON_X, APP_ICON_Y, max_app_icon(screen->app_id));
+    centred(s, APP_TEXT_X, APP_NAME_W, APP_NAME_Y, &mx_sb_46, INK, screen->app_name);
     ht_pro_rect(s, COLUMN_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
 }
 
@@ -1029,7 +1032,7 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
 {
     char count[24];
     agents_text(screen->agents, count, sizeof count);
-    ht_pro_text(s, APP_X, COUNT_Y, APP_NAME_W, &mx_rg_30, ht_rgb(DIM), count);
+    centred(s, APP_TEXT_X, APP_NAME_W, COUNT_Y, &mx_rg_30, DIM, count);
 
     uint32_t next = UINT32_MAX;
     const int cells = screen->cells < MAX_PER_PAGE ? screen->cells : MAX_PER_PAGE;
