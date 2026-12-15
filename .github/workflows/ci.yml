@@ -166,7 +166,7 @@ jobs:
             /cli/scripts/upload-cli.sh
             /cli/scripts/publish-cli-staging.sh
             /cli/scripts/publish-pty-payload.sh
-            /cli/scripts/merge-manifest.mjs
+            /cli/scripts/cli-entry.mjs
             /cli/scripts/lib/gcs.sh
             /cli/scripts/lib/runtimeManifest.mjs
             /backend/scripts/release-be.sh

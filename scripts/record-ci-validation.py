@@ -36,7 +36,7 @@ SOURCE_INPUTS = {
     # The release uploads' fake-store tests run the CLI's publish scripts and what they call (#5406); upload-desktop.sh
     # sources lib/gcs.sh.
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
-                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/merge-manifest.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
                 "cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt",
                 "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork

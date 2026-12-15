@@ -29,8 +29,9 @@ def stored(uri):
     assert uri.startswith("gs://fixture-bucket/"), uri
     return root / "bucket" / uri.split("#")[0][len("gs://fixture-bucket/"):]
 def generation(path):
+    # A stored object has a generation of 1 or more, like a real one; one seeded without a mark is at 1.
     mark = path.with_name(path.name + ".gen")
-    return int(mark.read_text()) if mark.exists() else 0
+    return int(mark.read_text()) if mark.exists() else int(path.exists())
 def missing(command, uri):
     print(f"ERROR: (gcloud.storage.{command}) {uri} not found: 404.", file=sys.stderr)
     sys.exit(1)
@@ -82,16 +83,18 @@ elif plain[:2] == ["storage", "cp"]:
         if left > 0:
             other = json.loads(path.read_text()) if path.exists() else {}
             other[os.environ["STORE_RACE_KEY"]] = json.loads(os.environ["STORE_RACE_VALUE"])
+            written = generation(path) + 1
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(other))
-            path.with_name(path.name + ".gen").write_text(str(generation(path) + 1))
+            path.with_name(path.name + ".gen").write_text(str(written))
             race.write_text(str(left - 1))
     if "--if-generation-match" in flags and int(flags["--if-generation-match"]) != generation(path):
         print("HTTPError 412: At least one of the pre-conditions you specified did not hold.", file=sys.stderr)
         sys.exit(1)
+    written = generation(path) + 1
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, path)
-    path.with_name(path.name + ".gen").write_text(str(generation(path) + 1))
+    path.with_name(path.name + ".gen").write_text(str(written))
 else:
     raise AssertionError("unexpected gcloud call: " + repr(args))
 '''
@@ -124,7 +127,7 @@ class FakeStore:
 
     def generation(self, path):
         mark = self.stored(path).with_name(self.stored(path).name + ".gen")
-        return int(mark.read_text()) if mark.exists() else 0
+        return int(mark.read_text()) if mark.exists() else int(self.stored(path).exists())
 
 
 class ConcurrentWriterCase:
@@ -150,8 +153,8 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.copy("cli/scripts/upload-cli.sh", "cli/scripts/merge-manifest.mjs", "cli/scripts/lib/gcs.sh",
-                  "cli/scripts/lib/runtimeManifest.mjs", "scripts/gcs_put_once.py")
+        self.copy("cli/scripts/upload-cli.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh",
+                  "cli/scripts/lib/runtimeManifest.mjs", "scripts/gcs_put_once.py", "scripts/gcs_manifest.py")
         for check in ("test-core-harness-upgrade.mjs", "check-lean-bundle.mjs", "check-inbox-bundle.mjs"):
             (self.tree / "cli/scripts" / check).write_text("")
         (self.tree / "cli/package.json").write_text('{"version": "1.2.2"}')

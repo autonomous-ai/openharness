@@ -80,14 +80,6 @@ gcloud storage --help >/dev/null 2>&1 || {
   exit 1
 }
 
-# gcs_cp <src> <dst> [cache-control] [content-type] — either side may be gs:// or a local path or `-`.
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
-
 # exists, fetch_manifest and sha256_of: the publish scripts' one reading of the bucket (a manifest that is not there
 # starts from {}, and any other failure stops the run). gcs_put_once.py: the one check before every versioned upload
 # (#5382): the same bytes already there skip, other bytes fail, and nothing is overwritten.
@@ -161,13 +153,14 @@ python3 -I "$PUT_ONCE" "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  --sha256 "$I
 
 echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY})"
 # Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
-node "$ADAPTER_DIR/scripts/merge-manifest.mjs" \
-  "$SRC" "$DST" "$OTA_KEY" "$VER" \
+node "$ADAPTER_DIR/scripts/cli-entry.mjs" "$DST" "$OTA_KEY" "$VER" \
   "$CLI_URL" "$CLI_SHA" "$CLI_SIZE" \
   "$NOTIFY_URL" "$NOTIFY_SHA" "$NOTIFY_SIZE" \
   "$INBOX_URL" "$INBOX_SHA" "$INBOX_SIZE"
-gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
-       "no-cache, no-store, must-revalidate" "application/json"
+# Written over the generation it was read at, read and merged again when another publish got there first, and never
+# over a newer release published meanwhile (#5421).
+python3 -I "$ADAPTER_DIR/../scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$DST" \
+  --not-older "$VER" "$OTA_KEY"
 
 echo ""
 echo ">> published adapter $VER"
