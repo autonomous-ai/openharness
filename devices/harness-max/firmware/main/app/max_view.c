@@ -154,13 +154,18 @@
 #define CARD_CLOSE_HIT_H 112
 #define LETTER_X 340
 #define LETTER_W (CARD_ROW_RIGHT - LETTER_X)
-#define LETTER_TOP 120     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
+#define LETTER_TOP 108     // the letter: nine 40 px rows to y 468
+#define LETTER_LINE 48     // the daemon's line (or a Talk notice) over it, SemiBold 32 in 48 px; then eight rows, to y 476
+#define LETTER_FACE mx_rg_30   // nine lines of it in 40 px rows (#5480; Regular 36 in 48 px rows held six)
 #define LETTER_SHOW 4      // a line is drawn once 4 px of it are in the window (ph_need_text.c)
 #define LETTER_FADE 28
-#define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890, as wide as before
-#define BUTTON_W 440
-#define BUTTON_H 120
-#define BUTTON_R 28
+#define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890. The touch box, which keeps its size and the 24 px
+#define BUTTON_W 440       // gaps round it; the button is drawn 70 % of it, centred in it, its label at the Max's
+#define BUTTON_H 120       // smallest full face (#5480)
+#define BUTTON_DRAWN_W 308
+#define BUTTON_DRAWN_H 84
+#define BUTTON_R 20
+#define BUTTON_FACE mx_sb_28
 #define REPLY_Y 136        // 24 px under the ✕'s touch box
 #define REPLY_ALONE_Y 208
 #define CLARIFY_Y 280
@@ -273,8 +278,8 @@
 #define SHOWN_PAD 24
 
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
-// main/CMakeLists.txt), six lines of 48 px, five under a line (#5458).
-_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 288 && HT_NEEDS_WINDOW_LINE == 240,
+// main/CMakeLists.txt), nine lines of 40 px, eight under a line (#5480).
+_Static_assert(HT_NEEDS_PITCH == 40 && HT_NEEDS_WINDOW == 360 && HT_NEEDS_WINDOW_LINE == 320,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
@@ -1137,22 +1142,24 @@ static unsigned mix(unsigned a, unsigned b, unsigned pct)
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY_BUTTON = {VOICE, REPLY_FILL, VOICE, 3}, CLARIFY_BUTTON = {RIM, CARD, INK, 2};
 
-// A button at (BUTTON_X, y): its rim round its fill, and its label centred in it, after the mic glyph when `with_mic`.
+// A button whose touch box is (BUTTON_X, y), drawn 70 % of it in its middle: its rim round its fill, and its label
+// centred in it, after the mic glyph when `with_mic`.
 // Off, every colour is mixed DIM_PCT over the ground, and the caller adds no hit for it.
 static void button(ht_scene_t *s, int y, const button_t *b, const char *label, bool with_mic, bool on)
 {
     const unsigned pct = on ? 100 : DIM_PCT, ink = mix(b->ink, GROUND, pct);
-    ht_pro_rect_aa(s, BUTTON_X, y, BUTTON_W, BUTTON_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
-    ht_pro_rect_aa(s, BUTTON_X + b->edge, y + b->edge, BUTTON_W - 2 * b->edge, BUTTON_H - 2 * b->edge,
+    const int dx = BUTTON_X + (BUTTON_W - BUTTON_DRAWN_W) / 2, dy = y + (BUTTON_H - BUTTON_DRAWN_H) / 2;
+    ht_pro_rect_aa(s, dx, dy, BUTTON_DRAWN_W, BUTTON_DRAWN_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
+    ht_pro_rect_aa(s, dx + b->edge, dy + b->edge, BUTTON_DRAWN_W - 2 * b->edge, BUTTON_DRAWN_H - 2 * b->edge,
                    BUTTON_R - b->edge, ht_rgb(mix(b->fill, GROUND, pct)));
-    const int ty = y + (BUTTON_H - mx_sb_34.height) / 2;
+    const int ty = y + (BUTTON_H - BUTTON_FACE.height) / 2;
     if (!with_mic) {
-        centred(s, BUTTON_X, BUTTON_W, ty, &mx_sb_34, ink, label);
+        centred(s, BUTTON_X, BUTTON_W, ty, &BUTTON_FACE, ink, label);
         return;
     }
-    const int tw = ht_pro_width(&mx_sb_34, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
+    const int tw = ht_pro_width(&BUTTON_FACE, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
     mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
-    ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
+    ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &BUTTON_FACE, ht_rgb(ink), label);
 }
 
 static bool continuation(char c) { return ((unsigned char)c & 0xc0) == 0x80; }
@@ -1163,7 +1170,7 @@ static int line_width(const char *t, size_t len)
     char row[HT_TEXT_BYTES];
     memcpy(row, t, len);
     row[len] = 0;
-    return ht_pro_width(&mx_rg_36, row);
+    return ht_pro_width(&LETTER_FACE, row);
 }
 
 // The text in lines as the Pro's ph_need_layout lays its letter out (decision 12: up to 48 lines of its 959 B; past
@@ -1227,7 +1234,7 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
 {
     const int end = ht_needs_scroll_end(n, window);
     const int bottom = top + (n * HT_NEEDS_PITCH < window ? n * HT_NEEDS_PITCH : window);
-    const int lead = (HT_NEEDS_PITCH - mx_rg_36.height) / 2;   // the face's cell centred in its line, as v5's 48 px lines
+    const int lead = (HT_NEEDS_PITCH - LETTER_FACE.height) / 2;   // the face's cell centred in its line
     if (scroll > end) scroll = end;
     for (int i = scroll / HT_NEEDS_PITCH; i < n; i++) {
         const int y = top + i * HT_NEEDS_PITCH - scroll;
@@ -1236,7 +1243,7 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
         char row[HT_TEXT_BYTES];
         memcpy(row, text + lines[i].at, lines[i].len);
         row[lines[i].len] = 0;
-        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), row);
+        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &LETTER_FACE, ht_rgb(WORDS), row);
     }
     if (!end) return;   // every line in the window: nothing to cover or fade
     const uint16_t ground = ht_rgb(GROUND);
@@ -1272,7 +1279,7 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
     const int lines = letter_layout(m, row, &text, laid);
     hits->letter_lines = (int16_t)lines;
-    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
+    letter(s, line ? LETTER_TOP + LETTER_LINE : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
            lines, row->scroll);
     if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
 

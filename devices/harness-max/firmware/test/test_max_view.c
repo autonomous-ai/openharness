@@ -2351,10 +2351,19 @@ static void test_codex_black_twin(void)
 #define ASIDE_X 1792
 #define ASIDE_H 112
 #define OPEN_TOP 110
-#define L_TOP 120
-#define L_WIN 288
-#define L_WIN_LINE 240
+// #5480: nine lines of Regular 30 in 40 px rows from y 108 (eight under the daemon's line, 48 px lower); the buttons drawn 70 % of
+// #5464's, 308 x 84 with SemiBold 28 labels, centred in their unchanged 440 x 120 touch boxes.
+#define L_TOP 108
+#define PITCH 40
+#define L_LINE 48   // the daemon's line (SemiBold 32, a cell taller than a row) takes its own 48 px over the letter
+#define L_WIN 360
+#define L_WIN_LINE 320
 #define L_W 1070
+#define L_FONT mx_rg_30
+#define BTN_DRAWN_W 308
+#define BTN_DRAWN_H 84
+#define BTN_R 20
+#define BTN_FONT mx_sb_28
 // Each case is named after test_ph_need.c's, at the Max's coordinates.
 
 #define WORDS 0xEFE7DE
@@ -2366,7 +2375,10 @@ static const char *const LONG_TEXT =
     "Before I migrate the billing tables I need to know whether the old invoices should keep their original currency or "
     "move to the new one with the rest. The migration touches every row written since March and it cannot be undone "
     "without the nightly backup, so I would rather ask first than guess and redo it all. The reports team reads those "
-    "totals every Monday, and a mixed table would show them two currencies side by side. Tell me which and I go on.";
+    "totals every Monday, and a mixed table would show them two currencies side by side. The finance export runs at six "
+    "and reads the same rows, so a half-done migration would also leave tomorrow's export in two currencies, which the "
+    "auditors flagged last quarter. I can run it tonight after the export, or tomorrow morning before it, whichever you "
+    "prefer, and I will post the row counts before and after so the change can be checked. Tell me which and I go on.";
 
 static ht_need_t row_of(const char *id, const char *agent_id, const char *name, const char *engine, uint8_t act,
                         uint8_t kind, const char *where, const char *text)
@@ -2425,7 +2437,7 @@ static void check_card_hit(int i, max_hit_kind_t kind, int x, int y, int w, int 
     CHECK(t->kind == kind && t->x == x && t->y == y && t->w == w && t->h == h && !strcmp(t->agent, id));
 }
 
-// The letter's lines sit in 48 px rows: a 50 px Regular 36 cell is centred in one.
+// The letter's lines sit in PITCH px rows, the face's cell centred in one.
 static int lead(void) { return (48 - mx_rg_36.height) / 2; }
 
 // rgb at 40 % over the ground: a dimmed button (ph_need.c's DIM_PCT).
@@ -2445,12 +2457,16 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
         fill = dim40(fill);
         ink = dim40(ink);
     }
-    const ht_run_t *r = find_rect(BTN_X, y, BTN_W, 120), *f = find_rect(BTN_X + edge, y + edge, BTN_W - 2 * edge, 120 - 2 * edge);
-    CHECK(r != NULL && r->radius == 28 && r->fg == ht_rgb(rim));
-    CHECK(f != NULL && f->radius == 28 - edge && f->fg == ht_rgb(fill));
+    // Drawn 70 % of #5464's, centred in the touch box (BTN_X, y, BTN_W, 120), which keeps its size (#5480).
+    const int dx = BTN_X + (BTN_W - BTN_DRAWN_W) / 2, dy = y + (120 - BTN_DRAWN_H) / 2;
+    const ht_run_t *r = find_rect(dx, dy, BTN_DRAWN_W, BTN_DRAWN_H);
+    const ht_run_t *f = find_rect(dx + edge, dy + edge, BTN_DRAWN_W - 2 * edge, BTN_DRAWN_H - 2 * edge);
+    CHECK(r != NULL && r->radius == BTN_R && r->fg == ht_rgb(rim));
+    CHECK(f != NULL && f->radius == BTN_R - edge && f->fg == ht_rgb(fill));
     CHECK(index_of(r) < index_of(f));
-    const int tw = ht_pro_width(&mx_sb_34, label), x = BTN_X + (BTN_W - (mic ? 44 : 0) - tw) / 2;
-    const ht_run_t *t = text_at(&mx_sb_34, label, x + (mic ? 44 : 0), y + (120 - mx_sb_34.height) / 2);
+    CHECK(find_rect(BTN_X, y, BTN_W, 120) == NULL);
+    const int tw = ht_pro_width(&BTN_FONT, label), x = BTN_X + (BTN_W - (mic ? 44 : 0) - tw) / 2;
+    const ht_run_t *t = text_at(&BTN_FONT, label, x + (mic ? 44 : 0), y + (120 - BTN_FONT.height) / 2);
     CHECK(t != NULL && t->fg == ht_rgb(ink) && t->w == tw);
     if (!mic) return;
     // M2's mic, centred on the button's height.
@@ -2461,10 +2477,11 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
 
 static void check_no_buttons(void)
 {
-    CHECK(find_rect(BTN_X, REPLY_TOP, BTN_W, 120) == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
-    CHECK(find_rect(BTN_X, CLARIFY_TOP, BTN_W, 120) == NULL);
+    static const int tops[] = {REPLY_TOP, REPLY_ALONE_TOP, CLARIFY_TOP};
+    for (int i = 0; i < 3; i++)
+        CHECK(find_rect(BTN_X + (BTN_W - BTN_DRAWN_W) / 2, tops[i] + (120 - BTN_DRAWN_H) / 2, BTN_DRAWN_W, BTN_DRAWN_H) == NULL);
     static const char *const labels[] = {"Reply", "Again", "Clarify", "Sending"};
-    for (int i = 0; i < 4; i++) CHECK(text_run(&mx_sb_34, labels[i]) == NULL);
+    for (int i = 0; i < 4; i++) CHECK(text_run(&BTN_FONT, labels[i]) == NULL);
     for (int i = 0; i < hits.n; i++)
         CHECK(hits.hit[i].kind != MAX_HIT_NEED_REPLY && hits.hit[i].kind != MAX_HIT_NEED_CLARIFY);
 }
@@ -2476,8 +2493,16 @@ static const ht_run_t *right_column(const ht_pro_font_t *font, const char *text,
     return text_at(font, text, BTN_X + (BTN_W - (w < BTN_W ? w : BTN_W)) / 2, y);
 }
 
-// The letter's runs (Regular 36: nothing else on the card draws in it), in drawing order.
-static int letter_runs(const ht_run_t *out[], int max) { return runs_of(&mx_rg_36, out, max); }
+// The letter's runs, in drawing order: its face at the letter's x (`Tap to open` shares the face, not the x).
+static int letter_runs(const ht_run_t *out[], int max)
+{
+    const ht_run_t *all[24];
+    const int n = runs_of(&L_FONT, all, 24);
+    int k = 0;
+    for (int i = 0; i < n && k < max; i++)
+        if (all[i]->x == 340) out[k++] = all[i];   // `Tap to open` draws in the letter's face too, in the right column
+    return k;
+}
 
 // The fade whose solid edge is at the top (true) or the bottom, or NULL.
 static const ht_run_t *fade_run(bool solid_top)
@@ -2529,7 +2554,7 @@ static void test_card_two_buttons(void)
     CHECK(name != NULL && name->fg == ht_rgb(INK));
     const ht_run_t *app = text_at(&mx_sb_44, "Orca", 340 + name->w + 24, 40);
     CHECK(app != NULL && app->fg == ht_rgb(DIM));
-    const ht_run_t *q = text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead());
+    const ht_run_t *q = text_at(&L_FONT, R[0].text, 340, L_TOP + lead());
     CHECK(q != NULL && q->fg == ht_rgb(WORDS));
 
     // The pet, asking: its 224 px square centred on x 168, its feet on y 360.
@@ -2615,7 +2640,7 @@ static void test_card_reply_alone(void)
     draw_card(NOW);
     check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
     CHECK(find_rect(BTN_X, REPLY_TOP, BTN_W, 120) == NULL && find_rect(BTN_X, CLARIFY_TOP, BTN_W, 120) == NULL);
-    CHECK(text_run(&mx_sb_34, "Clarify") == NULL);
+    CHECK(text_run(&BTN_FONT, "Clarify") == NULL);
     CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n2");
     check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_ALONE_TOP, BTN_W, 120, "n2");
@@ -2626,7 +2651,7 @@ static void test_card_reply_alone(void)
     card_screen(1, 1, 0);
     draw_card(NOW);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
-    CHECK(text_run(&mx_sb_34, "Reply") == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
+    CHECK(text_run(&BTN_FONT, "Reply") == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
     CHECK(hits.n == 3);
     check_card_hit(1, MAX_HIT_NEED_CLARIFY, BTN_X, CLARIFY_TOP, BTN_W, 120, "n2");
 }
@@ -2672,7 +2697,7 @@ static void test_card_tap_to_open(void)
     draw_card(NOW);
     const ht_run_t *tap = right_column(&mx_rg_30, TAP, 264);
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
-    CHECK(text_run(&mx_sb_34, "Answer in Harness") == NULL);
+    CHECK(text_run(&BTN_FONT, "Answer in Harness") == NULL);
     check_no_buttons();
     CHECK(hits.n == 3);
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n4");
@@ -2733,9 +2758,9 @@ static void test_card_line(void)
     card_screen(2, 2, 0);
     land("n1", LONG_TEXT);
     draw_card(NOW);
-    const ht_run_t *rows[8];
-    CHECK(hits.letter_lines > 6);
-    CHECK(letter_runs(rows, 8) == 6 && rows[0]->y == L_TOP + lead());   // no line: the letter from y 120, six lines
+    const ht_run_t *rows[12];
+    CHECK(hits.letter_lines > 9);
+    CHECK(letter_runs(rows, 12) == 9 && rows[0]->y == L_TOP + lead());   // no line: the letter from y 120, six lines
     CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + L_WIN - 28);
 
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n1");
@@ -2744,8 +2769,8 @@ static void test_card_line(void)
     const ht_run_t *said = text_at(&mx_sb_32, "Not sent. Try again.", 340, L_TOP);
     CHECK(said != NULL && said->fg == ht_rgb(INK));
     // The letter one line lower in the shorter window: five lines.
-    CHECK(letter_runs(rows, 8) == 5 && rows[0]->y == L_TOP + 48 + lead());
-    CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + 48 + L_WIN_LINE - 28);
+    CHECK(letter_runs(rows, 12) == 8 && rows[0]->y == L_TOP + L_LINE + lead());
+    CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + L_LINE + L_WIN_LINE - 28);
     // Drawn after the letter, whose cover reaches above the window.
     for (int i = 0; i < s.count; i++)
         if (s.runs[i].pro_kind == POD_FADE || (s.runs[i].fg == ht_rgb(GROUND) && s.runs[i].w == L_W))
@@ -2775,7 +2800,7 @@ static void test_card_line(void)
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n2");
     draw_card(NOW);
     CHECK(text_run(&mx_sb_32, "Not sent. Try again.") == NULL);
-    CHECK(letter_runs(rows, 8) == 6 && rows[0]->y == L_TOP + lead());
+    CHECK(letter_runs(rows, 12) == 9 && rows[0]->y == L_TOP + lead());
 }
 
 // Decision 10: the notice of a Talk that was this row's Reply shows in the line's place for its 3 s.
@@ -2789,13 +2814,13 @@ static void test_card_talk_notice(void)
     const uint32_t next = draw_card(NOW);
     const ht_run_t *notice = text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP);
     CHECK(notice != NULL && notice->fg == ht_rgb(INK));
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + 48 + lead()) != NULL);
+    CHECK(text_at(&L_FONT, R[0].text, 340, L_TOP + L_LINE + lead()) != NULL);
     CHECK(next == min_u32(3000, pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0)));
     draw_card(NOW + 2999);
     CHECK(text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP) != NULL);
     draw_card(NOW + 3000);
     CHECK(text_run(&mx_sb_32, "Can't talk right now") == NULL);
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
+    CHECK(text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL);
 
     // The daemon's line wins over a notice.
     max_talk_notice(&talk, "Can't talk right now", NOW);
@@ -2811,16 +2836,16 @@ static void test_card_talk_notice(void)
     max_talk_notice(&talk, "Session ended", NOW);
     talk.reply[0] = 0;
     CHECK(draw_card(NOW) == pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0));
-    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL);
     // Another row's Reply: not this card's either.
     pod_copy_str(talk.reply, sizeof talk.reply, "n2");
     draw_card(NOW);
-    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL);
 
     // No Talk at all: no notice.
     sc.talk = NULL;
     draw_card(NOW);
-    CHECK(text_at(&mx_rg_36, R[0].text, 340, L_TOP + lead()) != NULL);
+    CHECK(text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL);
 }
 
 static void test_card_again_sending(void)
@@ -2831,12 +2856,12 @@ static void test_card_again_sending(void)
     pod_copy_str(m.needs.again, sizeof m.needs.again, "n1");
     draw_card(NOW);
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Again", true, true);
-    CHECK(text_run(&mx_sb_34, "Reply") == NULL);
+    CHECK(text_run(&BTN_FONT, "Reply") == NULL);
     check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_TOP, BTN_W, 120, "n1");
     pod_copy_str(m.needs.again, sizeof m.needs.again, "n2");
     draw_card(NOW);
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
-    CHECK(text_run(&mx_sb_34, "Again") == NULL);
+    CHECK(text_run(&BTN_FONT, "Again") == NULL);
     m.needs.again[0] = 0;
 
     // A Clarify on its way: Sending, both dimmed, no button hit.
@@ -2844,7 +2869,7 @@ static void test_card_again_sending(void)
     draw_card(NOW);
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Sending", false, false);
-    CHECK(text_run(&mx_sb_34, "Clarify") == NULL);
+    CHECK(text_run(&BTN_FONT, "Clarify") == NULL);
     CHECK(hits.n == 2);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n1");
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n1");
@@ -2853,7 +2878,7 @@ static void test_card_again_sending(void)
     CHECK(ht_needs_send(&m.needs, "n1", HT_NEED_VOICE, NULL, 3000));
     draw_card(NOW);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, false);
-    CHECK(text_run(&mx_sb_34, "Sending") == NULL && hits.n == 2);
+    CHECK(text_run(&BTN_FONT, "Sending") == NULL && hits.n == 2);
 
     // Unlinked: dimmed, no button hit.
     card_screen(2, 2, 0);
@@ -2870,23 +2895,23 @@ static void test_card_whole_text(void)
     page_rows();
     card_screen(2, 2, 0);
     draw_card(NOW);
-    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Map XBT to BTC tonight?", 340, L_TOP + lead()) != NULL);
+    CHECK(hits.letter_lines == 1 && text_at(&L_FONT, "Map XBT to BTC tonight?", 340, L_TOP + lead()) != NULL);
     land("n1", LONG_TEXT);
     draw_card(NOW);
     static char want[HT_NEEDS_TEXT_LINES][POD_ROW_MAX];
-    const int n = pod_wrap(LONG_TEXT, &mx_rg_36, L_W, HT_NEEDS_TEXT_LINES, want);
-    CHECK(n > 6 && hits.letter_lines == n);
-    CHECK(text_run(&mx_rg_36, "Map XBT to BTC tonight?") == NULL);
-    const ht_run_t *rows[8];
-    CHECK(letter_runs(rows, 8) == 6);
-    for (int i = 0; i < 6; i++) {
-        CHECK(!strcmp(rows[i]->text, want[i]) && rows[i]->x == 340 && rows[i]->y == L_TOP + 48 * i + lead());
+    const int n = pod_wrap(LONG_TEXT, &L_FONT, L_W, HT_NEEDS_TEXT_LINES, want);
+    CHECK(n > 9 && hits.letter_lines == n);
+    CHECK(text_run(&L_FONT, "Map XBT to BTC tonight?") == NULL);
+    const ht_run_t *rows[12];
+    CHECK(letter_runs(rows, 12) == 9);
+    for (int i = 0; i < 9; i++) {
+        CHECK(!strcmp(rows[i]->text, want[i]) && rows[i]->x == 340 && rows[i]->y == L_TOP + PITCH * i + lead());
         CHECK(rows[i]->w <= L_W && rows[i]->fg == ht_rgb(WORDS));
     }
     // The other page has no whole text yet: its row's.
     CHECK(ht_needs_turn(&m.needs, 1));
     draw_card(NOW);
-    CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Mark it flaky and merge?", 340, L_TOP + lead()) != NULL);
+    CHECK(hits.letter_lines == 1 && text_at(&L_FONT, "Mark it flaky and merge?", 340, L_TOP + lead()) != NULL);
 }
 
 // The glass in x 340..340 + L_W, rows y0..y1, holds nothing but the ground.
@@ -2900,76 +2925,78 @@ static bool clear_rows(int y0, int y1)
     return true;
 }
 
+// Twenty short lines: 800 px of letter, past either window (#5480's nine lines, eight under a line).
+static const char TWENTY[] = "Line 00\nLine 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09\n"
+                             "Line 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\nLine 16\nLine 17\nLine 18\nLine 19";
+
 static void test_card_letter_fades(void)
 {
-    static const char ten[] = "Line 00\nLine 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09";
     fresh();
-    R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", ten);
+    R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", TWENTY);
     card_screen(1, 1, 0);
-    const int end = 10 * 48 - L_WIN;
-    const ht_run_t *rows[8];
+    const int end = 20 * PITCH - L_WIN;
+    const ht_run_t *rows[12];
 
     draw_card(NOW);
-    CHECK(hits.letter_lines == 10);
+    CHECK(hits.letter_lines == 20);
     CHECK(fade_run(false) && !fade_run(true));
     const ht_run_t *b = fade_run(false);
     CHECK(b->x == 340 && b->w == L_W && b->y == L_TOP + L_WIN - 28 && b->pro_height == 28 && b->fg == ht_rgb(GROUND));
-    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 00") && rows[0]->y == L_TOP + lead());
+    CHECK(letter_runs(rows, 12) == 9 && !strcmp(rows[0]->text, "Line 00") && rows[0]->y == L_TOP + lead());
 
     m.needs.row[0].scroll = (uint16_t)(end / 2);
     draw_card(NOW);
     CHECK(fade_run(false) && fade_run(true));
-    letter_runs(rows, 8);
-    CHECK(!strcmp(rows[0]->text, "Line 02") && rows[0]->y == L_TOP + 2 * 48 - end / 2 + lead());
+    letter_runs(rows, 12);
+    CHECK(!strcmp(rows[0]->text, "Line 05") && rows[0]->y == L_TOP + 5 * PITCH - end / 2 + lead());
 
     m.needs.row[0].scroll = (uint16_t)end;
     draw_card(NOW);
     CHECK(fade_run(true) && !fade_run(false));
     const ht_run_t *t = fade_run(true);
     CHECK(t->x == 340 && t->w == L_W && t->y == L_TOP && t->pro_height == 28 && t->fg == ht_rgb(GROUND));
-    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && rows[0]->y == L_TOP + lead());
+    CHECK(letter_runs(rows, 12) == 9 && !strcmp(rows[0]->text, "Line 11") && rows[0]->y == L_TOP + lead());
     m.needs.row[0].scroll = (uint16_t)(end + 500);   // held to the end
     draw_card(NOW);
-    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && fade_run(true) && !fade_run(false));
+    CHECK(letter_runs(rows, 12) == 9 && !strcmp(rows[0]->text, "Line 11") && fade_run(true) && !fade_run(false));
 
     // At every scroll, nothing of the letter shows outside its window: under it, and over it up to the name's line
     // or the daemon's line.
     for (int said = 0; said < 2; said++) {
         pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, said ? "n1" : "");
         pod_copy_str(m.needs.line, sizeof m.needs.line, said ? "Not sent. Try again." : "");
-        const int top = said ? L_TOP + 48 : L_TOP, window = said ? L_WIN_LINE : L_WIN;
-        for (int scroll = 0; scroll <= 10 * 48 - window; scroll++) {
+        const int top = said ? L_TOP + L_LINE : L_TOP, window = said ? L_WIN_LINE : L_WIN;
+        for (int scroll = 0; scroll <= 20 * PITCH - window; scroll++) {
             m.needs.row[0].scroll = (uint16_t)scroll;
             hits.n = 0;
             max_view(&s, &sc, NOW, &hits);
             CHECK(clear_rows(top + window, 480 - (top + window) > 80 ? top + window + 80 : 480));
             CHECK(clear_rows(said ? L_TOP + mx_sb_32.height : 40 + mx_sb_44.height, top));
-            CHECK(letter_runs(rows, 8) <= 7);
+            CHECK(letter_runs(rows, 12) <= 10);
         }
     }
 }
 
-// Under its Reply's notice the letter has the 240 px window from y 168, as under the daemon's line: 10 lines scroll to
-// 240, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
+// Under its Reply's notice the letter has the 320 px window from y 152, as under the daemon's line: 20 lines scroll to
+// 480, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
 static void test_card_reply_notice_window(void)
 {
-    static const char ten[] = "Line 00\nLine 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09";
     fresh();
-    R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", ten);
+    R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", TWENTY);
     card_screen(1, 1, 0);
     pod_copy_str(talk.reply, sizeof talk.reply, "n1");
     max_talk_notice(&talk, "Can't talk right now", NOW);
-    const ht_run_t *rows[8];
-    m.needs.row[0].scroll = 240;
+    const ht_run_t *rows[12];
+    m.needs.row[0].scroll = 480;
     draw_card(NOW);
-    CHECK(hits.letter_lines == 10 && text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP) != NULL);
-    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && rows[0]->y == L_TOP + 48 + lead());
-    CHECK(!strcmp(rows[4]->text, "Line 09") && rows[4]->y == L_TOP + 48 + 4 * 48 + lead());
+    CHECK(hits.letter_lines == 20 && text_at(&mx_sb_32, "Can't talk right now", 340, L_TOP) != NULL);
+    CHECK(letter_runs(rows, 12) == 8 && !strcmp(rows[0]->text, "Line 12") && rows[0]->y == L_TOP + L_LINE + lead());
+    CHECK(!strcmp(rows[7]->text, "Line 19") && rows[7]->y == L_TOP + L_LINE + 7 * PITCH + lead());
     CHECK(fade_run(true) && !fade_run(false));
-    // A page Talk's notice: the 288 px window from y 120, its end at 192.
+    // A page Talk's notice: the 360 px window from y 112, its end at 440.
     talk.reply[0] = 0;
     draw_card(NOW);
-    CHECK(letter_runs(rows, 8) == 6 && !strcmp(rows[0]->text, "Line 04") && rows[0]->y == L_TOP + lead());
+    CHECK(letter_runs(rows, 12) == 9 && !strcmp(rows[0]->text, "Line 11") && rows[0]->y == L_TOP + lead());
 }
 
 // Every line of the page's letter as drawn, read at a scroll a pitch apart (line k at the window's top, or as near as
@@ -2978,15 +3005,15 @@ static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
 {
     ht_need_t *row = &m.needs.row[m.needs.index];
     draw_card(NOW);
-    const int n = hits.letter_lines, end = n * 48 > L_WIN ? n * 48 - L_WIN : 0;
+    const int n = hits.letter_lines, end = n * PITCH > L_WIN ? n * PITCH - L_WIN : 0;
     CHECK(n <= max);
     for (int k = 0; k < n; k++) {
-        const int scroll = 48 * k < end ? 48 * k : end;
+        const int scroll = PITCH * k < end ? PITCH * k : end;
         row->scroll = (uint16_t)scroll;
         draw_card(NOW);
         const ht_run_t *rs[8], *r = NULL;
         for (int i = letter_runs(rs, 8) - 1; i >= 0; i--)
-            if (rs[i]->x == 340 && rs[i]->y == L_TOP + 48 * k - scroll + lead()) r = rs[i];
+            if (rs[i]->x == 340 && rs[i]->y == L_TOP + PITCH * k - scroll + lead()) r = rs[i];
         CHECK(r != NULL && r->fg == ht_rgb(WORDS));
         pod_copy_str(rows[k], HT_TEXT_BYTES, r->text);
     }
@@ -3001,7 +3028,7 @@ static void check_whole(const char *text, char rows[][HT_TEXT_BYTES], int n)
     const char *p = text;
     for (int i = 0; i < n; i++) {
         const size_t len = strlen(rows[i]);
-        CHECK(len > 0 && len <= 127 && ht_pro_width(&mx_rg_36, rows[i]) <= L_W);
+        CHECK(len > 0 && len <= 127 && ht_pro_width(&L_FONT, rows[i]) <= L_W);
         p += strspn(p, " \n");
         CHECK(!strncmp(p, rows[i], len));
         p += len;
@@ -3012,7 +3039,7 @@ static void check_whole(const char *text, char rows[][HT_TEXT_BYTES], int n)
             memcpy(more, rows[i], len);
             memcpy(more + len, p, next - len);
             more[next] = 0;
-            CHECK(next > 127 || ht_pro_width(&mx_rg_36, more) > L_W);
+            CHECK(next > 127 || ht_pro_width(&L_FONT, more) > L_W);
         }
     }
     CHECK(!p[strspn(p, " \n")]);
@@ -3045,7 +3072,7 @@ static void test_card_long_word(void)
 
     // A 90 letter URL, under a line's bytes but wider than its L_W px, wraps across lines; the row's own text.
     url[90] = 0;
-    CHECK(strlen(url) == 90 && ht_pro_width(&mx_rg_36, url) > L_W);
+    CHECK(strlen(url) == 90 && ht_pro_width(&L_FONT, url) > L_W);
     snprintf(R[0].text, sizeof R[0].text, "The log is at %s if you want it.", url);
     card_screen(1, 1, 0);
     n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
@@ -3099,9 +3126,9 @@ static void test_card_who_icon_app(void)
     CHECK(icon != NULL && img != NULL && img->bitmap.pixels == icon->rgb565 && img->bitmap.alpha == icon->alpha);
     const ht_run_t *app = text_at(&mx_sb_44, "Orca", app_x("billing") + 56, 40);
     CHECK(app != NULL && app->fg == ht_rgb(DIM) && app->x + app->w <= 1410);
-    // The app's name alone (decision 8: no age), and nothing in the old app line's face.
+    // The app's name alone (decision 8: no age), and not in the old app line's face (the letter's now, #5480).
     const ht_run_t *thirty[4];
-    CHECK(runs_of(&mx_sb_44, thirty, 4) == 2 && runs_of(&mx_rg_30, thirty, 4) == 0);
+    CHECK(runs_of(&mx_sb_44, thirty, 4) == 2 && text_run(&mx_rg_30, "Orca") == NULL);
 
     // A terminal-host agent (the daemon's `terminal`) draws the drawn `>_` tile where other apps' icons go.
     pod_copy_str(a->host, sizeof a->host, "terminal");
@@ -3174,7 +3201,7 @@ static void test_card_who_icon_app(void)
     CHECK(find_rect(app_x("billing"), ICON_Y, 44, 44) == NULL && text_at(&mx_sb_44, "Cursor", app_x("billing"), 40) != NULL);
 }
 
-// Decision 12: the Pro's 959 B and 48 lines. The busiest card keeps within the scene's runs at every scroll.
+// Decision 12: the Pro's 959 B and PITCH lines. The busiest card keeps within the scene's runs at every scroll.
 static void test_card_run_budget(void)
 {
     static char big[1100], vn[HT_NEEDS_TEXT_BYTES];
@@ -3192,9 +3219,9 @@ static void test_card_run_budget(void)
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n0");
     pod_copy_str(m.needs.line, sizeof m.needs.line, "Not sent. Try again.");
     draw_card(NOW);
-    const int lines = hits.letter_lines, end = lines * 48 - L_WIN_LINE;
+    const int lines = hits.letter_lines, end = lines * PITCH - L_WIN_LINE;
     CHECK(lines > 5 && lines <= HT_NEEDS_TEXT_LINES && end > 0);
-    CHECK(text_run(&mx_sb_30, "1/3") != NULL && text_run(&mx_sb_34, "Reply") && text_run(&mx_sb_34, "Clarify"));
+    CHECK(text_run(&mx_sb_30, "1/3") != NULL && text_run(&BTN_FONT, "Reply") && text_run(&BTN_FONT, "Clarify"));
     for (int scroll = 0; scroll <= end + 11; scroll += 12) {
         m.needs.row[0].scroll = (uint16_t)scroll;
         hits.n = 0;

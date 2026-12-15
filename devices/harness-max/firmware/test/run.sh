@@ -14,7 +14,7 @@ trap 'rm -rf "$out"' EXIT
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
         -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12
         # needs.c and the card view agree on the letter (needs.h)
-        -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=288 -DHT_NEEDS_WINDOW_LINE=240)
+        -DHT_NEEDS_PITCH=40 -DHT_NEEDS_WINDOW=360 -DHT_NEEDS_WINDOW_LINE=320)
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
