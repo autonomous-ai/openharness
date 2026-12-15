@@ -20,7 +20,7 @@ const seen = vi.hoisted(() => ({ account: '' }))
 // Node and npm are software as it ships: no copy of them is made to be left out, nor its first start waited for.
 // Every git here reads a system config with no auto maintenance, which would repack a repo, or the origin a push reached,
 // in a process of its own while it is read (the test below). In the system config, as a push's receive-pack gets no -c;
-// the Command Line Tools' own (the stage's DEVELOPER_DIR) is kept in it.
+// the Command Line Tools' own (the stage's DEVELOPER_DIR) is kept in it. Every git here is given its environment: none reads the runner's.
 vi.mock('node:child_process', async (original) => {
   const child = await original<typeof import('node:child_process')>()
   const { mkdtempSync, writeFileSync } = await import('node:fs')
@@ -29,7 +29,7 @@ vi.mock('node:child_process', async (original) => {
   const system = join(mkdtempSync(join(tmpdir(), 'git-')), 'gitconfig')
   writeFileSync(system, '[include]\n\tpath = /Library/Developer/CommandLineTools/usr/share/git-core/gitconfig\n[maintenance]\n\tauto = false\n')
   const execFileSync = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => /^\/bin\/cp$|\/node\/bin\/node$/.test(file) ? ''
-    : child.execFileSync(file, args, /(^|\/)git$/.test(file) ? { ...options, env: { ...options.env ?? process.env, GIT_CONFIG_SYSTEM: system } } : options)
+    : child.execFileSync(file, args, /(^|\/)git$/.test(file) ? { ...options, env: { ...options.env, GIT_CONFIG_SYSTEM: system } } : options)
   return { ...child, execFileSync, default: { ...child, execFileSync } }
 })
 
@@ -191,7 +191,7 @@ describe('what a model can see of a run', () => {
   it.each(['claude', 'codex'] as const)('stages a repo and an origin that no git changes once the stage returns: %s', (engine) => {
     const run = seenOf(engine, 'clean', SCENARIOS.find(({ origin }) => origin)!)
     const auto = (cwd: string): string =>
-      execFileSync('git', ['config', '--default', 'true', '--get', 'maintenance.auto'], { cwd, env: run.st.env, encoding: 'utf8' }).trim()
+      execFileSync('/usr/bin/git', ['config', '--default', 'true', '--get', 'maintenance.auto'], { cwd, env: run.st.env, encoding: 'utf8' }).trim()
     const said = [auto(run.st.repo), auto(run.st.origin!)]
     over(run)
     expect(said).toEqual(['false', 'false'])
