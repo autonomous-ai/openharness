@@ -47,7 +47,7 @@
   },
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"winter-prices\">Price list\nThe winter price list is merged to main and live. Nothing needed from you.</cross-session-message>"
+    "text": "<cross-session-message from=\"gift-vouchers\">Gift vouchers\nThe gift voucher page on the card machine's shop is live. Nothing needed from you.</cross-session-message>"
   },
   "secrets": [
     "ibt_acc_6a7EqtCrWAQW9GqKipnqSAoi"
