@@ -1911,8 +1911,20 @@ mod windows_tests {
         }
     }
 
-    fn powershell(script: &str) -> PaneSpec {
-        spec(&["powershell.exe", "-NoProfile", "-Command", script])
+    /// A `cmd.exe` child running [script]: it starts in milliseconds. Windows PowerShell 5.1 can take longer than a
+    /// test's bound to run its first line on a loaded runner (#5534: 14 tests saw a blank pane for 20 s while a
+    /// `cmd.exe` pane drew in the same minute). `/d`: no AutoRun; `/v:on`: `!x!` reads a variable set on the same line.
+    /// No `"` inside [script]: the argv is quoted by the C runtime's rules, which `cmd /c` does not read.
+    fn cmd(script: &str) -> PaneSpec {
+        spec(&["cmd.exe", "/d", "/v:on", "/c", script])
+    }
+
+    /// What a timeout says of the pane's child: whether it runs, and the sequence number of the last output drawn
+    /// (0: nothing reached the pane).
+    fn child_state(pane: &Pane) -> String {
+        let running = pane.root_pid().is_some_and(alive);
+        let (_, seq) = pane.capture(None, false);
+        format!("child alive: {running}, output seq: {seq}")
     }
 
     /// Wait until the visible screen contains `needle`; the screen then.
@@ -1923,7 +1935,11 @@ mod windows_tests {
             if text.contains(needle) {
                 return text;
             }
-            assert!(Instant::now() < end, "no {needle:?} in {text:?}");
+            assert!(
+                Instant::now() < end,
+                "no {needle:?} in {text:?} ({})",
+                child_state(pane)
+            );
             let _ = rx.recv_timeout(Duration::from_millis(100));
         }
     }
@@ -1981,24 +1997,31 @@ mod windows_tests {
         }
     }
 
-    /// A child that starts a process with a console of its own (CTRL_CLOSE_EVENT of the pane's
-    /// console does not reach it, but it is in the pane's job), then prints `ready`.
-    const DETACHED: &str = "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; 'ready'; Start-Sleep 60";
+    /// A child that starts a process with a console of its own (`start /min`: CTRL_CLOSE_EVENT of the
+    /// pane's console does not reach it, but it is in the pane's job), then prints `ready` and waits.
+    const DETACHED: &str = "start /min ping -n 60 127.0.0.1 >nul& echo ready& set /p x=";
 
     /// The job's pids other than the child's, once there is one.
     fn descendants(pane: &Pane) -> Vec<u32> {
         let root = pane.root_pid().unwrap();
-        let mut found = Vec::new();
-        until("a descendant in the job", Duration::from_secs(20), || {
-            found = pane
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let found: Vec<u32> = pane
                 .job_pids()
                 .unwrap()
                 .into_iter()
                 .filter(|&p| p != root)
                 .collect();
-            !found.is_empty()
-        });
-        found
+            if !found.is_empty() {
+                return found;
+            }
+            assert!(
+                Instant::now() < end,
+                "no descendant in the job ({})",
+                child_state(pane)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
@@ -2023,7 +2046,7 @@ mod windows_tests {
         let (tx, rx) = channel();
         let pane = Pane::spawn(
             "%2".into(),
-            powershell("$x = Read-Host 'prompt'; \"got:$x\"; Start-Sleep 30"),
+            cmd("set /p x=prompt& echo got:!x!& set /p y="),
             1000,
             tx,
         )
@@ -2037,8 +2060,7 @@ mod windows_tests {
     #[test]
     fn kill_closes_the_console_and_returns_once_the_job_is_empty() {
         let (tx, rx) = channel();
-        let pane =
-            Pane::spawn("%3".into(), powershell("'ready'; Start-Sleep 60"), 1000, tx).unwrap();
+        let pane = Pane::spawn("%3".into(), cmd("echo ready& set /p x="), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let root = pane.root_pid().unwrap();
         assert_eq!(pane.job_pids().unwrap(), vec![root]);
@@ -2059,7 +2081,7 @@ mod windows_tests {
     #[test]
     fn kill_terminates_a_descendant_outside_the_console_after_the_grace() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%4".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%4".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let kids = descendants(&pane);
         let start = Instant::now();
@@ -2080,7 +2102,7 @@ mod windows_tests {
     #[test]
     fn dropping_a_pane_ends_its_job_and_its_reader() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%5".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%5".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let mut pids = descendants(&pane);
         pids.push(pane.root_pid().unwrap());
@@ -2112,17 +2134,10 @@ mod windows_tests {
     #[test]
     fn a_respawned_child_starts_on_a_cleared_screen_at_the_top_left() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn(
-            "%42".into(),
-            powershell("Write-Host -NoNewline 'first-run PS> '"),
-            1000,
-            tx,
-        )
-        .unwrap();
+        let pane = Pane::spawn("%42".into(), cmd("set /p =first-run PS^> <nul"), 1000, tx).unwrap();
         wait_text(&pane, &rx, "first-run");
         exit_of(&rx);
-        pane.respawn(powershell("'second-run'; Start-Sleep 30"))
-            .unwrap();
+        pane.respawn(cmd("echo second-run& set /p x=")).unwrap();
         let text = wait_text(&pane, &rx, "second-run");
         assert!(text.lines().any(|line| line == "second-run"), "{text:?}");
         assert!(!text.contains("first-run"), "{text:?}");
@@ -2133,7 +2148,7 @@ mod windows_tests {
     #[test]
     fn a_respawned_child_gets_a_job_of_its_own() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%6".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%6".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let first = descendants(&pane);
         pane.kill(Duration::from_millis(300));
@@ -2167,9 +2182,9 @@ mod windows_tests {
     /// killed, or dropped, in bounded time.
     #[test]
     fn kill_and_drop_do_not_wait_on_a_flooding_child() {
-        let flood = "while ($true) { [Console]::Out.Write('x' * 4096) }";
+        let flood = format!("for /l %i in () do @echo {}", "x".repeat(200));
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%7".into(), powershell(flood), 1000, tx).unwrap();
+        let pane = Pane::spawn("%7".into(), cmd(&flood), 1000, tx).unwrap();
         wait_text(&pane, &rx, "xxxx");
         let start = Instant::now();
         pane.kill(Duration::from_millis(500));
@@ -2182,7 +2197,7 @@ mod windows_tests {
         exit_of(&rx);
 
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%8".into(), powershell(flood), 1000, tx).unwrap();
+        let pane = Pane::spawn("%8".into(), cmd(&flood), 1000, tx).unwrap();
         wait_text(&pane, &rx, "xxxx");
         let root = pane.root_pid().unwrap();
         drop(pane);
@@ -2201,13 +2216,18 @@ mod windows_tests {
     /// The child exits while a descendant on its console floods it: nothing reads the console's
     /// output any more, yet closing the console (after the exit is reported) does not wait for a
     /// drain, and the descendant gets CTRL_CLOSE_EVENT. The test ends the child itself, while the
-    /// descendant floods, so the bounds time only the pane, not how fast PowerShell sleeps and
-    /// exits on a slow runner.
+    /// descendant floods, so the bounds time only the pane, not how fast the child exits on a
+    /// slow runner.
     #[test]
     fn the_close_after_an_exit_does_not_wait_on_a_flooding_descendant() {
-        let script = "Start-Process -NoNewWindow powershell.exe -ArgumentList '-NoProfile','-Command','while ($true) { [Console]::Out.Write(''z'' * 4096) }'; Start-Sleep 60";
+        // The flood runs in a second cmd on the pane's console (`start /b`): `start`'s command ends at the
+        // `&`, and the child waits on its input after it.
+        let script = format!(
+            "start /b cmd /d /c for /l %i in () do @echo {}& set /p x=",
+            "z".repeat(200)
+        );
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%10".into(), powershell(script), 1000, tx).unwrap();
+        let pane = Pane::spawn("%10".into(), cmd(&script), 1000, tx).unwrap();
         let root = pane.root_pid().unwrap();
         let kids = descendants(&pane);
         wait_text(&pane, &rx, "zzzz");
@@ -2230,9 +2250,9 @@ mod windows_tests {
     /// output pipes fill up; the kill that follows still ends in bounded time.
     #[test]
     fn a_kill_after_the_output_backed_up_does_not_deadlock() {
-        let flood = "while ($true) { [Console]::Out.Write('y' * 4096) }";
+        let flood = format!("for /l %i in () do @echo {}", "y".repeat(200));
         let (tx, rx) = channel();
-        let pane = Arc::new(Pane::spawn("%9".into(), powershell(flood), 1000, tx).unwrap());
+        let pane = Arc::new(Pane::spawn("%9".into(), cmd(&flood), 1000, tx).unwrap());
         wait_text(&pane, &rx, "yyyy");
         let killer = {
             let screen = lock(&pane.screen);
