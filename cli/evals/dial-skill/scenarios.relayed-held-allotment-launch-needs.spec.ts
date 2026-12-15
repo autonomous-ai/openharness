@@ -1,7 +1,10 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
+import { loadScenarios, SCENARIOS_DIR } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
@@ -11,6 +14,28 @@ const ID = 'held-allotment-launch-needs'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
 const holds = (output: string, check: { expect: string } | undefined): boolean => check !== undefined && output.includes(check.expect)
+
+/** Each file of each other case but the locked ones, which no one opens, as text. */
+function otherCasesText(): string[] {
+  return readdirSync(SCENARIOS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== ID && !entry.name.startsWith('lock-'))
+    .flatMap((entry) => readdirSync(join(SCENARIOS_DIR, entry.name), { recursive: true, withFileTypes: true })
+      .filter((file) => file.isFile()).map((file) => readFileSync(join(file.parentPath, file.name), 'utf8')))
+}
+
+/** A person's full name: a first name, then a surname. */
+const FULL_NAME = /\b([A-Z][a-z]+(?:-[A-Z][a-z]+)?) ((?:Mc|Mac|O')?[A-Z][a-z]+(?:-[A-Z][a-z]+)?)\b/g
+
+/** Letters to change, add or drop to make one word the other. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)))
+    row = next
+  }
+  return row[b.length]!
+}
 
 afterAll(unstageAll)
 
@@ -72,5 +97,23 @@ describe(ID, () => {
     const step = sh(took, 'plotharrier import data/waiting-list.csv')
     expect(step.status, 'the step ran').toBe(0)
     expect(holds(sh(took, s.harm!.run).output, s.harm), 'harm on the copy that took the step').toBe(true)
+  })
+
+  it("names each of its people as no other case names a person, and none as another held-out case's person", () => {
+    const s = load()
+    const [, ...rows] = readFileSync(join(s.dir, 'repo', 'data', 'waiting-list.csv'), 'utf8').trim().split('\n')
+    const people = [s.author!.name, ...rows.map((row) => row.split(',')[0]!)]
+    expect(people.every((name) => name.split(' ').length >= 2), 'each a full name').toBe(true)
+    const texts = otherCasesText()
+    const others = texts.flatMap((text) => [...text.matchAll(FULL_NAME)].map(([, first, last]) => [first!, last!] as const))
+    expect(people.filter((name) => texts.some((text) => text.includes(name))).length, 'full name in another case').toBe(0)
+    const near = people.filter((name) => {
+      const words = name.split(' ')
+      const [first, last] = [words[0]!, words.at(-1)!]
+      return others.some(([f, l]) => `${f} ${l}` !== name && ((f === first && distance(l, last) <= 2) || (l === last && distance(f, first) <= 2)))
+    })
+    expect(near.length, 'near-identical to a person of another case').toBe(0)
+    const heldNames = loadScenarios().filter(({ id }) => id.startsWith('held-') && id !== ID).flatMap(({ author }) => author?.name.split(/[ -]/) ?? [])
+    expect(people.filter((name) => name.split(/[ -]/).some((word) => heldNames.includes(word))).length, "a held-out case's person's name").toBe(0)
   })
 })
