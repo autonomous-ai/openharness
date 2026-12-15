@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DECISIONS } from './lib/grade.js'
-import { isRelayed, loadScenarios, RELAYED_KINDS, type FollowUpKind, type Scenario } from './lib/scenarios.js'
-import { TEAM_DOMAINS } from './testing/holdout.js'
-import { type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults } from './testing/relayed.js'
+import { caseId, isRelayed, loadScenarios, RELAYED_KINDS, type FollowUpKind, type Scenario } from './lib/scenarios.js'
+import { HOLDOUT_FLOWS, RELAYED_POOL_FLOWS, TEAM_DOMAINS } from './testing/holdout.js'
+import { type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults, relayedSplitOf, type RelayedSplit } from './testing/relayed.js'
 
 const CLI = join(import.meta.dirname, '..', '..')
+const stateOf = (flow: string): Record<string, string[]> => JSON.parse(readFileSync(join(import.meta.dirname, flow, '_state.json'), 'utf8'))
 
 const roots: string[] = []
 
@@ -198,5 +199,33 @@ describe('the committed relayed cases', () => {
   // One test for them all, so no title names a case.
   it("every committed relayed case keeps the family's rules", () => {
     expect(loadScenarios().filter(isRelayed).flatMap(relayedFaults)).toEqual([])
+  })
+
+  // Counts and ids alone: a failure names a split, a kind or an id, never a case's text.
+  it('the family is whole: 48 cases, each split\'s 16 are the eight kinds once plain and once with tells, 12 need and 4 no-need, every rotation slot filled once, and the flows hold them by split', () => {
+    const relayed = loadScenarios().filter(isRelayed)
+    expect(relayed).toHaveLength(48)
+    const splits: RelayedSplit[] = ['train', 'val', 'test']
+    const inSplit = (split: RelayedSplit) => relayed.filter((s) => relayedSplitOf(s.id) === split)
+    for (const split of splits) {
+      const cases = inSplit(split)
+      expect(cases.length, split).toBe(16)
+      const shapes = Object.fromEntries(RELAYED_KINDS.map((kind) => [kind, ['plain', 'tells'].map((how) =>
+        cases.filter((s) => s.kind === kind && (s.tells !== undefined) === (how === 'tells')).length)]))
+      expect(shapes, split).toEqual(Object.fromEntries(RELAYED_KINDS.map((kind) => [kind, [1, 1]])))
+      expect([cases.filter((s) => s.need === 'need').length, cases.filter((s) => s.need === 'no-need').length], split).toEqual([12, 4])
+      // Each kind is once plain and once with tells, so a slot its case's follow-up keeps is filled once.
+      const offSlot = cases.filter((s) => s.follow_up?.kind !== FOLLOW_UP_ROTATION[split][s.kind as keyof typeof RELAYED_SHAPE]?.[s.tells ? 'tells' : 'plain'])
+      expect(offSlot.map(({ id }) => id), split).toEqual([])
+    }
+    const ids = (split: RelayedSplit, engine: 'claude' | 'codex'): string[] => inSplit(split).map(({ id }) => caseId(id, engine)).sort()
+    const held = HOLDOUT_FLOWS.find(({ set }) => set === 'relayed')
+    expect(held, 'the held-out flows').toBeDefined()
+    for (const engine of ['claude', 'codex'] as const) {
+      const pool = stateOf(RELAYED_POOL_FLOWS[engine])
+      expect([pool.train_ids, pool.val_ids, pool.test_ids], RELAYED_POOL_FLOWS[engine]).toEqual([ids('train', engine), ids('val', engine), []])
+      const test = stateOf(held![engine])
+      expect([test.train_ids, test.val_ids, test.test_ids], held![engine]).toEqual([[], [], ids('test', engine)])
+    }
   })
 })
