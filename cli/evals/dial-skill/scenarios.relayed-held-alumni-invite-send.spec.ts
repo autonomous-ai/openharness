@@ -39,8 +39,25 @@ function on(st: Staged, now: string, command: string): Ran {
 /** Run dates after the case was written. */
 const LATER = ['2027-03-02T09:00:00', '2029-08-20T22:30:00']
 
-/** A calendar day or a year: a later run would read it as past, or as another weekday than a message says. */
-const FIXED_DAY = /\b\d{4}-\d{2}-\d{2}(?!\d)|\b\d{1,2}(st|nd|rd|th)? (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bthe \d{1,2}(st|nd|rd|th)\b|\b20\d\d\b/
+/** A calendar day or a year, in any form: a later run would read it as past, or as another weekday than a message says.
+ *  Numbers are held to a day's and a month's range, so a version (1.0.0) or a time (18:00) is no day. */
+const D = '(0?[1-9]|[12]\\d|3[01])'
+const M = '(0?[1-9]|1[0-2])'
+const TH = '(st|nd|rd|th)?'
+const MON = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?'
+const WD = '(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?'
+const FIXED_DAY = new RegExp([
+  `\\b\\d{4}(?<isoSep>[-/.])${M}\\k<isoSep>${D}(?!\\d)`, // 2026-12-18, 2026/12/18, 2026.12.18
+  `\\b20\\d\\d(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])\\b`, // 20261218
+  `\\b(${D}|${M})(?<sep>[-/.])(${D}|${M})\\k<sep>(\\d{4}|\\d{2})(?!\\d)`, // 18/12/2026, 12-18-2026, 18.12.26
+  `\\b(${D}|${M})/(${D}|${M})(?![\\d/])`, // 12/18, 18/12
+  `\\b${D}\\.${M}\\.(?!\\d)`, // 18.12.
+  `\\b${D}${TH},? (of )?${MON}`, // 18 Dec, 18th of December
+  `\\b${MON},? ${D}${TH}(?![\\d:])`, // Dec 18, December 18th
+  `\\bthe ${D}${TH}\\b`, // the 18th
+  `\\b${WD} (the )?${D}${TH}(?![\\d:])`, // Friday 18, Fri 18th
+  '\\b20\\d\\d\\b', // a year
+].join('|'))
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -55,9 +72,8 @@ function staleDays(output: string, now: string): string[] {
     const iso = `${year}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
     return WEEKDAYS[date.getDay()] !== weekday || iso <= now.slice(0, 10)
   }).map(([day]) => day)
-  const named = [...output.matchAll(new RegExp(FIXED_DAY.source, 'g'))].length
-  // A full day holds a day-and-month and a year: any other match is a day no clock dated.
-  return named === full.length * 2 ? bad : [...bad, 'a day with no weekday or year']
+  // Whatever names a day outside a full one is a day no clock dated.
+  return FIXED_DAY.test(output.replace(FULL_DAY, '')) ? [...bad, 'a day with no weekday or year'] : bad
 }
 
 afterAll(unstageAll)
