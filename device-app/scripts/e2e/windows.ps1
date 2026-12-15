@@ -6,7 +6,8 @@
 #   pwsh device-app/scripts/e2e/windows.ps1 -Installer <setup.exe> -Screens <folder> [-Out <folder>]
 #
 # -Update installs update-pair.sh's 0.0.1 from OUT, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2,
-# then runs OUT's 0.0.2 installer over a hung 0.0.2, and over a harness-device.exe another program holds.
+# then runs OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and
+# over a harness-device.exe another program holds.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
 # then a light taskbar, its menu, About, and Explorer showing the logs' zip. For the run it sets this account's taskbar
 # theme and shows the app's tray icon in the taskbar, which Clean-Up undoes.
@@ -40,10 +41,12 @@ $ErrorActionPreference = 'Stop'
 # 60 s (300 s). The main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the
 # second 0.0.1's 2 checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a
 # minute later 70 s: about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, Restart
-# Manager and the install 15 s, the new app 5 s: about 50 s (INSTALLER_WAIT then WAIT). The count: stopping the app and
-# a new hold 5 s, the installer's wait 30 s, the app started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT, WAIT).
-# The clean-up's uninstall, about 20 s (WAIT). About 7 minutes in all. A wait that runs out stops the run at once, so
-# a failure costs at most its own bound and the clean-up.
+# Manager and the install 15 s, the new app 5 s: about 50 s (INSTALLER_WAIT then WAIT). The scanner-like hold: stopping
+# the app and a new hold 5 s, the install with no wait 15 s, the new app and the hold's end 5 s: about 25 s (WAIT,
+# INSTALLER_WAIT, WAIT, WAIT, WAIT). The count: stopping the app and a new hold 5 s, the installer's wait 30 s, the app
+# started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT, WAIT). The clean-up's uninstall, about 20 s (WAIT). About
+# 7.5 minutes in all. A wait that runs out stops the run at once, so a failure costs at most its own bound and the
+# clean-up.
 $WAIT = 60
 $UPDATE_WAIT = 540
 # The test's hold on harness-device.exe ends by itself after this, at the latest (Update-Checks): past the second
@@ -53,6 +56,9 @@ $HOLD_CAP = 360
 $INSTALLER_WAIT = 120
 # The hook's line when harness-device.exe is still held at the end of its wait (installer-hooks.nsh).
 $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)'
+# The hook's line when it moved harness-device.exe aside, to harness-device.exe.old, for the copy to write a path
+# nothing holds.
+$ASIDE_LINE = 'update: harness-device.exe moved aside'
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
 $RELEASE_WAIT_MS = 30000
@@ -82,6 +88,8 @@ $roaming = [Environment]::GetFolderPath('ApplicationData')
 $programs = [Environment]::GetFolderPath('Programs')
 $installDir = Join-Path $local 'Harness Device'
 $exe = Join-Path $installDir 'harness-device.exe'
+# Where an update moves the old harness-device.exe aside, one at a time (installer-hooks.nsh).
+$aside = Join-Path $installDir 'harness-device.exe.old'
 $shortcut = Join-Path $programs 'Harness Device.lnk'
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Harness Device.lnk'
 # Tauri's folders: state.json and instance.lock in the roaming one, the log and the webview's data in the local one.
@@ -169,6 +177,8 @@ $frontEvents = Join-Path $work 'foreground.log'
 $frontSteps = Join-Path $work 'front-steps.log'
 $holdRecord = Join-Path $work 'hold.log'
 $holdAgainRecord = Join-Path $work 'hold-again.log'
+$scanRecord = Join-Path $work 'hold-scan.log'
+$holdRecords = @($holdRecord, $holdAgainRecord, $scanRecord)
 # The file whose making tells the hold on harness-device.exe to let go.
 $letGo = Join-Path $work 'let-go'
 
@@ -762,8 +772,7 @@ function Show-Diagnosis {
   Write-Host "--- the front check's steps"
   Lines-Of $frontSteps | ForEach-Object { Write-Host $_ }
   Write-Host '--- the holds on harness-device.exe'
-  Lines-Of $holdRecord | ForEach-Object { Write-Host $_ }
-  Lines-Of $holdAgainRecord | ForEach-Object { Write-Host $_ }
+  foreach ($record in $holdRecords) { Lines-Of $record | ForEach-Object { Write-Host $_ } }
   Write-Host '--- the processes'
   Get-Process -Name 'harness-device', 'powershell', 'cmd', 'PING' -ErrorAction SilentlyContinue |
     Format-Table Id, ProcessName, SessionId, StartTime -AutoSize | Out-String -Width 200 | Write-Host
@@ -815,8 +824,9 @@ function Save-Out {
   Get-ChildItem -LiteralPath $fake -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like '*.log' -or $_.Name -like '*.pid' } |
     Copy-Item -Destination (Join-Path $Out $script:phase) -Force -ErrorAction SilentlyContinue
-  Copy-Item -Path (Join-Path $logs 'app-*.log'), $consoles, (Join-Path $tools 'powershell.*.record'), $served, `
-    $frontEvents, $frontSteps, $holdRecord, $holdAgainRecord -Destination $Out -Force -ErrorAction SilentlyContinue
+  $saved = @((Join-Path $logs 'app-*.log'), $consoles, (Join-Path $tools 'powershell.*.record'), $served, $frontEvents,
+    $frontSteps) + $holdRecords
+  Copy-Item -Path $saved -Destination $Out -Force -ErrorAction SilentlyContinue
 }
 
 function Clean-Up {
@@ -944,10 +954,11 @@ function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAct
 # Holds harness-device.exe (args[0]) so that nobody may write it, as an earlier Harness Device still exiting does, until
 # the second updater installer has run for 10 s, then ends: the first installer's wait runs out, the second's does not.
 # 10 s, not less, so that the second installer, however slow its cold start, reaches its wait while the file is held.
-# It denies PROCESS_TERMINATE to everyone, so Restart Manager cannot end it as it ends an app; nor can the test's
-# clean-up, so it also lets go once the file args[3] is there, and by itself after args[2] seconds. Writes
-# `<time> holding`, `<time> installer <n> started` and `<time> let go` (or `let go on the signal`, or `let go at the
-# cap`) to args[1].
+# args[4] is how it shares the file: `read`, so nobody may move it aside either, or `read-delete`, as a virus scanner
+# opens a file, so it may be moved aside or deleted under the hold, which follows it. It denies PROCESS_TERMINATE to
+# everyone, so Restart Manager cannot end it as it ends an app; nor can the test's clean-up, so it also lets go once the
+# file args[3] is there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started`
+# and `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
 $holderSource = @'
 using System;
 using System.Diagnostics;
@@ -981,9 +992,16 @@ static class ExeHolder {
       Write("no guard: " + error);
       return;
     }
+    FileShare share;
+    if (args[4] == "read") share = FileShare.Read;
+    else if (args[4] == "read-delete") share = FileShare.Read | FileShare.Delete;
+    else {
+      Write("no share mode: " + args[4]);
+      return;
+    }
     FileStream held;
     try {
-      held = new FileStream(args[0], FileMode.Open, FileAccess.Read, FileShare.Read);
+      held = new FileStream(args[0], FileMode.Open, FileAccess.Read, share);
     } catch (Exception e) {
       Write("no hold: " + e.Message);
       return;
@@ -1031,6 +1049,18 @@ static class ExeHolder {
 # A holder's lines without their time.
 function Hold-Lines([string]$record = $holdRecord) {
   @(Lines-Of $record | ForEach-Object { $_.Substring($_.IndexOf(' ') + 1) })
+}
+
+# Starts the test's exe-holder on harness-device.exe, sharing it as `share` says (its args[4]), writing to `record`, and
+# waits until it holds the file. A let-go signal left by a hold before is removed first.
+function Hold-Exe([string]$holderExe, [string]$record, [string]$share) {
+  Remove-Item -LiteralPath $letGo -Force -ErrorAction SilentlyContinue
+  $script:holder =
+    Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$record`" $HOLD_CAP `"$letGo`" $share" -PassThru
+  $started.Add($script:holder)
+  if (-not (Wait-For { (Hold-Lines $record) -contains 'holding' })) {
+    Fail "the test holds harness-device.exe, sharing $($share): $((Hold-Lines $record) -join ', ')"
+  }
 }
 
 # A process's command line, as Windows keeps it, its trailing spaces cut.
@@ -1088,9 +1118,7 @@ function Update-Checks {
   Ok '/S installs 0.0.1'
 
   # The race of #5444, made certain: harness-device.exe stays held after 0.0.1 ends, through the first installer's wait.
-  $script:holder =
-    Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$holdRecord`" $HOLD_CAP `"$letGo`"" -PassThru
-  if (-not (Wait-For { (Hold-Lines) -contains 'holding' })) { Fail "the test holds harness-device.exe: $(Hold-Lines)" }
+  Hold-Exe $holderExe $holdRecord 'read'
 
   # cliSeen and askedSignIn: nothing is installed and no window opens. The login item is the run's to write, so the
   # update is seen to keep it.
@@ -1198,6 +1226,7 @@ function Update-Checks {
   Ok '0.0.2 checks the manifest and finds no update'
 
   Hung-Checks
+  Scanned-Checks $holderExe
   Held-Again-Checks $holderExe
 }
 
@@ -1229,6 +1258,42 @@ function Hung-Checks {
   Ok "a hung 0.0.2: the installer waits $($waits[0]) ms, Restart Manager ends it, the install exits 0, 0.0.2 runs again"
 }
 
+# Held as a virus scanner holds a file, sharing reading and deleting, from before the installer starts until after it
+# ends, harness-device.exe can still be moved aside: the copy writes a path nothing holds, so the update installs at
+# once, with no wait (#5444). The hold follows the moved file, which goes once nothing holds it: the installer deletes
+# it, or the app as it starts.
+function Scanned-Checks([string]$holderExe) {
+  $script:phase = 'update-scanned'
+  $script:mark = (Log-Text).Length
+  Our-Apps | Stop-Process -Force
+  if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail '0.0.2 ends before the scanner-like hold' }
+  Hold-Exe $holderExe $scanRecord 'read-delete'
+  $code = Run-Updated '/P /UPDATE /R'
+  $waits = Waits
+  if ($waits.Count -ne 0) { Fail "the installer does not wait on a hold that shares deleting, not: $waits ms" }
+  if ((Times-Logged $HELD_LINE) -ne 0) { Fail "the installer, the file held sharing deleting, does not log $HELD_LINE" }
+  if ($code -ne 0) { Fail "the installer, the file held sharing deleting, installs and exits 0, not $code" }
+  if ((Times-Logged $ASIDE_LINE) -ne 1) {
+    Fail "the installer logs $ASIDE_LINE once, not $(Times-Logged $ASIDE_LINE) times"
+  }
+  # The test's installer is not the updater's, whose start the holder counts: it only held.
+  $hold = Hold-Lines $scanRecord
+  if (($hold -join ', ') -cne 'holding') {
+    Fail "the test held harness-device.exe through the whole install: $($hold -join ', ')"
+  }
+  if ((Installed-Version) -ne '0.0.2') { Fail "the installer writes harness-device.exe 0.0.2, not $(Installed-Version)" }
+  if (-not (Wait-For { @(Our-Apps).Count -gt 0 })) { Fail 'the installer starts 0.0.2 again' }
+  [IO.File]::WriteAllText($letGo, '')
+  if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the scanner-like hold lets go and ends' }
+  if (-not ((Hold-Lines $scanRecord) -contains 'let go on the signal')) {
+    Fail "the test held harness-device.exe until it was told: $((Hold-Lines $scanRecord) -join ', ')"
+  }
+  if (-not (Wait-For { -not (Test-Path -LiteralPath $aside) })) {
+    Fail 'harness-device.exe.old is gone once nothing holds it (the installer deleted it, or the app as it started)'
+  }
+  Ok 'held as a scanner holds it, harness-device.exe is moved aside and replaced at once: no wait, exit 0, no .old left'
+}
+
 # Held by another program past the wait, each update fails; the installer counts one try more than the one it was
 # given, and gives the count to the app it starts again, whose wait doubles with each try (app.rs's tests). Here that
 # app is 0.0.2, which drops a held 0.0.2, its own version, unsaid.
@@ -1237,11 +1302,7 @@ function Held-Again-Checks([string]$holderExe) {
   $script:mark = (Log-Text).Length
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail '0.0.2 ends before the next hold' }
-  $script:holder =
-    Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$holdAgainRecord`" $HOLD_CAP `"$letGo`"" -PassThru
-  if (-not (Wait-For { (Hold-Lines $holdAgainRecord) -contains 'holding' })) {
-    Fail "the test holds harness-device.exe again: $(Hold-Lines $holdAgainRecord)"
-  }
+  Hold-Exe $holderExe $holdAgainRecord 'read'
   # The app the installer starts again checks the manifest once it has read its launch argument.
   $asked = Manifest-Requests
   $code = Run-Updated '/P /UPDATE /R /ARGS --update-held=0.0.2,4'
