@@ -19,11 +19,13 @@ After a change here, rebake the Harness Max's app icons: devices/harness-pro/fir
 
 The phone (#5407, PR 3) is drawn from the full-bleed set too:
 - iOS: every AppIcon slot is the tile flattened on its navy, no alpha (App Store Connect refuses one; iOS rounds the
-  corners itself). Each is drawn from the master's geometry by the rule the hand-tuned cuts follow (tee(), checked
-  against every cut), so the T stays on whole pixels at sizes no cut was drawn for; the 1024 is the master exactly.
-- Android: an adaptive icon (a navy background, the T as its foreground, the same T as its monochrome layer for themed
-  icons), legacy PNGs for Android 7 (the 48 cut, the larger ones the master's corners with the T drawn by the rule), and
-  a white T for the status bar (ic_stat_tim): a navy tile there would be a solid square.
+  corners itself). Each is drawn from the master's geometry by the rule the cuts follow (mark(), checked against
+  every cut), so the mark stays on whole pixels, one shape, at sizes no cut was drawn for; the 1024 is the master exactly.
+- Android: an adaptive icon (a navy background, the mark as its foreground, the same mark as its monochrome layer for
+  themed icons), legacy PNGs for Android 7 (the 48 cut, the larger ones the master's corners with the mark drawn by the
+  rule), and a white mark for the status bar (ic_stat_tim): a navy tile there would be a solid square.
+The mark is logo B: the T turned 90 degrees counter-clockwise, one shape (a line the tile's full height and, from it,
+an arm to the right edge), drawn as one path or one set of whole pixels so no seam shows at any size.
 - The in-app logo (mobile/assets/app_icon.png, sign-in and setup): the full-bleed 256 cut.
 """
 import argparse
@@ -145,36 +147,35 @@ PHONE_LOGO = "mobile/assets/app_icon.png"
 CUTS = (16, 24, 32, 48, 64, 128, 256)
 
 
-def tee(size: int) -> tuple:
-    """The T at size px, as the hand-tuned cuts place it: (stroke, crossbar top, stem left), all whole pixels.
+def mark(size: int) -> tuple:
+    """Logo B at size px, as the cuts place it: (first pixel, width), whole pixels, the same for the line and the arm.
 
-    The master's T is a 32/1024 stroke, its crossbar's top at 320/1024 and its stem centred. A cut keeps the stroke at
-    no less than one pixel, puts the crossbar's top on the pixel at or above the master's, and the stem on the pixel
-    at or left of the centre; --check holds this rule to every cut."""
-    stroke = max(1, round(size * 32 / 1024))
-    return stroke, size * 320 // 1024, (size - stroke) // 2
+    The full-bleed master's mark is 32/1024 wide at 448..480 (centre 464): a line the tile's full height and, from its
+    left edge, an arm to the right edge. A cut keeps it one pixel wide below 64 px (Diego's small cuts), round(32n/1024)
+    from 64 up, its first pixel at round(464n/1024 - width/2); --check holds this rule to every cut."""
+    width = 1 if size < 64 else max(1, round(size * 32 / 1024))
+    return round(size * 464 / 1024 - width / 2), width
 
 
-def draw_tee(im: Image.Image, size: int) -> None:
-    stroke, bar, stem = tee(size)
+def draw_mark(im: Image.Image, size: int) -> None:
+    """One shape: every pixel of the line and the arm set once, green, each keeping the tile's alpha."""
+    first, width = mark(size)
     for x in range(size):
-        for y in range(bar, bar + stroke):
-            im.putpixel((x, y), GREEN + ((255,) if im.mode == "RGBA" else ()))
-    for x in range(stem, stem + stroke):
-        for y in range(bar + stroke, size):
-            im.putpixel((x, y), GREEN + ((255,) if im.mode == "RGBA" else ()))
+        for y in range(size):
+            if first <= x < first + width or (first <= y < first + width and x >= first):
+                im.putpixel((x, y), GREEN + ((im.getpixel((x, y))[3],) if im.mode == "RGBA" else ()))
 
 
 def ios_square(size: int) -> Image.Image:
     """The tile flattened on its navy at size px, with no alpha: iOS rounds the corners itself."""
     im = Image.new("RGB", (size, size), NAVY)
-    draw_tee(im, size)
+    draw_mark(im, size)
     return im
 
 
 def legacy_icon(size: int) -> Image.Image:
     """Android 7's launcher icon: the 48 cut, else the master's rounded corners (its 1024 render resampled), its inside
-    navy again and the T drawn by the rule, so the T stays on whole pixels."""
+    navy again and the mark drawn by the rule, so it stays on whole pixels."""
     if size in CUTS:
         return rgba(full(size), size)
     im = rgba(full(1024), 1024).resize((size, size), Image.Resampling.LANCZOS)
@@ -182,7 +183,7 @@ def legacy_icon(size: int) -> Image.Image:
         for y in range(size):
             if im.getpixel((x, y))[3] == 255:
                 im.putpixel((x, y), NAVY + (255,))
-    draw_tee(im, size)
+    draw_mark(im, size)
     return im
 
 
@@ -199,19 +200,19 @@ def rgb_png(im: Image.Image) -> bytes:
 
 
 # The adaptive icon's layers: a 108 dp canvas whose middle 72 dp the launcher shows through its own mask. The tile maps
-# onto that 72 dp window, so the T sits where the master puts it; the crossbar and the stem run on to the canvas edge,
-# for the mask to clip them as the tile does.
+# onto that 72 dp window, so the mark sits where the master puts it; its line and its arm run on to the canvas edge,
+# for the mask to clip them as the tile does. One path, so no seam.
 def _dp(units: float) -> str:
     return f"{18 + units * 72 / 1024:.4f}".rstrip("0").rstrip(".")
 
 
 FOREGROUND = f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's T, the adaptive icon's foreground and its monochrome layer (themed icons): written by
+<!-- Tim's mark (logo B), the adaptive icon's foreground and its monochrome layer (themed icons): written by
      docs/branding/tim/build_icons.py from the master's geometry. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#5FCB9F"
-        android:pathData="M0,{_dp(320)}H108V{_dp(352)}H0Z M{_dp(496)},{_dp(352)}H{_dp(528)}V108H{_dp(496)}Z"/>
+        android:pathData="M{_dp(448)},0H{_dp(480)}V{_dp(448)}H108V{_dp(480)}H{_dp(480)}V108H{_dp(448)}Z"/>
 </vector>
 """
 ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
@@ -228,13 +229,14 @@ BACKGROUND = """<?xml version="1.0" encoding="utf-8"?>
     <color name="ic_launcher_background">#14223C</color>
 </resources>
 """
-# The status bar draws a notification's small icon as a white silhouette on 24 dp: the T alone, at a weight that reads
-# at that size (the master's 32/1024 stroke would be under a pixel), its crossbar across the 22 dp live area.
+# The status bar draws a notification's small icon as a white silhouette on 24 dp: the mark alone, at a weight that
+# reads at that size (the master's 32/1024 would be under a pixel), its line across the 22 dp live area and its arm from
+# it to the live area's right edge, at the master's 464/1024 centre. One path, so no seam.
 NOTIFICATION = """<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's T for the status bar: written by docs/branding/tim/build_icons.py. -->
+<!-- Tim's mark (logo B) for the status bar: written by docs/branding/tim/build_icons.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M1,7.5H23V10.5H1Z M10.5,10.5H13.5V23H10.5Z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.5,1H12.5V9.5H23V12.5H12.5V23H9.5Z"/>
 </vector>
 """
 TEXTS = {
@@ -256,7 +258,7 @@ def phone_files() -> dict:
 
 
 def rule_problems() -> list:
-    """tee() draws each hand-tuned full-bleed cut's T, pixel for pixel, inside the tile."""
+    """mark() draws each full-bleed cut's mark, pixel for pixel, inside the tile."""
     bad = []
     for size in CUTS:
         cut = rgba(full(size), size)
@@ -265,7 +267,7 @@ def rule_problems() -> list:
             for y in range(size):
                 pixel = cut.getpixel((x, y))
                 if pixel[3] == 255 and pixel[:3] != drawn.getpixel((x, y)):
-                    bad.append(f"tee({size}) differs from {full(size).name} at ({x}, {y})")
+                    bad.append(f"mark({size}) differs from {full(size).name} at ({x}, {y})")
                     break
             else:
                 continue
