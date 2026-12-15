@@ -574,7 +574,8 @@ export class AutonomousDeviceService {
   commander(frame: Record<string, unknown>): void {
     const agentId = typeof frame.agentId === 'string' ? frame.agentId : undefined
     const p = object(frame.payload) ? frame.payload : {}
-    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
+    // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string' && p.dialog === undefined) {
       // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
         ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined

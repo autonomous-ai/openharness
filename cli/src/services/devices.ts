@@ -31,6 +31,7 @@ import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
 import { CableSession, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
+import { dialogLine } from '../cable/dialogLines.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { DialUsageFile } from '../cable/dialUsageFile.js'
 import type { HostAdapter, Pane } from '../cable/hosts/adapter.js'
@@ -4110,6 +4111,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     const question = cableQuestionFor(frame as Parameters<typeof cableQuestionFor>[0])
+    // A dialog the engine waits on (#5479): its row's fixed line, with no Reply and no question for any dial, as nothing
+    // here answers it. Counted by its kind only when it rings a dial that says `needs`: the core says it again as a dial
+    // comes and after a repaint's miss, which is the row already held ('same'). The log names the kind, never the line.
+    if (question?.dialog) {
+      const { agentId, requestId, dialog } = question
+      questionsOpen.set(agentId, requestId)
+      const said = needs.pane(agentId, requestId, dialogLine(dialog), 'dialog')
+      if (said === 'rang' && cable.wantsNeeds()) count((usage) => usage.needsDialog(dialog))
+      cableHost.harness.noteCard(agentId, 'question')
+      log(`[device] dialog · ${dialog} · ${said}`)
+      needsChanged()
+      return
+    }
     if (question) { questionsOpen.set(question.agentId, question.requestId); paneAsked(question.agentId, question.requestId, question.questions); questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
     const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
