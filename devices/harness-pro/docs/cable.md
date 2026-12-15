@@ -5,9 +5,9 @@ and the round dial are two clients of that one daemon. They differ only in what 
 
 **The hello capabilities are the contract.** A capability key in the hello turns on extra daemon output for that
 session. A device that names none of them (an older Pro) gets exactly the traffic it gets today: no new field, no
-new message, byte-identical frames. The round dial names `appFilter` and `questionTier` alone, and the others change
-none of its frames; its next firmware also names `needs` (section 2), which no dial on sale does yet. The Pro names
-`needs` too. A daemon that predates a capability simply ignores the key, and the Pro must still work with empty
+new message, byte-identical frames. The round dial names `appFilter` and `questionTier`, and the others change none of
+its frames; its firmware names `needs` (section 2) too since #4711, the Pro's since #4741, and the Max's always.
+Firmware older than that does not. A daemon that predates a capability simply ignores the key, and the Pro must still work with empty
 bodies (plan, Review Focus 1).
 
 Sources: branch `dev/firmware-pro` at 0c73edf72 (read-only), merge base with main `59ce00535`; main at
@@ -63,10 +63,16 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 
-**`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet). The Pro says it too
+**`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
 an `asks` row in Notices. The Pro has no bell, so `once` changes nothing on it. Every
-notice card, wait and pane question of this computer, a cloud agent's excepted, is a row of its own in one frame, `needs`,
+notice card, wait and pane question of this computer, a cloud agent's excepted, and each agent's stop on its usage quota
+(#5343: `Usage limit reached · Resets 15:40`, `kind: "pane"`, until its agent's next turn starts; that turn ends on this
+dial with `turn.done` in place of `turn.error` and a `silent` summary in place of one that rings or lists; a card of
+that turn told first, within 30 s, is taken off by `notif.seen`, and the row does not ring where it rang. A dial whose
+firmware is older than `needs` gets no row: it is told the stop as one `turn.error` whose `message` is the row's line,
+which rings under both Notifications settings and is its drawer's failed row; a card of that turn told first, within
+30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
@@ -80,14 +86,14 @@ among them), depending on the host, under the 16 its firmware reads.
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
 | `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
-| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex |
+| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
 | `.engine` | string | 11 B | |
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
-| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
+| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
@@ -116,7 +122,9 @@ of a voice. The daemon pins the card then: the words go, with its whole text quo
 card goes once their route said they reached it, no other of that agent's with it. With no card to pin, no audio is kept
 and `voice.end` is answered with `voice.error`: `Answered elsewhere.` (none open to answer), `Still sending.` (an answer
 to it is on its way) or `Not sent. Try again.` (malformed). At the send, another session there is `Not sent. Its session
-changed.`; the card stays, as at every refused send.
+changed.`; the card stays, as at every refused send. A quota stop's row (`u` and 8 hex) is pinned the same way, but
+nothing was asked, so the words go as they are, unquoted; its row goes once they reached the agent, and a pane holding a
+question or a menu types nothing and answers `Not sent. Answer on the computer.`, the row kept.
 
 **`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md). `welcome.features` lists
 `needsText` only beside `needs` (at most 14 names in all to a Pro, depending on the host). The dial then asks, by
@@ -145,7 +153,8 @@ The person knows, and wants the row gone without sending the agent anything.
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
 has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
-again, even with the same text. The prompt stays live in its app or pane, and so does its `question` frame: a round
+again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again. The
+prompt stays live in its app or pane, and so does its `question` frame: a round
 dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
 where it is shown. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
 hidden changes nothing and counts nothing. The daemon takes it only from a dial that said `needs`. At most 4 a second

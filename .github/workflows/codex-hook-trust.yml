@@ -28,10 +28,6 @@ concurrency:
   group: codex-hook-trust
   cancel-in-progress: false
 
-# The managed runtime the CLI ships on, as in cli-e2e.yml.
-env:
-  CLI_NODE_VERSION: 24.22.2
-
 # Named, bash runs with pipefail; GitHub's unnamed default is `bash -e`, which gives a pipeline its last command's exit,
 # so a red result piped into the summary would read green.
 defaults:
@@ -87,7 +83,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.CLI_NODE_VERSION }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
       # CI health reads the CLI a scheduled run tested from this step's name.

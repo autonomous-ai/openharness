@@ -12,8 +12,10 @@ import { randomUUID } from 'node:crypto'
 import { homePath } from '../../config/envFields.js'
 import { harnessPath } from '../../config/harnessHome.js'
 import { envHome } from '../accountHome.js'
+import { KnownLine } from '../knownLine.js'
 import { removeQuietly } from '../removePath.js'
 import { cleanRestEntry, transport, type RestEntry, type Transport } from './rest.js'
+import { CONNECTOR_LINES, type ConnectorLineKind } from './connectorLines.js'
 
 export const MAX_BYTES = 1024 * 1024
 /** A token is renewed this long before it expires, as Grid does. */
@@ -22,7 +24,17 @@ export const CODE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 /** Codes saved before the catalog followed Grid's, and Grid's code for them now. */
 export const RENAMED: Record<string, string> = { apollo: 'apollo_io', supermetrics_marketing: 'supermetrics' }
 
-export class ConnectorError extends Error {}
+/** A connections line: its words only from CONNECTOR_LINES, by its kind; GatewayError and SignInError are its own (#5378). */
+export class ConnectorError extends KnownLine<ConnectorLineKind> {
+  /** For errorKind's log line only, never shown: code-shaped (HTTP_400, NOT_CONNECTED, BUSY). */
+  readonly code?: string
+  constructor(kind: ConnectorLineKind, { status, code }: { status?: number; code?: string } = {}) {
+    super(CONNECTOR_LINES, kind, status)
+    this.code = code
+    // Each subclass keeps its own name, as errorKind logs it (GatewayError NOT_CONNECTED): KnownLine names itself.
+    this.name = new.target.name
+  }
+}
 
 export type Source = 'dcr' | 'gateway' | 'custom'
 export interface McpEntry { url: string, headers: Record<string, string> }
@@ -74,7 +86,7 @@ function legacyDir(env: NodeJS.ProcessEnv): string {
 }
 
 export function validateCode(code: unknown): string {
-  if (typeof code !== 'string' || !CODE.test(code)) throw new ConnectorError('Unknown connection.')
+  if (typeof code !== 'string' || !CODE.test(code)) throw new ConnectorError('unknown_connection')
   return code
 }
 
@@ -82,7 +94,7 @@ function privateDirectory(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const info = lstatSync(dir)
   if (!info.isDirectory() || info.isSymbolicLink() || (process.getuid && info.uid !== process.getuid())) {
-    throw new ConnectorError('Connections must be stored in your own directory, without a symlink.')
+    throw new ConnectorError('foreign_folder')
   }
   chmodSync(dir, 0o700)
 }
@@ -91,17 +103,17 @@ export function readPrivate(path: string): Record<string, unknown> | null {
   let fd: number
   try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)) } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new ConnectorError('Cannot read connection settings.')
+    throw new ConnectorError('unreadable_settings')
   }
   try {
     const info = fstatSync(fd)
     const foreign = process.getuid ? info.uid !== process.getuid() : false
     if (!info.isFile() || foreign || (process.platform !== 'win32' && (info.mode & 0o077)) || info.size > MAX_BYTES) {
-      throw new ConnectorError('Connection settings must be private, regular files owned by you.')
+      throw new ConnectorError('open_settings')
     }
     let data: unknown
-    try { data = JSON.parse(readFileSync(fd, 'utf8')) } catch { throw new ConnectorError('Cannot read connection settings.') }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ConnectorError('Invalid connection settings.')
+    try { data = JSON.parse(readFileSync(fd, 'utf8')) } catch { throw new ConnectorError('unreadable_settings') }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ConnectorError('invalid_settings')
     return data as Record<string, unknown>
   } finally { closeSync(fd) }
 }
@@ -110,7 +122,7 @@ export function writePrivate(path: string, data: unknown): void {
   const dir = join(path, '..')
   privateDirectory(dir)
   const raw = JSON.stringify(data, null, 2) + '\n'
-  if (Buffer.byteLength(raw) > MAX_BYTES) throw new ConnectorError('Connection settings are too large.')
+  if (Buffer.byteLength(raw) > MAX_BYTES) throw new ConnectorError('settings_too_large')
   const temporary = join(dir, `.incoming-${randomUUID()}`)
   let fd: number | undefined
   try {
@@ -133,10 +145,10 @@ export function locked<T>(dir: string, work: () => T, waitMs = 35_000): T {
   const deadline = Date.now() + waitMs
   for (;;) {
     try { closeSync(openSync(lock, 'wx', 0o600)); break } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ConnectorError('Invalid connection lock.')
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ConnectorError('invalid_lock')
       // A holder that died leaves its lock: one older than a minute is stale.
       try { if (Date.now() - lstatSync(lock).mtimeMs > 60_000) { rmSync(lock, { force: true }); continue } } catch { continue }
-      if (Date.now() > deadline) throw new ConnectorError('Another connection operation is still running. Try again.')
+      if (Date.now() > deadline) throw new ConnectorError('lock_busy')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
   }
@@ -145,16 +157,16 @@ export function locked<T>(dir: string, work: () => T, waitMs = 35_000): T {
 
 export function text(value: unknown, limit = 8192): string {
   if (value === undefined || value === null) return ''
-  if (typeof value !== 'string' || value.length > limit || /[\u0000-\u001f\u007f]/.test(value)) throw new ConnectorError('Invalid connection fields.')
+  if (typeof value !== 'string' || value.length > limit || /[\u0000-\u001f\u007f]/.test(value)) throw new ConnectorError('invalid_fields')
   return value
 }
 
 export function cleanHeaders(headers: unknown): Record<string, string> {
   if (headers === undefined || headers === null) return {}
-  if (typeof headers !== 'object' || Array.isArray(headers) || Object.keys(headers).length > 20) throw new ConnectorError('Invalid connection headers.')
+  if (typeof headers !== 'object' || Array.isArray(headers) || Object.keys(headers).length > 20) throw new ConnectorError('invalid_headers')
   const result: Record<string, string> = {}
   for (const [name, value] of Object.entries(headers)) {
-    if (!/^[A-Za-z0-9-]{1,64}$/.test(name)) throw new ConnectorError('Invalid connection headers.')
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(name)) throw new ConnectorError('invalid_headers')
     result[name] = text(value)
   }
   return result
@@ -163,32 +175,32 @@ export function cleanHeaders(headers: unknown): Record<string, string> {
 export function cleanUrl(value: unknown): string {
   const raw = text(value, 2048)
   let url: URL
-  try { url = new URL(raw) } catch { throw new ConnectorError('Use an https:// address for the server.') }
+  try { url = new URL(raw) } catch { throw new ConnectorError('not_https') }
   const local = url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-  if (!(url.protocol === 'https:' || local) || url.username || url.password) throw new ConnectorError('Use an https:// address for the server.')
+  if (!(url.protocol === 'https:' || local) || url.username || url.password) throw new ConnectorError('not_https')
   return raw
 }
 
 /** A tokens.json entry, as Grid writes it, with nothing unexpected kept. */
 export function cleanToken(entry: unknown): Token {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new ConnectorError('Invalid connection.')
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new ConnectorError('invalid_connection')
   const raw = entry as Record<string, unknown>
   const result: Token = {}
   for (const key of ['access_token', 'refresh_token', 'token_type', 'scope', 'account_name', 'source', 'issuer', 'label'] as const) {
     const value = text(raw[key])
     if (value) (result as Record<string, unknown>)[key] = value
   }
-  if (!['dcr', 'gateway', 'custom'].includes(result.source ?? 'dcr')) throw new ConnectorError('Unsupported connection source.')
+  if (!['dcr', 'gateway', 'custom'].includes(result.source ?? 'dcr')) throw new ConnectorError('unknown_source')
   for (const key of ['expires_at', 'obtained_at'] as const) {
     const value = raw[key] ?? 0
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw new ConnectorError('Invalid connection expiry.')
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw new ConnectorError('invalid_expiry')
     if (value) result[key] = value
   }
   if (raw.refresh === true) result.refresh = true
   if (raw.needs_reconnect === true) result.needs_reconnect = true
   const mcp = raw.mcp_entry
   if (mcp) {
-    if (typeof mcp !== 'object' || Array.isArray(mcp)) throw new ConnectorError('Invalid connection server.')
+    if (typeof mcp !== 'object' || Array.isArray(mcp)) throw new ConnectorError('invalid_server')
     const entryRaw = mcp as Record<string, unknown>
     result.mcp_entry = { url: cleanUrl(entryRaw.url), headers: cleanHeaders(entryRaw.headers) }
   }
@@ -197,11 +209,11 @@ export function cleanToken(entry: unknown): Token {
   if (raw.transport === 'mcp' || raw.transport === 'rest' || raw.transport === 'none') result.transport = raw.transport
   const api = raw.api_entry
   if (api) {
-    if (typeof api !== 'object' || Array.isArray(api)) throw new ConnectorError('Invalid connection server.')
+    if (typeof api !== 'object' || Array.isArray(api)) throw new ConnectorError('invalid_server')
     // Only the origin: a path or query saved here would be where a request was bent somewhere else.
     result.api_entry = { origin: new URL(cleanUrl((api as Record<string, unknown>).origin)).origin }
   }
-  if (!result.access_token && !result.mcp_entry) throw new ConnectorError('No access token was supplied.')
+  if (!result.access_token && !result.mcp_entry) throw new ConnectorError('no_access_token')
   return result
 }
 
@@ -252,7 +264,7 @@ export class Store {
   }
 
   file(name: string): Record<string, unknown> {
-    if (existsSync(this.root) && lstatSync(this.root).isSymbolicLink()) throw new ConnectorError('Connection storage must not be a symlink.')
+    if (existsSync(this.root) && lstatSync(this.root).isSymbolicLink()) throw new ConnectorError('storage_symlink')
     return readPrivate(join(this.root, name)) ?? {}
   }
 
