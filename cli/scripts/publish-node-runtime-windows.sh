@@ -36,7 +36,7 @@ fi
 # Only a runtime manifest, production's or a staging prefix's: a typo must never rewrite the cli manifest every daemon polls.
 [[ "$METADATA_PATH" =~ ^harness/(staging[a-z0-9-]*/)?runtime/metadata\.json$ ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a runtime manifest (harness/runtime/metadata.json, or one under a staging prefix)" >&2; exit 2; }
 
-for command in curl gpgv node; do
+for command in curl gpgv node python3; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 if [ "$DRY_RUN" != 1 ]; then
@@ -81,28 +81,15 @@ done
 if [ "$DRY_RUN" = 1 ]; then
   printf '{}' > "$WORK/metadata.json"
 else
-  # Every check before any upload, so a failed lookup never leaves one zip published without the other.
-  # An object that is already there is fine only with these same bytes; different bytes never replace it.
-  TO_UPLOAD=()
+  # The existing manifest first: start from {} only when it is confirmed absent; any other failure aborts, and nothing
+  # is uploaded.
+  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+  # The one check before each versioned upload (scripts/gcs_put_once.py, #5413): nothing there uploads create-only,
+  # these same bytes skip, other bytes stop naming the object and are never replaced. A rerun after one zip went up
+  # skips it and goes on.
   for item in "${UPLOADS[@]}"; do
     IFS='|' read -r archive object actual size <<< "$item"
-    if exists "gs://${GCS_BUCKET}/${object}"; then
-      gcloud storage cp "gs://${GCS_BUCKET}/${object}" "$WORK/published.zip" >/dev/null
-      [ "$(sha256_of "$WORK/published.zip")" = "$actual" ] || {
-        echo "error: gs://${GCS_BUCKET}/${object} exists with other bytes; versioned objects are immutable" >&2
-        exit 1
-      }
-      echo ">> $archive is already published with these bytes"
-    else
-      TO_UPLOAD+=("$item")
-    fi
-  done
-  # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
-  for item in ${TO_UPLOAD[@]+"${TO_UPLOAD[@]}"}; do
-    IFS='|' read -r archive object actual size <<< "$item"
-    echo ">> uploading $archive ($size bytes)"
-    gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$WORK/$archive" "gs://${GCS_BUCKET}/${object}"
+    python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$archive" "gs://${GCS_BUCKET}/${object}" --sha256 "$actual"
   done
 fi
 node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" node "$WORK/entries.json"
