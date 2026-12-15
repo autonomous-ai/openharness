@@ -459,7 +459,7 @@ it('takes the dial skill\'s names', async () => {
     'dial_notice_installation_days', 'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other',
     'dial_notice_claude_installation_days', 'dial_notice_codex_installation_days', 'dial_notice_other_installation_days',
     'dial_notice_shown', 'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting',
-    'dial_notice_plain', 'dial_notice_present', 'dial_notice_present_roused']
+    'dial_notice_plain']
     .map((name) => [name, 1]))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
@@ -486,7 +486,7 @@ it('takes Claude Code\'s clarified waiting cards, and no other agent\'s', async 
 })
 // Retired names (DIAL_RETIRED_METRICS): an older CLI still sends them, and a report refused for one is sent again for days.
 it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m', 'dial_stop_claude_no_nudge_present',
-  'dial_stop_codex_no_nudge_present'])(
+  'dial_stop_codex_no_nudge_present', 'dial_notice_present', 'dial_notice_present_roused'])(
   'takes a report with a retired name alone, as an older CLI sends it: %s', async (name) => {
     expect((await submit({ ...good, context: cli, counters: { [name]: 2 } })).statusCode).toBe(200)
     expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters: { [name]: 2 } })
