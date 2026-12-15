@@ -8,15 +8,22 @@ generation (#5051's rule: gcloud's own not-found is generation 0, any other fail
 merges the change, checks that every entry the change does not name is as it was read, and writes with
 --if-generation-match. When another writer got there first, it reads, merges and tries again, at most three times, and
 says so each time. A manifest, or a named entry, that does not read as a JSON object stops it, as does a published
-version newer than the one being written (--not-older): it never writes a merge that drops or moves back an entry.
+version newer than the one being written (--not-older), or a key that no longer holds the version a release counted
+from (--held): it never writes a merge that drops or moves back an entry.
 
-Usage: gcs_manifest.py <gs://bucket/…/metadata.json> <change>… [--not-older <version> <path>…]
+Usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
+                       [--not-older <version> <path>…]
        gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
                                                                   check, no bucket; a missing or empty src is {}
   keys <doc.json>                 each top-level entry of doc.json, whole
-  platforms <name> <entries.json> the given platforms under <name>; its other platforms stay
+  fields <name> <doc.json>        the given fields of the entry <name> (a runtime's platforms, a board's release); its
+                                  other fields stay
+  --held <path> <version>         refuse unless the entry a path names holds that version ("" for none): a release
+                                  that counted its version from it stops when someone published meanwhile
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
+  --check                         read, merge and check as the write would, and write nothing: a release stops before
+                                  its uploads when the manifest it would write cannot be read or merged
 """
 import importlib.util
 import json
@@ -61,7 +68,10 @@ def load(path):
 def parse(argv):
     """The target ((uri,) or (src, dst) with --local), the changes [(kind, name, value)] and the --not-older check,
     read in full before any call."""
-    if argv[:1] == ["--local"]:
+    check = argv[:1] == ["--check"]
+    if check:
+        argv = argv[1:]
+    if argv[:1] == ["--local"] and not check:
         if len(argv) < 3:
             usage("--local takes a source and a destination file")
         target, rest = (argv[1], argv[2]), argv[3:]
@@ -69,17 +79,21 @@ def parse(argv):
         target, rest = (argv[0],), argv[1:]
     else:
         usage("the first argument is the manifest's literal gs://bucket/object path, or --local")
-    changes, not_older = [], None
+    changes, checks = [], {}
     while rest:
-        if rest[0] == "--not-older":
+        if rest[0] == "--not-older" and "not_older" not in checks:
             if len(rest) < 3 or not RELEASE.fullmatch(rest[1]):
                 usage("--not-older takes a release version and at least one entry path")
-            not_older, rest = (rest[1], rest[2:]), []
+            checks["not_older"], rest = (rest[1], rest[2:]), []
+        elif rest[0] == "--held" and "held" not in checks:
+            if len(rest) < 3 or not rest[1] or not (rest[2] == "" or RELEASE.fullmatch(rest[2])):
+                usage("--held takes an entry path and the release version it holds, or \"\" for none")
+            checks["held"], rest = (rest[1], rest[2]), rest[3:]
         elif rest[0] == "keys" and len(rest) >= 2:
             changes += [("key", name, value) for name, value in load(rest[1]).items()]
             rest = rest[2:]
-        elif rest[0] == "platforms" and len(rest) >= 3:
-            changes.append(("platforms", rest[1], load(rest[2])))
+        elif rest[0] == "fields" and len(rest) >= 3:
+            changes.append(("fields", rest[1], load(rest[2])))
             rest = rest[3:]
         else:
             usage(f"no change reads {' '.join(rest[:3])!r}")
@@ -88,7 +102,7 @@ def parse(argv):
         usage("name each entry once, in at least one change")
     if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
         usage("each entry keys names is a JSON object")
-    return target, changes, not_older
+    return target, changes, checks, check
 
 
 def generation(run, uri):
@@ -128,13 +142,29 @@ def release(version):
     return tuple(map(int, match.groups())) if match else None
 
 
-def check_not_older(document, not_older):
-    version, paths = not_older
+def entry(document, path):
+    """The entry a dotted path names, None when it is not there; one that is there and no object stops."""
+    held = document
+    for part in path.split("."):
+        held = held.get(part) if isinstance(held, dict) else None
+    if held is not None and not isinstance(held, dict):
+        raise Stop(f"the manifest's {path} entry is {type(held).__name__} {held!r}, not an object")
+    return held
+
+
+def check(document, checks):
+    """--held and --not-older against what was read."""
+    if "held" in checks:
+        path, want = checks["held"]
+        held = (entry(document, path) or {}).get("version")
+        if (held or "") != want:
+            raise Stop(f"{path} holds {held or 'none'}, not {want or 'none'}: someone published meanwhile; nothing was "
+                       "written")
+    if "not_older" not in checks:
+        return
+    version, paths = checks["not_older"]
     for path in paths:
-        held = document
-        for part in path.split("."):
-            held = held.get(part) if isinstance(held, dict) else None
-        held = held.get("version") if isinstance(held, dict) else None
+        held = (entry(document, path) or {}).get("version")
         if held is None:
             continue
         if release(held) is None:
@@ -151,32 +181,32 @@ def merge(document, changes):
         if kind == "key":
             merged[name] = value
             continue
-        held = document.get(name, {})
-        if not isinstance(held, dict):
-            raise Stop(f"{name} is not a JSON object in the manifest; nothing was merged into it")
-        merged[name] = {**held, **value}
+        merged[name] = {**(entry(document, name) or {}), **value}
     named = {name for _, name, _ in changes}
     kept = [key for key in document if key not in named]
     if any(key not in merged or merged[key] != document[key] for key in kept):
         raise Stop("the merge changed or dropped an entry it does not name")
     for kind, name, value in changes:
-        if kind == "platforms":
+        if kind == "fields":
             held = document.get(name, {})
-            if any(merged[name].get(platform) != entry for platform, entry in held.items() if platform not in value):
-                raise Stop(f"the merge changed or dropped a {name} platform it does not name")
+            if any(merged[name].get(field) != kept for field, kept in held.items() if field not in value):
+                raise Stop(f"the merge changed or dropped a field of {name} it does not name")
     return merged
 
 
-def write(uri, changes, not_older, run=gcloud, log=print):
-    """Merge the changes into the manifest at uri and write them over the generation they were read at."""
+def write(uri, changes, checks, run=gcloud, log=print, dry=False):
+    """Merge the changes into the manifest at uri and write them over the generation they were read at; with dry, read,
+    merge and check only."""
     seen = []
     for attempt in range(1, TRIES + 1):
         at = generation(run, uri)
         seen.append(at)
         document = read(run, uri, at)
-        if not_older:
-            check_not_older(document, not_older)
+        check(document, checks)
         merged = merge(document, changes)
+        if dry:
+            log(f">> {uri} reads and merges {', '.join(name for _, name, _ in changes)} (generation {at}); nothing written")
+            return
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as out:
             json.dump(merged, out, indent=2)
             out.write("\n")
@@ -197,7 +227,7 @@ def write(uri, changes, not_older, run=gcloud, log=print):
                "nothing was written: run the publish again")
 
 
-def merge_local(src, dst, changes, not_older):
+def merge_local(src, dst, changes, checks):
     """A dry run's merge: src (missing or empty is {}) merged and checked as a bucket write would be, into dst."""
     try:
         raw = open(src, encoding="utf-8").read()
@@ -209,20 +239,19 @@ def merge_local(src, dst, changes, not_older):
         raise Stop(f"{src} is not a JSON object ({error})") from None
     if not isinstance(document, dict):
         raise Stop(f"{src} is not a JSON object")
-    if not_older:
-        check_not_older(document, not_older)
+    check(document, checks)
     with open(dst, "w") as out:
         json.dump(merge(document, changes), out, indent=2)
         out.write("\n")
 
 
 def main(argv=None):
-    target, changes, not_older = parse(sys.argv[1:] if argv is None else argv)
+    target, changes, checks, dry = parse(sys.argv[1:] if argv is None else argv)
     try:
         if len(target) == 2:
-            merge_local(*target, changes, not_older)
+            merge_local(*target, changes, checks)
         else:
-            write(target[0], changes, not_older)
+            write(target[0], changes, checks, dry=dry)
     except (Stop, OSError, subprocess.SubprocessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

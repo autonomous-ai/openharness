@@ -119,7 +119,7 @@ MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  python3 -I "$MANIFEST" --local "$WORK/metadata.json" "$out/metadata.json" platforms pty "$WORK/entries.json"
+  python3 -I "$MANIFEST" --local "$WORK/metadata.json" "$out/metadata.json" fields pty "$WORK/entries.json"
   echo ">> dry run: the manifest for gs://${GCS_BUCKET}/${METADATA_PATH} is in $out/metadata.json; nothing was promoted"
   exit 0
 fi
@@ -127,5 +127,5 @@ fi
 # over a newer payload published meanwhile unless --allow-downgrade (#5421).
 NOT_OLDER=(--not-older "$VERSION" pty.win32-x64 pty.win32-arm64)
 [ "$ALLOW_DOWNGRADE" != 1 ] || NOT_OLDER=()
-python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" platforms pty "$WORK/entries.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
 echo ">> promoted the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

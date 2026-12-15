@@ -546,8 +546,9 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         path.write_text(json.dumps(document))
         return str(path)
 
-    def write(self, *change, **env):
-        return subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), self.URI, *change],
+    def write(self, *change, check=False, **env):
+        return subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"),
+                               *(["--check"] if check else []), self.URI, *change],
                               env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
     def stored_json(self):
@@ -561,14 +562,14 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
     PTY = {"win32-x64": {"version": "1.2.3", "url": "https://cdn.example/x64.zip", "sha256": "a" * 64, "size": 1}}
 
     def test_a_first_write_creates_the_manifest_at_generation_zero(self):
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.stored_json(), {"pty": self.PTY})
         self.assertIn("--if-generation-match=0", (self.store / "gcloud.log").read_text())
 
     def test_a_change_keeps_every_entry_it_does_not_name(self):
         self.seed({"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}})
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY),
                             "keys", self.value("mac.json", {"desktop-macos": {"version": "1.4.80"}}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"},
@@ -578,7 +579,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
 
     def test_another_writer_in_between_is_read_again_and_kept(self):
         self.seed({"cli": {"version": "0.7.50"}})
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY),
                             STORE_RACE="1", STORE_RACE_KEY="node", STORE_RACE_VALUE='{"linux-x64": {"version": "v24"}}')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"{self.URI} changed since it was read (generation 1): reading it again, try 2 of 3", result.stdout)
@@ -587,7 +588,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
 
     def test_three_writers_in_a_row_stop_it_and_it_writes_nothing(self):
         self.seed({"cli": {"version": "0.7.50"}})
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY),
                             STORE_RACE="3", STORE_RACE_KEY="node", STORE_RACE_VALUE='{"linux-x64": {"version": "v24"}}')
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"{self.URI} changed while it was written 3 times (generations 1, 2, 3)", result.stderr)
@@ -603,29 +604,71 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
 
     def test_an_entry_that_is_not_an_object_is_never_merged_into(self):
         self.seed({"pty": "corrupt"})
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY))
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("pty is not a JSON object", result.stderr)
+        self.assertIn("the manifest's pty entry is str 'corrupt', not an object", result.stderr)
         self.assertEqual(self.stored_json(), {"pty": "corrupt"})
 
     def test_a_read_that_fails_otherwise_or_a_manifest_that_does_not_parse_writes_nothing(self):
         self.seed({"cli": {"version": "0.7.50"}})
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY), STORE_FAIL="manifest-describe")
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), STORE_FAIL="manifest-describe")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("HTTPError 403", result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}})
         self.stored(self.MANIFEST).write_text('{"cli": ')
-        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY))
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("is not a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"cli": ')
+
+    # The firmware's rule (#5421): a release counted its version from what its key held, so the write goes on only while
+    # the key still holds that version; another board's write in between is read again and kept.
+    PRO = {"version": "0.1.38", "url": "https://cdn.example/0.1.38.bin", "sha256": "b" * 64, "size": 5}
+
+    def test_held_writes_over_another_boards_write_and_keeps_the_withdrawn_list(self):
+        self.seed({"harness-pro": {"version": "0.1.37", "url": "u", "sha256": "a" * 64, "size": 4, "withdrawn": ["0.1.36"]}})
+        result = self.write("fields", "harness-pro", self.value("pro.json", self.PRO), "--held", "harness-pro", "0.1.37",
+                            STORE_RACE="1", STORE_RACE_KEY="commander", STORE_RACE_VALUE='{"version": "0.1.17"}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"harness-pro": {**self.PRO, "withdrawn": ["0.1.36"]},
+                                              "commander": {"version": "0.1.17"}})
+
+    def test_held_refuses_when_its_own_key_moved_in_between(self):
+        self.seed({"harness-pro": {"version": "0.1.37"}})
+        result = self.write("fields", "harness-pro", self.value("pro.json", self.PRO), "--held", "harness-pro", "0.1.37",
+                            STORE_RACE="1", STORE_RACE_KEY="harness-pro", STORE_RACE_VALUE='{"version": "0.1.36"}')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("harness-pro holds 0.1.36, not 0.1.37: someone published meanwhile", result.stderr)
+        self.assertEqual(self.stored_json(), {"harness-pro": {"version": "0.1.36"}})
+
+    def test_held_empty_means_the_key_is_not_there_yet(self):
+        result = self.write("fields", "harness-max", self.value("max.json", self.PRO), "--held", "harness-max", "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"harness-max": self.PRO})
+        result = self.write("fields", "harness-max", self.value("max.json", self.PRO), "--held", "harness-max", "")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("harness-max holds 0.1.38, not none", result.stderr)
+
+    # --check reads, merges and checks as a write would, and writes nothing: a release stops before its image upload
+    # when the manifest it would write cannot be read or merged.
+    def test_check_reads_merges_and_checks_and_writes_nothing(self):
+        self.seed({"harness-pro": {"version": "0.1.37"}})
+        result = self.write("fields", "harness-pro", self.value("pro.json", self.PRO),
+                            "--held", "harness-pro", "0.1.37", check=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"harness-pro": {"version": "0.1.37"}})
+        self.assertNotIn("--if-generation-match", (self.store / "gcloud.log").read_text())
+        result = self.write("fields", "harness-pro", self.value("pro.json", self.PRO),
+                            "--held", "harness-pro", "0.1.36", check=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("harness-pro holds 0.1.37, not 0.1.36", result.stderr)
 
     # A dry run merges and checks the same way, file to file, and touches no bucket.
     def test_a_dry_run_merges_file_to_file_with_the_same_merge(self):
         src, dst = self.values / "src.json", self.values / "dst.json"
         src.write_text('{"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}}')
         result = subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), "--local", str(src),
-                                 str(dst), "platforms", "pty", self.value("pty.json", self.PTY)],
+                                 str(dst), "fields", "pty", self.value("pty.json", self.PTY)],
                                 env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(dst.read_text()), {"cli": {"version": "0.7.50"},
@@ -633,9 +676,10 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertFalse((self.store / "gcloud.log").exists())
 
     def test_a_change_that_names_nothing_or_reads_as_no_object_is_refused_before_any_read(self):
-        for change in ([], ["keys"], ["platforms", "pty", self.value("list.json", [1])],
+        for change in ([], ["keys"], ["fields", "pty", self.value("list.json", [1])],
                        ["keys", self.value("cli.json", {"cli": {"version": "1"}}), "--not-older"], ["delete", "cli"],
-                       ["keys", self.value("flat.json", {"cli": "1.2.3"})]):
+                       ["keys", self.value("flat.json", {"cli": "1.2.3"})], ["keys", self.value("c.json", {"cli": {}}), "--held", "cli"],
+                       ["keys", self.value("c.json", {"cli": {}}), "--held", "cli", "x.y"]):
             with self.subTest(change=change):
                 result = self.write(*change)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)

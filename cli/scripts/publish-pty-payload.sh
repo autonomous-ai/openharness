@@ -113,12 +113,12 @@ if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the zips and the manifest}"
   mkdir -p "$out"
   cp "$WORK"/harness-pty-*.zip "$out/"
-  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" platforms pty "$WORK/entries.json"
+  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" fields pty "$WORK/entries.json"
   echo ">> dry run: zips and manifest in $out"
   exit 0
 fi
 # Written over the generation it was read at, read and merged again when another publish got there first, and never over
 # a newer payload published meanwhile (#5421).
-python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" platforms pty "$WORK/entries.json" \
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" \
   --not-older "$PTY_VERSION" pty.win32-x64 pty.win32-arm64
 echo ">> published the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"
