@@ -15,6 +15,7 @@ import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/s
 import { CORE_FILES, readPathList } from '../testing/coreGate.js'
 import { AccountLine } from './accountLine.js'
 import { BackendLine } from './backendLine.js'
+import { EngineSignInLine } from './engineSignIn.js'
 import { KnownLine } from './knownLine.js'
 import { LoginLine } from './loginCallback.js'
 import type { PortFailure } from './sharedMachinesPort.js'
@@ -44,7 +45,7 @@ const WHY: Record<Rule, string> = {
 }
 
 /** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
-const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine }
+const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, EngineSignInLine }
 
 /**
  * Classes #5378 has not folded yet: their free-text constructions, counted, may only go down. Each is named by where
