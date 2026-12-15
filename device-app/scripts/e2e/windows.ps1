@@ -228,11 +228,13 @@ function Front-Refused([string]$what) {
   Note "GitHub's hosted Windows Arm runner refuses to bring $what to the front: the check that needs it is skipped here"
 }
 
-# Runs `ready` until it answers true, for `seconds` at most.
-function Wait-For([scriptblock]$ready, [int]$seconds = $WAIT) {
-  $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
-  while (-not (& $ready)) {
-    if ([DateTime]::UtcNow -ge $deadline) { return $false }
+# Runs `waitUntil` until it answers true, for `waitSeconds` at most. The block reads its caller's variables through
+# this function's scope, where a name of its own would hide the caller's (Hold-Exe's `$ready` did, #5444): so its
+# names are ones no other code in this file uses (test_e2e_windows.py).
+function Wait-For([scriptblock]$waitUntil, [int]$waitSeconds = $WAIT) {
+  $waitDeadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
+  while (-not (& $waitUntil)) {
+    if ([DateTime]::UtcNow -ge $waitDeadline) { return $false }
     Start-Sleep -Milliseconds 100
   }
   return $true

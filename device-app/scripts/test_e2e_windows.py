@@ -46,6 +46,24 @@ class UpdateReadsTests(unittest.TestCase):
         self.assertLess(diagnosis.index("--- holders of harness-device.exe"), diagnosis.index("--- the app's log"))
 
 
+class WaitForScopeTests(unittest.TestCase):
+    def test_no_caller_reads_a_name_wait_for_holds(self):
+        # PowerShell finds a variable through the scopes that called it: a scriptblock Wait-For runs reads Wait-For's
+        # own parameter or local before its caller's of the same name. Hold-Exe's `$ready`, read in its block, was
+        # Wait-For's scriptblock, so its hold never counted as started (#5444). So Wait-For's names are its alone.
+        text = WINDOWS_PS1.read_text()
+        found = re.search(r"(?ms)^function Wait-For\((.*?)\) \{\n(.*?)^\}\n", text)
+        self.assertIsNotNone(found)
+        params, body = found.groups()
+        # Its typed parameters, and the locals its body sets.
+        names = set(re.findall(r"\]\$(\w+)", params)) | set(re.findall(r"\$(\w+)\s*=", body))
+        self.assertTrue(names)
+        rest = (text[: found.start()] + text[found.end() :]).lower()
+        for name in sorted(names):
+            with self.subTest(name=name):
+                self.assertIsNone(re.search(rf"\${name.lower()}\b|-{name.lower()}\b", rest))
+
+
 class QuietInstallTests(unittest.TestCase):
     def test_every_installer_run_as_the_updater_runs_it_is_quiet(self):
         # The updater runs its installer quiet (/S, tauri.conf.json): a passive one (/P) shows NSIS's boxes, which wait
