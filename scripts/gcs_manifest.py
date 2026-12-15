@@ -25,13 +25,20 @@ Usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
   --check                         read, merge and check as the write would, and write nothing: a release stops before
                                   its uploads when the manifest it would write cannot be read or merged
 """
+import atexit
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 # gcs_put_once.py beside this file, by its path: -I keeps this folder off sys.path, so no other module of the name runs.
 _spec = importlib.util.spec_from_file_location("gcs_put_once", os.path.join(os.path.dirname(os.path.realpath(__file__)),
