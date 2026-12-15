@@ -12,7 +12,7 @@
  * limits: a platform read another way (`os.platform()`, a constant imported from another file, an early `return`) is
  * not seen.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import typescript from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -42,7 +42,14 @@ const REASONS: Record<string, string> = {
   'e2e/dialAppFilter.e2e.ts': FILTERED,
   // 182 s whole, 12 s for its darwin test.
   'e2e/enginehomes.e2e.ts': FILTERED,
+  'e2e/dialRex.e2e.ts': "needs the Rex Server app, a Mac app, in the account's home; the macOS runner has none",
+  'e2e/deviceHerdrApp.e2e.ts': "needs Herdr Core (herdr-core) in the account's home; the macOS runner has none",
 }
+
+/** A file's source by its path in cli/, undefined where there is none. */
+type Read = (path: string) => string | undefined
+
+const fromDisk: Read = (path) => existsSync(join(CLI, path)) ? readFileSync(join(CLI, path), 'utf8') : undefined
 
 /** A condition's value on one platform: `undefined` when the file alone cannot tell. */
 type Truth = boolean | undefined
@@ -90,7 +97,7 @@ function chainRoot(node: ts.Expression): string | undefined {
 }
 
 /** The platforms, of macOS and Windows, where a gate that keeps tests off Linux may run them. */
-function offLinuxPlatforms(source: string): Set<Platform> {
+function offLinuxPlatforms(source: string, read: Read = fromDisk): Set<Platform> {
   const file = ts.createSourceFile('e2e.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
   const consts = new Map<string, ts.Expression>()
   for (const statement of file.statements) {
@@ -133,6 +140,27 @@ describe('the e2e files kept off Linux', () => {
   it('reads a gate through a constant', () => {
     expect(offLinuxPlatforms("const MAC = process.platform === 'darwin'\ndescribe.skipIf(!MAC)('x', () => {})")).toEqual(new Set(['darwin']))
     expect(offLinuxPlatforms("const ON = process.env.DISKFULL === '1' && process.platform === 'darwin'\ndescribe.skipIf(!ON)('x', () => {})")).toEqual(new Set(['darwin']))
+  })
+
+  it('reads a gate through a constant another file of the suite exports', () => {
+    const gate = "import { appBinary } from './harness/app.js'\ndescribe.skipIf(!appBinary)('x', () => {})"
+    const harness = (source: string): Read => (path) => path === 'e2e/harness/app.ts' ? source : undefined
+    // A Mac app's binary, null off macOS: as hcCore.ts's hcBinary and rexSession.ts's rexBinary.
+    expect(offLinuxPlatforms(gate, harness([
+      'export const appBinary: string | null = (() => {',
+      "  if (process.platform !== 'darwin') return null",
+      "  const path = join(home, 'app')",
+      '  return existsSync(path) ? path : null',
+      '})()',
+    ].join('\n')))).toEqual(new Set(['darwin']))
+    expect(offLinuxPlatforms(gate, harness([
+      'export const appBinary = (() => {',
+      "  const path = join(home, 'app')",
+      "  return process.platform === 'darwin' && existsSync(path) ? path : null",
+      '})()',
+    ].join('\n')))).toEqual(new Set(['darwin']))
+    // A binary Linux may have too is not flagged.
+    expect(offLinuxPlatforms(gate, harness("export const appBinary = process.platform === 'win32' ? null : dialHost('app', onPath('app'))"))).toEqual(new Set())
   })
 
   it('reads a gate with another condition and a chained each', () => {
