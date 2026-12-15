@@ -11401,14 +11401,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(nudge(listener, 'sess-9', true)).toEqual({ nudge: true })
     })
 
-    // A Harness agent's continuation is its reader's: its first card starts a new `began`, which alone would read the
-    // person as there again (decision 13).
+    // A Harness agent's continuation is its reader's: its first card starts a new `began`, and its notice there is that
+    // yes's ring, counted once (rangInContinuation).
     it('a Harness agent nudged with its tile on screen: its continuation\'s notice rings, and its turn end holds nothing', async () => {
       const { port, listener } = devices({ core: bound(), now: () => Date.now() })
       const done = () => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
       processing(port)
       port.desk(['h1'], true)
-      await vi.advanceTimersByTimeAsync(130_000)
       expect(nudge(listener, 's-h1', true)).toEqual({ nudge: true })
       done()
       processing(port)

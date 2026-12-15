@@ -22,8 +22,8 @@ export interface NeedRow {
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
-  /** Whether it may take the screen: its agent does not go on without the person, who, for a wait or a pane's question,
-   *  is not with it now. A card's takes it all the same (D1). */
+  /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question and a
+   *  quota stop take it whoever is with their agent (D1; Ken, 2026-12-15, #5489). */
   takes: boolean
   /** A card's whole text as the desk keeps it; none for a wait or a pane. Cleaned as `text` only for the cards a frame
    *  sends, as rows are made for every card on every look. The daemon's alone: no frame carries it, a dial asks for it by
@@ -36,8 +36,6 @@ export interface NeedsDeps {
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
-  /** Whether the person is with that agent now. */
-  present(agentId: string): boolean
   /** Whether a card's words reach that agent: asked at most once a second an agent. */
   voice(agentId: string): boolean
   /** Whether Clarify's turn could be told for that agent, asked as its voice is. */
@@ -259,7 +257,7 @@ export class Needs {
   private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
-      where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
+      where: this.where(agentId, host), newAt, takes: true,
     }
   }
 

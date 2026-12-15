@@ -340,8 +340,8 @@ const ATTACH_ECHO_MS = 2_000
 const FAILED_KEPT = 64
 /** herdr's panes with no session whose shell is asked or known at once (placeInHerdr): a bound on what one herdr costs. */
 const HERDR_SHELLS_MAX = 16
-/** The person is with an agent whose own prompt, or a Harness agent's turn, began at most this long ago: the usage counts'
- *  own edge (docs/plans/2026-11-26-needs-you-right-design.md, Part 2). */
+/** The person is with an outside agent whose own prompt came at most this long ago: read for its ordinary turn end alone
+ *  (rule:present), never for a need (Ken, 2026-12-15, #5489). */
 const PRESENT_MS = 120_000
 /** The outside agents whose person's last prompt is kept: a bound on the ids hooks name, as a session a Harness agent
  *  holds is on no outside row and never goes as it leaves. */
@@ -1869,7 +1869,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   type Reading = { input?: number; cached?: number; output?: number } | null
   /** Each agent's reading from when its turn started, until the turn ends. */
   const starts = new Map<string, Promise<Reading>>()
-  /** When each agent's turn began (the first `processing`), for the summary's duration and whether the person is with it. */
+  /** When each agent's turn began (the first `processing`), for the summary's duration. */
   const began = new Map<string, number>()
   /** The turn that just ended, kept for the `summary` that follows its `done`. */
   const ended = new Map<string, { durationS: number | null; stats: TierInput['stats'] }>()
@@ -1898,7 +1898,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── whether the person is with an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) ────────────
   //
-  // Read from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
+  // Read for an outside agent's ordinary turn end alone (rule:present), never for a need (Ken, 2026-12-15, #5489). Read
+  // from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
   /** Each outside agent's last prompt by the person, or by the dial for them, on the monotonic clock, oldest first. */
   const prompted = new Map<string, number>()
   /** At most PRESENT_MS before [now], and not after it: a wall clock set back since reads not present. */
@@ -1908,15 +1909,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const outsidePresent = ({ agent }: HostEntry): boolean => recent(prompted.get(agent.id), monotonic())
     && !agent.appPending && agent.app !== UNKNOWN_APP && cableHost.latestFront() === agent.app
     && cableHost.shownAgentId() === agent.id
-  /** Its turn began lately and its tile is on the window in front: who started that turn only the core knows. Not from a
-   *  yes to its stop until its continuation ends (Part 5, nudgeHolds). [at]: that turn's start, the one under way's unless
-   *  given (presentAtStop). */
-  const harnessPresent = (agentId: string, at = began.get(agentId)): boolean =>
-    !nudgeHolds(agentId) && recent(at, Date.now()) && alreadyOnScreen(agentId)
-  /** Whether the person is with that agent now, whose outside row is [entry]. An id no outside row holds takes the Harness
-   *  rule, so a caller no list holds, with no turn and no tile, never is. */
-  const presentIn = (entry: HostEntry | undefined, agentId: string): boolean =>
-    entry ? outsidePresent(entry) : harnessPresent(agentId)
 
   // ── whether an agent rang the dial in this turn (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────
   //
@@ -1990,13 +1982,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   //
   // A yes holds that agent's next one back until the person's next prompt to it (an outside agent's prompt by the person
   // or the dial, never a relayed one), it leaves, or NUDGE_ONCE_MS: an engine or version that does not set
-  // `stop_hook_active` on the continuation is still stopped once. A Harness agent reads as away from the yes until its
-  // continuation ends: `began` alone cannot tell, as the continuation's first card starts a new one, and who started a
-  // Harness agent's turn only the core knows. Its continuation's cards are told by phase: `asked` at the yes, `continuing`
-  // from its next card, `over` at that one's end, when the once rule alone still holds. The phase is bounded as the
-  // outside hold is (observed.ts holdOn): a block the engine never took (its hook killed at its timeout) starts no
-  // continuation, so `asked` is over with no card CONTINUE_QUIET_MS after the yes, or after a done heard since (Codex ends
-  // its turn after its Stop hook), and no continuation lasts past CONTINUE_MAX_MS from the yes.
+  // `stop_hook_active` on the continuation is still stopped once. A Harness agent's continuation is told by phase, for its
+  // rang count (rangInContinuation): `asked` at the yes, `continuing` from its next card, `over` at that one's end, when
+  // the once rule alone still holds. The phase is bounded as the outside hold is (observed.ts holdOn): a block the engine
+  // never took (its hook killed at its timeout) starts no continuation, so `asked` is over with no card CONTINUE_QUIET_MS
+  // after the yes, or after a done heard since (Codex ends its turn after its Stop hook), and no continuation lasts past
+  // CONTINUE_MAX_MS from the yes.
   /** At most this many agents, the oldest out first. */
   const NUDGED_MAX = 64
   /** How long a yes holds the next one back with no prompt of the person's. */
@@ -2022,7 +2013,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** The person's next prompt to it, or it left: its next ask may get a yes. */
   const clearNudged = (agentId: string): void => { nudgedAgents.delete(agentId) }
-  /** From a yes until its Harness continuation ends: the person reads as away. */
+  /** From a yes until its Harness continuation ends: a notice it rings then is that yes's ring. */
   const nudgeHolds = (agentId: string): boolean => {
     const phase = nudgeOf(agentId)?.phase
     return phase === 'asked' || phase === 'continuing'
@@ -2032,7 +2023,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const entry = nudgeOf(agentId)
     if (entry?.phase === 'asked' && !outside(agentId)) entry.phase = 'continuing'
   }
-  /** Its continuation's end: the person reads as before from here. Still asked, it is the stop's own done: the
+  /** Its continuation's end: a notice from here is no longer that yes's ring. Still asked, it is the stop's own done: the
    *  continuation's first card may still come. */
   const nudgeOver = (agentId: string): void => {
     const entry = nudgeOf(agentId)
@@ -2396,7 +2387,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     else void Promise.all(behind).then(() => part.call('notices', replace))
   }
   /** The agents outside a pane as the Needs you rows are read: merged once for all of them, as a dial reads them each
-   *  second, and each row asks whether the person is with its agent, where it is and its engine. */
+   *  second, and each row asks where its agent is and its engine. */
   let rowEntries: ReadonlyMap<string, HostEntry> = new Map()
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
   const needs: Needs = new Needs({
@@ -2412,7 +2403,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const entry = rowEntries.get(card.agentId)
       return entry !== undefined && entry.agent.ended !== true
     },
-    present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
     // A Harness pane takes a card's words by the core's delivery, which tells whether they reached it (#4829).
     voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
     clarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(rowEntries.get(agentId)),
