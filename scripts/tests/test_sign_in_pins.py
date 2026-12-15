@@ -273,6 +273,16 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn("$(", body)
 
 
+def fake_checkout(folder):
+    """A checkout holding just what run.sh copies into its build context: process-checks' sparse checkout has no cli/
+    package files, and run.sh reads no other."""
+    root = Path(folder) / "checkout"
+    for path in ("cli/e2e/signInPins/Containerfile", "cli/package.json", "cli/package-lock.json"):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text("{}\n")
+    return root
+
+
 class RunShTests(unittest.TestCase):
     """run.sh with a docker that writes down what it is asked and leaves in its copy what a test says."""
 
@@ -292,7 +302,7 @@ class RunShTests(unittest.TestCase):
             exit 0
             """))
         docker.chmod(0o755)
-        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(fake_checkout(folder.name)), str(out), "1.2.3", "4.5.6"], capture_output=True,
                              text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=60)
         return run, out / "result.json"
 
@@ -321,7 +331,7 @@ class RunShTests(unittest.TestCase):
         docker = bin_dir / "docker"
         docker.write_text("#!/bin/sh\ncase \"$1\" in build) exit 1 ;; esac\nexit 0\n")
         docker.chmod(0o755)
-        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(fake_checkout(folder.name)), str(out), "1.2.3", "4.5.6"], capture_output=True,
                              text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"})
         self.assertNotEqual(run.returncode, 0)
         self.assertFalse((out / "result.json").exists())
@@ -356,7 +366,7 @@ class RunShTests(unittest.TestCase):
         docker = bin_dir / "docker"
         docker.write_text(f"#!/bin/sh\ncase \"$1\" in cp) exec {sys.executable} -I {writer} 2>/dev/null ;; esac\nexit 0\n")
         docker.chmod(0o755)
-        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(fake_checkout(folder.name)), str(out), "1.2.3", "4.5.6"], capture_output=True,
                              text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=60)
         self.assertEqual(run.returncode, 0)
         self.assertTrue(cut.exists())
