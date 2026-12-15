@@ -35,21 +35,21 @@ describe('what a service in its own process may ask the core of the agents', () 
     expect(await answerAgentQuery(core, 'agentUsage', { target })).toMatchObject({ value: { totalTokens: 4 } })
   })
 
-  it('hands on one of the counters a service may count (Hachi\'s, the agent browser\'s, Agent Messages\' keys), and refuses any other name', () => {
+  it('hands on one of the counters a service may count (the agent browser\'s, Agent Messages\' keys), and refuses any other name', () => {
     const count = vi.fn()
     const core = fakeCore({ count })
-    expect(answerAgentQuery(core, 'count', { metric: 'hachi_wake_done' })).toEqual({ ok: true })
     expect(answerAgentQuery(core, 'count', { metric: 'agent_browser_failed_podman_old' })).toEqual({ ok: true })
     expect(answerAgentQuery(core, 'count', { metric: 'agent_keys_refused_rate' })).toEqual({ ok: true })
-    expect(count.mock.calls).toEqual([['hachi_wake_done'], ['agent_browser_failed_podman_old'], ['agent_keys_refused_rate']])
-    // The App's, the launch twins and the person's days are counted where they happen, never by a service.
-    for (const metric of ['ui_desktop_hachi_switch_on', 'launch_hachi_started_claude', 'hachi_person_turn_days', 'create_requests', 'agent_browser_made_up', 'PRIVATE_CANARY', 7]) {
+    expect(count.mock.calls).toEqual([['agent_browser_failed_podman_old'], ['agent_keys_refused_rate']])
+    // Hachi's left with it (#5466); the App's and the launches' are counted where they happen, never by a service.
+    for (const metric of ['hachi_wake_done', 'hachi_turns_person', 'hachi_mailbox_failed', 'ui_desktop_layout_chosen_list',
+      'launch_agent_started', 'create_requests', 'agent_browser_made_up', 'PRIVATE_CANARY', 7]) {
       expect(answerAgentQuery(core, 'count', { metric })).toEqual({ error: 'INVALID_REQUEST' })
     }
     expect(answerAgentQuery(core, 'count')).toEqual({ error: 'INVALID_REQUEST' })
-    expect(count).toHaveBeenCalledTimes(3)
+    expect(count).toHaveBeenCalledTimes(2)
     // A core that offers no counter takes it and counts nothing.
-    expect(answerAgentQuery(fakeCore(), 'count', { metric: 'hachi_turns_person' })).toEqual({ ok: true })
+    expect(answerAgentQuery(fakeCore(), 'count', { metric: 'agent_keys_sent' })).toEqual({ ok: true })
   })
 
   // `harness browser` in an agent's pane names it so (core/api.ts `ofPane`), held to the command's parents' pids.
