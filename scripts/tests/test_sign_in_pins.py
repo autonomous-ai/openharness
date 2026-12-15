@@ -117,9 +117,18 @@ class ResultTests(unittest.TestCase):
         code, summary, output = self.verdict(big)
         self.assertEqual((code, output), (1, "failed=run-none\n"))
         for odd in ([dict(checks()[0], verdict=["ok"])] + checks()[1:], [dict(checks()[0], engine={"a": 1})] + checks()[1:],
-                    "[" * 100000):
+                    "[" * 60000):
             code, _, output = self.verdict(odd)
             self.assertEqual((code, output), (1, "failed=run-none\n"))
+
+    def test_a_page_is_shown_only_as_an_https_url_that_cannot_break_the_table(self):
+        for page in ("https://claude.com/a|[x](https://e.example)", "https://claude.com/a\\b", "javascript:alert(1)",
+                     "https://claude.com/a\n", "claude.com/a"):
+            odd = checks(claude_printed="client")
+            odd[0]["page"] = page
+            code, summary, _ = self.verdict(odd)
+            self.assertEqual(code, 1, page)
+            self.assertIn("| printed | client changed | (not shown) |", summary, page)
 
     def test_a_version_not_x_y_z_is_red(self):
         for version in ("2.1", "2.1.347 extra", "$(id)", "", "2.1.347\n"):
@@ -267,8 +276,8 @@ class RunShTests(unittest.TestCase):
         docker.write_text(textwrap.dedent(f"""\
             #!/bin/sh
             case "$1" in
-              run) echo "::error::from the package"; exit {status} ;;
-              cp) dest=$3; {copy} ;;
+              run) echo "::error::from the package"; echo "::warning::late, on stderr" >&2; exit {status} ;;
+              cp) made=$(mktemp -d); dest=$made/result.json; {copy}; tar -cf - -C "$made" result.json ;;
             esac
             exit 0
             """))
@@ -286,11 +295,30 @@ class RunShTests(unittest.TestCase):
         token = lines[start][len("::stop-commands::"):]
         self.assertRegex(token, r"^[0-9a-f]{32}$")
         end = lines.index(f"::{token}::")
-        self.assertLess(start, lines.index("::error::from the package"))
-        self.assertLess(lines.index("::error::from the package"), end)
+        # Its stdout and its stderr alike, inside the stop, on the one stream.
+        for line in ("::error::from the package", "::warning::late, on stderr"):
+            self.assertLess(start, lines.index(line))
+            self.assertLess(lines.index(line), end)
+        self.assertNotIn("::warning::", run.stderr)
+
+    def test_no_last_runs_result_stands_for_this_one(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        bin_dir, out = Path(folder.name) / "bin", Path(folder.name) / "out"
+        bin_dir.mkdir()
+        out.mkdir()
+        (out / "result.json").write_text("[old]")
+        docker = bin_dir / "docker"
+        docker.write_text("#!/bin/sh\ncase \"$1\" in build) exit 1 ;; esac\nexit 0\n")
+        docker.chmod(0o755)
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+                             text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"})
+        self.assertNotEqual(run.returncode, 0)
+        self.assertFalse((out / "result.json").exists())
 
     def test_a_link_or_a_large_file_never_comes_out(self):
-        for copy in ("""ln -s /etc/hosts "$dest" """, """head -c 70000 /dev/zero > "$dest" """, """mkdir "$dest" """):
+        for copy in ("""ln -s /etc/hosts "$dest" """, """head -c 70000 /dev/zero > "$dest" """, """mkdir "$dest" """,
+                     """head -c 300000 /dev/zero > "$dest" """, """mkfifo "$dest" """):
             run, result = self.run_sh(copy)
             self.assertEqual(run.returncode, 0, copy)
             self.assertFalse(result.exists() or result.is_symlink(), copy)

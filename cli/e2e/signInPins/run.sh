@@ -29,9 +29,13 @@ out=$(cd "$3" && pwd)
 
 name="sign-in-pins-$$"
 context=$(mktemp -d)
+copied=$(mktemp -d)
 
-trap '"$engine" rm -f "$name" >/dev/null 2>&1 || true; "$engine" rmi -f "$name" >/dev/null 2>&1 || true; rm -rf "${context:?}"' EXIT
+trap '"$engine" rm -f "$name" >/dev/null 2>&1 || true; "$engine" rmi -f "$name" >/dev/null 2>&1 || true; rm -rf "${context:?}" "${copied:?}"' EXIT
 trap 'exit 1' INT TERM HUP
+
+# No last run's result stands for this one, whatever fails below.
+rm -rf "$out/result.json"
 
 cp "$checkout/cli/e2e/signInPins/Containerfile" "$checkout/cli/package.json" "$checkout/cli/package-lock.json" "$context/"
 
@@ -46,18 +50,17 @@ cp "$checkout/cli/e2e/signInPins/Containerfile" "$checkout/cli/package.json" "$c
 # build). Not --read-only: /out must be on the container's own layer for the copy below.
 status=0
 stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[ "${#stop}" -eq 32 ] || { echo "run.sh: no stop-commands token" >&2; exit 1; }
 echo "::stop-commands::$stop"
+# Its stderr into its stdout: one ordered stream, so no line of it can come after the token that resumes commands.
 "$engine" run --name "$name" --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
-  --memory 2g -v "$checkout:/repo:ro" "$name" || status=$?
+  --memory 2g -v "$checkout:/repo:ro" "$name" 2>&1 || status=$?
 echo "::$stop::"
-# Only result.json comes out, and only as a small regular file: the container controls what /out holds (a link would
-# be copied as a link, and read through on this side).
-rm -f "$out/result.json"
-copied=$(mktemp -d)
-if "$engine" cp "$name:/out/result.json" "$copied/result.json" \
+# Only result.json comes out, and only as a small regular file: the container controls what /out holds (a link comes
+# out as a link, to be read through here). It comes as an archive cut at 128 KiB, so no size of it fills this disk.
+if "$engine" cp "$name:/out/result.json" - 2>/dev/null | head -c 131072 | tar -x -C "$copied" 2>/dev/null \
   && [ -f "$copied/result.json" ] && [ ! -L "$copied/result.json" ] \
   && [ "$(wc -c < "$copied/result.json")" -le 65536 ]; then
   mv "$copied/result.json" "$out/result.json"
 fi
-rm -rf "${copied:?}"
 exit "$status"

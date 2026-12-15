@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 
 EXPECTED = (("claude", "printed"), ("claude", "browser"), ("codex", "printed"))
@@ -35,8 +36,10 @@ def checks_of(path):
     """Each expected page's check, or None when the file is not as cli/scripts/sign-in-pins.ts writes it."""
     try:
         # Never through a link, and bounded: the file came out of a container the packages ran in.
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
             raw = file.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             return None
