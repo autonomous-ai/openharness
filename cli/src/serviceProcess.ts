@@ -40,8 +40,6 @@ export const SERVICE_RUNNERS: ReadonlyMap<string, () => Promise<Runner>> = new M
   ['projects', async () => (await import('./services/projectsProcess.js')).runProjectsService],
   ['windowNames', async () => (await import('./services/windowNamesProcess.js')).runWindowNamesService],
   ['engineProbe', async () => (await import('./services/engineProbeProcess.js')).runEngineProbeService],
-  ['goals', async () => (await import('./services/goalsProcess.js')).runGoalsService],
-  ['hachi', async () => (await import('./services/hachiProcess.js')).runHachiService],
   ['homeBridge', async () => (await import('./services/homeBridgeProcess.js')).runHomeBridgeService],
   ['shell', async () => (await import('./services/shellProcess.js')).runShellService],
   ['handoff', async () => (await import('./services/handoffProcess.js')).runHandoffService],

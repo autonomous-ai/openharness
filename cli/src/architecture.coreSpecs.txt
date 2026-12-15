@@ -982,9 +982,6 @@ services/externalSessions.spec.ts
 services/fleet.spec.ts
 services/fleetRouter.spec.ts
 services/framePublisher.spec.ts
-services/goals.spec.ts
-services/goalsProcess.spec.ts
-services/hachi.spec.ts
 services/handoff.spec.ts
 services/handoffProcess.spec.ts
 services/homeBridge.spec.ts

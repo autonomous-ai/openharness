@@ -89,8 +89,6 @@
     "e2e/frozen.e2e.ts": 59400,
     "e2e/gatewayOnDemand.e2e.ts": 26700,
     "e2e/gatewayProcess.e2e.ts": 80100,
-    "e2e/hachiVerbs.e2e.ts": 46600,
-    "e2e/hachiWake.e2e.ts": 121800,
     "e2e/handoff.e2e.ts": 34400,
     "e2e/hardwareWatch.e2e.ts": 34900,
     "e2e/harnessWatch.e2e.ts": 3700,
