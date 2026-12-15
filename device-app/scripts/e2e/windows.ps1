@@ -7,7 +7,8 @@
 #
 # -Update first installs update-pair.sh's 0.0.1 from OUT on a full virtual disk, where OUT's 0.0.2 installer's copy
 # fails, which puts 0.0.1 back and starts it again (GitHub-hosted runners only). It then installs 0.0.1 in its own
-# folder, runs OUT's 0.0.2 installer over it with a copy that fails, which puts 0.0.1 back and starts it again, serves
+# folder, runs OUT's 0.0.2 installer over it with a copy that fails, which puts 0.0.1 back and starts it again, and
+# with a harness-device.exe it may neither move nor write, which leaves 0.0.1 and starts it again, serves
 # OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, quiet (/S) as the updater runs its installer, then runs
 # OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a
 # harness-device.exe another program holds, and checks that the app removes a harness-device.exe.old as it starts.
@@ -45,7 +46,8 @@ $ErrorActionPreference = 'Stop'
 # 55 s (WAIT, 300 s, INSTALLER_WAIT, WAIT, WAIT, WAIT). The tools and 0.0.1's /S install, about 60 s (300 s).
 # The put back over 0.0.1: the block's start 1 s, the silent installer's start, failure and put back once the 8 s
 # block ends 10 s, 0.0.1 started again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
-# main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
+# refused harness-device.exe: the deny 1 s, the silent installer's start and failure, with no wait, 10 s, 0.0.1 started
+# again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT). The main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
 # checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
 # about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, ending it and the install
 # 15 s, the new app 5 s: about 50 s
@@ -69,6 +71,12 @@ $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)
 $ASIDE_LINE = 'update: harness-device.exe moved aside'
 # The hook's line when an install failed after that move, and the old harness-device.exe went back (.onInstFailed).
 $PUT_BACK_LINE = 'update: install failed; harness-device.exe put back (code update-install-failed)'
+# The hook's line when the move aside failed with an error that is no hold, here access denied (5), so the template went
+# on without it.
+$NOT_MOVED_DENIED_LINE = 'update: harness-device.exe not moved aside (error 5)'
+# The hook's line when an install failed with nothing moved aside, the old harness-device.exe where it was
+# (.onInstFailed).
+$FAILED_LINE = 'update: install failed (code update-install-failed)'
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
 $RELEASE_WAIT_MS = 30000
@@ -122,6 +130,7 @@ $oldVendorKey = 'HKCU:\Software\autonomous'
 $oldProductKey = 'HKCU:\Software\autonomous\Harness Device'
 $fakeCli = Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'src-tauri\tests\fake-harness.cmd'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
 
 # --- Before anything: this account has none of what the run makes
 
@@ -209,6 +218,8 @@ $script:consoleKeyMade = $false
 $script:phase = 'start'
 # The update check's hold on harness-device.exe, which only it can end (Update-Checks).
 $script:holder = $null
+# Once the update check denies writing and deleting harness-device.exe (Refuse-Exe): Clean-Up allows them again.
+$script:refused = $false
 $started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $tokens = New-Object System.Collections.Generic.List[string]
 
@@ -954,6 +965,8 @@ function Clean-Up {
     [IO.File]::WriteAllText($letGo, '')
     Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null
   }
+  # Before the uninstall, which could remove neither the file nor its folder under the deny.
+  if ($script:refused) { $null = Refuse-Exe $false }
   if ($Out) {
     Keep-Fake
     Save-Out
@@ -1288,6 +1301,7 @@ function Update-Checks {
   if ($found -ne '0.0.1') { Fail "/S installs 0.0.1, not $found" }
   Ok '/S installs 0.0.1'
   Put-Back-Checks $holderExe
+  Refused-Checks
 
   # The race of #5444, made certain: harness-device.exe stays held after 0.0.1 ends, through the first installer's wait.
   Hold-Exe $holderExe $holdRecord 'read'
@@ -1734,6 +1748,67 @@ function Put-Back-Checks([string]$holderExe) {
   # The main flow launches 0.0.1 itself.
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the put back ends' }
+}
+
+# Denies, or with `refuse` false allows again, deleting and writing the installed harness-device.exe, to everyone
+# (S-1-1-0), this account too: DELETE and FILE_WRITE_DATA on the file, and FILE_DELETE_CHILD on its folder, since a
+# folder that grants that lets its files be deleted, and so moved, whatever their own deny says. Reading and running
+# it stay allowed. True when every icacls run succeeded.
+function Refuse-Exe([bool]$refuse) {
+  if ($refuse) { $script:refused = $true }
+  $done = $true
+  foreach ($path in @($exe, $installDir)) {
+    if ($refuse) {
+      $rights = if ($path -eq $exe) { '(D,WD)' } else { '(DC)' }
+      & $icacls $path /deny "*S-1-1-0:$rights" | Out-Null
+    } else {
+      & $icacls $path /remove:d '*S-1-1-0' | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) { $done = $false }
+  }
+  if ($done -and -not $refuse) { $script:refused = $false }
+  $done
+}
+
+# An update whose old harness-device.exe can be neither moved aside nor written, as an antivirus or a policy that
+# denies deleting and writing it refuses both (#5444). No process holds the file, so the move fails at once with access
+# denied (5), no hold to wait on, and the template goes on to the copy, which cannot open the file for writing: its
+# file error is answered Cancel, as in Put-Back-Checks, and the quiet install fails. Nothing was moved aside, so nothing
+# is put back: .onInstFailed logs one coded line and starts the old app again, untouched, as after a held update. Run
+# over 0.0.1, with no Harness Device running (Put-Back-Checks stopped it).
+function Refused-Checks {
+  $script:phase = 'update-refused'
+  $script:mark = (Log-Text).Length
+  if (-not (Refuse-Exe $true)) { Fail 'the test denies deleting and writing harness-device.exe (icacls)' }
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  $code = Run-Updated '/S /UPDATE'
+  $took = $timer.ElapsedMilliseconds
+  if ($code -ne 2) { Fail "the quiet installer, harness-device.exe refused, ends by itself and exits 2, not $code" }
+  if ((Times-Logged $NOT_MOVED_DENIED_LINE) -ne 1) {
+    Fail "the installer logs $NOT_MOVED_DENIED_LINE once, not $(Times-Logged $NOT_MOVED_DENIED_LINE) times"
+  }
+  if ((Waits).Count -ne 0) { Fail "the installer, nothing holding harness-device.exe, does not wait, not: $(Waits) ms" }
+  if ((Times-Logged $ASIDE_LINE) -ne 0) { Fail "the installer cannot move the refused file aside, not $ASIDE_LINE" }
+  if ((Times-Logged $FAILED_LINE) -ne 1) {
+    Fail "the installer logs $FAILED_LINE once, not $(Times-Logged $FAILED_LINE) times"
+  }
+  if ((Times-Logged $PUT_BACK_LINE) -ne 0) { Fail "the installer moved nothing aside, so logs no $PUT_BACK_LINE" }
+  if (-not (Wait-For { (Our-Apps).Count -gt 0 })) { Fail 'the installer starts the 0.0.1 it could not replace' }
+  $line = Command-Line ((Our-Apps)[0].Id)
+  if ($line -cnotmatch '\s--update-held=0\.0\.2,1$') {
+    Fail "the installer starts the 0.0.1 it could not replace with the one argument --update-held=0.0.2,1, not: $line"
+  }
+  if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, started again, logs $APP_HELD_1" }
+  if (-not (Refuse-Exe $false)) { Fail 'the test allows deleting and writing harness-device.exe again (icacls)' }
+  $found = Installed-Version
+  if ($found -ne '0.0.1') {
+    if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
+    Fail "harness-device.exe stays 0.0.1 when the installer cannot replace it, not $found"
+  }
+  if (Test-Path -LiteralPath $aside) { Fail 'the refused installer leaves no harness-device.exe.old' }
+  Ok "a refused harness-device.exe: the quiet installer ends by itself in $took ms, exits 2, logs $FAILED_LINE and starts 0.0.1 again"
+  Our-Apps | Stop-Process -Force
+  if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the refused update ends' }
 }
 
 # A harness-device.exe.old the installer could not delete, as it was still in use, goes when the app next starts.

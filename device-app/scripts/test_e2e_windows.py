@@ -9,7 +9,7 @@ WINDOWS_PS1 = Path(__file__).resolve().parent / "e2e" / "windows.ps1"
 
 def function(name):
     """The body of the PowerShell function `name` in windows.ps1."""
-    found = re.search(rf"(?ms)^function {name} \{{\n(.*?)^\}}", WINDOWS_PS1.read_text())
+    found = re.search(rf"(?ms)^function {name}(?:\([^\n]*\))? \{{\n(.*?)^\}}", WINDOWS_PS1.read_text())
     if found is None:
         raise AssertionError(f"windows.ps1 has no {name} function")
     return found.group(1)
@@ -28,6 +28,15 @@ class CleanUpTests(unittest.TestCase):
         for slow in ("Restore-ConsoleHost", "Stop-Process", "Stop-Ping", "Url-Processes"):
             with self.subTest(step=slow):
                 self.assertLess(kept, clean_up.index(slow))
+
+    def test_a_refused_exe_is_allowed_again_before_the_uninstall(self):
+        # The update check denies deleting and writing harness-device.exe (#5444): a run that fails under the deny
+        # leaves it for the clean-up, whose uninstall could remove neither the file nor its folder. The deny is marked
+        # before icacls runs, so one that went half way is taken away too.
+        refuse = function("Refuse-Exe")
+        self.assertLess(refuse.index("$script:refused = $true"), refuse.index("& $icacls"))
+        clean_up = function("Clean-Up")
+        self.assertLess(clean_up.index("Refuse-Exe $false"), clean_up.index("'uninstall.exe'"))
 
 
 class UpdateReadsTests(unittest.TestCase):
