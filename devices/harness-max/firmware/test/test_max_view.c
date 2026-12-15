@@ -2438,7 +2438,7 @@ static void check_card_hit(int i, max_hit_kind_t kind, int x, int y, int w, int 
 }
 
 // The letter's lines sit in PITCH px rows, the face's cell centred in one.
-static int lead(void) { return (48 - mx_rg_36.height) / 2; }
+static int lead(void) { return (PITCH - L_FONT.height) / 2; }
 
 // rgb at 40 % over the ground: a dimmed button (ph_need.c's DIM_PCT).
 static unsigned dim40(unsigned rgb)
@@ -2446,6 +2446,12 @@ static unsigned dim40(unsigned rgb)
     unsigned r = 0;
     for (int sh = 0; sh <= 16; sh += 8) r |= (((rgb >> sh) & 0xff) * 40 / 100) << sh;
     return r;
+}
+
+// The button drawn in the touch box at y, 70 % of it in its middle (#5480), or NULL.
+static const ht_run_t *drawn_button(int y)
+{
+    return find_rect(BTN_X + (BTN_W - BTN_DRAWN_W) / 2, y + (120 - BTN_DRAWN_H) / 2, BTN_DRAWN_W, BTN_DRAWN_H);
 }
 
 // A 440 x 120 button at (BTN_X, y), radius 28: its rim, its fill inset by `edge`, and `label` in SemiBold 34 centred in
@@ -2477,9 +2483,7 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
 
 static void check_no_buttons(void)
 {
-    static const int tops[] = {REPLY_TOP, REPLY_ALONE_TOP, CLARIFY_TOP};
-    for (int i = 0; i < 3; i++)
-        CHECK(find_rect(BTN_X + (BTN_W - BTN_DRAWN_W) / 2, tops[i] + (120 - BTN_DRAWN_H) / 2, BTN_DRAWN_W, BTN_DRAWN_H) == NULL);
+    CHECK(drawn_button(REPLY_TOP) == NULL && drawn_button(REPLY_ALONE_TOP) == NULL && drawn_button(CLARIFY_TOP) == NULL);
     static const char *const labels[] = {"Reply", "Again", "Clarify", "Sending"};
     for (int i = 0; i < 4; i++) CHECK(text_run(&BTN_FONT, labels[i]) == NULL);
     for (int i = 0; i < hits.n; i++)
@@ -2536,12 +2540,14 @@ static void test_card_two_buttons(void)
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n1");
     check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_TOP, BTN_W, 120, "n1");
     check_card_hit(2, MAX_HIT_NEED_CLARIFY, BTN_X, CLARIFY_TOP, BTN_W, 120, "n1");
-    check_card_hit(3, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n1");
+    check_card_hit(3, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 370, "n1");
     CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_NEED_ASIDE);
     CHECK(max_view_hit(&hits, 1500, 200)->kind == MAX_HIT_NEED_REPLY);
     CHECK(max_view_hit(&hits, 1500, 350)->kind == MAX_HIT_NEED_CLARIFY);
     CHECK(max_view_hit(&hits, 600, 300)->kind == MAX_HIT_NEED_OPEN);
-    CHECK(max_view_hit(&hits, 1430, 300) == NULL && max_view_hit(&hits, 600, 460) == NULL);
+    CHECK(max_view_hit(&hits, 1430, 300) == NULL);
+    // The letter's last row (y 428..468) takes a tap and a drag too (#5480).
+    CHECK(max_view_hit(&hits, 600, 460)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 600, 479)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1500, 440) == NULL);
     CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == 1920);
     CHECK(hits.letter_lines == 1);
@@ -2639,19 +2645,19 @@ static void test_card_reply_alone(void)
     card_screen(1, 1, 0);
     draw_card(NOW);
     check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, true);
-    CHECK(find_rect(BTN_X, REPLY_TOP, BTN_W, 120) == NULL && find_rect(BTN_X, CLARIFY_TOP, BTN_W, 120) == NULL);
+    CHECK(drawn_button(REPLY_TOP) == NULL && drawn_button(CLARIFY_TOP) == NULL);
     CHECK(text_run(&BTN_FONT, "Clarify") == NULL);
     CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n2");
     check_card_hit(1, MAX_HIT_NEED_REPLY, BTN_X, REPLY_ALONE_TOP, BTN_W, 120, "n2");
-    check_card_hit(2, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n2");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 370, "n2");
 
     // Clarify alone keeps its place.
     R[0].act = HT_NEED_CLARIFY;
     card_screen(1, 1, 0);
     draw_card(NOW);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
-    CHECK(text_run(&BTN_FONT, "Reply") == NULL && find_rect(BTN_X, REPLY_ALONE_TOP, BTN_W, 120) == NULL);
+    CHECK(text_run(&BTN_FONT, "Reply") == NULL && drawn_button(REPLY_ALONE_TOP) == NULL);
     CHECK(hits.n == 3);
     check_card_hit(1, MAX_HIT_NEED_CLARIFY, BTN_X, CLARIFY_TOP, BTN_W, 120, "n2");
 }
@@ -2669,7 +2675,7 @@ static void test_card_answer_in(void)
     // ✕, then the whole card.
     CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n3");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n3");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 370, "n3");
     check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n3");
     CHECK(max_view_hit(&hits, 1500, 250)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_NEED_ASIDE);
@@ -2700,7 +2706,7 @@ static void test_card_tap_to_open(void)
     CHECK(text_run(&BTN_FONT, "Answer in Harness") == NULL);
     check_no_buttons();
     CHECK(hits.n == 3);
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n4");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 370, "n4");
     check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n4");
 }
 
@@ -2716,7 +2722,7 @@ static void test_card_proceeding(void)
     for (int i = 0; i < s.count; i++) CHECK(strncmp(s.runs[i].text, "Answer in", 9));
     CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n5");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n5");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 370, "n5");
     check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n5");
 }
 
@@ -2760,7 +2766,7 @@ static void test_card_line(void)
     draw_card(NOW);
     const ht_run_t *rows[12];
     CHECK(hits.letter_lines > 9);
-    CHECK(letter_runs(rows, 12) == 9 && rows[0]->y == L_TOP + lead());   // no line: the letter from y 120, six lines
+    CHECK(letter_runs(rows, 12) == 9 && rows[0]->y == L_TOP + lead());   // no line: the letter from y 108, nine lines
     CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + L_WIN - 28);
 
     pod_copy_str(m.needs.line_id, sizeof m.needs.line_id, "n1");
@@ -2872,7 +2878,7 @@ static void test_card_again_sending(void)
     CHECK(text_run(&BTN_FONT, "Clarify") == NULL);
     CHECK(hits.n == 2);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n1");
-    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 300, "n1");
+    check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, 370, "n1");
     // A Voice of this row on its way says Clarify, still dimmed.
     CHECK(ht_needs_result(&m.needs, "n1", "c-0000000100000002", true, NULL));
     CHECK(ht_needs_send(&m.needs, "n1", HT_NEED_VOICE, NULL, 3000));
@@ -2977,7 +2983,7 @@ static void test_card_letter_fades(void)
     }
 }
 
-// Under its Reply's notice the letter has the 320 px window from y 152, as under the daemon's line: 20 lines scroll to
+// Under its Reply's notice the letter has the 320 px window from y 156, as under the daemon's line: 20 lines scroll to
 // 480, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
 static void test_card_reply_notice_window(void)
 {
@@ -2993,7 +2999,7 @@ static void test_card_reply_notice_window(void)
     CHECK(letter_runs(rows, 12) == 8 && !strcmp(rows[0]->text, "Line 12") && rows[0]->y == L_TOP + L_LINE + lead());
     CHECK(!strcmp(rows[7]->text, "Line 19") && rows[7]->y == L_TOP + L_LINE + 7 * PITCH + lead());
     CHECK(fade_run(true) && !fade_run(false));
-    // A page Talk's notice: the 360 px window from y 112, its end at 440.
+    // A page Talk's notice: the 360 px window from y 108, its end at 440.
     talk.reply[0] = 0;
     draw_card(NOW);
     CHECK(letter_runs(rows, 12) == 9 && !strcmp(rows[0]->text, "Line 11") && rows[0]->y == L_TOP + lead());
@@ -3011,8 +3017,8 @@ static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
         const int scroll = PITCH * k < end ? PITCH * k : end;
         row->scroll = (uint16_t)scroll;
         draw_card(NOW);
-        const ht_run_t *rs[8], *r = NULL;
-        for (int i = letter_runs(rs, 8) - 1; i >= 0; i--)
+        const ht_run_t *rs[12], *r = NULL;
+        for (int i = letter_runs(rs, 12) - 1; i >= 0; i--)
             if (rs[i]->x == 340 && rs[i]->y == L_TOP + PITCH * k - scroll + lead()) r = rs[i];
         CHECK(r != NULL && r->fg == ht_rgb(WORDS));
         pod_copy_str(rows[k], HT_TEXT_BYTES, r->text);

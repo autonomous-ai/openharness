@@ -176,9 +176,9 @@
 #define OPEN_X 330         // the text opens the agent's app; with no buttons the whole card does
 #define OPEN_Y 110
 #define OPEN_W 1090        // to x 1420, 30 px short of the buttons
-#define OPEN_H 300
+#define OPEN_H 370         // to the glass's foot: the letter's ninth row ends at y 468, its eighth under a line at 476
 #define OPEN_ALL_W 1450    // to x 1780, short of the ✕'s touch box
-#define OPEN_ALL_H 330
+#define OPEN_ALL_H 370
 #define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
 #define OPEN_EDGE_Y 136    // `Answer in <app>` ends
 #define OPEN_EDGE_H 304
