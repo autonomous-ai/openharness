@@ -2499,14 +2499,14 @@ static const ht_run_t *right_column(const ht_pro_font_t *font, const char *text,
     return text_at(font, text, COL_X + (COL_W - (w < COL_W ? w : COL_W)) / 2, y);
 }
 
-// The letter's runs, in drawing order: its face at the letter's x (`Tap to open` shares the face, not the x).
+// The letter's runs, in drawing order: Regular 36 at the letter's x.
 static int letter_runs(const ht_run_t *out[], int max)
 {
     const ht_run_t *all[24];
     const int n = runs_of(&L_FONT, all, 24);
     int k = 0;
     for (int i = 0; i < n && k < max; i++)
-        if (all[i]->x == 340) out[k++] = all[i];   // `Tap to open` draws in the letter's face too, in the right column
+        if (all[i]->x == 340) out[k++] = all[i];
     return k;
 }
 
@@ -2705,7 +2705,7 @@ static void test_card_tap_to_open(void)
     draw_card(NOW);
     const ht_run_t *tap = right_column(&mx_rg_30, TAP, 264);
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
-    CHECK(text_run(&BTN_FONT, "Answer in Harness") == NULL);
+    CHECK(text_run(&mx_sb_34, "Answer in Harness") == NULL);
     check_no_buttons();
     CHECK(hits.n == 3);
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 370, "n4");
@@ -2776,7 +2776,7 @@ static void test_card_line(void)
     draw_card(NOW);
     const ht_run_t *said = text_at(&mx_sb_32, "Not sent. Try again.", 340, L_TOP);
     CHECK(said != NULL && said->fg == ht_rgb(INK));
-    // The letter one line lower in the shorter window: five lines.
+    // The letter one line lower in the shorter window: six lines.
     CHECK(letter_runs(rows, 12) == 6 && rows[0]->y == L_TOP + PITCH + lead());
     CHECK(fade_run(false) != NULL && fade_run(false)->y == L_TOP + PITCH + L_WIN_LINE - 28);
     // Drawn after the letter, whose cover reaches above the window.
@@ -3209,7 +3209,7 @@ static void test_card_who_icon_app(void)
     CHECK(find_rect(app_x("billing"), ICON_Y, 44, 44) == NULL && text_at(&mx_sb_44, "Cursor", app_x("billing"), 40) != NULL);
 }
 
-// Decision 12: the Pro's 959 B and PITCH lines. The busiest card keeps within the scene's runs at every scroll.
+// Decision 12: the Pro's 959 B and 48 lines. The busiest card keeps within the scene's runs at every scroll.
 static void test_card_run_budget(void)
 {
     static char big[1100], vn[HT_NEEDS_TEXT_BYTES];
