@@ -110,11 +110,13 @@ static void test_unlinked(void)
     CHECK(hits.band_x0 == MAX_BAND_CELLS_X0 && hits.band_x1 == MAX_BAND_CELLS_X1);
     CHECK(s.count == 2);
 
-    // The real Harness icon at 104 px, whatever app the screen names, centred with the copy.
+    // The Harness mark at 104 px, whatever app the screen names, centred with the copy: the screen is about the daemon,
+    // so it never draws the Desktop app's icon (Tim's T, the "harness" app's).
     const int w = ht_pro_width(&mx_sb_52, "Not connected");
     const int x0 = (1920 - (104 + 40 + w)) / 2;
-    const max_app_icon_t *icon = max_app_icon(POD_APP_HARNESS);
-    CHECK(icon != NULL && icon->size == 104);
+    const max_app_icon_t *icon = max_harness_mark(), *app = max_app_icon(POD_APP_HARNESS);
+    CHECK(icon != NULL && icon->size == 104 && app != NULL);
+    CHECK(icon->rgb565 != app->rgb565 && memcmp(icon->rgb565, app->rgb565, 104 * 104 * sizeof *icon->rgb565));
     CHECK(same_rect(ht_run_bounds(&s.runs[0]), x0, 188, 104, 104));
     CHECK(s.runs[0].bitmap.pixels == icon->rgb565 && s.runs[0].bitmap.alpha == icon->alpha);
     check_no_h_tile();

@@ -622,20 +622,20 @@ ok "an entry naming a file that is gone is written again"
 stop_app
 exec {hypr_in}>&-
 
-# --- 7, and a page and Open Tim from the AppImage: the sign-in window, the desktop app installed
+# --- 7, and a page and Open Harness from the AppImage: the sign-in window, the desktop app installed
 
 rm "$entry"
 save_state false true
 mkdir -p "$data_home/applications"
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tim' "Exec=\"$work/apps/Harness.AppImage\" %U" \
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness' "Exec=\"$work/apps/Harness.AppImage\" %U" \
   >"$data_home/applications/harness.desktop"
 # An app-list entry to write, in a folder the app cannot write to.
 rm "$app_entry"
 chmod 555 "$applications"
 start_watcher
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Plug in your device | Sign in… | Open Tim | Export logs | About | Quit" \
-  || fail "with the desktop app installed, the menu has Open Tim"
+waits logged "menu: Plug in your device | Sign in… | Open Harness | Export logs | About | Quit" \
+  || fail "with the desktop app installed, the menu has Open Harness"
 [[ ! -e "$entry" ]] || fail "a deleted entry stays deleted"
 ok "a deleted harnessd.desktop stays deleted"
 
@@ -665,9 +665,9 @@ waits grep -Fxqs "https://example.invalid/e2e?state=S" "$work/xdg-open.log" \
 ok "the sign-in page opens with xdg-open"
 probe xdg-open xdg-open
 
-click "Open Tim"
-waits test -s "$work/desktop-app.log" || fail "Open Tim runs the desktop app's AppImage"
-ok "Open Tim runs the desktop app's AppImage"
+click "Open Harness"
+waits test -s "$work/desktop-app.log" || fail "Open Harness runs the desktop app's AppImage"
+ok "Open Harness runs the desktop app's AppImage"
 probe desktop-app "the desktop app"
 stop_app
 chmod 755 "$applications"
@@ -686,7 +686,7 @@ script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","
 save_state true true
 launch XDG_SESSION_TYPE=x11
 waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English \
-| Open Tim | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
+| Open Harness | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
 run_log | grep -q '^menu: .*| Screen' && fail "a status with screen has no Screen in the menu"
 ok "a status with screen has no Screen in the menu"
 stop_app

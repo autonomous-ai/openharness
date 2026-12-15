@@ -57,7 +57,7 @@ typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
     const char *app_id;                           // the app column's icon (max_app_icon); POD_APP_HARNESS for Harness
-    const char *app_name;                         // the shown row's name, or "Tim" (the Desktop app)
+    const char *app_name;                         // the shown row's name, or "Harness"
     int agents;                                   // the list's length: "N agents"
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
     const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can

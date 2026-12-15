@@ -3,14 +3,18 @@
 
     python3 -I docs/branding/tim/build_icons.py [--check]   # needs Pillow; run from anywhere
 
-The PNGs here are the art as drawn: tim-navy-plain-{1024,512,256}.png are renders of the master
-(tim-navy-plain.svg), and tim-navy-plain-{128,64,32,16}.png are renders of the hand-tuned cuts
-(tim-navy-plain-{128,64,32,16}.svg), which a resample of the master would blur. So every shipped PNG is a byte copy
-of one of them (the devices' copy re-encoded without metadata, same pixels), and nothing is resampled but the Windows
-icon's 24 and 48 px frames, which have no cut of their own: each comes from the nearest larger cut (32 and 64) with
-LANCZOS.
+Two sets of art, each as drawn:
+- The grid-margin set, tim-navy-plain-*.png: the tile on the macOS icon grid (824 px in 1024). 1024/512/256 are
+  renders of the master (tim-navy-plain.svg), 128/64/48/32/24/16 renders of the hand-tuned cuts beside it. It feeds
+  macOS, the in-app logo and the devices, whose icons sit on that grid as the other apps' do.
+- The full-bleed set, fullbleed/tim-navy-fullbleed-*.png: the tile filling its canvas, for Windows and Linux, which
+  add no margin of their own. 1024 is the master's render (fullbleed/tim-navy-fullbleed.svg), 256 to 16 hand-tuned cuts.
+Every shipped PNG is a byte copy of one of them (the devices' re-encoded without metadata, same pixels), and every
+Windows frame is a full-bleed cut as it is. The one resample: Linux's 512, the full-bleed 1024 halved with LANCZOS
+(there is no 512 cut).
 The macOS app_icon.svg is the master with a comment saying where it comes from.
---check writes nothing and fails when a shipped file differs; it reads the .ico back and compares every frame's pixels.
+--check writes nothing and fails when a shipped file differs: it reads the .ico back and requires every frame's pixels
+to be its source's, byte for byte, and Linux's to be the halved 1024's.
 After a change here, rebake the Harness Max's app icons: devices/harness-pro/firmware/scripts/gen_app_icons.py --max.
 """
 import argparse
@@ -25,23 +29,28 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 MAC_SET = "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset"
 ICO = "desktop/windows/runner/resources/app_icon.ico"
+LINUX = "desktop/linux/harness.png"   # the Linux window and launcher icon
+LINUX_SIZE = 512
 
 
 def art(size: int) -> Path:
+    """The grid-margin set: macOS, the in-app logo, the devices."""
     return HERE / f"tim-navy-plain-{size}.png"
+
+
+def full(size: int) -> Path:
+    """The full-bleed set: Windows and Linux."""
+    return HERE / "fullbleed" / f"tim-navy-fullbleed-{size}.png"
 
 
 # Shipped path: the PNG it is a copy of.
 COPIES = {f"{MAC_SET}/app_icon_{s}.png": art(s) for s in (16, 32, 64, 128, 256, 512, 1024)}
-COPIES.update({
-    "desktop/assets/app_icon.png": art(256),        # in the app: sign-in, About, the setup tour
-    "desktop/linux/harness.png": art(512),          # the Linux window and launcher icon
-})
+COPIES["desktop/assets/app_icon.png"] = art(256)   # in the app: sign-in, About, the setup tour
 # The devices' Desktop app icon (gen_app_icons.py --max): the 256 render's pixels with no ancillary chunk (its sRGB and
 # eXIf), as every file in .github/assets/apps holds (test_app_icons.py).
 DEVICE_ICON = ".github/assets/apps/harness.png"
-# The Windows icon's frames: size: (source size, or the same size when the art has it).
-ICO_FRAMES = {16: 16, 24: 32, 32: 32, 48: 64, 64: 64, 256: 256}
+# The Windows icon's frames, each the full-bleed art at its own size.
+ICO_FRAMES = (16, 24, 32, 48, 64, 256)
 SVG_NOTE = ("  <!-- Tim's app icon: the master, docs/branding/tim/tim-navy-plain.svg, on the macOS icon grid (an 824 px tile in"
             " 1024).\n       Written by docs/branding/tim/build_icons.py, with the PNGs beside it; see docs/branding/tim/README.md."
             " -->\n")
@@ -52,33 +61,47 @@ def svg() -> str:
     return first + "\n" + SVG_NOTE + rest
 
 
-def frame(size: int) -> Image.Image:
-    im = Image.open(art(ICO_FRAMES[size])).convert("RGBA")
-    return im if im.size == (size, size) else im.resize((size, size), Image.Resampling.LANCZOS)
+def rgba(path: Path, size: int) -> Image.Image:
+    im = Image.open(path).convert("RGBA")
+    if im.size != (size, size):   # never resampled: a cut of the wrong size is an error, not a resize
+        raise SystemExit(f"{path.relative_to(HERE)} is {im.width}x{im.height}, want {size}x{size}")
+    return im
+
+
+def png(im: Image.Image) -> bytes:
+    """im as a PNG with no ancillary chunk."""
+    out = io.BytesIO()
+    Image.frombytes("RGBA", im.size, im.tobytes()).save(out, "PNG")
+    return out.getvalue()
 
 
 def ico() -> bytes:
-    frames = [frame(s) for s in sorted(ICO_FRAMES)]
+    frames = [rgba(full(s), s) for s in ICO_FRAMES]
     out = io.BytesIO()
     frames[-1].save(out, "ICO", sizes=[f.size for f in frames], append_images=frames[:-1])
     return out.getvalue()
 
 
-def device_icon() -> bytes:
-    out = io.BytesIO()
-    Image.frombytes("RGBA", (256, 256), Image.open(art(256)).convert("RGBA").tobytes()).save(out, "PNG")
-    return out.getvalue()
+def linux_icon() -> Image.Image:
+    return rgba(full(1024), 1024).resize((LINUX_SIZE, LINUX_SIZE), Image.Resampling.LANCZOS)
 
 
-def device_icon_problems(data: bytes) -> list:
-    """The device icon is the 256 render's pixels and carries no ancillary chunk."""
+def ancillary(data: bytes) -> list:
     chunks, i = [], 8
     while i < len(data):
         chunks.append(data[i + 4:i + 8].decode("latin-1"))
         i += 12 + int.from_bytes(data[i:i + 4], "big")
-    bad = [f"{DEVICE_ICON}: ancillary chunk {c}" for c in chunks if c[0].islower()]
-    if Image.open(io.BytesIO(data)).convert("RGBA").tobytes() != Image.open(art(256)).convert("RGBA").tobytes():
-        bad.append(f"{DEVICE_ICON}: not the pixels of docs/branding/tim/{art(256).name}")
+    return [c for c in chunks if c[0].islower()]
+
+
+def pixels_problems(path: str, want: Image.Image, source: str) -> list:
+    """path holds want's pixels, with no ancillary chunk."""
+    if not (ROOT / path).exists():
+        return [f"{path}: missing"]
+    data = (ROOT / path).read_bytes()
+    bad = [f"{path}: ancillary chunk {c}" for c in ancillary(data)]
+    if Image.open(io.BytesIO(data)).convert("RGBA").tobytes() != want.tobytes():
+        bad.append(f"{path}: not the pixels of {source}")
     return bad
 
 
@@ -86,10 +109,10 @@ def ico_problems(data: bytes) -> list:
     """What differs between the .ico data holds and the frames it should hold, each read back."""
     im = Image.open(io.BytesIO(data))
     sizes = sorted(w for w, _ in im.ico.sizes())
-    if sizes != sorted(ICO_FRAMES):
-        return [f"{ICO}: sizes {sizes}, want {sorted(ICO_FRAMES)}"]
-    return [f"{ICO}: the {s} px frame differs" for s in sorted(ICO_FRAMES)
-            if im.ico.getimage((s, s)).convert("RGBA").tobytes() != frame(s).tobytes()]
+    if sizes != list(ICO_FRAMES):
+        return [f"{ICO}: sizes {sizes}, want {list(ICO_FRAMES)}"]
+    return [f"{ICO}: the {s} px frame is not docs/branding/tim/fullbleed/{full(s).name}'s pixels" for s in ICO_FRAMES
+            if im.ico.getimage((s, s)).convert("RGBA").tobytes() != rgba(full(s), s).tobytes()]
 
 
 def catalog_problems() -> list:
@@ -114,13 +137,14 @@ def main(argv: list) -> int:
             (ROOT / dest).write_bytes(src.read_bytes())
         svg_path.write_text(svg())
         (ROOT / ICO).write_bytes(ico())
-        (ROOT / DEVICE_ICON).write_bytes(device_icon())
+        (ROOT / LINUX).write_bytes(png(linux_icon()))
+        (ROOT / DEVICE_ICON).write_bytes(png(rgba(art(256), 256)))
     bad = [f"{dest}: not a copy of docs/branding/tim/{src.name}" for dest, src in COPIES.items()
            if not (ROOT / dest).exists() or (ROOT / dest).read_bytes() != src.read_bytes()]
     if not svg_path.exists() or svg_path.read_text() != svg():
         bad.append(f"{MAC_SET}/app_icon.svg: not the master with its note")
-    bad += device_icon_problems((ROOT / DEVICE_ICON).read_bytes()) if (ROOT / DEVICE_ICON).exists() else [
-        f"{DEVICE_ICON}: missing"]
+    bad += pixels_problems(DEVICE_ICON, rgba(art(256), 256), f"docs/branding/tim/{art(256).name}")
+    bad += pixels_problems(LINUX, linux_icon(), f"docs/branding/tim/fullbleed/{full(1024).name} halved")
     bad += ico_problems((ROOT / ICO).read_bytes()) if (ROOT / ICO).exists() else [f"{ICO}: missing"]
     bad += catalog_problems()
     for line in bad:

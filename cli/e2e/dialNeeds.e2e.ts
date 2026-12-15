@@ -547,7 +547,7 @@ describe('the Needs you rows of a round dial', () => {
     const { since, question, q, pane } = later
     expect(pane).toEqual({
       id: `q${createHash('sha256').update(String(question.id)).digest('hex').slice(0, 8)}`, agentId, name: expect.any(String),
-      machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Tim', ring: true, take: true,
+      machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Harness', ring: true, take: true,
     })
 
     await answer(later)
@@ -911,7 +911,7 @@ describe('the Needs you rows of a round dial', () => {
     // Whole: Voice and Clarify at once, as the core says the pane's engine runs, and no `once`.
     expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
       id, agentId, name: expect.any(String), machine: expect.any(String), engine: 'claude', text: WAITING,
-      ageS: expect.any(Number), kind: 'card', act: 'vc', where: 'Tim', ring: true, take: true,
+      ageS: expect.any(Number), kind: 'card', act: 'vc', where: 'Harness', ring: true, take: true,
     })
 
     const pressed = dial.messages.length

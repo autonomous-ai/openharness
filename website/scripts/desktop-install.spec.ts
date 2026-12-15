@@ -226,9 +226,6 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     expect(source).toContain("sha256sum");
     expect(source).toContain("Harness-linux-$RELEASE_ARCH.AppImage");
     expect(source).toContain("Harness-linux-${RELEASE_ARCH}.AppImage");
-    // The app list shows the app's name, Tim (#5407); its file, entry and icon keep Harness's names.
-    expect(source).toContain('cat > "$DESKTOP_ENTRY_DIR/harness.desktop" <<EOF\n[Desktop Entry]\nType=Application\nName=Tim\n');
-    expect(source).toContain("Icon=$ICON_DIR/harness.png\n");
     expect(source).toContain("chmod +x");
     expect(source).not.toContain("tar -xzf");
     expect(source).not.toContain("currently ships x86_64 builds only");

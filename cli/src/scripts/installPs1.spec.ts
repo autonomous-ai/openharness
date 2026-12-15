@@ -221,25 +221,6 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('if ($App -or $HarnessInstallApp) {')
   })
 
-  // The desktop app is Tim; the CLI the rest of the script installs stays Harness. harness-install.exe says the
-  // same lines (installer/src/flow.rs).
-  it('names the desktop app Tim in -App, and only there', () => {
-    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
-    for (const line of [
-      'Write-Host "Installing Tim $version for $platform"',
-      "$step = 'Downloading Tim'",
-      "$step = 'Unpacking Tim'",
-      "$step = 'Installing Tim'",
-      'Write-Host "Tim could not be installed. The step that failed: $step."',
-      "Write-Host '  Tim was installed and can be used.'",
-      'Write-Host "Tim $version is installed, and it is opening now."',
-    ]) {
-      expect(app).toContain(line)
-    }
-    expect(app).not.toMatch(/Harness desktop app/)
-    expect(source).toContain('Write-Host "Harness could not be installed. The step that failed: $step."')
-  })
-
   it('waits for the extracted launcher only, not the installed app it starts', () => {
     const start = source.match(/^function Start-HarnessAppInstall[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(start).toContain('$process.WaitForExit()')

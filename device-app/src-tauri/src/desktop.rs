@@ -248,7 +248,7 @@ mod tests {
     }
 
     fn entry(exec: &str) -> String {
-        format!("[Desktop Entry]\nType=Application\nName=Tim\n{exec}\nTerminal=false\n")
+        format!("[Desktop Entry]\nType=Application\nName=Harness\n{exec}\nTerminal=false\n")
     }
 
     #[test]

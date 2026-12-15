@@ -822,7 +822,7 @@ static const struct { const char *id, *name, *see_it; } k_hosts[] = {
     HOST("tmux", "tmux"),       HOST("kitty", "kitty"),     HOST("wezterm", "WezTerm"), HOST("ghostty", "Ghostty"),
     HOST("cmux", "cmux"),       HOST("iterm", "iTerm2"),    HOST("vscode", "VS Code"),  HOST("cursor", "Cursor"),
     HOST("warp", "Warp"),       HOST("claude", "Claude"),   HOST("codex", "ChatGPT"),   HOST("opencode", "opencode"),
-    HOST("harness", "Tim"),     HOST(NULL, "Terminal"),
+    HOST("harness", "Harness"), HOST(NULL, "Terminal"),
 };
 #undef HOST
 static size_t host_idx(const char *host) {

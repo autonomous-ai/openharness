@@ -392,7 +392,7 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, runnin
     return false
   }
   if (plan.kept.some((name) => DESKTOP_STATE.test(name))) {
-    deps.out(`· kept the Tim app's own settings in ${root}: the app sets Harness up again when it starts. Remove the app to remove them.`)
+    deps.out(`· kept the Harness desktop app's own settings in ${root}: the app sets Harness up again when it starts. Remove the app to remove them.`)
   }
   return true
 }

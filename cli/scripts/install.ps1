@@ -864,7 +864,7 @@ function Select-HarnessAppEntry {
     $version = ConvertTo-HarnessVersionKey $value
     if ($version -and (-not $best -or $version -gt $best.version)) { $best = @{ entry = $entry; version = $version } }
   }
-  if (-not $best) { throw "The desktop manifest has no Tim app for this computer ($Platform) yet." }
+  if (-not $best) { throw "The desktop manifest has no Harness desktop app for this computer ($Platform) yet." }
   return $best.entry
 }
 
@@ -905,26 +905,26 @@ function Install-HarnessApp {
     }
     $entry = Select-HarnessAppEntry -Document (Get-HarnessJson $source) -Platform $platform
     $version = [string]$entry.version
-    Write-Host "Installing Tim $version for $platform"
+    Write-Host "Installing the Harness desktop app $version for $platform"
 
-    $step = 'Downloading Tim'
+    $step = 'Downloading Harness'
     $staging = New-HarnessStaging -Parent ([IO.Path]::GetTempPath()) -Name 'harness-desktop'
     $zip = Join-Path $staging 'harness-desktop.zip'
     Save-HarnessVerified -Source (Resolve-HarnessRef -Ref ([string]$entry.url) -ManifestSource $source) -Destination $zip -Sha256 ([string]$entry.sha256) -Size $entry.size
 
-    $step = 'Unpacking Tim'
+    $step = 'Unpacking Harness'
     $folder = Join-Path $staging 'zip'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $folder
     $launcher = Join-Path $folder 'Harness.exe'
-    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Harness.exe, so it is not the Tim app.' }
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Harness.exe, so it is not a Harness desktop app.' }
 
-    $step = 'Installing Tim'
+    $step = 'Installing Harness'
     $code = Start-HarnessAppInstall -Launcher $launcher
-    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\Harness under $env:LOCALAPPDATA." }
+    if ($code -ne 0) { throw "Harness's installer stopped (exit code $code). Its log is launch.log, in Programs\Harness under $env:LOCALAPPDATA." }
     $installed = $true
   } catch {
     Write-Host ''
-    Write-Host "Tim could not be installed. The step that failed: $step." -ForegroundColor Red
+    Write-Host "Harness could not be installed. The step that failed: $step." -ForegroundColor Red
     Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
     Write-Host '  Run the installer again, or send this message to Harness support.'
     return 1
@@ -933,14 +933,14 @@ function Install-HarnessApp {
       try { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
       catch {
         Write-Host "Warning: Temporary files remain at $staging." -ForegroundColor Yellow
-        if ($installed) { Write-Host '  Tim was installed and can be used.' }
+        if ($installed) { Write-Host '  Harness was installed and can be used.' }
         else { Write-Host '  The install failed for the reason above.' }
         Write-Host "  Close anything using that folder, then remove it. $($_.Exception.Message)"
       }
     }
   }
   Write-Host ''
-  Write-Host "Tim $version is installed, and it is opening now."
+  Write-Host "Harness $version is installed, and it is opening now."
   Write-Host 'Next time, open it from the Start menu. On its first start it sets up the Harness command line.'
   Write-HarnessGitNote
   return 0

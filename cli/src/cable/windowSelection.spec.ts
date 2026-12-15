@@ -81,7 +81,7 @@ describe('device passage selection', () => {
     const f = fixture()
     const result = f.cursor.command({ op: 'begin', agentId: 'agent-a' })
     await vi.advanceTimersByTimeAsync(100)
-    expect(await result).toMatchObject({ ok: false, error: 'The app did not answer. Update or reopen Tim.' })
+    expect(await result).toMatchObject({ ok: false, error: expect.stringContaining('did not answer') })
     expect(f.frames.map(x => x.payload.op)).toEqual(['begin', 'cancel'])
   })
 

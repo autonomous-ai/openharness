@@ -934,14 +934,16 @@ void main() {
         findsOneWidget,
       );
       expect(MacSystemNotifier().deniedAdvice, contains('System Settings'));
-      // The app is named as the system lists it (#5407).
+      // The app is named as the system lists it (#5407). Windows lists an
+      // unpackaged app by its Start Menu shortcut, Harness.lnk until the
+      // install moves (#5407's second pull request).
       expect(
         MacSystemNotifier().deniedAdvice,
         'Allow it in System Settings ▸ Notifications ▸ Tim.',
       );
       expect(
         WindowsSystemNotifier().deniedAdvice,
-        'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Tim.',
+        'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Harness.',
       );
       expect(
         LinuxSystemNotifier().deniedAdvice,

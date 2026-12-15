@@ -939,7 +939,7 @@ describe('several cards an agent', () => {
       rig.notices.look(true, listing(a('claude:S2')))
       expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'cleared']])
       expect(lines(rig)).toEqual([W(2)])
-      expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), [{ key: 'notice', q: W(2), options: ['In Tim'] }]]])
+      expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), [{ key: 'notice', q: W(2), options: ['In Harness'] }]]])
     })
 
     it.each<[string, ListedAgent[]]>([
@@ -1250,7 +1250,7 @@ describe('its agent\'s leaving keeps its waiting and plain cards', () => {
     ['a Harness agent reopened, by its id', 'harness', { agentId: 'a', session: 'claude:s1', panes: [] }],
   ])('found again %s, it shows with no ring', (_, host, agent) => {
     const rig = left({ host })
-    const app = host === 'harness' ? 'Tim' : 'Orca'
+    const app = host === 'harness' ? 'Harness' : 'Orca'
     rig.notices.look(host === 'harness', () => [agent])
     expect(rig.calls).toEqual([['hold', agent.agentId, qid(2), card(`${W(2)} (1/2)`, app)]])
     expect(rig.state.redraws).toEqual([[agent.agentId]])

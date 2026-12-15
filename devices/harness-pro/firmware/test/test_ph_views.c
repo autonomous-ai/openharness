@@ -1853,7 +1853,7 @@ int main(void) {
         pod_nav_init(&N); pod_nav_sync(&N, &M);
         CHECK(N.stack[0].scroll == POD_HOME_HARNESS);
         fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && app_name() && !strcmp(app_name()->text, "Tim"));
+        CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && app_name() && !strcmp(app_name()->text, "Harness"));
         CHECK(text_run("3") && text_run("agents") && !text_prefix("\xe2\x9c\x93") && images_in(0, 720) == 0 && dots_in(480, 600) == 0);
         const pod_hit_t *h = nth_hit(POD_A_HOME_TABS, 0);
         CHECK(hits_of(POD_A_HOME_TABS) == 1 && h->x == 90 && h->y == 56 && h->w == 540 && h->h == 560 && h->arg == 0 && !strcmp(h->id, "harness"));
@@ -1869,7 +1869,7 @@ int main(void) {
         // the Working card: the Harness card peeks right, its gradient and name
         N.stack[0].scroll = POD_HOME_WORKING;
         fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(text_run("Tim") && text_run("Tim")->pro_font == &ph_sb_34 && text_run("Tim")->x >= 628);
+        CHECK(text_run("Harness") && text_run("Harness")->pro_font == &ph_sb_34 && text_run("Harness")->x >= 628);
         // ChatGPT's card: the Harness card's gradient peeks left (its name is off the glass); no pill
         N.stack[0].scroll = POD_HOME_APP0;
         fresh(); ph_view_home(&F, &N, &M, now);
@@ -1995,7 +1995,7 @@ int main(void) {
         // its neighbours: the Harness card left, vscode's gradient and name right (ph_sb_34), no icon outside the main card
         CHECK(text_run("VS Code") && text_run("VS Code")->pro_font == &ph_sb_34 && text_run("VS Code")->x >= 628);
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_IMAGE) CHECK(S.runs[i].x >= 90 && S.runs[i].x < 630);
-        CHECK(!text_run("Tim"));   // the Harness card peeks left; its name is off the glass
+        CHECK(!text_run("Harness"));   // the Harness card peeks left; its name is off the glass
         CHECK(ph_runs(&F) <= HT_RUNS);
 
         // the vscode card (not the app shown): its numbers, no "All done", no marks
@@ -2005,7 +2005,7 @@ int main(void) {
         CHECK(vs && card_grad(vs->card_top, vs->card_bottom));
         CHECK(text_run("1 working") && text_run("1 asking") && no_text_has("All done") && text_run("3"));
         CHECK(images_in(480, 600) == 0 && dots_in(480, 600) == 0);
-        CHECK(pick_hit(2, "vscode") && !text_run("Tim"));
+        CHECK(pick_hit(2, "vscode") && !text_run("Harness"));
 
         // an app with no style (the daemon's `terminal`, an app it cannot name): the Pro's own dark, no icon, the name at the
         // full width. Rex has its icon since #5345.
@@ -2092,7 +2092,7 @@ int main(void) {
         CHECK(pod_tabs_pages_of(&N, &M) == 3);   // harness, codex, vscode
         fresh(); ph_view_home(&F, &N, &M, now);
         check_no_pill();
-        CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && app_name() && !strcmp(app_name()->text, "Harness") && pick_hit(0, "harness"));   // the row's name, as the daemon sent it
+        CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && app_name() && !strcmp(app_name()->text, "Harness") && pick_hit(0, "harness"));
         CHECK(text_run("ChatGPT") && text_run("ChatGPT")->pro_font == &ph_sb_34 && text_run("ChatGPT")->x >= 628);   // codex peeks right
         N.stack[0].scroll = POD_HOME_APP0 + 2;
         fresh(); ph_view_home(&F, &N, &M, now);

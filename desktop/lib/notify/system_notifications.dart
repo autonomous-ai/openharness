@@ -308,9 +308,12 @@ class WindowsSystemNotifier implements SystemNotifier {
   @override
   bool get clickOpensAgent => true;
 
+  // Harness, not Tim: Windows names an unpackaged app's toasts and its
+  // Notifications row after its Start Menu shortcut, which stays Harness.lnk
+  // until the install moves in #5407's second pull request.
   @override
   String get deniedAdvice =>
-      'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Tim.';
+      'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Harness.';
 
   @override
   Future<NotificationPermission> authorize() =>

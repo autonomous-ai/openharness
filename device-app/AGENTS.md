@@ -1,8 +1,8 @@
 # Harness Device (device-app)
 
-A menu-bar and tray app for the round dial, for people who do not use the desktop app, Tim, on macOS, Windows and
-Linux. It is named **Harness Device** everywhere a person sees it, since two apps named Harness once sat side by side
-in Accessibility; its menu opens the desktop app as **Open Tim**. The bundle id, binary, release files and update path never change,
+A menu-bar and tray app for the round dial, for people who do not use the Harness desktop app, on macOS, Windows and
+Linux. It is named **Harness Device** everywhere a person sees it, since the desktop app is Harness and two apps
+named Harness sat side by side in Accessibility. The bundle id, binary, release files and update path never change,
 so installed apps keep updating. It installs the `harness` CLI, keeps the daemon running, shows the dial's state in
 its menu and offers sign-in once. It also exports the logs (`Export logs`), through the CLI. It has no row for Claude
 Code, Codex or Orca: the devices service sets them up. Rust and Tauri 2 in `src-tauri/`; the window's two screens are

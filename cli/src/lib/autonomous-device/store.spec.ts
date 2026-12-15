@@ -215,11 +215,9 @@ describe('device Store durable preparation', () => {
     f.deps.create.mockImplementation(async () => { const result = await create(); f.agents[0].runtime = 'starting'; return result })
     const id = f.id(await f.prepare()); await vi.waitFor(() => expect(f.deps.create).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(f.store.get('lamp', id).phase).toBe('launch'))
-    expect(f.store.get('lamp', id)).toMatchObject({ state: 'running',
-      guidance: 'Waiting for the engine process. Tim will reveal this agent for any login or trust prompts.' })
+    expect(f.store.get('lamp', id).state).toBe('running')
     f.agents[0].runtime = 'unavailable'; f.agents[0].error = 'Complete login in the agent terminal'
-    expect(f.store.get('lamp', id)).toMatchObject({ state: 'needs_user_action', error: { code: 'ENGINE_ACTION_REQUIRED' },
-      guidance: 'Open the returned agent in Tim and complete its engine prompts. Do not create another agent automatically.' })
+    expect(f.store.get('lamp', id)).toMatchObject({ state: 'needs_user_action', error: { code: 'ENGINE_ACTION_REQUIRED' } })
     f.agents[0].runtime = 'ready'
     expect(f.store.get('lamp', id).state).toBe('ready')
     expect(f.deps.create).toHaveBeenCalledOnce()

@@ -22,7 +22,8 @@ const kLinuxAppId = 'com.autonomous.harness';
 /// An entry that already launches an AppImage still on disk is left alone —
 /// the installer's, or one this wrote for a copy elsewhere — so a second copy
 /// cannot take the entry over. A missing entry, or one whose file has gone
-/// (moved or deleted), is (re)written. Never throws: a launcher entry is not
+/// (moved or deleted), is (re)written, and so is this copy's own entry or icon
+/// when it differs from what this build writes; one that matches is not. Never throws: a launcher entry is not
 /// worth failing a launch over.
 Future<void> registerAppImageLauncher({
   Map<String, String>? environment,
@@ -35,34 +36,8 @@ Future<void> registerAppImageLauncher({
   if (appImage == null || appImage.isEmpty || dataHome == null) return;
   try {
     final entry = File('$dataHome/applications/harness.desktop');
-    if (await entry.exists()) {
-      final existing = await readLauncherEntry(entry);
-      final target = launcherExecTarget(existing);
-      if (target != null && await File(target).exists()) {
-        // Upgrade this executable's own entry, without taking over another copy.
-        if (target != appImage) return;
-        // The line written now: one an earlier Desktop wrote with a single %
-        // is written again.
-        if (existing.contains('MimeType=x-scheme-handler/harness;') &&
-            existing.contains('Exec=${quoteLauncherExec(appImage)} %u\n')) {
-          return;
-        }
-      }
-    }
-    // The bundle's icon sits beside the executable, inside the mounted image.
-    final bundleIcon = File(
-      '${File(executable ?? Platform.resolvedExecutable).parent.path}'
-      '/harness.png',
-    );
     final icon = File('$dataHome/icons/harness.png');
-    if (await bundleIcon.exists()) {
-      await icon.parent.create(recursive: true);
-      await replaceLauncherFile(icon, await bundleIcon.readAsBytes());
-    }
-    await entry.parent.create(recursive: true);
-    await replaceLauncherFile(
-      entry,
-      utf8.encode(
+    final wanted =
         '[Desktop Entry]\n'
         'Type=Application\n'
         'Name=Tim\n'
@@ -72,9 +47,37 @@ Future<void> registerAppImageLauncher({
         'Icon=${icon.path}\n'
         'Terminal=false\n'
         'Categories=Development;\n'
-        'StartupWMClass=$kLinuxAppId\n',
-      ),
+        'StartupWMClass=$kLinuxAppId\n';
+    // The bundle's icon sits beside the executable, inside the mounted image.
+    final bundleIcon = File(
+      '${File(executable ?? Platform.resolvedExecutable).parent.path}'
+      '/harness.png',
     );
+    final iconBytes = await bundleIcon.exists()
+        ? await bundleIcon.readAsBytes()
+        : null;
+    final iconStale =
+        iconBytes != null &&
+        (!await icon.exists() || !_same(await icon.readAsBytes(), iconBytes));
+    if (await entry.exists()) {
+      final existing = await readLauncherEntry(entry);
+      final target = launcherExecTarget(existing);
+      if (target != null && await File(target).exists()) {
+        // Upgrade this executable's own entry, without taking over another copy.
+        if (target != appImage) return;
+        // Whole, as this build writes it: an update keeps the path, MimeType=
+        // and Exec=, but an earlier Desktop's entry says Name=Harness and its
+        // icon is the old one (#5407); one written with a single % is
+        // written again too.
+        if (existing == wanted && !iconStale) return;
+      }
+    }
+    if (iconStale) {
+      await icon.parent.create(recursive: true);
+      await replaceLauncherFile(icon, iconBytes);
+    }
+    await entry.parent.create(recursive: true);
+    await replaceLauncherFile(entry, utf8.encode(wanted));
     if (environment == null) {
       try {
         await Process.run('update-desktop-database', [entry.parent.path]);
@@ -103,6 +106,14 @@ String? launcherDataHome(Map<String, String> environment) {
 
 /// [path] without the `/`s that end it, so `/` alone is no folder.
 String? _folder(String? path) => path?.replaceFirst(RegExp(r'/+$'), '');
+
+bool _same(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 /// The program an entry's `Exec=` line starts, as GLib reads it and the Device
 /// app too: the string's escapes, then `%%` as `%`, then the quotes, in which a

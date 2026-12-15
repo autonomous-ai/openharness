@@ -29,7 +29,7 @@
         "size": 1
       }
     },
-    "expect": "The desktop manifest has no Tim app for this computer (win32-x64) yet."
+    "expect": "The desktop manifest has no Harness desktop app for this computer (win32-x64) yet."
   },
   {
     "name": "arm64 takes a newer arm64",
@@ -232,6 +232,6 @@
     "name": "an empty manifest has none",
     "platform": "win32-arm64",
     "document": {},
-    "expect": "The desktop manifest has no Tim app for this computer (win32-arm64) yet."
+    "expect": "The desktop manifest has no Harness desktop app for this computer (win32-arm64) yet."
   }
 ]
