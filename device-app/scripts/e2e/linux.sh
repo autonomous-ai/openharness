@@ -106,6 +106,8 @@ cleanup() {
     kill -TERM -- "-$app_pid" 2>/dev/null
     WAIT=10 waits group_gone "$app_pid" || kill -KILL -- "-$app_pid" 2>/dev/null
   fi
+  # openbox may be held still (raise_after_adoption): a stopped process does not end on TERM until it runs again.
+  [[ -z "${openbox_pid:-}" ]] || kill -CONT "$openbox_pid" 2>/dev/null
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null; done
   # The fake CLI's runs, while they are still the fake's.
   if [[ -f "$fake/pids.log" ]]; then
@@ -439,26 +441,31 @@ activate() {
   waits managed "$1" || fail "openbox adopts window $1 (sets its _NET_WM_DESKTOP) before it is brought to the front"
   timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"
 }
-# On demand: with openbox held still a new window keeps its title unadopted, its raise fails with that error, and once
-# openbox goes on the raise waits for the window and brings it to the front.
+# The cause, shown in every run so the wait above stays the one it needs: with openbox held still a new window keeps
+# its title and stays unadopted, and xdotool's raise prints that very error (it sends the request anyway, which openbox
+# acts on once it goes on; so no --sync, which would wait for a front change that cannot come). Then the raise waits.
 raise_after_adoption() {
   local window
   kill -STOP "$openbox_pid"
   env -i "${base[@]}" xterm -T "$1" -e sleep 600 >>"$work/xterm.out" 2>&1 &
   started
-  if ! waits xdotool search --name "^$1\$" >/dev/null; then kill -CONT "$openbox_pid"; fail "an xterm opens while openbox is held"; fi
-  window="$(xdotool search --name "^$1\$" | head -n 1)"
-  if managed "$window" || timeout 10 xdotool windowactivate --sync "$window" 2>"$work/unadopted.err"; then
+  if ! waits xdotool search --name "^$1\$" >/dev/null; then
     kill -CONT "$openbox_pid"
-    fail "a window openbox has not adopted has no _NET_WM_DESKTOP and is not brought to the front"
+    fail "an xterm opens while openbox is held"
+  fi
+  window="$(xdotool search --name "^$1\$" | head -n 1)"
+  xdotool windowactivate "$window" 2>"$work/unadopted.err" || true
+  if managed "$window"; then
+    kill -CONT "$openbox_pid"
+    fail "a window openbox has not adopted has no _NET_WM_DESKTOP"
   fi
   kill -CONT "$openbox_pid"
   grep -qF 'XGetWindowProperty[_NET_WM_DESKTOP] failed' "$work/unadopted.err" \
-    || fail "a raise before openbox adopts the window fails as in run 49422604646, not: $(cat "$work/unadopted.err")"
+    || fail "a raise before openbox adopts a window fails as in run 49422604646, not: $(cat "$work/unadopted.err")"
   activate "$window"
 }
 raise_after_adoption e2e-unadopted
-ok "a window not yet adopted cannot be raised (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for openbox to adopt it"
+ok "a window not yet adopted fails a raise (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for its adoption"
 # TEMPORARY (#5420): 20 rounds for the PR's one run, held and not; the next commit removes them.
 for round in $(seq 1 20); do
   raise_after_adoption "e2e-held-$round"
@@ -657,7 +664,7 @@ ok "StartupWMClass is the window's WM_CLASS"
 sign_in() {
   local window
   window="$(xdotool search --onlyvisible --name '^Harness Device$' | head -n 1)" || return 1
-  [[ -n "$window" ]] && managed "$window" && timeout 10 xdotool windowactivate --sync "$window" key Return \
+  [[ -n "$window" ]] && timeout 10 xdotool windowactivate --sync "$window" key Return \
     && WAIT=3 waits grep -Fxqs 'login --json' "$fake/calls.log"
 }
 waits sign_in || fail "the Sign in window's Return starts harness login --json"
