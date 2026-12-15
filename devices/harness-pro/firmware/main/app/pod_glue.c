@@ -36,6 +36,11 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         u->dirty = false;
         return;
     }
+    if (u->rest && !u->nav.card.up && !pod_ui_talking(u)) {   // #5465: counts only: no banner, toast or pill, whose words are an agent's
+        u->frame.banner = false;
+        ph_view_rest(&u->frame, &u->model, now_ms);
+        return;
+    }
     pod_nav_flip_recaps(&u->nav, &u->model);   // the clock alone can end a stale Working: show the recap it opens on
     // The banner shows while its entry is still unread, the time has not run out, the cable is up and nobody is recording.
     const pod_unread_t *ban = NULL;
@@ -632,6 +637,12 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         if (pick >= 0) {
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
+        }
+        if (u->rest) {   // #5465: the touch that ends the rest screen is not for the screen under it, nor the rest of its contact
+            u->rest = false;
+            u->cancelled = true;
+            *changed = true;
+            return none;
         }
         if (u->nav.card.up) {
             card_down(u, y, now_ms);
@@ -1234,6 +1245,23 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 // The card's rules are pod_card.c's; these apply what it says to the glass, the contact and the nav.
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
+
+void pod_ui_timed_wake(pod_ui_t *u, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (u->ota || u->nav.card.up) return;   // the update owns the glass; a card up is what shows
+    u->rest = true;
+    u->dirty = true;
+}
+
+void pod_ui_rest_end(pod_ui_t *u)
+{
+    if (!u->rest) return;
+    u->rest = false;
+    u->dirty = true;
+}
+
+bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }
 
 static ht_needs_guard_t needs_guard(const pod_ui_t *u, uint32_t now_ms)
 {

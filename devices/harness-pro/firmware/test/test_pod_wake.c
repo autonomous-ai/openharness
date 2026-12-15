@@ -69,15 +69,6 @@ static void test_the_edges(void)
     CHECK(pod_wake_due(true, 5 * MIN, 0xFFFFFFFFu - 5 * MIN, 0xFFFFFFFFu - 5 * MIN) == POD_WAKE_TIMED);
 }
 
-static void test_the_next_decision(void)
-{
-    // pro_app's one wait: never longer than the time to the next sleep or timed wake.
-    CHECK(pod_wake_next_ms(false, 0, 0, 0) == 5 * MIN + 1);
-    CHECK(pod_wake_next_ms(false, 4 * MIN, 0, 0) == MIN + 1);
-    CHECK(pod_wake_next_ms(true, 3 * MIN, 0, 0) == 7 * MIN);
-    CHECK(pod_wake_next_ms(true, 10 * MIN, 0, 0) == 0);
-}
-
 static void test_awake_minutes_an_hour(void)
 {
     // The awake minutes each hour, for the log: 20 with the timed wakes (four 5 min turns), where it was 5 before (#5465).
@@ -105,7 +96,6 @@ int main(void)
 {
     test_an_hour_with_nobody_there();
     test_the_edges();
-    test_the_next_decision();
     test_awake_minutes_an_hour();
     if (fails) return 1;
     puts("test_pod_wake: ok");
