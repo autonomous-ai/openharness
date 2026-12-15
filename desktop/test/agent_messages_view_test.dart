@@ -104,7 +104,7 @@ void main() {
 
   // The view's clock, fixed: read from the real one, a run that crossed midnight
   // read today's 14:02 as yesterday's (#5419).
-  final now = DateTime(2026, 12, 15, 0, 0, 1);
+  final now = DateTime(2026, 12, 14, 15);
   final today = DateTime(2026, 12, 14, 14, 2);
   void testWidgetsToday(String description, WidgetTesterCallback body) =>
       testWidgets(
