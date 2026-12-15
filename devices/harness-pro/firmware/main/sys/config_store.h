@@ -13,8 +13,17 @@
 
 #define CFG_VLANG_MAX 8    // "en" / "vi" + nul, with room
 
-// Open NVS. Call once, early — everything below is a no-op until it has run.
+// Open NVS and read the settings into RAM. Call once, early — everything below is a no-op until it has run. The loads
+// below read RAM, never NVS; a save writes NVS only when the value changed (#5477).
 void config_store_init(void);
+
+// A brightness slider drag saves many levels a second: at most one brightness commit a second, the last level written
+// by config_store_tick once its second is up. A power cut or a fault reset within that second keeps the level before.
+#define CONFIG_BRIGHT_COMMIT_MS 1000
+// The brightness held back by the bound, committed once its second is up. The cable reader's tick calls it.
+void config_store_tick(void);
+// What is held back, committed now. Every planned restart calls it first (the update's, the rollback's).
+void config_store_flush(void);
 
 // Screen brightness, 0..100. The dim overlay is applied by the UI; this only remembers the level.
 uint8_t config_load_brightness(void);

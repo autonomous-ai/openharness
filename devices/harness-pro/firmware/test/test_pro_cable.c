@@ -265,6 +265,7 @@ bool config_load_muted(void) { return cfg_muted; }
 bool config_save_muted(bool m) { cfg_muted = m; return true; }
 void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "%s", cfg_lang); }
 bool config_save_voicelang(const char *l) { snprintf(cfg_lang, sizeof cfg_lang, "%s", l); return true; }
+void config_store_tick(void) {}
 void pro_app_set_brightness(uint8_t level) { panel_level = level; }
 
 // ---- fw_update recorders: this test is about ROUTING, so fw_update.c is not linked (its own test covers the logic) ----
