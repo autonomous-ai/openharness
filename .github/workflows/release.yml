@@ -208,7 +208,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
-          # test_node_pin.py holds every copy a sparse checkout needs (ci.yml's CLI_NODE_VERSION) to it.
+          # test_node_pin.py holds each copy of it (ci.yml's CLI_NODE_VERSION and the rest) to it.
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json

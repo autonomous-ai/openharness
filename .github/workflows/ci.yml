@@ -35,8 +35,9 @@ on:
 permissions:
   contents: read
 
-# The managed runtime shipped by the CLI: the root .node-version, which most jobs here do not check out. scripts/tests/
-# test_node_pin.py holds this copy to it.
+# The managed runtime shipped by the CLI: a copy of the root .node-version, which scripts/tests/test_node_pin.py holds
+# to it. The jobs here read it as env.CLI_NODE_VERSION, and test_ci_plan.py's CliNodeRangeTests hold it to
+# cli/package.json's engines.
 env:
   CLI_NODE_VERSION: 24.22.3
   CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

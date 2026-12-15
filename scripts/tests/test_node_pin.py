@@ -1,7 +1,7 @@
-"""Harness's Node runtime is pinned in one place, the root .node-version (#5422). A workflow whose job checks out the whole
-tree reads it (node-version-file); a file that cannot (a sparse checkout, a composite action's input, a script's usage
-line, a doc's command) keeps a copy, and every copy is listed here and held to the pin. A bump is one line in
-.node-version; this test names each copy it leaves behind."""
+"""Harness's Node runtime is pinned in one place, the root .node-version (#5422). A workflow whose job checks out the
+whole tree reads it (node-version-file); a file that cannot, or that another check reads (a sparse checkout, a composite
+action's input, ci.yml's CLI_NODE_VERSION, a script's usage line, a doc's command), keeps a copy, and every copy is
+listed here and held to the pin. A bump changes .node-version; this test names each copy it leaves behind."""
 from pathlib import Path
 import re
 import shutil
@@ -28,7 +28,8 @@ NODE_VERSION_FILE_LINE = re.compile(r"^\s*node-version-file: \.node-version$", r
 # Every copy: (file, the pattern whose group 1 is the version, how many times it is there). The count fails a copy that
 # moved or changed its form, which the pattern would otherwise just stop seeing.
 COPIES = (
-    # Sparse checkouts, and the composite cli-e2e-setup's node-version input.
+    # ci.yml's, which its jobs and test_ci_plan's CliNodeRangeTests read; the composite cli-e2e-setup's node-version
+    # input; release-device.yml's sparse checkouts.
     (".github/workflows/ci.yml", r"^  CLI_NODE_VERSION: (\S+)$", 1),
     (".github/workflows/cli-e2e.yml", r"^  CLI_NODE_VERSION: (\S+)$", 1),
     (".github/workflows/cli-e2e-dial-hosts.yml", r"^  CLI_NODE_VERSION: (\S+)$", 1),
@@ -74,7 +75,8 @@ def pin_faults(root):
                   for match in re.finditer(pattern, text, re.MULTILINE)}
         for match in re.finditer(rf"(?<![0-9.]){re.escape(pin)}(?![0-9])", text):
             if match.start() not in copies:
-                faults.append(f"{path}:{line_of(text, match.start())}: names Node {pin}; a full checkout reads {PIN_FILE}")
+                faults.append(f"{path}:{line_of(text, match.start())}: names Node {pin}; a full checkout reads "
+                              f"{PIN_FILE}")
     for path, pattern, count in COPIES:
         text = (root / path).read_text(encoding="utf-8")
         matches = list(re.finditer(pattern, text, re.MULTILINE))
