@@ -310,12 +310,48 @@ Var HarnessHeldArgument
 ; this version is over. Not while Harness Device still runs from the file: a second one leaves the one still running
 ; (instance.rs). Uses $0. Also inserted in .onInstFailed, a function compiled where this file is included, so it reads
 ; no define of the template's, such as VERSION, and calls no nsis_tauri_utils, whose folder the template adds only
-; later: NSIS's own Exec starts it. The install is per user (installMode currentUser), never elevated, so the app
-; runs as the person without the plugin's RunAsUser.
+; later: kernel32's CreateProcessW, through NSIS's own System plugin, starts it. The install is per user (installMode
+; currentUser), never elevated, so the app runs as the person without the plugin's RunAsUser.
+; One line says whether it started, a failure with Windows' error and a code: NSIS's Exec only set the error flag, so a
+; relaunch that never ran left no trace (#5444). CreateProcessW returns once the process exists, its first thread
+; running, so the installer's quit right after cannot stop it being made. The command line goes in a register, which
+; System copies into a buffer of its own that CreateProcessW may write; the app runs in the install folder, as with
+; Exec, and both handles it returns are closed.
 !macro HARNESS_START_HELD
   !insertmacro HARNESS_OUR_APPS 0
   ${If} $0 = 0
-    Exec '"$INSTDIR\${HARNESS_EXE}" $HarnessHeldArgument'
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    ; Zeroed (System::Alloc), the sizes of an x86 installer's STARTUPINFOW, whose cb says its size, and
+    ; PROCESS_INFORMATION: two handles, then two ids.
+    !if ${NSIS_PTR_SIZE} != 4
+      !error "HARNESS_START_HELD sizes its structures for an x86 installer"
+    !endif
+    System::Alloc 68
+    Pop $1
+    System::Call '*$1(i 68)'
+    System::Alloc 16
+    Pop $2
+    StrCpy $3 '"$INSTDIR\${HARNESS_EXE}" $HarnessHeldArgument'
+    ; ?e pushes GetLastError.
+    System::Call 'kernel32::CreateProcessW(p 0, w r3, p 0, p 0, i 0, i 0, p 0, w "$INSTDIR", p r1, p r2) i .r4 ?e'
+    Pop $3
+    ${If} $4 <> 0
+      System::Call '*$2(p .r3, p .r4)'
+      System::Call 'kernel32::CloseHandle(p r3)'
+      System::Call 'kernel32::CloseHandle(p r4)'
+      !insertmacro HARNESS_LOG "update: started the old app"
+    ${Else}
+      !insertmacro HARNESS_LOG "update: the old app did not start (error $3) (code update-start-failed)"
+    ${EndIf}
+    System::Free $1
+    System::Free $2
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
   ${EndIf}
 !macroend
 
