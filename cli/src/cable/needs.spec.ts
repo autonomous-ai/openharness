@@ -392,11 +392,12 @@ describe("a wait's row", () => {
     expect(row().id).toBe('weeeeeee2')
   })
 
-  it('may not take the screen while the person is with its agent', () => {
-    const { wait, state, row } = desk()
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
+    const { wait, state, needs, row } = desk()
     state.present.add('a1')
     wait('Run it?')
-    expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+    expect(row()).toMatchObject({ takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual(['weeeeeee1 r t'])
   })
 })
 
@@ -559,11 +560,12 @@ describe("a pane question's row", () => {
     expect(row().newAt).toBeUndefined()
   })
 
-  it('may not take the screen while the person is with its agent', () => {
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
     const { needs, state, row } = plugged()
     state.present.add('a1')
     needs.pane('a1', 'req-1', 'Which scope?')
-    expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+    expect(row()).toMatchObject({ takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual([`${id('req-1')} r t`])
   })
 })
 
@@ -811,6 +813,14 @@ describe("a quota stop's row (#5343)", () => {
     expect(needs.ignore(id, 'pane')).toBe(true)
     expect(needs.rows()).toEqual([])
     expect(needs.ignore(id, 'pane')).toBe(false)
+  })
+
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
+    const { needs, state, row } = plugged()
+    state.present.add('a1')
+    needs.quota('a1', ask())
+    expect(row()).toMatchObject({ kind: 'pane', takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual([`${row().id} r t`])
   })
 })
 

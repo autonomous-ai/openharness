@@ -11865,7 +11865,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
   // On a dial that says `needs`, each card, wait and pane question is a row of its own, with a ring and a screen of its own
   // (Diego, 2026-11-30). What any other dial is told does not change.
   describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md)', () => {
-    const PRESENT_MS = 120_000
     /** From the first dial's plug: a pane question first heard in it was asked before. */
     const PANE_SETTLE_MS = 5_000
     const SECOND = 'Waiting · Merge it now?'
@@ -12154,9 +12153,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(rows().map(({ where }) => where)).toEqual(['Claude'])
     })
 
-    // Read as the rows are: a wait that waited behind a guard must not open over someone who is there. A card may (D1,
-    // Diego 2026-12-02).
-    it('a wait may not take the screen while the person is with its agent, and may again once they left; an outside agent\'s card may', async () => {
+    // Read as the rows are: a wait takes the screen whoever is with its agent, as a card does (D1, Diego 2026-12-02; Ken,
+    // 2026-12-15, #5489).
+    it('a wait takes the screen whoever is with its agent, as an outside agent\'s card does (#5489)', async () => {
       const { port, listener } = withNeeds()
       const takes = () => rows().map((row) => [row.kind, row.takes])
       port.observed(hook('session-start'))
@@ -12169,12 +12168,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(asked())
       expect(takes()).toEqual([['wait', true]])
       host().front('orca')
-      expect(takes()).toEqual([['wait', false]])
+      expect(takes()).toEqual([['wait', true]])
       host().dialShows(DIAL, { name: 'api', app: 'Orca' }, ID_2)
       expect(takes()).toEqual([['wait', true]])
     })
 
-    it('a pane question may not take the screen while the person is with its agent, and may again once they left; a Harness agent\'s card may', () => {
+    it('a pane question takes the screen whoever is with its agent, as a Harness agent\'s card does (#5489)', () => {
       const { port, listener } = withNeeds()
       const takes = () => rows().map((row) => [row.kind, row.takes])
       ring(listener, ASK, 's-h1')
@@ -12182,41 +12181,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.desk(['h1'], true)
       expect(takes()).toEqual([['card', true]])
       port.card(question())
-      expect(takes()).toEqual([['pane', false]])
+      expect(takes()).toEqual([['pane', true]])
       port.desk(['h1'], false)
       expect(takes()).toEqual([['pane', true]])
       port.card(closed())
       expect(takes()).toEqual([['card', true]])
-    })
-
-    // The dial that moved last is the one the person is at (docs/plans/2026-11-30-pro-app-swipe-design.md §2). Told by
-    // waits: a card takes the screen whoever is with its agent (D1, Diego 2026-12-02).
-    it('a Pro\'s swipe decides whom the person is with, beside a round dial that says needs', async () => {
-      const { port } = devices()
-      port.swarms(null)
-      host().front('orca')
-      port.observed(hook('turn-start'))
-      port.observed(hook('turn-start', SESS_2))
-      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
-      await plugged([NEEDS, POD], async ([round, pod]) => {
-        // Both asked: the person looked away for a moment.
-        host().front('vscode')
-        port.observed(asked())
-        port.observed(asked({ sessionId: 'sess-2' }))
-        host().front('orca')
-        const takes = () => Object.fromEntries(rows().map((row) => [row.agentId, row.takes]))
-        pod.say({ t: 'agent.open', agentId: ID })
-        await vi.advanceTimersByTimeAsync(0)
-        expect(takes()).toEqual({ [ID]: false, [ID_2]: true })
-        pod.say({ t: 'agent.open', agentId: ID_2 })
-        await vi.advanceTimersByTimeAsync(0)
-        expect(takes()).toEqual({ [ID]: true, [ID_2]: false })
-        // A take alone waits for the session's next second.
-        await vi.advanceTimersByTimeAsync(1_000)
-        await eventually(() => expect(items(framed(round, 'needs').at(-1))?.map(({ agentId, take }) => [agentId, take]))
-          .toEqual([[ID_2, undefined], [ID, true]]))
-        expect(framed(pod, 'needs')).toEqual([])
-      })
     })
 
     // Its ring is the hook's, and rings with the person there too (#4650).
@@ -12249,7 +12218,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(calls('question')).toHaveLength(4)
       there(port)
       port.observed(asked())
-      expect(rows()).toEqual([expect.objectContaining({ text: 'npm test', takes: false })])
+      expect(rows()).toEqual([expect.objectContaining({ text: 'npm test', takes: true })])
       expect(calls('question')).toHaveLength(5)
     })
 
@@ -12263,8 +12232,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
       port.observed(asked())
       expect(rows()).toEqual([])
-      // The person left it: nothing but when it came keeps the screen from it.
-      await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+      // It came before the plug: a row new in the greeting's own millisecond would be one that just came (P8).
+      await vi.advanceTimersByTimeAsync(1_000)
       cable().apps = true
       await plugged([NEEDS], async ([dial]) => {
         await vi.advanceTimersByTimeAsync(1_000)
@@ -12286,6 +12255,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.card(question())
       expect(calls('question')).toEqual([['h1', 'r1', QUESTIONS]])
       expect(calls('hold')).toEqual([])
+    })
+
+    it('a pane question with its tile on screen and its turn just begun takes the Needs you screen (#5489)', async () => {
+      const { port } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([NEEDS], async ([needs]) => {
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+        port.card(processing())
+        port.desk(['h1'], true)
+        needs.heard.length = 0
+        port.card(question())
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', takes: true })])
+        expect(rang(needs)).toEqual([`${rows()[0].id} take`])
+      })
     })
 
     it('an outside agent\'s permission ask rings with the person there', () => {
