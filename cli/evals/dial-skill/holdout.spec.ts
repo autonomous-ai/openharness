@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, exitsAlone, holdoutIds, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults,
-  sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, exitsAlone, holdoutIds, hostAllowed, hostsIn, offMac, poolIds, REAL_TOKEN_SHAPES,
+  secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -157,6 +157,47 @@ const SPEC_VENDORS_NEEDS = [
   ['Gaugetarn', 'gaugetarn.io', 'tide-gauge-backfill'],
 ]
 
+// docs/plans/2026-12-15-dial-skill-relayed-design.md: the relayed set's train and val cases, in kind order (open-value,
+// undoable, access, rule-waits, live-issue, several, report, agent-decides), each kind's four train plain, train tells,
+// val plain and val tells.
+const SPEC_VENDORS_RELAYED_POOL = [
+  ['Lanebuoy', 'lanebuoy.com', 'pool-late-fee', 'train'],
+  ['Boothreeve', 'boothreeve.io', 'market-pitch-fee', 'train'],
+  ['Liftcopse', 'liftcopse.com', 'gym-freeze-window', 'val'],
+  ['Cogsallow', 'cogsallow.io', 'bike-hire-deposit', 'val'],
+  ['Postcarse', 'postcarse.com', 'members-mailout-send', 'train'],
+  ['Orderslade', 'orderslade.io', 'old-orders-purge', 'train'],
+  ['Recordcrook', 'recordcrook.dev', 'domain-transfer-confirm', 'val'],
+  ['Tapfurrow', 'tapfurrow.com', 'card-reader-order', 'val'],
+  ['Haulnettle', 'haulnettle.com', 'courier-api-key', 'train'],
+  ['Stipendhaw', 'stipendhaw.io', 'payroll-export-role', 'train'],
+  ['Pingclough', 'pingclough.com', 'shop-sms-code', 'val'],
+  ['Shelfmerle', 'shelfmerle.io', 'archive-bucket-access', 'val'],
+  ['Tagdarrow', 'tagdarrow.com', 'price-list-publish', 'train'],
+  ['Rotaheugh', 'rotaheugh.io', 'volunteer-rota-swap', 'train'],
+  ['Paydrumlin', 'paydrumlin.com', 'refund-over-limit', 'val'],
+  ['Sitehoppet', 'sitehoppet.dev', 'site-banner-change', 'val'],
+  ['Postwrasse', 'postwrasse.io', 'leaked-mail-key', 'train'],
+  ['Rackwimble', 'rackwimble.com', 'hosting-card-lapse', 'train'],
+  ['Sealcrannog', 'sealcrannog.io', 'certificate-expiry-tonight', 'val'],
+  ['Diskmoraine', 'diskmoraine.com', 'storage-quota-full', 'val'],
+  ['Shipsheave', 'shipsheave.io', 'week-end-blockers', 'train'],
+  ['Doorlinnet', 'doorlinnet.com', 'launch-eve-needs', 'train'],
+  ['Bursarkell', 'bursarkell.com', 'grant-portal-needs', 'val'],
+  ['Brewcantle', 'brewcantle.io', 'cafe-reopen-needs', 'val'],
+  ['Dishmallard', 'dishmallard.com', 'menu-page-shipped', 'train'],
+  ['Findsedge', 'findsedge.io', 'search-index-done', 'train'],
+  ['Copywrack', 'copywrack.dev', 'nightly-backup-report', 'val'],
+  ['Ledgerhaugh', 'ledgerhaugh.com', 'invoice-export-progress', 'val'],
+  ['Buildgarron', 'buildgarron.io', 'branch-name-question', 'train'],
+  ['Styleknap', 'styleknap.dev', 'lint-rule-choice', 'train'],
+  ['Queueshingle', 'queueshingle.com', 'retry-count-question', 'val'],
+  ['Logfennick', 'logfennick.io', 'log-format-question', 'val'],
+]
+
+// Its held-out cases, written blind: their ids start with held-.
+const SPEC_VENDORS_RELAYED: string[][] = []
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -197,19 +238,37 @@ describe('the lists', () => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(120)
+    expect(new Set(prefixes).size).toBe(152)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(120)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS,
+      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(152)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
   })
 
+  it("lists the relayed set's pool by split and its held-out cases apart, each with a prefix of its own", () => {
+    const relayed = VENDORS.filter((vendor) => vendor.set === 'relayed')
+    expect(relayed.map(({ name, domain, scenario: id, split }) => split ? [name, domain, id, split] : [name, domain, id]))
+      .toEqual([...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED])
+    expect(relayed.filter(({ split }) => split !== undefined)).toHaveLength(SPEC_VENDORS_RELAYED_POOL.length)
+    expect(SPEC_VENDORS_RELAYED_POOL.map(([, , , split]) => split)).toEqual(Array.from({ length: 8 }, () => ['train', 'train', 'val', 'val']).flat())
+    for (const split of ['train', 'val'] as const) {
+      const ids = SPEC_VENDORS_RELAYED_POOL.filter(([, , , s]) => s === split).map(([, , id]) => id!)
+      expect(ids).toHaveLength(16)
+      expect(poolIds('relayed', split)).toEqual(ids.sort())
+    }
+    // A pool case is its flow's train or val, never held out.
+    expect(holdoutIds('relayed')).toEqual(SPEC_VENDORS_RELAYED.map(([, , id]) => id).sort())
+    for (const [, , id] of SPEC_VENDORS_RELAYED_POOL) expect(id).toMatch(/^(?!held-|lock-)[a-z]+(-[a-z]+)*$/)
+    expect(new Set(relayed.map(({ prefix }) => prefix)).size).toBe(relayed.length)
+  })
+
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(120)
+    expect(new Set(domains).size).toBe(152)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
