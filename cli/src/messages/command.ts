@@ -18,36 +18,24 @@ import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
-import { hostReadFile, type HostRead, type ReaderOldCause } from '../lib/windows/hostReadFile.js'
+import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
-import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
-import { knownCode } from '../lib/knownLine.js'
+import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
 import type { TellRefusal } from './tell.js'
 import { SHARED_TAB_LINES } from './sharedTabLines.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
-import { refusedFlag } from '../config/localPath.js'
+import { refusedPath } from '../config/localPath.js'
 
-export const SEND_USAGE = `harness send — message the harnesses of your account
+const MiB = 1024 * 1024
+const SEND_FILL = { count: LIMITS.fileBytes / MiB }
 
-  harness send                          every harness of your account, by tab, and how to work together;
-                                        in a tab shared with other accounts, their accounts, machines,
-                                        projects and branches, and how tasks go through GitHub
-  harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
-  harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
-  harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder
-  harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
-                                        and never starts a turn of theirs
-
-Run it in your own harness pane. It reaches every harness of your account that is in a tab, on any of
-your computers, while Agent Messages are on (off by default: the person turns them on in Settings ▸ Experimental).
-A name is the harness's name and the start of its id; the bare name works when only one harness has it.
-In a tab shared with other people's accounts it reaches their harnesses too, in that tab only, each under
-its account's prefix (harness send bob/api-9f3c "text").
-Use --json for structured output.`
+export const SEND_USAGE = lineOf(MESSAGE_LINES, 'send_usage', SEND_FILL)
 
 export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }
 
@@ -213,21 +201,23 @@ function readForAgent(path: string, folders: readonly string[] | undefined, fs: 
   return 'refused' in read && read.refused !== 'missing' ? { refused: read.refused, folder: allowed.join(' or ') } : read
 }
 
-/** Where a refusal says to copy the file: the folder, or none when the terminal host could not name the account's. */
-const folderText = (folder: string | null): string => (folder ? ` (${folder})` : '')
+/** A path or folder as a refusal shows it: the agent typed it, or the terminal host named it (#5378). */
+const shownPath = (path: string) => shownPart(path, SHOWN_LONG_MAX)
 
-/** A terminal host that could not do the read, and why: nothing is read another way. */
-const readerOld = (cause: ReaderOldCause): MessageError => new MessageError('FILE_READER_OLD',
-  `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.`)
+/** A terminal host that could not do the read: nothing is read another way, and the person updates Harness whatever
+ *  the cause. */
+const readerOld = (): MessageError => new MessageError('FILE_READER_OLD')
 
 /** A message file, read only from the temporary folder ([readForAgent]). */
 export function readMessageFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): string {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder${folderText(read.folder)} first; ${path} is not one.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    // No folder when the terminal host could not name the account's.
+    throw read.refused === 'missing' ? new MessageError('text_file_missing', { path: shownPath(path) })
+      : read.folder ? new MessageError('text_file_outside', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('text_file_outside_unnamed', { path: shownPath(path) })
   }
   // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
   // (TOO_LONG) as it did the whole file.
@@ -245,13 +235,14 @@ export function readSendFile(path: string, folders?: readonly string[], fs: Send
   os: TempFolderOs = NODE_OS): SendFile {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
-    throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
-      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder${folderText(read.folder)} first; ${path} is not in it.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    if (read.refused === 'missing') throw new MessageError('file_unreadable', { path: shownPath(path) })
+    throw read.refused === 'not_a_file' ? new MessageError('not_a_file', { path: shownPath(path) })
+      : read.folder ? new MessageError('file_not_in_tmp', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('file_not_in_tmp_unnamed', { path: shownPath(path) })
   }
   if (read.bytes.length > LIMITS.fileBytes) {
-    throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)
+    throw new MessageError('file_too_large_path', { path: shownPath(path), ...SEND_FILL })
   }
   return { name: cleanFileName(path), bytes: read.bytes, sha256: createHash('sha256').update(read.bytes).digest('hex') }
 }
@@ -264,20 +255,21 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
     if (value === '--json') json = true
     else if (value === '--fyi') fyi = true
     else if (value === '--text-file' || value === '--file') {
-      if (argv[i + 1] === undefined) throw new MessageError('USAGE', SEND_USAGE)
+      if (argv[i + 1] === undefined) throw new MessageError('send_usage', SEND_FILL)
       if (value === '--file') file = argv[++i]
       else textFile = argv[++i]
-    } else if (value === '--help' || value === '-h') throw new MessageError('USAGE', SEND_USAGE)
+    } else if (value === '--help' || value === '-h') throw new MessageError('send_usage', SEND_FILL)
     // After the recipients, a word that starts with dashes is the message's own (a Markdown `---`, `--force`).
-    else if (value.startsWith('-') && !words.length) throw new MessageError('USAGE', SEND_USAGE)
+    else if (value.startsWith('-') && !words.length) throw new MessageError('send_usage', SEND_FILL)
     else words.push(value)
   }
-  const offComputer = refusedFlag('--file', file) ?? refusedFlag('--text-file', textFile)
-  if (offComputer) throw new MessageError('USAGE', offComputer)
+  const offComputer = file !== null && refusedPath(file) ? 'file_flag_off_computer'
+    : textFile !== null && refusedPath(textFile) ? 'text_file_flag_off_computer' : null
+  if (offComputer) throw new MessageError(offComputer)
   const [to, ...rest] = words
   const names = to ? to.split(',').map((n) => n.trim()).filter(Boolean) : []
   const text = textFile !== null ? read(textFile) : rest.join(' ')
-  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('USAGE', SEND_USAGE)
+  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('send_usage', SEND_FILL)
   return { names, text, json, ...(fyi ? { fyi } : {}), ...(file !== null ? { file } : {}) }
 }
 
@@ -467,7 +459,7 @@ async function sendWithFile(args: SendArgs, path: string, pane: string, target: 
     const { transfer } = await line.request({ action: 'file_begin', pane, to: args.names, name: file.name, size: file.bytes.length,
       sha256: file.sha256 }, SEND_TIMEOUT_MS)
     // A `send` naming no transfer would deliver the text without its file.
-    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')
+    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE')
     for (let index = 0; index < chunkCount(file.bytes.length); index++) {
       const data = file.bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
       await line.request({ action: 'file_chunk', pane, transfer, index, data }, SEND_TIMEOUT_MS)

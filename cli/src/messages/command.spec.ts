@@ -13,7 +13,8 @@ import {
   sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
-import { MessageError } from './model.js'
+import { LIMITS, MessageError } from './model.js'
+import { lineOf } from '../lib/knownLine.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
@@ -60,6 +61,30 @@ describe('harness send arguments', () => {
       + '                                        in a tab shared with other accounts, their accounts, machines,\n'
       + '                                        projects and branches, and how tasks go through GitHub')
     expect(SEND_USAGE).toContain('In a tab shared with other people\'s accounts it reaches their harnesses too, in that tab only, each under\nits account\'s prefix (harness send bob/api-9f3c "text").')
+  })
+
+  it('SEND_USAGE says LIMITS.fileBytes, and is send_usage\'s line (#5378)', () => {
+    expect(LIMITS.fileBytes).toBe(20 * 1024 * 1024)
+    expect(SEND_USAGE).toContain('(up to 20 MB)')
+    expect(SEND_USAGE).toBe(lineOf(MESSAGE_LINES, 'send_usage', { count: 20 }))
+    for (const argv of [['--help'], ['--weird'], ['--text-file'], [',', 'text']]) {
+      expect(refusal(() => parseSendArgs(argv, () => 'text')), argv.join(' ')).toEqual({ code: 'USAGE', message: SEND_USAGE })
+      expect(() => parseSendArgs(argv, () => 'text')).toThrow(expect.objectContaining({ kind: 'send_usage' }))
+    }
+  })
+
+  it('refuses a --file or --text-file off this computer by the flag\'s own line, and reads nothing (#5378)', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const never = (): string => { throw new Error('a path off this computer is never read') }
+      expect(() => parseSendArgs(['api', 'x', '--file', '\\\\h\\s\\a.zip'], never))
+        .toThrow(expect.objectContaining({ code: 'USAGE', kind: 'file_flag_off_computer', message: '--file must be a full path on this computer.' }))
+      expect(() => parseSendArgs(['api', '--text-file', '\\\\h\\s\\n.md'], never))
+        .toThrow(expect.objectContaining({ code: 'USAGE', kind: 'text_file_flag_off_computer', message: '--text-file must be a full path on this computer.' }))
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
   })
 
   it('refuses what it cannot read, with the usage', () => {
@@ -444,8 +469,8 @@ describe('a file sent with the message', () => {
       [join(temp, 'second-name'), notInTemp(join(temp, 'second-name'))],
       [join(temp, 'build.zip'), notInTemp(join(temp, 'build.zip'))],
       [join(temp, 'folder'), { error: 'NOT_A_FILE', detail: `${join(temp, 'folder')} is not a file. Send one file; zip a folder first.` }],
-      [big, { error: 'FILE_TOO_LARGE', detail: `${big} is 20.0 MB; a file sent holds at most 20 MB.` }],
-      [join(temp, 'missing'), { error: 'FILE_UNREADABLE', detail: `Harness could not read ${join(temp, 'missing')} (ENOENT).` }],
+      [big, { error: 'FILE_TOO_LARGE', detail: `${big} is over 20 MB, the most a file sent holds.` }],
+      [join(temp, 'missing'), { error: 'FILE_UNREADABLE', detail: `Harness could not read ${join(temp, 'missing')}.` }],
     ]
     for (const [path, refused] of cases) {
       const run = await send(['api', 'the build', '--file', path, '--json'])
@@ -457,13 +482,28 @@ describe('a file sent with the message', () => {
     expect([plain.code, plain.err, plain.targets]).toEqual([1, [notInTemp(join(outside, 'secret')).detail], []])
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses a file it cannot open, with the OS\'s reason', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses a file it cannot open, by its path alone (#5378)', async () => {
     const locked = join(temp, 'locked.bin')
     writeFileSync(locked, 'x')
     chmodSync(locked, 0)
     const run = await send(['api', '--file', locked, '--json'])
-    expect(JSON.parse(run.out.at(-1)!)).toEqual({ error: 'FILE_UNREADABLE', detail: `Harness could not read ${locked} (EACCES).` })
+    expect(JSON.parse(run.out.at(-1)!)).toEqual({ error: 'FILE_UNREADABLE', detail: `Harness could not read ${locked}.` })
     expect(run.targets).toEqual([])
+  })
+
+  it('a path is shown without what could redraw the terminal, and cut at 1024 (#5378)', () => {
+    writeFileSync(join(outside, 'se\u202Ecret'), 'kept from the agent')
+    mkdirSync(join(temp, 'fol\u202Eder'))
+    expect(refusal(() => readSendFile(join(outside, 'se\u202Ecret'), [temp]))).toEqual({ code: 'FILE_NOT_IN_TMP',
+      message: `Copy the file to the temporary folder (${temp}) first; ${join(outside, 'secret')} is not in it.` })
+    expect(refusal(() => readMessageFile(join(outside, 'se\u202Ecret'), [temp]))).toEqual({ code: 'TEXT_FILE',
+      message: `Write the message to a file in the temporary folder (${temp}) first; ${join(outside, 'secret')} is not one.` })
+    expect(refusal(() => readSendFile(join(temp, 'fol\u202Eder'), [temp]))).toEqual({ code: 'NOT_A_FILE',
+      message: `${join(temp, 'folder')} is not a file. Send one file; zip a folder first.` })
+    const long = `/${'a'.repeat(1999)}`
+    const cut = refusal(() => readSendFile(long, [temp]))
+    expect(cut).toEqual({ code: 'FILE_UNREADABLE', message: `Harness could not read ${long.slice(0, 1023)}….` })
+    expect(cut?.message).not.toContain(long.slice(0, 1024))
   })
 
   it('streams the file in 64 KiB chunks on one line, then sends the message naming its transfer, never a path', async () => {
@@ -533,11 +573,11 @@ describe('a file sent with the message', () => {
   })
 
   // The read enters the file's folder and goes back (readInTempFolder). Node's own words for a failed chdir name both
-  // folders, so a folder gone says the OS's code alone. Windows keeps a process's own folder from being deleted.
-  it.skipIf(process.platform === 'win32')('goes back to its own folder after a read, and says only the OS\'s code when that folder is gone', () => {
+  // folders, so a folder gone says the path alone. Windows keeps a process's own folder from being deleted.
+  it.skipIf(process.platform === 'win32')('goes back to its own folder after a read, and names no other folder when that folder is gone', () => {
     const path = join(temp, 'build.zip'), own = join(dir, 'own'), before = process.cwd()
     writeFileSync(path, 'the build')
-    const unreadable = { code: 'FILE_UNREADABLE', message: `Harness could not read ${path} (ENOENT).` }
+    const unreadable = { code: 'FILE_UNREADABLE', message: `Harness could not read ${path}.` }
     try {
       mkdirSync(own)
       process.chdir(own)
@@ -599,8 +639,9 @@ describe('a file sent with the message', () => {
 describe('a file read on Windows', () => {
   const PATH = 'C:\\Users\\ken\\AppData\\Local\\Temp\\build.zip'
   const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
-  const readerOld = (cause: string) => ({ code: 'FILE_READER_OLD',
-    message: `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.` })
+  // The host's cause (not found, exit 2, a bad answer) is no part of the line: the person updates Harness either way.
+  const readerOld = { code: 'FILE_READER_OLD',
+    message: 'This computer\'s terminal host could not read the file for harness send. Update Harness, then send again.' }
   const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
   /** What the CLI asked of the file system itself, which on Windows is nothing. */
@@ -652,15 +693,17 @@ describe('a file read on Windows', () => {
     expect(refusals(JSON.stringify({ refused: 'not_a_file', folder: FOLDER }))).toEqual([
       { code: 'NOT_A_FILE', message: `${PATH} is not a file. Send one file; zip a folder first.` }, notIn(` (${FOLDER})`)[1]])
     expect(refusals('{"refused":"missing","code":"ERROR_SHARING_VIOLATION"}')).toEqual([
-      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH} (ERROR_SHARING_VIOLATION).` },
+      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH}.` },
       { code: 'TEXT_FILE', message: `There is no file at ${PATH}.` }])
     // The host could not name the account's folder: the copy names none.
     expect(refusals('{"refused":"outside"}')).toEqual(notIn(''))
+    // A folder the host names is shown cleaned, as any path (#5378).
+    expect(refusals(JSON.stringify({ refused: 'outside', folder: `C:\\Users\\Đ\u202Ec\\Temp` }))).toEqual(notIn(' (C:\\Users\\Đc\\Temp)'))
     expect(asked).toEqual([])
   })
 
   it('on Windows a missing terminal host, or none, refuses FILE_READER_OLD, and nothing is sent', async () => {
-    const notFound = readerOld('not found')
+    const notFound = readerOld
     for (const binary of [null, join(dir, 'no-such-host')]) {
       expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
       expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
@@ -676,14 +719,14 @@ describe('a file read on Windows', () => {
     expect(asked).toEqual([])
   })
 
-  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD with its cause', () => {
+  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD', () => {
     // An older host answers a command it does not know with its usage on stderr and exit 2.
     const older = winOs(standIn('', 2).binary)
-    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
-    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld)
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld)
     const garbled = winOs(standIn('the build', 0).binary)
-    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
-    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld)
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld)
     expect(asked).toEqual([])
   })
 
@@ -695,7 +738,7 @@ describe('a file read on Windows', () => {
     // The host reads one byte past the limit and names the size the file had when it was opened.
     const over = standIn(Buffer.concat([Buffer.from('{"size":26214400}\n'), Buffer.alloc(bytes.length + 1)]))
     expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(over.binary))))
-      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is 25.0 MB; a file sent holds at most 20 MB.` })
+      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is over 20 MB, the most a file sent holds.` })
     expect(asked).toEqual([])
   })
 })
