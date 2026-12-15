@@ -25,15 +25,21 @@ describe('the connectors\' error-answer line (#5437)', () => {
     expect(lines.at(-1)).toBe('[connections] bridge answered 401: grant refused')
   })
 
-  it('keeps a bounded list of reasons', () => {
+  it('keeps a bounded list of reasons, letting go of the one logged longest ago', () => {
     const lines: string[] = []
-    const answered = answerLog('page', line => lines.push(line), () => 0)
-    for (let n = 0; n <= MAX_REASONS; n++) answered(400, `reason ${n}`)
-    expect(lines).toHaveLength(MAX_REASONS + 1)
-    // The oldest was let go: it logs again inside its minute; the newest is still held.
+    let now = 0
+    const answered = answerLog('page', line => lines.push(line), () => now)
+    for (let n = 0; n < MAX_REASONS; n++) answered(400, `reason ${n}`)
+    // reason 0 logs again after its minute: now the newest logged, it is kept when a new reason arrives.
+    now = 60_000
     answered(400, 'reason 0')
-    answered(400, `reason ${MAX_REASONS}`)
+    answered(400, 'one more')
     expect(lines).toHaveLength(MAX_REASONS + 2)
+    answered(400, 'reason 0')
+    expect(lines).toHaveLength(MAX_REASONS + 2)
+    // reason 1, logged longest ago, was let go: it logs again inside its minute.
+    answered(400, 'reason 1')
+    expect(lines.at(-1)).toBe('[connections] page answered 400: reason 1')
   })
 
   it('names a thrown error by its kind only, never its words', () => {

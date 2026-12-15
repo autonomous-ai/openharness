@@ -120,7 +120,7 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
     const raw = JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message } })
     response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw), Connection: 'close' }).end(raw)
   }
-  /** A service's own error answer, passed on as it is: logged as the service's. */
+  /** A service's own error answer, passed on as it is: logged as the service's, once its head was sent. */
   const passed = (status: number): void => { if (status >= 400) answered(status, 'the service') }
 
   const target = (url: string): Target | null => {
@@ -170,13 +170,13 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
       await answer.body?.cancel()
       fail(response, 401, `${name} needs to be connected again. Open harness connections.`, 'key refused'); return
     }
-    passed(answer.status)
     const back: Record<string, string> = {}
     for (const header of ['content-type', 'cache-control']) {
       const value = answer.headers.get(header)
       if (value) back[header] = value
     }
     response.writeHead(answer.status, back)
+    passed(answer.status)
     if (!answer.body) { response.end(); return }
     Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream).on('error', () => response.destroy()).pipe(response)
   }
@@ -261,13 +261,13 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
       await answer.body?.cancel()
       fail(response, 401, `${name} needs to be connected again. Open harness connections.`, 'grant refused'); return
     }
-    passed(answer.status)
     const headers: Record<string, string> = {}
     for (const name of RETURN) {
       const value = answer.headers.get(name)
       if (value) headers[name] = value
     }
     response.writeHead(answer.status, headers)
+    passed(answer.status)
     if (!answer.body) { response.end(); return }
     // The answer as it arrives: MCP replies may be an event stream.
     Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream).on('error', () => response.destroy()).pipe(response)

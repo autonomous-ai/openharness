@@ -518,18 +518,28 @@ describe('key-only connections for the cloud agents', () => {
   })
 
   it('turns a refused key into Reconnect and an unreachable API into a retry', async () => {
+    const warn = warnings()
     await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
     status = 401
     const refused = await send('GET', `/${key}/devin/api/v3/self`)
     expect(refused.status).toBe(401)
     expect(((await refused.json()) as { error: { message: string } }).error.message).toContain('connected again')
     vault.save('devin', { ...vault.token('devin')!, api_entry: { origin: 'http://127.0.0.1:1' } })
-    const warn = warnings()
     expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(502)
-    // The kind of the failed fetch, never the API's address or the connection's name (#5437).
-    const lines = warn.mock.calls.map(call => String(call[0]))
-    expect(lines).toEqual([expect.stringMatching(/^\[connections\] bridge answered 502: \w+/)])
-    expect(lines[0]).not.toMatch(/127\.0\.0\.1|devin|Devin/)
+    // Each a line: a fixed tag, or the kind of the failed fetch, never the API's address or the connection's name (#5437).
+    const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes(' answered '))
+    expect(lines).toEqual(['[connections] bridge answered 401: key refused', expect.stringMatching(/^\[connections\] bridge answered 502: \w+/)])
+    expect(lines.join('\n')).not.toMatch(/127\.0\.0\.1|devin|Devin|cog_secret/)
+  })
+
+  it('passes the API\'s own error answer on as it is, and logs it as the service\'s (#5437)', async () => {
+    await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
+    const warn = warnings()
+    status = 500
+    expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(500)
+    status = 200
+    expect((await send('GET', `/${key}/devin/api/v3/self`)).status).toBe(200)
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual(['[connections] bridge answered 500: the service'])
   })
 })
 

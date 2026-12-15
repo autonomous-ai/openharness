@@ -124,7 +124,7 @@ class Callback {
     server.on('request', (request, response) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
       // A browser asks for the page's icon too: no content, not an error. Any other address is answered and logged.
-      if (url.pathname === '/favicon.ico') { response.writeHead(204).end(); return }
+      if (url.pathname === '/favicon.ico') { response.writeHead(204, { 'Cache-Control': 'no-store' }).end(); return }
       if (url.pathname !== '/callback') { answered(404, 'no route'); response.writeHead(404).end(); return }
       this.result = Object.fromEntries(url.searchParams)
       const ok = 'code' in this.result

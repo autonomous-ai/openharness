@@ -1,6 +1,7 @@
 /** `harness connections`: connect services once, for every local agent. */
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { label, services } from './catalog.js'
 import { sync } from './agents.js'
 import { addApiKey, disconnect, finish, signInFor } from './connect.js'
@@ -8,6 +9,8 @@ import { call, CallFailure, OFFICIAL_HOSTS, type Output } from './call.js'
 import * as gateway from './gateway.js'
 import { forgetPage, PageServer, rememberPage, runningPage } from './page.js'
 import { refresh, refreshDue } from './renew.js'
+import { DAEMON_LOG_FILE } from '../daemonState.js'
+import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../log.js'
 import { openInBrowser } from '../openInBrowser.js'
 import { ConnectorError, locked, RENAMED, Store, validateCode } from './store.js'
 
@@ -28,13 +31,21 @@ export const connectionsUsage = `Connected services (Linear, Notion, GitHub, Goo
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-/** The page, reused while it runs, else started detached so this command returns at once. */
+/**
+ * The page, reused while it runs, else started detached so this command returns at once. Its lines (a failed sign-in's,
+ * answered.ts) go to the daemon's log, which `harness logs export` takes: appended, as the daemon's own processes
+ * write it, so the daemon's trim in place (lib/log.ts) never leaves it writing at a stale offset (#5437).
+ */
 async function openPage(vault: Store, io: Output): Promise<number> {
   let url = await runningPage(vault)
   if (!url) {
-    const child = spawn(process.execPath, [...process.execArgv, process.argv[1], 'connections', 'serve', '--background'],
-      { stdio: 'ignore', detached: true, windowsHide: true, env: process.env })
-    child.unref()
+    mkdirSync(dirname(DAEMON_LOG_FILE), { recursive: true })
+    const log = openSync(DAEMON_LOG_FILE, 'a')
+    try {
+      const child = spawn(process.execPath, [...process.execArgv, process.argv[1], 'connections', 'serve', '--background'],
+        { stdio: ['ignore', log, log], detached: true, windowsHide: true, env: process.env })
+      child.unref()
+    } finally { closeSync(log) }
     for (let tries = 0; tries < 40 && !url; tries++) { await sleep(100); url = await runningPage(vault) }
     if (!url) { io.err('Could not open Connections.'); return 1 }
   }
@@ -44,6 +55,13 @@ async function openPage(vault: Store, io: Output): Promise<number> {
 }
 
 async function serve(vault: Store, argv: string[], io: Output): Promise<number> {
+  if (argv.includes('--background')) {
+    // Its output is the daemon's log (openPage): stamped as the daemon's lines are, a write a full disk refuses dropped,
+    // and an error nothing caught one line of its kind, never Node's report of its message and stack.
+    ignoreLogWriteErrors()
+    installTimestampedConsole()
+    exitOnFatal('[connections page]', 2)
+  }
   const at = argv.indexOf('--port')
   const page = new PageServer(vault)
   const port = await page.listen(at >= 0 ? Number(argv[at + 1]) || 0 : 0)
