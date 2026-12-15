@@ -20,7 +20,7 @@ import https from 'node:https'
 import { extname, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { mergePlatforms, runtimeEntry } from '../lib/runtimeManifest.mjs'
+import { runtimeEntry } from '../lib/runtimeManifest.mjs'
 
 export const BUCKET = 's3-autonomous-upgrade-3'
 export const CDN_HOST = 'cdn.autonomous.ai'
@@ -104,7 +104,7 @@ export function stagePtyManifest(dryRun, prefix, platforms = ['win32-x64', 'win3
     if (!entry) throw new Error(`the dry-run manifest has no pty ${platform}`)
     entries[platform] = runtimeEntry({ ...entry, url: cdn(ptyObjectOf(prefix, entry.version, platform)) })
   }
-  return mergePlatforms({}, 'pty', entries)
+  return { pty: entries }
 }
 
 const READS = new Set(['GET', 'HEAD'])
