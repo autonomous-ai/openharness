@@ -148,7 +148,8 @@ done
 cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
 "$out/test_hello_pace"
 # config_store: the settings held in RAM and their NVS commits coalesced, on a fake NVS that counts them (#5477).
-cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
+# Its fake NVS is in host_nvs/, not host_esp/: the Eye's builds take host_esp/ for theirs, and read no NVS.
+cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
 "$out/test_config_store"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static

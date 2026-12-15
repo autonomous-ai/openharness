@@ -1,5 +1,5 @@
-// Host-test stand-in for nvs.h: the calls config_store.c makes, defined by the test (test_config_store.c), which
-// counts opens and commits.
+// Host-test stand-in for nvs.h, for test_config_store.c alone (not in host_esp/, which other builds take): the calls
+// config_store.c makes, defined by the test, which counts opens and commits.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

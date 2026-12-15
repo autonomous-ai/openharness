@@ -1,4 +1,4 @@
-// Host-test stand-in for nvs_flash.h (test_config_store.c defines the calls).
+// Host-test stand-in for nvs_flash.h, for test_config_store.c alone, which defines the calls.
 #pragma once
 #include "esp_err.h"
 #define ESP_ERR_NVS_NO_FREE_PAGES 0x110d
