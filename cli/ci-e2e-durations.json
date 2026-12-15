@@ -91,7 +91,6 @@
     "e2e/gatewayProcess.e2e.ts": 80100,
     "e2e/handoff.e2e.ts": 34400,
     "e2e/hardwareWatch.e2e.ts": 34900,
-    "e2e/harnessWatch.e2e.ts": 3700,
     "e2e/heldLaunchRecovery.e2e.ts": 62500,
     "e2e/heldNewcomer.e2e.ts": 8000,
     "e2e/hermesAdmission.e2e.ts": 14900,
