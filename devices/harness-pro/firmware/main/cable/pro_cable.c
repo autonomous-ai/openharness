@@ -155,6 +155,16 @@ static bool send_json_with(cJSON *root, bool wait)
     return ok;
 }
 static bool send_json(cJSON *root) { return send_json_with(root, true); }
+// A re-ask the device makes again: on the cable_link task it may be shed for a reply the daemon waits on (#5472).
+static void send_update(cJSON *root)
+{
+    if (!root) return;
+    char *text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!text) return;
+    cable_link_send_update(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
+    cJSON_free(text);
+}
 
 static cJSON *msg(const char *t)
 {
@@ -1173,7 +1183,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
     if (!strcmp(t, "agents.end")) { handle_agents_end(p); return; }
-    if (!strcmp(t, "agent.updated")) { send_json(msg("agents.list")); return; }   // cheapest correct answer: re-ask
+    if (!strcmp(t, "agent.updated")) { send_update(msg("agents.list")); return; }   // cheapest correct answer: re-ask
     if (!strcmp(t, "machines.begin")) { cable_machines_begin(&s_machines); return; }
     if (!strcmp(t, "machine")) { stage_machine(p); return; }
     if (!strcmp(t, "machines.end")) { handle_machines_end(p); return; }
@@ -1323,8 +1333,8 @@ static void link_resync(void)
         }
         send_json(m);
     } else {   // a daemon that predates `resync`: the old refresh
-        send_json(msg("swarms.list"));
-        send_json(msg("agents.list"));
+        send_update(msg("swarms.list"));
+        send_update(msg("agents.list"));
     }
     s_lost_from = -1;
 }

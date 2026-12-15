@@ -384,6 +384,9 @@ describe('Claude Code signed in from Chat UI', () => {
     ['client', OPAQUE_PAGE.replace('k7M', 'k7.')],
     ['fragment', `${OPAQUE_PAGE}#x`],
     ['host', OPAQUE_PAGE.replace('https://claude.ai/', 'https://claude.ai:444/')],
+    // Its form from its start: another host's page that ends in it, and a host one character off.
+    ['host', `https://evil.example/${OPAQUE_PAGE}`],
+    ['host', OPAQUE_PAGE.replace('claude.ai', 'claude-ai')],
   ])('refuses a printed page that is not the exact opaque form: %s, %s', async (reason, printed) => {
     logged.length = 0
     const f = fakeLogin()

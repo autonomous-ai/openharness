@@ -290,13 +290,17 @@ describe('createEventFunnel', () => {
     const funnel = createEventFunnel({ clients, agentIdFor: () => 'a1' })
     funnel.announceTurnAborted('s1', 'devin', 'the model refused')
     funnel.announceTurnAborted('s1', 'commandcode', 'rate limited: retry in 60s', 'rate limited')
+    // A Claude turn that ended in error (its transcript's failure, ingest.ts): the devices' turn.error (#5493).
+    funnel.announceTurnAborted('s1', 'claude', 'API Error: 500')
     expect(clients.send.mock.calls).toEqual([
       [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'the model refused' } }],
       [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'rate limited: retry in 60s' } }],
+      [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'API Error: 500' } }],
     ])
-    expect(clients.sendCommander.mock.calls.map(([frame]) => frame.payload.text)).toEqual([
-      deviceErrorText('the model refused', 'devin'),
-      deviceErrorText('rate limited', 'commandcode'),
+    expect(clients.sendCommander.mock.calls.map(([frame]) => [frame.payload.kind, frame.payload.text])).toEqual([
+      ['error', deviceErrorText('the model refused', 'devin')],
+      ['error', deviceErrorText('rate limited', 'commandcode')],
+      ['error', deviceErrorText('API Error: 500', 'claude')],
     ])
     expect(String(log.mock.calls[0][0])).toContain('aborted by devin error')
   })

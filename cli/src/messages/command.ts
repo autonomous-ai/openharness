@@ -22,7 +22,7 @@ import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
-import { MESSAGE_LINES } from './messageLines.js'
+import { DELIVERY_CODES, MESSAGE_LINES } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
@@ -355,13 +355,13 @@ const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_R
 
 /**
  * The codes `--json` passes on to the agent as its `error`: the ones the messages lines stand for (a spec holds every
- * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines'
+ * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines' and the delivery codes
  * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
  * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
  * any code not listed is FAILED (#5366).
  */
 export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
-  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES),
+  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES), ...DELIVERY_CODES,
   'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
   'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
   'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',

@@ -523,12 +523,9 @@ void main() {
       final usage = _signIn(backend);
       async.flushMicrotasks();
       expect(usage.proxyVocabulary, 1);
-      // 30 ready with collector_days, and 10 newer than the proxy.
+      // 30 ready with collector_days, and 1 newer than the proxy.
       for (final m in _plain.take(29)) {
         usage.health(m);
-      }
-      for (final m in HachiMeasure.values) {
-        usage.hachiCounted(m);
       }
       usage.layoutChosen(LayoutChoice.list);
       async.elapse(const Duration(minutes: 14, seconds: 59));

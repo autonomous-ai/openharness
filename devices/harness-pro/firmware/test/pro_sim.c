@@ -210,6 +210,7 @@ static bool link_write(uint8_t type, const uint8_t *payload, size_t len)
 }
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_host_present(void) { return g_host; }
 bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }

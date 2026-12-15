@@ -393,9 +393,46 @@ static void views_test_need_black(void)
     CHECK(boxes == 1);
 }
 
+// #5493: the failed colors follow the turn on screen. A failed turn's unread entry stays (the Notices still say Failed
+// until it is read), but a later turn that ended well, told silently (Needs you, or its room on screen: no entry), draws
+// its recap on the plain letter. A turn that really failed still draws red.
+static void views_test_failed_entry_of_an_earlier_turn(void)
+{
+    static pod_model_t B;
+    static pod_nav_t recap;
+    const uint32_t t0 = 5000;
+    pod_model_reset(&B);
+    pod_model_agents_begin(&B);
+    pod_model_agent(&B, "x", "lead", "claude", "Mac Studio");
+    pod_model_agents_end(&B);
+    pod_model_link(&B, true);
+    pod_nav_init(&recap);
+    recap.depth = 3; recap.stack[0].view = POD_V_TABS; recap.stack[1].view = POD_V_TAB; recap.stack[2].view = POD_V_RECAP;
+    snprintf(recap.stack[2].agent, ID_MAX, "x");
+    int pink;
+#define PINK() do { pink = 0; for (int i = 0; i < S.count; i++) pink += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(0xF3D9DA); } while (0)
+    pod_model_turn(&B, "x", "started", NULL, 0, t0);
+    pod_model_turn(&B, "x", "error", NULL, 40, t0 + 1000);
+    pod_model_unread_add(&B, "x", "lead", "The turn failed", 40, t0 + 1000);   // an alert: the entry is filed
+    pod_model_clock(&B, t0 + 1000);
+    fresh(); ph_view_recap(&F, &recap, &B, t0 + 1000); PINK();
+    CHECK(pink >= 1 && ph_room_scene(&B, pod_model_find(&B, "x")) == POD_SCENE_REST);   // a real failure: red
+    // The next turn ends well, told silently: its recap, no new entry.
+    pod_model_turn(&B, "x", "started", NULL, 0, t0 + 2000);
+    pod_model_turn(&B, "x", "done", NULL, 0, t0 + 3000);
+    pod_model_recap(&B, "x", "Merged the fix and closed the issue.", false);
+    pod_model_clock(&B, t0 + 3000);
+    CHECK(pod_model_unread_find(&B, "x") && pod_model_unread_find(&B, "x")->kind == POD_UNREAD_FAILED);   // still Failed in Notices
+    fresh(); ph_view_recap(&F, &recap, &B, t0 + 3000); PINK();
+    CHECK(pink == 0);
+    CHECK(ph_room_scene(&B, pod_model_find(&B, "x")) != POD_SCENE_REST);
+#undef PINK
+}
+
 int main(void) {
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
+    views_test_failed_entry_of_an_earlier_turn();
     views_test_need_black();
     {   // Home's equaliser: four 8 px bars 5 px apart, anchored at the bottom of a 36 px box, 40..100 % tall, moving with the clock
         int hmin = 99, hmax = 0;

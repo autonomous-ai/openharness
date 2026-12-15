@@ -90,8 +90,6 @@ import '../usage/models_menu_controller.dart';
 import '../state/swarm_catalog.dart';
 import '../state/swarm_navigation.dart';
 import '../state/swarm_search.dart';
-import '../state/desk_sync.dart' show hachiTabId;
-import '../state/hachi.dart';
 import '../state/swarm.dart';
 import '../state/workspace_status.dart';
 import '../state/workspace_pull_request.dart';
@@ -519,10 +517,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   Widget _welcome() => WorkspaceWelcome(
     key: ValueKey('welcome:${app.activeSwarmId}'),
-    onCommand: (id) => id == 'hachi.open'
-        ? unawaited(_openHachi(HachiOpening.welcome))
-        : _runShortcut(id),
-    hachi: app.hachi.on,
+    onCommand: _runShortcut,
     composerBuilder: newHarnessOpensInBox
         ? (recent) => _newHarnessEmbedded && _newHarness != null
               ? _newHarnessContent(footer: recent)
@@ -771,7 +766,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _face.voiceLine.addListener(_voiceChanged);
     _daemonsPreview?.addListener(_syncDaemon);
     _experimentalFeatures.addListener(_experimentalFeaturesChanged);
-    _syncHachi();
     settingsPageOnTop.addListener(_titlebarCoverChanged);
     app.agentPulse.addListener(_face.pulse);
     _face.dialogOpen = () =>
@@ -969,7 +963,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     settingsPageOnTop.removeListener(_titlebarCoverChanged);
     _slotTimer?.cancel();
     if (_daemonCommandsOn) daemonCommandsActive.value = false;
-    if (_hachiCommandsOn) hachiCommandsActive.value = false;
     unawaited(_zooPushes?.cancel());
     for (final subscription in _brainSubscriptions) {
       unawaited(subscription.cancel());
@@ -1066,19 +1059,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   AppKeymap? _sentKeymap;
   int? _sentKeymapVersion;
-  bool? _sentDaemonCommands, _sentHachiCommands;
+  bool? _sentDaemonCommands;
   void _syncKeymap() {
     if (!_menuHost ||
         (_sentKeymap == _keymap &&
             _sentKeymapVersion == _keymap.version &&
-            _sentDaemonCommands == daemonCommandsActive.value &&
-            _sentHachiCommands == hachiCommandsActive.value)) {
+            _sentDaemonCommands == daemonCommandsActive.value)) {
       return;
     }
     _sentKeymap = _keymap;
     _sentKeymapVersion = _keymap.version;
     _sentDaemonCommands = daemonCommandsActive.value;
-    _sentHachiCommands = hachiCommandsActive.value;
     unawaited(_menuBus.send('keymapState', nativeKeymapSnapshot(_keymap)));
   }
 
@@ -2224,14 +2215,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // The tabs this window's machine profile shows (all of them under
       // All machines); the rest stay on the account desk, only not drawn here.
       'tabs': [
-        for (final swarm in app.profileSwarms)
+        for (final (index, swarm) in app.profileSwarms.indexed)
           {
             'id': swarm.id,
             'name': swarm.name,
             'label': _tabLabel(names[swarm.id], shareMenus[swarm.id]!),
-            'shortcutHint': _tabShortcut(swarm),
+            'shortcutHint': _keymap.hint('swarm.select_${index + 1}'),
             'kind': swarm.kind,
-            if (swarm.isHachi) 'fixed': true,
             'agentCount': _tabAgents(swarm).length,
             'engine': swarm.isStore ? 'store' : _tabEngine(swarm),
             'iconAsset': swarm.isStore
@@ -2258,8 +2248,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
             // (role, Move Here). Absent for an unshared tab, and for every
             // tab while the shares cannot be read.
             'shared': ?shareMenus[swarm.id]!.native,
-            if (shareMenus[swarm.id]!.invite && !swarm.isHachi)
-              'canInvitePeople': true,
+            if (shareMenus[swarm.id]!.invite) 'canInvitePeople': true,
           },
       ],
       // File's Show Agent Messages, for the active tab.
@@ -2625,7 +2614,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       case 'showHistory':
         await _showHistory();
       case 'select':
-        if (args['id'] is String) _selectTab(args['id']);
+        if (args['id'] is String) app.selectSwarm(args['id']);
       case 'close':
         // Return native keyboard ownership after this frame, including while
         // a close confirmation or remote stream cleanup is still pending.
@@ -3012,19 +3001,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
     return true;
   }
 
-  Future<void> _rename(String id) => id == hachiTabId
-      ? Future.value()
-      : _dialog(() async {
-          final swarm = app.swarms.where((s) => s.id == id).firstOrNull;
-          if (swarm == null) return;
-          final name = await showSwarmRenameDialog(
-            context,
-            workspaceTabNames(app)[id] ?? swarm.name,
-            keymap: _keymap,
-          );
-          if (name == null) return;
-          app.renameSwarm(id, name);
-        });
+  Future<void> _rename(String id) => _dialog(() async {
+    final swarm = app.swarms.where((s) => s.id == id).firstOrNull;
+    if (swarm == null) return;
+    final name = await showSwarmRenameDialog(
+      context,
+      workspaceTabNames(app)[id] ?? swarm.name,
+      keymap: _keymap,
+    );
+    if (name == null) return;
+    app.renameSwarm(id, name);
+  });
 
   /// The tab a native action names, or the active one (File's rows).
   String _nativeTabId(Map args) =>
@@ -4483,11 +4470,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       }
       if (_canExecuteCommand(command)) {
         _navigation.rememberCommand(command);
-        if (command == 'hachi.open') {
-          unawaited(_openHachi(HachiOpening.palette));
-        } else {
-          _commands[command]?.call();
-        }
+        _commands[command]?.call();
       }
       return;
     }
@@ -4602,38 +4585,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   bool _sendDaemonFrame(String type, Map<String, dynamic> payload) =>
       !_zoo.isPreview && _zoo.loaded && app.sendDaemonFrame(type, payload);
 
-  /// Hachi's command exists while its switch is on: off, ⇧⌘H reaches the pane as it did before.
-  bool _hachiCommandsOn = false;
-  void _syncHachi() {
-    final on = app.hachi.on;
-    if (_hachiCommandsOn == on) return;
-    _hachiCommandsOn = on;
-    hachiCommandsActive.value = on;
-    _syncKeymap();
-    _search?.refreshCommands();
-  }
-
-  Future<void> _openHachi(HachiOpening via) async {
-    final error = await app.hachi.openFrom(via);
-    if (error != null && mounted) _showPaneActionHint(error);
-  }
-
-  /// A tab's key: ⇧⌘H for Hachi's, ⌘1…⌘9 for the rest in order.
-  String? _tabShortcut(Swarm swarm) => swarm.isHachi
-      ? _keymap.hint('hachi.open')
-      : _keymap.hint('swarm.select_${app.numberedSwarms.indexOf(swarm) + 1}');
-
-  /// A tab clicked: Hachi's opens Hachi, as ⇧⌘H does (resumed, or said asleep).
-  void _selectTab(String id) {
-    if (id == hachiTabId) {
-      unawaited(_openHachi(HachiOpening.tab));
-    } else {
-      app.selectSwarm(id);
-    }
-  }
-
   void _experimentalFeaturesChanged() {
-    _syncHachi();
     setState(() {});
     if (_menuHost) _syncNative();
     final choice = _creatureChoice;
@@ -7317,7 +7269,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       ),
     ),
     'app.store': _openStore,
-    'hachi.open': () => unawaited(_openHachi(HachiOpening.shortcut)),
     'app.daemon': _openCompanions,
     'app.daemon_talk': _talkToDaemon,
     'agent.add': _addAgent,
@@ -7458,14 +7409,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       final number = int.tryParse(id.substring('swarm.select_'.length));
       return number != null &&
           number >= 1 &&
-          number <= app.numberedSwarms.length;
+          number <= app.profileSwarms.length;
     }
     if (id == 'swarm.new') return true;
-    // Hachi's tab is closed and named by its switch alone.
-    if ((id == 'swarm.close' || id == 'swarm.rename') &&
-        app.activeSwarm.isHachi) {
-      return false;
-    }
     if (id == 'swarm.reopen') return app.canReopenLastClosed;
     if (id == 'swarm.next' || id == 'swarm.previous') {
       return app.profileSwarms.length > 1;
@@ -7481,13 +7427,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
     if (id == 'pane.split_right') {
       return !app.activeSwarm.isUtility &&
-          !app.activeSwarm.isHachi &&
           !app.activeSwarm.isOrchestrator &&
           app.preparePaneSplit(PaneResizeAxis.x) != null;
     }
     if (id == 'pane.split_down') {
       return !app.activeSwarm.isUtility &&
-          !app.activeSwarm.isHachi &&
           !app.activeSwarm.isOrchestrator &&
           app.preparePaneSplit(PaneResizeAxis.y) != null;
     }
@@ -8712,7 +8656,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
                                         DesktopWorkspaceTab.naturalWidth(
                                           context,
                                           labels[index],
-                                          shortcutHint: _tabShortcut(swarm),
+                                          shortcutHint: _keymap.hint(
+                                            'swarm.select_${index + 1}',
+                                          ),
                                           hasActivity: activity != null,
                                           sharedCount: shares[index].count,
                                         ) >
@@ -8730,18 +8676,16 @@ class _SwarmScreenState extends State<SwarmScreen> {
                                   return DesktopWorkspaceTab(
                                     id: swarm.id,
                                     showShortcuts: _tabShortcutHints,
-                                    shortcutHint: _tabShortcut(swarm),
-                                    onRename: swarm.isHachi
-                                        ? null
-                                        : () => _rename(swarm.id),
-                                    fixed: swarm.isHachi,
+                                    shortcutHint: _keymap.hint(
+                                      'swarm.select_${index + 1}',
+                                    ),
+                                    onRename: () => _rename(swarm.id),
                                     label: labels[index],
                                     selected: selected,
                                     tooltip: tabHint.isEmpty ? null : tabHint,
                                     activityLabel: activity?.label,
                                     sharedCount: share.count,
-                                    onInvitePeople:
-                                        menus && share.invite && !swarm.isHachi
+                                    onInvitePeople: menus && share.invite
                                         ? () =>
                                               unawaited(_invitePeople(swarm.id))
                                         : null,
@@ -8765,10 +8709,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
                                         ? () => unawaited(_leaveTab(swarm.id))
                                         : null,
                                     onSelect: _shortcutsEnabled
-                                        ? () => _selectTab(swarm.id)
+                                        ? () => app.selectSwarm(swarm.id)
                                         : null,
-                                    // Hachi's tab has no ×: only its switch closes it.
-                                    onClose: _shortcutsEnabled && !swarm.isHachi
+                                    onClose: _shortcutsEnabled
                                         ? () => unawaited(
                                             app.requestCloseSwarm(swarm.id),
                                           )
