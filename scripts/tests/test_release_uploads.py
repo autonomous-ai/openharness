@@ -51,6 +51,10 @@ if plain[:2] == ["storage", "ls"]:
         sys.exit(1)
     print(plain[2])
 elif plain[:3] == ["storage", "objects", "describe"]:
+    if fail == "manifest-describe" and plain[3].endswith("metadata.json"):
+        print("ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access.",
+              file=sys.stderr)
+        sys.exit(1)
     path = stored(plain[3])
     if not path.exists():
         missing("objects.describe", plain[3])
@@ -70,6 +74,18 @@ elif plain[:2] == ["storage", "cp"]:
         shutil.copyfile(stored(source), target)
         sys.exit(0)
     path = stored(target)
+    # Another publisher writes the manifest between this one's read and its write, STORE_RACE times (#5421): it sets
+    # STORE_RACE_KEY to STORE_RACE_VALUE in what is stored, a generation later.
+    race = root / "race-left"
+    if target.endswith("metadata.json") and "--if-generation-match" in flags and os.environ.get("STORE_RACE"):
+        left = int(race.read_text()) if race.exists() else int(os.environ["STORE_RACE"])
+        if left > 0:
+            other = json.loads(path.read_text()) if path.exists() else {}
+            other[os.environ["STORE_RACE_KEY"]] = json.loads(os.environ["STORE_RACE_VALUE"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(other))
+            path.with_name(path.name + ".gen").write_text(str(generation(path) + 1))
+            race.write_text(str(left - 1))
     if "--if-generation-match" in flags and int(flags["--if-generation-match"]) != generation(path):
         print("HTTPError 412: At least one of the pre-conditions you specified did not hold.", file=sys.stderr)
         sys.exit(1)
@@ -483,6 +499,107 @@ class ManagedTmuxRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
         return subprocess.run(["bash", str(self.tree / "desktop/scripts/publish-managed-tmux-runtime.sh"), "3.5a",
                                str(self.archives)], env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
+
+class ManifestWriteTests(FakeStore, unittest.TestCase):
+    """scripts/gcs_manifest.py, the one generation-checked manifest write (#5421): a change is merged into what was read
+    at one generation and written only if that generation is still there; another writer in between makes it read,
+    merge and try again, at most three times."""
+
+    MANIFEST = "harness/staging/runtime/metadata.json"
+    URI = f"gs://fixture-bucket/{MANIFEST}"
+
+    def setUp(self):
+        super().setUp()
+        self.copy("scripts/gcs_manifest.py")
+        self.values = self.root / "values"
+        self.values.mkdir()
+
+    def value(self, name, document):
+        path = self.values / name
+        path.write_text(json.dumps(document))
+        return str(path)
+
+    def write(self, *change, **env):
+        return subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), self.URI, *change],
+                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+
+    def stored_json(self):
+        return json.loads(self.stored(self.MANIFEST).read_text())
+
+    def seed(self, document):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
+        self.stored(self.MANIFEST).write_text(json.dumps(document))
+        self.stored(self.MANIFEST).with_name("metadata.json.gen").write_text("1")
+
+    PTY = {"win32-x64": {"version": "1.2.3", "url": "https://cdn.example/x64.zip", "sha256": "a" * 64, "size": 1}}
+
+    def test_a_first_write_creates_the_manifest_at_generation_zero(self):
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"pty": self.PTY})
+        self.assertIn("--if-generation-match=0", (self.store / "gcloud.log").read_text())
+
+    def test_a_change_keeps_every_entry_it_does_not_name(self):
+        self.seed({"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}})
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+                            "key", "desktop-macos", self.value("mac.json", {"version": "1.4.80"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"},
+                                              "pty": {"win32-arm64": {"version": "1.2.2"}, **self.PTY},
+                                              "desktop-macos": {"version": "1.4.80"}})
+        self.assertIn("--if-generation-match=1", (self.store / "gcloud.log").read_text())
+
+    def test_another_writer_in_between_is_read_again_and_kept(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+                            STORE_RACE="1", STORE_RACE_KEY="node", STORE_RACE_VALUE='{"linux-x64": {"version": "v24"}}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{self.URI} changed since it was read (generation 1): reading it again, try 2 of 3", result.stdout)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}, "node": {"linux-x64": {"version": "v24"}},
+                                              "pty": self.PTY})
+
+    def test_three_writers_in_a_row_stop_it_and_it_writes_nothing(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
+                            STORE_RACE="3", STORE_RACE_KEY="node", STORE_RACE_VALUE='{"linux-x64": {"version": "v24"}}')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"{self.URI} changed while it was written 3 times (generations 1, 2, 3)", result.stderr)
+        self.assertNotIn("pty", self.stored_json())
+
+    def test_a_newer_release_landing_in_between_refuses_the_older_one(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("key", "cli", self.value("cli.json", {"version": "0.7.51"}), "--not-older", "0.7.51", "cli",
+                            STORE_RACE="1", STORE_RACE_KEY="cli", STORE_RACE_VALUE='{"version": "0.7.52"}')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("0.7.51 is older than the published 0.7.52 (cli)", result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.52"}})
+
+    def test_an_entry_that_is_not_an_object_is_never_merged_into(self):
+        self.seed({"pty": "corrupt"})
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("pty is not a JSON object", result.stderr)
+        self.assertEqual(self.stored_json(), {"pty": "corrupt"})
+
+    def test_a_read_that_fails_otherwise_or_a_manifest_that_does_not_parse_writes_nothing(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY), STORE_FAIL="manifest-describe")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("HTTPError 403", result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}})
+        self.stored(self.MANIFEST).write_text('{"cli": ')
+        result = self.write("platforms", "pty", self.value("pty.json", self.PTY))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("is not a JSON object", result.stderr)
+        self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"cli": ')
+
+    def test_a_change_that_names_nothing_or_reads_as_no_object_is_refused_before_any_read(self):
+        for change in ([], ["key", "cli"], ["platforms", "pty", self.value("list.json", [1])],
+                       ["key", "cli", self.value("cli.json", {"version": "1"}), "--not-older"], ["delete", "cli"]):
+            with self.subTest(change=change):
+                result = self.write(*change)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse((self.store / "gcloud.log").exists())
 
 if __name__ == "__main__":
     unittest.main()
