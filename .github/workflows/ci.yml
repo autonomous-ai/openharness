@@ -35,9 +35,11 @@ on:
 permissions:
   contents: read
 
-# The managed runtime shipped by the CLI; keep release.yml's pin in sync.
+# The managed runtime shipped by the CLI: a copy of the root .node-version, which scripts/tests/test_node_pin.py holds
+# to it. The jobs here read it as env.CLI_NODE_VERSION, and test_ci_plan.py's CliNodeRangeTests hold it to
+# cli/package.json's engines.
 env:
-  CLI_NODE_VERSION: 24.22.2
+  CLI_NODE_VERSION: 24.22.3
   CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 # Supersede individual PR jobs, not the whole workflow: an always-running final

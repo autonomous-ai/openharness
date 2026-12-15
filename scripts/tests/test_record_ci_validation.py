@@ -146,7 +146,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_verified_process_inputs_allow_documentation_and_unrelated_component_changes(self):
         self.input_fixture()
-        self.change_source("desktop/RELEASE.md")
+        self.change_source("docs/product.md")
         self.change_source("cli/src/memory/store.ts")
         result = self.collect(scope="process", with_pr=True)
         self.assertEqual(result["status"], "passed")
