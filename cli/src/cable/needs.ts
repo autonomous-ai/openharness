@@ -54,8 +54,12 @@ export interface NeedsDeps {
   rules: NoticeRules
 }
 
-/** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`) and a pane question's (`q`). */
+/** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`), a pane question's (`q`) and a pane
+ *  dialog's (`d`). */
 export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
+/** A dialog's row id (#5479): `d` and its request's 8 hex. Told apart so the dial's read answers its line, as it has no
+ *  question to read. */
+export const DIALOG_ROW_ID = /^d[0-9a-f]{8}$/
 
 /** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine). [host]: where
  *  it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it. [rings]: whether
@@ -142,13 +146,16 @@ export class Needs {
 
   /** That agent asks in its pane. The same request again changes nothing; another takes its place. First heard with no dial
    *  or within PANE_SETTLE_MS of the first, it is none that just came: the core tells a dial that comes what is still
-   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). */
-  pane(agentId: string, requestId: string, text: string): void {
-    if (this.panes.get(agentId)?.request === requestId) return
-    const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
+   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). A
+   *  [kind] 'dialog' is a dialog the engine waits on (#5479): [text] is its fixed line. Whether it rang, came quiet, or
+   *  was held already: the devices count a dialog's ring by it. */
+  pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question'): 'rang' | 'quiet' | 'same' {
+    if (this.panes.get(agentId)?.request === requestId) return 'same'
+    const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
     const now = this.deps.now()
     const newAt = this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
     this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt })
+    return newAt === undefined ? 'quiet' : 'rang'
   }
 
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
