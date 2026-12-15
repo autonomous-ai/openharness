@@ -29,6 +29,21 @@ pub fn install_exits_app() -> bool {
     cfg!(windows)
 }
 
+/// Where the Windows installer moves harness-device.exe aside while an update writes the new one, beside it
+/// (`HARNESS_ASIDE` in windows/installer-hooks.nsh): one fixed name, so there is never more than one.
+pub const MOVED_ASIDE: &str = "harness-device.exe.old";
+
+/// Removes the harness-device.exe an update moved aside in `dir`, the folder the app runs from, which the installer
+/// deletes after the copy unless something still held it: so it stays no longer than the app's next start. None when
+/// it went or none was there; else the line to log, without the path.
+pub fn remove_moved_aside(dir: &Path) -> Option<String> {
+    match fs::remove_file(dir.join(MOVED_ASIDE)) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(format!("update: {MOVED_ASIDE} not removed ({})", error.kind())),
+    }
+}
+
 /// Whether this build updates itself: a release build that a release wrote its version into, on macOS, on Windows,
 /// and on Linux run as an AppImage, the one Linux form the updater replaces. A local `cargo tauri build` keeps the
 /// placeholder 0.0.0, which every published release outranks.

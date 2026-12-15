@@ -6,6 +6,17 @@
 !define HARNESS_OLD_VENDOR_KEY "Software\autonomous"
 !define HARNESS_OLD_PRODUCT_KEY "Software\autonomous\Harness Device"
 !define HARNESS_PRODUCT_KEY "Software\Autonomous Inc.\Harness Device"
+; The app's identifier and its exe, written out for the same reason: .onInstFailed below is a function, compiled here.
+; packaging.rs holds them to the app's own. HARNESS_ASIDE is where an update moves the exe aside, beside it, one at a
+; time (HARNESS_MOVE_MAIN_BINARY_ASIDE); the app removes it as it starts when the installer could not (update.rs).
+!define HARNESS_BUNDLE_ID "ai.autonomous.harness.device"
+!define HARNESS_EXE "harness-device.exe"
+!define HARNESS_ASIDE "harness-device.exe.old"
+
+; A file the installer cannot write fails the install, never skipped: its error box offers Retry and Cancel, and a
+; silent install answers Cancel, where the default, Ignore, went on without the file. So an update that moved
+; harness-device.exe aside either writes the new one or fails, and .onInstFailed puts the old one back.
+AllowSkipFiles off
 
 !macro HARNESS_MOVE_INSTALL_FOLDER
   Push $0
@@ -27,8 +38,8 @@ Function HarnessMoveInstallFolder
 FunctionEnd
 
 ; The macros below run where the template inserts NSIS_HOOK_PREINSTALL, in its Install section, after it has defined
-; MAINBINARYNAME, BUNDLEID and VERSION, declared $UpdateMode, and included FileFunc.nsh (GetOptions) and
-; Win\RestartManager.nsh (RestartManager_*): a macro's ${...} are read where it is inserted.
+; VERSION, declared $UpdateMode, and included FileFunc.nsh (GetOptions) and Win\RestartManager.nsh (RestartManager_*):
+; a macro's ${...} are read where it is inserted. HARNESS_LOG, which uses none of them, also runs in .onInstFailed.
 
 ; One line in the app's own log, as log.rs writes it: `<UTC time> <text>` in the UTC day's `app-YYYYMMDD.log`, in the
 ; folder the app logs to (its identifier's folder in the local app data, then `logs`). A file that cannot be opened
@@ -55,9 +66,9 @@ Var HarnessLogLine
   IntFmt $4 "%02d" $4
   IntFmt $5 "%02d" $5
   IntFmt $6 "%02d" $6
-  CreateDirectory "$LOCALAPPDATA\${BUNDLEID}\logs"
+  CreateDirectory "$LOCALAPPDATA\${HARNESS_BUNDLE_ID}\logs"
   ClearErrors
-  FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\logs\app-$1$2$3.log" a
+  FileOpen $0 "$LOCALAPPDATA\${HARNESS_BUNDLE_ID}\logs\app-$1$2$3.log" a
   ${IfNot} ${Errors}
     FileSeek $0 0 END
     FileWrite $0 "$1-$2-$3T$4:$5:$6Z $HarnessLogLine$\n"
@@ -127,7 +138,7 @@ Var HarnessLogLine
   StrCpy $8 0
   System::Alloc 52
   Pop $R7
-  !insertmacro HARNESS_FILE_ID "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro HARNESS_FILE_ID "$INSTDIR\${HARNESS_EXE}"
   StrCpy $R1 $R4
   StrCpy $R2 $R5
   StrCpy $R3 $R6
@@ -135,7 +146,7 @@ Var HarnessLogLine
     !insertmacro RestartManager_StartSession $R0
     ${If} $R0 != ""
       ; Sets $0: 0 is ERROR_SUCCESS.
-      !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${HARNESS_EXE}"
       ${If} $0 = 0
         ; First the count: ERROR_SUCCESS with none, ERROR_MORE_DATA with $2 needed. Then the list, into an array of that
         ; many, as RmGetList documents; a list grown in between answers ERROR_MORE_DATA again, and is foreign.
@@ -259,78 +270,100 @@ Var HarnessHeldArgument
   Pop $0
 !macroend
 
-; The updater starts this installer (/UPDATE) and then exits the app, so harness-device.exe can still be held, by the
-; app still exiting, when the template copies it: Restart Manager finds no app to end, and the copy's "Error opening
-; file for writing" dialog waits on a person (#5444). So an update first waits, every 250 ms for HARNESS_RELEASE_WAIT_MS
-; at most, but only while another process has the file open in a way that bars writing: it opens the file for writing,
-; sharing reading, as the copy does, and keeps waiting only on a sharing or lock violation (32, 33), which a process
-; that holds or runs the file causes. Any other failure, such as access denied on a read-only file, which the copy
-; handles by clearing the flag, ends the wait at once and the template carries on as before. Only an update waits: in
-; any other install a held file is an app that runs, which Restart Manager offers to end at once. A fresh install has no
-; file to wait on.
-; Still held past the wait, the holders are asked of Restart Manager itself (HARNESS_RM_HOLDERS_ARE_OURS). When every
-; process it lists is Harness Device, which runs from harness-device.exe hung or slow to exit, the template's Restart
-; Manager step that follows ends it, as it did before the wait, and the install goes on: one line says so. Held by
-; anything else, a process that is not ours or a holder Restart Manager does not list, or when it cannot tell, the
-; update fails with one coded line in the app's log and the old version left working: the old harness-device.exe is
-; untouched and, unless Harness Device still runs from it, started again with HARNESS_HELD_ARGUMENT, so the app, which
-; checks for updates as it starts, tries again once its wait for this version is over. It quits with no page or
-; dialog, so nothing waits on a person, and ends nothing. Every update that waited logs how long, to set the bound from.
+; The updater starts this installer (/UPDATE) and then exits the app, so harness-device.exe can be held when the
+; template copies it: by the app still exiting, or a moment after the app let go by a virus scanner, which opens a new
+; exe to read it. The copy's "Error opening file for writing" dialog then waits on a person (#5444). So an update first
+; moves the old harness-device.exe aside, to HARNESS_ASIDE beside it, and the copy writes a path nothing holds. A move
+; needs only that every process with the file open shares deleting, as a scanner does and as Windows does for a running
+; exe; on a holder that does not, MoveFileW fails with a sharing violation (32), the one error it gives for any open
+; without FILE_SHARE_DELETE.
+; It tries every 250 ms for HARNESS_RELEASE_WAIT_MS at most. Each pass:
+; - While Restart Manager lists Harness Device running from the file (HARNESS_RM_HOLDERS_ARE_OURS), it waits: the app is
+;   still exiting, and moved aside it would run on as the old version, while the new one, started after the install,
+;   would leave as a second copy (instance.rs).
+; - Else it moves the file aside, first deleting a HARNESS_ASIDE an earlier update left. Moved, the wait ends and one
+;   line says so. A sharing violation, or an old HARNESS_ASIDE that cannot be deleted, as one still in use, keeps it
+;   waiting.
+;   Any other error ends the wait, one line gives its code, and the template carries on as before the move.
+; Past the wait, held by Harness Device alone, hung or slow to exit, the template's Restart Manager step that follows
+; ends it, as it did before the move, and the install goes on: one line says so. Held by anything else, a process that
+; is not ours or a holder Restart Manager does not list, the update fails with one coded line in the app's log and the
+; old version left working: harness-device.exe is untouched and, unless Harness Device still runs from it, started again
+; with HARNESS_HELD_ARGUMENT, so the app, which checks for updates as it starts, tries again once its wait for this
+; version is over. It quits with no page or dialog, so nothing waits on a person, and ends nothing; NSIS runs no
+; .onInstFailed after Quit, and none is needed, as nothing was moved. Every update that waited logs how long, to set the
+; bound from. Only an update moves the file: in any other install a held file is an app that runs, which Restart
+; Manager offers to end at once. A fresh install has no file to move.
 !define HARNESS_RELEASE_WAIT_MS 30000
-!macro HARNESS_WAIT_FOR_MAIN_BINARY
+; 1 from the move until the copy is in place (NSIS_HOOK_POSTINSTALL): what .onInstFailed puts back.
+Var HarnessMovedAside
+!macro HARNESS_MOVE_MAIN_BINARY_ASIDE
   ${If} $UpdateMode = 1
-  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\${HARNESS_EXE}"
     Push $0
     Push $1
     Push $2
     Push $3
     Push $4
-    System::Call 'kernel32::GetTickCount() i .r1'
+    Push $5
+    Push $6
+    ; $5 the start, $2 the passes that waited, and $4 how the wait ended: 0 it ran out, 1 moved, 2 another error, $6.
+    System::Call 'kernel32::GetTickCount() i .r5'
     StrCpy $2 0
     StrCpy $4 0
     ${Do}
-      ; GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING; ?e pushes GetLastError.
-      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x40000000, i 1, p 0, i 3, i 0, p 0) p .r0 ?e'
-      Pop $3
-      ${If} $0 P<> -1
-        System::Call 'kernel32::CloseHandle(p r0)'
-        StrCpy $4 1
-        ${Break}
-      ${EndIf}
-      ; No sharing or lock violation, so no process holds the file: the copy meets this error as it did before.
-      ${If} $3 <> 32
-      ${AndIf} $3 <> 33
-        StrCpy $4 1
-        ${Break}
+      ; $0 is 1 when Harness Device alone holds the file, $1 when it runs from it at all.
+      !insertmacro HARNESS_RM_HOLDERS_ARE_OURS
+      ${If} $1 = 0
+        ${If} ${FileExists} "$INSTDIR\${HARNESS_ASIDE}"
+          Delete "$INSTDIR\${HARNESS_ASIDE}"
+        ${EndIf}
+        ${IfNot} ${FileExists} "$INSTDIR\${HARNESS_ASIDE}"
+          ; ?e pushes GetLastError.
+          System::Call 'kernel32::MoveFileW(w "$INSTDIR\${HARNESS_EXE}", w "$INSTDIR\${HARNESS_ASIDE}") i .r3 ?e'
+          Pop $6
+          ${If} $3 <> 0
+            StrCpy $4 1
+            ${Break}
+          ${EndIf}
+          ${If} $6 <> 32
+            StrCpy $4 2
+            ${Break}
+          ${EndIf}
+        ${EndIf}
       ${EndIf}
       ${IfThen} $2 = 0 ${|} DetailPrint "Waiting for Harness Device to close" ${|}
       IntOp $2 $2 + 1
       System::Call 'kernel32::GetTickCount() i .r3'
-      IntOp $3 $3 - $1
+      IntOp $3 $3 - $5
       ${IfThen} $3 >= ${HARNESS_RELEASE_WAIT_MS} ${|} ${Break} ${|}
       Sleep 250
     ${Loop}
     ${If} $2 > 0
       System::Call 'kernel32::GetTickCount() i .r3'
-      IntOp $3 $3 - $1
-      !insertmacro HARNESS_LOG "update: waited $3 ms for ${MAINBINARYNAME}.exe"
+      IntOp $3 $3 - $5
+      !insertmacro HARNESS_LOG "update: waited $3 ms for ${HARNESS_EXE}"
     ${EndIf}
-    ; $3 is the wait's length: it ran out, so it waited.
-    ${If} $4 = 0
-      !insertmacro HARNESS_RM_HOLDERS_ARE_OURS
-      ${If} $0 = 1
-        !insertmacro HARNESS_LOG "update: ${MAINBINARYNAME}.exe still runs after $3 ms; left to Restart Manager"
-      ${Else}
-        !insertmacro HARNESS_LOG "update: install failed: ${MAINBINARYNAME}.exe held (code update-held)"
-        ; From Restart Manager's list, as above: a second Harness Device leaves the one still running (instance.rs).
-        ${If} $1 = 0
-          !insertmacro HARNESS_HELD_ARGUMENT
-          nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$HarnessHeldArgument"
-        ${EndIf}
-        SetErrorLevel 2
-        Quit
+    ${If} $4 = 1
+      StrCpy $HarnessMovedAside 1
+      !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} moved aside"
+    ${ElseIf} $4 = 2
+      !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} not moved aside (error $6)"
+    ; The wait ran out, so $3 is its length; $0 and $1 are from its last pass.
+    ${ElseIf} $0 = 1
+      !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} still runs after $3 ms; left to Restart Manager"
+    ${Else}
+      !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} held (code update-held)"
+      ; A second Harness Device leaves the one still running (instance.rs).
+      ${If} $1 = 0
+        !insertmacro HARNESS_HELD_ARGUMENT
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${HARNESS_EXE}" "$HarnessHeldArgument"
       ${EndIf}
+      SetErrorLevel 2
+      Quit
     ${EndIf}
+    Pop $6
+    Pop $5
     Pop $4
     Pop $3
     Pop $2
@@ -341,7 +374,7 @@ Var HarnessHeldArgument
 
 ; A silent (/S) install runs no .onGUIInit. The section has already made the output folder from $INSTDIR: when the move
 ; changes it, the output folder follows and the one made, still empty, goes (RMDir removes no folder with files). Then
-; an update waits for harness-device.exe, above.
+; an update moves harness-device.exe aside, above.
 !macro NSIS_HOOK_PREINSTALL
   Push $0
   StrCpy $0 $INSTDIR
@@ -351,5 +384,46 @@ Var HarnessHeldArgument
     RMDir $0
   ${EndIf}
   Pop $0
-  !insertmacro HARNESS_WAIT_FOR_MAIN_BINARY
+  !insertmacro HARNESS_MOVE_MAIN_BINARY_ASIDE
 !macroend
+
+; The copy is in place: with AllowSkipFiles off, one that failed has failed the install before this. The old
+; harness-device.exe goes, or an earlier one any install finds there; one still in use stays for the app's next start,
+; which removes it (update.rs).
+!macro NSIS_HOOK_POSTINSTALL
+  StrCpy $HarnessMovedAside 0
+  Delete "$INSTDIR\${HARNESS_ASIDE}"
+!macroend
+
+; An install that fails after the update moved harness-device.exe aside, at the copy or after it, puts the old one back,
+; so a person is never left without the app. NSIS runs this when a section aborts, as the copy's Cancel and the
+; template's Abort do: a silent install as it ends, any other once the person closes the page that says it failed. One
+; MoveFileExW with MOVEFILE_REPLACE_EXISTING puts it back over a new harness-device.exe, whole or partial, when there is
+; one. That one still held, as by whatever failed the copy, it tries again every 250 ms for HARNESS_PUT_BACK_WAIT_MS at
+; most, then says it could not, with a code: a HARNESS_ASIDE gone is such a failure too.
+!define HARNESS_PUT_BACK_WAIT_MS 5000
+Function .onInstFailed
+  ${If} $HarnessMovedAside = 1
+    Push $0
+    Push $1
+    Push $2
+    System::Call 'kernel32::GetTickCount() i .r1'
+    ${Do}
+      System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${HARNESS_ASIDE}", w "$INSTDIR\${HARNESS_EXE}", i 1) i .r0'
+      ${IfThen} $0 <> 0 ${|} ${Break} ${|}
+      System::Call 'kernel32::GetTickCount() i .r2'
+      IntOp $2 $2 - $1
+      ${IfThen} $2 >= ${HARNESS_PUT_BACK_WAIT_MS} ${|} ${Break} ${|}
+      Sleep 250
+    ${Loop}
+    ${If} $0 <> 0
+      StrCpy $HarnessMovedAside 0
+      !insertmacro HARNESS_LOG "update: install failed; ${HARNESS_EXE} put back"
+    ${Else}
+      !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} not put back (code update-put-back)"
+    ${EndIf}
+    Pop $2
+    Pop $1
+    Pop $0
+  ${EndIf}
+FunctionEnd
