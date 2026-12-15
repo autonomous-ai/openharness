@@ -61,8 +61,9 @@ const windowsIt = process.platform === "win32" ? it : it.skip;
 // 15 jobs): a whole fixture takes 0.6 to 1.2 s at the median and 5.9 s at the slowest, which waits 5 s on purpose.
 // Started: PowerShell up and the script parsed, a fraction of the median. Finished: the old 15 s bound on the whole run.
 const BOUNDS = { startMs: 5_000, finishMs: 15_000, exitMs: 5_000 };
-// A stall's bounds, its evidence (10 s) and ending its tree (10 s) all fit.
-const FIXTURE_TEST_MS = 45_000;
+// So a stall fails with its own line, not the test's timeout: its bounds (20 s at most), its evidence (10 s), ending its
+// tree (10 s) and the cleanup's two taskkills (5 s each) all fit.
+const FIXTURE_TEST_MS = 60_000;
 const fixtures = new PhasedRunner({
   bounds: BOUNDS,
   onStall: async (pid) => { console.log(await windowsStallEvidence(pid)) },

@@ -87,9 +87,17 @@ export function runPhased(file: string, args: string[], { bounds, env, onStall }
       if (stall === null) times.exit = at();
       resolve({ status, stdout: withoutPhaseLines(stdout), stderr, stall, times });
     };
-    child.once("error", () => settle(null));
+    child.once("error", (error) => { stderr += `${error.message}\n`; settle(null) });
     child.once("close", (code) => settle(code));
   });
+}
+
+/**
+ * Evidence without command lines or window titles (#5444): Defender's detections quote the command line they caught
+ * (`CmdLine:_...`), and tasklist's last CSV column is a console's title, which cmd.exe sets to the command it runs.
+ */
+export function redacted(text: string): string {
+  return text.replace(/CmdLine:[^\r\n]*/g, "CmdLine: (left out)").replace(/^((?:"[^"]*",){7}"[^"]*"),.*$/gm, "$1");
 }
 
 /** A section of evidence, no longer than [max] characters. */
@@ -117,6 +125,8 @@ export class PhasedRunner {
     const result = await runPhased(file, args, {
       bounds, env,
       onStall: async (pid, stall) => {
+        // Refused from the stall on, not from the end of the run: ending a stuck PowerShell may itself not end.
+        if (stall === "start") this.refused = stallLine(stall, bounds);
         if (this.asked || !onStall) return;
         this.asked = true;
         await onStall(pid, stall);
@@ -124,9 +134,7 @@ export class PhasedRunner {
     });
     this.seen.push(result.times);
     if (result.stall === null) return result;
-    const line = stallLine(result.stall, bounds);
-    if (result.stall === "start") this.refused = line;
-    throw new Error(`${line}${result.stderr ? `\n${capped(result.stderr, 2_000)}` : ""}`);
+    throw new Error(`${stallLine(result.stall, bounds)}${result.stderr ? `\n${capped(result.stderr, 2_000)}` : ""}`);
   }
 
   /** Each phase's slowest and median time over the runs so far, in ms: what the bounds are sized from. */
@@ -154,8 +162,10 @@ const SECTION_CHARS = 6_000;
 function answer(title: string, file: string, args: readonly string[]): Promise<string> {
   return new Promise((done) => {
     execFile(file, [...args], { timeout: EVIDENCE_MS, windowsHide: true, maxBuffer: 1 << 20, encoding: "utf8" }, (error, stdout, stderr) => {
-      const said = `${stdout}${stderr}`.trim();
-      const why = error ? ` (${(error as NodeJS.ErrnoException).code ?? (error.killed ? `no answer in ${EVIDENCE_MS} ms` : `exit ${error.code}`)})` : "";
+      const said = redacted(`${stdout}${stderr}`.trim());
+      // A string code is the spawn's or the buffer's; else killed is the timeout's, and a number the exit status.
+      const why = !error ? "" : typeof error.code === "string" ? ` (${error.code})`
+        : error.killed ? ` (no answer in ${EVIDENCE_MS} ms)` : ` (exit ${error.code})`;
       done(`---- ${title}${why}\n${capped(said, SECTION_CHARS)}`);
     });
   });
@@ -164,8 +174,8 @@ function answer(title: string, file: string, args: readonly string[]): Promise<s
 /**
  * What the job log says when a fixture stalls on Windows, so the next occurrence names its cause (#5444): Defender's
  * state and its events of the last 10 minutes (its real-time scan reads every script PowerShell runs), and the stuck
- * child's process tree. Names, ids, times and Defender's own text only: no command line, which can carry a token. Each
- * section is bounded in time and size; asked at once, as PowerShell itself may be what is stuck.
+ * child's process tree. Names, ids, times and Defender's own text only: no command line or window title, which can carry
+ * a token (redacted). Each section is bounded in time and size; asked at once, as PowerShell itself may be what is stuck.
  */
 export async function windowsStallEvidence(pid: number): Promise<string> {
   const system32 = join(process.env.SystemRoot || "C:\\Windows", "System32");
