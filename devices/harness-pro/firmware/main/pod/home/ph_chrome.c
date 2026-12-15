@@ -45,7 +45,7 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
     if (st == POD_ASKING) return POD_SCENE_ASK;
     if (st == POD_OFFLINE) return POD_SCENE_REST;
     const pod_unread_t *u = pod_model_unread_find(m, a->id);
-    if (a->failed || (u && u->kind == POD_UNREAD_FAILED)) return POD_SCENE_REST;
+    if (pod_model_turn_failed(m, a)) return POD_SCENE_REST;
     return ph_has_recap(a) || (u && u->kind == POD_UNREAD_FINISHED) ? POD_SCENE_RELAX : POD_SCENE_REST;
 }
 

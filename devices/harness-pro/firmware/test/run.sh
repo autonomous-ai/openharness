@@ -20,6 +20,7 @@ python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out
 python3 "$fw/scripts/gen_ph_spark.py" --check   # the voice sparkle baked from the round's glyph
 python3 "$fw/scripts/gen_app_icons.py" --check   # app icons baked from .github/assets/apps
 python3 "$fw/scripts/gen_pro_codex.py" --check
+python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 python3 "$here/test_pro_codex.py"
 python3 "$fw/scripts/gen_pro_ask.py" --check   # the asking look: the "?" bubble and Claude's raised hand
 python3 "$here/test_pro_ask.py"
@@ -147,6 +148,10 @@ done
 # hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
 cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
 "$out/test_hello_pace"
+# config_store: the settings held in RAM and their NVS commits coalesced, on a fake NVS that counts them (#5477).
+# Its fake NVS is in host_nvs/, not host_esp/: the Eye's builds take host_esp/ for theirs, and read no NVS.
+cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
+"$out/test_config_store"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.

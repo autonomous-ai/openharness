@@ -20,6 +20,7 @@
 #include "audio/pro_recorder.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/pod_wake.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
@@ -46,7 +47,6 @@
 
 static const char *TAG = "pro";
 
-#define IDLE_SLEEP_MS 300000u       // no touch for this long and the screen sleeps (R / P25)
 #define HEARTBEAT_MS 60000u
 #define FX_MAX 4                    // effects queued under the lock until leave()
 #define SCROLL_MAX 16               // recap-scroll reports queued by the touch task
@@ -110,6 +110,7 @@ static atomic_bool s_updating, s_painted;   // a firmware image is being written
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
 static atomic_uint s_last_activity;
+static atomic_uint s_asleep_since;   // when the glass last went dark: its timed wake counts from here (#5465)
 // The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
 // drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
 static uint32_t s_touch_ms;
@@ -1004,12 +1005,20 @@ void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 void pro_app_sleep(void)
 {
     if (atomic_load(&s_updating)) return;   // the glass stays lit while an image is written (owner, 2026-10-11)
+    atomic_store(&s_asleep_since, ms());
     if (atomic_exchange(&s_asleep, true)) return;
     if (s_renderer) xTaskNotifyGive(s_renderer);
 }
 
 void pro_app_wake(void)
 {
+    // A wake by a person or an alert ends a timed wake's rest screen (#5465), the glass already lit or not.
+    pro_app_lock();
+    if (pod_ui_resting(&s_pod)) {
+        pod_ui_rest_end(&s_pod);
+        change();
+    }
+    pro_app_unlock();
     if (!atomic_exchange(&s_asleep, false)) return;
     pro_app_bump_activity();
     atomic_store(&s_force_frame, true);
@@ -1027,7 +1036,8 @@ static bool s_button_woke;   // under the lock: the press in progress woke the s
 void pro_app_button_press(void)
 {
     pro_app_lock();
-    s_button_woke = pro_app_asleep();
+    // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass.
+    s_button_woke = pro_app_asleep() || pod_ui_resting(&s_pod);
     if (s_button_woke) pro_app_wake();
     else pro_app_bump_activity();
     const bool updating = pod_ui_updating(&s_pod);
@@ -1156,6 +1166,27 @@ static void frames_log(const frame_stats_t *w)
     ESP_LOGI(TAG, "%s", line);
 }
 
+void pro_app_glass_tick(void)
+{
+    switch (pod_wake_due(pro_app_asleep(), ms(), atomic_load(&s_last_activity), atomic_load(&s_asleep_since))) {
+        case POD_WAKE_SLEEP:
+            pro_app_lock();
+            // A touch may have refreshed the activity while we waited for the lock: do not act on the stale reading.
+            if (pod_wake_due(false, ms(), atomic_load(&s_last_activity), 0) == POD_WAKE_SLEEP) pro_app_sleep();
+            pro_app_unlock();
+            break;
+        case POD_WAKE_TIMED:
+            pro_app_wake();
+            pro_app_lock();
+            pod_ui_timed_wake(&s_pod);
+            change();
+            pro_app_unlock();
+            ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");
+            break;
+        case POD_WAKE_STAY: break;
+    }
+}
+
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
 {
     static uint32_t last;
@@ -1172,7 +1203,7 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
-    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu msg_bad=%lu msg_unknown=%lu%s%s",
+    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
              (unsigned long)(now / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)frames,
@@ -1181,7 +1212,8 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.isr_rx, (unsigned long)link.ring_drop, (unsigned long)pro_cable_seq_gaps(),
              (unsigned long)link.rx_bytes, (unsigned long)link.frames_ok, (unsigned long)link.corrupt_frames,
              (unsigned long)link.discarded_bytes, (unsigned long)link.dropped_logs, (unsigned long)link.expired,
-             (unsigned long)link.expired_late, (unsigned long)bad, (unsigned long)unknown,
+             (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
+             (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
     ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
     frame_stats_t done;
@@ -1235,12 +1267,11 @@ static void render_task(void *arg)
             front ^= 1;
             painted = false;
         }
-        if (on && ms() - atomic_load(&s_last_activity) > IDLE_SLEEP_MS) {
-            pro_app_lock();
-            // A touch may have refreshed the activity while we waited for the lock: do not act on the stale reading.
-            if (ms() - atomic_load(&s_last_activity) > IDLE_SLEEP_MS) pro_app_sleep();
-            pro_app_unlock();
-        }
+        pro_app_glass_tick();
+        // The awake minutes of each hour (#5465's measure: about 5 before the timed wakes, 20 with them, with nobody there).
+        static pod_wake_hour_t awake_hour;
+        unsigned awake_min;
+        if (pod_wake_hour(&awake_hour, !pro_app_asleep(), ms(), &awake_min)) ESP_LOGI(TAG, "glass: awake %u min in the last hour", awake_min);
         heartbeat(frames, raster_max_us, frame_max_us);
         // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
         const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;

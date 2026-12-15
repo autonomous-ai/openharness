@@ -202,6 +202,12 @@ bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len)
 }
 static uint32_t link_corrupt;
 void cable_link_counters(uint32_t *c, uint32_t *d) { *c = link_corrupt; *d = 0; }
+static int updates_sent;   // re-asks the reader's send queue may shed (#5472)
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len)
+{
+    updates_sent++;
+    return cable_link_send(type, payload, len);
+}
 static int nowait_sent;
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len)
 {
@@ -265,6 +271,7 @@ bool config_load_muted(void) { return cfg_muted; }
 bool config_save_muted(bool m) { cfg_muted = m; return true; }
 void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "%s", cfg_lang); }
 bool config_save_voicelang(const char *l) { snprintf(cfg_lang, sizeof cfg_lang, "%s", l); return true; }
+void config_store_tick(void) {}
 void pro_app_set_brightness(uint8_t level) { panel_level = level; }
 
 // ---- fw_update recorders: this test is about ROUTING, so fw_update.c is not linked (its own test covers the logic) ----
@@ -713,8 +720,11 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"ping\"}");
     CHECK(nsent == 1 && strstr(sent[0], "pong"));
     reset();
+    updates_sent = 0;
     feed("{\"t\":\"agent.updated\",\"agentId\":\"a\"}");
-    CHECK(nsent == 1 && strstr(sent[0], "agents.list"));
+    CHECK(nsent == 1 && strstr(sent[0], "agents.list") && updates_sent == 1);   // a re-ask: sheddable
+    feed("{\"t\":\"ping\"}");
+    CHECK(nsent == 2 && updates_sent == 1);   // the pong is awaited: never shed
 
     // machines: an identical list is not re-delivered; an update that changes a row is.
     reset();
@@ -1202,9 +1212,11 @@ static void link_resync_with(const char *welcome_json, bool new_daemon)
     feed(welcome_json); reset();
     now_us += 10000 * 1000;   // clear the previous window
     pro_cable_tick(NULL); CHECK(nsent == 0);                  // counter unchanged
+    updates_sent = 0;
     link_corrupt++; pro_cable_tick(NULL);
-    if (new_daemon) CHECK(nsent == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}"));
-    else CHECK(nsent == 2 && strstr(sent[0], "swarms.list") && strstr(sent[1], "agents.list"));
+    // `resync` names the seqs to replay, so it is never shed; the old refresh is two re-asks.
+    if (new_daemon) CHECK(nsent == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}") && updates_sent == 0);
+    else CHECK(nsent == 2 && strstr(sent[0], "swarms.list") && strstr(sent[1], "agents.list") && updates_sent == 2);
     const int per = nsent;
     reset(); link_corrupt++; now_us += 1999 * 1000; pro_cable_tick(NULL); CHECK(nsent == 0);
     now_us += 1000 * 1000; pro_cable_tick(NULL);               // past 2 s: the pending loss is answered

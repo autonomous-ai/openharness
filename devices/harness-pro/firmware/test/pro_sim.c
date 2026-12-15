@@ -210,6 +210,7 @@ static bool link_write(uint8_t type, const uint8_t *payload, size_t len)
 }
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_host_present(void) { return g_host; }
 bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }
@@ -311,6 +312,7 @@ bool config_load_muted(void) { return g_muted; }
 bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
+void config_store_tick(void) {}
 
 // No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)
