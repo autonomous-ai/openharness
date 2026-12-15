@@ -9,6 +9,7 @@ const program = vi.hoisted(() => ({ gh: (): Promise<string> => Promise.resolve('
 vi.mock('../lib/gitOnPath.js', async (original) => ({ ...await original<object>(), ghPath: () => program.gh() }))
 
 import { markerLabel, markerName } from './sharedDirectory.js'
+import type { MessageError } from './model.js'
 import { createTaskReader, TASKS_FAILED_MS, TASKS_FRESH_MS, type Run } from './tasks.js'
 
 const ID = 'a'.repeat(24)
@@ -278,12 +279,33 @@ describe('Tasks search', () => {
       expect((await reason(createTaskReader(failing(error))(ID))).startsWith(`${code}: `)).toBe(true)
     })
 
-    it('any other failure is GH_FAILED with the first 200 characters of stderr, cleaned', async () => {
-      const text = await reason(createTaskReader(failing({ code: 1, stderr: `\x1b[31mbad${'y'.repeat(300)}` }))(ID))
-      expect(text).toBe(`GH_FAILED: [31mbad${'y'.repeat(193)}`)
-      expect(await reason(createTaskReader(failing({ code: 1, stderr: '' }))(ID))).toBe('GH_FAILED: gh failed.')
-      expect(await reason(createTaskReader(failing({ code: 1 }))(ID))).toBe('GH_FAILED: gh failed.')
-      expect(await reason(createTaskReader(failing(undefined))(ID))).toBe('GH_FAILED: gh failed.')
+    it('any other failure is GH_FAILED, never gh\'s own words: its exit code when it has one (#5378)', async () => {
+      const OUTSIDE = 'OUTSIDE-WORDS-5378 <b>x</b>\n    at handler (/srv/gh.js:1:1)'
+      const told = async (error: unknown) => createTaskReader(failing(error))(ID).then(() => null, (e: MessageError) => e)
+      for (const [error, count] of [[{ code: 1, stderr: `\x1b[31m${OUTSIDE}` }, 1], [{ code: 4, stderr: OUTSIDE }, 4], [{ code: 1, stderr: '' }, 1], [{ code: 2 }, 2]] as const) {
+        expect(await told(error)).toMatchObject({ code: 'GH_FAILED', kind: 'gh_failed_exit',
+          message: `gh failed (exit ${count}). Run the same gh command yourself to see why.` })
+      }
+      // Killed by a signal other than the timeout's, a spawn error, or nothing at all: gh gave no exit code.
+      for (const error of [{ signal: 'SIGTERM', code: null, stderr: OUTSIDE }, { code: 'EACCES', stderr: OUTSIDE }, { stderr: OUTSIDE }, { code: 1.5 }, undefined]) {
+        expect(await told(error)).toMatchObject({ code: 'GH_FAILED', kind: 'GH_FAILED', message: 'gh failed. Run the same gh command yourself to see why.' })
+      }
+      for (const error of [{ code: 1, stderr: OUTSIDE }, { stderr: OUTSIDE }]) {
+        const e = await told(error)
+        expect(JSON.stringify({ ...e, message: e!.message })).not.toContain('OUTSIDE-WORDS')
+      }
+    })
+
+    it('each gh failure is told by its kind in the messages table, its code kept (#5378)', async () => {
+      const told = async (read: Promise<unknown>) => read.then(() => null, (e: MessageError) => ({ code: e.code, kind: e.kind }))
+      expect(await told(createTaskReader(failing({ code: 'ENOENT' }))(ID))).toEqual({ code: 'GH_MISSING', kind: 'GH_MISSING' })
+      expect(await told(createTaskReader(failing({ code: 1, stderr: 'gh auth login' }))(ID))).toEqual({ code: 'GH_SIGNED_OUT', kind: 'GH_SIGNED_OUT' })
+      expect(await told(createTaskReader(failing({ code: 1, stderr: 'HTTP 429' }))(ID))).toEqual({ code: 'RATE_LIMITED', kind: 'gh_rate_limited' })
+      expect(await told(createTaskReader(failing({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true }))(ID))).toEqual({ code: 'GH_FAILED', kind: 'gh_too_much' })
+      expect(await told(createTaskReader(failing({ killed: true }))(ID))).toEqual({ code: 'TIMEOUT', kind: 'gh_timeout' })
+      expect(await told(createTaskReader(async () => ({ stdout: 'not json' }))(ID))).toEqual({ code: 'GH_FAILED', kind: 'gh_unreadable' })
+      expect(await told(createTaskReader(async () => ({ stdout: '{"a":1}' }))(ID))).toEqual({ code: 'GH_FAILED', kind: 'gh_unreadable' })
+      expect(await told(createTaskReader(gh([]).run)('a b'))).toEqual({ code: 'NOT_SHARED', kind: 'not_a_shared_tab' })
     })
 
     it('a search that answers with something that is not a list of rows is GH_FAILED', async () => {
@@ -361,7 +383,7 @@ describe('Tasks search', () => {
 
   it('the default runner refuses to start gh under a test runner, whatever the caller', async () => {
     vi.stubEnv('VITEST', 'true')
-    expect(await reason(createTaskReader()(ID))).toMatch(/^GH_FAILED: The real gh is not run in tests\./)
+    expect(await reason(createTaskReader()(ID))).toBe('GH_FAILED: gh failed. Run the same gh command yourself to see why.')
     expect(child.execFile).not.toHaveBeenCalled()
   })
 

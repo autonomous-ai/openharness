@@ -9,6 +9,8 @@ import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { parseRoster, type SignedRoster } from '../messages/roster.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from '../messages/messageLines.js'
 import type { AgentMessages, MessagesOptions } from '../messages/service.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -316,7 +318,9 @@ describe('Agent Messages in its own process', () => {
     const { options, api } = setup()
     options.onConnected!(core({ account: { error: 'UNKNOWN_QUERY' }, tab_key: { error: 'UNKNOWN_QUERY' } }).connection)
     await flush()
-    await expect(api().account.identity()).rejects.toMatchObject({ code: 'DAEMON_TOO_OLD', message: CORE_TOO_OLD_TEXT })
+    // Its line is the messages table's, by its kind (#5378).
+    await expect(api().account.identity()).rejects.toMatchObject({ code: 'DAEMON_TOO_OLD', kind: 'DAEMON_TOO_OLD', message: CORE_TOO_OLD_TEXT })
+    expect(CORE_TOO_OLD_TEXT).toBe(lineOf(MESSAGE_LINES, 'DAEMON_TOO_OLD'))
     // The key's refusal names the core, as a key's own refusal names why: a signature, a hello, this machine's key.
     await expect(api().account.tabKey.publicKey()).rejects.toThrow(CORE_TOO_OLD_TEXT)
     const link = { sharedTabId: 'a1b2c3d4e5f6a1b2c3d4e5f6', machineId: 'bob-mini', peerPub: 'UEVFUg==' }
