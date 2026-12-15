@@ -86,6 +86,21 @@ fn the_windows_installer_hooks_call_no_plugin_of_tauris() {
     assert!(!file("windows/installer-hooks.nsh").contains("nsis_tauri_utils::"));
 }
 
+/// A start of the old app that fails is seen (#5444): NSIS's Exec only sets the error flag, which nothing read, so a
+/// held update's relaunch that never ran left no trace. The hooks start it with CreateProcessW, which returns once the
+/// process exists, and log one line either way, a failure with Windows' error and a code.
+#[test]
+fn the_windows_installer_hooks_log_whether_the_old_app_started() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let start = &hooks[hooks.find("!macro HARNESS_START_HELD").unwrap()..];
+    let start = &start[..start.find("!macroend").unwrap()];
+    assert!(start.contains("System::Call 'kernel32::CreateProcessW("));
+    assert!(start.contains("!insertmacro HARNESS_LOG \"update: started the old app\""));
+    assert!(start.contains("did not start (error $"));
+    assert!(start.contains("(code update-start-failed)\""));
+    assert!(!hooks.lines().any(|line| line.trim_start().starts_with("Exec")));
+}
+
 /// Tauri's template declares its variables, as $UpdateMode, only after it includes the hooks, so .onInstFailed,
 /// compiled at the include, would read one as plain text, never 1 (#5444): it reads only the hooks' own.
 #[test]

@@ -87,6 +87,31 @@ class WaitForScopeTests(unittest.TestCase):
                 self.assertIsNone(re.search(rf"\${name.lower()}\b|-{name.lower()}\b", rest))
 
 
+class RelaunchTests(unittest.TestCase):
+    def test_every_relaunch_with_update_held_expects_the_hooks_start_line_once(self):
+        # The hook logs whether it started the old app (HARNESS_START_HELD): a relaunch that never ran left no trace
+        # before (#5444). So each check of a relaunch with --update-held expects its line, once.
+        text = WINDOWS_PS1.read_text()
+        # Every function of more than one line.
+        names = re.findall(r"(?m)^function ([\w-]+)(?:\([^\n]*\))? \{\n", text)
+        checked = [name for name in names if "-cnotmatch '\\s--update-held=" in function(name)]
+        self.assertEqual(
+            sorted(checked), ["Full-Disk-Checks", "Held-Again-Checks", "Put-Back-Checks", "Refused-Checks", "Update-Checks"]
+        )
+        for name in checked:
+            with self.subTest(function=name):
+                self.assertIn("if ((Times-Logged $STARTED_LINE) -ne 1) {", function(name))
+
+    def test_a_refused_relaunch_that_fails_says_whether_the_hook_started_it(self):
+        # No 0.0.1 after the refused update could be a start that failed, or one that died at once: the failure names
+        # the hook's start line and every harness-device process.
+        refused = function("Refused-Checks")
+        wait = refused.index("if (-not (Wait-For { (Our-Apps).Count -gt 0 })) {")
+        failed = refused[wait : refused.index("}\n", refused.index("Fail ", wait))]
+        self.assertIn("$(Start-Lines)", failed)
+        self.assertIn("$(Device-Processes)", failed)
+
+
 class QuietInstallTests(unittest.TestCase):
     def test_every_installer_run_as_the_updater_runs_it_is_quiet(self):
         # The updater runs its installer quiet (/S, tauri.conf.json): a passive one (/P) shows NSIS's boxes, which wait

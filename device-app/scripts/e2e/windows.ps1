@@ -74,6 +74,10 @@ $PUT_BACK_LINE = 'update: install failed; harness-device.exe put back (code upda
 # The hook's line when the move aside failed with an error that is no hold, here access denied (5): the update ends
 # there, as a held one does, and never writes the old harness-device.exe in place.
 $MOVE_DENIED_LINE = 'update: install failed: harness-device.exe not moved aside (error 5) (code update-move-failed)'
+# The hook's line each time it starts the old harness-device.exe again with --update-held (HARNESS_START_HELD), and
+# either of its lines, the start or the failed one with Windows' error.
+$STARTED_LINE = 'update: started the old app'
+$START_LINES = '^update: (started the old app|the old app did not start \(error \d+\) \(code update-start-failed\))$'
 # The line an install that failed with nothing moved aside logged before the update ended at a failed move (#5444): no
 # install logs it now.
 $FAILED_LINE = 'update: install failed (code update-install-failed)'
@@ -1279,6 +1283,25 @@ function Times-Of([string]$line) {
     })
 }
 
+# This launch's lines of the hook starting the old app again, for a failure to say whether it did.
+function Start-Lines {
+  $said = @(Run-Log | Where-Object { $_ -cmatch $START_LINES })
+  if ($said.Count) { "the log says: $($said -join ', ')" } else { 'the log has no start line of the hook' }
+}
+
+# Every harness-device process running now, of any folder, by image name and id only, never its path, and whether it
+# runs from this install's file: for a failure to say whether the app ran at all.
+function Device-Processes {
+  $ours = @(Our-Apps | ForEach-Object { $_.Id })
+  $running = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'harness-device%'" -ErrorAction SilentlyContinue)
+  if (-not $running.Count) { return 'no harness-device process runs' }
+  $named = @($running | ForEach-Object {
+      $whose = if ($ours -contains [int]$_.ProcessId) { 'this install' } else { 'not this install' }
+      "$($_.Name) $($_.ProcessId) ($whose)"
+    })
+  "running: $($named -join ', ')"
+}
+
 # This launch's waits on harness-device.exe, in ms, as the hook logs them.
 function Waits { @(Run-Log | ForEach-Object { if ($_ -cmatch $WAITED_LINE) { [int]$Matches[1] } }) }
 # This launch's lines of the hook ending Harness Device itself, still running from the file at the end of the wait.
@@ -1369,6 +1392,7 @@ function Update-Checks {
     Fail "the first installer starts 0.0.1 again with the one argument --update-held=0.0.2,1, not: $line"
   }
   if (-not (Wait-For { Logged $APP_HELD_1 } (& $left))) { Fail "0.0.1, started again, logs $APP_HELD_1" }
+  if ((Times-Logged $STARTED_LINE) -ne 1) { Fail "the first installer logs $STARTED_LINE once: $(Start-Lines)" }
   Ok "the first installer starts 0.0.1 again with --update-held=0.0.2,1, and it logs $APP_HELD_1"
   if (-not (Wait-For { (Times-Logged 'update: found 0.0.2') -ge 2 } (& $left))) {
     Fail '0.0.1 runs again and logs update: found 0.0.2'
@@ -1588,6 +1612,9 @@ function Full-Disk-Checks {
     Fail "the installer starts the 0.0.1 it put back on the full disk with --update-held=0.0.2,1, not: $line"
   }
   if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, put back on the full disk and started again, logs $APP_HELD_1" }
+  if ((Times-Logged $STARTED_LINE) -ne 1) {
+    Fail "the installer on the full disk logs $STARTED_LINE once: $(Start-Lines)"
+  }
   Ok "a full disk: the quiet installer ends by itself in $took ms, exits 2, puts 0.0.1 back, logs $PUT_BACK_LINE and starts it again"
   if (-not (Remove-Disk)) { Fail "the test removes its virtual disk: diskpart said $script:diskpartSaid" }
   # The uninstall keeps the install folder under the product's key, which is the disk's: 0.0.1 is next installed in its
@@ -1701,6 +1728,7 @@ function Held-Again-Checks([string]$holderExe) {
   if ($line -cnotmatch '\s--update-held=0\.0\.2,5$') {
     Fail "the installer given try 4 starts the app with the one argument --update-held=0.0.2,5, not: $line"
   }
+  if ((Times-Logged $STARTED_LINE) -ne 1) { Fail "the installer given try 4 logs $STARTED_LINE once: $(Start-Lines)" }
   if (-not (Wait-For { Checked ($asked + 1) })) { Fail 'the app started again checks the manifest' }
   $said = @(Run-Log | Where-Object { $_ -cmatch $APP_HELD_ANY })
   if ($said.Count) { Fail "0.0.2 drops --update-held=0.0.2,5, its own version, unsaid, not: $($said -join ', ')" }
@@ -1761,6 +1789,9 @@ function Put-Back-Checks([string]$holderExe) {
     Fail "the installer starts the 0.0.1 it put back with the one argument --update-held=0.0.2,1, not: $line"
   }
   if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, put back and started again, logs $APP_HELD_1" }
+  if ((Times-Logged $STARTED_LINE) -ne 1) {
+    Fail "the installer that put 0.0.1 back logs $STARTED_LINE once: $(Start-Lines)"
+  }
   Ok "a copy that fails after the move: the installer exits 2, puts 0.0.1 back, logs $PUT_BACK_LINE and starts it again"
   # The main flow launches 0.0.1 itself.
   Our-Apps | Stop-Process -Force
@@ -1809,12 +1840,15 @@ function Refused-Checks {
   if ((Times-Logged $ASIDE_LINE) -ne 0) { Fail "the installer cannot move the refused file aside, not $ASIDE_LINE" }
   if ((Times-Logged $PUT_BACK_LINE) -ne 0) { Fail "the installer moved nothing aside, so logs no $PUT_BACK_LINE" }
   if ((Times-Logged $FAILED_LINE) -ne 0) { Fail "the update ends at the failed move, before any copy, so logs no $FAILED_LINE" }
-  if (-not (Wait-For { (Our-Apps).Count -gt 0 })) { Fail 'the installer starts the 0.0.1 it could not replace' }
+  if (-not (Wait-For { (Our-Apps).Count -gt 0 })) {
+    Fail "the installer starts the 0.0.1 it could not replace: $(Start-Lines); $(Device-Processes)"
+  }
   $line = Command-Line ((Our-Apps)[0].Id)
   if ($line -cnotmatch '\s--update-held=0\.0\.2,1$') {
     Fail "the installer starts the 0.0.1 it could not replace with the one argument --update-held=0.0.2,1, not: $line"
   }
   if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, started again, logs $APP_HELD_1" }
+  if ((Times-Logged $STARTED_LINE) -ne 1) { Fail "the refused installer logs $STARTED_LINE once: $(Start-Lines)" }
   if (-not (Refuse-Exe $false)) { Fail 'the test allows deleting and writing harness-device.exe again (icacls)' }
   $found = Installed-Version
   if ($found -ne '0.0.1') {
