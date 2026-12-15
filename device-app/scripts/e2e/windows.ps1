@@ -5,9 +5,10 @@
 #   pwsh device-app/scripts/e2e/windows.ps1 -Update <OUT> [-Out <folder>]
 #   pwsh device-app/scripts/e2e/windows.ps1 -Installer <setup.exe> -Screens <folder> [-Out <folder>]
 #
-# -Update installs update-pair.sh's 0.0.1 from OUT, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2,
-# then runs OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and
-# over a harness-device.exe another program holds.
+# -Update installs update-pair.sh's 0.0.1 from OUT, runs OUT's 0.0.2 installer over it with a copy that fails, which
+# puts 0.0.1 back, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, then runs OUT's 0.0.2 installer
+# over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a harness-device.exe another
+# program holds, and checks that the app removes a harness-device.exe.old as it starts.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
 # then a light taskbar, its menu, About, and Explorer showing the logs' zip. For the run it sets this account's taskbar
 # theme and shows the app's tray icon in the taskbar, which Clean-Up undoes.
@@ -38,15 +39,17 @@ $ErrorActionPreference = 'Stop'
 # it downloads and installs again: 240 s more than an update that installs at once.
 #
 # -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the tools and 0.0.1's /S install, about
-# 60 s (300 s). The main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the
-# second 0.0.1's 2 checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a
-# minute later 70 s: about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, Restart
-# Manager and the install 15 s, the new app 5 s: about 50 s (INSTALLER_WAIT then WAIT). The scanner-like hold: stopping
-# the app and a new hold 5 s, the install with no wait 15 s, the new app and the hold's end 5 s: about 25 s (WAIT,
-# INSTALLER_WAIT, WAIT, WAIT, WAIT). The count: stopping the app and a new hold 5 s, the installer's wait 30 s, the app
-# started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT, WAIT). The clean-up's uninstall, about 20 s (WAIT). About
-# 7.5 minutes in all. A wait that runs out stops the run at once, so a failure costs at most its own bound and the
-# clean-up.
+# 60 s (300 s). The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
+# the 2 s grab 10 s: about 11 s (WAIT, INSTALLER_WAIT, WAIT). The main flow, from the launch: the first check and
+# download 15 s, the first installer's wait 30 s, the second 0.0.1's 2 checks 120 s, its download and install 15 s, the
+# hold's 10 s, 0.0.2's first check and the next a minute later 70 s: about 262 s, bounded by UPDATE_WAIT (540 s). The
+# hung 0.0.2: the installer's wait 30 s, Restart Manager and the install 15 s, the new app 5 s: about 50 s
+# (INSTALLER_WAIT then WAIT). The scanner-like hold: stopping the app and a new hold 5 s, the install with no wait 15 s,
+# the new app and the hold's end 5 s: about 25 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT). The count: stopping the app
+# and a new hold 5 s, the installer's wait 30 s, the app started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT,
+# WAIT). The .old removed at the app's start, and the app stopped: about 5 s (WAIT, WAIT). The clean-up's uninstall,
+# about 20 s (WAIT). About 8 minutes in all. A wait that runs out stops the run at once, so a failure costs at most its
+# own bound and the clean-up.
 $WAIT = 60
 $UPDATE_WAIT = 540
 # The test's hold on harness-device.exe ends by itself after this, at the latest (Update-Checks): past the second
@@ -59,6 +62,8 @@ $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)
 # The hook's line when it moved harness-device.exe aside, to harness-device.exe.old, for the copy to write a path
 # nothing holds.
 $ASIDE_LINE = 'update: harness-device.exe moved aside'
+# The hook's line when an install failed after that move, and the old harness-device.exe went back (.onInstFailed).
+$PUT_BACK_LINE = 'update: install failed; harness-device.exe put back'
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
 $RELEASE_WAIT_MS = 30000
@@ -178,7 +183,8 @@ $frontSteps = Join-Path $work 'front-steps.log'
 $holdRecord = Join-Path $work 'hold.log'
 $holdAgainRecord = Join-Path $work 'hold-again.log'
 $scanRecord = Join-Path $work 'hold-scan.log'
-$holdRecords = @($holdRecord, $holdAgainRecord, $scanRecord)
+$grabRecord = Join-Path $work 'hold-grab.log'
+$holdRecords = @($grabRecord, $holdRecord, $holdAgainRecord, $scanRecord)
 # The file whose making tells the hold on harness-device.exe to let go.
 $letGo = Join-Path $work 'let-go'
 
@@ -959,6 +965,9 @@ function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAct
 # everyone, so Restart Manager cannot end it as it ends an app; nor can the test's clean-up, so it also lets go once the
 # file args[3] is there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started`
 # and `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
+# With args[4] `grab` it holds nothing at first: it writes `watching`, and when the hook moves harness-device.exe aside
+# it makes a new harness-device.exe first, so the installer's copy fails, then `grabbed` and, 2 s later, `let go`; or
+# `saw no harness-device.exe.old` at the cap or the signal, or `lost: <why>` when the copy made the file first.
 $holderSource = @'
 using System;
 using System.Diagnostics;
@@ -990,6 +999,10 @@ static class ExeHolder {
     LocalFree(sd);
     if (!guarded) {
       Write("no guard: " + error);
+      return;
+    }
+    if (args[4] == "grab") {
+      Grab(args[0], args[3], cap);
       return;
     }
     FileShare share;
@@ -1029,6 +1042,32 @@ static class ExeHolder {
     held.Dispose();
     Write(told ? "let go on the signal" : letGo < cap ? "let go" : "let go at the cap");
   }
+  // The grab: the moment harness-device.exe.old appears, a new harness-device.exe, made sharing nothing, before the
+  // installer's copy can make it; held GRAB_MS, then let go, empty. Polled without a pause, so the copy, which comes
+  // after the hook's log line and Restart Manager's look at the file, is always later.
+  const int GRAB_MS = 2000;
+  static void Grab(string exe, string signal, DateTime cap) {
+    string aside = exe + ".old";
+    Write("watching");
+    while (!File.Exists(aside)) {
+      if (DateTime.UtcNow >= cap || File.Exists(signal)) {
+        Write("saw no harness-device.exe.old");
+        return;
+      }
+      Thread.Yield();
+    }
+    FileStream grabbed;
+    try {
+      grabbed = new FileStream(exe, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+    } catch (Exception e) {
+      Write("lost: " + e.Message);
+      return;
+    }
+    Write("grabbed");
+    Thread.Sleep(GRAB_MS);
+    grabbed.Dispose();
+    Write("let go");
+  }
   static bool Installing() {
     bool found = false;
     foreach (Process process in Process.GetProcesses()) {
@@ -1051,15 +1090,17 @@ function Hold-Lines([string]$record = $holdRecord) {
   @(Lines-Of $record | ForEach-Object { $_.Substring($_.IndexOf(' ') + 1) })
 }
 
-# Starts the test's exe-holder on harness-device.exe, sharing it as `share` says (its args[4]), writing to `record`, and
-# waits until it holds the file. A let-go signal left by a hold before is removed first.
-function Hold-Exe([string]$holderExe, [string]$record, [string]$share) {
+# Starts the test's exe-holder on harness-device.exe in `mode` (its args[4]: `read`, `read-delete` or `grab`), writing
+# to `record`, and waits until it holds the file, or for `grab` watches for it to be moved aside. A let-go signal left
+# by a hold before is removed first.
+function Hold-Exe([string]$holderExe, [string]$record, [string]$mode) {
   Remove-Item -LiteralPath $letGo -Force -ErrorAction SilentlyContinue
   $script:holder =
-    Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$record`" $HOLD_CAP `"$letGo`" $share" -PassThru
+    Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$record`" $HOLD_CAP `"$letGo`" $mode" -PassThru
   $started.Add($script:holder)
-  if (-not (Wait-For { (Hold-Lines $record) -contains 'holding' })) {
-    Fail "the test holds harness-device.exe, sharing $($share): $((Hold-Lines $record) -join ', ')"
+  $ready = if ($mode -eq 'grab') { 'watching' } else { 'holding' }
+  if (-not (Wait-For { (Hold-Lines $record) -contains $ready })) {
+    Fail "the test's $mode hold on harness-device.exe starts: $((Hold-Lines $record) -join ', ')"
   }
 }
 
@@ -1116,6 +1157,7 @@ function Update-Checks {
   }
   if ((Installed-Version) -ne '0.0.1') { Fail "/S installs 0.0.1, not $(Installed-Version)" }
   Ok '/S installs 0.0.1'
+  Put-Back-Checks $holderExe
 
   # The race of #5444, made certain: harness-device.exe stays held after 0.0.1 ends, through the first installer's wait.
   Hold-Exe $holderExe $holdRecord 'read'
@@ -1203,6 +1245,12 @@ function Update-Checks {
   Ok "the first installer waited $($waits[0]) ms for harness-device.exe and the second $($waits[1]) ms"
   # Neither wait ended on Harness Device itself: 0.0.1 had ended, and only the test held the file.
   if ((Ends).Count -ne 0) { Fail "no installer finds Harness Device still running: $((Ends) -join ', ')" }
+  # The first installer could not move the file aside under the hold, which shares no deleting; the second did, once
+  # the hold let go, and deleted it after the copy.
+  if ((Times-Logged $ASIDE_LINE) -ne 1) {
+    Fail "the second installer, and only it, logs $ASIDE_LINE: $(Times-Logged $ASIDE_LINE) in all"
+  }
+  if (-not (Wait-For { -not (Test-Path -LiteralPath $aside) })) { Fail 'the update leaves no harness-device.exe.old' }
   Ok 'the installed harness-device.exe is 0.0.2, although it was held until 10 s after the second installer started'
   # Both 0.0.1 runs have ended by now: the installer writes harness-device.exe only once no process runs it.
   $relaunched = { (Our-Apps).Count -gt 0 }
@@ -1228,6 +1276,7 @@ function Update-Checks {
   Hung-Checks
   Scanned-Checks $holderExe
   Held-Again-Checks $holderExe
+  Aside-Start-Checks
 }
 
 # A Harness Device that hangs while it is updated: it still runs from harness-device.exe when the hook's wait ends, so
@@ -1250,6 +1299,9 @@ function Hung-Checks {
     Fail "the installer logs once that it leaves the hung app to Restart Manager, not: $($ends -join ', ')"
   }
   if ((Times-Logged $HELD_LINE) -ne 0) { Fail "the installer leaves the hung app to Restart Manager, not $HELD_LINE" }
+  # A Harness Device that runs from the file is never moved aside: the new copy would start as a second one and leave.
+  if ((Times-Logged $ASIDE_LINE) -ne 0) { Fail "the installer leaves the hung app's file in place, not $ASIDE_LINE" }
+  if (Test-Path -LiteralPath $aside) { Fail 'the installer over the hung app leaves no harness-device.exe.old' }
   if ($code -ne 0) { Fail "the installer, the hung app ended, installs and exits 0, not $code" }
   if (-not (Wait-For { Gone $hung.Id })) { Fail 'the hung 0.0.2 has ended' }
   if (-not (Wait-For { @(Our-Apps | Where-Object { $_.Id -ne $hung.Id }).Count -gt 0 })) {
@@ -1314,6 +1366,9 @@ function Held-Again-Checks([string]$holderExe) {
     Fail "the installer waits $RELEASE_WAIT_MS ms or more for harness-device.exe, one update: waited line, not: $waits"
   }
   if ((Ends).Count -ne 0) { Fail "the installer finds no Harness Device running: $((Ends) -join ', ')" }
+  # The hold shares no deleting, so the file cannot be moved aside either: refused, the installer waited, as above.
+  if ((Times-Logged $ASIDE_LINE) -ne 0) { Fail "the installer cannot move the held file aside, not $ASIDE_LINE" }
+  if (Test-Path -LiteralPath $aside) { Fail 'the held installer leaves no harness-device.exe.old' }
   if ($code -ne 2) { Fail "the installer, which installed nothing, exits 2, not $code" }
   if (-not (Wait-For { (Our-Apps).Count -gt 0 })) { Fail 'the installer starts 0.0.2 again' }
   $line = Command-Line ((Our-Apps)[0].Id)
@@ -1331,6 +1386,60 @@ function Held-Again-Checks([string]$holderExe) {
   }
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the app started again ends' }
+}
+
+# An update whose copy fails after the hook moved harness-device.exe aside puts the old one back, so a person is never
+# left without the app (#5444). The test's grab makes a new harness-device.exe, sharing nothing, the moment the old one
+# is moved aside, and holds it 2 s. So the silent installer fails: its copy's file error is answered Cancel, the only
+# answer AllowSkipFiles off leaves, or before the copy Restart Manager finds the grab, which it cannot end, and the
+# template fails the install. Either way its .onInstFailed puts 0.0.1 back, once the grab lets go. Run over 0.0.1, the
+# version from before tells the old file from a new copy.
+function Put-Back-Checks([string]$holderExe) {
+  $script:phase = 'update-put-back'
+  $script:mark = (Log-Text).Length
+  Hold-Exe $holderExe $grabRecord 'grab'
+  $code = Run-Updated '/S /UPDATE'
+  $grab = Hold-Lines $grabRecord
+  if ($grab -notcontains 'grabbed') {
+    [IO.File]::WriteAllText($letGo, '')
+    $seen = $grab -join ', '
+    Fail "the installer moves harness-device.exe aside, and the test makes a new one before the copy: $seen (exit $code)"
+  }
+  if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of the harness-device.exe it made, and ends' }
+  $grab = Hold-Lines $grabRecord
+  if (($grab -join ', ') -cne 'watching, grabbed, let go') {
+    Fail "the test held the harness-device.exe it made for 2 s, then let go: $($grab -join ', ')"
+  }
+  if ($code -ne 2) { Fail "the silent installer, its copy failed, exits 2, not $code" }
+  if ((Times-Logged $ASIDE_LINE) -ne 1) {
+    Fail "the installer logs $ASIDE_LINE once, not $(Times-Logged $ASIDE_LINE) times"
+  }
+  if ((Times-Logged $PUT_BACK_LINE) -ne 1) {
+    Fail "the installer logs $PUT_BACK_LINE once, not $(Times-Logged $PUT_BACK_LINE) times: $((Run-Log) -join ' | ')"
+  }
+  if ((Waits).Count -ne 0) { Fail "the installer, nothing holding harness-device.exe, does not wait, not: $(Waits) ms" }
+  $found = Installed-Version
+  if ($found -ne '0.0.1') {
+    if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
+    Fail "harness-device.exe is 0.0.1 again, put back, not $found"
+  }
+  if (Test-Path -LiteralPath $aside) { Fail 'no harness-device.exe.old is left once 0.0.1 is put back' }
+  Ok "a copy that fails after the move: the installer exits 2, puts 0.0.1 back and logs $PUT_BACK_LINE"
+}
+
+# A harness-device.exe.old the installer could not delete, as it was still in use, goes when the app next starts.
+function Aside-Start-Checks {
+  [IO.File]::Copy($exe, $aside)
+  Launch 'update-aside-start'
+  if (-not (Wait-For { -not (Test-Path -LiteralPath $aside) })) {
+    Fail 'the app, as it starts, removes the harness-device.exe.old left beside it'
+  }
+  if ((Our-Apps).Count -ne 1) { Fail "the app, started with a .old beside it, runs: $((Our-Apps).Count) running" }
+  $said = @(Run-Log | Where-Object { $_.StartsWith('update: harness-device.exe.old ') })
+  if ($said.Count) { Fail "the app removes harness-device.exe.old and says nothing of it, not: $($said -join ', ')" }
+  Ok 'a harness-device.exe.old left beside the app is removed as the app starts'
+  Our-Apps | Stop-Process -Force
+  if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the app ends after the .old check' }
 }
 
 if ($Update) {
