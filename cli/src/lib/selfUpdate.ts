@@ -602,7 +602,7 @@ function nameNode(node: string, platform: NodeJS.Platform): void {
  * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and not moved to again (`startSelfUpdater`);
  * except for 'cannot-switch' (a master that cannot re-execute at all), which blames no Node. Only a Node inside the
  * managed runtime, as `managedNodePath` trusts; nothing when it is already the one named. Returns [previous] once
- * named, else null.
+ * named, else null, and says so in one line with [reason].
  */
 export function putNodeBack(dir: string, previous: string | null, reason: NodeMigration, platform: NodeJS.Platform = process.platform): string | null {
   const moved = managedNodePath()
@@ -615,6 +615,8 @@ export function putNodeBack(dir: string, previous: string | null, reason: NodeMi
   }
   // 'cannot-switch' keeps the Node recorded before (left out, recordNodeMigration reads it).
   recordNodeMigration(dir, reason, reason === 'cannot-switch' ? undefined : moved)
+  // One line with the code, and no path: the log leaves the machine with an export.
+  console.error(`[update] ✗ Node back on the one before: ${reason}`)
   return previous
 }
 
