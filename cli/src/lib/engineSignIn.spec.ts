@@ -46,9 +46,8 @@ const OPAQUE_OUTPUT = OUTPUT.replace(CODE_PAGE, OPAQUE_PAGE)
 /** How cross-spawn (execa's, which Claude Code's npm builds run BROWSER by) escapes an argument for cmd.exe. */
 const caretEscaped = (text: string) => text.replace(/([()\][%!^"`<>&|;, *?])/g, '^$1')
 
-/** A login that prints its page and waits. BROWSER's page is Claude Code's on Linux alone: [local] is the one it handed
- *  BROWSER (null: none yet), and `false` gives a login with no BROWSER page, as Codex's everywhere and Claude Code's on
- *  macOS and Windows (#5390). Its `end` is what a sign-in ends it by (engineSignIn.windows.spec.ts has the tree a real one
+/** A login that prints its page and waits. BROWSER's page is Claude Code's alone: [local] is the one it handed BROWSER
+ *  (null: none yet), and `false` gives a login with no BROWSER page, as Codex's everywhere (#5390, #5460). Its `end` is what a sign-in ends it by (engineSignIn.windows.spec.ts has the tree a real one
  *  ends on Windows). */
 function fakeLogin(local: string | null | false = LOCAL_PAGE) {
   const child = Object.assign(new EventEmitter(), {
@@ -64,8 +63,8 @@ function fakeLogin(local: string | null | false = LOCAL_PAGE) {
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 // Codex rust-v0.177.4's `codex login`: it prints its page on stderr on every platform (codex-rs/cli/src/login.rs:124-126),
-// which is for Codex's own client and returns to localhost:1455, and asks for no code; BROWSER is set on Linux alone, and its
-// page is the printed one there too (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens
+// which is for Codex's own client and returns to localhost:1455, and asks for no code; BROWSER is set for it on Linux alone, and
+// its page is the printed one there too (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens
 // that (the Dell, 2026-11-06).
 const CODEX_CLIENT = 'app_EMoamEEZ73f0CkXaXp7hrann'
 const CODEX_PAGE = `https://auth.openai.com/oauth/authorize?response_type=code&client_id=${CODEX_CLIENT}`
@@ -307,7 +306,7 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(f.typed.join('')).toBe('abc#def\n')
   })
 
-  // macOS and Windows: no BROWSER, so no localhost page is on its way, and the code page is not held back for one (#5390).
+  // A login whose BROWSER is not read: no localhost page is on its way, and the code page is not held back for one (#5390).
   it('answers the code page at once from a login with no BROWSER page', async () => {
     const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn(), () => 0)

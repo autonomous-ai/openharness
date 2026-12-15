@@ -35,6 +35,21 @@ vi.mock('node:fs', async (original) => {
       if (!windowsPath(path)) return real.accessSync(path, mode)
       if (!files.has(String(path).toLowerCase())) throw missing(path)
     }),
+    // The folder Claude Code's BROWSER writes into, and the `.cmd` that is its BROWSER (#5460): the fake's too, in the
+    // temporary folder this spec gives (TMPDIR).
+    mkdtempSync: vi.fn((prefix: string, options?: unknown) => {
+      if (!windowsPath(prefix)) return (real.mkdtempSync as (...args: unknown[]) => unknown)(prefix, options)
+      files.set(`${prefix}000000`.toLowerCase(), '')
+      return `${prefix}000000`
+    }),
+    writeFileSync: vi.fn((path: fs.PathOrFileDescriptor, data: unknown, options?: unknown) => {
+      if (!windowsPath(path)) return (real.writeFileSync as (...args: unknown[]) => unknown)(path, data, options)
+      files.set(String(path).toLowerCase(), String(data))
+    }),
+    rmSync: vi.fn((path: fs.PathLike, options?: fs.RmOptions) => {
+      if (!windowsPath(path)) return real.rmSync(path, options)
+      for (const name of [...files.keys()]) if (name === String(path).toLowerCase() || name.startsWith(`${String(path).toLowerCase()}\\`)) files.delete(name)
+    }),
     readFileSync: vi.fn((path: fs.PathOrFileDescriptor, options?: unknown) => {
       if (!windowsPath(path)) return (real.readFileSync as (...args: unknown[]) => unknown)(path, options)
       const text = files.get(String(path).toLowerCase())
@@ -56,7 +71,7 @@ vi.mock('node:fs', async (original) => {
 })
 /** What the login started, and the options it was started with: nothing runs. */
 const spawned = vi.hoisted(() => [] as Array<{ file: string; args: readonly string[] }>)
-const startOptions = vi.hoisted(() => [] as Array<{ windowsHide?: boolean }>)
+const startOptions = vi.hoisted(() => [] as Array<{ windowsHide?: boolean; env?: NodeJS.ProcessEnv }>)
 /** Each process started, as a stand-in that runs until it is ended, its pid 4321 on. */
 type Child = EventEmitter & { pid: number; stdin: PassThrough; stdout: PassThrough; stderr: PassThrough
   exitCode: number | null; signalCode: NodeJS.Signals | null; kill: ReturnType<typeof vi.fn> }
@@ -66,7 +81,7 @@ vi.mock('node:child_process', async (original) => {
   const { PassThrough } = await import('node:stream')
   return {
     ...await original<typeof import('node:child_process')>(),
-    spawn: vi.fn((file: string, args: readonly string[], options: { windowsHide?: boolean }) => {
+    spawn: vi.fn((file: string, args: readonly string[], options: { windowsHide?: boolean; env?: NodeJS.ProcessEnv }) => {
       spawned.push({ file, args })
       startOptions.push(options)
       const child = Object.assign(new EventEmitter(), { pid: 4321 + children.length, stdin: new PassThrough(), stdout: new PassThrough(),
@@ -98,6 +113,8 @@ beforeEach(() => {
   // The home as Node reads it on this host and on Windows.
   for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, HOME)
   vi.stubEnv('PATH', 'C:\\harness')
+  // The temporary folder, on Windows: what a login writes there is the fake's.
+  vi.stubEnv('TMPDIR', 'C:\\Temp')
   put(NODE)
 })
 afterEach(() => {
@@ -118,6 +135,28 @@ describe("an engine's login on Windows starts what a launch of the engine runs",
     put(`${HOME}\\.local\\codex`, `${HOME}\\.local\\codex.cmd`, script)
     await login('codex')
     expect(spawned).toEqual([{ file: NODE, args: [script, 'login'] }])
+  })
+
+  // #5460: Claude Code hands BROWSER its localhost page on Windows too; BROWSER is a `.cmd` that writes the command line it
+  // was run by. Codex's BROWSER is set on Linux alone.
+  it("Claude Code's login has a .cmd for BROWSER, that writes its command line; Codex's has none", async () => {
+    // This process's own BROWSER, which would pass through as a person's does, is taken away.
+    vi.stubEnv('BROWSER', undefined)
+    put(`${HOME}\\.local\\bin\\claude.exe`, `${HOME}\\.local\\bin\\codex.exe`)
+    const claude = await login('claude')
+    const folder = 'C:\\Temp\\harness-claude-sign-in-000000'
+    expect(startOptions[0]!.env).toMatchObject({ BROWSER: `${folder}\\browser.cmd`, HARNESS_SIGN_IN_PAGE: `${folder}\\page` })
+    expect(files.get(`${folder}\\browser.cmd`.toLowerCase())).toBe('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+      + 'set "page=%HARNESS_SIGN_IN_PAGE%"\r\nsetlocal EnableDelayedExpansion\r\n>"!page!.tmp" echo(!CMDCMDLINE!\r\n'
+      + 'move /y "!page!.tmp" "!page!" >nul\r\n')
+    expect(claude.page?.()).toBeNull()
+    files.set(`${folder}\\page`.toLowerCase(), 'C:\\WINDOWS\\system32\\cmd.exe /c C:\\Temp\\browser.cmd "https://claude.com/x?a=1&b=2"\r\n')
+    expect(claude.page?.()).toBe('https://claude.com/x?a=1&b=2')
+    claude.done()
+    expect([...files.keys()].filter((name) => name.startsWith('c:\\temp\\'))).toEqual([])
+    const codex = await login('codex')
+    expect(startOptions[1]!.env?.BROWSER).toBeUndefined()
+    expect(codex.page).toBeUndefined()
   })
 
   it("Claude Code's own install: its .exe", async () => {

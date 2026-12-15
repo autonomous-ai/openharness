@@ -65,8 +65,8 @@ server.listen(0, '127.0.0.1', () => {
 `
 
 /** Codex rust-v0.177.4's `codex login` as it is on every platform: it prints its page on stderr, in Codex's own words
- *  (codex-rs/cli/src/login.rs:124-126), for Codex's own client, and never runs BROWSER, which Harness sets on Linux alone
- *  (#5390). It listens on PORT, where Codex's listens on 1455 or 1457, which another login on this computer may hold: the
+ *  (codex-rs/cli/src/login.rs:124-126), for Codex's own client, and never runs BROWSER, which Harness sets for it on Linux
+ *  alone (#5390). It listens on PORT, where Codex's listens on 1455 or 1457, which another login on this computer may hold: the
  *  sign-ins it starts for are told that port is Codex's. It notes its page and what it was given, and ends as the fake
  *  above does. */
 const CODEX_FAKE = String.raw`
@@ -155,8 +155,8 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     expect(resolveBinaryOnPath(engineExecutable('claude'))).toBe(join(dir, 'claude'))
     expect(resolveBinaryOnPath(engineExecutable('codex'))).toBe(join(dir, 'codex'))
     logins = []
-    // Claude Code's localhost page comes through BROWSER on Linux alone.
-    signIns = signInsOn('linux')
+    // Claude Code's localhost page comes through BROWSER on every platform (#5460).
+    signIns = signInsOn(process.platform)
   })
   afterEach(async () => {
     vi.useRealTimers()
@@ -197,7 +197,7 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     expect(readdirSync(folder).sort()).toEqual(['browser', 'page'])
   })
 
-  // Codex prints its page on every platform; BROWSER is set on Linux alone (#5390).
+  // Codex prints its page on every platform; BROWSER is set for it on Linux alone (#5390).
   it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])('Codex gives the page it printed, as on %s', async (platform) => {
     signIns = signInsOn(platform)
     let answer: Record<string, unknown> = {}
@@ -215,10 +215,11 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     await soon(async () => expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' }))
   })
 
-  // BROWSER is set on Linux alone. On macOS and Windows neither engine reads it (Claude Code opens a page with `open` or
-  // rundll32, Codex its default browser), so none is written or set, and no localhost page is read (#5390).
+  // Claude Code reads BROWSER on every platform, its localhost page the one its opaque printed page is sent beside
+  // (#5460); Codex on Linux alone, where it keeps a browser from opening (#5390). Where it is not read, none is written
+  // or set. On Windows it is a `.cmd` (engineSignIn.windows.real.spec.ts runs it).
   it.each<[NodeJS.Platform, SignInEngine, boolean]>([
-    ['darwin', 'claude', false], ['darwin', 'codex', false], ['win32', 'claude', false], ['win32', 'codex', false],
+    ['darwin', 'claude', true], ['darwin', 'codex', false], ['win32', 'claude', true], ['win32', 'codex', false],
     ['linux', 'claude', true], ['linux', 'codex', true],
   ])('BROWSER as on %s, for %s: %s', async (platform, engine, set) => {
     // The fake notes what it was given; Codex's serves for both. This process's own BROWSER, which would pass through as a
@@ -233,14 +234,15 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     await soon(() => { env = JSON.parse(noted({ pid }, 'env') ?? '') as Record<string, string | null> })
     const folders = readdirSync(dir).filter((name) => name.startsWith(`harness-${engine}-sign-in-`))
     if (set) {
-      expect(folders.map((name) => readdirSync(join(dir, name)))).toEqual([['browser']])
-      expect(env).toEqual({ BROWSER: join(dir, folders[0]!, 'browser'), HARNESS_SIGN_IN_PAGE: join(dir, folders[0]!, 'page') })
+      const browser = platform === 'win32' ? 'browser.cmd' : 'browser'
+      expect(folders.map((name) => readdirSync(join(dir, name)))).toEqual([[browser]])
+      expect(env).toEqual({ BROWSER: join(dir, folders[0]!, browser), HARNESS_SIGN_IN_PAGE: join(dir, folders[0]!, 'page') })
     } else {
       expect(folders).toEqual([])
       expect(env).toEqual({ BROWSER: null, HARNESS_SIGN_IN_PAGE: null })
     }
-    // Only Claude Code's localhost page is read from BROWSER, and only where BROWSER is read.
-    expect(typeof login.page).toBe(set && engine === 'claude' ? 'function' : 'undefined')
+    // Only Claude Code's localhost page is read from BROWSER.
+    expect(typeof login.page).toBe(engine === 'claude' ? 'function' : 'undefined')
     login.done()
     expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
   })
