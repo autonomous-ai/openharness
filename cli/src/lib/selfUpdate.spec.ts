@@ -11,7 +11,7 @@ import {
   settleRolledBack as settleRolledBackOn, shouldAutoUpdate, stage as stageOn, startSelfUpdater as startSelfUpdaterOn, unjudgedUpdate, type UpdateEntry,
 } from './selfUpdate.js'
 import { env } from '../config/env.js'
-import { managedNodePath } from './nodeRuntime.js'
+import { managedNodePath, nodeVersionOf } from './nodeRuntime.js'
 import { placeNode } from '../testing/placeNode.js'
 import { SpawnLockBusyError } from './daemonSpawnLock.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
@@ -1711,10 +1711,10 @@ describe('an update that moves the daemon to Node 24', { timeout: 20_000 }, () =
       return new Response(url.endsWith('cli.js') ? cli : notify)
     })
   }
-  /** Node 24 put in place as `ensureNodeMeetsMinimum` does: installed and answering, `current-node` left alone. */
+  /** Node 24 put in place as `ensureNodeFollowsPin` does: installed and answering, `current-node` left alone. */
   const installs24 = (events: string[], node = v24) => async () => {
     events.push(`ensure on ${managedNodePath()}`)
-    return { node, reason: null }
+    return { node, reason: null, pin: nodeVersionOf(node) }
   }
   const updater = (dir: string, events: string[], ensure = installs24(events)) => startSelfUpdater({
     currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
@@ -1850,7 +1850,7 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     const staged: string[] = []
     const poller = startSelfUpdater({
       currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
-      node: { ensure: async () => ({ node: v22, reason: 'download-failed' as const }), running: v22 },
+      node: { ensure: async () => ({ node: v22, reason: 'download-failed' as const, pin: '24.22.2' }), running: v22 },
       onStaged: (version) => { staged.push(version) },
     })
     try {

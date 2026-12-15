@@ -57,18 +57,37 @@ function currentNode(real: boolean): string | null {
 /** The lowest Node major the CLI and daemon run on. OpenClaw's install recipe needs 24, run with the Node Harness ships. */
 export const MINIMUM_NODE_MAJOR = 24
 
-const RUNTIME_FOLDER = /^node-v(\d+)\.\d+\.\d+-[^/\\]+$/
+const RUNTIME_FOLDER = /^node-v(\d+\.\d+\.\d+)-[^/\\]+$/
 
 /**
- * The major of a managed Node, read from the folder it was unpacked into (`node-v<major>.<minor>.<patch>-<key>`),
+ * The version of a managed Node, read from the folder it was unpacked into (`node-v<major>.<minor>.<patch>-<key>`),
  * so asking costs no exec. The binary is `bin/node`, `node.exe` on Windows, or a process's name link under
  * `libexec/harnessd/` (../harnessd/processName.ts). Null for anything else: a Node the product did not lay down.
  */
-export function nodeMajorOf(binaryPath: string): number | null {
+export function nodeVersionOf(binaryPath: string): string | null {
   const parts = binaryPath.split(/[/\\]/)
   const at = parts.findLastIndex((part) => RUNTIME_FOLDER.test(part))
   if (at < 0) return null
   const inside = parts.slice(at + 1).join('/')
   if (inside !== 'bin/node' && inside !== 'node.exe' && !/^libexec\/harnessd\/[^/]+$/.test(inside)) return null
-  return Number(RUNTIME_FOLDER.exec(parts[at])![1])
+  return RUNTIME_FOLDER.exec(parts[at])![1]
+}
+
+/** The major of a managed Node ([nodeVersionOf]); null for a Node the product did not lay down. */
+export function nodeMajorOf(binaryPath: string): number | null {
+  const version = nodeVersionOf(binaryPath)
+  return version === null ? null : Number(version.split('.')[0])
+}
+
+const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/
+
+/**
+ * [a] against [b], `v` or not: negative below, 0 the same, positive above. Part by part as numbers, so 24.10.0 is
+ * above 24.9.9, which a string comparison gets wrong. A version that is not three numbers is below every one that is:
+ * a manifest's odd version is never moved to.
+ */
+export function compareNodeVersions(a: string, b: string): number {
+  const [x, y] = [a, b].map((version) => VERSION.exec(version)?.slice(1).map(Number) ?? [-1, -1, -1])
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]
+  return 0
 }

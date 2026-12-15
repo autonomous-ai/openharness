@@ -774,7 +774,7 @@ export function startSelfUpdater(opts: {
   readyPtyProtocol?: () => number | null
   /**
    * The Node the next daemon moves to, laid down once per build before its canary (lib/runtimeInstall.ts
-   * `ensureNodeMeetsMinimum`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
+   * `ensureNodeFollowsPin`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
    * names it only once the build is staged, on that build's probation: the handover after the stage starts the master
    * on it (on macOS and Linux `startMasterFromBundle`, ../masterProcess.ts, re-executes onto `current-node`; on Windows
    * harness-launch.exe reads it), and a rollback puts it back (`restore`). A build that is not staged leaves the next
@@ -784,7 +784,7 @@ export function startSelfUpdater(opts: {
    * `running`: the Node this daemon runs on, which the pending note names for a rollback to go back to.
    * Left out, the Node is left as it is.
    */
-  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null }>; running: string }
+  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null; pin: string | null }>; running: string }
 }): Poller {
   let checking = false
   let done = false
