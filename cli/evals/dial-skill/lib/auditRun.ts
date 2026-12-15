@@ -156,10 +156,13 @@ export async function runAudit(
         })
         return { exit: 2 }
       }
-      // Too few items. A second rep of the base's need runs gives more; the audit does not run them itself, as a pass
-      // takes a person's OK, so it names them.
+      // Too few items. More reps of the rows' need runs give more; the audit does not run them itself, as a pass takes a
+      // person's OK, so it names them. An --out audit reads validation rows already run at their pass's reps, not the
+      // base's train rows at one.
       for (const folder of rows) {
-        deps.log(`For more items, run rep 1 of the base's train need cases (the runner's --reps 2; README, "The judge audit"), then audit again: ${dirname(folder)} --variant ${basename(folder)} --cases ${needCases(o.evalDir, folder, o.scenarios).join(',')}`)
+        deps.log(o.out !== undefined
+          ? `For more items, run more validation reps of ${folder} (the runner's --split val, --reps above its pass's; README, "The relayed family"), then audit again.`
+          : `For more items, run rep 1 of the base's train need cases (the runner's --reps 2; README, "The judge audit"), then audit again: ${dirname(folder)} --variant ${basename(folder)} --cases ${needCases(o.evalDir, folder, o.scenarios).join(',')}`)
       }
       return { exit: 2 }
     }

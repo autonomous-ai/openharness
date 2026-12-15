@@ -695,6 +695,21 @@ describe('runAudit --out', () => {
     expect(existsSync(finalVerdictFile(tmp, 'claude'))).toBe(false)
   }, SLOW)
 
+  it('refuses fewer than 50 items, naming more validation reps of its rows, not train rep 1', async () => {
+    round0()
+    relayedRows()
+    const file = join(tmp, 'flow-relayed', 'hand', 'results.jsonl')
+    writeFileSync(file, readFileSync(file, 'utf8').trim().split('\n').slice(0, 5).map((line) => line + '\n').join(''))
+
+    const refused = await audit({ rows: RELAYED_ROWS, out: 'relayed', scenarios: [...SCENARIOS, VAL_KEY] })
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines[0]).toMatch(/^the audit needs 50 items of Claude Code and has \d+: /)
+    expect(refused.lines.slice(1)).toEqual(RELAYED_ROWS.map((folder) =>
+      `For more items, run more validation reps of ${folder} (the runner's --split val, --reps above its pass's; README, "The relayed family"), then audit again.`))
+    expect(callsMade()).toHaveLength(0)
+  })
+
   it('refuses --out with --final, and a name that is no folder word or is final', async () => {
     round0()
     relayedRows()
