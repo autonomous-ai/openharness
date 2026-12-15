@@ -88,7 +88,7 @@ function recording(write: () => void): void {
 }
 
 /**
- * Parts why the daemon is not on the pinned Node, or, with null, that nothing holds it back. [failed] names the Node
+ * Record why the daemon is not on the pinned Node, or, with null, that nothing holds it back. [failed] names the Node
  * that caused it; left out, the one recorded before stays: a later update that could not even read the manifest must
  * not forget that the Node it offers already failed here. With null the Node that failed goes. The pin stays, and so
  * does the count of rollbacks ([nodeTries]): a core starts on the new Node while its build is still on probation.
@@ -98,13 +98,16 @@ export function recordNodeMigration(dir: string, reason: NodeMigration | null, f
   recording(() => {
     const before = partsOf(recorded(file))
     const node = reason === null ? null : failed === undefined ? before.node : failed
-    // A rollback counts against the Node it moved the daemon off; nothing else touches the count.
+    // A rollback counts against the Node it moved the daemon off. A Node the build did not run on has no count, so the
+    // updater holds it whatever reason is recorded after it; nothing else touches the count.
     const counted = reason === 'rolled-back' && typeof failed === 'string'
-    writeRecord(file, { ...before, reason, node, ...(counted ? { tried: failed, tries: (before.tried === failed ? before.tries : 0) + 1 } : {}) })
+    const uncounted = reason === 'does-not-run' && typeof failed === 'string' && before.tried === failed
+    writeRecord(file, { ...before, reason, node,
+      ...(counted ? { tried: failed, tries: (before.tried === failed ? before.tries : 0) + 1 } : uncounted ? { tried: null, tries: 0 } : {}) })
   })
 }
 
-/** Parts the Node version the runtime manifest pins, as the updater read it, for every outcome: the reason and the
+/** Record the Node version the runtime manifest pins, as the updater read it, for every outcome: the reason and the
  *  Node that failed stay as they are. */
 export function recordNodePin(dir: string, pin: string): void {
   const file = join(dir, NODE_MIGRATION_FILE)

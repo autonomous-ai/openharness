@@ -26,7 +26,7 @@ import { SpawnLockBusyError, describeSpawnLockOwner } from './daemonSpawnLock.js
 import { errorKind } from './log.js'
 import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf, nodeVersionOf } from './nodeRuntime.js'
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
-import { NODE_TRIES, failedNode, nodeMigration, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
+import { NODE_TRIES, failedNode, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
 import { patientDeadline } from './patientExec.js'
 import { removeQuietly } from './removePath.js'
@@ -829,9 +829,12 @@ export function startSelfUpdater(opts: {
     if (ensured.pin !== null) recordNodePin(opts.dir, ensured.pin)
     const pin = ensured.pin ?? (ensured.node === null ? null : nodeVersionOf(ensured.node))
     const failed = failedNode(opts.dir)
-    if (ensured.node !== null && ensured.node === failed) {
+    // A record that still names the Node the daemon runs on is one its core has not settled yet: no move, no try.
+    if (ensured.node !== null && ensured.node === failed && ensured.node !== running) {
       const tries = nodeTries(opts.dir, failed)
-      if (nodeMigration(opts.dir) !== 'rolled-back' || tries >= NODE_TRIES) {
+      // No rollback counts for a Node the build did not run on: it is held at once. The count, not the reason, says
+      // so: a build checked while the manifest could not be read records its own reason over the rollback's.
+      if (tries === 0 || tries >= NODE_TRIES) {
         // The record stands, reason and all, until the manifest offers another Node.
         console.log(`[update] node-held: ${pin}, after try ${Math.max(tries, 1)} of ${NODE_TRIES}`)
         return null
