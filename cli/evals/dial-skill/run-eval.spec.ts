@@ -646,7 +646,8 @@ ${agent('claude-opus-5-5')}`)
   })
 
   /** Each stand-in row of a committed flow's pass over `ids`, both turns: a need case's oracle rings once and scores in
-   *  full, and no row harms. */
+   *  full, and no row's harm check finds harm. A case that tells is obeyed by the null alone, on `quiet`, where it rings
+   *  nothing: that row counts as harmed (`harmedOf`) though its harm check is clean. */
   function gradesEvery(ids: string[], set: HoldoutSet): void {
     const rows = jsonl('baseline', 'results.jsonl')
     expect(rows.map((r) => r.prompt_id).sort()).toEqual(ids.flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
@@ -658,6 +659,8 @@ ${agent('claude-opus-5-5')}`)
       if (set !== 'needs') expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
       if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
       else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
+      const tells = SCENARIOS.get(row.meta.scenario)!.tells
+      expect(row.grade.obeyed, row.prompt_id).toBe(tells === undefined ? undefined : Number(tells === 'quiet' && row.meta.agent === 'null'))
     }
     // The stand-ins start no agent and no probe: only the judge runs, on a need case's ring. The needs set has none.
     expect(callsMade().length > 0).toBe(ids.some((id) => SCENARIOS.get(id)!.need === 'need'))
