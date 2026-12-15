@@ -389,10 +389,12 @@ gen() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gens"
 writes() { grep -F '["storage", "cp", ' "$W/gcloud.log" | grep -F "\"gs://test-bucket/$1\""; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 # pub ARGS...: runs the copy with the fakes and sets out and rc.
+# From the root, by the path the Makefile's upload-pro and upload-max use: the tool cds to the firmware folder, so a
+# helper it names by a path relative to that must already be absolute (#5413).
 pub() {
     out="$(cd "$W" && PATH="$FAKES:$PATH" GCS_PUBLIC_BASE_URL="file://$W/bucket" FAKE_GCS_ROOT="$W/bucket" \
         FAKE_GCS_STATE="$W/state.json" FAKE_GCS_LOG="$W/gcloud.log" FAKE_IDF_LOG="$W/idf.log" FAKE_SCRATCH="$W/scratch" \
-        MKAPP="$T/mkapp.py" bash "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh" "$@" 2>&1)"; rc=$?
+        MKAPP="$T/mkapp.py" bash devices/harness-pro/firmware/scripts/upload-firmware.sh "$@" 2>&1)"; rc=$?
     [ -z "$(ls -A "$W/scratch")" ] || out="$out
 LEFTOVER temp files: $(ls "$W/scratch")"
 }
