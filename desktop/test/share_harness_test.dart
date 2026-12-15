@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
@@ -1044,71 +1045,73 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('opens History', (tester) async {
-    final now = DateTime.now();
-    int at(int dayOffset, int hour, int minute) => DateTime(
-      now.year,
-      now.month,
-      now.day + dayOffset,
-      hour,
-      minute,
-    ).millisecondsSinceEpoch;
-    final yesterday = DateTime(now.year, now.month, now.day - 1);
-    final calls = <(String, Map<String, dynamic>)>[];
-    await show(tester, (action, payload) async {
-      calls.add((action, payload));
-      return {
-        'shares': [
-          person('ken@example.com', permission: 'write'),
-          person('diego@example.com'),
-        ],
-        if (payload['history'] == 'ken@example.com')
-          'history': {
-            'id': 'ken@example.com',
-            'spans': [
-              {'at': at(0, 15, 1), 'until': null, 'end': null},
-              {
-                'at': at(0, 14, 2),
-                'until': at(0, 14, 30),
-                'end': 'taken',
-                'by': 'MacBook Pro',
-              },
-              {'at': at(-1, 9, 5), 'until': at(-1, 9, 40), 'end': 'released'},
-            ],
-          },
-      };
-    }, size: const Size(1600, 900));
-    await field(tester, 'people');
-    // Only the Can control row offers History.
-    expect(find.text('History'), findsOneWidget);
-    await tester.tap(find.text('History'));
-    await tester.pump();
-    expect(calls.last.$1, 'list');
-    expect(calls.last.$2, {'history': 'ken@example.com'});
-    expect(find.text('Took control 15:01 – now'), findsOneWidget);
-    expect(
-      find.text('Took control 14:02 – 14:30 · Taken by MacBook Pro'),
-      findsOneWidget,
-    );
-    expect(
-      find.text(
-        '${yesterday.month}/${yesterday.day} Took control 09:05 – 09:40 · Released',
-      ),
-      findsOneWidget,
-    );
-    // The list stays fresh while it is open.
-    await tester.pump(const Duration(seconds: 5));
-    expect(calls.last.$1, 'list');
-    expect(calls.last.$2, {'history': 'ken@example.com'});
-    await tester.tap(find.text('History'));
-    await tester.pump();
-    expect(find.text('Took control 15:01 – now'), findsNothing);
-    await tester.pump(const Duration(seconds: 5));
-    expect(calls.last.$1, 'list');
-    expect(calls.last.$2, isEmpty);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+  // The dialog's clock, fixed: read from the real one, a run that crossed
+  // midnight read today's spans as yesterday's (#5419).
+  final historyNow = DateTime(2026, 12, 15, 0, 0, 1);
+  testWidgets(
+    'opens History',
+    (tester) => withClock(Clock.fixed(historyNow), () async {
+      int at(int dayOffset, int hour, int minute) => DateTime(
+        2026,
+        12,
+        14 + dayOffset,
+        hour,
+        minute,
+      ).millisecondsSinceEpoch;
+      final calls = <(String, Map<String, dynamic>)>[];
+      await show(tester, (action, payload) async {
+        calls.add((action, payload));
+        return {
+          'shares': [
+            person('ken@example.com', permission: 'write'),
+            person('diego@example.com'),
+          ],
+          if (payload['history'] == 'ken@example.com')
+            'history': {
+              'id': 'ken@example.com',
+              'spans': [
+                {'at': at(0, 15, 1), 'until': null, 'end': null},
+                {
+                  'at': at(0, 14, 2),
+                  'until': at(0, 14, 30),
+                  'end': 'taken',
+                  'by': 'MacBook Pro',
+                },
+                {'at': at(-1, 9, 5), 'until': at(-1, 9, 40), 'end': 'released'},
+              ],
+            },
+        };
+      }, size: const Size(1600, 900));
+      await field(tester, 'people');
+      // Only the Can control row offers History.
+      expect(find.text('History'), findsOneWidget);
+      await tester.tap(find.text('History'));
+      await tester.pump();
+      expect(calls.last.$1, 'list');
+      expect(calls.last.$2, {'history': 'ken@example.com'});
+      expect(find.text('Took control 15:01 – now'), findsOneWidget);
+      expect(
+        find.text('Took control 14:02 – 14:30 · Taken by MacBook Pro'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('12/13 Took control 09:05 – 09:40 · Released'),
+        findsOneWidget,
+      );
+      // The list stays fresh while it is open.
+      await tester.pump(const Duration(seconds: 5));
+      expect(calls.last.$1, 'list');
+      expect(calls.last.$2, {'history': 'ken@example.com'});
+      await tester.tap(find.text('History'));
+      await tester.pump();
+      expect(find.text('Took control 15:01 – now'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(calls.last.$1, 'list');
+      expect(calls.last.$2, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }),
+  );
 
   testWidgets('lists a removed invitation with its history', (tester) async {
     final calls = <(String, Map<String, dynamic>)>[];
