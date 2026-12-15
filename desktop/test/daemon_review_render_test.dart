@@ -808,7 +808,7 @@ void main() {
   // The panels' clock, fixed: read from the real one, a run that crossed
   // midnight drew the Today meter at 0 instead of 7 (#5419).
   const today = '2026-12-14';
-  final panelNow = DateTime(2026, 12, 15, 0, 0, 1);
+  final panelNow = DateTime(2026, 12, 14, 15);
   final panels = <(String, Zoo, Brightness, DaemonWatch, String?)>[
     (
       'panel-two-tims',
