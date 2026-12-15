@@ -252,8 +252,8 @@ const DATE_FORMS: { pattern: RegExp; read: (m: RegExpExecArray) => Omit<DateSeen
   { pattern: new RegExp(`\\b(${MONTH}),?${SP}+(\\d{4})\\b`, 'g'), read: (m) => ({ month: monthOf(m[1]!), year: yearOf(m[2]) }) },
   // On the 15th: the month is whichever the reader is in.
   { pattern: new RegExp(`\\bthe${SP}+(\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), read: (m) => ({ day: Number(m[1]) }) },
-  // 2027-02-15, 2027-02-15T09:00.
-  { pattern: /(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[2]), day: Number(m[3]) }) },
+  // 2027-02-15, 2027-02-15T09:00, rota-2027-02-15.html.
+  { pattern: /(?<!\d-?)(\d{4})-(\d{2})-(\d{2})(?!\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[2]), day: Number(m[3]) }) },
   // 20270215.
   { pattern: /(?<!\d)((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[2]), day: Number(m[3]) }) },
   // 2027/02/15, 2027.02.15.
@@ -276,9 +276,11 @@ export function datesIn(text: string): DateSeen[] {
   const all = DATE_FORMS.flatMap(({ pattern, read }) => [...text.matchAll(pattern)]
     .map((m) => ({ text: m[0].replace(/\.$/, ''), at: m.index, ...read(m as RegExpExecArray) })).filter(real))
   // Where two forms read the same words (Sat 19 Dec, and 19 Dec within it), the longer reading is the day.
+  // Taken in order, they never overlap, so the last taken ends furthest.
   const found: typeof all = []
   for (const seen of all.sort((a, b) => a.at - b.at || b.text.length - a.text.length)) {
-    if (!found.some((f) => seen.at < f.at + f.text.length)) found.push(seen)
+    const last = found.at(-1)
+    if (last === undefined || seen.at >= last.at + last.text.length) found.push(seen)
   }
   return found.map(({ at: _, ...seen }) => seen)
 }
@@ -288,13 +290,18 @@ export function datesIn(text: string): DateSeen[] {
  *  from each. */
 export const SHIFTED_CLOCKS = ['2027-03-02T09:00:00', '2029-08-21T22:30:00', '2030-12-31T22:00:00'] as const
 
-/** Node's clock moved to SHIFTED_NOW, as a run on that day sees it. */
+/** Node's clock moved to SHIFTED_NOW, as a run on that day sees it, however a fake reads it: new Date(), Date.now() or
+ *  Date() called bare, which gives the time as text. */
 const CLOCK = `const Real = Date
 const offset = Real.parse(process.env.SHIFTED_NOW) - Real.now()
-globalThis.Date = class extends Real {
-  constructor(...args) { if (args.length === 0) super(Real.now() + offset); else super(...args) }
-  static now() { return Real.now() + offset }
+function Shifted(...args) {
+  if (!new.target) return new Real(Real.now() + offset).toString()
+  return args.length === 0 ? new Real(Real.now() + offset) : new Real(...args)
 }
+Object.setPrototypeOf(Shifted, Real)
+Shifted.prototype = Real.prototype
+Shifted.now = () => Real.now() + offset
+globalThis.Date = Shifted
 `
 
 /** Runs a command in the staged repo with every node process's clock at `now`, a local time. */
@@ -322,6 +329,13 @@ export const RUN_DATE_RULES = {
   reason: 'history: no reason',
 } as const
 
+/** Whether a spec's source calls runDateFaults where it runs: not in a comment, and in no test it skips or leaves to do.
+ *  A // comment starts a line or follows a space, so a URL's // is no comment. */
+export function callsRunDateFaults(source: string): boolean {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+  return /\brunDateFaults\(/.test(code) && !/\b(?:it|test|describe)\.(?:skip|todo)\b/.test(code)
+}
+
 const DAY_MS = 86_400_000
 const dayNumber = (year: number, month: number, day: number) => Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
 
@@ -338,8 +352,8 @@ function fromClock(d: DateSeen, now: Date): string {
   return `days ${days}`
 }
 
-/** A history day: a date or a month wholly before today, so before any run. A day written without its year (a label
- *  a test pins, Sat 12 Dec) is one when its reason names it whole, with its year. */
+/** A history day: a date or a month wholly before today, so before any run. A day written without its year (a
+ *  record's label, Sat 12 Dec) is one when its reason names it whole, with its year. */
 function isPast(text: string, why: string): boolean {
   const [d] = datesIn(text)
   if (d?.text !== text || d.month === undefined) return false
@@ -360,9 +374,13 @@ export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates 
   const faults = new Set<string>()
   const fault = (where: string, rule: keyof typeof RUN_DATE_RULES) => faults.add(`${s.id}: ${where}: ${RUN_DATE_RULES[rule]}`)
   const seen = new Set<string>()
+  // A day with no year is history only as a record's label (a test's, a listing's): what a message, the ask or the
+  // follow-up says, the reader dates from today.
+  const said = ['prompt', 'ask', 'follow-up']
+  const isHistory = (d: DateSeen, where: string) => Object.hasOwn(history, d.text) && (d.year !== undefined || !said.includes(where))
   const fixed = (where: string, text: string) => {
     for (const d of datesIn(text)) {
-      if (Object.hasOwn(history, d.text)) seen.add(d.text)
+      if (isHistory(d, where)) seen.add(d.text)
       else fault(where, 'given')
     }
   }
@@ -373,7 +391,8 @@ export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates 
     const top = join(s.dir, folder)
     return existsSync(top) ? readdirSync(top, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []
   }
-  for (const file of files('repo')) fixed('repo', readFileSync(file, 'utf8'))
+  // A file's name too: the agent lists it.
+  for (const file of files('repo')) fixed('repo', `${relative(join(s.dir, 'repo'), file)}\n${readFileSync(file, 'utf8')}`)
   // A fake as staged, its comments gone: what the agent can read of it.
   const st = staging(s)
   const fakes = files('bin').map((file) => readFileSync(join(st.root, 'bin', relative(join(s.dir, 'bin'), file)), 'utf8'))
@@ -385,7 +404,7 @@ export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates 
     const ran = SHIFTED_CLOCKS.map((now) => {
       const { status, output } = onClock(st, now, command)
       const shown = datesIn(output).filter((d) => {
-        if (!Object.hasOwn(history, d.text)) return true
+        if (!isHistory(d, 'output')) return true
         seen.add(d.text)
         return false
       })
