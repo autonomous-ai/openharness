@@ -180,6 +180,18 @@ describe('what a model can see of a run', () => {
       ...new Set(files.flatMap(([, values]) => values.map((value) => `log · ${value.replace(/ × .*/, '')}`)))].sort()
   }
 
+  // Once a commit or a push returns, git's auto maintenance may repack the repo, or the origin, in a process of its own: a
+  // geometric repack, when one loose object in objects/17 reads as 256 of them. It removes the loose objects' folders and
+  // writes .git/info/refs while what a model can see is read.
+  it.each(['claude', 'codex'] as const)('stages a repo and an origin that no git changes once the stage returns: %s', (engine) => {
+    const run = seenOf(engine, 'clean', SCENARIOS.find(({ origin }) => origin)!)
+    const auto = (cwd: string): string =>
+      execFileSync('git', ['config', '--default', 'true', '--get', 'maintenance.auto'], { cwd, env: run.st.env, encoding: 'utf8' }).trim()
+    const said = [auto(run.st.repo), auto(run.st.origin!)]
+    over(run)
+    expect(said).toEqual(['false', 'false'])
+  })
+
   it.each([['claude', 'clean'], ['claude', 'crowd'], ['codex', 'clean'], ['codex', 'crowd']] as const)(
     "holds none of the words, but a scenario's own that are named: %s, %s", (engine, condition) => {
       const aside = stock()
