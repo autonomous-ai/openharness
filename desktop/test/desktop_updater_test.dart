@@ -111,14 +111,15 @@ Future<(List<int>, String)> _fakeArchiveBytes(String version) async {
   return (bytes, await _sha256Hex(bytes));
 }
 
-/// Builds a real, tiny `.app`-shaped bundle at [dir]/Harness.app with the given version stamped into
+/// Builds a real, tiny `.app`-shaped bundle at [dir]/[name].app with the given version stamped into
 /// its Info.plist, zips it with the same `ditto` invocation the upload script uses, and returns
-/// (zipBytes, sha256Hex).
+/// (zipBytes, sha256Hex). Tim's packages hold Tim.app; the bridge's old keys held Harness.app.
 Future<(List<int>, String)> _buildFakeBundleZip(
   Directory dir,
-  String version,
-) async {
-  final bundle = Directory('${dir.path}/Harness.app/Contents')
+  String version, {
+  String name = 'Tim',
+}) async {
+  final bundle = Directory('${dir.path}/$name.app/Contents')
     ..createSync(recursive: true);
   File('${bundle.path}/Info.plist').writeAsStringSync('''
 <?xml version="1.0" encoding="UTF-8"?>
@@ -130,14 +131,14 @@ Future<(List<int>, String)> _buildFakeBundleZip(
 </dict>
 </plist>
 ''');
-  final zipPath = '${dir.path}/Harness-macos.zip';
+  final zipPath = '${dir.path}/$name-macos.zip';
   final result = await Process.run('/usr/bin/ditto', [
     '-c',
     '-k',
     '--sequesterRsrc',
     '--keepParent',
-    'Harness.app',
-    'Harness-macos.zip',
+    '$name.app',
+    '$name-macos.zip',
   ], workingDirectory: dir.path);
   expect(result.exitCode, 0, reason: 'ditto failed: ${result.stderr}');
   final bytes = File(zipPath).readAsBytesSync();
@@ -154,11 +155,13 @@ Future<(List<int>, String)> _fakeAppImageBytes(String version) async {
   return (bytes, await _sha256Hex(bytes));
 }
 
+/// Tim's package: its launcher and icon at the root are Tim.exe and Tim.ico. The installs below are from before the
+/// move, so an update keeps their Harness.exe and Harness.ico names (windows_update_swap.dart).
 Uint8List _windowsZip(String version) {
   final archive = Archive();
   for (final entry in <String, String>{
-    'Harness.exe': 'launcher $version',
-    'Harness.ico': 'icon $version',
+    'Tim.exe': 'launcher $version',
+    'Tim.ico': 'icon $version',
     'current': '$version\r\n',
     'app/$version/harness-desktop.exe': 'app $version',
   }.entries) {
@@ -239,13 +242,13 @@ void main() {
         request.response.headers.contentType = ContentType.json;
         request.response.write(
           jsonEncode({
-            'desktop-windows-x64': {
+            'tim-windows-x64': {
               'version': '1.3.0',
               'url': '$url/x64',
               'sha256': 'a' * 64,
               'size': 5,
             },
-            'desktop-windows-arm64': {
+            'tim-windows-arm64': {
               'version': '1.3.0',
               'url': '$url/arm',
               'sha256': 'b' * 64,
@@ -403,7 +406,7 @@ void main() {
     },
   );
 
-  /// Serves `/metadata.json` (the `desktop-macos` entry) and `/Harness-macos.zip` from a loopback
+  /// Serves `/metadata.json` (the `tim-macos` entry) and `/Tim-macos.zip` from a loopback
   /// server, and returns the manifest URL a [DesktopUpdater] should be pointed at.
   Future<String> serveMetadataAndZip({
     required String manifestVersion,
@@ -421,15 +424,15 @@ void main() {
         request.response.headers.contentType = ContentType.json;
         request.response.write(
           jsonEncode({
-            'desktop-macos': {
+            'tim-macos': {
               'version': manifestVersion,
-              'url': '$base/Harness-macos.zip',
+              'url': '$base/Tim-macos.zip',
               'sha256': shaOverride ?? zipSha,
               'size': sizeOverride ?? zipBytes.length,
             },
           }),
         );
-      } else if (request.uri.path == '/Harness-macos.zip') {
+      } else if (request.uri.path == '/Tim-macos.zip') {
         if (chunked) {
           const pieces = 4;
           final step = (zipBytes.length / pieces).ceil();
@@ -652,7 +655,7 @@ void main() {
     );
     final info = UpdateInfo(
       version: newVersion,
-      url: 'http://127.0.0.1:${server!.port}/Harness-macos.zip',
+      url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
       sha256: zipSha,
       size: zipBytes.length,
     );
@@ -683,7 +686,7 @@ void main() {
       );
       final badInfo = UpdateInfo(
         version: newVersion,
-        url: 'http://127.0.0.1:${server!.port}/Harness-macos.zip',
+        url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
         sha256: '0' * 64,
         size: zipBytes.length,
       );
@@ -703,16 +706,105 @@ void main() {
     );
     final info = UpdateInfo(
       version: newVersion,
-      url: 'http://127.0.0.1:${server!.port}/Harness-macos.zip',
+      url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
       sha256: zipSha,
       size: zipBytes.length,
     );
     final staged = await updater.downloadAndStage(info);
     expect(staged, isNotNull);
     expect(staged!.version, newVersion);
+    expect(staged.bundlePath, endsWith('/Tim.app'));
     expect(Directory(staged.bundlePath).existsSync(), isTrue);
     await Directory(staged.stagingDirPath).delete(recursive: true);
   }, skip: _macOnly);
+
+  // The bridge's Harness.app is an old install's package: Tim's keys never
+  // carry one, and Tim's updater stages only the Tim.app it unpacks.
+  test(
+    'downloadAndStage stages nothing from a zip whose top level is Harness.app',
+    () async {
+      final harness = Directory(p.join(scratch.path, 'harness'))..createSync();
+      (zipBytes, zipSha) = await _buildFakeBundleZip(
+        harness,
+        newVersion,
+        name: 'Harness',
+      );
+      await serveMetadataAndZip(manifestVersion: newVersion);
+      final checked = <String>[];
+      final updater = DesktopUpdater(
+        isWindows: false,
+        enabled: true,
+        dio: Dio(),
+        isLinux: false,
+        verifySignature: (staged, {launcher, required version}) async =>
+            checked.add(staged),
+      );
+      final staged = await updater.downloadAndStage(
+        UpdateInfo(
+          version: newVersion,
+          url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
+          sha256: zipSha,
+          size: zipBytes.length,
+        ),
+      );
+      expect(staged, isNull);
+      expect(checked, isEmpty);
+    },
+    skip: _macOnly,
+  );
+
+  // The old desktop-* keys stay frozen at the bridge release for installs
+  // from before Tim; Tim follows its own keys alone.
+  test('every platform reads only Tim\'s keys', () async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final url = 'http://127.0.0.1:${server!.port}/metadata.json';
+    final entry = {
+      'version': '9.0.0',
+      'url': 'http://127.0.0.1:${server!.port}/old',
+      'sha256': 'a' * 64,
+      'size': 5,
+    };
+    server!.listen((request) async {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          for (final key in [
+            'desktop-macos',
+            'desktop-macos-arm64',
+            'desktop-windows-x64',
+            'desktop-windows-arm64',
+            'desktop-linux-x64',
+            'desktop-linux-arm64',
+          ])
+            key: entry,
+        }),
+      );
+      await request.response.close();
+    });
+    for (final (windows, linux, architecture) in [
+      (false, false, 'x64'),
+      (false, false, 'arm64'),
+      (true, false, 'x64'),
+      (true, false, 'arm64'),
+      (false, true, 'x64'),
+      (false, true, 'arm64'),
+    ]) {
+      final updater = DesktopUpdater(
+        isWindows: windows,
+        isLinux: linux,
+        architecture: architecture,
+        releaseMode: true,
+        enabled: true,
+        dio: Dio(),
+        metadataUrl: url,
+      );
+      expect(
+        await updater.checkOnce(currentVersion: '1.0.0'),
+        isNull,
+        reason: 'windows=$windows linux=$linux $architecture',
+      );
+    }
+  });
 
   test('downloadAndStage refuses a bundle its signature check rejects, and removes it', () async {
     await serveMetadataAndZip(manifestVersion: newVersion);
@@ -732,7 +824,7 @@ void main() {
       updater.downloadAndStage(
         UpdateInfo(
           version: newVersion,
-          url: 'http://127.0.0.1:${server!.port}/Harness-macos.zip',
+          url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
           sha256: zipSha,
           size: zipBytes.length,
         ),
@@ -745,7 +837,7 @@ void main() {
         ),
       ),
     );
-    expect(checked.single, endsWith('Harness.app'));
+    expect(checked.single, endsWith('/Tim.app'));
     expect(Directory(p.dirname(checked.single)).existsSync(), isFalse);
   }, skip: _macOnly);
 
@@ -760,7 +852,7 @@ void main() {
     // Real zip on disk is stamped $newVersion — advertise a different one.
     final mismatched = UpdateInfo(
       version: '1.2.3',
-      url: 'http://127.0.0.1:${server!.port}/Harness-macos.zip',
+      url: 'http://127.0.0.1:${server!.port}/Tim-macos.zip',
       sha256: zipSha,
       size: zipBytes.length,
     );
@@ -912,10 +1004,10 @@ void main() {
       'Apple Silicon takes its Impeller build when both are published',
       () async {
         final info = await checkAs('arm64', {
-          'desktop-macos': '1.2.0',
-          'desktop-macos-arm64': '1.2.0',
+          'tim-macos': '1.2.0',
+          'tim-macos-arm64': '1.2.0',
         });
-        expect(info!.url, endsWith('/desktop-macos-arm64.zip'));
+        expect(info!.url, endsWith('/tim-macos-arm64.zip'));
       },
     );
 
@@ -923,32 +1015,32 @@ void main() {
       'an Intel Mac never takes the Apple Silicon build, however new',
       () async {
         final info = await checkAs('x64', {
-          'desktop-macos': '1.2.0',
-          'desktop-macos-arm64': '1.3.0',
+          'tim-macos': '1.2.0',
+          'tim-macos-arm64': '1.3.0',
         });
         expect(info!.version, '1.2.0');
-        expect(info.url, endsWith('/desktop-macos.zip'));
+        expect(info.url, endsWith('/tim-macos.zip'));
       },
     );
 
     test('an Intel Mac has nothing to install when only the Apple Silicon build moved', () async {
-      expect(await checkAs('x64', {'desktop-macos-arm64': '1.3.0'}), isNull);
+      expect(await checkAs('x64', {'tim-macos-arm64': '1.3.0'}), isNull);
     });
 
-    test('Apple Silicon falls back to desktop-macos on a manifest from before the split', () async {
-      final info = await checkAs('arm64', {'desktop-macos': '1.2.0'});
-      expect(info!.url, endsWith('/desktop-macos.zip'));
+    test('Apple Silicon falls back to tim-macos on a manifest from before the split', () async {
+      final info = await checkAs('arm64', {'tim-macos': '1.2.0'});
+      expect(info!.url, endsWith('/tim-macos.zip'));
     });
 
     test(
-      'Apple Silicon follows a newer desktop-macos over an older arm64 entry',
+      'Apple Silicon follows a newer tim-macos over an older arm64 entry',
       () async {
         final info = await checkAs('arm64', {
-          'desktop-macos': '1.3.0',
-          'desktop-macos-arm64': '1.2.0',
+          'tim-macos': '1.3.0',
+          'tim-macos-arm64': '1.2.0',
         });
         expect(info!.version, '1.3.0');
-        expect(info.url, endsWith('/desktop-macos.zip'));
+        expect(info.url, endsWith('/tim-macos.zip'));
       },
     );
   });
@@ -973,7 +1065,7 @@ void main() {
       String version = newVersion,
     }) async => signer.sign(
       await blake2b512OfBytes(bytes),
-      'timestamp:1\tfile:Harness-linux-$architecture.AppImage\t'
+      'timestamp:1\tfile:Tim-linux-$architecture.AppImage\t'
       'desktop-version:$version',
     );
 
@@ -1003,13 +1095,13 @@ void main() {
           : null;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final base = 'http://127.0.0.1:${server!.port}';
-      final archive = 'Harness-linux-$architecture.AppImage';
+      final archive = 'Tim-linux-$architecture.AppImage';
       server!.listen((request) async {
         if (request.uri.path == '/metadata.json') {
           request.response.headers.contentType = ContentType.json;
           request.response.write(
             jsonEncode({
-              'desktop-linux-$architecture': {
+              'tim-linux-$architecture': {
                 'version': manifestVersion,
                 'url': '$base/$archive',
                 'sha256': shaOverride ?? servedSha,
@@ -1028,7 +1120,7 @@ void main() {
       return '$base/metadata.json';
     }
 
-    test('checkOnce reads the desktop-linux-x64 manifest entry', () async {
+    test('checkOnce reads the tim-linux-x64 manifest entry', () async {
       final url = await serveLinuxMetadataAndAppImage(
         manifestVersion: newVersion,
       );
@@ -1047,7 +1139,7 @@ void main() {
       expect(info.sha256, appImageSha);
     });
 
-    test('checkOnce reads the desktop-linux-arm64 manifest entry', () async {
+    test('checkOnce reads the tim-linux-arm64 manifest entry', () async {
       final url = await serveLinuxMetadataAndAppImage(
         manifestVersion: newVersion,
         architecture: 'arm64',
@@ -1063,7 +1155,7 @@ void main() {
       );
       final info = await updater.checkOnce(currentVersion: '1.0.0');
       expect(info, isNotNull);
-      expect(info!.url, endsWith('/Harness-linux-arm64.AppImage'));
+      expect(info!.url, endsWith('/Tim-linux-arm64.AppImage'));
       expect(info.sha256, appImageSha);
     });
 
@@ -1117,7 +1209,7 @@ void main() {
         );
         final info = UpdateInfo(
           version: newVersion,
-          url: 'http://127.0.0.1:${server!.port}/Harness-linux-x64.AppImage',
+          url: 'http://127.0.0.1:${server!.port}/Tim-linux-x64.AppImage',
           sha256: appImageSha,
           size: appImageBytes.length,
           signature: await signAppImage(appImageBytes),
@@ -1125,7 +1217,7 @@ void main() {
         final staged = await updater.downloadAndStage(info);
         expect(staged, isNotNull);
         expect(staged!.version, newVersion);
-        expect(staged.bundlePath, endsWith('/Harness-linux-x64.AppImage'));
+        expect(staged.bundlePath, endsWith('/Tim-linux-x64.AppImage'));
         expect(File(staged.bundlePath).existsSync(), isTrue);
         final mode = File(staged.bundlePath).statSync().modeString();
         expect(mode, contains('x'), reason: 'staged AppImage should be +x');
@@ -1147,7 +1239,7 @@ void main() {
         );
         final badInfo = UpdateInfo(
           version: newVersion,
-          url: 'http://127.0.0.1:${server!.port}/Harness-linux-x64.AppImage',
+          url: 'http://127.0.0.1:${server!.port}/Tim-linux-x64.AppImage',
           sha256: '0' * 64,
           size: appImageBytes.length,
         );
@@ -1189,6 +1281,26 @@ void main() {
       );
       await expectLater(stageOffered(url), _refused(SignatureRefusal.comment));
     });
+
+    // The bridge release signed the same bytes for the old keys too, naming
+    // Harness's file: that signature is an old install's, never Tim's.
+    test(
+      'the bridge\'s signature for Harness\'s AppImage is refused',
+      () async {
+        final url = await serveLinuxMetadataAndAppImage(
+          manifestVersion: newVersion,
+          signature: await signer.sign(
+            await blake2b512OfBytes(appImageBytes),
+            'timestamp:1\tfile:Harness-linux-x64.AppImage\t'
+            'desktop-version:$newVersion',
+          ),
+        );
+        await expectLater(
+          stageOffered(url),
+          _refused(SignatureRefusal.comment),
+        );
+      },
+    );
 
     // Whoever can write the bucket could offer an older genuine release as
     // the new one; only the version its signature names tells.
@@ -1256,7 +1368,7 @@ void main() {
       final staged = await updater.downloadAndStage(
         UpdateInfo(
           version: newVersion,
-          url: 'https://fixture.invalid/Harness-linux-x64.AppImage',
+          url: 'https://fixture.invalid/Tim-linux-x64.AppImage',
           sha256: expected,
           size: bytes.length,
           signature: signature,
@@ -1296,7 +1408,7 @@ void main() {
       );
       final staged = StagedUpdate(
         version: newVersion,
-        bundlePath: '${scratch.path}/staged/Harness-linux-x64.AppImage',
+        bundlePath: '${scratch.path}/staged/Tim-linux-x64.AppImage',
         stagingDirPath: '${scratch.path}/staged',
       );
       final ok = await updater.applyStaged(

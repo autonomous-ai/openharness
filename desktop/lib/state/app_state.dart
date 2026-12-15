@@ -6072,13 +6072,14 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// A zip copy yields to Harness.exe; installed copies schedule cleanup.
+  /// A zip copy, or an install from before the app was Tim, yields to its
+  /// launcher; installed copies schedule cleanup.
   Future<bool> _selfInstallTookOver() async {
     final selfInstall = windowsSelfInstall;
     if (selfInstall == null) return false;
     switch (await selfInstall.ensureInstalled()) {
       case Relaunching():
-        appLog.info('setup', 'handing over to Harness.exe --install');
+        appLog.info('setup', 'handing over to its launcher --install');
         flushAppLog(durable: true);
         _exitApp(0);
         return true;

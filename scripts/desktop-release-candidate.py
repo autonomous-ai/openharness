@@ -41,10 +41,15 @@ Client = sibling('record-ci-validation').Client
 verification = publisher.verification
 WORKFLOW = '.github/workflows/release-desktop.yml'
 FILES = dict(zip(verification.KEYS, (
+    'Tim-macos.zip', 'Tim-macos.dmg', 'Tim-macos-arm64.zip',
+    'Tim-macos-arm64.dmg', 'Tim-linux-x64.AppImage', 'Tim-linux-arm64.AppImage',
+    'Tim-windows-x64.zip', 'Tim-windows-arm64.zip', 'Tim-install.exe',
+)), **dict(zip(verification.BRIDGE_KEYS, (
+    # The bridge's Harness-shaped files keep the names every release before Tim published.
     'Harness-macos.zip', 'Harness-macos.dmg', 'Harness-macos-arm64.zip',
     'Harness-macos-arm64.dmg', 'Harness-linux-x64.AppImage', 'Harness-linux-arm64.AppImage',
     'Harness-windows-x64.zip', 'Harness-windows-arm64.zip', 'harness-install.exe',
-)))
+))))
 PREFIX = r'harness/desktop-candidates/([1-9][0-9]*)-([1-9][0-9]*)-[0-9a-f]{32}'
 RETENTION = timedelta(days=7)
 MAX_AGE_SECONDS = 1200
@@ -175,11 +180,11 @@ def describe(uri):
     return json.loads(publisher.gcloud('storage', 'objects', 'describe', uri, '--format=json'))
 
 
-def seal(version, bucket, prefix, parts, identity, public_key=None):
+def seal(version, bucket, prefix, parts, identity, public_key=None, bridge=False):
     """Verify immutable source generations and retain their hashes in GitHub."""
     check_bucket(bucket)
     check_prefix(prefix, identity['run_id'], identity['run_attempt'])
-    entries = publisher.read_parts(parts, version)
+    entries = publisher.read_parts(parts, version, bridge)
     sources = {}
     for key, entry in entries.items():
         name = f'{prefix}/{FILES[key]}'
@@ -213,7 +218,7 @@ def check_run(run, repository, version):
             'candidate has no run/attempt identity')
 
 
-def read_receipt(artifact, archive, run, repository, version, tree, inputs, bucket, now):
+def read_receipt(artifact, archive, run, repository, version, tree, inputs, bucket, now, bridge=False):
     name = f'desktop-release-candidate-{run["run_attempt"]}'
     provenance = artifact.get('workflow_run', {})
     require(artifact.get('name') == name and artifact.get('expired') is False
@@ -233,14 +238,20 @@ def read_receipt(artifact, archive, run, repository, version, tree, inputs, buck
     require(timestamp(run['created_at']) <= created <= now and now - created < RETENTION, 'candidate is expired or has invalid timestamps')
     prefix = check_prefix(receipt['prefix'], run['id'], run['run_attempt'])
     entries = receipt['artifacts']
-    require(isinstance(entries, dict) and set(entries) == set(FILES), f'candidate does not contain exactly {len(FILES)} artifacts')
-    verification.entries_for_version(entries, version)
+    require_shape(entries, bridge)
+    verification.entries_for_version(entries, version, verification.keys_for(bridge))
     for key, entry in entries.items():
         generation = entry.get('generation', '')
         require(isinstance(generation, str) and re.fullmatch(r'[1-9][0-9]*', generation), 'invalid candidate generation')
         require(entry['url'] == f'https://storage.googleapis.com/{bucket}/{prefix}/{FILES[key]}?generation={generation}',
                 'candidate artifact is outside its generation-pinned prefix')
     return receipt
+
+
+def require_shape(artifacts, bridge):
+    """A bridge candidate holds both shapes and serves only the bridge release; any other, Tim's alone."""
+    keys = verification.keys_for(bridge)
+    require(isinstance(artifacts, dict) and set(artifacts) == set(keys), f'candidate does not contain exactly {len(keys)} artifacts')
 
 
 def check_jobs(run, jobs, windows_signing=False):
@@ -260,7 +271,7 @@ def check_jobs(run, jobs, windows_signing=False):
         require(all(step.get('conclusion') in {'success', 'skipped'} for step in job.get('steps', [])), 'candidate contains a failed step')
 
 
-def find_candidate(client, version, inputs, bucket, current_run, wait_seconds=MAX_AGE_SECONDS):
+def find_candidate(client, version, inputs, bucket, current_run, wait_seconds=MAX_AGE_SECONDS, bridge=False):
     """Look at a bounded recent set. Never wait past a candidate's build budget."""
     now = datetime.now(timezone.utc)
     runs = client.api('actions/workflows/release-desktop.yml/runs?event=workflow_dispatch&per_page=30')['workflow_runs']
@@ -315,7 +326,7 @@ def find_candidate(client, version, inputs, bucket, current_run, wait_seconds=MA
         artifact = selected[0]
         archive = client.command('api', f'repos/{client.repository}/actions/artifacts/{artifact["id"]}/zip', binary=True)
         receipt = read_receipt(artifact, archive, run, client.repository, version, producer_tree,
-                               inputs, bucket, datetime.now(timezone.utc))
+                               inputs, bucket, datetime.now(timezone.utc), bridge)
         latest = client.api(f'actions/runs/{run["id"]}')
         require(all(latest.get(key) == run.get(key) for key in ('id', 'head_sha', 'run_attempt', 'status', 'conclusion')),
                 'candidate run changed while collecting it')
@@ -328,31 +339,34 @@ def source_uri(receipt, key):
 
 
 def check_sources(receipt):
+    keys = list(receipt['artifacts'])
     with ThreadPoolExecutor(max_workers=3) as pool:
-        descriptions = dict(zip(FILES, pool.map(lambda key: describe(source_uri(receipt, key)), FILES)))
+        descriptions = dict(zip(keys, pool.map(lambda key: describe(source_uri(receipt, key)), keys)))
     for key, metadata in descriptions.items():
         entry = receipt['artifacts'][key]
         require(str(metadata.get('generation')) == entry['generation'] and int(metadata.get('size', -1)) == entry['size'],
                 'candidate source disappeared or changed')
 
 
-def promote(receipt, destination, scratch):
+def promote(receipt, destination, scratch, bridge=False):
     """Copy pinned generations, never overwrite any release artifact; a rerun skips what is there with the same bytes."""
     bucket, version = receipt['bucket'], receipt['version']
     require(destination == f'harness/desktop/{version}' or
             re.fullmatch(r'harness/desktop/\.candidate-check/[1-9][0-9]*-[1-9][0-9]*/artifacts', destination), 'invalid promotion destination')
     require(re.fullmatch(r'harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*', scratch), 'invalid scratch prefix')
+    require_shape(receipt['artifacts'], bridge)
     # Publish refuses parts without a Linux signature: refuse such a receipt before the first immutable copy.
-    verification.entries_for_version(receipt['artifacts'], version)
+    keys = verification.keys_for(bridge)
+    verification.entries_for_version(receipt['artifacts'], version, keys)
     def copy(key):
         artifact = receipt['artifacts'][key]
         put.put_once(source_uri(receipt, key), f'gs://{bucket}/{destination}/{FILES[key]}', size=artifact['size'],
                      sha256=artifact['sha256'], run=publisher.gcloud)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(copy, FILES))
+        list(pool.map(copy, keys))
     base = 'https://cdn.autonomous.ai' if destination == f'harness/desktop/{version}' else f'https://storage.googleapis.com/{bucket}'
     with tempfile.TemporaryDirectory(prefix='desktop-candidate-parts-') as folder:
-        for name, keys in publisher.PARTS.items():
+        for name, keys in publisher.parts_for(bridge).items():
             entries = {key: {field: receipt['artifacts'][key][field] for field in ('version', 'size', 'sha256')} for key in keys}
             for key, entry in entries.items():
                 entry['url'] = f'{base}/{destination}/{FILES[key]}'
@@ -408,6 +422,7 @@ def main(argv=None):
     parser.add_argument('--destination')
     parser.add_argument('--scratch')
     parser.add_argument('--require-candidate', action='store_true')
+    parser.add_argument('--bridge', action='store_true', help="the bridge release: Tim's packages and Harness's")
     parser.add_argument('--wait-seconds', type=int, choices=range(0, MAX_AGE_SECONDS + 1), default=MAX_AGE_SECONDS)
     args = parser.parse_args(argv)
     check_bucket(args.bucket)
@@ -426,14 +441,15 @@ def main(argv=None):
     identity = context()
     if args.operation == 'seal':
         require(args.parts is not None, 'sealing requires platform manifests')
-        receipt = seal(args.version, args.bucket, args.prefix, args.parts, identity)
+        receipt = seal(args.version, args.bucket, args.prefix, args.parts, identity, bridge=args.bridge)
         Path('desktop-release-candidate.json').write_text(json.dumps(receipt, indent=2) + '\n')
-        print(f'All {len(FILES)} candidate downloads passed; no product manifest was published')
+        print(f'All {len(receipt["artifacts"])} candidate downloads passed; no product manifest was published')
         return 0
     started = time.monotonic()
     client = Client(identity['repository'], started + args.wait_seconds + 90)
     try:
-        receipt = find_candidate(client, args.version, identity['build_inputs'], args.bucket, identity['run_id'], args.wait_seconds)
+        receipt = find_candidate(client, args.version, identity['build_inputs'], args.bucket, identity['run_id'],
+                                 args.wait_seconds, bridge=args.bridge)
         if receipt:
             check_sources(receipt)
     except CandidatePendingError:
@@ -447,7 +463,7 @@ def main(argv=None):
         return 0
     # From the first destination write onward, failure is fatal. Rebuilding after
     # a partial immutable copy could leave mixed packages under one version.
-    promote(receipt, args.destination, args.scratch)
+    promote(receipt, args.destination, args.scratch, args.bridge)
     output('reused', 'true')
     output('candidate_prefix', receipt['prefix'])
     result = dict(status='passed', version=args.version, source_sha=identity['source_sha'], source_tree=identity['source_tree'],
@@ -456,7 +472,7 @@ def main(argv=None):
                   candidate_run=receipt['run_id'], candidate_attempt=receipt['run_attempt'],
                   duration_seconds=round(time.monotonic() - started, 3))
     Path('desktop-candidate-reuse.json').write_text(json.dumps(result, indent=2) + '\n')
-    message = f'Reused all {len(FILES)} verified packages from candidate {receipt["run_id"]} in {result["duration_seconds"]}s'
+    message = f'Reused all {len(receipt["artifacts"])} verified packages from candidate {receipt["run_id"]} in {result["duration_seconds"]}s'
     print(message)
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(summary, 'a') as stream:

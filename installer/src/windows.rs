@@ -1,4 +1,4 @@
-//! The Windows half (spec §1): the real [Host] (WinINet, `tar.exe`, `Harness.exe --install`), the log, the one-copy
+//! The Windows half (spec §1): the real [Host] (WinINet, `tar.exe`, `Tim.exe --install`), the log, the one-copy
 //! rule, and the entry point that picks the window or quiet mode.
 
 use std::env;
@@ -36,7 +36,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const LOG_NAME: &str = "harness-install.log";
 /// One installer per sign-in session: a double double-click must not run two installs into one folder.
 pub const MUTEX_NAME: &str = "Local\\HarnessInstall";
-/// Harness.exe says a failure in a message box unless this is set (pty/src/desktop/system.rs, NO_DIALOG_ENV). Quiet
+/// The launcher (Tim.exe) says a failure in a message box unless this is set (pty/src/desktop/system.rs, NO_DIALOG_ENV). Quiet
 /// mode sets it: nothing answers a dialog there, and the exit code and launch.log say it instead.
 pub const NO_DIALOG_ENV: &str = "HARNESS_DESKTOP_NO_DIALOG";
 /// A stalled connection fails after this: no byte at all, or none for this long in the middle.

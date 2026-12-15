@@ -56,9 +56,9 @@ class _Manifest {
         data:
             data ??
             <String, dynamic>{
-              'desktop-macos': {
+              'tim-macos': {
                 'version': version,
-                'url': 'https://updates.example.test/Harness.zip',
+                'url': 'https://updates.example.test/Tim-macos.zip',
                 'sha256': 'a' * 64,
                 'size': 1024,
               },

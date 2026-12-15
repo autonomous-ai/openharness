@@ -105,19 +105,20 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const src = join(dir, 'src')
     const app = join(src, 'app', version)
     mkdirSync(app, { recursive: true })
-    copyFileSync(launcher(), join(src, 'Harness.exe'))
-    copyFileSync(join(process.cwd(), '..', 'desktop', 'windows', 'runner', 'resources', 'app_icon.ico'), join(src, 'Harness.ico'))
+    // Tim's zip shape: the launcher renamed Tim.exe, its icon Tim.ico (desktop/scripts/package-windows.ps1).
+    copyFileSync(launcher(), join(src, 'Tim.exe'))
+    copyFileSync(join(process.cwd(), '..', 'desktop', 'windows', 'runner', 'resources', 'app_icon.ico'), join(src, 'Tim.ico'))
     copyFileSync(standInApp(), join(app, 'harness-desktop.exe'))
     writeFileSync(join(app, 'harness_pipe_io.dll'), 'C4.8 fixture only: not a loadable DLL')
     writeFileSync(join(src, 'current'), `${version}\r\n`)
     const name = `harness-desktop-${version}-windows-x64.zip`
     const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe')
-    const made = spawnSync(tar, ['-a', '-cf', join(dir, name), '-C', src, 'Harness.exe', 'Harness.ico', 'current', 'app'], { encoding: 'utf8' })
+    const made = spawnSync(tar, ['-a', '-cf', join(dir, name), '-C', src, 'Tim.exe', 'Tim.ico', 'current', 'app'], { encoding: 'utf8' })
     expect(made.status, made.stderr).toBe(0)
     const bytes = readFileSync(join(dir, name))
     const ref = { version, url: name, sha256: badSha ? 'f'.repeat(64) : createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
     const manifest = join(dir, 'metadata.json')
-    writeFileSync(manifest, JSON.stringify({ 'desktop-windows-x64': ref, 'desktop-windows-arm64': ref }))
+    writeFileSync(manifest, JSON.stringify({ 'tim-windows-x64': ref, 'tim-windows-arm64': ref }))
     return manifest
   }
 

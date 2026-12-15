@@ -234,7 +234,7 @@ class WindowsStagingTests(FakeStore, unittest.TestCase):
         for path in self.FILES:
             self.assertIn(f">> uploaded gs://fixture-bucket/{path} (", result.stdout)
         self.assertEqual(set(json.loads(self.stored(self.MANIFEST).read_text())),
-                         {"desktop-windows-x64", "desktop-windows-arm64", "desktop-windows-installer"})
+                         {"tim-windows-x64", "tim-windows-arm64", "tim-windows-installer"})
 
     def test_a_rerun_with_the_same_bytes_skips_each_file_and_still_writes_the_manifest(self):
         self.assertEqual(self.publish().returncode, 0)

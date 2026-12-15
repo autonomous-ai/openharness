@@ -754,6 +754,8 @@ NOT_READS = {
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
     "mobile/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "os/tests/build-update-fixture.py": ("the CLI bundle a hand-run build copies from its work folder", {"cli/"}),
+    "pty/src/desktop/shortcut.rs": ("test data: a shortcut in a temporary user's Desktop folder (#5407's repointed "
+                                    "shortcuts)", {"desktop/"}),
     "tui/src/runtime_model.rs": ("test data: a model name", {"provider/"}),
     # tui-test runs cargo test only (tui/tests/ holds no Rust tests); these read build output and installed packages.
     "tui/tests/local-first.py": ("a script run by hand against the built CLI (cli/dist)", {"cli/"}),

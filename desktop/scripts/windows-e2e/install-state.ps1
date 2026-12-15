@@ -1,9 +1,9 @@
 # install-state.ps1 [-Lines 12] [-Downloaded <path under the profile>]: the Harness desktop install as this user has
-# it, read-only (installer plan F4.2). What harness-install.exe and Harness.exe --install leave: the version folders
+# it, read-only (installer plan F4.2). What Tim-install.exe and Tim.exe --install leave: the version folders
 # and pointers, the shortcut, the harness:// and uninstall keys, how many installed files carry a Zone.Identifier (none:
 # the installer writes its downloads itself), the browser's mark on the downloaded installer, the installer's temp
 # folders, the running app, and the installer log's last lines.
-param([int]$Lines = 12, [string]$Downloaded = 'Downloads\harness-install.exe')
+param([int]$Lines = 12, [string]$Downloaded = 'Downloads\Tim-install.exe')
 $ErrorActionPreference = 'Stop'
 $install = Join-Path $env:LOCALAPPDATA 'Programs\Harness'
 "install: $install exists=$(Test-Path -LiteralPath $install)"

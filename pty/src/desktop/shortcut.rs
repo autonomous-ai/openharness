@@ -1,15 +1,24 @@
-//! The Start Menu shortcut, `<FOLDERID_Programs>\Harness.lnk`, through the shell's COM objects: `IShellLinkW` for
+//! The Start Menu shortcut, `<FOLDERID_Programs>\Tim.lnk`, through the shell's COM objects: `IShellLinkW` for
 //! the target, `IPropertyStore` for `System.AppUserModel.ID` (`PKEY_AppUserModel_ID`), and `IPersistFile` to save
 //! it. An unpackaged app's toasts need that AUMID on a Start Menu shortcut (desktop spec section 2.1), and the app
-//! sets the same one on its process, so its windows group under the shortcut a person pinned.
+//! sets the same one on its process, so its windows group under the shortcut a person pinned. The move of a legacy
+//! install also repoints a person's own shortcuts to it here ([retarget]), changing nothing else of theirs.
 //!
 //! windows-sys has the functions and the `ShellLink` CLSID but no COM interfaces, so the three interfaces' virtual
 //! tables are declared here, in the order ShObjIdl_core.h, ObjIdl.h and PropSys.h give them. Only the slots called
 //! have a type; the others are placeholders of the same size.
 
-/// Still the old name: only `--install` writes the shortcut and the updater never does, so a new name would leave
-/// every installed copy's `Harness.lnk` beside it and uninstall would remove only one. It moves with the install.
-pub const LINK_NAME: &str = "Harness.lnk";
+use std::path::PathBuf;
+
+/// What a move reads of a shortcut and may change: its target, its icon (the file and the index in it) and the
+/// folder it starts in. Its name, arguments, description, hot key and AUMID stay as they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub target: PathBuf,
+    pub icon: PathBuf,
+    pub icon_index: i32,
+    pub dir: PathBuf,
+}
 
 #[cfg(windows)]
 mod com {
@@ -253,6 +262,106 @@ mod com {
         Ok((target, aumid))
     }
 
+    /// Read and write as it came; ShellLink holds the whole file once loaded.
+    const STGM_READWRITE: u32 = 2;
+
+    /// A shortcut file loaded into a ShellLink, and the IPersistFile that saves it back.
+    fn loaded(link: &Path, mode: u32) -> io::Result<(Object, Object)> {
+        let object = shell_link()?;
+        let file = object.query(&IID_IPERSISTFILE)?;
+        check(unsafe {
+            (file.table::<PersistFile>().load)(file.0, wide(link.as_os_str()).as_ptr(), mode)
+        })?;
+        Ok((object, file))
+    }
+
+    /// The text one of IShellLinkW's getters writes; S_FALSE (none) is empty.
+    fn text(fill: impl FnOnce(PWSTR, i32) -> HRESULT) -> io::Result<PathBuf> {
+        let mut buffer = vec![0u16; 32_768];
+        check(fill(buffer.as_mut_ptr(), buffer.len() as i32))?;
+        let length = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+    }
+
+    /// A shortcut's target (environment strings expanded), icon and starting folder.
+    pub fn read_link(link: &Path) -> io::Result<super::Link> {
+        let _apartment = Apartment::enter()?;
+        let (object, _file) = loaded(link, STGM_READ)?;
+        let table = object.table::<ShellLinkW>();
+        let target = text(|buffer, size| unsafe {
+            (table.get_path)(object.0, buffer, size, null_mut(), 0)
+        })?;
+        let dir = text(|buffer, size| unsafe {
+            (table.get_working_directory)(object.0, buffer, size)
+        })?;
+        let mut icon_index = 0;
+        let icon = text(|buffer, size| unsafe {
+            (table.get_icon_location)(object.0, buffer, size, &mut icon_index)
+        })?;
+        Ok(super::Link {
+            target,
+            icon,
+            icon_index,
+            dir,
+        })
+    }
+
+    /// The shortcut at [link] with [value]'s target, icon and starting folder, saved over itself: what else it
+    /// holds (its arguments, description, hot key, AUMID) is loaded and saved as it was.
+    pub fn write_link(link: &Path, value: &super::Link) -> io::Result<()> {
+        let _apartment = Apartment::enter()?;
+        let (object, file) = loaded(link, STGM_READWRITE)?;
+        let table = object.table::<ShellLinkW>();
+        unsafe {
+            check((table.set_path)(
+                object.0,
+                wide(value.target.as_os_str()).as_ptr(),
+            ))?;
+            check((table.set_working_directory)(
+                object.0,
+                wide(value.dir.as_os_str()).as_ptr(),
+            ))?;
+            check((table.set_icon_location)(
+                object.0,
+                wide(value.icon.as_os_str()).as_ptr(),
+                value.icon_index,
+            ))?;
+        }
+        check(unsafe { (file.table::<PersistFile>().save)(file.0, std::ptr::null(), 1) })
+    }
+
+    #[test]
+    fn a_rewritten_link_keeps_its_arguments_and_aumid() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("Harness");
+        let new = dir.path().join("Tim");
+        for (folder, exe, ico) in [(&old, "Harness.exe", "Harness.ico"), (&new, "Tim.exe", "Tim.ico")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(exe), b"fixture").unwrap();
+            std::fs::write(folder.join(ico), b"fixture").unwrap();
+        }
+        let link = dir.path().join("desktop/My Harness.lnk");
+        create(&link, &old.join("Harness.exe"), &old.join("Harness.ico"), &old, "Autonomous.Harness").unwrap();
+        let before = read_link(&link).unwrap();
+        assert!(super::super::same_folder(before.dir.as_path(), &old));
+        write_link(
+            &link,
+            &super::Link {
+                target: new.join("Tim.exe"),
+                icon: new.join("Tim.ico"),
+                icon_index: before.icon_index,
+                dir: new.clone(),
+            },
+        )
+        .unwrap();
+        let after = read_link(&link).unwrap();
+        assert_eq!(after.target.file_name().unwrap(), "Tim.exe");
+        assert_eq!(after.icon.file_name().unwrap(), "Tim.ico");
+        assert!(super::super::same_folder(&after.dir, &new));
+        let (_, aumid) = read(&link).unwrap();
+        assert_eq!(aumid, "Autonomous.Harness", "the rest of the shortcut stays");
+    }
+
     #[test]
     fn shortcut_readback_keeps_target_icon_working_directory_and_aumid() {
         let dir = tempfile::tempdir().unwrap();
@@ -324,4 +433,4 @@ mod com {
 }
 
 #[cfg(windows)]
-pub use com::{create, read};
+pub use com::{create, read, read_link, write_link};

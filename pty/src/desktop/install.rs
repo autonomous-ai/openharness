@@ -1,11 +1,12 @@
-//! `Harness.exe --install [--wait-pid <pid>]`, run from an extracted zip (desktop spec section 3.3). The zip has the
-//! install's shape (`Harness.exe`, `Harness.ico`, `current`, `app\<ver>\`), and the install is, in order:
+//! `Tim.exe --install [--wait-pid <pid>]`, run from an extracted zip (desktop spec section 3.3) or from an install
+//! made before the app was Tim (legacy.rs). The source has the install's shape (`Tim.exe`, `Tim.ico`, `current`,
+//! `app\<ver>\`; or the legacy `Harness.exe` and `Harness.ico`), and the install is, in order:
 //! 1. `app\<ver>` copied to `<install>\app\<ver>.staging`, then renamed to `app\<ver>`;
-//! 2. `Harness.exe` and `Harness.ico` copied beside it, each through `<name>.new` and a rename;
+//! 2. the launcher and its icon copied beside it as `Tim.exe` and `Tim.ico`, each through `<name>.new` and a rename;
 //! 3. `previous` (the version installed before, if any) and `current` written;
-//! 4. the Start Menu shortcut, `<FOLDERID_Programs>\Harness.lnk`, with the AUMID;
+//! 4. the Start Menu shortcut, `<FOLDERID_Programs>\Tim.lnk`, with the AUMID;
 //! 5. the `harness://` key and the Settings ▸ Apps entry;
-//! 6. the installed `Harness.exe` started.
+//! 6. the installed `Tim.exe` started, then a legacy install beside it moved out of the way (legacy.rs).
 //!
 //! With the same version installed it only does 4 to 6 (which also repairs them) and opens it. With a newer one
 //! installed it says so and opens that one. Before it changes an install it waits for `--wait-pid` (the app that
@@ -23,7 +24,7 @@ use super::launch;
 use super::pointer::{self, CURRENT, PREVIOUS};
 use super::registry;
 use super::system::System;
-use super::{APP_DIR, APP_EXE, EXIT_FAILED, EXIT_OK, ICON, LAUNCHER_EXE, Paths, STARTED_MARKER};
+use super::{APP_DIR, APP_EXE, EXIT_FAILED, EXIT_OK, NAMES, Paths, STARTED_MARKER, names_in};
 
 /// How long a running app from the install has to quit.
 pub const QUIT_WAIT: Duration = Duration::from_secs(10);
@@ -52,7 +53,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 /// Non-following metadata at every source boundary, including Windows junctions.
-fn linked(meta: &fs::Metadata) -> bool {
+pub(super) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -149,8 +150,8 @@ fn installed_version(install: &Path) -> Option<String> {
 /// Steps 4 and 5: everything outside the install folder. Every value names the install, never the zip.
 fn register(paths: &Paths, version: &str, system: &mut impl System) -> Result<(), String> {
     let launcher = paths.launcher();
-    let icon = if paths.install.join(ICON).is_file() {
-        paths.install.join(ICON)
+    let icon = if paths.install.join(NAMES.icon).is_file() {
+        paths.install.join(NAMES.icon)
     } else {
         launcher.clone()
     };
@@ -210,11 +211,12 @@ fn copy_in(
         .map_err(|err| format!("could not replace {}: {err}", target.display()))?;
     crate::files::rename(&staging, &target)
         .map_err(|err| format!("could not move {} into place: {err}", staging.display()))?;
-    replace_file(&paths.own.join(LAUNCHER_EXE), &paths.launcher())
-        .map_err(|err| format!("could not copy Harness.exe: {err}"))?;
-    if paths.own.join(ICON).is_file() {
-        replace_file(&paths.own.join(ICON), &paths.install.join(ICON))
-            .map_err(|err| format!("could not copy {ICON}: {err}"))?;
+    let source = names_in(&paths.own);
+    replace_file(&paths.own.join(source.launcher), &paths.launcher())
+        .map_err(|err| format!("could not copy {}: {err}", source.launcher))?;
+    if paths.own.join(source.icon).is_file() {
+        replace_file(&paths.own.join(source.icon), &paths.install.join(NAMES.icon))
+            .map_err(|err| format!("could not copy {}: {err}", source.icon))?;
     }
     if let Some(installed) = installed.filter(|installed| *installed != version) {
         pointer::write(&paths.install.join(PREVIOUS), installed)
@@ -226,11 +228,12 @@ fn copy_in(
 
 fn source_version(paths: &Paths) -> Result<String, String> {
     let version = pointer::read(&paths.own.join(CURRENT))?;
+    let source = names_in(&paths.own);
     for (needed, directory) in [
         (paths.own.join(APP_DIR), true),
         (paths.own.join(APP_DIR).join(&version), true),
         (paths.own.join(APP_DIR).join(&version).join(APP_EXE), false),
-        (paths.own.join(LAUNCHER_EXE), false),
+        (paths.own.join(source.launcher), false),
     ] {
         source_metadata(&needed, directory).map_err(|error| {
             format!(
@@ -239,12 +242,13 @@ fn source_version(paths: &Paths) -> Result<String, String> {
             )
         })?;
     }
-    match fs::symlink_metadata(paths.own.join(ICON)) {
+    let icon = source.icon;
+    match fs::symlink_metadata(paths.own.join(icon)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("could not inspect {ICON}: {error}")),
+        Err(error) => return Err(format!("could not inspect {icon}: {error}")),
         Ok(_) => {
-            source_metadata(&paths.own.join(ICON), false)
-                .map_err(|error| format!("could not use {ICON}: {error}"))?;
+            source_metadata(&paths.own.join(icon), false)
+                .map_err(|error| format!("could not use {icon}: {error}"))?;
         }
     }
     Ok(version)
@@ -304,10 +308,24 @@ pub fn run(
     Ok(outcome)
 }
 
-/// The program's `--install`: [run], then the installed Harness started, and every failure said.
+/// The program's `--install`: [run], then the installed Tim started, and every failure said. A legacy install that
+/// handed itself over (legacy.rs) is not told of a failure: it opens again where it was, and its log says why.
 pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i32 {
+    main_at(paths, wait_pid, &super::uninstall::ScriptPlace::current(), system)
+}
+
+pub(super) fn main_at(
+    paths: &Paths,
+    wait_pid: Option<u32>,
+    place: &super::uninstall::ScriptPlace,
+    system: &mut impl System,
+) -> i32 {
     let outcome = match run(paths, wait_pid, system) {
         Ok(outcome) => outcome,
+        Err(err) if super::legacy::moving(paths) => {
+            super::legacy::stay(paths, &err, system);
+            return EXIT_FAILED;
+        }
         Err(err) => {
             let root = if paths.install.is_dir() {
                 &paths.install
@@ -326,8 +344,15 @@ pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i
             "This copy of Tim is version {zip}, older than the Tim {installed} already on this PC. The installed Tim opens instead."
         )),
     }
+    let opened = match &outcome {
+        Outcome::NewerInstalled { installed, .. } => installed,
+        Outcome::Installed { version } | Outcome::AlreadyInstalled { version } => version,
+    };
     match system.start_app(&paths.launcher(), &paths.install, &[]) {
-        Ok(_) => EXIT_OK,
+        Ok(_) => {
+            super::legacy::finish(paths, opened, place, system);
+            EXIT_OK
+        }
         Err(err) => {
             launch::log(
                 &paths.install,
@@ -346,7 +371,7 @@ mod tests {
     use super::*;
     use crate::desktop::system::Fake;
 
-    /// An extracted zip of [version] under `<dir>\zip`, and an install folder `<dir>\Harness` (not created).
+    /// An extracted zip of [version] under `<dir>\zip`, and an install folder `<dir>\Tim` (not created).
     struct World {
         _dir: tempfile::TempDir,
         paths: Paths,
@@ -360,10 +385,11 @@ mod tests {
         zip(&own, version);
         let paths = Paths {
             own,
-            install: base.join("Programs").join("Harness"),
+            install: base.join("Programs").join("Tim"),
             programs: base.join("Start Menu").join("Programs"),
             registry: r"Software\HarnessTest".to_owned(),
             profile: base.clone(),
+            places: Vec::new(),
         };
         World { _dir: dir, paths }
     }
@@ -374,9 +400,34 @@ mod tests {
         fs::write(app.join(APP_EXE), version).unwrap();
         fs::write(app.join("data").join("app.so"), b"so").unwrap();
         fs::write(app.join(STARTED_MARKER), b"").unwrap();
-        fs::write(own.join(LAUNCHER_EXE), format!("launcher {version}")).unwrap();
-        fs::write(own.join(ICON), b"ico").unwrap();
+        fs::write(own.join(NAMES.launcher), format!("launcher {version}")).unwrap();
+        fs::write(own.join(NAMES.icon), b"ico").unwrap();
         pointer::write(&own.join(CURRENT), version).unwrap();
+    }
+
+    #[test]
+    fn a_harness_shaped_zip_installs_as_tim() {
+        let World { _dir, paths } = world("1.2.3");
+        for (tim, legacy) in [
+            (NAMES.launcher, super::super::LEGACY.launcher),
+            (NAMES.icon, super::super::LEGACY.icon),
+        ] {
+            fs::rename(paths.own.join(tim), paths.own.join(legacy)).unwrap();
+        }
+        let mut system = Fake::default();
+        run(&paths, None, &mut system).unwrap();
+        assert_eq!(text(&paths.install.join("Tim.exe")), "launcher 1.2.3");
+        assert_eq!(text(&paths.install.join("Tim.ico")), "ico");
+        assert!(!paths.install.join("Harness.exe").exists() && !paths.install.join("Harness.ico").exists());
+        assert_eq!(
+            system.shortcuts[0],
+            (
+                paths.programs.join("Tim.lnk"),
+                paths.install.join("Tim.exe"),
+                paths.install.join("Tim.ico"),
+                paths.install.clone()
+            )
+        );
     }
 
     fn text(path: &Path) -> String {
@@ -412,7 +463,7 @@ mod tests {
             system.quit,
             vec![paths.install.clone(), paths.install.clone()]
         );
-        let icon = paths.install.join(ICON);
+        let icon = paths.install.join(NAMES.icon);
         assert_eq!(
             system.shortcuts,
             vec![(
@@ -475,8 +526,8 @@ mod tests {
         );
         assert_eq!(text(&paths.launcher()), "launcher 1.3.0");
         assert!(
-            !paths.install.join("Harness.exe.old").exists()
-                && !paths.install.join("Harness.exe.new").exists()
+            !paths.install.join("Tim.exe.old").exists()
+                && !paths.install.join("Tim.exe.new").exists()
         );
         assert_eq!(
             system.values.get(&(
@@ -723,12 +774,12 @@ mod tests {
                 "app" => (external.path().to_owned(), paths.own.join(APP_DIR), true),
                 "launcher" => (
                     external.path().join("sentinel"),
-                    paths.own.join(LAUNCHER_EXE),
+                    paths.own.join(NAMES.launcher),
                     false,
                 ),
                 "icon" => (
                     external.path().join("sentinel"),
-                    paths.own.join(ICON),
+                    paths.own.join(NAMES.icon),
                     false,
                 ),
                 "app_exe" => (

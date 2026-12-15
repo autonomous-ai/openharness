@@ -1,20 +1,22 @@
 #!/bin/sh
-# Harness desktop installer, served from the CDN at
+# Tim's (the desktop app's) installer, served from the CDN at
 # https://cdn.autonomous.ai/harness/desktop/install.sh (source of truth:
 # website/scripts/desktop-install.sh — published with `make upload-desktop-install-sh` from the repo
 # root; it does NOT ship with a web deploy). The web app still answers the OLD URL,
 # https://harness.autonomous.ai/desktop/install.sh, but only as a redirect to the CDN one (see
 # next.config.js) — kept for anyone with the old link already saved.
 #
-# Installs the signed-by-checksum Harness desktop release published in the desktop metadata manifest.
+# Installs the signed-by-checksum Tim desktop release published in the desktop metadata manifest.
 # Supports macOS and Linux (Ubuntu) — the manifest carries one entry per platform and Linux
-# architecture; this script selects it from `uname -s` and `uname -m`.
+# architecture; this script selects it from `uname -s` and `uname -m`. It reads Tim's keys (tim-*)
+# only: the old desktop-* keys stay frozen at the bridge release, for updaters that read nothing else
+# (desktop/RELEASE.md).
 set -eu
 
 METADATA_URL="${HARNESS_DESKTOP_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/metadata.json}"
 
 fail() {
-  printf '%s\n' "Harness desktop installer: $*" >&2
+  printf '%s\n' "Tim installer: $*" >&2
   exit 1
 }
 
@@ -65,7 +67,7 @@ PLATFORM="$(uname -s)"
 case "$PLATFORM" in
   Darwin) ;;
   Linux)  ;;
-  *) fail "Harness desktop is currently available for macOS and Linux only (found: $PLATFORM)." ;;
+  *) fail "Tim is currently available for macOS and Linux only (found: $PLATFORM)." ;;
 esac
 
 # ============================================================================
@@ -75,7 +77,7 @@ if [ "$PLATFORM" = "Darwin" ]; then
   # Keep one canonical macOS installation, matching the destination shown in the DMG. A caller on a
   # managed Mac can still opt into a user-local installation with HARNESS_DESKTOP_APP_DIR.
   APP_DIR="${HARNESS_DESKTOP_APP_DIR:-/Applications}"
-  APP_NAME="Harness.app"
+  APP_NAME="Tim.app"
   DESTINATION="$APP_DIR/$APP_NAME"
 
   cleanup() {
@@ -101,16 +103,16 @@ if [ "$PLATFORM" = "Darwin" ]; then
   trap 'exit 143' TERM
 
   METADATA_FILE="$STAGING_DIR/metadata.json"
-  ARCHIVE_FILE="$STAGING_DIR/Harness-macos.zip"
+  ARCHIVE_FILE="$STAGING_DIR/Tim-macos.zip"
   UNPACKED_DIR="$STAGING_DIR/unpacked"
 
-  printf '%s\n' "Fetching the latest Harness desktop release…"
+  printf '%s\n' "Fetching the latest Tim release…"
   download "$MANIFEST_LIMIT" "$METADATA_URL" "$METADATA_FILE" \
     || fail "could not download desktop metadata"
 
   metadata_value() {
-    plutil -extract "desktop-macos.$1" raw "$METADATA_FILE" 2>/dev/null \
-      || fail "desktop metadata is missing desktop-macos.$1"
+    plutil -extract "tim-macos.$1" raw "$METADATA_FILE" 2>/dev/null \
+      || fail "desktop metadata is missing tim-macos.$1"
   }
 
   VERSION="$(metadata_value version)"
@@ -126,8 +128,8 @@ if [ "$PLATFORM" = "Darwin" ]; then
   # The whole URL is fixed, its folder the X.Y.Z checked above: a glob would let `../..` through, and
   # curl collapses dot segments.
   case "$ASSET_URL" in
-    "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/$VERSION/Harness-macos.zip") ;;
-    "https://cdn.autonomous.ai/harness/desktop/$VERSION/Harness-macos.zip") ;;
+    "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/$VERSION/Tim-macos.zip") ;;
+    "https://cdn.autonomous.ai/harness/desktop/$VERSION/Tim-macos.zip") ;;
     *) fail "desktop metadata points outside the Harness desktop release bucket" ;;
   esac
   printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
@@ -136,13 +138,25 @@ if [ "$PLATFORM" = "Darwin" ]; then
     *[!0-9]* | '') fail "desktop metadata has an invalid archive size" ;;
   esac
 
+  # Tim.app's executable keeps the name Harness (CFBundleExecutable), so updates and lookups still find it.
   if pgrep -f "$(command_pattern "$DESTINATION/Contents/MacOS/Harness")" >/dev/null 2>&1; then
-    fail "Harness is running from $DESTINATION. Quit it, then run this installer again."
+    fail "Tim is running from $DESTINATION. Quit it, then run this installer again."
+  fi
+  # The app before it was Tim, in the same folder: Tim replaces it, so the two are never side by side. Only ours,
+  # by its bundle id (the same as Tim's): another app named Harness is left as it is.
+  LEGACY="$APP_DIR/Harness.app"
+  if [ -d "$LEGACY" ] \
+    && [ "$(plutil -extract CFBundleIdentifier raw "$LEGACY/Contents/Info.plist" 2>/dev/null)" = ai.autonomous.harness ]; then
+    if pgrep -f "$(command_pattern "$LEGACY/Contents/MacOS/Harness")" >/dev/null 2>&1; then
+      fail "Harness is running from $LEGACY. Quit it, then run this installer again."
+    fi
+  else
+    LEGACY=""
   fi
 
-  printf '%s\n' "Downloading Harness ${VERSION}…"
+  printf '%s\n' "Downloading Tim ${VERSION}…"
   download "$EXPECTED_SIZE" "$ASSET_URL" "$ARCHIVE_FILE" \
-    || fail "could not download Harness $VERSION"
+    || fail "could not download Tim $VERSION"
 
   ACTUAL_SIZE="$(wc -c < "$ARCHIVE_FILE" | tr -d '[:space:]')"
   [ "$ACTUAL_SIZE" = "$EXPECTED_SIZE" ] \
@@ -154,7 +168,7 @@ if [ "$PLATFORM" = "Darwin" ]; then
 
   mkdir "$UNPACKED_DIR"
   ditto -x -k "$ARCHIVE_FILE" "$UNPACKED_DIR" \
-    || fail "could not unpack the Harness archive"
+    || fail "could not unpack the Tim archive"
 
   CANDIDATE="$UNPACKED_DIR/$APP_NAME"
   [ -d "$CANDIDATE" ] || fail "the release archive does not contain $APP_NAME"
@@ -167,18 +181,34 @@ if [ "$PLATFORM" = "Darwin" ]; then
   [ -x "$EXECUTABLE" ] || fail "the downloaded app has no executable"
   MACHINE_ARCH="$(uname -m)"
   lipo -archs "$EXECUTABLE" | tr ' ' '\n' | grep -Fx "$MACHINE_ARCH" >/dev/null \
-    || fail "Harness $VERSION does not support this Mac architecture ($MACHINE_ARCH)"
+    || fail "Tim $VERSION does not support this Mac architecture ($MACHINE_ARCH)"
 
   # The staging directory lives in APP_DIR, so both moves remain on the same filesystem. A folder
   # cannot replace another in one move: if the second move fails, or the script stops between the
   # two, cleanup restores the previous app.
   BACKUP="$STAGING_DIR/previous-$APP_NAME"
   if [ -e "$DESTINATION" ]; then
-    mv "$DESTINATION" "$BACKUP" || fail "could not prepare the existing Harness app for replacement"
+    mv "$DESTINATION" "$BACKUP" || fail "could not prepare the existing Tim app for replacement"
   fi
-  mv "$CANDIDATE" "$DESTINATION" || fail "could not install Harness $VERSION"
+  mv "$CANDIDATE" "$DESTINATION" || fail "could not install Tim $VERSION"
 
-  printf '%s\n' "Harness $VERSION installed at $DESTINATION"
+  # Tim is in place: the old app goes to the Trash, under a name free there, so it can still be taken back.
+  # A failure here leaves it, and says so, without failing an install that is done.
+  if [ -n "$LEGACY" ]; then
+    TRASHED="Harness.app"
+    TRASH_NUMBER=1
+    while [ -e "$HOME/.Trash/$TRASHED" ]; do
+      TRASH_NUMBER=$((TRASH_NUMBER + 1))
+      TRASHED="Harness $TRASH_NUMBER.app"
+    done
+    if [ -d "$HOME/.Trash" ] && mv "$LEGACY" "$HOME/.Trash/$TRASHED" 2>/dev/null; then
+      printf '%s\n' "Moved the old Harness.app to the Trash: Tim replaces it."
+    else
+      printf '%s\n' "Tim replaces $LEGACY: move it to the Trash." >&2
+    fi
+  fi
+
+  printf '%s\n' "Tim $VERSION installed at $DESTINATION"
   open "$DESTINATION"
   exit 0
 fi
@@ -195,13 +225,13 @@ case "$MACHINE_ARCH" in
     RELEASE_ARCH="x64"
     ;;
   *)
-    fail "Harness desktop does not support this Linux architecture ($MACHINE_ARCH)."
+    fail "Tim does not support this Linux architecture ($MACHINE_ARCH)."
     ;;
 esac
 
-OTA_KEY="desktop-linux-$RELEASE_ARCH"
+OTA_KEY="tim-linux-$RELEASE_ARCH"
 APP_DIR="${HARNESS_DESKTOP_APP_DIR:-$HOME/.local/opt}"
-DESTINATION="$APP_DIR/Harness.AppImage"
+DESTINATION="$APP_DIR/Tim.AppImage"
 
 cleanup() {
   if [ -n "${STAGING_DIR:-}" ] && [ -d "$STAGING_DIR" ]; then
@@ -226,9 +256,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 METADATA_FILE="$STAGING_DIR/metadata.json"
-CANDIDATE="$STAGING_DIR/Harness-linux-$RELEASE_ARCH.AppImage"
+CANDIDATE="$STAGING_DIR/Tim-linux-$RELEASE_ARCH.AppImage"
 
-printf '%s\n' "Fetching the latest Harness desktop release…"
+printf '%s\n' "Fetching the latest Tim release…"
 download "$MANIFEST_LIMIT" "$METADATA_URL" "$METADATA_FILE" \
   || fail "could not download desktop metadata"
 
@@ -258,8 +288,8 @@ printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
 # Both the GCS origin and its CDN (cdn.autonomous.ai, fronting the same bucket 1:1) are accepted,
 # not swapped — same reasoning as the macOS case above; keep both in sync.
 case "$ASSET_URL" in
-  "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/$VERSION/Harness-linux-${RELEASE_ARCH}.AppImage") ;;
-  "https://cdn.autonomous.ai/harness/desktop/$VERSION/Harness-linux-${RELEASE_ARCH}.AppImage") ;;
+  "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/$VERSION/Tim-linux-${RELEASE_ARCH}.AppImage") ;;
+  "https://cdn.autonomous.ai/harness/desktop/$VERSION/Tim-linux-${RELEASE_ARCH}.AppImage") ;;
   *) fail "desktop metadata points outside the Harness desktop release bucket" ;;
 esac
 printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
@@ -271,14 +301,23 @@ esac
 # Only this user's processes: the place, ~/.local/opt unless HARNESS_DESKTOP_APP_DIR says otherwise,
 # is this user's own.
 if pgrep -u "$(id -u)" -f "$(command_pattern "$DESTINATION")" >/dev/null 2>&1; then
-  fail "Harness is running from $DESTINATION. Quit it, then run this installer again."
+  fail "Tim is running from $DESTINATION. Quit it, then run this installer again."
 fi
 # One move puts the file over a file; over a folder it would put it inside.
 [ ! -d "$DESTINATION" ] || fail "$DESTINATION is a folder. Move it away, then run this installer again."
+# The AppImage before the app was Tim, where this script put it: Tim replaces it, and harness.desktop below names Tim's.
+LEGACY="$APP_DIR/Harness.AppImage"
+if [ -f "$LEGACY" ]; then
+  if pgrep -u "$(id -u)" -f "$(command_pattern "$LEGACY")" >/dev/null 2>&1; then
+    fail "Harness is running from $LEGACY. Quit it, then run this installer again."
+  fi
+else
+  LEGACY=""
+fi
 
-printf '%s\n' "Downloading Harness ${VERSION}…"
+printf '%s\n' "Downloading Tim ${VERSION}…"
 download "$EXPECTED_SIZE" "$ASSET_URL" "$CANDIDATE" \
-  || fail "could not download Harness $VERSION"
+  || fail "could not download Tim $VERSION"
 
 ACTUAL_SIZE="$(wc -c < "$CANDIDATE" | tr -d '[:space:]')"
 [ "$ACTUAL_SIZE" = "$EXPECTED_SIZE" ] \
@@ -294,7 +333,10 @@ chmod +x "$CANDIDATE"
 
 # The staging directory lives in APP_DIR, on the same filesystem: one rename replaces the previous
 # install, so the place always holds one AppImage, the old or the new, whenever the script stops.
-mv -f "$CANDIDATE" "$DESTINATION" || fail "could not install Harness $VERSION"
+mv -f "$CANDIDATE" "$DESTINATION" || fail "could not install Tim $VERSION"
+if [ -n "$LEGACY" ] && rm -f "$LEGACY"; then
+  printf '%s\n' "Removed the old Harness.AppImage: Tim replaces it."
+fi
 
 # Best-effort desktop integration — a missing icon/launcher entry is not worth failing the install
 # over, so none of this calls fail(). The AppImage carries its own icon and .desktop entry inside it,
@@ -331,5 +373,5 @@ EOF
   fi
 fi
 
-printf '%s\n' "Harness $VERSION installed at $DESTINATION"
+printf '%s\n' "Tim $VERSION installed at $DESTINATION"
 "$DESTINATION" >/dev/null 2>&1 &

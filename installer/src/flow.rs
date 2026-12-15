@@ -104,7 +104,7 @@ fn sha256_of(path: &Path) -> Result<(u64, String), String> {
 
 /// How a window whose Cancel was pressed ends once the run is over: with this exit code, or (None) by showing the
 /// end face. The window hears of each step only after the worker enters it, so a Cancel can arrive after
-/// `Harness.exe --install` has started: an install it could not stop is then reported, never hidden.
+/// `Tim.exe --install` has started: an install it could not stop is then reported, never hidden.
 pub fn after_cancel(outcome: &Outcome) -> Option<i32> {
     match outcome {
         Outcome::Installed { .. } => Some(model::EXIT_OK),
@@ -258,12 +258,12 @@ fn steps(
     enter(report, step, Step::Unpack)?;
     let folder = dir.join("zip");
     host.unpack(&tar, &zip, &folder).map_err(Stop::Failed)?;
-    let launcher = folder.join("Harness.exe");
+    let launcher = folder.join(model::LAUNCHER);
     if !host.is_file(&launcher) {
         return Err(Stop::Failed(model::no_launcher()));
     }
 
-    // The last point a cancel is taken: Harness.exe --install stages and renames, and is not stopped halfway.
+    // The last point a cancel is taken: Tim.exe --install stages and renames, and is not stopped halfway.
     enter(report, step, Step::Install)?;
     let code = host.install(&launcher).map_err(Stop::Failed)?;
     if code != 0 {
@@ -281,7 +281,7 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    const URL: &str = "https://cdn.autonomous.ai/harness/desktop/1.4.0/Harness-windows-x64.zip";
+    const URL: &str = "https://cdn.autonomous.ai/harness/desktop/1.4.0/Tim-windows-x64.zip";
     const BODY: &[u8] = b"a zip, as far as this test cares";
 
     fn sha(bytes: &[u8]) -> String {
@@ -289,7 +289,7 @@ mod tests {
     }
 
     fn manifest_for(url: &str, size: usize, sha256: &str) -> Vec<u8> {
-        serde_json::json!({ "desktop-windows-x64": { "version": "1.4.0", "url": url, "sha256": sha256, "size": size } })
+        serde_json::json!({ "tim-windows-x64": { "version": "1.4.0", "url": url, "sha256": sha256, "size": size } })
             .to_string()
             .into_bytes()
     }
@@ -385,7 +385,7 @@ mod tests {
             fs::create_dir_all(into).unwrap();
             fs::remove_file(archive).unwrap();
             if self.launcher {
-                fs::write(into.join("Harness.exe"), b"MZ").unwrap();
+                fs::write(into.join("Tim.exe"), b"MZ").unwrap();
             }
             Ok(())
         }
@@ -458,10 +458,10 @@ mod tests {
         assert_eq!(finished.exit_code(), model::EXIT_OK);
         assert_eq!(seen.steps, [Step::Check, Step::Manifest, Step::Download, Step::Unpack, Step::Install]);
         assert_eq!(fake.installed.len(), 1);
-        assert!(fake.installed[0].ends_with(Path::new("zip").join("Harness.exe")));
+        assert!(fake.installed[0].ends_with(Path::new("zip").join("Tim.exe")));
         assert!(fake.made.iter().all(|dir| !dir.exists()));
         assert_eq!(seen.progress.last(), Some(&(BODY.len() as u64, BODY.len() as u64)));
-        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
+        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (tim-windows-x64)".to_owned()));
         assert_eq!(seen.log.last().unwrap(), "Tim 1.4.0 is installed, and it is opening now.");
     }
 

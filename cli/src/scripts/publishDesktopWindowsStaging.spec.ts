@@ -19,8 +19,8 @@ function scratch() {
 function zip(root: string, version: string, arch: string, over: { current?: string; leave?: string; marker?: boolean } = {}) {
   const folder = join(root, `src-${arch}`)
   const files: Record<string, string> = {
-    'Harness.exe': 'launcher',
-    'Harness.ico': 'icon',
+    'Tim.exe': 'launcher',
+    'Tim.ico': 'icon',
     current: `${over.current ?? version}\r\n`,
     [`app/${version}/harness-desktop.exe`]: `app ${arch}`,
     [`app/${version}/harness_pipe_io.dll`]: `pipe ${arch}`,
@@ -150,7 +150,7 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     const root = scratch(), arm64 = zip(root, '1.2.90', 'arm64'), exe = installer(root)
     const dry = { DRY_RUN: '1', DRY_RUN_OUT: join(root, 'out') }
     expect(run(['1.2.90', arm64, arm64, exe], dry).stderr).toContain('must be named harness-desktop-1.2.90-windows-x64.zip')
-    for (const needed of ['Harness.exe', 'Harness.ico', 'current', 'app/1.2.90/harness-desktop.exe', 'app/1.2.90/harness_pipe_io.dll']) {
+    for (const needed of ['Tim.exe', 'Tim.ico', 'current', 'app/1.2.90/harness-desktop.exe', 'app/1.2.90/harness_pipe_io.dll']) {
       const other = scratch()
       expect(run(['1.2.90', zip(other, '1.2.90', 'x64', { leave: needed }), arm64, exe], dry).stderr).toContain(`has no ${needed}`)
     }
@@ -172,19 +172,19 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     })
     expect(result.status, result.stderr).toBe(0)
     const manifest = JSON.parse(readFileSync(join(out, 'metadata.json'), 'utf8'))
-    expect(Object.keys(manifest).sort()).toEqual(['desktop-windows-arm64', 'desktop-windows-installer', 'desktop-windows-x64'])
-    expect(manifest['desktop-windows-installer']).toEqual({
+    expect(Object.keys(manifest).sort()).toEqual(['tim-windows-arm64', 'tim-windows-installer', 'tim-windows-x64'])
+    expect(manifest['tim-windows-installer']).toEqual({
       version: '1.2.90',
       url: 'https://cdn.autonomous.ai/harness/staging/test/desktop/1.2.90/harness-install.exe',
       sha256: sha(exe), size: readFileSync(exe).length,
     })
     expect(readFileSync(join(out, 'harness-install.exe'))).toEqual(readFileSync(exe))
-    expect(manifest['desktop-windows-x64']).toEqual({
+    expect(manifest['tim-windows-x64']).toEqual({
       version: '1.2.90',
       url: 'https://cdn.autonomous.ai/harness/staging/test/desktop/1.2.90/harness-desktop-1.2.90-windows-x64.zip',
       sha256: sha(x64), size: readFileSync(x64).length,
     })
-    expect(manifest['desktop-windows-arm64'].sha256).toBe(sha(arm64))
+    expect(manifest['tim-windows-arm64'].sha256).toBe(sha(arm64))
     expect(readFileSync(join(out, 'harness-desktop-1.2.90-windows-x64.zip'))).toEqual(readFileSync(x64))
     expect(existsSync(join(root, 'gcloud.log'))).toBe(false)
   })
@@ -232,9 +232,9 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(uploads[3]).toContain('--if-generation-match=17')
     expect(uploads[3]).toContain('--cache-control=no-cache, no-store, must-revalidate')
     const manifest = JSON.parse(readFileSync(join(root, 'uploaded-metadata.json'), 'utf8'))
-    expect(Object.keys(manifest).sort()).toEqual(['desktop-macos', 'desktop-windows-arm64', 'desktop-windows-installer', 'desktop-windows-x64'])
-    expect(manifest['desktop-windows-x64'].sha256).toBe(sha(x64))
-    expect(manifest['desktop-windows-installer'].sha256).toBe(sha(exe))
+    expect(Object.keys(manifest).sort()).toEqual(['desktop-macos', 'tim-windows-arm64', 'tim-windows-installer', 'tim-windows-x64'])
+    expect(manifest['tim-windows-x64'].sha256).toBe(sha(x64))
+    expect(manifest['tim-windows-installer'].sha256).toBe(sha(exe))
     expect(readFileSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-arm64.zip'))).toEqual(readFileSync(arm64))
   })
 
@@ -245,7 +245,7 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     const log = readFileSync(join(root, 'gcloud.log'), 'utf8')
     expect(log).toContain('--if-generation-match=0')
     expect(log).not.toContain('metadata.json#17')
-    expect(Object.keys(JSON.parse(readFileSync(join(root, 'uploaded-metadata.json'), 'utf8'))).sort()).toEqual(['desktop-windows-arm64', 'desktop-windows-installer', 'desktop-windows-x64'])
+    expect(Object.keys(JSON.parse(readFileSync(join(root, 'uploaded-metadata.json'), 'utf8'))).sort()).toEqual(['tim-windows-arm64', 'tim-windows-installer', 'tim-windows-x64'])
   })
 
   it('leaves verified objects announced by no manifest when a concurrent metadata writer wins', () => {

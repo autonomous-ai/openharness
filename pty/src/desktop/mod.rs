@@ -1,11 +1,14 @@
-//! `Harness.exe`, the launcher of the desktop app, Tim, on Windows (desktop spec section 3). It is the one program the
+//! `Tim.exe`, the launcher of the desktop app, Tim, on Windows (desktop spec section 3). It is the one program the
 //! Start Menu shortcut, the `harness://` key and the uninstall entry name, so an update, which swaps the app's
 //! version folder, never breaks any of them:
 //!
 //! ```text
-//! %LOCALAPPDATA%\Programs\Harness\
-//!   Harness.exe   Harness.ico   current   previous   app\<ver>\   launch.log   launch-state.json
+//! %LOCALAPPDATA%\Programs\Tim\
+//!   Tim.exe   Tim.ico   current   previous   app\<ver>\   launch.log   launch-state.json
 //! ```
+//!
+//! An install from before the app was Tim is `Programs\Harness` with `Harness.exe` and `Harness.ico` ([LEGACY]); it
+//! moves to `Programs\Tim` (legacy.rs).
 //!
 //! - no arguments, or a `harness://` link: start `app\<current>\harness-desktop.exe` with the same arguments, then
 //!   exit (`launch`). `--wait-pid <pid>` first waits for that process to end: the updater and the self-install pass
@@ -23,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 pub mod install;
 pub mod launch;
+pub mod legacy;
 pub mod pointer;
 pub mod registry;
 pub mod rollback;
@@ -34,10 +38,51 @@ pub mod win;
 
 /// The Flutter app in each version folder (`BINARY_NAME`, desktop/windows/CMakeLists.txt).
 pub const APP_EXE: &str = "harness-desktop.exe";
-/// This program, as the zip and the install name it.
-pub const LAUNCHER_EXE: &str = "Harness.exe";
-/// The icon the shortcut and the uninstall entry show, beside the launcher (the launcher has no icon resource).
-pub const ICON: &str = "Harness.ico";
+
+/// What an install's files are called: the install folder under the user's programs, this program, the icon the
+/// shortcut and the uninstall entry show beside it (the launcher has no icon resource), and the Start Menu
+/// shortcut.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Names {
+    pub folder: &'static str,
+    pub launcher: &'static str,
+    pub icon: &'static str,
+    pub link: &'static str,
+}
+
+/// An install's names: what `--install` writes.
+pub const NAMES: Names = Names {
+    folder: "Tim",
+    launcher: "Tim.exe",
+    icon: "Tim.ico",
+    link: "Tim.lnk",
+};
+
+/// An install's names from before the app was Tim (#5407). An install with them moves to [NAMES] (legacy.rs), and
+/// a zip or folder with them still installs.
+pub const LEGACY: Names = Names {
+    folder: "Harness",
+    launcher: "Harness.exe",
+    icon: "Harness.ico",
+    link: "Harness.lnk",
+};
+
+/// The names of the launcher in [root]: Tim's when it has `Tim.exe`, the legacy ones when it has only
+/// `Harness.exe`, and Tim's when it has neither.
+pub fn names_in(root: &Path) -> &'static Names {
+    let has = |name: &str| std::fs::symlink_metadata(root.join(name)).is_ok_and(|meta| meta.is_file());
+    if !has(NAMES.launcher) && has(LEGACY.launcher) {
+        &LEGACY
+    } else {
+        &NAMES
+    }
+}
+
+/// The launcher in [root], as [names_in] names it.
+pub fn launcher_in(root: &Path) -> PathBuf {
+    root.join(names_in(root).launcher)
+}
+
 /// The version folders.
 pub const APP_DIR: &str = "app";
 /// What the app writes in its version folder once its first frame is drawn (desktop/lib/update/started_marker.dart).
@@ -46,9 +91,6 @@ pub const AUMID: &str = "Autonomous.Harness";
 /// The app's name where a person reads it: Settings ▸ Apps, the shortcut's description, the `harness://` key's
 /// name and the launcher's messages.
 pub const DISPLAY_NAME: &str = "Tim";
-/// The install folder under the user's programs. It keeps the old name: every installed copy, the updater and the
-/// CLI find the app there, and only a move of the install itself may change it.
-pub const INSTALL_FOLDER: &str = "Harness";
 pub const PUBLISHER: &str = "Autonomous";
 
 pub const INSTALL_ROOT_ENV: &str = "HARNESS_DESKTOP_INSTALL_ROOT";
@@ -61,7 +103,7 @@ pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_BROKEN: i32 = 3;
 pub const EXIT_SPAWN: i32 = 4;
 
-pub const USAGE: &str = "usage: Harness.exe [--wait-pid <pid>] [<harness:// link>...] | --install [--wait-pid <pid>] | --uninstall | --version";
+pub const USAGE: &str = "usage: Tim.exe [--wait-pid <pid>] [<harness:// link>...] | --install [--wait-pid <pid>] | --uninstall | --version";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -148,6 +190,9 @@ pub struct Paths {
     /// The profile the app keeps `.harness\desktop-app*` in: `USERPROFILE`, as the app's `homeDir()` reads it, then
     /// `FOLDERID_Profile` (`HOME` off Windows).
     pub profile: PathBuf,
+    /// Besides [programs](Paths::programs), where a person keeps shortcuts a move repoints (legacy.rs): the
+    /// Desktop, and the taskbar's and Start's pinned folders. None with the tests' overrides.
+    pub places: Vec<PathBuf>,
 }
 
 /// The known folders [Paths] asks for.
@@ -156,7 +201,13 @@ pub enum KnownFolder {
     UserProgramFiles,
     Programs,
     Profile,
+    Desktop,
+    RoamingAppData,
 }
+
+/// Under `FOLDERID_RoamingAppData`: where Windows keeps the shortcuts a person pinned to the taskbar (`TaskBar`)
+/// and, on Windows 10, to Start (`StartMenu`).
+pub const PINNED: &str = r"Microsoft\Internet Explorer\Quick Launch\User Pinned";
 
 /// A registry override is a relative HKCU path: no leading, trailing or doubled backslash, and no `/`.
 pub fn valid_registry_root(value: &str) -> bool {
@@ -193,7 +244,19 @@ impl Paths {
             Some(root) => PathBuf::from(root),
             None => known(KnownFolder::UserProgramFiles)
                 .ok_or("Windows did not say where your programs go")?
-                .join(INSTALL_FOLDER),
+                .join(NAMES.folder),
+        };
+        // A folder Windows does not name is one fewer place to look in, never a failure.
+        let places = if set(INSTALL_ROOT_ENV).is_some() {
+            Vec::new()
+        } else {
+            let mut places: Vec<PathBuf> = known(KnownFolder::Desktop).into_iter().collect();
+            if let Some(roaming) = known(KnownFolder::RoamingAppData) {
+                let pinned = PINNED.split('\\').fold(roaming, |path, part| path.join(part));
+                places.extend([pinned.join("TaskBar"), pinned.join("StartMenu")]);
+            }
+            places.retain(|place| place.is_absolute());
+            places
         };
         let programs = match set(PROGRAMS_DIR_ENV) {
             Some(dir) => PathBuf::from(dir),
@@ -235,6 +298,7 @@ impl Paths {
             programs,
             registry,
             profile,
+            places,
         })
     }
 
@@ -250,11 +314,19 @@ impl Paths {
     }
 
     pub fn launcher(&self) -> PathBuf {
-        self.install.join(LAUNCHER_EXE)
+        self.install.join(NAMES.launcher)
     }
 
     pub fn shortcut(&self) -> PathBuf {
-        self.programs.join(shortcut::LINK_NAME)
+        self.programs.join(NAMES.link)
+    }
+
+    /// The install from before the app was Tim, beside a `Tim` install: `<FOLDERID_UserProgramFiles>\Harness`.
+    pub fn legacy(&self) -> Option<PathBuf> {
+        self.install
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(NAMES.folder))
+            .then(|| self.install.with_file_name(LEGACY.folder))
     }
 
     /// Whether this Harness.exe is the installed one.
@@ -477,29 +549,84 @@ mod tests {
             KnownFolder::UserProgramFiles => "K/Programs",
             KnownFolder::Programs => "K/Start Menu/Programs",
             KnownFolder::Profile => "K/Profile",
+            KnownFolder::Desktop => "K/Desktop",
+            KnownFolder::RoamingAppData => "K/Roaming",
         }))
     }
 
     #[test]
     fn paths_come_from_the_known_folders() {
         let paths = Paths::resolve(&at("zip/Harness.exe"), |_| None, known).unwrap();
+        let pinned = at("K/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned");
         assert_eq!(
             paths,
             Paths {
                 own: at("zip"),
-                install: at("K/Programs").join("Harness"),
+                install: at("K/Programs").join("Tim"),
                 programs: at("K/Start Menu/Programs"),
                 registry: "Software".to_owned(),
                 profile: at("K/Profile"),
+                places: vec![
+                    at("K/Desktop"),
+                    pinned.join("TaskBar"),
+                    pinned.join("StartMenu")
+                ],
             }
         );
         assert_eq!(
             paths.launcher(),
-            at("K/Programs").join("Harness").join("Harness.exe")
+            at("K/Programs").join("Tim").join("Tim.exe")
         );
         assert_eq!(
             paths.shortcut(),
-            at("K/Start Menu/Programs").join("Harness.lnk")
+            at("K/Start Menu/Programs").join("Tim.lnk")
+        );
+        assert_eq!(paths.legacy(), Some(at("K/Programs").join("Harness")));
+    }
+
+    #[test]
+    fn only_a_tim_install_has_a_legacy_harness_beside_it() {
+        let env = |key: &str| {
+            Some(
+                at(match key {
+                    INSTALL_ROOT_ENV => "T/Harness",
+                    PROGRAMS_DIR_ENV => "T/Programs",
+                    REGISTRY_ROOT_ENV => return Some(OsString::from(r"Software\HarnessTest\1")),
+                    _ => return None,
+                })
+                .into_os_string(),
+            )
+        };
+        let paths = Paths::resolve(&at("zip/Harness.exe"), env, known).unwrap();
+        assert_eq!(paths.legacy(), None);
+        assert!(
+            paths.places.is_empty(),
+            "a test's install never reaches the person's Desktop or taskbar"
+        );
+        let paths = Paths {
+            install: at("T/Tim"),
+            ..paths
+        };
+        assert_eq!(paths.legacy(), Some(at("T/Harness")));
+    }
+
+    #[test]
+    fn the_launcher_in_a_folder_is_tims_then_the_legacy_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(names_in(dir.path()), &NAMES);
+        assert_eq!(launcher_in(dir.path()), dir.path().join("Tim.exe"));
+        std::fs::write(dir.path().join("Harness.exe"), b"").unwrap();
+        assert_eq!(names_in(dir.path()), &LEGACY);
+        assert_eq!(launcher_in(dir.path()), dir.path().join("Harness.exe"));
+        std::fs::write(dir.path().join("Tim.exe"), b"").unwrap();
+        assert_eq!(names_in(dir.path()), &NAMES);
+        assert_eq!(
+            (NAMES.folder, NAMES.launcher, NAMES.icon, NAMES.link),
+            ("Tim", "Tim.exe", "Tim.ico", "Tim.lnk")
+        );
+        assert_eq!(
+            (LEGACY.folder, LEGACY.launcher, LEGACY.icon, LEGACY.link),
+            ("Harness", "Harness.exe", "Harness.ico", "Harness.lnk")
         );
     }
 
@@ -606,6 +733,7 @@ mod tests {
             programs: dir.path().join("programs"),
             registry: r"Software\HarnessTest\dispatch".into(),
             profile: dir.path().to_owned(),
+            places: Vec::new(),
         };
         let mut system = system::Fake::default();
         assert_eq!(
@@ -686,6 +814,7 @@ mod tests {
             programs: dir.path().join("programs"),
             registry: r"Software\HarnessTest\update".into(),
             profile: dir.path().to_owned(),
+            places: Vec::new(),
         };
         let display_version = (
             paths.registry.clone(),

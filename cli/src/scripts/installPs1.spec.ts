@@ -240,6 +240,20 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('Write-Host "Harness could not be installed. The step that failed: $step."')
   })
 
+  // The desktop-windows-* keys stay frozen at the bridge release (desktop/RELEASE.md); Tim's zips are on tim-*, and
+  // their launcher is Tim.exe. harness-install.exe reads the same keys (installer/src/model.rs).
+  it('-App reads only the tim-* keys and runs the zip\'s Tim.exe', () => {
+    const select = source.match(/^function Select-HarnessAppEntry[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(select).toContain("@('tim-windows-arm64', 'tim-windows-x64')")
+    expect(select).toContain("@('tim-windows-x64')")
+    expect(select).not.toContain('desktop-windows')
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(app).toContain("$launcher = Join-Path $folder 'Tim.exe'")
+    expect(app).toContain("throw 'The download has no Tim.exe, so it is not the Tim app.'")
+    expect(app).toContain('Its log is launch.log, in Programs\\Tim under $env:LOCALAPPDATA.')
+    expect(app).not.toContain('Harness.exe')
+  })
+
   it('waits for the extracted launcher only, not the installed app it starts', () => {
     const start = source.match(/^function Start-HarnessAppInstall[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(start).toContain('$process.WaitForExit()')

@@ -77,7 +77,8 @@ if [ "$MODE" = production ]; then
     }
     if (process.env.APP === "1") {
       const desktop = read("DESKTOP_JSON")
-      for (const key of ["desktop-windows-x64", "desktop-windows-arm64"]) if (!desktop[key]) missing.push(`desktop/metadata.json has no ${key}`)
+      // The Tim zips, the keys install.ps1 -App reads; the old desktop-windows-* keys stay frozen at the bridge release.
+      for (const key of ["tim-windows-x64", "tim-windows-arm64"]) if (!desktop[key]) missing.push(`desktop/metadata.json has no ${key}`)
     }
     if (missing.length) {
       console.error(`error: production is not ready for Windows:\n  ${missing.join("\n  ")}`)

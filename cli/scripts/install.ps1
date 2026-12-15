@@ -849,9 +849,10 @@ function ConvertTo-HarnessVersionKey([string]$Version) {
 }
 
 function Select-HarnessAppEntry {
-  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie.
+  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie. Only Tim's keys:
+  # the old desktop keys stay frozen at the bridge release, for the updaters that read nothing else.
   param($Document, [string]$Platform)
-  $keys = if ($Platform -eq 'win32-arm64') { @('desktop-windows-arm64', 'desktop-windows-x64') } else { @('desktop-windows-x64') }
+  $keys = if ($Platform -eq 'win32-arm64') { @('tim-windows-arm64', 'tim-windows-x64') } else { @('tim-windows-x64') }
   $best = $null
   foreach ($key in $keys) {
     $entry = Get-HarnessProperty $Document $key
@@ -869,7 +870,7 @@ function Select-HarnessAppEntry {
 }
 
 function Start-HarnessAppInstall {
-  # Wait for the extracted Harness.exe --install alone. The installed app it opens keeps running.
+  # Wait for the extracted Tim.exe --install alone. The installed app it opens keeps running.
   param([string]$Launcher)
   $info = [Diagnostics.ProcessStartInfo]::new($Launcher, '--install')
   $info.UseShellExecute = $false
@@ -915,12 +916,12 @@ function Install-HarnessApp {
     $step = 'Unpacking Tim'
     $folder = Join-Path $staging 'zip'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $folder
-    $launcher = Join-Path $folder 'Harness.exe'
-    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Harness.exe, so it is not the Tim app.' }
+    $launcher = Join-Path $folder 'Tim.exe'
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Tim.exe, so it is not the Tim app.' }
 
     $step = 'Installing Tim'
     $code = Start-HarnessAppInstall -Launcher $launcher
-    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\Harness under $env:LOCALAPPDATA." }
+    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\Tim under $env:LOCALAPPDATA." }
     $installed = $true
   } catch {
     Write-Host ''

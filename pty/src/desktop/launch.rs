@@ -15,7 +15,7 @@ use super::pointer::{self, CURRENT, PREVIOUS};
 use super::rollback::{self, Choice, LaunchHistory, Looked, Record, Start};
 use super::system::System;
 use super::{APP_DIR, APP_EXE, EXIT_BROKEN, EXIT_FAILED, EXIT_OK, EXIT_SPAWN};
-use super::{LAUNCHER_EXE, registry};
+use super::registry;
 
 pub const LOG: &str = "launch.log";
 pub const STATE: &str = "launch-state.json";
@@ -184,7 +184,7 @@ pub fn look(root: &Path, state: &State, system: &mut impl System) -> LaunchHisto
 
 /// The `harness://` key names this launcher; rewritten when it names anything else. One registry read when it does.
 pub fn heal_protocol_key(root: &Path, registry_root: &str, system: &mut impl System) {
-    let launcher = root.join(LAUNCHER_EXE);
+    let launcher = super::launcher_in(root);
     let want = registry::open_command(&launcher);
     let key = registry::protocol_command_key(registry::SCHEME);
     if system.read_value(registry_root, &key, "").as_deref() == Some(want.as_os_str()) {
@@ -265,10 +265,10 @@ pub(super) fn wait_before_launch(
 /// B's fallback warning belongs to this install for either a launcher or app child.
 #[cfg(any(windows, test))]
 pub(super) fn start_warning(exe: &Path, dir: &Path, warning: &str) {
-    let root = if exe
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(LAUNCHER_EXE))
-    {
+    let root = if exe.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case(super::NAMES.launcher)
+            || name.eq_ignore_ascii_case(super::LEGACY.launcher)
+    }) {
         dir
     } else {
         dir.parent().and_then(Path::parent).unwrap_or(dir)
@@ -529,10 +529,16 @@ mod tests {
         let root = dir.path().join("Harness");
         let app = root.join("app/1.2.3");
         fs::create_dir_all(&app).unwrap();
-        start_warning(&root.join(LAUNCHER_EXE), &root, "launcher fallback");
+        start_warning(&root.join(crate::desktop::NAMES.launcher), &root, "launcher fallback");
+        start_warning(
+            &root.join(crate::desktop::LEGACY.launcher),
+            &root,
+            "legacy launcher fallback",
+        );
         start_warning(&app.join(APP_EXE), &app, "app fallback");
         let text = fs::read_to_string(root.join(LOG)).unwrap();
         assert!(text.contains("launcher fallback") && text.contains("app fallback"));
+        assert!(text.contains("legacy launcher fallback"));
         assert!(!dir.path().join(LOG).exists());
         assert!(!app.join(LOG).exists());
     }

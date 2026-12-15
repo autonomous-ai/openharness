@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::registry::Key;
 use super::rollback::Liveness;
+use super::shortcut::Link;
 
 pub trait System {
     /// Start `exe` from `dir` with `args`: its process id and creation time.
@@ -44,6 +45,16 @@ pub trait System {
         icon: &Path,
         dir: &Path,
     ) -> io::Result<()>;
+    /// A shortcut's target, icon and starting folder (legacy.rs).
+    fn read_link(&mut self, link: &Path) -> io::Result<Link> {
+        let _ = link;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// The shortcut at `link` pointing where `value` says, the rest of it as it was.
+    fn write_link(&mut self, link: &Path, value: &Link) -> io::Result<()> {
+        let _ = (link, value);
+        Err(io::ErrorKind::Unsupported.into())
+    }
     fn say(&mut self, text: &str);
     fn now_ms(&mut self) -> u64;
 }
@@ -235,6 +246,30 @@ impl System for Real {
         }
     }
 
+    fn read_link(&mut self, link: &Path) -> io::Result<Link> {
+        #[cfg(windows)]
+        {
+            super::shortcut::read_link(link)
+        }
+        #[cfg(unix)]
+        {
+            let _ = link;
+            Err(unsupported())
+        }
+    }
+
+    fn write_link(&mut self, link: &Path, value: &Link) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            super::shortcut::write_link(link, value)
+        }
+        #[cfg(unix)]
+        {
+            let _ = (link, value);
+            Err(unsupported())
+        }
+    }
+
     fn say(&mut self, text: &str) {
         // The tests run the real program, where a message box would wait for a click nobody makes.
         if cfg!(unix) || std::env::var_os(NO_DIALOG_ENV).is_some() {
@@ -288,6 +323,11 @@ pub struct Fake {
         std::path::PathBuf,
     )>,
     pub fail_shortcut: bool,
+    /// The person's shortcuts by path, as read_link finds them and write_link leaves them.
+    pub links: std::collections::BTreeMap<std::path::PathBuf, Link>,
+    /// Each link write_link was asked to change, in order.
+    pub rewritten: Vec<std::path::PathBuf>,
+    pub fail_link_write: bool,
     pub fail_write: bool,
     pub fail_quit: bool,
     pub reads: usize,
@@ -396,6 +436,20 @@ impl System for Fake {
             icon.to_path_buf(),
             dir.to_path_buf(),
         ));
+        Ok(())
+    }
+    fn read_link(&mut self, link: &Path) -> io::Result<Link> {
+        self.links
+            .get(link)
+            .cloned()
+            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+    fn write_link(&mut self, link: &Path, value: &Link) -> io::Result<()> {
+        self.rewritten.push(link.to_owned());
+        if self.fail_link_write {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.links.insert(link.to_owned(), value.clone());
         Ok(())
     }
     fn say(&mut self, text: &str) {

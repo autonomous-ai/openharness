@@ -53,13 +53,26 @@ GCS_PUBLIC_BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS
 # existing version — see RELEASE.md), so CDN caching them is pure upside. Only URL/DMG_URL below use this.
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 METADATA_PATH="${METADATA_PATH:-harness/desktop/metadata.json}"
-OTA_KEY="${OTA_KEY:-desktop-macos}"   # must match _otaKey in lib/update/desktop_updater.dart
+OTA_KEY="${OTA_KEY:-tim-macos}"   # must match _otaKey in lib/update/desktop_updater.dart
 # The .dmg is the FIRST-INSTALL artifact (download, drag to Applications) and rides a SEPARATE key on
 # purpose. DesktopUpdater only ever reads OTA_KEY, and it unpacks with `ditto -x -k` — it has no code
 # path for a disk image, and it `mv`s the running bundle in place, which a read-only DMG volume cannot
 # host. Keeping the two apart means publishing a DMG can never disturb self-update.
-DMG_KEY="${DMG_KEY:-desktop-macos-dmg}"
+DMG_KEY="${DMG_KEY:-tim-macos-dmg}"
+# The package's shape: the bundle's name at the top of the zip and in the dmg. Xcode builds Harness.app; Tim's updater
+# unpacks Tim.app, while every install from before Tim unpacks only Harness.app from the old desktop-* keys, which the
+# bridge release publishes once (RELEASE.md, "Tim: the bridge release"). The executable inside stays Contents/MacOS/Harness.
+APP_NAME="${APP_NAME:-Tim}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
+
+# A shape on the other shape's keys would reach installs that cannot unpack it.
+case "$APP_NAME:$OTA_KEY:$DMG_KEY" in
+  Tim:tim-macos:tim-macos-dmg|Tim:tim-macos-arm64:tim-macos-arm64-dmg) ;;
+  Harness:desktop-macos:desktop-macos-dmg|Harness:desktop-macos-arm64:desktop-macos-arm64-dmg) ;;
+  *)
+    echo "error: $APP_NAME.app cannot go on $OTA_KEY and $DMG_KEY: Tim.app takes the tim-macos keys, Harness.app the desktop-macos ones; nothing was packaged" >&2
+    exit 1 ;;
+esac
 
 next_desktop_version() {
   local current="$1" major minor patch
@@ -207,22 +220,22 @@ fi
 BUILD_NUM="$(build_number_for "$VER")"
 echo ">> releasing version: $VER (build $BUILD_NUM)"
 
-ZIP="$OUTPUT_DIR/Harness-macos-$VER.zip"
-DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
+ZIP="$OUTPUT_DIR/$APP_NAME-macos-$VER.zip"
+DMG="$OUTPUT_DIR/$APP_NAME-macos-$VER.dmg"
 # Written last by packaging, once both files passed every check: their sha-256s and whether they were notarized,
 # which --upload-packaged holds the files to. Any packaging run removes it first, so a run that fails leaves none.
-PACKAGED="$OUTPUT_DIR/Harness-macos-$VER.packaged"
+PACKAGED="$OUTPUT_DIR/$APP_NAME-macos-$VER.packaged"
 NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
 [ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
 
 # --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
 publish() {
-  GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/Harness-macos.zip}"
+  GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/${APP_NAME}-macos.zip}"
   URL="${CDN_ASSET_BASE_URL%/}/${GCS_PATH#/}"
   SHA="$(sha256_of "$ZIP")"
   SIZE="$(wc -c < "$ZIP" | tr -d ' ')"
 
-  DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/Harness-macos.dmg}"
+  DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/${APP_NAME}-macos.dmg}"
   DMG_URL="${CDN_ASSET_BASE_URL%/}/${DMG_GCS_PATH#/}"
   DMG_SHA="$(sha256_of "$DMG")"
   DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
@@ -324,6 +337,13 @@ STAMPED="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/
 
 # --- Step 3: package ---
 mkdir -p "$OUTPUT_DIR"
+# The shape's own copy of the build, renamed: the bundle's folder name is outside its signature, and stapling below
+# changes only this copy, so both shapes of one build can package side by side.
+SHAPED="$OUTPUT_DIR/$APP_NAME.app"
+[ "$SHAPED" != "$APP_BUNDLE" ] || { echo "error: APP_BUNDLE must not be $SHAPED, the copy this run makes" >&2; exit 1; }
+rm -rf "$SHAPED"
+ditto --clone "$APP_BUNDLE" "$SHAPED"
+APP_BUNDLE="$SHAPED"
 rm -f "$ZIP"
 echo ">> packaging $ZIP"
 package_zip() {

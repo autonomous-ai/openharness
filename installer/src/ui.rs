@@ -187,7 +187,7 @@ fn show(control: HWND, visible: bool) {
     unsafe { ShowWindow(control, if visible { SW_SHOW } else { SW_HIDE }) };
 }
 
-/// The working face: the step, the bar, and Cancel (greyed while Harness.exe --install runs).
+/// The working face: the step, the bar, and Cancel (greyed while Tim.exe --install runs).
 fn working(state: &State) {
     set_text(state.status, state.step.status());
     show(state.bar, true);
@@ -281,7 +281,7 @@ fn finish(state: &State, exit: i32) {
     unsafe { DestroyWindow(state.window) };
 }
 
-/// Cancel, Esc and the close box. During Harness.exe --install they do nothing: it is not stopped halfway.
+/// Cancel, Esc and the close box. During Tim.exe --install they do nothing: it is not stopped halfway.
 fn close(state: &mut State) {
     match state.phase {
         Phase::Working if state.step == Step::Install => {}

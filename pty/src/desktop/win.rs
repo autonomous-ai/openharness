@@ -38,7 +38,8 @@ use windows_sys::Win32::System::Threading::{
     QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Profile, FOLDERID_Programs, FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY,
+    FOLDERID_Desktop, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_RoamingAppData,
+    FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY,
     SHGetKnownFolderPath,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -87,6 +88,8 @@ pub fn known_folder(folder: KnownFolder) -> Option<PathBuf> {
         KnownFolder::UserProgramFiles => (&FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY as u32),
         KnownFolder::Programs => (&FOLDERID_Programs, KF_FLAG_DONT_VERIFY as u32),
         KnownFolder::Profile => (&FOLDERID_Profile, KF_FLAG_DONT_VERIFY as u32),
+        KnownFolder::Desktop => (&FOLDERID_Desktop, KF_FLAG_DONT_VERIFY as u32),
+        KnownFolder::RoamingAppData => (&FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY as u32),
     };
     let mut out = null_mut();
     let hr = unsafe { SHGetKnownFolderPath(id, flags, null_mut(), &mut out) };

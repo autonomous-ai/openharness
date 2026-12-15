@@ -26,14 +26,28 @@ verification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verification)
 
 PARTS = {
-    "macos-intel.json": {"desktop-macos", "desktop-macos-dmg"},
-    "macos-apple-silicon.json": {"desktop-macos-arm64", "desktop-macos-arm64-dmg"},
-    "linux-x64.json": {"desktop-linux-x64"},
-    "linux-arm64.json": {"desktop-linux-arm64"},
+    "macos-intel.json": {"tim-macos", "tim-macos-dmg"},
+    "macos-apple-silicon.json": {"tim-macos-arm64", "tim-macos-arm64-dmg"},
+    "linux-x64.json": {"tim-linux-x64"},
+    "linux-arm64.json": {"tim-linux-arm64"},
     # The installer is built by the x64 job: one x64 program for every PC (installer spec, Decision 4).
-    "windows-x64.json": {"desktop-windows-x64", "desktop-windows-installer"},
-    "windows-arm64.json": {"desktop-windows-arm64"},
+    "windows-x64.json": {"tim-windows-x64", "tim-windows-installer"},
+    "windows-arm64.json": {"tim-windows-arm64"},
 }
+# The bridge release's Harness-shaped packages, on the keys every install from before Tim reads (RELEASE.md, "Tim: the
+# bridge release"). Published once, beside PARTS; after it the old keys stay frozen at its version.
+BRIDGE_PARTS = {
+    "harness-macos-intel.json": {"desktop-macos", "desktop-macos-dmg"},
+    "harness-macos-apple-silicon.json": {"desktop-macos-arm64", "desktop-macos-arm64-dmg"},
+    "harness-linux-x64.json": {"desktop-linux-x64"},
+    "harness-linux-arm64.json": {"desktop-linux-arm64"},
+    "harness-windows-x64.json": {"desktop-windows-x64", "desktop-windows-installer"},
+    "harness-windows-arm64.json": {"desktop-windows-arm64"},
+}
+
+
+def parts_for(bridge):
+    return dict(PARTS, **BRIDGE_PARTS) if bridge else PARTS
 
 
 def version_tuple(value):
@@ -73,7 +87,8 @@ def require_new_version(version, live, allow_initialize=False):
     requested = version_tuple(version)
     found = False
     for key, entry in live.items():
-        if not key.startswith("desktop-"):
+        # The frozen old keys too: an install that skipped releases may still be on the bridge.
+        if not key.startswith(("desktop-", "tim-")):
             continue
         found = True
         if not isinstance(entry, dict):
@@ -85,17 +100,30 @@ def require_new_version(version, live, allow_initialize=False):
         raise ValueError("live manifest has no Desktop versions; initialization requires --allow-initialize")
 
 
-def read_parts(directory, version):
+def require_shape(live, bridge):
+    """The old keys are published once, by the bridge, beside the first tim-* keys; never before it, never after."""
+    tim_live = any(key.startswith("tim-") for key in live)
+    if bridge and tim_live:
+        raise ValueError("the bridge is already published (tim-* keys are live) and the desktop-* keys stay frozen: "
+                         "release without --bridge")
+    if not bridge and not tim_live and any(key.startswith("desktop-") for key in live):
+        raise ValueError("installs from before Tim read only the desktop-* keys, so the first release with tim-* keys "
+                         "must be the bridge (--bridge)")
+
+
+def read_parts(directory, version, bridge=False):
+    expected = parts_for(bridge)
     files = {path.name for path in directory.glob("*.json")}
-    if files != set(PARTS):
-        raise ValueError(f"expected {len(PARTS)} platform manifests; missing={sorted(set(PARTS) - files)}, extra={sorted(files - set(PARTS))}")
+    if files != set(expected):
+        raise ValueError(f"expected {len(expected)} platform manifests; missing={sorted(set(expected) - files)}, "
+                         f"extra={sorted(files - set(expected))}")
     entries = {}
-    for name, keys in PARTS.items():
+    for name, keys in expected.items():
         part = json.loads((directory / name).read_text())
         if not isinstance(part, dict) or set(part) != keys:
             raise ValueError(f"{name}: expected exactly {sorted(keys)}")
         entries.update(part)
-    verification.entries_for_version(entries, version)
+    verification.entries_for_version(entries, version, verification.keys_for(bridge))
     return entries
 
 
@@ -107,10 +135,11 @@ def write_manifest(uri, manifest, generation):
                "--content-type=application/json", "--cache-control=no-cache, no-store, must-revalidate")
 
 
-def publish(uri, version, parts, allow_initialize=False):
-    entries = read_parts(parts, version)
+def publish(uri, version, parts, allow_initialize=False, bridge=False):
+    entries = read_parts(parts, version, bridge)
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
+    require_shape(live, bridge)
     merged = dict(live, **entries)
     write_manifest(uri, merged, generation)
     return merged
@@ -123,6 +152,7 @@ def main(argv=None):
     parser.add_argument("--parts", type=Path)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--allow-initialize", action="store_true", help="only for an explicitly new scratch manifest")
+    parser.add_argument("--bridge", action="store_true", help="the bridge release: Tim's keys and, once, the old ones")
     args = parser.parse_args(argv)
     if not args.check_only and args.parts is None:
         parser.error("publication requires --parts")
@@ -131,10 +161,11 @@ def main(argv=None):
         if args.check_only:
             live, _ = read_live(args.manifest, args.allow_initialize)
             require_new_version(args.version, live, args.allow_initialize)
+            require_shape(live, args.bridge)
             print(f"Desktop {args.version} is newer than the live manifest")
         else:
-            publish(args.manifest, args.version, args.parts, args.allow_initialize)
-            print(f"Published all {len(verification.KEYS)} Desktop {args.version} entries to {args.manifest}")
+            publish(args.manifest, args.version, args.parts, args.allow_initialize, args.bridge)
+            print(f"Published all {len(verification.keys_for(args.bridge))} Desktop {args.version} entries to {args.manifest}")
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -26,8 +26,12 @@ pub const VERSION: &str = match option_env!("HARNESS_INSTALL_VERSION") {
 };
 /// A manifest to use instead of the build's, for tests: the name install.ps1 already reads.
 pub const MANIFEST_ENV: &str = "HARNESS_INSTALL_MANIFEST";
-pub const X64_KEY: &str = "desktop-windows-x64";
-pub const ARM64_KEY: &str = "desktop-windows-arm64";
+/// Tim's keys. The desktop-windows-* keys stay frozen at the bridge release, which old installers and updaters read
+/// (desktop/RELEASE.md); this installer reads only these.
+pub const X64_KEY: &str = "tim-windows-x64";
+pub const ARM64_KEY: &str = "tim-windows-arm64";
+/// The launcher at a Tim zip's root, which installs the app: `<LAUNCHER> --install`.
+pub const LAUNCHER: &str = "Tim.exe";
 /// ConPTY, which the terminal host needs, arrived in Windows 10 1809 (install.ps1's Test-HarnessHost).
 pub const MIN_BUILD: u32 = 17763;
 /// A manifest is a few kilobytes; anything near this is not one.
@@ -183,7 +187,7 @@ fn entry(document: &serde_json::Map<String, Value>, key: &'static str) -> Option
     Some(Entry { key, version: text("version")?, url: text("url")?, sha256: text("sha256")?, size })
 }
 
-/// install.ps1's Select-HarnessAppEntry. x64 takes `desktop-windows-x64`. Arm64 takes the newer of the arm64 and x64
+/// install.ps1's Select-HarnessAppEntry. x64 takes `tim-windows-x64`. Arm64 takes the newer of the arm64 and x64
 /// entries, and arm64 wins a tie: the x64 app runs emulated until an arm64 build of that version is out.
 pub fn select_entry(document: &Value, machine: Machine) -> Result<Entry, String> {
     let none = || {
@@ -336,12 +340,12 @@ pub fn not_the_file(url: &str, status: Result<u32, &str>) -> String {
 }
 
 pub fn no_launcher() -> String {
-    "The download has no Harness.exe, so it is not the Tim app.".to_owned()
+    format!("The download has no {LAUNCHER}, so it is not the Tim app.")
 }
 
 pub fn install_stopped(code: i32, local_app_data: &str) -> String {
     format!(
-        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Harness under {local_app_data}."
+        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Tim under {local_app_data}."
     )
 }
 
@@ -464,8 +468,8 @@ mod tests {
     #[test]
     fn a_download_must_be_in_harnesss_release_folders() {
         for good in [
-            "https://cdn.autonomous.ai/harness/desktop/1.2.3/Harness-windows-x64.zip",
-            "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.3/Harness-windows-arm64.zip",
+            "https://cdn.autonomous.ai/harness/desktop/1.2.3/Tim-windows-x64.zip",
+            "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.3/Tim-windows-arm64.zip",
         ] {
             assert!(allowed_url(good, false), "{good}");
             assert!(allowed_url(good, true), "{good}");
@@ -492,7 +496,7 @@ mod tests {
     fn an_entrys_file_is_an_allowed_address_or_beside_a_local_manifest() {
         let published = Source::Https(format!("{PRODUCTION_BASE}desktop/metadata.json"));
         let local = Source::File(PathBuf::from("build").join("metadata.json"));
-        let url = "https://cdn.autonomous.ai/harness/desktop/1.2.3/Harness-windows-x64.zip";
+        let url = "https://cdn.autonomous.ai/harness/desktop/1.2.3/Tim-windows-x64.zip";
         assert_eq!(resolve_ref(url, &published, false), Ok(Source::Https(url.into())));
         assert_eq!(resolve_ref(url, &local, false), Ok(Source::Https(url.into())));
         assert_eq!(
@@ -536,6 +540,16 @@ mod tests {
         assert_eq!(
             not_the_file("https://h/x", Err("The operation timed out (Windows error 12002)")),
             "https://h/x sent no answer Harness could read: The operation timed out (Windows error 12002)."
+        );
+    }
+
+    #[test]
+    fn the_zip_is_tims_and_its_launcher_logs_in_tims_install() {
+        assert_eq!(LAUNCHER, "Tim.exe");
+        assert_eq!(no_launcher(), "The download has no Tim.exe, so it is not the Tim app.");
+        assert_eq!(
+            install_stopped(2, r"C:\Users\n\AppData\Local"),
+            r"Tim's installer stopped (exit code 2). Its log is launch.log, in Programs\Tim under C:\Users\n\AppData\Local."
         );
     }
 

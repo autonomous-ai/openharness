@@ -55,6 +55,7 @@ import 'widgets/new_device_notice.dart';
 import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
+import 'update/install_move.dart';
 import 'sharing/shared_agent_location.dart';
 import 'sharing/shared_agent_page.dart';
 import 'viewer/viewer_link_incomplete.dart';
@@ -102,6 +103,9 @@ Future<void> startHarness({
   installFileLogs();
   CrashLog.install();
   appLog.info('app', 'launched');
+  // A Harness-named install becomes Tim's before anything is drawn, and this
+  // copy quits for the renamed one (desktop only; the phone has no install).
+  await moveInstallBeforeFirstFrame();
   final keymap = AppKeymap(store: kIsWeb ? null : AppKeymap.fileStore());
   // Keyboard configuration has its own file and watchers. It can load beside
   // the appearance, but both must be ready before the window becomes usable.

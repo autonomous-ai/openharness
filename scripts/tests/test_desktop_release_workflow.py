@@ -127,7 +127,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         holders = [index for index, step in enumerate(named) if "secrets." in step or "TAURI_SIGNING" in step]
         self.assertEqual(holders, [sign])
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", named[sign])), KEY)
-        for name in ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage"):
+        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage", "Harness-linux-x64.AppImage",
+                     "Harness-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(name, named[check])
         self.assertIn("verify-desktop-release.py", named[check])
@@ -155,7 +156,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         job = self.job("upload-linux")
         check = self.step(job, "--signed")
         self.assertIn('python3 -I scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
-        for name in ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage"):
+        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage", "Harness-linux-x64.AppImage",
+                     "Harness-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(f"linux-release/{name}", steps(job)[check])
         self.assertLess(self.step(job, "actions/download-artifact@"), check)
@@ -169,6 +171,56 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         for text in ("secrets.", "google-github-actions/auth", "setup-gcloud"):
             with self.subTest(text=text):
                 self.assertNotIn(text, job)
+
+    def test_one_switch_marks_the_bridge_and_every_tool_that_builds_signs_uploads_or_publishes_hears_it(self):
+        text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
+        # This release is the bridge (RELEASE.md, "Tim: the bridge release"); the release after it removes the line.
+        self.assertRegex(code(text.split("\njobs:\n", 1)[0]), r"(?m)^  DESKTOP_BRIDGE: --bridge$")
+        # A value other than --bridge or nothing stops the run before anything builds.
+        version = steps(self.job("version"))[self.step(self.job("version"), "DESKTOP_BRIDGE")]
+        self.assertIn('if [[ -n "${DESKTOP_BRIDGE:-}" && "$DESKTOP_BRIDGE" != --bridge ]]', version)
+        for job, tool in (("preflight", "python3 -I scripts/publish-desktop-manifest.py"),
+                          ("preflight", "desktop-release-candidate.py reuse"),
+                          ("build-macos", "build-macos-variants.py"), ("build-linux", "package-desktop-linux.sh"),
+                          ("sign-linux", "bash desktop/scripts/sign-desktop-linux.sh"),
+                          ("upload-linux", "bash desktop/scripts/upload-desktop-linux.sh"),
+                          ("upload-windows", "bash desktop/scripts/upload-desktop-windows.sh"),
+                          ("publish", "python3 -I scripts/publish-desktop-manifest.py"),
+                          ("publish", "--receipt desktop-release-verification.json"),
+                          ("candidate", "desktop-release-candidate.py seal")):
+            with self.subTest(job=job, tool=tool):
+                step = steps(self.job(job))[self.step(self.job(job), tool)]
+                self.assertIn("${DESKTOP_BRIDGE:-}", step)
+
+    def test_build_windows_names_tims_files_and_signing_keeps_them(self):
+        build = self.job("build-windows")
+        self.assertIn("-Destination 'windows-release/Tim-windows-${{ matrix.arch }}.zip'", build)
+        self.assertIn("-Destination '../windows-release/Tim-install.exe'", build)
+        sign = self.job("sign-windows")
+        self.assertIn('"windows-release/desktop-windows-$arch/Tim-windows-$arch.zip"', sign)
+        self.assertNotIn("Harness-windows", sign)
+        self.assertNotIn("harness-install.exe", sign)
+
+    def test_the_release_notes_list_tims_files_and_the_bridges_say_what_moves(self):
+        release = steps(self.job("github-release"))[self.step(self.job("github-release"), "| Windows x64 |")]
+        for name in ("Tim-macos-arm64.dmg", "Tim-macos.dmg", "Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage",
+                     "Tim-install.exe", "Tim-windows-x64.zip", "Tim-windows-arm64.zip"):
+            with self.subTest(name=name):
+                self.assertIn(f"[{name}](${{base}}/{name})", release)
+        self.assertNotRegex(release, r"\[(Harness-|harness-install)")
+        self.assertIn('if [ -n "${DESKTOP_BRIDGE:-}" ]; then', release)
+        # The move repoints a shortcut or pin to the old Harness.exe (pty/src/desktop/legacy.rs); Windows 11's Start
+        # pins are no shortcut files, and Explorer keeps the old taskbar icon until it restarts.
+        for words in ("Tim.app", "Programs\\Tim", "Tim.AppImage", "follow it", "Windows 11", "until Explorer restarts"):
+            with self.subTest(words=words):
+                self.assertIn(words, release)
+        self.assertNotIn("pin Tim again", release)
+
+    def test_the_release_and_its_fallback_notes_are_titled_tim(self):
+        job = self.job("github-release")
+        self.assertIn("name: Tim ${{ needs.version.outputs.version }}\n", job)
+        self.assertIn("printf 'Tim %s\\n\\n' \"$VERSION\"", job)
+        self.assertNotIn("Harness Desktop", job)
 
     def test_no_other_job_names_the_signing_key(self):
         self.assertEqual({name for name, job in self.jobs.items() if "TAURI_SIGNING" in job}, {"sign-linux"})
@@ -219,6 +271,17 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(found, {f"release-desktop.yml:{name}" for name in (
             "preflight", "build-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
             "publication-test")} | {"desktop-internal-build.yml:build-macos"})
+
+
+class InternalBuildWorkflowTests(unittest.TestCase):
+    def test_the_internal_build_hands_out_tims_dmg_from_where_the_uploader_packaged_it(self):
+        build = jobs((ROOT / ".github/workflows/desktop-internal-build.yml").read_text())["build-macos"]
+        links = steps(build)[[index for index, step in enumerate(steps(build)) if "Hand out the links" in step][0]]
+        self.assertIn("artifact=Tim-macos\n", links)
+        self.assertIn("artifact=Tim-macos-arm64\n", links)
+        # build-macos-variants.py's OUTPUT_DIR for Tim's shape, and upload-desktop.sh's name there.
+        self.assertIn('"build/macos-variants/$variant/tim/Tim-macos-${VERSION}.dmg"', links)
+        self.assertNotIn("Harness-macos", links)
 
 
 class ModulesTests(unittest.TestCase):

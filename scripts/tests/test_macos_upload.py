@@ -34,7 +34,12 @@ elif tool == "plutil":
     print('1.2.3')
 elif tool == "ditto":
     source, target = map(Path, args[-2:])
-    if "-c" not in args:
+    if "-c" not in args and target.parent == Path(os.environ["OUTPUT_DIR"]):
+        # The shape's own copy of the build, made before anything is signed, notarized or stapled.
+        assert not (source / 'ticket').exists()
+        shutil.copytree(source, target)
+        mark('shaped-' + target.name)
+    elif "-c" not in args:
         if notarize:
             assert (source / 'ticket').exists()
             assert (root / 'app-approved').exists()
@@ -48,6 +53,7 @@ elif tool == "ditto":
             assert (source / 'ticket').exists()
             assert (root / 'app-approved').exists()
         mark('zip-started')
+        (root / 'zipped').write_text(source.name)
         if notarize:
             wait_for('dmg-terminal')
         mark('zip-finished')
@@ -58,7 +64,7 @@ elif tool == "ditto":
 elif tool == "hdiutil":
     stage = Path(args[args.index('-srcfolder') + 1])
     if notarize:
-        assert (stage / 'Harness.app/ticket').exists()
+        assert (stage / (os.environ.get('APP_NAME', 'Tim') + '.app') / 'ticket').exists()
     assert '-quiet' not in args, 'hdiutil -quiet closes its own error output'
     image = Path(args[-1])
     calls = root / 'hdiutil-calls'
@@ -186,9 +192,40 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertEqual((uploads / "Harness.zip").read_text(), "stapled final zip")
         self.assertEqual((uploads / "Harness.dmg").read_text(), "stapled app in dmg and dmg ticket")
         self.assertEqual(set(json.loads((uploads / "metadata.json").read_text())),
-                         {"desktop-macos", "desktop-macos-dmg"})
+                         {"tim-macos", "tim-macos-dmg"})
         self.assertIn("packaging timing: final-zip ", result.stderr)
         self.assertIn("packaging timing: dmg-notarization ", result.stderr)
+
+    def test_packages_tims_shape_from_a_copy_and_never_staples_the_build(self):
+        result = self.upload()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The zip's top level is Tim.app, what Tim's updater unpacks; the build itself stays as Xcode made it.
+        self.assertEqual((self.root / "zipped").read_text(), "Tim.app")
+        self.assertTrue((self.output / "Tim.app/ticket").exists())
+        self.assertFalse((self.app / "ticket").exists())
+        self.assertTrue((self.output / "Tim-macos-1.2.3.zip").exists())
+
+    def test_the_bridge_packages_harness_shape_on_the_old_keys(self):
+        result = self.upload(APP_NAME="Harness", OTA_KEY="desktop-macos-arm64", DMG_KEY="desktop-macos-arm64-dmg")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "zipped").read_text(), "Harness.app")
+        self.assertTrue((self.output / "Harness-macos-1.2.3.dmg").exists())
+        self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
+                         {"desktop-macos-arm64", "desktop-macos-arm64-dmg"})
+
+    def test_a_shape_on_the_other_shapes_keys_is_refused_before_packaging(self):
+        # An old install takes whatever its key names and can only use Harness.app; Tim's updater only Tim.app.
+        for env in (dict(APP_NAME="Tim", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg"),
+                    dict(APP_NAME="Harness"),
+                    dict(APP_NAME="Tim", DMG_KEY="desktop-macos-dmg"),
+                    dict(APP_NAME="Harness", OTA_KEY="desktop-macos", DMG_KEY="tim-macos-dmg"),
+                    dict(APP_NAME="Other", OTA_KEY="other-macos", DMG_KEY="other-macos-dmg")):
+            with self.subTest(env=env):
+                result = self.upload(**env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nothing was packaged", result.stderr)
+                self.assertFalse((self.root / "tools.log").exists() and "ditto" in (self.root / "tools.log").read_text())
+                self.assertFalse((self.root / "uploads").exists())
 
     def test_failed_zip_prevents_all_uploads(self):
         result = self.upload("zip")
@@ -251,18 +288,17 @@ class MacOSUploadTests(unittest.TestCase):
 
     def test_a_rerun_with_the_same_bytes_skips_each_upload_and_still_writes_the_manifest(self):
         self.assertEqual(self.upload().returncode, 0)
-        (self.app / "ticket").unlink()  # a fresh build: the same bytes again
+        # The same build again: its shape's copy is made afresh, so the stapled one of the first run is not reused.
         result = self.upload()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for path in ("fixture/Harness.zip", "fixture/Harness.dmg"):
             self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
         self.assertEqual((self.root / "uploads/Harness.zip").read_text(), "stapled final zip")
         self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
-                         {"desktop-macos", "desktop-macos-dmg"})
+                         {"tim-macos", "tim-macos-dmg"})
 
     def test_a_rerun_with_rebuilt_bytes_fails_naming_the_path_and_overwrites_nothing(self):
         self.assertEqual(self.upload().returncode, 0)
-        (self.app / "ticket").unlink()
         result = self.upload(UPLOAD_REBUILT="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("error: gs://fixture-bucket/fixture/Harness.zip already holds different bytes", result.stderr)
@@ -282,7 +318,6 @@ class MacOSUploadTests(unittest.TestCase):
         result = self.upload()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no existing metadata.json", result.stdout)
-        (self.app / "ticket").unlink()
         (self.root / "uploads/metadata.json").write_text('{"cli": {"version": "0.7.47"}')
         result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -294,7 +329,7 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.root / "uploads").exists())
         self.assertFalse(any(line.startswith("gcloud") for line in self.tools()))
-        self.assertTrue((self.output / "Harness-macos-1.2.3.zip").exists())
+        self.assertTrue((self.output / "Tim-macos-1.2.3.zip").exists())
         (self.root / "tools.log").unlink()
         result = self.upload(options=["--upload-packaged"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -307,7 +342,7 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("nothing was uploaded", result.stderr)
         self.assertEqual(self.upload(options=["--no-upload"]).returncode, 0)
-        for name in ("Harness-macos-1.2.3.zip", "Harness-macos-1.2.3.dmg"):
+        for name in ("Tim-macos-1.2.3.zip", "Tim-macos-1.2.3.dmg"):
             with self.subTest(name=name):
                 packaged = (self.output / name).read_bytes()
                 (self.output / name).write_text("swapped after packaging")

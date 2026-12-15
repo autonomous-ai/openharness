@@ -17,8 +17,10 @@ Windows is a local desktop too, not a viewer (`lib/core/viewer_mode.dart`): `hom
 children start through `lib/core/hidden_process.dart` so no window flashes, and the executable is
 `harness-desktop.exe` (the CLI owns `harness.exe`). `.github/workflows/windows-desktop.yml` builds
 and runs the whole suite on x64 and arm64 against `test/windows_known_failures.txt`. Self-update
-adds a version folder beside the running one and relaunches through `Harness.exe`
-(`lib/update/windows_update_swap.dart`).
+adds a version folder beside the running one and relaunches through the install's launcher, `Tim.exe`
+(`lib/update/windows_update_swap.dart`). An install from before the app was Tim (`Harness.app`,
+`Programs\Harness\Harness.exe`, a `Harness*.AppImage`) moves to Tim's name in place on its first
+start of a new version (`lib/update/install_move.dart`, `pty/src/desktop/legacy.rs`).
 
 Package name is `harness`
 (`import 'package:harness/...'`). It lives under `desktop/` in the `autonomous-harness` repo, beside

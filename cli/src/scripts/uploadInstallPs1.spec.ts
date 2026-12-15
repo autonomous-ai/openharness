@@ -120,11 +120,14 @@ exit 9
       }
     })
 
-    it('refuses the app copy until the production desktop manifest has both Windows zips', () => {
-      const without = bucket({ ...live(), 'harness/desktop/metadata.json': { 'desktop-darwin-arm64': {} } })
-      expect(without.run(['--app', '--production']).status).toBe(1)
+    // install.ps1 -App reads Tim's keys only: the old desktop-windows-* keys, frozen at the bridge release, do not do.
+    it('refuses the app copy until the production desktop manifest has both of Tim\'s Windows zips', () => {
+      const without = bucket({ ...live(), 'harness/desktop/metadata.json': { 'desktop-windows-x64': {}, 'desktop-windows-arm64': {} } })
+      const refused = without.run(['--app', '--production'])
+      expect(refused.status).toBe(1)
+      expect(refused.stderr).toContain('metadata.json has no tim-windows-x64')
       expect(without.written('harness/desktop/install.ps1')).toBe(false)
-      const ready = bucket({ ...live(), 'harness/desktop/metadata.json': { 'desktop-windows-x64': {}, 'desktop-windows-arm64': {} } })
+      const ready = bucket({ ...live(), 'harness/desktop/metadata.json': { 'tim-windows-x64': {}, 'tim-windows-arm64': {} } })
       expect(ready.run(['--app', '--production']).status).toBe(0)
       expect(ready.written('harness/desktop/install.ps1')).toBe(true)
     })

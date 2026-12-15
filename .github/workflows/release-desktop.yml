@@ -27,11 +27,12 @@ run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidat
 # of the remote metadata.json, so four jobs left to bump on their own would read the same number
 # and publish four different versions under one tag.
 #
-# Publishes the keys running apps poll (desktop/lib/update/desktop_updater.dart): desktop-macos and
-# desktop-macos-dmg (the Intel build, on Skia — also what every older install and the website read),
-# desktop-macos-arm64 and desktop-macos-arm64-dmg (Apple Silicon, on Impeller), desktop-linux-x64 and
-# desktop-linux-arm64, and Windows's desktop-windows-x64, desktop-windows-arm64 (the install-shaped zips the Windows
-# updater and install.ps1 -App take) and desktop-windows-installer (harness-install.exe, which the website serves).
+# Publishes the keys Tim polls (desktop/lib/update/desktop_updater.dart): tim-macos and tim-macos-dmg (the Intel
+# build, on Skia — also what the website reads), tim-macos-arm64 and tim-macos-arm64-dmg (Apple Silicon, on
+# Impeller), tim-linux-x64 and tim-linux-arm64, and Windows's tim-windows-x64, tim-windows-arm64 (the install-shaped
+# zips the Windows updater and install.ps1 -App take) and tim-windows-installer (Tim-install.exe, which the website
+# serves). The bridge release (DESKTOP_BRIDGE below) also publishes, once, Harness-shaped packages on the old desktop-*
+# keys every install from before Tim reads; after it those stay frozen (RELEASE.md, "Tim: the bridge release").
 # A MINOR bump (1.0.x -> 1.1.1) is a forced update — running apps block until it
 # is installed. See RELEASE.md, "Two macOS builds" for why macOS is published twice.
 #
@@ -95,6 +96,11 @@ env:
   # user — and nothing here runs the tests any more. Complete the relevant validation described in
   # docs/validation-and-release.md before tagging; don't repeat full suites at release time.
   FLUTTER_VERSION: '3.47.2'
+  # The bridge release (RELEASE.md, "Tim: the bridge release"): every tool that builds, signs, uploads, seals or
+  # publishes takes it, so this one release also ships Harness-shaped packages on the old desktop-* keys, the only ones
+  # an install from before Tim reads. The release after the bridge deletes this line and the Harness-shaped code: the
+  # manifest tools refuse a second bridge once tim-* keys are live, and a release without it before they are.
+  DESKTOP_BRIDGE: --bridge
 
 jobs:
   # Resolve and validate before anything expensive starts. A malformed tag fails here in seconds
@@ -130,6 +136,11 @@ jobs:
             echo '::error::prepare_only and test_candidate_reuse are separate runs'
             exit 1
           fi
+          # Every job passes it to its tools unquoted, so it is the flag itself or nothing.
+          if [[ -n "${DESKTOP_BRIDGE:-}" && "$DESKTOP_BRIDGE" != --bridge ]]; then
+            echo '::error::DESKTOP_BRIDGE is --bridge for the bridge release, or absent'
+            exit 1
+          fi
           # A tag push names the ref "vX.Y.Z_desktop"; workflow_dispatch's input.version is already
           # bare. Strip both so $ver is always X.Y.Z — the suffix routes the tag to this workflow
           # and is never part of the published version.
@@ -161,7 +172,7 @@ jobs:
           echo "artifact_base_url=$artifact_base_url" >> "$GITHUB_OUTPUT"
           echo "candidate_prefix=$candidate_prefix" >> "$GITHUB_OUTPUT"
           echo "test_prefix=$test_prefix" >> "$GITHUB_OUTPUT"
-          echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE" >> "$GITHUB_STEP_SUMMARY"
+          echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE · bridge=${DESKTOP_BRIDGE:+yes}" >> "$GITHUB_STEP_SUMMARY"
 
   # Reject duplicate/older versions and broken credentials before expensive builds.
   preflight:
@@ -213,7 +224,7 @@ jobs:
             args+=(--allow-initialize)
           fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}"
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}" ${DESKTOP_BRIDGE:-}
       - name: Verify GCS write access
         run: |
           set -euo pipefail
@@ -235,7 +246,7 @@ jobs:
           args=()
           [[ "$TEST_REUSE" != true ]] || args+=(--require-candidate)
           python3 -I scripts/desktop-release-candidate.py reuse --version "$VERSION" \
-            --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}"
+            --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}" ${DESKTOP_BRIDGE:-}
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('desktop-candidate-reuse.json') != '' }}
         with:
@@ -309,7 +320,7 @@ jobs:
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           python3 -I scripts/build-macos-variants.py "$VERSION" \
-            --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
+            --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX" ${DESKTOP_BRIDGE:-}
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -391,7 +402,7 @@ jobs:
       - name: Build and package linux-${{ matrix.arch }}
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: bash scripts/package-desktop-linux.sh "$VERSION"
+        run: bash scripts/package-desktop-linux.sh "$VERSION" ${DESKTOP_BRIDGE:-}
 
       # The AppImage and its .sha256, which sign-linux and upload-linux check before they use it.
       - uses: actions/upload-artifact@v4
@@ -432,12 +443,14 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash desktop/scripts/sign-desktop-linux.sh "$VERSION" linux-release
+        run: bash desktop/scripts/sign-desktop-linux.sh "$VERSION" linux-release ${DESKTOP_BRIDGE:-}
       # What a Linux Desktop checks before it installs: the key it pins, this file and this version.
       - name: Check the signatures
         run: |
-          python3 -I scripts/verify-desktop-release.py "$VERSION" \
-            --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
+          set -euo pipefail
+          files=(linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage)
+          [ -z "${DESKTOP_BRIDGE:-}" ] || files+=(linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage)
+          python3 -I scripts/verify-desktop-release.py "$VERSION" --signed "${files[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-signatures
@@ -473,8 +486,10 @@ jobs:
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
-          python3 -I scripts/verify-desktop-release.py "$VERSION" \
-            --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
+          set -euo pipefail
+          files=(linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage)
+          [ -z "${DESKTOP_BRIDGE:-}" ] || files+=(linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage)
+          python3 -I scripts/verify-desktop-release.py "$VERSION" --signed "${files[@]}"
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
         with:
@@ -482,7 +497,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Upload the Linux AppImages and write their parts
-        run: bash desktop/scripts/upload-desktop-linux.sh "$VERSION" linux-release
+        run: bash desktop/scripts/upload-desktop-linux.sh "$VERSION" linux-release ${DESKTOP_BRIDGE:-}
 
   # Each architecture on its own runner, like Linux (docs/superpowers/specs/2026-10-19-windows-installer-design.md
   # §2.2). sign-windows signs what these build. The x64 job also builds harness-install.exe, one x64
@@ -554,7 +569,7 @@ jobs:
           pwsh desktop/scripts/package-windows.ps1 -Version $env:VERSION -Arch ${{ matrix.arch }} -Launcher pty/target/${{ matrix.target }}/release/harness-desktop-launcher.exe
           if ($LASTEXITCODE -ne 0) { throw "Windows package failed ($LASTEXITCODE)" }
           New-Item -ItemType Directory -Force -Path windows-release | Out-Null
-          Move-Item -LiteralPath "desktop/build/windows-zip/harness-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" -Destination 'windows-release/Harness-windows-${{ matrix.arch }}.zip'
+          Move-Item -LiteralPath "desktop/build/windows-zip/harness-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" -Destination 'windows-release/Tim-windows-${{ matrix.arch }}.zip'
       - name: Build harness-install.exe
         if: matrix.arch == 'x64'
         working-directory: installer
@@ -564,7 +579,7 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.target }}
           if ($LASTEXITCODE -ne 0) { throw "harness-install build failed ($LASTEXITCODE)" }
-          Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/harness-install.exe'
+          Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/Tim-install.exe'
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-${{ matrix.arch }}
@@ -601,12 +616,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($arch in 'x64', 'arm64') {
-            $zip = "windows-release/desktop-windows-$arch/Harness-windows-$arch.zip"
+            $zip = "windows-release/desktop-windows-$arch/Tim-windows-$arch.zip"
             if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "$zip is missing" }
             Expand-Archive -LiteralPath $zip -DestinationPath "windows-sign/$arch"
             Remove-Item -LiteralPath $zip
           }
-          Move-Item -LiteralPath 'windows-release/desktop-windows-x64/harness-install.exe' -Destination 'windows-sign/harness-install.exe'
+          Move-Item -LiteralPath 'windows-release/desktop-windows-x64/Tim-install.exe' -Destination 'windows-sign/Tim-install.exe'
       - uses: ./.github/actions/windows-signing
         with:
           path: windows-sign
@@ -660,7 +675,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($arch in 'x64', 'arm64') {
             $stage = (Resolve-Path -LiteralPath "windows-sign/$arch").Path.TrimEnd([char[]]@('\', '/')) + '\'
-            $zip = Join-Path (Resolve-Path -LiteralPath "windows-release/desktop-windows-$arch").Path "Harness-windows-$arch.zip"
+            $zip = Join-Path (Resolve-Path -LiteralPath "windows-release/desktop-windows-$arch").Path "Tim-windows-$arch.zip"
             $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
             try {
               foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Force) {
@@ -674,7 +689,7 @@ jobs:
             }
             Write-Output "$zip $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
           }
-          Move-Item -LiteralPath 'windows-sign/harness-install.exe' -Destination 'windows-release/desktop-windows-x64/harness-install.exe'
+          Move-Item -LiteralPath 'windows-sign/Tim-install.exe' -Destination 'windows-release/desktop-windows-x64/Tim-install.exe'
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
@@ -720,7 +735,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Upload the Windows files and write their parts
-        run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
+        run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release ${DESKTOP_BRIDGE:-}
 
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
   # one that runs after every build has finished.
@@ -768,7 +783,7 @@ jobs:
             args+=(--allow-initialize)
           fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}" ${DESKTOP_BRIDGE:-}
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Same worker and publication lock: no extra runner startup and no chance
@@ -777,7 +792,7 @@ jobs:
         run: |
           python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --manifest-url "https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}" \
-            --receipt desktop-release-verification.json
+            --receipt desktop-release-verification.json ${DESKTOP_BRIDGE:-}
       - uses: actions/upload-artifact@v4
         if: ${{ always() && hashFiles('desktop-release-verification.json') != '' }}
         with:
@@ -840,7 +855,7 @@ jobs:
               | { grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)_desktop$' || true; } \
               | grep -vx "$REF_NAME" | sort -V | tail -1)"
             {
-              printf 'Harness Desktop %s\n\n' "$VERSION"
+              printf 'Tim %s\n\n' "$VERSION"
               if [ -n "$prev" ]; then
                 git log --no-merges --pretty='- %s' "${prev}..${REF_NAME}"
               else
@@ -859,16 +874,31 @@ jobs:
 
           | | |
           |---|---|
-          | macOS — Apple Silicon (M1 and later) | [Harness-macos-arm64.dmg](${base}/Harness-macos-arm64.dmg) |
-          | macOS — Intel (also runs on Apple Silicon) | [Harness-macos.dmg](${base}/Harness-macos.dmg) |
-          | Linux x64 | [Harness-linux-x64.AppImage](${base}/Harness-linux-x64.AppImage) |
-          | Linux arm64 | [Harness-linux-arm64.AppImage](${base}/Harness-linux-arm64.AppImage) |
-          | Windows — installer (x64 and ARM64) | [harness-install.exe](${base}/harness-install.exe) |
-          | Windows x64 | [Harness-windows-x64.zip](${base}/Harness-windows-x64.zip) |
-          | Windows ARM64 | [Harness-windows-arm64.zip](${base}/Harness-windows-arm64.zip) |
+          | macOS — Apple Silicon (M1 and later) | [Tim-macos-arm64.dmg](${base}/Tim-macos-arm64.dmg) |
+          | macOS — Intel (also runs on Apple Silicon) | [Tim-macos.dmg](${base}/Tim-macos.dmg) |
+          | Linux x64 | [Tim-linux-x64.AppImage](${base}/Tim-linux-x64.AppImage) |
+          | Linux arm64 | [Tim-linux-arm64.AppImage](${base}/Tim-linux-arm64.AppImage) |
+          | Windows — installer (x64 and ARM64) | [Tim-install.exe](${base}/Tim-install.exe) |
+          | Windows x64 | [Tim-windows-x64.zip](${base}/Tim-windows-x64.zip) |
+          | Windows ARM64 | [Tim-windows-arm64.zip](${base}/Tim-windows-arm64.zip) |
 
-          Already running Harness? It updates itself — no download needed.
+          Already running Tim? It updates itself — no download needed.
           EOF
+          # The bridge: the one release that moves an installed Harness to Tim (RELEASE.md, "Tim: the bridge release").
+          if [ -n "${DESKTOP_BRIDGE:-}" ]; then
+            cat >> RELEASE_NOTES.md <<'EOF'
+
+          ## Harness is now Tim
+
+          The app is now Tim. An installed Harness moves itself the first time this update starts:
+
+          - macOS: Harness.app becomes Tim.app, in the same folder.
+          - Windows: the app moves to `%LOCALAPPDATA%\Programs\Tim` and the Start menu shows Tim. Shortcuts and pins to the old Harness.exe on the Desktop, in the Start menu and on the taskbar follow it. On Windows 11 a pinned Start tile is not a shortcut file, so it may need pinning again, and the taskbar may show the old icon until Explorer restarts.
+          - Linux: the AppImage is renamed Tim (`~/.local/opt/Tim.AppImage` for a website install).
+
+          Your sign-in, settings and agents stay as they are.
+          EOF
+          fi
           echo "::group::RELEASE_NOTES.md"; cat RELEASE_NOTES.md; echo "::endgroup::"
 
       - name: Confirm promotion reaches the release-page stage
@@ -879,7 +909,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           # Three products release from this repo; a raw "v1.2.3_desktop" title reads worse than this.
-          name: Harness Desktop ${{ needs.version.outputs.version }}
+          name: Tim ${{ needs.version.outputs.version }}
           body_path: RELEASE_NOTES.md
 
   # Its own job, not a step in `publish`: `publish` is SKIPPED when any build fails, which is
@@ -966,7 +996,7 @@ jobs:
         run: |
           mkdir -p parts
           gcloud storage cp "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/*.json" parts/
-          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
+          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts ${DESKTOP_BRIDGE:-}
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-release-candidate-${{ github.run_attempt }}

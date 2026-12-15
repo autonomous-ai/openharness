@@ -25,6 +25,7 @@ class WindowsUpdateSwap {
        _renameFile = renameFile ?? _nativeRenameFile,
        // ignore: prefer_initializing_formals
        _deleteClaimed = deleteClaimed,
+       _names = windowsLauncherNamesIn(installRoot),
        _cleanupCandidates = _snapshotCleanup(installRoot);
 
   final String installRoot;
@@ -32,17 +33,23 @@ class WindowsUpdateSwap {
   final Future<void> Function(String executable, List<String> arguments) _start;
   final void Function(String from, String to) _renameFile;
   final Future<void> Function(String path)? _deleteClaimed;
+  final WindowsLauncherNames _names;
   final List<_CleanupCandidate> _cleanupCandidates;
 
   static const appExe = 'harness-desktop.exe';
-  static const launcherExe = 'Harness.exe';
-  static const icon = 'Harness.ico';
+
+  /// This install's launcher and icon, as it names them: an update keeps them.
+  String get launcherExe => _names.launcher;
+  String get icon => _names.icon;
 
   String? _expectedCurrent;
   DateTime? _sourceChanged;
   int? _sourceLength;
   String? _stagedVersion;
   String? _attemptRoot;
+
+  /// The names the staged update gave its launcher and icon.
+  WindowsLauncherNames? _stagedNames;
 
   /// True once the first installed path has been changed. A caller must not
   /// describe a later failure as an untouched, retryable update.
@@ -57,9 +64,9 @@ class WindowsUpdateSwap {
     (final attempt?, final version?) => _staging(attempt, version),
     _ => null,
   };
-  String? get stagedLauncher => switch (_attemptRoot) {
-    final attempt? => p.join(attempt, '$launcherExe.new'),
-    null => null,
+  String? get stagedLauncher => switch ((_attemptRoot, _stagedNames)) {
+    (final attempt?, final names?) => p.join(attempt, '${names.launcher}.new'),
+    _ => null,
   };
 
   String get _app => p.join(installRoot, 'app');
@@ -106,18 +113,25 @@ class WindowsUpdateSwap {
       return 'could not create update staging: ${error.message}';
     }
     String? error;
+    WindowsLauncherNames? staged;
     try {
       error = await _extract(zipPath, attempt, version);
       if (error == null &&
           !_ordinaryFile(p.join(_staging(attempt, version), appExe))) {
         error = 'the update has no $appExe';
       }
-      if (error == null &&
-          !_ordinaryFile(p.join(attempt, '$launcherExe.new'))) {
-        error = 'the update has no $launcherExe';
+      if (error == null) {
+        staged = windowsLauncherNames
+            .where(
+              (names) =>
+                  _ordinaryFile(p.join(attempt, '${names.launcher}.new')),
+            )
+            .firstOrNull;
+        if (staged == null) error = 'the update has no $launcherExe';
       }
-      if (error == null && !_ordinaryFile(p.join(attempt, '$icon.new'))) {
-        error = 'the update has no $icon';
+      if (error == null &&
+          !_ordinaryFile(p.join(attempt, '${staged!.icon}.new'))) {
+        error = 'the update has no ${staged.icon}';
       }
       if (error == null) {
         final source = p.join(_app, current, appExe);
@@ -141,6 +155,7 @@ class WindowsUpdateSwap {
       return error;
     }
     _attemptRoot = attempt;
+    _stagedNames = staged;
     _expectedCurrent = current;
     _sourceChanged = sourceStat.changed;
     _sourceLength = sourceStat.size;
@@ -153,7 +168,11 @@ class WindowsUpdateSwap {
   String? commit({required String version}) {
     final attempt = _attemptRoot;
     final expected = _expectedCurrent;
-    if (attempt == null || expected == null || _stagedVersion != version) {
+    final staged = _stagedNames;
+    if (attempt == null ||
+        expected == null ||
+        staged == null ||
+        _stagedVersion != version) {
       return 'nothing is staged for $version';
     }
     if (!_ordinaryDirectory(installRoot) || !_ordinaryDirectory(_app)) {
@@ -192,8 +211,8 @@ class WindowsUpdateSwap {
           !_ordinaryDirectory(p.join(attempt, 'app')) ||
           !_ordinaryDirectory(_staging(attempt, version)) ||
           !_ordinaryFile(p.join(_staging(attempt, version), appExe)) ||
-          !_ordinaryFile(p.join(attempt, '$launcherExe.new')) ||
-          !_ordinaryFile(p.join(attempt, '$icon.new')) ||
+          !_ordinaryFile(p.join(attempt, '${staged.launcher}.new')) ||
+          !_ordinaryFile(p.join(attempt, '${staged.icon}.new')) ||
           !_ordinaryFile(p.join(installRoot, launcherExe)) ||
           !_ordinaryFile(p.join(installRoot, 'current'))) {
         return 'the staged or installed update files changed';
@@ -222,8 +241,11 @@ class WindowsUpdateSwap {
         return 'could not move $version into place: ${error.message}';
       }
 
-      for (final name in [launcherExe, icon]) {
-        final swapError = _replaceByRename(attempt, name);
+      for (final (fresh, name) in [
+        (staged.launcher, launcherExe),
+        (staged.icon, icon),
+      ]) {
+        final swapError = _replaceByRename(attempt, fresh, name);
         if (swapError != null) return swapError;
       }
       try {
@@ -253,8 +275,9 @@ class WindowsUpdateSwap {
     }
   }
 
-  String? _replaceByRename(String attempt, String name) {
-    final fresh = p.join(attempt, '$name.new');
+  /// The staged `<staged>.new` in place of this install's [name].
+  String? _replaceByRename(String attempt, String staged, String name) {
+    final fresh = p.join(attempt, '$staged.new');
     final live = p.join(installRoot, name);
     final old = p.join(installRoot, '$name.old');
     var movedOld = false;
@@ -296,6 +319,7 @@ class WindowsUpdateSwap {
     final attempt = _attemptRoot;
     if (attempt == null) return;
     _attemptRoot = null;
+    _stagedNames = null;
     await Isolate.run(() => _deleteOwnedAttempt(attempt));
   }
 
@@ -324,6 +348,27 @@ class WindowsUpdateSwap {
     }
   }
 }
+
+/// A Windows install's launcher and the icon beside it.
+typedef WindowsLauncherNames = ({String launcher, String icon});
+
+/// Tim's, then those of an install from before the app was Tim (#5407), as
+/// the launcher names them (pty/src/desktop/mod.rs, `NAMES` and `LEGACY`).
+const windowsLauncherNames = <WindowsLauncherNames>[
+  (launcher: 'Tim.exe', icon: 'Tim.ico'),
+  (launcher: 'Harness.exe', icon: 'Harness.ico'),
+];
+
+final _launcherFiles = {
+  for (final names in windowsLauncherNames) ...[names.launcher, names.icon],
+};
+
+/// The names in [root]: Tim's, unless it has only the legacy launcher.
+WindowsLauncherNames windowsLauncherNamesIn(String root) =>
+    windowsLauncherNames.firstWhere(
+      (names) => _ordinaryFile(p.join(root, names.launcher)),
+      orElse: () => windowsLauncherNames.first,
+    );
 
 typedef ExtractStep = Future<String?> Function(
   String zipPath,
@@ -398,19 +443,16 @@ String? extractUpdate(
       if (parts.any((part) => part.toLowerCase() == '.started')) {
         return 'the update contains an inherited .started marker';
       }
+      final launcherOrIcon = _launcherFiles.contains(name);
       final allowed =
-          name == 'Harness.exe' ||
-          name == 'Harness.ico' ||
+          launcherOrIcon ||
           name == 'current' ||
           name == 'app' ||
           name == 'app/$version' ||
           name.startsWith(prefix);
       if (!allowed ||
           ((name == 'app' || name == 'app/$version') && !directory) ||
-          ((name == 'Harness.exe' ||
-                  name == 'Harness.ico' ||
-                  name == 'current') &&
-              directory)) {
+          ((launcherOrIcon || name == 'current') && directory)) {
         return 'the update holds a file outside its folder: ${entry.name}';
       }
       final key = name.toLowerCase();
@@ -441,7 +483,7 @@ String? extractUpdate(
             .isNotEmpty) {
           return 'the update has more than one current line';
         }
-      } else if (name == 'Harness.exe' || name == 'Harness.ico') {
+      } else if (launcherOrIcon) {
         writes.add((p.join(installRoot, '$name.new'), entry));
       } else if (name.startsWith(prefix)) {
         final rest = name.substring(prefix.length).split('/');
@@ -464,9 +506,15 @@ String? extractUpdate(
       }
     }
     if (named != version) return 'the update is for "$named", not $version';
+    // One launcher and its own icon, under either install's names.
+    final launchers = windowsLauncherNames
+        .where((names) => files.containsKey(names.launcher.toLowerCase()))
+        .toList();
+    if (launchers.length > 1) return 'the update has more than one launcher';
+    final names = launchers.firstOrNull ?? windowsLauncherNames.last;
     for (final required in [
-      'Harness.exe',
-      'Harness.ico',
+      names.launcher,
+      names.icon,
       'current',
       'app/$version/harness-desktop.exe',
     ]) {
@@ -563,10 +611,7 @@ List<_CleanupCandidate> _snapshotCleanup(String root) {
       final candidate = _cleanupCandidate(entry.path);
       if (candidate != null) candidates.add(candidate);
     }
-    for (final name in [
-      WindowsUpdateSwap.launcherExe,
-      WindowsUpdateSwap.icon,
-    ]) {
+    for (final name in _launcherFiles) {
       for (final suffix in ['.new', '.old']) {
         final path = p.join(root, '$name$suffix');
         final candidate = _cleanupCandidate(path);
@@ -616,12 +661,11 @@ String? _claimCleanupCandidate(String root, _CleanupCandidate candidate) {
     if (!appEntry && !rootEntry) return null;
     if (appEntry && keep.contains(p.basename(path).toLowerCase())) return null;
     if (rootEntry &&
-        ![
-          'Harness.exe.new',
-          'Harness.exe.old',
-          'Harness.ico.new',
-          'Harness.ico.old',
-        ].contains(p.basename(path))) {
+        !_launcherFiles.any(
+          (name) =>
+              p.basename(path) == '$name.new' ||
+              p.basename(path) == '$name.old',
+        )) {
       return null;
     }
     if (rootEntry &&
@@ -796,7 +840,9 @@ String? windowsInstallRootOf(String executable) {
   return _ordinaryDirectory(root) &&
           _ordinaryDirectory(app) &&
           _ordinaryDirectory(versionFolder) &&
-          _ordinaryFile(p.join(root, WindowsUpdateSwap.launcherExe))
+          windowsLauncherNames.any(
+            (names) => _ordinaryFile(p.join(root, names.launcher)),
+          )
       ? root
       : null;
 }

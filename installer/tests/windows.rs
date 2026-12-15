@@ -62,11 +62,11 @@ fn manifest_for(dir: &Path, file: &str, sha256: Option<&str>) -> PathBuf {
     let hash = sha256.map(str::to_owned).unwrap_or_else(|| Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect());
     let entry = serde_json::json!({ "version": "9.8.7", "url": file, "sha256": hash, "size": bytes.len() });
     let path = dir.join("metadata.json");
-    fs::write(&path, serde_json::json!({ "desktop-windows-x64": entry, "desktop-windows-arm64": entry }).to_string()).unwrap();
+    fs::write(&path, serde_json::json!({ "tim-windows-x64": entry, "tim-windows-arm64": entry }).to_string()).unwrap();
     path
 }
 
-/// A zip with one file that is not Harness.exe, made by Windows' own tar.
+/// A zip with one file that is not Tim.exe, made by Windows' own tar.
 fn zip_without_launcher(dir: &Path) {
     let content = dir.join("content");
     fs::create_dir_all(&content).unwrap();
@@ -118,7 +118,7 @@ fn unpacks_under_a_unicode_profile_and_refuses_a_zip_with_no_launcher() {
     let (code, log) = quiet(&dir, Some(&manifest), &["--quiet"]);
     assert_eq!(code, 1);
     assert!(log.contains("The step that failed: Unpacking Tim."), "{log}");
-    assert!(log.contains("The download has no Harness.exe, so it is not the Tim app."), "{log}");
+    assert!(log.contains("The download has no Tim.exe, so it is not the Tim app."), "{log}");
     assert_eq!(staging_left(&dir), Vec::<String>::new());
 }
 

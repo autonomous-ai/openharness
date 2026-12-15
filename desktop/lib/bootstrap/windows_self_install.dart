@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/runtime_platform.dart';
+import '../core/snapshot_store.dart';
+import '../logging/app_log.dart';
+import '../update/install_move.dart' show MoveRecord;
 import '../update/windows_update_swap.dart';
 import 'windows_user_program_files_native.dart'
     if (dart.library.js_interop) 'windows_user_program_files_web.dart'
@@ -31,9 +34,16 @@ final class SelfInstallFailed extends SelfInstallOutcome {
   final String message;
 }
 
-/// Hands a packaged copy opened from an extracted zip to its own Harness.exe.
+/// Hands a packaged copy opened from an extracted zip to its own launcher
+/// (`Tim.exe`, or `Harness.exe` in a package from before the app was Tim).
 /// The launcher waits for this app to exit before installing and opening the
 /// installed copy. An installed copy schedules C4.5's conservative cleanup.
+///
+/// An install from before the app was Tim, `Programs\Harness`, hands itself
+/// over the same way, once per version ([MoveRecord]): its launcher installs
+/// it as `Programs\Tim` and removes it once Tim has started from there
+/// (pty/src/desktop/legacy.rs). A move that failed leaves it running where it
+/// is, and the next version tries again.
 class WindowsSelfInstall {
   WindowsSelfInstall({
     bool? isWindows,
@@ -44,7 +54,9 @@ class WindowsSelfInstall {
     int? pid,
     Future<void> Function(String executable, List<String> arguments)? start,
     Future<void> Function(String installRoot)? cleanUp,
-  }) : _isWindows = isWindows ?? RuntimePlatform.isWindows,
+    SnapshotStore? moves,
+  }) : _movesStore = moves,
+       _isWindows = isWindows ?? RuntimePlatform.isWindows,
        _releaseMode = releaseMode ?? kReleaseMode,
        // Keep the public fixture parameter names from the C4.6 contract.
        // ignore: prefer_initializing_formals
@@ -66,6 +78,12 @@ class WindowsSelfInstall {
   final int? _pid;
   final Future<void> Function(String, List<String>) _start;
   final Future<void> Function(String) _cleanUp;
+  final SnapshotStore? _movesStore;
+
+  /// Read only by a legacy install: nothing else touches `~/.harness` here.
+  late final _moves = MoveRecord(
+    _movesStore ?? FileSnapshotStore('install-move'),
+  );
 
   @visibleForTesting
   Future<void>? lastCleanUp;
@@ -82,7 +100,7 @@ class WindowsSelfInstall {
   static Future<void> _cleanUpInBackground(String root) =>
       WindowsUpdateSwap(installRoot: root).cleanUp();
 
-  /// Uses the launcher's override or FOLDERID_UserProgramFiles + Harness.
+  /// Uses the launcher's override or FOLDERID_UserProgramFiles + Tim.
   String? installRoot() {
     if (_installRoot != null) {
       return _installRoot;
@@ -94,7 +112,19 @@ class WindowsSelfInstall {
       return override;
     }
     final programs = userProgramFilesFolder();
-    return programs == null ? null : p.join(programs, 'Harness');
+    return programs == null ? null : p.join(programs, windowsInstallFolder);
+  }
+
+  /// The install from before the app was Tim, beside a `Tim` install, as the
+  /// launcher finds it (pty/src/desktop/mod.rs, `Paths::legacy`).
+  String? legacyRoot() {
+    final install = installRoot();
+    if (install == null ||
+        p.basename(install).toLowerCase() !=
+            windowsInstallFolder.toLowerCase()) {
+      return null;
+    }
+    return p.join(p.dirname(install), legacyWindowsInstallFolder);
   }
 
   Future<SelfInstallOutcome> ensureInstalled() async {
@@ -120,15 +150,18 @@ class WindowsSelfInstall {
           'Tim could not find where Windows keeps your programs, so it is running from this folder.',
         );
       }
-      final launcher = p.join(here, WindowsUpdateSwap.launcherExe);
+      final names = windowsLauncherNamesIn(here);
+      final launcher = p.join(here, names.launcher);
       if (!File(launcher).existsSync()) {
         return SelfInstallOutcome.failed(
-          'This copy of Tim has no ${WindowsUpdateSwap.launcherExe} beside its app folder, so it cannot install itself. Download Tim again.',
+          'This copy of Tim has no ${names.launcher} beside its app folder, so it cannot install itself. Download Tim again.',
         );
       }
-      if (sameFolder(here, install)) {
+      final legacy = legacyRoot();
+      final moving = legacy != null && sameFolder(here, legacy);
+      if (sameFolder(here, install) || (moving && !await _firstMoveOf(here))) {
         try {
-          lastCleanUp = _cleanUp(install).catchError((Object error) {
+          lastCleanUp = _cleanUp(here).catchError((Object error) {
             debugPrint('WindowsSelfInstall: cleanup failed: $error');
           });
         } catch (error) {
@@ -152,7 +185,26 @@ class WindowsSelfInstall {
       );
     }
   }
+
+  /// Whether the legacy install at [here] has not tried to move for its
+  /// version yet; then it is recorded as tried.
+  Future<bool> _firstMoveOf(String here) async {
+    final version = readPointer(p.join(here, 'current'))!;
+    if (await _moves.tried(here, version)) {
+      appLog.info('setup', 'install move: already tried for $version; staying');
+      return false;
+    }
+    await _moves.remember(here, version);
+    appLog.info('setup', 'install move: handing over to its launcher');
+    return true;
+  }
 }
+
+/// The install folder under the user's programs, and the one an install from
+/// before the app was Tim has (pty/src/desktop/mod.rs, `NAMES.folder` and
+/// `LEGACY.folder`).
+const windowsInstallFolder = 'Tim';
+const legacyWindowsInstallFolder = 'Harness';
 
 /// Root of an executable shaped like root/app/version/harness-desktop.exe.
 /// A non-layout development build returns null; pointer validity is checked by

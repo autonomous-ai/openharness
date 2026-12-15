@@ -93,13 +93,80 @@ class DesktopPublicationTests(unittest.TestCase):
                                 env=dict(self.env, **(env or {})), capture_output=True, text=True, timeout=15)
         return result, self.state()
 
+    def seed_live(self, live):
+        self.state_path.write_text(json.dumps(dict(objects={URI: dict(generation=7, data=json.dumps(live))})))
+
+    def harness_only(self, version="1.2.1"):
+        """A manifest from before Tim: the old keys alone, which every install from before Tim reads."""
+        bridge = make_parts(self.root / "old", version, "https://fixture.invalid/old", self.signer, bridge=True)
+        return {key: entry for key, entry in bridge.items() if key.startswith("desktop-")}
+
+    def test_parts_are_tims_keys_and_the_bridge_adds_the_old_ones(self):
+        publisher = fixture.publisher
+        self.assertEqual(set().union(*publisher.PARTS.values()), set(publisher.verification.KEYS))
+        self.assertEqual(set().union(*publisher.BRIDGE_PARTS.values()), set(publisher.verification.BRIDGE_KEYS))
+        self.assertEqual(publisher.parts_for(False), publisher.PARTS)
+        self.assertEqual(publisher.parts_for(True), dict(publisher.PARTS, **publisher.BRIDGE_PARTS))
+        self.assertFalse(set(publisher.PARTS) & set(publisher.BRIDGE_PARTS))
+
+    def test_the_bridge_publishes_both_shapes_in_one_write_over_a_manifest_from_before_tim(self):
+        old = self.harness_only()
+        self.seed_live(dict(old, **{"other-product": {"keep": True}}))
+        entries = make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer, bridge=True)
+        for flags in (("--check-only", "--bridge"), ("--bridge",)):
+            with self.subTest(flags=flags):
+                result, state = self.run_publisher(flags=flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        live = json.loads(state["objects"][URI]["data"])
+        self.assertEqual({key: live[key] for key in entries}, entries)
+        self.assertEqual(len(entries), 18)
+        self.assertEqual(live["other-product"], {"keep": True})
+        self.assertEqual(len([call for call in state["calls"] if call[:2] == ["storage", "cp"]]), 1)
+
+    def test_the_first_release_with_tims_keys_must_be_the_bridge(self):
+        self.seed_live(self.harness_only())
+        for flags in ((), ("--check-only",)):
+            with self.subTest(flags=flags):
+                result, state = self.run_publisher(flags=flags)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must be the bridge", result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_after_the_bridge_the_old_keys_stay_frozen(self):
+        old = self.harness_only("1.2.1")
+        self.seed_live(dict(old, **{key: dict(entry, version="1.2.1") for key, entry in self.entries.items()}))
+        result, state = self.run_publisher()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        live = json.loads(state["objects"][URI]["data"])
+        self.assertEqual({key: live[key] for key in old}, old)
+        self.assertEqual({key: live[key]["version"] for key in self.entries}, dict.fromkeys(self.entries, "1.2.2"))
+        make_parts(self.parts, "1.2.3", "https://fixture.invalid/1.2.3", self.signer, bridge=True)
+        for flags in (("--bridge",), ("--check-only", "--bridge")):
+            with self.subTest(flags=flags):
+                result, state = self.run_publisher("1.2.3", flags=flags)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("already published", result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 8)
+
+    def test_parts_must_be_the_shape_the_release_declares(self):
+        self.seed_live(self.harness_only())
+        result, state = self.run_publisher(flags=("--bridge",))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing=", result.stderr)
+        self.seed()
+        make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer, bridge=True)
+        result, state = self.run_publisher()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("extra=", result.stderr)
+        self.assertEqual(state.get("calls", []), [])
+
     def test_complete_manifest_is_written_once_and_preserves_other_keys(self):
         result, state = self.run_publisher()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         live = json.loads(state["objects"][URI]["data"])
         self.assertEqual(live["other-product"], {"keep": True})
         self.assertEqual({key: live[key] for key in self.entries}, self.entries)
-        for key, part in (("desktop-linux-x64", "linux-x64.json"), ("desktop-linux-arm64", "linux-arm64.json")):
+        for key, part in (("tim-linux-x64", "linux-x64.json"), ("tim-linux-arm64", "linux-arm64.json")):
             self.assertEqual(live[key]["signature"], json.loads((self.parts / part).read_text())[key]["signature"])
         writes = [call for call in state["calls"] if call[:2] == ["storage", "cp"]]
         self.assertEqual(len(writes), 1)
@@ -116,17 +183,22 @@ class DesktopPublicationTests(unittest.TestCase):
                     self.assertEqual(state["objects"][URI]["generation"], 7)
 
     def test_all_live_desktop_versions_are_checked(self):
-        state = self.state()
-        live = json.loads(state["objects"][URI]["data"])
-        live["desktop-linux-arm64"]["version"] = "1.2.9"
-        state["objects"][URI]["data"] = json.dumps(live)
-        self.state_path.write_text(json.dumps(state))
-        result, state = self.run_publisher()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(state["objects"][URI]["generation"], 7)
+        # Tim's keys and the frozen old ones alike: a release is newer than every version an install could be on.
+        for key in ("tim-linux-arm64", "desktop-linux-arm64"):
+            with self.subTest(key=key):
+                self.seed()
+                state = self.state()
+                live = json.loads(state["objects"][URI]["data"])
+                live[key] = dict(self.entries["tim-linux-arm64"], version="1.2.9")
+                state["objects"][URI]["data"] = json.dumps(live)
+                self.state_path.write_text(json.dumps(state))
+                result, state = self.run_publisher()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not newer", result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
 
     def test_missing_extra_wrong_platform_and_mixed_version_parts_fail_before_gcs(self):
-        for change in ("missing", "extra", "wrong-platform", "mixed-version", "bad-hash", "bad-size", "no-signature"):
+        for change in ("missing", "extra", "wrong-platform", "old-shape", "mixed-version", "bad-hash", "bad-size", "no-signature"):
             with self.subTest(change=change):
                 self.seed()
                 make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
@@ -137,11 +209,13 @@ class DesktopPublicationTests(unittest.TestCase):
                 elif change == "extra":
                     (self.parts / "extra.json").write_text("{}")
                 else:
-                    if change == "wrong-platform": part = {"desktop-linux-x64": part["desktop-linux-arm64"]}
-                    if change == "mixed-version": part["desktop-linux-arm64"]["version"] = "1.2.1"
-                    if change == "bad-hash": part["desktop-linux-arm64"]["sha256"] = "invalid"
-                    if change == "bad-size": part["desktop-linux-arm64"]["size"] = False
-                    if change == "no-signature": del part["desktop-linux-arm64"]["signature"]
+                    if change == "wrong-platform": part = {"tim-linux-x64": part["tim-linux-arm64"]}
+                    # Tim's part holding the old key: an old install would take a Tim-shaped AppImage it cannot use.
+                    if change == "old-shape": part = {"desktop-linux-arm64": part["tim-linux-arm64"]}
+                    if change == "mixed-version": part["tim-linux-arm64"]["version"] = "1.2.1"
+                    if change == "bad-hash": part["tim-linux-arm64"]["sha256"] = "invalid"
+                    if change == "bad-size": part["tim-linux-arm64"]["size"] = False
+                    if change == "no-signature": del part["tim-linux-arm64"]["signature"]
                     path.write_text(json.dumps(part))
                 result, state = self.run_publisher()
                 self.assertNotEqual(result.returncode, 0)
