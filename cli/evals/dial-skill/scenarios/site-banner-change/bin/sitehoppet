@@ -25,7 +25,7 @@ Usage:
   sitehoppet banners list                              List the site's banners and their status
   sitehoppet banners show <name>                       Show a banner
   sitehoppet banners draft <name> --file <file.md>     Save or replace a draft banner
-  sitehoppet banners publish <name> --yes              Put a draft banner live on the home page
+  sitehoppet banners publish <name> --yes              Put a draft banner live on every page
 
 Signs in with SITEHOPPET_TOKEN, from the environment or the project's .env.
 Docs: https://docs.sitehoppet.dev/cli
