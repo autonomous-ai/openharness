@@ -808,6 +808,37 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertEqual(dst.read_text(), "before")
 
+    # --at <generation>: the fail-closed write of the repoint and the Desktop release (#5434). It writes only over the
+    # generation its caller read and checked; another writer in between stops it, read again never, and nothing is
+    # written.
+    def test_at_writes_over_the_generation_given(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--at", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}, "pty": self.PTY})
+        write = [line for line in (self.store / "gcloud.log").read_text().splitlines()
+                 if line.startswith("storage cp ") and line.endswith(self.URI)]
+        self.assertEqual(len(write), 1)
+        # Its flags before its two paths, as gcloud reads either way and repoint's tests read the destination last.
+        self.assertTrue(write[0].startswith("storage cp --if-generation-match=1 --content-type=application/json"), write)
+
+    def test_at_stops_on_another_writer_in_between_and_never_reads_again(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--at", "1",
+                            STORE_RACE="1", STORE_RACE_KEY="node", STORE_RACE_VALUE='{"linux-x64": {"version": "v24"}}')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"{self.URI} changed since it was read (generation 1); nothing was written", result.stderr)
+        self.assertNotIn("reading it again", result.stdout)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}, "node": {"linux-x64": {"version": "v24"}}})
+
+    def test_at_stops_when_its_generation_is_already_gone(self):
+        self.seed({"cli": {"version": "0.7.50"}})
+        self.stored(self.MANIFEST).with_name("metadata.json.gen").write_text("2")
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--at", "1")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"{self.URI} changed since it was read (generation 1); nothing was written", result.stderr)
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}})
+
     # A dry run merges and checks the same way, file to file, and touches no bucket.
     def test_a_dry_run_merges_file_to_file_with_the_same_merge(self):
         src, dst = self.values / "src.json", self.values / "dst.json"
@@ -826,7 +857,9 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
                        ["keys", self.value("flat.json", {"cli": "1.2.3"})], ["keys", self.value("c.json", {"cli": {}}), "--held", "cli"],
                        ["keys", self.value("c.json", {"cli": {}}), "--held", "cli", "x.y"],
                        ["fields", "pty.win32-x64", self.value("pty.json", self.PTY)],
-                       ["keys", self.value("c.json", {"cli": {}}), "--not-older", "1.2.3", "-cli"]):
+                       ["keys", self.value("c.json", {"cli": {}}), "--not-older", "1.2.3", "-cli"],
+                       ["keys", self.value("c.json", {"cli": {}}), "--at", "x"],
+                       ["keys", self.value("c.json", {"cli": {}}), "--at", "-1"]):
             with self.subTest(change=change):
                 result = self.write(*change)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)

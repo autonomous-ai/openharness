@@ -37,6 +37,16 @@ def sibling(name):
 
 publisher = sibling('publish-desktop-manifest')
 put = sibling('gcs_put_once')
+
+
+def gcloud(*args):
+    """One gcloud call, its stderr the error when it fails; bounded, as every call here is a small one."""
+    result = subprocess.run(["gcloud", *args], capture_output=True, text=True, timeout=90)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "gcloud failed")
+    return result.stdout
+
+
 Client = sibling('record-ci-validation').Client
 verification = publisher.verification
 WORKFLOW = '.github/workflows/release-desktop.yml'
@@ -172,7 +182,7 @@ def check_bucket(bucket):
 
 
 def describe(uri):
-    return json.loads(publisher.gcloud('storage', 'objects', 'describe', uri, '--format=json'))
+    return json.loads(gcloud('storage', 'objects', 'describe', uri, '--format=json'))
 
 
 def seal(version, bucket, prefix, parts, identity, public_key=None):
@@ -187,7 +197,7 @@ def seal(version, bucket, prefix, parts, identity, public_key=None):
         sources[key] = f'gs://{bucket}/{name}'
     # Candidate downloads must remain removable; promotion restores immutable
     # release headers on the destination objects only.
-    publisher.gcloud('storage', 'objects', 'update', *sources.values(), '--cache-control=private, max-age=0, no-store')
+    gcloud('storage', 'objects', 'update', *sources.values(), '--cache-control=private, max-age=0, no-store')
     pinned = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
         descriptions = dict(zip(sources, pool.map(describe, sources.values())))
@@ -347,7 +357,7 @@ def promote(receipt, destination, scratch):
     def copy(key):
         artifact = receipt['artifacts'][key]
         put.put_once(source_uri(receipt, key), f'gs://{bucket}/{destination}/{FILES[key]}', size=artifact['size'],
-                     sha256=artifact['sha256'], run=publisher.gcloud)
+                     sha256=artifact['sha256'], run=gcloud)
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(copy, FILES))
     base = 'https://cdn.autonomous.ai' if destination == f'harness/desktop/{version}' else f'https://storage.googleapis.com/{bucket}'
@@ -361,7 +371,7 @@ def promote(receipt, destination, scratch):
             path = Path(folder) / name
             path.write_text(json.dumps(entries) + '\n')
             digest, size = put.file_digest(path)
-            put.put_once(str(path), f'gs://{bucket}/{scratch}/{name}', size=size, sha256=digest, run=publisher.gcloud,
+            put.put_once(str(path), f'gs://{bucket}/{scratch}/{name}', size=size, sha256=digest, run=gcloud,
                          cache_control='no-cache, no-store, must-revalidate', content_type='application/json')
 
 
@@ -413,13 +423,13 @@ def main(argv=None):
     check_bucket(args.bucket)
     if args.operation == 'remove':
         check_prefix(args.prefix)
-        publisher.gcloud('storage', 'rm', '--recursive', f'gs://{args.bucket}/{args.prefix}/')
+        gcloud('storage', 'rm', '--recursive', f'gs://{args.bucket}/{args.prefix}/')
         return 0
     if args.operation == 'expire':
-        objects = json.loads(publisher.gcloud('storage', 'objects', 'list', f'gs://{args.bucket}/harness/desktop-candidates/**', '--raw', '--format=json'))
+        objects = json.loads(gcloud('storage', 'objects', 'list', f'gs://{args.bucket}/harness/desktop-candidates/**', '--raw', '--format=json'))
         selected = expired_objects(objects, datetime.now(timezone.utc))
         if selected:
-            publisher.gcloud('storage', 'rm', *[f'gs://{args.bucket}/{path}' for path in selected])
+            gcloud('storage', 'rm', *[f'gs://{args.bucket}/{path}' for path in selected])
         print(f'Removed {len(selected)} expired candidate objects')
         return 0
     publisher.version_tuple(args.version)

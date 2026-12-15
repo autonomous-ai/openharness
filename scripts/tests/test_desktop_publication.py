@@ -31,16 +31,24 @@ def fail(message):
 if args[:3] == ['storage', 'objects', 'describe']:
     if os.environ.get('FAKE_READ_ERROR'): fail(os.environ['FAKE_READ_ERROR'])
     obj = objects.get(args[3])
-    if obj is None: fail('HTTPError 404: object not found')
-    print(json.dumps({'generation': str(obj['generation']), 'size': len(obj['data'].encode())}))
+    if obj is None: fail(f'ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.')
+    if '--format=value(generation)' in args: print(obj['generation'])
+    else: print(json.dumps({'generation': str(obj['generation']), 'size': len(obj['data'].encode())}))
 elif args[:2] == ['storage', 'cat']:
+    # gcs_put_once.py's read of an artifact that is already there, pinned at its generation.
+    uri, generation = args[2].rsplit('#', 1)
+    obj = objects[uri]
+    if int(generation) != obj['generation']: fail('HTTPError 404: old generation gone')
+    sys.stdout.write(obj['data'])
+elif args[:2] == ['storage', 'cp'] and args[2].startswith('gs://'):
+    # A read pinned at a generation, as gcs_manifest.py reads (#5434): another writer landing first makes it miss.
     uri, generation = args[2].rsplit('#', 1)
     obj = objects[uri]
     if os.environ.get('FAKE_READ_RACE'):
         obj['generation'] += 1
         obj['data'] = '{"external": "preserved"}'
-    if int(generation) != obj['generation']: fail('HTTPError 404: old generation gone')
-    sys.stdout.write(obj['data'])
+    if int(generation) != obj['generation']: fail(f'ERROR: (gcloud.storage.cp) The following URLs matched no objects or files: {args[2]}')
+    Path(args[3]).write_text(obj['data'])
 elif args[:2] == ['storage', 'cp']:
     source, target = [a for a in args[2:] if not a.startswith('--')]
     obj = objects.get(target)
@@ -101,8 +109,9 @@ class DesktopPublicationTests(unittest.TestCase):
         self.assertEqual({key: live[key] for key in self.entries}, self.entries)
         for key, part in (("desktop-linux-x64", "linux-x64.json"), ("desktop-linux-arm64", "linux-arm64.json")):
             self.assertEqual(live[key]["signature"], json.loads((self.parts / part).read_text())[key]["signature"])
-        writes = [call for call in state["calls"] if call[:2] == ["storage", "cp"]]
+        writes = [call for call in state["calls"] if call[:2] == ["storage", "cp"] and call[-1] == URI]
         self.assertEqual(len(writes), 1)
+        self.assertIn("--if-generation-match=7", writes[0])
         self.assertEqual(state["objects"][URI]["generation"], 8)
 
     def test_duplicate_and_superseded_versions_fail_in_preflight_and_publication(self):

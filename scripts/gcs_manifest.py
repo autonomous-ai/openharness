@@ -12,7 +12,7 @@ version newer than the one being written (--not-older), or a key that no longer 
 from (--held): it never writes a merge that drops or moves back an entry.
 
 usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
-                       [--not-older <version> <path>…]
+                       [--at <generation>] [--not-older <version> <path>…]
        gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
                                                                   check, no bucket; a missing or empty src is {}
   keys <doc.json>                 each top-level entry of doc.json, whole
@@ -20,6 +20,9 @@ usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
                                   other fields stay
   --held <path> <version>         refuse unless the entry a path names holds that version ("" for none): a release
                                   that counted its version from it stops when someone published meanwhile
+  --at <generation>               write only over that generation, the one the caller read and checked: another
+                                  writer in between stops it, never read again (the repoint's and the Desktop
+                                  release's fail-closed write)
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
   --check                         read, merge and check as the write would, and write nothing: a release stops before
@@ -140,6 +143,10 @@ def parse(argv):
             if len(rest) < 3 or not rest[1] or not (rest[2] == "" or RELEASE.fullmatch(rest[2])):
                 usage("--held takes an entry path and the release version it holds, or \"\" for none")
             checks["held"], rest = (rest[1], rest[2]), rest[3:]
+        elif rest[0] == "--at" and "at" not in checks:
+            if len(rest) < 2 or not re.fullmatch(r"[0-9]+", rest[1]):
+                usage("--at takes the generation the manifest was read at")
+            checks["at"], rest = int(rest[1]), rest[2:]
         elif rest[0] == "keys" and len(rest) >= 2:
             changes += [("key", name, value) for name, value in load(rest[1]).items()]
             rest = rest[2:]
@@ -246,15 +253,19 @@ def merge(document, changes):
 
 def write(uri, changes, checks, run=gcloud, log=print, dry=False):
     """Merge the changes into the manifest at uri and write them over the generation they were read at; with dry, read,
-    merge and check only."""
+    merge and check only. With checks["at"], only over that generation, once: another writer in between stops it."""
     seen = []
     names = ", ".join(name for _, name, _ in changes)
+    pinned = checks.get("at")
+    moved = Stop(f"{uri} changed since it was read (generation {pinned}); nothing was written")
     for attempt in range(1, TRIES + 1):
-        at = generation(run, uri)
+        at = generation(run, uri) if pinned is None else pinned
         seen.append(at)
         try:
             document = read(run, uri, at)
         except Moved:
+            if pinned is not None:
+                raise moved from None
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
@@ -272,11 +283,13 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
             json.dump(merged, out, indent=2, allow_nan=False)
             out.write("\n")
         try:
-            run("storage", "cp", out.name, uri, f"--if-generation-match={at}",
-                "--content-type=application/json", f"--cache-control={NO_CACHE}")
+            run("storage", "cp", f"--if-generation-match={at}", "--content-type=application/json",
+                f"--cache-control={NO_CACHE}", out.name, uri)
         except RuntimeError as error:
             if not LOST_RACE.search(str(error)):
                 raise Stop(f"cannot write {uri}: {error}") from None
+            if pinned is not None:
+                raise moved from None
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
