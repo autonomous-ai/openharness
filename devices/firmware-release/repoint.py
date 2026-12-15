@@ -15,13 +15,28 @@ no repoint goes back to one. Only `gcloud storage` touches the
 bucket (GCS_BUCKET, GCS_PUBLIC_BASE_URL as the tools read them). A refusal writes nothing; once the write has landed,
 a failure says so.
 """
+import atexit
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+# The one manifest reader and writer of every release (#5434), at the repository's root: the manifest is read pinned at
+# a generation and written over that generation alone (--at), so a repoint never lands on a manifest that moved.
+_spec = importlib.util.spec_from_file_location(
+    'gcs_manifest', os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'scripts', 'gcs_manifest.py'))
+manifests = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(manifests)
 
 # BOARD: (manifest key, its images in the bucket, its app's project name). An image is only ever taken from the
 # board's own folder, named by the version alone: never a path from input, never another board's.
@@ -104,14 +119,30 @@ def next_base(board, versions, listed):
     print(max(versions, key=order) if versions else '')
 
 
-def parse(raw, stop):
-    """The manifest's JSON; NaN and Infinity, which no device or check reads back as written, stop too."""
-    def no_constant(name):
-        raise ValueError(f'{name} is not JSON a device reads')
+def read_manifest(url, stop=refuse):
+    """(generation, the manifest pinned there); (0, None) when gcloud says it is not there. Through gcs_manifest.py: a
+    manifest that is not a JSON object, or holds NaN or Infinity, which no device reads back as written, stops."""
     try:
-        return json.loads(raw, parse_constant=no_constant)
-    except ValueError as e:
-        stop(f'the manifest is not valid JSON: {e}')
+        generation = manifests.generation(manifests.gcloud, url)
+        return generation, (manifests.read(manifests.gcloud, url, generation) if generation else None)
+    except manifests.Moved:
+        stop(f'{url} changed while it was read')
+    except manifests.Stop as e:
+        stop(f'the manifest: {e}')
+    except (OSError, subprocess.SubprocessError) as e:   # gcloud missing, or past its timeout
+        stop(f'gcloud failed reading {url}: {e}')
+
+
+def write_manifest(meta_url, key, entry, generation):
+    """This key, whole, over the generation checked alone; every other key as read there."""
+    try:
+        manifests.write(meta_url, [('key', key, entry)], {'at': generation}, log=lambda line: None)
+    except manifests.Stop as e:
+        refuse(f'the manifest changed since it was read (generation {generation}), or the write failed: {e}. '
+               'Most likely nothing was written; run it again: a repeat run says what holds.')
+    except (OSError, subprocess.SubprocessError) as e:
+        refuse(f'the manifest write may have landed or not (gcloud: {e}): check {meta_url} before anything else; '
+               'a repeat run says what holds.')
 
 
 def manifest_entry(manifest, key):
@@ -142,10 +173,9 @@ def repoint(board, version, dry_run, sha256):
         refuse(f'{version!r} is not X.Y.Z')
     name, base = bucket()
     meta_url = f'gs://{name}/{METADATA}'
-    meta_gen, _ = describe(meta_url)
+    meta_gen, manifest = read_manifest(meta_url)
     if not meta_gen:
         refuse(f'{meta_url} does not exist')
-    manifest = parse(read(meta_url, meta_gen), refuse)
     entry = manifest_entry(manifest, key)
     withdrawn = entry.get('withdrawn', [])
     if not isinstance(withdrawn, list) or len(withdrawn) > 64 or not all(
@@ -191,28 +221,18 @@ def repoint(board, version, dry_run, sha256):
               f"'{NOCACHE}' DST.json {meta_url}")
         return
 
-    updated = dict(manifest)
-    updated[key] = {**target, 'withdrawn': now_withdrawn}
+    entry_now = {**target, 'withdrawn': now_withdrawn}
     # The image must still be the one checked: a generation that moved means someone wrote it since.
     if describe(image_url)[0] != image_gen:
         refuse(f'{image_url} changed since it was read; nothing written')
-    with tempfile.TemporaryDirectory() as scratch:
-        dst = os.path.join(scratch, 'metadata.json')
-        with open(dst, 'w') as f:
-            json.dump(updated, f, indent=2)
-            f.write('\n')
-        r = gcloud('cp', f'--if-generation-match={meta_gen}', '--content-type=application/json', NOCACHE, dst, meta_url)
-        if r.returncode != 0:
-            refuse(f'the manifest changed since it was read (generation {meta_gen}), or the write failed: '
-                   f'{r.stderr.strip()}. Most likely nothing was written; run it again: a repeat run says what holds.')
+    write_manifest(meta_url, key, entry_now, meta_gen)
     # Read back: this key as written, and the image it names still the one checked. Another board's key may have moved
     # since: that is its release, not ours. Every stop from here on says the write landed.
     def written(why):
         sys.exit(f'abort: the manifest WAS written ({change}), but {why}. Check {meta_url} before anything else.')
 
-    back_gen, _ = describe(meta_url, written)
-    back = parse(read(meta_url, back_gen, written), written) if back_gen else None
-    if not isinstance(back, dict) or back.get(key) != updated[key]:
+    _, back = read_manifest(meta_url, written)
+    if not isinstance(back, dict) or back.get(key) != entry_now:
         written(f'the manifest read back is not what was written: {key} is now '
                 f'{json.dumps(back.get(key) if isinstance(back, dict) else back)}')
     if describe(image_url, written)[0] != image_gen:

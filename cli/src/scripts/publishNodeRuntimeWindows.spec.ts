@@ -183,7 +183,7 @@ done(97, 'unexpected: %r' % args)
     expect(uploads[0]).toContain('--cache-control=public, max-age=31536000, immutable')
     const manifest = log(root).split('\n').filter((line) => line.includes('application/json'))
     expect(manifest).toHaveLength(1)
-    expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json --if-generation-match=0')
+    expect(manifest[0]).toMatch(/--if-generation-match=0 .* gs:\/\/s3-autonomous-upgrade-3\/harness\/staging\/runtime\/metadata\.json$/)
   })
 
   // The Mac Node publisher writes this manifest too: when it writes between this run's read and its write, this run

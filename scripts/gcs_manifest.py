@@ -12,7 +12,7 @@ version newer than the one being written (--not-older), or a key that no longer 
 from (--held): it never writes a merge that drops or moves back an entry.
 
 usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
-                       [--not-older <version> <path>…]
+                       [--at <generation>] [--preview <file>] [--not-older <version> <path>…]
        gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
                                                                   check, no bucket; a missing or empty src is {}
   keys <doc.json>                 each top-level entry of doc.json, whole
@@ -20,10 +20,15 @@ usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
                                   other fields stay
   --held <path> <version>         refuse unless the entry a path names holds that version ("" for none): a release
                                   that counted its version from it stops when someone published meanwhile
+  --at <generation>               write only over that generation, the one the caller read and checked: another
+                                  writer in between stops it, never read again (the repoint's and the Desktop
+                                  release's fail-closed write)
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
   --check                         read, merge and check as the write would, and write nothing: a release stops before
-                                  its uploads when the manifest it would write cannot be read or merged
+                                  its uploads when the manifest it would write cannot be read or merged. The one
+                                  read of a manifest before a publish (#5434)
+  --preview <file>                with --check, the manifest the write would make goes to <file> (a dry run's)
 """
 import atexit
 import importlib.util
@@ -99,8 +104,9 @@ def usage(message):
 def load(path):
     try:
         with open(path) as source:
-            value = json.load(source)
-    except (OSError, ValueError) as error:
+            # The same JSON the write gives back: never NaN or Infinity, which --check would pass and the write refuse.
+            value = json.load(source, parse_constant=no_constant, parse_float=finite)
+    except (OSError, ValueError, RecursionError) as error:
         usage(f"{path} does not read as JSON ({error})")
     if not isinstance(value, dict):
         usage(f"{path} does not hold a JSON object")
@@ -140,6 +146,14 @@ def parse(argv):
             if len(rest) < 3 or not rest[1] or not (rest[2] == "" or RELEASE.fullmatch(rest[2])):
                 usage("--held takes an entry path and the release version it holds, or \"\" for none")
             checks["held"], rest = (rest[1], rest[2]), rest[3:]
+        elif rest[0] == "--at" and "at" not in checks:
+            if len(rest) < 2 or not re.fullmatch(r"[0-9]+", rest[1]):
+                usage("--at takes the generation the manifest was read at")
+            checks["at"], rest = int(rest[1]), rest[2:]
+        elif rest[0] == "--preview" and "preview" not in checks:
+            if len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
+                usage("--preview takes the file a dry run's manifest goes to")
+            checks["preview"], rest = rest[1], rest[2:]
         elif rest[0] == "keys" and len(rest) >= 2:
             changes += [("key", name, value) for name, value in load(rest[1]).items()]
             rest = rest[2:]
@@ -154,6 +168,10 @@ def parse(argv):
     # A change names a top-level entry: a dot would be read as a path and written as a key.
     if any(not name or "." in name for name in names):
         usage("an entry a change names is a top-level key, with no dot")
+    if "preview" in checks and not check:
+        usage("--preview goes with --check: a write previews nothing")
+    if "at" in checks and len(target) == 2:
+        usage("--at names a bucket generation: --local has none")
     if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
         usage("each entry keys names is a JSON object")
     return target, changes, checks, check
@@ -214,9 +232,12 @@ def check(document, checks):
         return
     version, paths = checks["not_older"]
     for path in paths:
-        held = (entry(document, path) or {}).get("version")
-        if held is None:
+        named = entry(document, path) or {}
+        if "version" not in named:
             continue
+        held = named["version"]   # null is no release, never an absent entry (runtimeManifest.mjs refused it too)
+        if held is None:
+            raise Stop(f"the published None ({path}) is no release version")
         if release(held) is None:
             raise Stop(f"the published {held} ({path}) is no release version")
         if release(version) < release(held):
@@ -246,37 +267,49 @@ def merge(document, changes):
 
 def write(uri, changes, checks, run=gcloud, log=print, dry=False):
     """Merge the changes into the manifest at uri and write them over the generation they were read at; with dry, read,
-    merge and check only."""
+    merge and check only. With checks["at"], only over that generation, once: another writer in between stops it."""
     seen = []
     names = ", ".join(name for _, name, _ in changes)
+    pinned = checks.get("at")
+    moved = Stop(f"{uri} changed since it was read (generation {pinned}); nothing was written")
     for attempt in range(1, TRIES + 1):
-        at = generation(run, uri)
+        at = generation(run, uri) if pinned is None else pinned
         seen.append(at)
         try:
             document = read(run, uri, at)
         except Moved:
+            if pinned is not None:
+                done_or(moved, uri, changes, names, run, log)
+                return
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
         merged = merge(document, changes)
         # A command that arrives twice does its work once: a write that already landed (gcloud's own retry then saw a
         # 412, or the run was repeated) is done, never "someone published meanwhile".
-        if merged == document and not dry:
+        if merged == document and not dry and pinned is None:
             log(f">> {uri} already holds {names} as written (generation {at}); nothing to write")
             return
         check(document, checks)
         if dry:
+            if "preview" in checks:
+                with open(checks["preview"], "w") as preview:
+                    json.dump(merged, preview, indent=2, allow_nan=False)
+                    preview.write("\n")
             log(f">> {uri} reads and merges {', '.join(name for _, name, _ in changes)} (generation {at}); nothing written")
             return
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as out:
             json.dump(merged, out, indent=2, allow_nan=False)
             out.write("\n")
         try:
-            run("storage", "cp", out.name, uri, f"--if-generation-match={at}",
-                "--content-type=application/json", f"--cache-control={NO_CACHE}")
+            run("storage", "cp", f"--if-generation-match={at}", "--content-type=application/json",
+                f"--cache-control={NO_CACHE}", out.name, uri)
         except RuntimeError as error:
             if not LOST_RACE.search(str(error)):
                 raise Stop(f"cannot write {uri}: {error}") from None
+            if pinned is not None:
+                done_or(moved, uri, changes, names, run, log)
+                return
             if attempt < TRIES:
                 log(f">> {uri} changed since it was read (generation {at}): reading it again, try {attempt + 1} of {TRIES}")
             continue
@@ -286,6 +319,19 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
         return
     raise Stop(f"{uri} changed while it was written {TRIES} times (generations {', '.join(map(str, seen))}); "
                "nothing was written: run the publish again")
+
+
+def done_or(moved, uri, changes, names, run, log):
+    """A pinned write that met another generation: done when the manifest now holds this change as written (gcloud's own
+    retry told 412 after its first try landed; a command that arrives twice does its work once), else the stop."""
+    try:
+        at = generation(run, uri)
+        document = read(run, uri, at)
+    except (Moved, Stop):
+        raise moved from None
+    if merge(document, changes) != document:
+        raise moved
+    log(f">> {uri} already holds {names} as written (generation {at}); nothing to write")
 
 
 def merge_local(src, dst, changes, checks):

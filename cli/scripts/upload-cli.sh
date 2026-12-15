@@ -80,14 +80,14 @@ gcloud storage --help >/dev/null 2>&1 || {
   exit 1
 }
 
-# exists, fetch_manifest and sha256_of: the publish scripts' one reading of the bucket (a manifest that is not there
-# starts from {}, and any other failure stops the run). gcs_put_once.py: the one check before every versioned upload
-# (#5382): the same bytes already there skip, other bytes fail, and nothing is overwritten.
+# sha256_of: the publish scripts' one hash. gcs_manifest.py reads and writes the manifest (#5421, #5434), and
+# gcs_put_once.py is the one check before every versioned upload (#5382): the same bytes already there skip, other bytes
+# fail, and nothing is overwritten.
 source "$ADAPTER_DIR/scripts/lib/gcs.sh"
 PUT_ONCE="$ADAPTER_DIR/../scripts/gcs_put_once.py"
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
 
-cleanup() { rm -f "${SRC:-}" "${DST:-}"; }
+cleanup() { rm -f "${DST:-}"; }
 trap cleanup EXIT
 
 # --- Step 1: resolve the version (source of truth = remote metadata.json; fallback = package.json) ---
@@ -135,11 +135,17 @@ CLI_SHA="$(sha256_of "$CLI")";     CLI_SIZE="$(wc -c < "$CLI" | tr -d ' ')"
 NOTIFY_SHA="$(sha256_of "$NOTIFY")"; NOTIFY_SIZE="$(wc -c < "$NOTIFY" | tr -d ' ')"
 INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')"
 
-# The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
-SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
-# Never back to an older release: the same bytes are skipped, not refused, so this is the check (runtimeManifest.mjs).
-node "$ADAPTER_DIR/scripts/lib/runtimeManifest.mjs" newer "$SRC" "$VER" "$OTA_KEY"
+# The entry first, then the one read of the manifest before any upload (gcs_manifest.py --check, #5434): a manifest
+# that cannot be read or merged stops here, and so does a release older than the published one (the same bytes are
+# skipped, not refused, so this is the check).
+DST="$(mktemp)"   # removed by cleanup() on EXIT
+# Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
+node "$ADAPTER_DIR/scripts/cli-entry.mjs" "$DST" "$OTA_KEY" "$VER" \
+  "$CLI_URL" "$CLI_SHA" "$CLI_SIZE" \
+  "$NOTIFY_URL" "$NOTIFY_SHA" "$NOTIFY_SIZE" \
+  "$INBOX_URL" "$INBOX_SHA" "$INBOX_SIZE"
+python3 -I "$ADAPTER_DIR/../scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$DST" \
+  --not-older "$VER" "$OTA_KEY"
 
 echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes) + inbox.mjs ($INBOX_SIZE bytes)"
 # Immutable per-version path — see the CDN_ASSET_BASE_URL note above. Long max-age here is what
@@ -152,11 +158,6 @@ python3 -I "$PUT_ONCE" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" --sha256 "$N
 python3 -I "$PUT_ONCE" "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  --sha256 "$INBOX_SHA"
 
 echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY})"
-# Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
-node "$ADAPTER_DIR/scripts/cli-entry.mjs" "$DST" "$OTA_KEY" "$VER" \
-  "$CLI_URL" "$CLI_SHA" "$CLI_SIZE" \
-  "$NOTIFY_URL" "$NOTIFY_SHA" "$NOTIFY_SIZE" \
-  "$INBOX_URL" "$INBOX_SHA" "$INBOX_SIZE"
 # Written over the generation it was read at, read and merged again when another publish got there first, and never
 # over a newer release published meanwhile (#5421).
 python3 -I "$ADAPTER_DIR/../scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$DST" \

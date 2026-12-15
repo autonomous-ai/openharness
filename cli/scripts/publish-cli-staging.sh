@@ -12,7 +12,8 @@
 # STAGING_PREFIX (default harness/staging) must be harness/staging or a folder under it; anything else is refused.
 # Each file goes up through scripts/gcs_put_once.py (#5382, #5406): the same bytes already there skip, so a rerun after
 # a partial publish goes on; other bytes fail naming the path, and nothing is overwritten (versioned objects are
-# immutable: the CDN keeps the first bytes). The manifest starts from {} only when it is confirmed absent (lib/gcs.sh).
+# immutable: the CDN keeps the first bytes). The manifest is read and written through scripts/gcs_manifest.py: {} only
+# when gcloud says it is not there, and read before any upload (#5434).
 # DRY_RUN=1 DRY_RUN_OUT=<dir> checks the bundle, writes it and the manifest into <dir>, and touches no bucket.
 set -euo pipefail
 
@@ -83,8 +84,8 @@ node "$ROOT/scripts/cli-entry.mjs" "$WORK/cli.json" "$OTA_KEY" "$VERSION" \
   "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$INBOX_SHA" "$(wc -c < "$INBOX" | tr -d ' ')"
 MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 if [ "$DRY_RUN" != 1 ]; then
-  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+  # The one read of the manifest before any upload (#5434): one that cannot be read or merged stops here.
+  python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$WORK/cli.json"
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
