@@ -1174,6 +1174,15 @@ describe('a file pushed to another machine of this account', () => {
     expect(fileOutbox(p)).toEqual([])
   })
 
+  it('a final file code with no reason of its own is told in the table\'s line (#5378)', async () => {
+    const p = pair()
+    p.around = (payload, call) => (payload.action === 'file_begin' ? Promise.reject(new RefusedError('REFUSED', { code: 'INVALID_FILE' })) : call())
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'INVALID_FILE', reason: 'That is not a file\'s name, size and SHA-256.' })
+    expect(pushed(p).map((r) => r.payload.action)).toEqual(['file_begin'])
+  })
+
   it('has at most 4 file requests in flight to a machine, whatever files go to it', async () => {
     const p = pair()
     const held: Array<() => void> = []

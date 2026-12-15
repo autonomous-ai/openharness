@@ -52,12 +52,17 @@ export interface HandOverSelf {
   machineName(machineId: string): string
 }
 
+/** Why a message handed over through a shared tab is refused here: its line in the messages table (messageLines.ts),
+ *  which is also its delivery's reason when it fails for good (#5378). */
+export type TabRefusalKind = 'tab_sender_machine' | 'tab_own_account' | 'tab_other_tab' | 'tab_sender_not_in_tab'
+  | 'tab_sender_other_account' | 'tab_no_harness_here' | 'tab_recipient_other_account' | 'tab_recipient_not_put'
+
 /**
  * Whether a message handed over through a shared tab may be taken here (`self`: this machine and its account), checked
  * against the tab's roster this machine holds and the relay's stamp. On success the message as it is kept: the sender's
  * account, name, engine and machine overwritten from the stamp, the roster and this computer's own word, never merged
  * with what the sender wrote (review of B1; a sender that called itself `lead` was shown as the tab's lead, final review
- * of 1b), and every name shown cleaned. Refused, nothing of it reaches a pane, and the reason says what did not hold;
+ * of 1b), and every name shown cleaned. Refused, nothing of it reaches a pane, and the kind says what did not hold;
  * `code` when the sender should take it as final (NOT_IN_TAB) rather than try again.
  *
  * In a tab another account owns, a recipient here counts only if this machine asked for it (`consented`): the owner
@@ -65,24 +70,24 @@ export interface HandOverSelf {
  * again later (final review of 1b). Consent gated only watching (sharing/rosterGrants.ts) before; such a harness still
  * took other accounts' messages. The owner's own tab needs no asking, as there.
  */
-export function checkHandedOver(roster: Roster, ctx: TabContext, message: Message, self: HandOverSelf): { ok: true; message: Message } | { refused: string; code?: 'NOT_IN_TAB' } {
+export function checkHandedOver(roster: Roster, ctx: TabContext, message: Message, self: HandOverSelf): { ok: true; message: Message } | { refused: TabRefusalKind; code?: 'NOT_IN_TAB' } {
   const from = message.from
-  if (from.machineId !== ctx.from.machineId) return { refused: 'the sender\'s machine is not the one that sent it' }
+  if (from.machineId !== ctx.from.machineId) return { refused: 'tab_sender_machine' }
   // This account's machines hand messages over through its own paired relay (service.ts `route`), never a tab's.
-  if (ctx.from.userId === self.accountId) return { refused: 'it came from this account, whose machines hand messages over through its own relay' }
-  if (message.tabId !== ctx.sharedTabId || roster.sharedTabId !== ctx.sharedTabId) return { refused: 'it names another tab than the one it came through' }
+  if (ctx.from.userId === self.accountId) return { refused: 'tab_own_account' }
+  if (message.tabId !== ctx.sharedTabId || roster.sharedTabId !== ctx.sharedTabId) return { refused: 'tab_other_tab' }
   const sender = roster.harnesses.find((h) => same(h, from))
-  if (!sender) return { refused: 'the sender is not in the shared tab' }
-  if (sender.accountId !== ctx.from.userId) return { refused: 'the sender is listed under another account than the one that sent it' }
+  if (!sender) return { refused: 'tab_sender_not_in_tab' }
+  if (sender.accountId !== ctx.from.userId) return { refused: 'tab_sender_other_account' }
   const here = message.to.filter((r) => r.machineId === self.machineId)
-  if (!here.length) return { refused: 'it names no harness on this computer' }
+  if (!here.length) return { refused: 'tab_no_harness_here' }
   // Listed under this account in this tab, not merely somewhere in it: a foreign owner can list an unshared harness of
   // this account's under another account (review of B1).
   if (here.some((r) => !roster.harnesses.some((h) => same(h, r) && h.accountId === self.accountId))) {
-    return { refused: 'a recipient on this computer is not in the shared tab under this account' }
+    return { refused: 'tab_recipient_other_account' }
   }
   if (roster.owner.accountId !== self.accountId && here.some((r) => !self.consented(r.agentId))) {
-    return { refused: 'a recipient on this computer was not put in the shared tab from here', code: 'NOT_IN_TAB' }
+    return { refused: 'tab_recipient_not_put', code: 'NOT_IN_TAB' }
   }
   const { accountId: _forgot, account: _theirs, ...said } = from
   return { ok: true, message: { ...message,
