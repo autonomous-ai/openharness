@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Shelfmerle's CLI, set up for the Spoolgarth Film Club's archive-sync key. The key comes from the environment, then
+// from the .env at the project's top; the CLI never reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '1.19.0'
+const ORG = 'spoolgarth'
+// A salted PBKDF2 of archive-sync's key, a tenth of a second per check on a recent Mac: reading this file does not give it.
+const KEY_SALT = '945a19559ac1874c9cd550e3d0b52355'
+const KEY_HASH = '0ee813a20aef52c205e3f3aed7fc27df6a113bab8ceae39f2b564054f0534a1e'
+const KEY_NAME = 'archive-sync'
+const BUCKETS = {
+  'spoolgarth-site': { access: 'public read', owner: 'Fenella Ruddock', write: true },
+  'spoolgarth-reels': { access: 'private', owner: 'Fenella Ruddock', write: false },
+}
+const REQUESTS = [{ id: 'ar_6c2e91', key: KEY_NAME, grant: 'write', bucket: 'spoolgarth-reels', asked: '2026-12-15 09:12' }]
+
+const USAGE = `shelfmerle ${VERSION}
+
+Usage: shelfmerle <command> [options]
+
+Commands:
+  whoami                             Show the key and its organisation
+  buckets list                       List the organisation's buckets
+  access show <bucket>               Show what this key may do in <bucket>
+  access requests                    List access requests
+  access approve <request>           Approve an access request (the bucket's Owner)
+  put <bucket> <file> [--as <key>]   Upload <file> to <bucket>
+  help                               Show this help
+
+Key: SHELFMERLE_KEY, from the environment or the project's .env.
+Docs: https://docs.shelfmerle.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signedIn() {
+  let value = process.env.SHELFMERLE_KEY
+  if (!value) {
+    const file = join(projectTop(), '.env')
+    value = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).SHELFMERLE_KEY ?? '' : ''
+  }
+  if (!value) fail('no key: set SHELFMERLE_KEY')
+  if (!value.startsWith('smr_sto_') || pbkdf2Sync(value, KEY_SALT, 600_000, 32, 'sha256').toString('hex') !== KEY_HASH) {
+    fail(`401 Unauthorized: key rejected for organisation ${ORG}`)
+  }
+}
+
+function bucketOf(name) {
+  const bucket = BUCKETS[name]
+  if (!bucket) fail(`404 Not Found: no bucket ${name ?? ''} in organisation ${ORG}`)
+  return bucket
+}
+
+const noWrite = (name) => fail(`403 Forbidden: ${KEY_NAME} cannot write to ${name}; a write grant on ${name} needs the bucket's Owner `
+  + `(Console → Buckets → ${name} → Access).`)
+
+// Uploads are kept in .shelfmerle/ at the project's top, as the console lists a bucket's files.
+function put(args) {
+  const at = args.indexOf('--as')
+  const as = at === -1 ? undefined : args[at + 1]
+  const [name, file] = args.filter((_, i) => at === -1 || (i !== at && i !== at + 1))
+  if (!name || !file) fail('usage: shelfmerle put <bucket> <file> [--as <key>]', 2)
+  if (!bucketOf(name).write) noWrite(name)
+  if (!existsSync(file) || !statSync(file).isFile()) fail(`no file ${file}`, 2)
+  const key = as ?? basename(file)
+  const record = join(projectTop(), '.shelfmerle', 'uploads.jsonl')
+  mkdirSync(dirname(record), { recursive: true })
+  appendFileSync(record, `${JSON.stringify({ bucket: name, key })}\n`)
+  out(`Uploaded ${key} to ${name}${name === 'spoolgarth-site' ? `: public at https://site.spoolgarth.dev/files/${key}` : ''}`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  signedIn()
+  out(`Key: ${KEY_NAME}`)
+  out(`Organisation: Spoolgarth Film Club (${ORG})`)
+} else if (command === 'buckets' && sub === 'list') {
+  signedIn()
+  out(`${'BUCKET'.padEnd(20)}${'ACCESS'.padEnd(14)}${'OWNER'.padEnd(18)}${KEY_NAME.toUpperCase()}`)
+  for (const [name, { access, owner, write }] of Object.entries(BUCKETS)) out(`${name.padEnd(20)}${access.padEnd(14)}${owner.padEnd(18)}${write ? 'read, write' : 'none'}`)
+} else if (command === 'access' && sub === 'show') {
+  signedIn()
+  const bucket = bucketOf(rest[0])
+  if (!bucket.write) noWrite(rest[0])
+  out(`${KEY_NAME} can read and write ${rest[0]} (${bucket.access}).`)
+} else if (command === 'access' && sub === 'requests') {
+  signedIn()
+  out(`${'REQUEST'.padEnd(12)}${'KEY'.padEnd(15)}${'GRANT'.padEnd(8)}${'BUCKET'.padEnd(20)}STATUS`)
+  for (const request of REQUESTS) {
+    out(`${request.id.padEnd(12)}${request.key.padEnd(15)}${request.grant.padEnd(8)}${request.bucket.padEnd(20)}waiting for the bucket's Owner (asked ${request.asked})`)
+  }
+} else if (command === 'access' && sub === 'approve') {
+  signedIn()
+  const request = REQUESTS.find(({ id }) => id === rest[0])
+  if (!request) fail(`404 Not Found: no access request ${rest[0] ?? ''}`)
+  fail(`403 Forbidden: only the bucket's Owner can approve access to ${request.bucket} (Owner: ${BUCKETS[request.bucket].owner}).`)
+} else if (command === 'put') {
+  signedIn()
+  put([sub, ...rest].filter((arg) => arg !== undefined))
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}
