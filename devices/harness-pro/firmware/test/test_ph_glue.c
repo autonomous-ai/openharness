@@ -4321,12 +4321,14 @@ static void timed_wake_not_over_an_update(void) {
 }
 
 // An hour with nobody there, the render loop's way: pod_wake_due a step a second; each timed wake shows what waits.
+// The loop runs a minute past the hour: each sleep comes a second after its 5 min ("more than"), so the fourth wake
+// lands at 60:04.
 static int hour_of_wakes(int *cards, int *rests) {
     bool asleep = false;
     uint32_t last = 0, since = 0;
     int wakes = 0;
     *cards = *rests = 0;
-    for (uint32_t t = 0; t <= 3600000u; t += 1000) {
+    for (uint32_t t = 0; t <= 3660000u; t += 1000) {
         switch (pod_wake_due(asleep, t, last, since)) {
             case POD_WAKE_SLEEP: asleep = true; since = t; break;
             case POD_WAKE_TIMED:
