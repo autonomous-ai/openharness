@@ -186,9 +186,12 @@ const IMPORTS = /(^|\.)(import|require|importActual|importMock|mock|doMock)$/
 
 /** What any file may load: the rest of Node, and every other package, is for who is listed. */
 const MODULES = /^((node:)?(child_process|crypto|events|fs|fs\/promises|http|net|os|path|readline|stream|url|util)|smol-toml|typescript|vitest|vitest\/config)$/
-/** What lies beside this folder, by its path from here, that any file may load. Of Agent Messages, its words alone
- *  (messages/model), which the relayed family renders its deliveries through. */
-const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder|hachiWake)|messages\/model)\.[jt]s$/
+/** What lies beside this folder, by its path from here, that any file may load. */
+const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder|hachiWake))\.[jt]s$/
+/** What a spec, or what a spec alone loads (testing/), may load beside that: Agent Messages' words, which the relayed
+ *  family renders its deliveries through. They load config/env.ts, which moves files under the person's real
+ *  ~/.harness outside vitest's guard, so no runner may. */
+const SPEC_OUTSIDE = /^\.\.\/\.\.\/src\/messages\/model\.[jt]s$/
 /** A string that has no such name, and sets nothing, is prose. */
 const OF_SEAM = /codexSeam|codexPreload/
 const TEXT_MAX = 90
@@ -620,7 +623,9 @@ function scanLoads(path: string, node: ts.Node, names: Names, inString: boolean,
   const said = literals(from, names).map(({ text }) => text)
   if (said.some((text) => /deviceClaude(\/|$)/.test(text))) add("imports deviceClaude/, which renames files under the person's ~/.harness")
   const here = (text: string): string => text.startsWith('.') ? join(dirname(path), text) : ''
-  for (const text of said) if (here(text).startsWith('..') && !OUTSIDE.test(here(text))) use(text)
+  const ofSpecs = path.startsWith('testing/') || path.endsWith('.spec.ts')
+  const outside = (text: string): boolean => OUTSIDE.test(text) || (ofSpecs && SPEC_OUTSIDE.test(text))
+  for (const text of said) if (here(text).startsWith('..') && !outside(here(text))) use(text)
   if (inString) return
   // A name is no file: what is loaded by it is not known.
   if (!ts.isStringLiteralLike(from)) return use(textAt(node))
