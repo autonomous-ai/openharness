@@ -10,3 +10,6 @@ The code is written by a lead and its builders:
 - **signage-build**: the stall maps and signs.
 
 Main is what Boothreeve quotes from, so it stays green.
+
+A market takes applications only once Odile opens them in Boothreeve, and the winter night market's are not open yet:
+a fee set on main reaches no trader until she does.
