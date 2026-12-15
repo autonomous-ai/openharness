@@ -125,6 +125,38 @@ void main() {
       expect(question.answerKey, 'Which colour theme do you want?');
     });
 
+    test('a dialog payload is a wait with no words (#5479)', () {
+      PendingQuestion? shape(Map<String, dynamic> payload) =>
+          PendingQuestion.fromPayload(
+            machineId: 'm1',
+            agentId: 'a1',
+            payload: payload,
+            now: DateTime(2026),
+          );
+      final dialog = shape({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      })!;
+      expect(dialog.dialog, 'account');
+      expect(dialog.prompt, '');
+      expect(dialog.answerKey, '');
+      expect(dialog.options, isEmpty);
+      expect(dialog.multi, isFalse);
+      // A reconnect's re-announce keeps the clock and the kind.
+      expect(dialog.withSince(DateTime(2027)).dialog, 'account');
+      // A question is not a dialog.
+      expect(shape(asked()['payload'] as Map<String, dynamic>)!.dialog, isNull);
+      for (final payload in <Map<String, dynamic>>[
+        {'requestId': 'd_1', 'questions': <dynamic>[]},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': ''},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': 'Not a code'},
+        {'questions': <dynamic>[], 'dialog': 'account'},
+      ]) {
+        expect(shape(payload), isNull, reason: '$payload');
+      }
+    });
+
     test('refuses a payload with nothing to draw', () {
       for (final payload in <Map<String, dynamic>>[
         {'questions': <dynamic>[]},
