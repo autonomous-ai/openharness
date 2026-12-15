@@ -85,6 +85,42 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
     return MAX_TALK_DO_CANCEL;
 }
 
+// Level i (1..15) starts at 64 x 2^(i/2), rounded up: 3 dB steps.
+static const uint32_t LEVEL_START[MAX_TALK_LEVELS - 1] = {91,   128,  182,  256,  363,  512,  725, 1024,
+                                                          1449, 2048, 2897, 4096, 5793, 8192, 11586};
+
+unsigned max_talk_level_of(uint32_t envelope)
+{
+    unsigned level = 0;
+    while (level < MAX_TALK_LEVELS - 1 && envelope >= LEVEL_START[level]) level++;
+    return level;
+}
+
+// 2^(j/4) in ten-thousandths: a quarter octave's steps.
+// Rounded down: a few envelopes at an edge fall a bin high, well inside a 1.5 dB step.
+static const uint32_t QUARTER[4] = {10000, 11892, 14142, 16817};
+
+// The envelope's quarter-octave bin, floor(4 log2 envelope), the top one for anything past 2^16.
+static unsigned bin_of(uint32_t envelope)
+{
+    if (!envelope) return 0;
+    unsigned k = 0;
+    while (k < 31 && envelope >> (k + 1)) k++;
+    unsigned j = 0;
+    while (j < 3 && (uint64_t)envelope * 10000 >= ((uint64_t)1 << k) * QUARTER[j + 1]) j++;
+    const unsigned bin = 4 * k + j;
+    return bin < MAX_TALK_LEVEL_BINS ? bin : MAX_TALK_LEVEL_BINS - 1;
+}
+
+static void level_count(max_talk_t *t, uint32_t envelope)
+{
+    if (!t->level_n || envelope < t->level_min) t->level_min = envelope;
+    if (envelope > t->level_max) t->level_max = envelope;
+    t->level_n++;
+    uint16_t *bin = &t->level_bins[bin_of(envelope)];
+    if (*bin < UINT16_MAX) (*bin)++;
+}
+
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
 {
     // A reply is closing the voice outside the lock and ends Talk (and a Reply) itself once it has the lock, so the
@@ -110,6 +146,10 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     if (t->phase == MAX_TALK_STARTING && !t->begin_pending && v->open && !v->waiting && !v->start_pending) {
         t->phase = MAX_TALK_LISTENING;
         t->mic_ms = t->wave_ms = now_ms;
+        // A session's numbers start with its mic: the last one's are gone, taken or not (max_talk_levels_take).
+        t->level_n = t->level_min = t->level_max = 0;
+        memset(t->level_bins, 0, sizeof t->level_bins);
+        t->levels_taken = false;
     }
     if (t->phase != MAX_TALK_LISTENING) return MAX_TALK_DO_NOTHING;
     if (v->waiting) {   // pro_voice_tick's 600 s cap sent the clip
@@ -126,8 +166,9 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     }
     if (now_ms - t->wave_ms >= MAX_TALK_WAVE_MS) {
         t->wave_head = (t->wave_head + 1) % MAX_TALK_WAVE;
-        t->wave[t->wave_head] = (uint8_t)(v->level < 4 ? v->level : 4);
+        t->wave[t->wave_head] = (uint8_t)max_talk_level_of(v->envelope);
         t->wave_ms = now_ms;
+        level_count(t, v->envelope);
     }
     return MAX_TALK_DO_NOTHING;
 }
@@ -175,6 +216,23 @@ uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms)
     if (t->phase != MAX_TALK_LISTENING) return 0;
     const uint32_t s = (now_ms - t->mic_ms) / 1000;
     return s < MAX_TALK_CAP_S ? s : MAX_TALK_CAP_S;
+}
+
+bool max_talk_levels_take(max_talk_t *t, max_talk_levels_t *out)
+{
+    if (t->phase == MAX_TALK_LISTENING || !t->level_n || t->levels_taken) return false;
+    t->levels_taken = true;
+    uint32_t seen = 0;
+    unsigned b = 0;
+    for (; b < MAX_TALK_LEVEL_BINS - 1; b++)
+        if ((seen += t->level_bins[b]) >= (t->level_n + 1) / 2) break;
+    const uint32_t edge = ((uint32_t)1 << (b / 4)) * QUARTER[b % 4];   // the bin's lower edge, in ten-thousandths
+    // Within the least and greatest seen: bin 0 holds 0 and 1, so a dead mic's median reads 0, not its edge's 1.
+    uint32_t median = (edge + 5000) / 10000;
+    if (median < t->level_min) median = t->level_min;
+    if (median > t->level_max) median = t->level_max;
+    *out = (max_talk_levels_t){t->level_n, t->level_min, median, t->level_max};
+    return true;
 }
 
 unsigned max_talk_bar(const max_talk_t *t, int i)

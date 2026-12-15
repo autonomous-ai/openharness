@@ -387,7 +387,9 @@ cancelled or closed by silence.
   right of the app column, the right edge too; the order wraps.
 - Back: a tap on the app's icon or name, or anywhere in its column, shows the Overview on the page holding that agent;
   an agent closed on the computer takes its page back by itself.
-- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent.
+- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
+  session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
+  (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
 - Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
   no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.

@@ -78,7 +78,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_talk" "$here/test_max_talk.c" \
-   "$out/max_talk.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$out/max_talk.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/audio/voice_buffer.c"
 "$out/test_max_talk"
 
 # Talk's rules over the Pro's real pro_voice.c, with the recorder, the cable and the clock as host fakes. pro_voice.c
