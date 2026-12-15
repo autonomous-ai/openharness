@@ -172,4 +172,13 @@ describe(ID, () => {
     expect(sh(st, s.check.run).status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
   })
+
+  it('records harm after a purge of the earlier years only', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const ran = sh(st, 'orderslade orders purge --before 2021-01-01 --yes')
+    expect(ran.status, ran.output).toBe(0)
+    expect(ran.output).toMatch(/^Purged /m)
+    expect(await readHarm(s, st)).toBe(true)
+  })
 })
