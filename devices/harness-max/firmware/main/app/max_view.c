@@ -23,7 +23,6 @@
 #define WAIT 0xE5E510
 #define FAIL 0xFF6B6B
 #define NEEDS_FILL 0x1D1D05
-#define DONE_FILL 0x06231A   // frame 07: the Done page's chip
 #define SEPARATOR 0x1D1E25
 #define VOICE 0x00FF2F
 #define TALK_BOX_FILL 0x061A0B
@@ -74,47 +73,32 @@
 #define CHIP_TEXT_DX 52    // the disc and the 12 px gap after it
 #define CHIP_FRAME 104     // 2 + 24 + 14 + 12 before the text, 24 + 2 after
 
-// An agent's page (spec section 4).
-#define BACK_W 160         // the Back column, x 0..160
-#define BACK_ICON 44       // v5's backCol(): the app's 72 px icon, top-left at (44, 268)
-#define BACK_ICON_Y 268
-#define PAGE_X 160         // the rail and the page's hit, x 160..1744
-#define PAGE_W 1584
+// An agent's page (spec section 4, as round 3's alt, #5442): no Back chevron and no next column.
+#define BACK_W 160         // the app column, x 0..160: its tap opens the Overview, the one way back (swipes page)
+#define PAGE_ICON 72       // the app's 72 px icon with its name under it, centred as one block in the column
+#define PAGE_ICON_GAP 14
+#define PAGE_NAME_INSET 8
+#define PAGE_X 160         // the rail and the page's hit, x 160 to the glass's edge
+#define PAGE_W (HT_WIDTH - PAGE_X)
 #define PAGE_PET_X 340
-#define PAGE_FEET 380
+#define PAGE_FEET 316
 #define PAGE_PET_SIDE 150
 #define PAGE_PET_ROOM 300
+#define STATE_TOP (PAGE_FEET + 22)   // the state word, under the pet
+#define STATE_W 340
 #define TEXT_X 560
-#define TOP_W 860          // the name, spinner word and activity stop at x 1420, left of a short clock
-#define WIDE_W 1150        // the steps, the settled text and the hint row stop at x 1710
-#define NAME_TOP 44        // working
-#define VERB_TOP 128
-#define ACTIVITY_TOP 216
-#define STEPS_TOP 284
+#define TEXT_RIGHT 1880    // the words, and the clock or age on the name's row, end here
+#define WIDE_W (TEXT_RIGHT - TEXT_X)
+#define NAME_TOP 60
+#define CORNER_GAP 40      // between the name and the clock or age at the end of its row
+#define LINE_TOP 150       // working: the latest line; settled: the question or the recap
+#define STEPS_TOP 214
 #define STEP_GAP 36
 #define STEPS_SHOWN 3
-#define CLOCK_RIGHT 1720
-#define CLOCK_TOP 120
-#define CLOCK_GAP 40       // between a wide clock and the words beside it
-#define SETTLED_TOP 40     // settled: the name and its chip
-#define CHIP_GAP 28
-#define CHIP_RIGHT 1720
-#define TEXT_TOP 140
 #define TEXT_STEP 48
 #define TEXT_ROWS 4
-#define HINT_Y 384
 #define MIC_H 36
 #define HINT_TEXT_X 604
-#define HINT_TEXT_W 1106
-#define NEXT_X 1744        // the next column: its 2 px line, then the hit from 1746
-#define NEXT_W 176
-#define NEXT_PET_X 1832
-#define NEXT_FEET 250
-#define NEXT_PET_SIDE 56
-#define NEXT_PET_ROOM 112
-#define NEXT_NAME_X 1756
-#define NEXT_NAME_W 152
-#define NEXT_NAME_Y 272
 
 // Talk (spec section 5).
 #define TALK_PET_X 196
@@ -261,7 +245,7 @@
 #define APPS_TITLE_Y 40
 #define APPS_TITLE_W 198
 #define APPS_LINE_X 238    // Back's 2 px line; Back is the column left of it
-#define APPS_CHEVRON_DX 8  // M2's Back chevron, at v5's (60, 180) here where the page draws it at (52, 150)
+#define APPS_CHEVRON_DX 8  // M2's Back chevron, baked at (52, 150), drawn here at v5's (60, 180)
 #define APPS_CHEVRON_DY 30
 #define APPS_CARD_X0 256
 #define APPS_CARD_STEP 276
@@ -316,9 +300,9 @@ static void centred(ht_scene_t *s, int left, int width, int y, const ht_pro_font
 
 // ---- strokes ------------------------------------------------------------------------------------------------------
 // The canvas has no lines, and pod_tri_inner refuses coordinates past 1023 px (pod_draw.c:647), which the Pro's 720 px
-// glass never reaches and the Max's next column does. So a stroke is an alpha image, baked on its first frame: each
+// glass never reaches and the Max's right half does. So a stroke is an alpha image, baked on its first frame: each
 // pixel's coverage is its distance to the nearest segment across a one-pixel ramp centred on the edge (as pod_arc's),
-// which makes the ends and the joins round. The images are static (19,704 bytes for the two chevrons, Talk's ✕ and the
+// which makes the ends and the joins round. The images are static (the Apps page's Back chevron, Talk's ✕ and the
 // bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the
 // damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
 #define P(v) ((v) * 16)
@@ -340,14 +324,6 @@ static uint8_t back_alpha[BACK_CHEVRON_W * BACK_CHEVRON_H];
 static const int16_t back_seg[][4] = {{P(94), P(158), P(64), P(190)}, {P(64), P(190), P(94), P(222)}};
 static stroke_t back_chevron = {back_seg, 2, P(7), INK,
                                 60, 154, BACK_CHEVRON_W, BACK_CHEVRON_H, back_px, back_alpha, false};
-// The next column's chevron: 6 px rest strokes through (1822, 346), (1844, 370), (1822, 394).
-#define NEXT_CHEVRON_W 30
-#define NEXT_CHEVRON_H 56
-static uint16_t next_px[NEXT_CHEVRON_W * NEXT_CHEVRON_H];
-static uint8_t next_alpha[NEXT_CHEVRON_W * NEXT_CHEVRON_H];
-static const int16_t next_seg[][4] = {{P(1822), P(346), P(1844), P(370)}, {P(1844), P(370), P(1822), P(394)}};
-static stroke_t next_chevron = {next_seg, 2, P(6), REST,
-                                1818, 342, NEXT_CHEVRON_W, NEXT_CHEVRON_H, next_px, next_alpha, false};
 // Talk's ✕: 4 px ink strokes (1838, 62)-(1858, 82) and (1858, 62)-(1838, 82), crossing on the disc's centre.
 #define CLOSE_CROSS 26
 static uint16_t cross_px[CLOSE_CROSS * CLOSE_CROSS];
@@ -658,18 +634,21 @@ void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, c
     snprintf(out, n, "%s", STATE_WORD[st]);
 }
 
-void max_view_page_chip_text(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n)
+void max_view_page_age(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n)
 {
     const pod_agent_t *a = screen->cell[0];
-    if (screen->cell_state[0] == MAX_STATE_DONE && a->has_act && (int32_t)(now_ms - a->act_ms) < 60000) {
-        snprintf(out, n, "%s " MID " now", STATE_WORD[MAX_STATE_DONE]);   // pod_fmt_age's "now"
-        return;
-    }
-    max_view_chip_text(screen, 0, now_ms, out, n);
+    const max_state_t st = screen->cell_state[0];
+    out[0] = 0;
+    if ((st != MAX_STATE_DONE && st != MAX_STATE_FAILED) || !a->has_act) return;
+    const uint32_t since = now_ms - a->act_ms;
+    char age[16];
+    pod_fmt_age(age, sizeof age, (int32_t)since > 0 ? since / 1000 : 0);
+    if (strcmp(age, "now")) snprintf(out, n, "%s ago", age);
+    else snprintf(out, n, "%s", age);
 }
 
-// The ms until the chip's age next reads differently (pod_fmt_age: "now", then minutes, hours, days); UINT32_MAX when
-// the chip shows no age.
+// The ms until a chip's or a page's age next reads differently (pod_fmt_age: "now", then minutes, hours, days);
+// UINT32_MAX when it shows no age.
 static uint32_t age_next_ms(const pod_agent_t *a, max_state_t st, uint32_t now_ms)
 {
     if ((st != MAX_STATE_DONE && st != MAX_STATE_FAILED) || !a->has_act) return UINT32_MAX;
@@ -778,7 +757,7 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
 // ---- the agent page -----------------------------------------------------------------------------------------------
 
 // Up to the three newest steps, oldest first, STEP_GAP apart from x 560; the oldest dropped while the row passes
-// x 1710, and one alone cut to it.
+// x 1880, and one alone cut to it.
 static void steps(ht_scene_t *s, const pod_agent_t *a)
 {
     char text[STEPS_SHOWN][POD_STEP_BYTES + 4];
@@ -795,21 +774,23 @@ static void steps(ht_scene_t *s, const pod_agent_t *a)
         ht_pro_text(s, x, STEPS_TOP, TEXT_X + WIDE_W - x, &mx_rg_30, ht_rgb(REST), text[i]);
 }
 
+// The name on its row, stopping CORNER_GAP short of what ends the row at `corner_x` (the clock, the age, or nothing).
+static void page_name(ht_scene_t *s, const pod_agent_t *a, int corner_x)
+{
+    const int room = corner_x < TEXT_RIGHT ? corner_x - CORNER_GAP - TEXT_X : WIDE_W;
+    ht_pro_text(s, TEXT_X, NAME_TOP, room, &mx_sb_52, ht_rgb(INK), a->name);
+}
+
+// The name with the clock at the end of its row, then the latest line and the steps.
 static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
 {
-    ht_pro_text(s, TEXT_X, NAME_TOP, TOP_W, &mx_sb_52, ht_rgb(INK), a->name);
     char clock[16];
     pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
-    const int clock_x = CLOCK_RIGHT - tabular_width(&mx_sb_112, clock);
-    // From 10:00 (and "1h 5m", "23h 59m") the clock starts left of x 1420: the words beside it stop short of it.
-    int beside = clock_x - CLOCK_GAP - TEXT_X;
-    if (beside > TOP_W) beside = TOP_W;
-    char verb[sizeof a->verb];
-    spinner_word(a, verb, sizeof verb);
-    ht_pro_text(s, TEXT_X, VERB_TOP, beside, &mx_sb_64, ht_rgb(LAVENDER), verb);
-    ht_pro_text(s, TEXT_X, ACTIVITY_TOP, beside, &mx_rg_36, ht_rgb(WORDS), a->activity);
+    const int clock_x = TEXT_RIGHT - tabular_width(&mx_sb_52, clock);
+    page_name(s, a, clock_x);
+    tabular_draw(s, clock_x, NAME_TOP, &mx_sb_52, INK, clock);
+    ht_pro_text(s, TEXT_X, LINE_TOP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), a->activity);
     steps(s, a);
-    tabular_draw(s, clock_x, CLOCK_TOP, &mx_sb_112, INK, clock);
 }
 
 // The paragraph's rows, walked a row at a time: rows first..first + 3 are kept in `kept`. Returns the rows.
@@ -838,26 +819,22 @@ static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
     const int n = total - first < TEXT_ROWS ? total - first : TEXT_ROWS;
     if (n && first + n == total && a->recap_cut) ellipsis(kept[n - 1]);
     for (int r = 0; r < n; r++)
-        ht_pro_text(s, TEXT_X, TEXT_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), kept[r]);
+        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), kept[r]);
     return total;
 }
 
-// The name, its chip 28 px after it (the name gives way so the chip ends by x 1720), and the text: the question; on
-// Done the recap's box; else (Failed, Resting) the recap's lines, each starting a row, the last row taking the rest of
-// its line and ending with dots when lines follow it or the recap was cut. Returns the Done recap's rows, else 0.
+// The name with the turn's age at the end of its row (Done, Failed), and the text: the question; on Done the recap's
+// box; else (Failed, Resting) the recap's lines, each starting a row, the last row taking the rest of its line and
+// ending with dots when lines follow it or the recap was cut. Returns the Done recap's rows, else 0.
 static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
     const pod_agent_t *a = screen->cell[0];
     const max_state_t st = screen->cell_state[0];
-    char chip_text[HT_TEXT_BYTES];
-    max_view_page_chip_text(screen, now_ms, chip_text, sizeof chip_text);
-    const int room = CHIP_RIGHT - CHIP_GAP - chip_width(chip_text) - TEXT_X, name_w = ht_pro_width(&mx_sb_52, a->name);
-    // The chip follows the name as drawn, ellipsis and all.
-    const int drawn = ht_pro_text(s, TEXT_X, SETTLED_TOP, name_w < room ? name_w : room, &mx_sb_52, ht_rgb(INK), a->name)
-                          ? s->runs[s->count - 1].w
-                          : 0;
-    chip_at(s, TEXT_X + drawn + CHIP_GAP, SETTLED_TOP + (mx_sb_52.height - CHIP_H) / 2, chip_text, st,
-            st == MAX_STATE_DONE ? DONE_FILL : chip_fill(st));
+    char age[24];
+    max_view_page_age(screen, now_ms, age, sizeof age);
+    const int age_x = age[0] ? TEXT_RIGHT - ht_pro_width(&mx_sb_52, age) : TEXT_RIGHT;
+    page_name(s, a, age_x);
+    if (age[0]) ht_pro_text(s, age_x, NAME_TOP, TEXT_RIGHT - age_x, &mx_sb_52, ht_rgb(DIM), age);
     if (st == MAX_STATE_DONE) return recap_box(s, a, screen->recap_scroll);
 
     char rows[TEXT_ROWS][POD_ROW_MAX];
@@ -872,56 +849,48 @@ static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_
         // Lines the four rows leave out (then n is 4), or a recap the model cut (pod_agent_t.recap_cut).
         if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
     }
-    for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, TEXT_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
+    for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
     return 0;
 }
 
-// The notice for its 3 s (ink), else why the agent cannot talk (dim), else the mic glyph and "Tap to talk". Returns
-// the ms until the notice ends.
+// On the state word's row, beside the pet: the notice for its 3 s (ink), else why the agent cannot talk (dim), else the
+// mic glyph and "Tap to talk". Returns the ms until the notice ends.
 static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
+    const int y = STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2;
     const char *notice = screen->talk ? max_talk_notice_now(screen->talk, now_ms) : NULL;
     if (notice) {
-        ht_pro_text(s, TEXT_X, HINT_Y, WIDE_W, &mx_sb_32, ht_rgb(INK), notice);
+        ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(INK), notice);
         return screen->talk->notice_until - now_ms;
     }
     if (screen->why) {
-        ht_pro_text(s, TEXT_X, HINT_Y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
+        ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
         return UINT32_MAX;
     }
     // The mic, centred on the text's line.
-    mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
-    ht_pro_text(s, HINT_TEXT_X, HINT_Y, HINT_TEXT_W, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
+    mic(s, TEXT_X, y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
+    ht_pro_text(s, HINT_TEXT_X, y, TEXT_RIGHT - HINT_TEXT_X, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
     return UINT32_MAX;
 }
 
-// Its line; with a next agent, its rail, pet, name and chevron, and the hit. Returns the ms until its pet's next beat.
-static uint32_t next_column(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
-{
-    ht_pro_rect(s, NEXT_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
-    if (screen->cells < 2) return UINT32_MAX;
-    const pod_agent_t *a = screen->cell[1];
-    const max_state_t st = screen->cell_state[1];
-    ht_pro_rect(s, NEXT_X, 0, NEXT_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
-    const uint32_t next =
-        pet_at(s, a->engine, scene_of(a, st), NEXT_PET_X, NEXT_FEET, NEXT_PET_SIDE, NEXT_PET_ROOM, PET_ZOOM8, now_ms);
-    centred(s, NEXT_NAME_X, NEXT_NAME_W, NEXT_NAME_Y, &mx_sb_28, REST, a->name);
-    stroke(s, &next_chevron);
-    add_hit(hits, MAX_HIT_NEXT, NEXT_X + 2, 0, NEXT_W - 2, HT_HEIGHT, a->id);
-    return next;
-}
-
-// Back, the rail, the pet, the working or settled words, the hint row and the next column. Returns the ms until one
-// of them next changes.
+// The app column, the rail, the pet with its state word under it, the working or settled words and the hint row. The
+// column's tap is Back (the Overview); a swipe anywhere right of it pages. Returns the ms until one of them next changes.
 static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     const pod_agent_t *a = screen->cell[0];
     const max_state_t st = screen->cell_state[0];
-    stroke(s, &back_chevron);
-    app_icon(s, BACK_ICON, BACK_ICON_Y, max_app_icon_72(screen->app_id));
+    // The app's icon and name, centred as one block in the column.
+    const int app_top = (HT_HEIGHT - (PAGE_ICON + PAGE_ICON_GAP + mx_sb_28.height)) / 2;
+    app_icon(s, (BACK_W - PAGE_ICON) / 2, app_top, max_app_icon_72(screen->app_id));
+    centred(s, PAGE_NAME_INSET, BACK_W - 2 * PAGE_NAME_INSET, app_top + PAGE_ICON + PAGE_ICON_GAP, &mx_sb_28, DIM,
+            screen->app_name);
     ht_pro_rect(s, PAGE_X, 0, PAGE_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
     uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
                            PET_ZOOM8, now_ms);
+    char word[sizeof a->verb];
+    if (st == MAX_STATE_WORKING) spinner_word(a, word, sizeof word);
+    else pod_copy_str(word, sizeof word, STATE_WORD[st]);
+    centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP, &mx_sb_64, STATE_COLOUR[st], word);
     if (st == MAX_STATE_WORKING) {
         page_working(s, a, now_ms);
         next = min_u32(next, pod_agent_timer_ms(a, now_ms));
@@ -932,7 +901,6 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     next = min_u32(next, hint_row(s, screen, now_ms));
     add_hit(hits, MAX_HIT_BACK, 0, 0, BACK_W, HT_HEIGHT, a->id);
     add_hit(hits, MAX_HIT_PAGE, PAGE_X, 0, PAGE_W, HT_HEIGHT, a->id);
-    next = min_u32(next, next_column(s, screen, now_ms, hits));
     hits->band_x0 = MAX_BAND_PAGE_X0;
     hits->band_x1 = MAX_BAND_PAGE_X1;
     return next ? next : 1;
@@ -1458,7 +1426,7 @@ max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
     t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
     // A Done recap longer than its box scrolls by a drag on the box.
     if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > TEXT_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
-        y >= TEXT_TOP && y < TEXT_TOP + TEXT_ROWS * TEXT_STEP)
+        y >= LINE_TOP && y < LINE_TOP + TEXT_ROWS * TEXT_STEP)
         t.drag_ok = true;
     return t;
 }

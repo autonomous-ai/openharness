@@ -11,7 +11,7 @@
 #include "max_feed.h"
 #include "terminal.h"
 
-typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_CLOSE, MAX_HIT_SEND,
+typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_CLOSE, MAX_HIT_SEND,
                MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_ASIDE,
                MAX_HIT_TOAST, MAX_HIT_BELL,
                MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
@@ -30,8 +30,8 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 } max_hits_t;
 #define MAX_BAND_CELLS_X0 340   // the Overview (and Not connected, No agents yet): right of the app column's line, the
 #define MAX_BAND_CELLS_X1 1920  // cells to the glass's edge
-#define MAX_BAND_PAGE_X0 160    // an agent's page: right of Back, left of the next column
-#define MAX_BAND_PAGE_X1 1744
+#define MAX_BAND_PAGE_X0 160    // an agent's page: right of the app column, to the glass's edge
+#define MAX_BAND_PAGE_X1 1920
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
 #define MAX_BAND_APPS_X1 1920
 #define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
@@ -55,4 +55,4 @@ max_touch_t max_view_touch(const max_hits_t *hits, int x, int y);
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n);
 // An agent page's chip (frame 07): a Done turn reads "Done · now" under a minute, where its cell reads "Done"; every
 // other case is max_view_chip_text's words for cell 0. Declared for the test.
-void max_view_page_chip_text(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n);
+void max_view_page_age(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n);
