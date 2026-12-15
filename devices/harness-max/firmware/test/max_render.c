@@ -36,6 +36,15 @@ static max_hits_t hits;
 static ht_scene_t s;
 static uint16_t px[HT_WIDTH * HT_HEIGHT];
 
+// A fixed speech trace, the meter's envelope every 100 ms (numbers only): syllables, the gaps between them and the
+// release, so the wave reads as a voice and the same on every run.
+static uint32_t speech(unsigned k)
+{
+    static const uint32_t trace[] = {80,   420,  1900, 4200, 3100, 1200, 300,  140, 900,  2600, 5200, 6100, 2400, 700,
+                                     220,  110,  1600, 3800, 7400, 4500, 1300, 480, 150, 2100, 4800, 3300, 950,  260};
+    return trace[k % (sizeof trace / sizeof trace[0])];
+}
+
 // The row the daemon sends while the app's window is shown: Orca's, or overview-ghostty's Ghostty.
 static void apps(const char *id, const char *name)
 {
@@ -175,7 +184,7 @@ static const char *needs(const char *name)
     if (!strcmp(name, "card-reply-talk")) {   // as talk(): 7 s in, at the same spread of levels
         if (!reply(NOW - 7000)) return "the Reply is not listening";
         for (unsigned k = 1; k <= 70; k++)
-            max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .level = (k * 7) % 5},
+            max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
                                NOW - 7000 + k * 100);
     }
     max_feed_card_tick(&f, NOW);
@@ -232,8 +241,8 @@ static const char *apps_page(const char *name)
     return screen.kind == MAX_SCREEN_APPS ? NULL : "Apps is not on the glass";
 }
 
-// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears speech at a fixed
-// spread of levels, so the wave and the clock read the same on every run. False when Talk is not listening.
+// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears the speech trace, so
+// the wave and the clock read the same on every run. False when Talk is not listening.
 static bool talk(void)
 {
     if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - 7000) != MAX_TALK_DO_BEGIN)
@@ -241,7 +250,7 @@ static bool talk(void)
     max_talk_begun(&f.talk, true, NOW - 7000);
     max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - 7000);
     for (unsigned k = 1; k <= 70; k++)
-        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .level = (k * 7) % 5}, NOW - 7000 + k * 100);
+        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)}, NOW - 7000 + k * 100);
     return f.talk.phase == MAX_TALK_LISTENING;
 }
 

@@ -14,11 +14,12 @@
 //
 // VOICE: no pro_voice_* call is made under the lock (app/pro_voice.h: one may call pro_app_notice, which takes it, or
 // send on the cable), save five atomic readers: pro_voice_open, _waiting and _start_pending, pro_rec_heard and
-// _level, read under it as the Pro's pro_app_tick reads them under its own. Talk's rules, a card's Reply's with them
+// pro_rec_envelope, read under it as the Pro's pro_app_tick reads them under its own. Talk's rules, a card's Reply's with them
 // (max_feed_reply, max_feed_talk_*), run under the lock and name the voice call to make (max_talk_do_t), made once it
 // is released, in test_max_talk_voice.c's order.
 #include "max_app.h"
 
+#include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -423,7 +424,7 @@ static void render_task(void *arg)
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     max_beat_t beat = {0};
     int front = 0;
-    bool painted = false;
+    bool painted = false, was_listening = false;
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         // The Pro's rule: the library is asked for only from a daemon whose welcome names it.
@@ -438,8 +439,14 @@ static void render_task(void *arg)
         lock();
         pod_model_clock(&s_model, now);
         const max_voice_t voice = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
-                                   pro_rec_level()};
+                                   pro_rec_envelope()};
         const max_talk_do_t todo = max_feed_talk_tick(&s_feed, &voice, now);
+        // A Talk session that has left listening (a send, a cancel, the silence rule): its envelope's numbers, logged
+        // once the lock is released, so the first flash measures the wave's scale (#5448). Numbers only, no audio.
+        const bool listening = s_feed.talk.phase == MAX_TALK_LISTENING;
+        max_talk_levels_t levels;
+        const bool session_ended = was_listening && !listening && max_talk_levels(&s_feed.talk, &levels);
+        was_listening = listening;
         // After Talk's step, as the Pro's pro_app_tick: a row held back by a Talk that just ended takes this frame.
         (void)max_feed_card_tick(&s_feed, now);   // what it changed is drawn below either way
         const bool ask = library && max_feed_library_due(&s_feed, now, &offset, &request);
@@ -449,6 +456,9 @@ static void render_task(void *arg)
         const int text_n = max_feed_text_asks(&s_feed, now, texts);
         const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
+        if (session_ended)
+            ESP_LOGI(TAG, "talk levels n=%" PRIu32 " min=%" PRIu32 " med=%" PRIu32 " max=%" PRIu32, levels.n, levels.min,
+                     levels.median, levels.max);
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {

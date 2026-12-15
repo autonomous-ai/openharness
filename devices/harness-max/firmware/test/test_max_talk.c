@@ -59,10 +59,10 @@ static void test_start(void)
     CHECK(t.talks == 1);
 
     // The last talk's speech and wave do not carry into the next one.
-    const max_voice_t loud = {.open = true, .heard = true, .level = 4};
+    const max_voice_t loud = {.open = true, .heard = true, .envelope = 20000};
     listening(&t, 2000);
     CHECK(max_talk_tick(&t, &loud, 2100) == MAX_TALK_DO_NOTHING);
-    CHECK(t.heard && max_talk_bar(&t, 0) == 4);
+    CHECK(t.heard && max_talk_bar(&t, 0) == 15);
     max_talk_result(&t, true, true, "a1", 2200);
     CHECK(max_talk_start(&t, &A, false, 3000) == MAX_TALK_DO_BEGIN);
     max_talk_begun(&t, true, 3000);
@@ -246,7 +246,7 @@ static void test_result(void)
 static void test_result_arriving(void)
 {
     max_talk_t t;
-    const max_voice_t loud = {.open = true, .level = 3};
+    const max_voice_t loud = {.open = true, .envelope = 3000};
     const max_voice_t sent = {.open = true, .waiting = true};
     listening(&t, 1000);
     max_talk_result_arriving(&t);
@@ -319,32 +319,114 @@ static void test_link_lost(void)
     CHECK(t.phase == MAX_TALK_IDLE);
 }
 
+// The levels: the meter's envelope (peak to peak of 16-bit PCM, 0..65535) on a 3 dB scale. Level i (1..15) starts at
+// 64 x 2^(i/2) rounded up: 91, 128, 182, 256, 363, 512, 725, 1024, 1449, 2048, 2897, 4096, 5793, 8192, 11586.
+static void test_level_of(void)
+{
+    static const uint32_t start[] = {91, 128, 182, 256, 363, 512, 725, 1024, 1449, 2048, 2897, 4096, 5793, 8192, 11586};
+    CHECK(MAX_TALK_LEVELS == 16);
+    CHECK(max_talk_level_of(0) == 0 && max_talk_level_of(90) == 0);
+    for (unsigned i = 1; i < MAX_TALK_LEVELS; i++) {
+        if (max_talk_level_of(start[i - 1]) != i) fprintf(stderr, "level_of(%u) = %u, want %u\n", (unsigned)start[i - 1],
+                                                      max_talk_level_of(start[i - 1]), i);
+        CHECK(max_talk_level_of(start[i - 1]) == i && max_talk_level_of(start[i - 1] - 1) == i - 1);
+    }
+    CHECK(max_talk_level_of(65535) == 15 && max_talk_level_of(UINT32_MAX) == 15);
+}
+
 static void test_wave(void)
 {
     max_talk_t t;
     listening(&t, 1000);
-    const max_voice_t l1 = {.open = true, .heard = true, .level = 1};
-    const max_voice_t l2 = {.open = true, .heard = true, .level = 2};
-    const max_voice_t l3 = {.open = true, .heard = true, .level = 3};
-    const max_voice_t l9 = {.open = true, .heard = true, .level = 9};
+    const max_voice_t l1 = {.open = true, .heard = true, .envelope = 100};
+    const max_voice_t l2 = {.open = true, .heard = true, .envelope = 130};
+    const max_voice_t l9 = {.open = true, .heard = true, .envelope = 1500};
+    const max_voice_t top = {.open = true, .heard = true, .envelope = 65535};
     CHECK(max_talk_tick(&t, &l1, 1100) == MAX_TALK_DO_NOTHING);
     CHECK(max_talk_tick(&t, &l2, 1150) == MAX_TALK_DO_NOTHING);   // within 100 ms of the last sample: none
-    CHECK(max_talk_tick(&t, &l3, 1200) == MAX_TALK_DO_NOTHING);
-    CHECK(max_talk_bar(&t, 0) == 3 && max_talk_bar(&t, 1) == 1 && max_talk_bar(&t, 2) == 0);
-    CHECK(max_talk_tick(&t, &l9, 1300) == MAX_TALK_DO_NOTHING);
-    CHECK(max_talk_bar(&t, 0) == 4 && max_talk_bar(&t, 1) == 3);
+    CHECK(max_talk_tick(&t, &l9, 1200) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_bar(&t, 0) == 9 && max_talk_bar(&t, 1) == 1 && max_talk_bar(&t, 2) == 0);
+    CHECK(max_talk_tick(&t, &top, 1300) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_bar(&t, 0) == 15 && max_talk_bar(&t, 1) == 9);
     CHECK(max_talk_bar(&t, MAX_TALK_WAVE) == 0);
 
     // Forty samples later the oldest have left the ring.
     for (unsigned k = 1; k <= MAX_TALK_WAVE; k++) {
-        const max_voice_t v = {.open = true, .heard = true, .level = k % 5};
+        const max_voice_t v = {.open = true, .heard = true, .envelope = 64u << (k % 8)};
         CHECK(max_talk_tick(&t, &v, 1300 + 100 * k) == MAX_TALK_DO_NOTHING);
     }
-    CHECK(max_talk_bar(&t, 0) == MAX_TALK_WAVE % 5 && max_talk_bar(&t, MAX_TALK_WAVE - 1) == 1);
+    CHECK(max_talk_bar(&t, 0) == max_talk_level_of(64u << (MAX_TALK_WAVE % 8)) &&
+          max_talk_bar(&t, MAX_TALK_WAVE - 1) == max_talk_level_of(128));
 
     // Sending: a flat wave.
     CHECK(max_talk_tap(&t, false, false, 9000) == MAX_TALK_DO_SEND);
     for (int i = 0; i < MAX_TALK_WAVE; i++) CHECK(max_talk_bar(&t, i) == 0);
+}
+
+// Reasoned traces, the envelope a 100 ms sample, until the first flash measures real ones (#5448): numbers only.
+// A quiet room (the meter's benched silence is under 64), speech at arm's length (the voice gate's 600 mean |x| is
+// about 2,000-5,000 peak to peak; syllables, gaps and the release between them), and loud close speech.
+static const uint32_t QUIET[] = {22, 31, 40, 28, 55, 63, 47, 35, 29, 70, 44, 38, 26, 52, 61, 33, 41, 58, 36, 30};
+static const uint32_t SPEECH[] = {80,   420,  1900, 4200, 3100, 1200, 300,  140, 900,  2600, 5200, 6100, 2400, 700,
+                                  220,  110,  1600, 3800, 7400, 4500, 1300, 480, 150, 2100, 4800, 3300, 950,  260};
+static const uint32_t LOUD[] = {6000, 14000, 26000, 31000, 18000, 9000, 22000, 33000, 28000, 12000, 7000, 19000};
+
+// Each trace through Talk's wave: the levels it reaches.
+static void trace_levels(const uint32_t *trace, unsigned n, unsigned *lo, unsigned *hi, unsigned *distinct)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    bool seen[MAX_TALK_LEVELS] = {false};
+    *lo = MAX_TALK_LEVELS;
+    *hi = 0;
+    for (unsigned k = 0; k < n; k++) {
+        const max_voice_t v = {.open = true, .heard = true, .envelope = trace[k]};
+        CHECK(max_talk_tick(&t, &v, 1100 + 100 * k) == MAX_TALK_DO_NOTHING);
+        const unsigned b = max_talk_bar(&t, 0);
+        seen[b] = true;
+        if (b < *lo) *lo = b;
+        if (b > *hi) *hi = b;
+    }
+    *distinct = 0;
+    for (unsigned i = 0; i < MAX_TALK_LEVELS; i++) *distinct += seen[i];
+}
+
+static void test_traces(void)
+{
+    unsigned lo, hi, distinct;
+    trace_levels(QUIET, sizeof QUIET / sizeof QUIET[0], &lo, &hi, &distinct);
+    CHECK(hi <= 1);                   // a quiet room: flat
+    trace_levels(SPEECH, sizeof SPEECH / sizeof SPEECH[0], &lo, &hi, &distinct);
+    CHECK(distinct >= 8 && lo <= 2 && hi >= 12 && hi <= 14);   // speech: spread, its gaps low, not at the top
+    trace_levels(LOUD, sizeof LOUD / sizeof LOUD[0], &lo, &hi, &distinct);
+    CHECK(hi == 15 && lo >= 12);      // loud: at the top
+}
+
+// A session's levels, for the one log line per Talk: the count, the least and greatest envelope, and the median to a
+// quarter octave (1.5 dB), the lower edge of its bin. A new Talk starts them again; none before the first sample.
+static void test_levels_summary(void)
+{
+    max_talk_t t;
+    max_talk_levels_t l;
+    listening(&t, 1000);
+    CHECK(!max_talk_levels(&t, &l));
+    static const uint32_t env[] = {100, 400, 5000, 0, 400};
+    for (unsigned k = 0; k < 5; k++) {
+        const max_voice_t v = {.open = true, .heard = true, .envelope = env[k]};
+        CHECK(max_talk_tick(&t, &v, 1100 + 100 * k) == MAX_TALK_DO_NOTHING);
+    }
+    CHECK(max_talk_levels(&t, &l));
+    // 400 is 2^8.64: its bin starts at 2^8.5, 362.
+    CHECK(l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
+    // Sent, the numbers stay for the log line.
+    CHECK(max_talk_tap(&t, false, false, 2000) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_levels(&t, &l) && l.n == 5);
+    // The 600 s cap's samples (6,000) are counted whole.
+    listening(&t, 10000);
+    CHECK(!max_talk_levels(&t, &l));
+    const max_voice_t v = {.open = true, .heard = true, .envelope = 65535};
+    for (unsigned k = 0; k < 6000; k++) max_talk_tick(&t, &v, 10100 + 100 * k);
+    CHECK(max_talk_levels(&t, &l) && l.n == 6000 && l.min == 65535 && l.max == 65535 && l.median == 55109);
 }
 
 static void test_clock(void)
@@ -364,7 +446,7 @@ static void test_wrap(void)
     const uint32_t mic = 0xFFFFF000u;
     max_talk_t t;
     listening(&t, mic);
-    const max_voice_t l2 = {.open = true, .level = 2};
+    const max_voice_t l2 = {.open = true, .envelope = 128};
     CHECK(max_talk_tick(&t, &l2, mic + 0x1000u + 50) == MAX_TALK_DO_NOTHING);   // past the wrap
     CHECK(max_talk_bar(&t, 0) == 2 && max_talk_clock_s(&t, mic + 0x1000u + 50) == 4);
     CHECK(max_talk_tick(&t, &OPEN, mic + 9999) == MAX_TALK_DO_NOTHING);
@@ -441,7 +523,10 @@ int main(void)
     test_notice();
     test_orphan();
     test_link_lost();
+    test_level_of();
     test_wave();
+    test_traces();
+    test_levels_summary();
     test_clock();
     test_wrap();
     test_notice_cut();

@@ -1962,10 +1962,18 @@ static void listen_from(const pod_agent_t *a, uint32_t mic)
     CHECK(talk.phase == MAX_TALK_LISTENING);
 }
 
-// One wave sample, speech heard.
-static void push(unsigned level, uint32_t now)
+// The least envelope at `level` (max_talk_level_of): 64 x 2^(level/2), rounded up; 0 for level 0.
+static uint32_t at_level(unsigned level)
 {
-    const max_voice_t v = {.open = true, .heard = true, .level = level};
+    static const uint32_t start[] = {0,    91,   128,  182,  256,  363,  512,  725,
+                                     1024, 1449, 2048, 2897, 4096, 5793, 8192, 11586};
+    return start[level];
+}
+
+// One wave sample, speech heard.
+static void push(uint32_t envelope, uint32_t now)
+{
+    const max_voice_t v = {.open = true, .heard = true, .envelope = envelope};
     CHECK(max_talk_tick(&talk, &v, now) == MAX_TALK_DO_NOTHING);
 }
 
@@ -1980,11 +1988,11 @@ static void talk_screen(void)
     sc.talk = &talk;
 }
 
-// Bar k (0..39, the newest on the right): 12 px wide on a 17.5 px pitch from x 760, 16 + 46 x level tall, centred on
-// y 322, voice green, radius 3.
+// Bar k (0..39, the newest on the right): 12 px wide on a 17.5 px pitch from x 760, 16 px tall at level 0 and 200 at
+// level 15 in even steps (16 + 184 x level / 15), centred on y 322, voice green, radius 3.
 static void check_bar(int k, unsigned level)
 {
-    const int h = 16 + 46 * (int)level;
+    const int h = 16 + 184 * (int)level / 15;
     const ht_run_t *r = find_rect(760 + k * 35 / 2, 322 - h / 2, 12, h);
     if (!r) fprintf(stderr, "bar %d: no %d px rect\n", k, h);
     CHECK(r != NULL && r->radius == 3 && r->fg == ht_rgb(VOICE));
@@ -2058,19 +2066,20 @@ static void test_talk_listening(void)
     const pod_agent_t *a = agent(0, "auth-refactor", "claude", POD_WORKING);
     const uint32_t mic = NOW - 7000;
     listen_from(a, mic);
-    for (unsigned l = 0; l <= 4; l++) push(l, mic + 100 * (l + 1));
+    for (unsigned l = 0; l < MAX_TALK_LEVELS; l++) push(at_level(l), mic + 100 * (l + 1));
     talk_screen();
     const uint32_t next = draw_page_at(NOW);
 
+    // Every one of the 16 levels, the newest on the right.
     check_talk_frame("claude", POD_SCENE_LISTEN, "auth-refactor", "Listening", "0:07");
-    for (int k = 0; k < 40; k++) check_bar(k, k >= 35 ? (unsigned)(k - 35) : 0);
+    for (int k = 0; k < 40; k++) check_bar(k, k >= 24 ? (unsigned)(k - 24) : 0);
     const ht_run_t *send = text_at(&mx_sb_34, "Tap to send", 1500, 290);
     CHECK(send != NULL && send->fg == ht_rgb(VOICE) && send->x + send->w <= 1770);
     check_talk_hits("auth-refactor");
     CHECK(next >= 1 && next <= 100);
     // With no pet, the wave alone: its next sample, 100 ms after the last.
     pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
-    push(1, NOW);
+    push(at_level(1), NOW);
     CHECK(talk.wave_ms == NOW);
     CHECK(draw_page_at(NOW) == 100);
     // Woken 60 ms after a sample (a pet's beat, a feed notice): the next is 40 ms away, not 100.
@@ -2093,7 +2102,7 @@ static void test_talk_sending(void)
     const pod_agent_t *a = agent(0, "auth-refactor", "claude", POD_WORKING);
     const uint32_t mic = NOW - 20000;
     listen_from(a, mic);
-    for (unsigned l = 0; l <= 4; l++) push(l, mic + 100 * (l + 1));
+    for (unsigned l = 0; l < MAX_TALK_LEVELS; l++) push(at_level(l), mic + 100 * (l + 1));
     CHECK(max_talk_tap(&talk, false, false, mic + 7400) == MAX_TALK_DO_SEND);
     talk_screen();
     const uint32_t next = draw_page_at(NOW);
@@ -2152,18 +2161,18 @@ static void test_talk_cap_clock(void)
     check_talk_frame("claude", POD_SCENE_LISTEN, "a", "Listening", "10:00");
 }
 
-// Review Focus 5: 40 bars at level 4, Codex's tall pet and the clock at 10:00 keep within the scene's runs.
+// Review Focus 5: 40 bars at the top level, Codex's tall pet and the clock at 10:00 keep within the scene's runs.
 static void test_talk_run_budget(void)
 {
     fresh();
     CHECK(pod_pet_ink_h("codex", POD_SCENE_LISTEN, 150, 16) > 0);
     const uint32_t mic = NOW - 700000;
     listen_from(agent(0, "a", "codex", POD_WORKING), mic);
-    for (int i = 0; i < 40; i++) push(4, mic + 100 * (uint32_t)(i + 1));
+    for (int i = 0; i < 40; i++) push(65535, mic + 100 * (uint32_t)(i + 1));
     talk_screen();
     check_budget();
     draw_page_at(NOW);
-    for (int k = 0; k < 40; k++) check_bar(k, 4);
+    for (int k = 0; k < 40; k++) check_bar(k, 15);
     check_tabular(&mx_sb_80, "10:00", 460, 290);
 }
 

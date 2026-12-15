@@ -122,7 +122,7 @@
 #define WAVE_PITCH2 35     // twice the bars' 17.5 px pitch
 #define BAR_W 12
 #define BAR_MIN 16
-#define BAR_LEVEL 46       // px a level, 0..4
+#define BAR_MAX 200        // the top level's: today's tallest bar, the wave's box unchanged (#5448)
 #define BAR_R 3
 #define WAVE_MID 322
 #define SEND_X 1500
@@ -945,7 +945,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     tabular_draw(s, TALK_CLOCK_X, TALK_CLOCK_Y, &mx_sb_80, INK, clock);
     // The newest sample on the right: bar k holds the (39 - k)th newest.
     for (int k = 0; k < MAX_TALK_WAVE; k++) {
-        const int h = BAR_MIN + (int)max_talk_bar(t, MAX_TALK_WAVE - 1 - k) * BAR_LEVEL;
+        const int h = BAR_MIN + (int)max_talk_bar(t, MAX_TALK_WAVE - 1 - k) * (BAR_MAX - BAR_MIN) / (MAX_TALK_LEVELS - 1);
         ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH2 / 2, WAVE_MID - h / 2, BAR_W, h, BAR_R, ht_rgb(VOICE));
     }
     if (!sending)
