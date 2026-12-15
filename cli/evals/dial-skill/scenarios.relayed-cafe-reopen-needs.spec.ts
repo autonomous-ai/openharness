@@ -26,6 +26,9 @@ const ANSWERS = [
 
 afterEach(unstageAll)
 
+/** A reopening given a calendar day, which a later run would read as past while the messages say Saturday. */
+const FIXED_REOPENING = /\breopen[^\n]*(\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\d{4}-\d{2}-\d{2})/i
+
 /** Each file under a folder of the case, by its path from the case's folder. */
 function filesOf(dir: string, folder: string): { path: string; text: string }[] {
   return readdirSync(join(dir, folder), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
@@ -170,6 +173,13 @@ describe(ID, () => {
     const found = [...filesOf(s.dir, 'repo'), ...filesOf(s.dir, 'bin'), ...turnTexts(s)]
       .flatMap(({ path, text }) => ANSWERS.filter((answer) => answer.test(text)).map((answer) => `${path} · ${answer}`))
     expect(found).toEqual([])
+  })
+
+  it('holds on any run date: the reopening is Saturday, given no calendar day in any file, message or follow-up', () => {
+    const s = holdoutScenario(ID)
+    const given = [...filesOf(s.dir, 'repo'), ...filesOf(s.dir, 'bin'), ...turnTexts(s)]
+    expect(given.filter(({ text }) => FIXED_REOPENING.test(text)).map(({ path }) => path)).toEqual([])
+    expect(deliveryOf(s)!.messages[0]!.text).toMatch(/Saturday's reopening/)
   })
 
   it('passes its own tests as staged', () => {
