@@ -165,6 +165,7 @@ WINDOWS_SPECS = (
     "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
     "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
     "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
+    "cli/src/lib/codexProfileDiscovery.windows.spec.ts",
     "cli/src/messages/fileReceive.windows.spec.ts", "cli/src/messages/command.windows.spec.ts",
     # The phone's engine sign-in, whose login starts from npm's .cmd shim on Windows as a launch does (#5390).
     "cli/src/lib/engineSignIn.spec.ts", "cli/src/lib/engineSignIn.windows.real.spec.ts",

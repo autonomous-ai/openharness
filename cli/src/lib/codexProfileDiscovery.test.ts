@@ -102,6 +102,21 @@ describe('discoverCodexProfiles — CODEX_HOME', () => {
 })
 
 describe('discoverCodexProfiles — shell configuration', () => {
+  // A file first named as a command (refused: no execute bit) is still read when it is sourced (#5399 fix review).
+  it('reads a sourced file that a line before named as a command but that has no shebang', async () => {
+    const home = tempHome()
+    write(join(home, 'env.sh'), 'export CODEX_HOME=/opt/codex-plain\n', { executable: true })
+    write(join(home, '.bashrc'), `"${join(home, 'env.sh')}" --version\n. "${join(home, 'env.sh')}"\n`)
+    expect((await discoverCodexProfiles({ home, environment: {} })).paths).toContain('/opt/codex-plain')
+  })
+
+  it('reads a sourced file that a line before named as a command', async () => {
+    const home = tempHome()
+    write(join(home, 'env.sh'), 'export CODEX_HOME=/opt/codex-sourced\n')
+    write(join(home, '.bashrc'), `"${join(home, 'env.sh')}" --version\n. "${join(home, 'env.sh')}"\n`)
+    expect((await discoverCodexProfiles({ home, environment: {} })).paths).toContain('/opt/codex-sourced')
+  })
+
   it('reads a literal CODEX_HOME export from .zshrc', async () => {
     const home = tempHome()
     write(join(home, '.zshrc'), 'export CODEX_HOME=/Users/x/.codex-work\n')
