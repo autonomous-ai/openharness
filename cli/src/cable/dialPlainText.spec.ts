@@ -5,6 +5,10 @@
 import { describe, expect, it } from 'vitest'
 import { DialPlainText, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR } from './dialPlainText.js'
 
+// Each test its own dial: the cap is per dial, across sessions.
+let dials = 0
+const fresh = (): DialPlainText => new DialPlainText(`dial-${++dials}`)
+
 const feed = (plain: DialPlainText, text: string | Buffer): void => {
   plain.feed(typeof text === 'string' ? Buffer.from(text, 'latin1') : text)
 }
@@ -27,7 +31,7 @@ const BOOT = [
 
 describe('a dial\'s plain text (#5469)', () => {
   it('keeps a boot loop\'s ROM, log and panic lines, with their kinds and timestamps, and drops a JSON-ish line', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, BOOT)
     // A frame of the dial's that arrived broken: its JSON is stepped over as noise, and its words are the person's.
     feed(plain, '{"t":"turn.send","agentId":"a1","text":"SECRET-TEXT-MARKER ship it"}\n')
@@ -55,16 +59,17 @@ describe('a dial\'s plain text (#5469)', () => {
   })
 
   it('keeps no line of any other shape: prose, a broken frame\'s binary, an over-long line', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, 'hello there, this is just some words\n')
-    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x01, 0x00, 0x20]), Buffer.from('I (1) x: kept after binary\n')]))
+    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x01, 0x00, 0x20]), Buffer.from('I (0) x: glued to binary\n')]))   // spoiled whole
+    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x01, 0x0a]), Buffer.from('I (1) x: kept after binary\n')]))
     feed(plain, 'I (2) tag: ' + 'y'.repeat(600) + '\n')
     feed(plain, 'Iamnotalog (3) tag: no\n')
     expect(plain.take(0)!.lines).toEqual(['I (1) x: kept after binary'])
   })
 
   it('reads a line split across chunks and a colour code split across them', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, '\x1b[0;3')
     feed(plain, '1mE (77) pro')
     feed(plain, ': fault\x1b[0m\n')
@@ -72,14 +77,14 @@ describe('a dial\'s plain text (#5469)', () => {
   })
 
   it('cuts a kept line at 200 characters', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, 'I (9) tag: ' + 'word '.repeat(60) + '\n')
     const [line] = plain.take(0)!.lines
     expect(line.length).toBe(200)
   })
 
   it('holds its last lines only, within the line and byte bounds', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     for (let i = 0; i < 500; i++) feed(plain, `I (${i}) tag: line ${i} ${'z'.repeat(150)}\n`)
     const { lines } = plain.take(0)!
     expect(lines.length).toBeLessThanOrEqual(PLAIN_LINES)
@@ -88,7 +93,7 @@ describe('a dial\'s plain text (#5469)', () => {
   })
 
   it('gives a tail at most once in 10 minutes and 6 times an hour, and counts the ones held back', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     const hour = 60 * 60_000
     const takes: number[] = []
     let held = 0
@@ -106,7 +111,7 @@ describe('a dial\'s plain text (#5469)', () => {
   })
 
   it('gives nothing when no line was kept since the last tail', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     expect(plain.take(0)).toBeNull()
     feed(plain, 'just words\n')
     expect(plain.take(0)).toBeNull()
@@ -116,15 +121,55 @@ describe('a dial\'s plain text (#5469)', () => {
   })
 
   it('ends the line under way when the port goes, so its last line is not lost', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, 'I (5) boot: last line with no break')
     expect(plain.take(0)).toBeNull()
     plain.flush()
     expect(plain.take(0)!.lines).toEqual(['I (5) boot: last line with no break'])
   })
 
+  it('drops a whole line with any byte past ASCII: a broken frame\'s words between two Vietnamese letters never pass (#5469 review)', () => {
+    const plain = fresh()
+    feed(plain, Buffer.from('{"text":"\u1eeb I (1) x: m\u00e3 pin 4821 r\u1ed3i"}\n', 'utf8'))
+    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x5a, 0x01]), Buffer.from('mode: secret words here\n')]))
+    feed(plain, 'I (2) ok: kept\n')
+    expect(plain.take(0)!.lines).toEqual(['I (2) ok: kept'])
+  })
+
+  it('ends a line at a line break right after ESC', () => {
+    const plain = fresh()
+    feed(plain, 'I (1) a: one\x1b\nI (2) b: two\n')
+    expect(plain.take(0)!.lines).toEqual(['I (1) a: one', 'I (2) b: two'])
+  })
+
+  it('redacts URLs, relative paths and ids too, and keeps ratios and the image\'s SHA256', () => {
+    const plain = fresh()
+    feed(plain, 'I (1) net: fetch https://h.example/a?code=abc123 then src/app/main.ts\n')
+    feed(plain, 'I (2) agent: 1b2c3d4e-0000-4000-8000-000000000001 by user:pass@host\n')
+    feed(plain, 'I (3) pro: alive heap=360671/270336 psram=8386508/8388608\n')
+    feed(plain, 'ELF file SHA256: 5d3f9c2a1b0e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a3928170f6e5d\n')
+    expect(plain.take(0)!.lines).toEqual([
+      'I (1) net: fetch <url> then <path>',
+      'I (2) agent: <id> by <email>',
+      'I (3) pro: alive heap=360671/270336 psram=8386508/8388608',
+      'ELF file SHA256: 5d3f9c2a1b0e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a3928170f6e5d',
+    ])
+  })
+
+  it('keeps its cap per device across sessions: a new one for the same dial waits out the last tail', () => {
+    const first = new DialPlainText('dial-a-cap')
+    feed(first, 'E (1) boot: loop\n')
+    expect(first.take(1_000_000)).not.toBeNull()
+    const second = new DialPlainText('dial-a-cap')   // the fleet made a new session for the same dial
+    feed(second, 'E (2) boot: loop\n')
+    expect(second.take(1_000_000 + 60_000)).toBeNull()
+    const other = new DialPlainText('dial-b-cap')
+    feed(other, 'E (3) boot: loop\n')
+    expect(other.take(1_000_000 + 60_000)).not.toBeNull()
+  })
+
   it('counts the lines kept since it was last asked', () => {
-    const plain = new DialPlainText()
+    const plain = fresh()
     feed(plain, 'I (1) t: a\nI (2) t: b\nwords\n')
     expect(plain.keptSince()).toBe(2)
     expect(plain.keptSince()).toBe(0)

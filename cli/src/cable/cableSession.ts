@@ -895,8 +895,10 @@ export class CableSession {
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
   private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0 }
-  /** The device's own lines among the bytes the decoder steps over, for its log (#5469). */
-  private readonly plain = new DialPlainText()
+  /** The device's own lines among the bytes the decoder steps over, for its log (#5469); made at the first byte, as
+   *  the dial's log names its cap. */
+  private plainText: DialPlainText | null = null
+  private get plain(): DialPlainText { return this.plainText ??= new DialPlainText(this.dialLog.dir) }
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
@@ -1658,11 +1660,14 @@ export class CableSession {
   /** The device's own plain lines since the last time, when its bound lets them in: a boot loop's or a panic's, which
    *  come as no frame and were only counted (#5469). Redacted and bounded in DialPlainText. */
   private logPlain(last: boolean): void {
+    // Only a dial of ours that greeted here: another product's port keeps its text to itself.
+    if (!this.everGreeted) { this.plainText = null; return }
     if (last) this.plain.flush()
     const tail = this.plain.take(Date.now())
     if (!tail) return
-    this.log(`cable: plain text from the dial, last ${tail.lines.length} lines${tail.held ? ` (${tail.held} held back)` : ''}:`)
-    for (const line of tail.lines) this.log(`cable: | ${line}`)
+    // The dial's log alone: the device's own text is read there, beside its frames, and not in the devices process's.
+    this.dialLog.daemon(`plain text from the dial, last ${tail.lines.length} lines${tail.held ? ` (${tail.held} held back)` : ''}:`)
+    for (const line of tail.lines) this.dialLog.daemon(`| ${line}`)
   }
 
   /** Count the current run of printable discarded bytes into the minute's text, if it is long enough to read. */

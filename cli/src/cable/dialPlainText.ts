@@ -4,11 +4,14 @@
  * 0.1.36 Pro's ran 12.5 h with its cause unseen (#5467). So the lines it steps over are read here, and only a line of the
  * device's own output is kept: an ESP-IDF log line (`I (1234) tag: …`, as the dial's log frames already carry) or a ROM,
  * bootloader or panic line of a fixed list. A broken frame's bytes are stepped over too, and its JSON can carry a person's
- * words, so a line with `{`, `}` or `"` is never kept, nor one of any other shape. What a log line can echo, a path, an
- * email or a token, is replaced by its kind; the line's own kind, time and tag stay.
+ * words, so a line with `{`, `}` or `"` is never kept, nor one of any other shape, nor one with any byte that is not
+ * printable ASCII (a frame's header, a UTF-8 letter of the person's words): that byte spoils its whole line, where ending
+ * the line there would let the ASCII between two such letters pass. What a log line can echo, a URL, a path, an email,
+ * an id or a token, is replaced by its kind; the line's own kind, time and tag stay.
  *
  * Bounded: the last PLAIN_LINES lines in PLAIN_BYTES, each cut at PLAIN_LINE_MAX; a tail is given at most once in
- * PLAIN_EVERY_MS and PLAIN_PER_HOUR times an hour, the ones held back counted on the next.
+ * PLAIN_EVERY_MS and PLAIN_PER_HOUR times an hour per dial, across its sessions (the fleet makes a new one at each
+ * replug), the ones held back counted on the next.
  */
 
 export const PLAIN_LINES = 40
@@ -31,37 +34,45 @@ const DEVICE_PREFIXES = [
 /** A frame's JSON, never the device's own line. */
 const FRAME_TEXT = /[{}"]/
 const REDACTIONS: [RegExp, string][] = [
-  [/[A-Za-z]:\\\S*/g, '<path>'],
+  [/\b[A-Za-z][\w+.-]*:\/\/\S+/g, '<url>'],
+  [/[A-Za-z]:[\\/]\S*/g, '<path>'],
+  [/[^\s@]+@[^\s@]+/g, '<email>'],
   [/(?<![\w.])(?:~|\.{1,2})?\/[\w.@~+-]+(?:\/[\w.@~+-]*)*/g, '<path>'],
-  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>'],
-  [/[A-Za-z0-9+/=_]{20,}/g, '<token>'],
+  // A relative path: a segment with a letter in it, then one or more more. `heap=360671/270336` has none.
+  [/(?<![\w.\/])(?=[\w.-]*[A-Za-z])[\w.-]+(?:\/[\w.-]+)+/g, '<path>'],
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
+  [/[A-Za-z0-9+=_]{20,}/g, '<token>'],
 ]
+/** The image's own hash, which names the build a boot loop ran: no secret, and the line it is on says so. */
+const IMAGE_HASH = /^ELF file SHA256: [0-9a-f]{64}$/
+/** The hour's tails given, per dial, across its sessions; a dial not heard from in an hour is let go. */
+const GIVEN = new Map<string, number[]>()
 
 export interface PlainTail { lines: string[]; held: number }
 
 export class DialPlainText {
   private line = ''
-  private overlong = false
+  /** The line under way is over long or holds a byte that is not printable ASCII: it is dropped whole at its end. */
+  private spoiled = false
   /** 0: text; 1: after ESC; 2: inside a colour code (CSI), to its final byte. */
   private escape = 0
   private lines: string[] = []
   private bytes = 0
   private kept = 0
   private held = 0
-  private given: number[] = []
+
+  /** [dial]: the dial's own name (its log's folder), so its tails share one cap across its sessions. */
+  constructor(private readonly dial = '') {}
 
   /** Bytes the decoder stepped over, in order. */
   feed(bytes: Uint8Array): void {
     for (const b of bytes) {
+      if (b === 0x0a || b === 0x0d) { this.escape = 0; this.end(); continue }
       if (this.escape === 1) { this.escape = b === 0x5b ? 2 : 0; continue }
       if (this.escape === 2) { if (b >= 0x40 && b <= 0x7e) this.escape = 0; continue }
       if (b === 0x1b) { this.escape = 1; continue }
-      if (b >= 0x20 && b < 0x7f) {
-        if (this.line.length < RAW_LINE_MAX) this.line += String.fromCharCode(b)
-        else this.overlong = true
-        continue
-      }
-      this.end()
+      if (b >= 0x20 && b < 0x7f && this.line.length < RAW_LINE_MAX) this.line += String.fromCharCode(b)
+      else if (b !== 0x09) this.spoiled = true
     }
   }
 
@@ -83,14 +94,16 @@ export class DialPlainText {
    *  which is counted. */
   take(now: number): PlainTail | null {
     if (!this.lines.length) return null
-    this.given = this.given.filter((at) => now - at < HOUR_MS)
-    const last = this.given[this.given.length - 1]
-    if ((last !== undefined && now - last < PLAIN_EVERY_MS) || this.given.length >= PLAIN_PER_HOUR) {
+    for (const [dial, at] of GIVEN) if (now - at[at.length - 1] >= HOUR_MS) GIVEN.delete(dial)
+    const given = (GIVEN.get(this.dial) ?? []).filter((at) => now - at < HOUR_MS)
+    const last = given[given.length - 1]
+    if ((last !== undefined && now - last < PLAIN_EVERY_MS) || given.length >= PLAIN_PER_HOUR) {
       this.held++
       return null
     }
     const tail = { lines: this.lines, held: this.held }
-    this.given.push(now)
+    given.push(now)
+    GIVEN.set(this.dial, given)
     this.lines = []
     this.bytes = 0
     this.held = 0
@@ -99,13 +112,13 @@ export class DialPlainText {
 
   private end(): void {
     const line = this.line.trim()
-    const whole = !this.overlong
+    const spoiled = this.spoiled
     this.line = ''
-    this.overlong = false
-    if (!line || !whole || FRAME_TEXT.test(line)) return
+    this.spoiled = false
+    if (!line || spoiled || FRAME_TEXT.test(line)) return
     if (!LOG_LINE.test(line) && !DEVICE_PREFIXES.some((p) => line.startsWith(p))) return
     let kept = line
-    for (const [pattern, kind] of REDACTIONS) kept = kept.replace(pattern, kind)
+    if (!IMAGE_HASH.test(line)) for (const [pattern, kind] of REDACTIONS) kept = kept.replace(pattern, kind)
     kept = kept.slice(0, PLAIN_LINE_MAX)
     this.lines.push(kept)
     this.bytes += kept.length + 1

@@ -8961,7 +8961,8 @@ describe('hello capabilities', () => {
 
     it('writes the device\'s own plain lines into its log at close, and no word of a broken frame', async () => {
       const log = tmpLog()
-      const { session, port } = await connect(makeHost(), log)
+      const logged = vi.fn()
+      const { session, port } = await connect(makeHost({ log: logged }), log)
       try {
         port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
@@ -8985,14 +8986,28 @@ describe('hello capabilities', () => {
       expect(all).not.toContain('SECRET')
       expect(all).not.toContain('/home/dev')
       expect(all.split('\n').find((l) => l.includes('link at close'))).toContain(' · plain lines 3')
+      // The dial's log alone: the devices process's log has the link line, not the device's text.
+      expect(JSON.stringify(logged.mock.calls)).toContain('link at close')
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('Guru Meditation')
     })
 
-    it('writes the plain lines of a port that only ever sent a boot loop\'s text, as it lets it go', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] })
+    it('writes the plain lines of a dial that greeted, then came back sending only a boot loop\'s text, as it lets it go', async () => {
       const log = tmpLog()
-      const { session, port } = await connect(makeHost(), log)
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(makeHost(), log, async (onData, onClosed) => {
+        const next = new LoopbackPort(onData, onClosed)
+        ports.push(next)
+        return next
+      })
       try {
-        port.raw(Buffer.from('ESP-ROM:esp32p4-eco2-20240710\r\nE (2440) cable: owner dev@example.com token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123\r\n'))
+        session.start()
+        await vi.waitFor(() => expect(ports).toHaveLength(1))
+        ports[0].say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(ports[0].types()).toContain('agents.end'))
+        await ports[0].close('unplugged')
+        await vi.waitFor(() => expect(ports).toHaveLength(2), NEXT_TICKS)
+        vi.useFakeTimers({ toFake: ['Date'] })
+        ports[1].raw(Buffer.from('ESP-ROM:esp32p4-eco2-20240710\r\nE (2440) cable: owner dev@example.com token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123\r\n'))
         await settle()
         vi.setSystemTime(Date.now() + 13_000)
         await vi.waitFor(async () => {
@@ -9007,6 +9022,26 @@ describe('hello capabilities', () => {
         'ESP-ROM:esp32p4-eco2-20240710',
         'E (2440) cable: owner <email> token <token>',
       ])
+    })
+
+    it('keeps no plain text of a port that never greeted, and none of it reaches the process log', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const log = tmpLog()
+      const logged = vi.fn()
+      const { session, port } = await connect(makeHost({ log: logged }), log)
+      try {
+        port.raw(Buffer.from('I (1) other: another product\'s line\r\n'))
+        await settle()
+        vi.setSystemTime(Date.now() + 13_000)
+        await vi.waitFor(async () => {
+          await log.flush()
+          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+        }, NEXT_TICKS)
+      } finally { vi.useRealTimers(); await session.stop() }
+      await log.flush()
+      expect(readFileSync(log.currentPath, 'utf8')).not.toContain('another product')
+      expect(logged).toHaveBeenCalled()
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('another product')
     })
 
     it('logs once a minute while connected, with the size of the text', async () => {
