@@ -83,8 +83,8 @@ node "$ROOT/scripts/cli-entry.mjs" "$WORK/cli.json" "$OTA_KEY" "$VERSION" \
   "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$INBOX_SHA" "$(wc -c < "$INBOX" | tr -d ' ')"
 MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 if [ "$DRY_RUN" != 1 ]; then
-  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+  # The one read of the manifest before any upload (#5434): one that cannot be read or merged stops here.
+  python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$WORK/cli.json"
 fi
 
 if [ "$DRY_RUN" = 1 ]; then

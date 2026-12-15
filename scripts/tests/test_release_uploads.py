@@ -53,9 +53,13 @@ if plain[:2] == ["storage", "ls"]:
         sys.exit(1)
     print(plain[2])
 elif plain[:3] == ["storage", "objects", "describe"]:
-    if fail == "manifest-describe" and plain[3].endswith("metadata.json"):
+    # The one read of a manifest before a publish reads its generation first (gcs_manifest.py, #5434).
+    if fail in ("manifest-describe", "manifest-read") and plain[3].endswith("metadata.json"):
         print("ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access.",
               file=sys.stderr)
+        sys.exit(1)
+    if fail == "manifest-read-404-words" and plain[3].endswith("metadata.json"):
+        print("ERROR: (gcloud.auth) The credentials file /run/404/key.json was not found.", file=sys.stderr)
         sys.exit(1)
     path = stored(plain[3])
     if not path.exists():
@@ -169,6 +173,17 @@ class ConcurrentWriterCase:
         self.assertEqual(manifest["other-publisher"], {"version": "9.9.9"})
         self.assertIn(self.KEY, manifest)
 
+    # The one read of the manifest before any upload is gcs_manifest.py --check (#5434): a manifest that is there but
+    # does not read as a JSON object stops the publish before a single file goes up, and stays as it was.
+    def test_a_manifest_that_does_not_parse_stops_before_any_upload(self):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
+        self.stored(self.MANIFEST).write_text('{"other": ')
+        result = self.run_publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"gs://fixture-bucket/{self.MANIFEST}#1 is not a JSON object", result.stderr)
+        self.assertEqual([path for path in getattr(self, "ZIPS", self.FILES) if self.stored(path).exists()], [])
+        self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"other": ')
+
 
 class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
     KEY = "cli"
@@ -238,8 +253,7 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
             with self.subTest(failure=failure):
                 result = self.upload(STORE_FAIL=failure)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f"could not check gs://fixture-bucket/{self.MANIFEST}", result.stderr)
-                self.assertNotIn("creating", result.stdout)
+                self.assertIn(f"cannot read gs://fixture-bucket/{self.MANIFEST}'s generation", result.stderr)
                 self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
 
     # The create-only refusal also kept an older version from being published again; the merge keeps that (#5406).
@@ -258,7 +272,7 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
         self.stored(self.MANIFEST).write_text('{"desktop-macos": ')
         result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("does not hold a JSON object", result.stderr)
+        self.assertIn(f"gs://fixture-bucket/{self.MANIFEST}#1 is not a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"desktop-macos": ')
 
 
@@ -490,7 +504,7 @@ class ManagedRuntimeCases(ConcurrentWriterCase):
     def test_a_manifest_read_that_fails_otherwise_stops_before_any_upload(self):
         result = self.publish(STORE_FAIL="manifest-read")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn(f"could not check gs://fixture-bucket/{self.MANIFEST}", result.stderr)
+        self.assertIn(f"cannot read gs://fixture-bucket/{self.MANIFEST}'s generation", result.stderr)
         self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
 
     def test_a_manifest_that_does_not_parse_stops_and_stays(self):
@@ -838,6 +852,45 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"{self.URI} changed since it was read (generation 1); nothing was written", result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}})
+
+    # --check --preview <file>: a dry run of a publish that reads the bucket gets the manifest it would write, from the
+    # one pre-read, and nothing goes to the bucket (#5434).
+    def test_check_previews_the_manifest_it_would_write(self):
+        self.seed({"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}})
+        preview = self.values / "preview.json"
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--preview", str(preview), check=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(preview.read_text()), {"cli": {"version": "0.7.50"},
+                                                           "pty": {"win32-arm64": {"version": "1.2.2"}, **self.PTY}})
+        self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}})
+        result = self.write("fields", "pty", self.value("pty.json", self.PTY), "--preview", str(preview))
+        self.assertEqual(result.returncode, 2, result.stdout)   # only with --check: a write previews nothing
+
+    # --not-older, the one downgrade check (runtimeManifest.mjs newer's cases, #5434): a release older than one an entry
+    # it names was published at is refused; the same, a newer one and a prerelease of a newer one pass, as does an entry
+    # not there; a published version that reads as no release is refused, never passed over.
+    def test_not_older_refuses_only_an_older_release(self):
+        src = self.values / "src.json"
+        src.write_text(json.dumps({"cli": {"version": "1.2.10"}, "pty": {"win32-x64": {"version": "0.4.18"}}}))
+        def run(version, *paths):
+            return subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), "--local", str(src),
+                                   str(self.values / "dst.json"), "keys", self.value("x.json", {"x": {}}),
+                                   "--not-older", version, *paths], env=self.env, capture_output=True, text=True,
+                                  timeout=60)
+        for version, path in (("1.2.3", "cli"), ("1.1.99", "cli"), ("0.4.17", "pty.win32-x64")):
+            with self.subTest(version=version, path=path):
+                result = run(version, path)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{version} is older than the published", result.stderr)
+        for version, path in (("1.2.10", "cli"), ("1.3.0", "cli"), ("0.4.19-dev.win1", "pty.win32-x64"),
+                              ("0.4.18", "pty.win32-x64"), ("0.1.0", "pty.win32-arm64"), ("0.1.0", "node")):
+            with self.subTest(version=version, path=path):
+                result = run(version, path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(run("1.2.10", "cli", "pty.win32-x64").returncode, 0)
+        self.assertEqual(run("0.4.18", "cli", "pty.win32-x64").returncode, 1)
+        src.write_text(json.dumps({"cli": {"version": "1.3"}}))
+        self.assertIn("the published 1.3 (cli) is no release version", run("1.2.3", "cli").stderr)
 
     # A dry run merges and checks the same way, file to file, and touches no bucket.
     def test_a_dry_run_merges_file_to_file_with_the_same_merge(self):

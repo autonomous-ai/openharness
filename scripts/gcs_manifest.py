@@ -12,7 +12,7 @@ version newer than the one being written (--not-older), or a key that no longer 
 from (--held): it never writes a merge that drops or moves back an entry.
 
 usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--held <path> <version>]
-                       [--at <generation>] [--not-older <version> <path>…]
+                       [--at <generation>] [--preview <file>] [--not-older <version> <path>…]
        gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
                                                                   check, no bucket; a missing or empty src is {}
   keys <doc.json>                 each top-level entry of doc.json, whole
@@ -26,7 +26,9 @@ usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
   --check                         read, merge and check as the write would, and write nothing: a release stops before
-                                  its uploads when the manifest it would write cannot be read or merged
+                                  its uploads when the manifest it would write cannot be read or merged. The one
+                                  read of a manifest before a publish (#5434)
+  --preview <file>                with --check, the manifest the write would make goes to <file> (a dry run's)
 """
 import atexit
 import importlib.util
@@ -147,6 +149,10 @@ def parse(argv):
             if len(rest) < 2 or not re.fullmatch(r"[0-9]+", rest[1]):
                 usage("--at takes the generation the manifest was read at")
             checks["at"], rest = int(rest[1]), rest[2:]
+        elif rest[0] == "--preview" and "preview" not in checks:
+            if len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
+                usage("--preview takes the file a dry run's manifest goes to")
+            checks["preview"], rest = rest[1], rest[2:]
         elif rest[0] == "keys" and len(rest) >= 2:
             changes += [("key", name, value) for name, value in load(rest[1]).items()]
             rest = rest[2:]
@@ -161,6 +167,8 @@ def parse(argv):
     # A change names a top-level entry: a dot would be read as a path and written as a key.
     if any(not name or "." in name for name in names):
         usage("an entry a change names is a top-level key, with no dot")
+    if "preview" in checks and not check:
+        usage("--preview goes with --check: a write previews nothing")
     if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
         usage("each entry keys names is a JSON object")
     return target, changes, checks, check
@@ -277,6 +285,10 @@ def write(uri, changes, checks, run=gcloud, log=print, dry=False):
             return
         check(document, checks)
         if dry:
+            if "preview" in checks:
+                with open(checks["preview"], "w") as preview:
+                    json.dump(merged, preview, indent=2, allow_nan=False)
+                    preview.write("\n")
             log(f">> {uri} reads and merges {', '.join(name for _, name, _ in changes)} (generation {at}); nothing written")
             return
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as out:

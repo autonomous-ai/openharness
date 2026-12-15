@@ -41,16 +41,13 @@ gcloud storage --help >/dev/null 2>&1 || {
   exit 1
 }
 
-# exists and fetch_manifest: the publish scripts' one reading of the bucket. gcs_put_once.py: the one check before every
-# versioned upload (#5382, #5406): the same bytes already there skip, other bytes fail, and nothing is overwritten.
-# gcs_manifest.py: the one manifest write (#5421).
+# gcs_put_once.py: the one check before every versioned upload (#5382, #5406): the same bytes already there skip, other
+# bytes fail, and nothing is overwritten. gcs_manifest.py: the one read and write of the manifest (#5421, #5434).
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-source "$REPO/cli/scripts/lib/gcs.sh"
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}}"
 METADATA_PATH="${METADATA_PATH:-harness/runtime/tmux/metadata.json}"
 WORK_DIR="$(mktemp -d)"
-SRC="$WORK_DIR/metadata.json"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 # Both platforms or nothing: a manifest naming one Mac and not the other would make the installer's
@@ -73,15 +70,6 @@ for platform in darwin-arm64 darwin-x64; do
   ENTRIES+=("$platform|$VERSION|$archive|$sha256|$size|$root")
 done
 
-# The manifest first: a read that fails other than "not there" stops here, before any upload.
-fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
-for entry in "${ENTRIES[@]}"; do
-  IFS='|' read -r platform version archive sha256 size root <<< "$entry"
-  object_path="harness/runtime/tmux/v${version}/${archive}"
-  echo ">> uploading $archive ($size bytes, sha256 $sha256)"
-  python3 -I "$REPO/scripts/gcs_put_once.py" "$ARCHIVES_DIR/$archive" "gs://${GCS_BUCKET}/${object_path}" --sha256 "$sha256"
-done
-
 python3 -I - "$WORK_DIR/entries.json" "${PUBLIC_BASE%/}" "${ENTRIES[@]}" <<'PY'
 import json, sys
 dst, public_base, *entries = sys.argv[1:]
@@ -93,6 +81,15 @@ for entry in entries:
 with open(dst, "w") as f:
     json.dump(tmux, f)
 PY
+# The one read of the manifest before any upload (#5434): one that cannot be read or merged stops here.
+python3 -I "$REPO/scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields tmux "$WORK_DIR/entries.json"
+for entry in "${ENTRIES[@]}"; do
+  IFS='|' read -r platform version archive sha256 size root <<< "$entry"
+  object_path="harness/runtime/tmux/v${version}/${archive}"
+  echo ">> uploading $archive ($size bytes, sha256 $sha256)"
+  python3 -I "$REPO/scripts/gcs_put_once.py" "$ARCHIVES_DIR/$archive" "gs://${GCS_BUCKET}/${object_path}" --sha256 "$sha256"
+done
+
 # Written over the generation it was read at, and read and merged again when another publish got there first (#5421).
 # Every other key and platform stays as read.
 python3 -I "$REPO/scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields tmux "$WORK_DIR/entries.json"

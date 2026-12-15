@@ -19,14 +19,3 @@ exists() {
   echo "error: could not check $1: $err" >&2
   exit 1
 }
-
-# fetch_manifest <gs url> <dest> <label>: the existing manifest into <dest>; {} only when it is confirmed absent,
-# and any other failure aborts.
-fetch_manifest() {
-  if exists "$1"; then
-    gcloud storage cp "$1" "$2" >/dev/null
-  else
-    echo "   (no existing $3: creating it)"
-    printf '{}' > "$2"
-  fi
-}

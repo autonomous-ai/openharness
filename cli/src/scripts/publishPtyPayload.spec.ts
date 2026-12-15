@@ -122,7 +122,7 @@ describe.skipIf(process.platform === 'win32' || !hasPython)('publish-pty-payload
     const shim = join(root, 'shim')
     mkdirSync(shim)
     const log = join(root, 'gcloud.log')
-    writeFileSync(join(shim, 'gcloud'), `#!/bin/sh\necho "$@" >> '${log}'\nif [ "$2" = ls ]; then echo "ERROR: Reauthentication failed" >&2; exit 1; fi\nexit 0\n`, { mode: 0o755 })
+    writeFileSync(join(shim, 'gcloud'), `#!/bin/sh\necho "$@" >> '${log}'\nif [ "$2" = ls ] || [ "$2" = objects ]; then echo "ERROR: Reauthentication failed" >&2; exit 1; fi\nexit 0\n`, { mode: 0o755 })
     const result = run(root, ['1.2.3', join(root, 'x64'), join(root, 'arm64')], { DRY_RUN: '0', PATH: `${shim}:${process.env.PATH}` })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Reauthentication failed')

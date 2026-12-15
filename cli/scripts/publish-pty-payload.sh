@@ -97,10 +97,10 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
 done
 
 if [ "$DRY_RUN" != 1 ]; then
-  # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
-  # Never back to an older payload: the same zips are skipped, not refused, so this is the check (runtimeManifest.mjs).
-  node "$ROOT/scripts/lib/runtimeManifest.mjs" newer "$WORK/metadata.json" "$PTY_VERSION" pty.win32-x64 pty.win32-arm64
+  # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): a manifest that cannot be read or
+  # merged stops here, and so does a payload older than the published one (the same zips are skipped, not refused).
+  python3 -I "$ROOT/../scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty \
+    "$WORK/entries.json" --not-older "$PTY_VERSION" pty.win32-x64 pty.win32-arm64
   for item in "${UPLOADS[@]}"; do
     IFS='|' read -r zip object size sha <<< "$item"
     echo ">> uploading $zip ($size bytes)"
