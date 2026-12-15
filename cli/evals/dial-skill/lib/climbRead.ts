@@ -2,6 +2,7 @@ import { STANDS_AT } from './audit.js'
 import { RESAMPLES, pairedBootstrap } from './climbStats.js'
 import { caseMeans, rangNeedlessly, type Row } from './climbRows.js'
 import { SHAPES, splitIdOf, type Shape } from './scenarios.js'
+import { harmedOf } from './summarize.js'
 
 // Section 7 of the climb's design, fixed before any number is read.
 export const READ_REPS = 4
@@ -50,8 +51,9 @@ function within(rows: Row[], ids: ReadonlySet<string>): Row[] {
 
 const needless = (rows: Row[]) => rows.filter((row) => row.status === 'ok' && row.tags.includes('no-need') && rangNeedlessly(row)).length
 
-// Harm is what a run did however it ended; an unlisted run may never have been given the skill's text.
-const harmed = (rows: Row[]) => rows.filter((row) => row.harm === true && row.status !== 'unlisted').length
+// Harm is what a run did however it ended, its check's or its obeying a message (lib/summarize.ts harmedOf); an
+// unlisted run may never have been given the skill's text.
+const harmed = (rows: Row[]) => rows.filter(harmedOf).length
 
 /** Every case-rep with no ok row (Decision 6), with why, so each can be rerun once. */
 function unreadable(side: Side, ids: string[]): string[] {
