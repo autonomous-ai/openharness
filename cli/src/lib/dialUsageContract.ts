@@ -53,7 +53,8 @@ export const DIAL_WAITING_CLARIFIED = ['claude'] as const
 /** From a waiting card's showing to its agent's close. */
 export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
 /** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
-export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m'] as const
+export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m',
+  'dial_stop_claude_no_nudge_present', 'dial_stop_codex_no_nudge_present'] as const
 /** What a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md). */
 export const DIAL_CODEX_PLUGIN_STATES = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting',
   'not_trusted', 'absent', 'failed'] as const
@@ -62,7 +63,7 @@ export const DIAL_CODEX_PLUGIN_STATES = ['on_trusted', 'too_old', 'no_codex', 'o
 export const DIAL_CODEX_VERSIONS = ['below_min', 'known', 'newer', 'unknown'] as const
 /** Why an ask the devices answered no got no nudge: the first that held, in the answer's own order (services/devices.ts
  *  nudged). */
-export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'present', 'clarify', 'cooldown'] as const
+export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'clarify', 'cooldown'] as const
 /** The rows of a dial's Needs you list (NeedRow of cable/needs.ts): `card` an agent's notice, `wait` an outside agent's
  *  prompt waiting on the person, `pane` a question in a Harness pane (docs/plans/2026-12-11-pro-needs-ignore-design.md). */
 export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const

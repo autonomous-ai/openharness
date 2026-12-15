@@ -1996,9 +1996,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // from its next card, `over` at that one's end, when the once rule alone still holds. The phase is bounded as the
   // outside hold is (observed.ts holdOn): a block the engine never took (its hook killed at its timeout) starts no
   // continuation, so `asked` is over with no card CONTINUE_QUIET_MS after the yes, or after a done heard since (Codex ends
-  // its turn after its Stop hook), and no continuation lasts past CONTINUE_MAX_MS from the yes. Whether the person is with
-  // a Harness agent at its stop is read from its turn under way, or from the one just ended: Claude Code's reader ends the
-  // turn at end_turn, before its Stop hook runs, and the report comes after that done (lastBegan).
+  // its turn after its Stop hook), and no continuation lasts past CONTINUE_MAX_MS from the yes.
   /** At most this many agents, the oldest out first. */
   const NUDGED_MAX = 64
   /** How long a yes holds the next one back with no prompt of the person's. */
@@ -2048,18 +2046,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     entry.counts = false
     return entry.engine
   }
-  /** The start of each Harness agent's turn that ended, from its done until its next turn's first card or it leaves. */
-  const lastBegan = new Map<string, number>()
-  const noteEnded = (agentId: string, at: number): void => {
-    lastBegan.delete(agentId)
-    lastBegan.set(agentId, at)
-    if (lastBegan.size > NUDGED_MAX) lastBegan.delete(lastBegan.keys().next().value as string)
-  }
-  /** Whether the person is with the agent that stopped. */
-  const presentAtStop = (agentId: string): boolean => {
-    const entry = outside(agentId)
-    return entry ? outsidePresent(entry) : harnessPresent(agentId, began.get(agentId) ?? lastBegan.get(agentId))
-  }
 
   /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. */
   const announced = (agentId: string, tier: Tier): void => {
@@ -2085,7 +2071,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       else latestUpdate.delete(event.agentId)
       if (!began.has(event.agentId)) {
         began.set(event.agentId, Date.now())
-        lastBegan.delete(event.agentId)
         // A Harness agent's turn marks: an outside agent's are its prompts (port.observed).
         if (!outside(event.agentId)) {
           clearRang(event.agentId)
@@ -2099,8 +2084,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const fields = stats.take(event.agentId)
       const at = began.get(event.agentId)
       if (!event.subagent) nudgeOver(event.agentId)
-      // Its Stop hook's report comes after this done (presentAtStop).
-      if (at !== undefined && !outside(event.agentId)) noteEnded(event.agentId, at)
       began.delete(event.agentId)
       ended.set(event.agentId, { durationS: at === undefined ? null : Math.round((Date.now() - at) / 1000),
         stats: { testsPassed: fields.testsPassed, testsFailed: fields.testsFailed, commits: fields.commits } })
@@ -2640,21 +2623,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── a second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ───────────────────────
   //
   // `harness device claude stop` and `codex stop` report each stop of a session whose dial skill is on, and whether its
-  // answer's tail asks the person something. An ask gets a yes only when the spec's four conditions hold: a dial attached,
-  // the skill on, no notice rung in this turn, the person not with the agent. The skill being on is the hook's to read,
-  // as only it knows its session's home (decision 4). A report that does not ask only releases the stop the observed
-  // source holds for it: every stop sends one, so its end need not wait out the grace (decision 18). An agent said yes to
-  // is not stopped again until the once rule ends (nudgedAgents).
-  const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
+  // answer's tail asks the person something. An ask gets a yes only when the spec's three conditions hold: a dial attached,
+  // the skill on, no notice rung in this turn; whoever is with the agent (Ken, 2026-12-15, #5489). The skill being on is
+  // the hook's to read, as only it knows its session's home (decision 4). A report that does not ask only releases the
+  // stop the observed source holds for it: every stop sends one, so its end need not wait out the grace (decision 18). An
+  // agent said yes to is not stopped again until the once rule ends (nudgedAgents).
+  const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'nudged'], log)
   /** The tally's word for each reason a no held: Clarify's turn and the once rule read as nudged, as they did. */
-  const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', present: 'present', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
+  const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
   /** Whether that agent's ask gets a second look. Each ask is counted with whether its agent rang as the answer reads it
    *  (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
   const askedYes = (engine: NudgeAsk['engine'], agentId: string): boolean => {
     const rang = rangThisTurn.has(agentId)
     // The first reason that held, read once in the answer's own order: it is both the answer and the no's count, so the
     // count changes no answer.
-    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang' : presentAtStop(agentId) ? 'present'
+    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang'
       // Clarify's turn gets none (Diego, 2026-12-01): an agent asked to ask again in its own app is not pushed to ring. By its
       // caller, as its notice: one a Harness pane holds is nudged.
       : observed?.clarifyLook(agentId) ? 'clarify' : nudgeOf(agentId) ? 'cooldown' : null
@@ -4147,7 +4130,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
