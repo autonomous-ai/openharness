@@ -130,6 +130,23 @@ int main(void)
     assert(cr_panic_began(&p, 0, 7, 0x48000000u, 0x500d2004u, 0, 1u));
     assert(!p.began[0] && !p.bus && !p.usj_reset);
 
+    // usj.reset across the reset (#4851): the record the hook writes is all the next boot has (RTC memory survives the
+    // LP watchdog's reset, its bytes as they were). That boot finds it valid and speaks the kind, the fault and its PC,
+    // in the lines the daemon writes to its dial log.
+    {
+        crash_record_t hook;
+        cr_init(&hook);
+        assert(cr_panic_began(&hook, 0, 5, 0x480075d6u, 0x500d2000u, 0x4ff23b64u, 1u));
+        crash_record_t after;
+        memcpy(&after, &hook, sizeof after);   // the reset: nothing but the bytes carries over
+        assert(cr_valid(&after) && after.usj_reset);
+        cr_format(&after, out, sizeof out);
+        assert(strstr(out, "crumbs: usj.reset: a fault in the USB-Serial-JTAG block reset the Pro at once"));
+        assert(strstr(out, "a load access fault on address 0x500d2000 at pc 0x480075d6; core 1 at pc 0x4ff23b64\n"));
+        assert(strstr(out, "crumbs: bus timeout at the panic: core 0 AHB\n"));
+        assert(!strstr(out, "stopped before"));
+    }
+
     r.npc = CR_PCS + 1;
     assert(!cr_valid(&r));
 
