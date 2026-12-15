@@ -346,6 +346,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "max_render: %s is not on the glass\n", name);
         return 1;
     }
+    // Each page in the state its name says, so the golden never records another.
+    static const struct { const char *name; max_state_t state; } states[] = {
+        {"page-working", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE}, {"page-needs", MAX_STATE_NEEDS},
+        {"page-failed", MAX_STATE_FAILED},   {"page-resting", MAX_STATE_RESTING},
+    };
+    for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++)
+        if (!strcmp(name, states[i].name) && screen.cell_state[0] != states[i].state) {
+            fprintf(stderr, "max_render: %s is not in its state\n", name);
+            return 1;
+        }
     if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
         fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
         return 1;

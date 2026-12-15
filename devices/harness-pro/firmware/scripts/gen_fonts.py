@@ -63,7 +63,7 @@ FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 # The Harness Max's faces: (symbol, font file, size, cut, extras). A cut face draws a fixed word and keeps only its
 # letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_36 and mx_sb_32 draw a card's text (the detail line,
 # the activity, the daemon's hint), so they bake A3.
-MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names (the daemon's), Not connected
+MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names, clock and long spinner words, Not connected
              ('mx_sb_48', 'Inter-SemiBold.ttf', 48, 'No agents yet', CONSOLE_EXTRA),
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names

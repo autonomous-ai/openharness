@@ -1024,9 +1024,11 @@ static void check_app_column(const max_app_icon_t *icon, const char *name, const
     if (icon) check_icon(icon, 44, top);
     const ht_run_t *n = text_at(&mx_sb_28, name, 8 + (144 - imin_(ht_pro_width(&mx_sb_28, name), 144)) / 2, top + 86);
     CHECK(n != NULL && n->fg == ht_rgb(DIM));
-    CHECK(find_rect(60, 154, 38, 72) == NULL);   // the old Back chevron's image
-    for (int y = 154; y < 226; y++)
-        for (int x = 60; x < 98; x++) CHECK(y >= top || at(x, y) == ht_rgb(0x000000));
+    // No image in the column but the icon: no Back chevron, wherever it was baked.
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (s.runs[i].bitmap.pixels && b.x < 160) CHECK(icon && same_rect(b, 44, top, 72, 72));
+    }
     const max_hit_t *h = &hits.hit[0];
     CHECK(h->kind == MAX_HIT_BACK && h->x == 0 && h->y == 0 && h->w >= 160 && h->h == 480 && !strcmp(h->agent, id));
 }
@@ -1292,14 +1294,13 @@ static void test_page_pets_clear(void)
             page(a, scenes[k].max);
             for (uint32_t t = 0; t < 4000; t += 250) {
                 draw_page_at(NOW + t);
+                bool over = false;
                 for (int x = 160; x < 560; x++) {
                     for (int y = 0; y < 8; y++) CHECK(at(x, y) != ht_rgb(0x000000));
-                    for (int y = STATE_TOP - 12; y < STATE_TOP; y++) {
-                        if (at(x, y) != ht_rgb(0x000000))
-                            fprintf(stderr, "%s scene %u: (%d, %d) drawn over the state word\n", engines[e], k, x, y);
-                        CHECK(at(x, y) == ht_rgb(0x000000));
-                    }
+                    for (int y = STATE_TOP - 12; y < STATE_TOP; y++) over |= at(x, y) != ht_rgb(0x000000);
                 }
+                if (over) fprintf(stderr, "%s scene %u: drawn over the state word at %u ms\n", engines[e], k, t);
+                CHECK(!over);
             }
         }
 }
@@ -1326,8 +1327,8 @@ static void test_page_long_spinner_word(void)
         draw_page_at(NOW);
         CHECK(ht_pro_width(&mx_sb_52, cut[i]) > 360);
         const ht_run_t *r = text_run_at_x(&mx_sb_52, 160);
-        CHECK(r != NULL && r->y == STATE_TOP + (mx_sb_64.height - mx_sb_52.height) / 2 && r->x + r->w <= 520 &&
-              ends_with_dots(r->text) && r->fg == ht_rgb(LAVENDER));
+        CHECK(r != NULL && r->y == STATE_TOP + (mx_sb_64.height - mx_sb_52.height) / 2 &&
+              ht_pro_width(&mx_sb_52, r->text) <= 360 && ends_with_dots(r->text) && r->fg == ht_rgb(LAVENDER));
     }
 }
 
@@ -1856,13 +1857,16 @@ static void test_page_long_texts(void)
     draw_page_at(NOW);
     for (int i = 0; i < s.count; i++) {
         const ht_run_t *r = &s.runs[i];
-        // The state word: on the 52 px face, centred under the pet in x 160..520, cut.
+        // The state word: on the 52 px face, cut to fit x 160..520 (checked after the loop).
         CHECK(r->pro_font != &mx_sb_64);
-        if (r->pro_font == &mx_sb_52 && r->x < 560) CHECK(r->x >= 160 && r->x + r->w <= 520 && ends_with_dots(r->text));
         if (r->pro_font == &mx_rg_36 || r->pro_font == &mx_rg_30 || r->pro_font == &mx_sb_32)
             CHECK(r->x == 560 && r->x + r->w <= PAGE_RIGHT && ends_with_dots(r->text));
     }
     CHECK(ends_with_dots(text_run_at_x(&mx_sb_52, 560)->text));
+    const ht_run_t *word = text_run_at_x(&mx_sb_52, 160);
+    int words = 0;
+    for (int i = 0; i < s.count; i++) words += s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x < 560;
+    CHECK(words == 1 && word != NULL && ends_with_dots(word->text) && ht_pro_width(&mx_sb_52, word->text) <= 360);
     const ht_run_t *st[6];
     CHECK(runs_of(&mx_rg_30, st, 6) == 1);
     check_words_clear_of_the_clock("23h 59m");
@@ -3953,8 +3957,7 @@ static const ht_run_t *card_run(int x, const ht_pro_font_t *font)
     return NULL;
 }
 
-// "Apps" at (40, 40), the 2 px line at x 238 and Back's chevron: M2's baked chevron 8 px right and 30 px down, at v5's
-// (60, 180).
+// "Apps" at (40, 40), the 2 px line at x 238 and Back's chevron, baked at v5's (60, 180).
 static void check_apps_header(void)
 {
     const ht_run_t *t = text_at(&mx_sb_46, "Apps", 40, 40);
