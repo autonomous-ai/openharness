@@ -93,6 +93,8 @@ export interface Row {
   cloud?: CloudMeta
   /** Why its launch started nothing (`failureOf`). Absent when it did not fail. */
   failure?: Failure
+  /** The line of the dialog its screen shows, waiting on the person (#5479). Absent when it shows none, or was not read. */
+  needsYou?: string
 }
 
 export interface Failure { error: string; detail: string | null }

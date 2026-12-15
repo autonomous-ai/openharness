@@ -117,6 +117,8 @@ describe('harness ps', () => {
   it('lists the harnesses here: who you are, state, who started each, and what each is about', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('kid', { activity: { state: 'working' } }), frame('sh', { engine: 'terminal' })]
+    // ps reads each live screen (#5479): kid's says what its frame does.
+    d.screens.set('kid', ['working'])
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
@@ -131,6 +133,7 @@ describe('harness ps', () => {
   it('ends an agent\'s ps with Next: read its idle one, wait for its busy ones, or start one', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('a'), frame('b', { activity: { state: 'working' } }), frame('c', { status: 'stopped' }), frame('theirs')]
+    d.screens.set('b', ['working'])
     const h = harness(d)
     for (const kid of ['a', 'b', 'c']) started(h.ledger, 'lead', kid)
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
