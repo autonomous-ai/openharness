@@ -135,39 +135,48 @@
 #define MIC_H 36
 #define MIC_GAP 14
 
-// The Needs you card (spec Part (b); v5's needs, choices and permission frames).
+// The Needs you card (spec Part (b); v5's needs, choices and permission frames; Diego's edits, #5458).
 #define CARD_PET_X 168
 #define CARD_FEET 360
 #define CARD_PET_ROOM 300  // the pet, its "?" too, rises no higher than y 60
 #define CARD_NAME_X 340
 #define CARD_NAME_Y 40
-#define CARD_NAME_W 620
-#define CARD_ICON_Y 104    // the 44 px app icon at x 340, the app's name after it
-#define CARD_APP_X 398
-#define CARD_APP_Y 108
-#define CARD_APP_W 560
+#define CARD_NAME_W 620    // the agent's name; its app's icon and name follow on the same line, at the same size
+#define CARD_APP_GAP 24
+#define CARD_ICON_GAP 12
+#define CARD_ROW_RIGHT 1410   // the name's line and the letter end here, 40 px short of the buttons
+// The card's ✕: 70 % of Talk's 96 px disc, in the corner; its touch box stays at least the 96 px square the old ✕
+// drew, and ends 24 px above Reply's, so a near miss of either hits nothing.
+#define CARD_CLOSE 68
+#define CARD_CLOSE_X 1834
+#define CARD_CLOSE_Y 22
+#define CARD_CLOSE_HIT_X 1792   // x 1792..1920, y 0..112
+#define CARD_CLOSE_HIT_H 112
 #define LETTER_X 340
-#define LETTER_W 940
-#define LETTER_TOP 168     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
+#define LETTER_W (CARD_ROW_RIGHT - LETTER_X)
+#define LETTER_TOP 120     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
 #define LETTER_SHOW 4      // a line is drawn once 4 px of it are in the window (ph_need_text.c)
 #define LETTER_FADE 28
-#define BUTTON_X 1330
+#define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890, as wide as before
 #define BUTTON_W 440
 #define BUTTON_H 120
 #define BUTTON_R 28
-#define REPLY_Y 144
-#define REPLY_ALONE_Y 200
-#define CLARIFY_Y 288
+#define REPLY_Y 136        // 24 px under the ✕'s touch box
+#define REPLY_ALONE_Y 208
+#define CLARIFY_Y 280
 #define DIM_PCT 40         // a button that takes no tap: every colour 40 % over the ground (ph_need.c)
 #define ANSWER_Y 210
 #define TAP_Y 264
 #define KN_Y 424
 #define OPEN_X 330         // the text opens the agent's app; with no buttons the whole card does
-#define OPEN_Y 150
-#define OPEN_W 960
+#define OPEN_Y 110
+#define OPEN_W 1090        // to x 1420, 30 px short of the buttons
 #define OPEN_H 300
-#define OPEN_ALL_W 1450
+#define OPEN_ALL_W 1450    // to x 1780, short of the ✕'s touch box
 #define OPEN_ALL_H 330
+#define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
+#define OPEN_EDGE_Y 136    // `Answer in <app>` ends
+#define OPEN_EDGE_H 304
 // The bell, while a card waits, on the Overview and No agents yet: at the app column's foot, level with the cells'
 // chips (#5353's placement C).
 #define BELL_DISC_X ((COLUMN_LINE_X - BELL_DISC) / 2)   // the 72 px disc: a 2 px rim round the card
@@ -264,8 +273,8 @@
 #define SHOWN_PAD 24
 
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
-// main/CMakeLists.txt), five lines of 48 px, four under a line.
-_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW_LINE == 192,
+// main/CMakeLists.txt), six lines of 48 px, five under a line (#5458).
+_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 288 && HT_NEEDS_WINDOW_LINE == 240,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
@@ -329,6 +338,13 @@ static uint8_t cross_alpha[CLOSE_CROSS * CLOSE_CROSS];
 static const int16_t cross_seg[][4] = {{P(1838), P(62), P(1858), P(82)}, {P(1858), P(62), P(1838), P(82)}};
 static stroke_t close_cross = {cross_seg, 2, P(4), INK,
                                1835, 59, CLOSE_CROSS, CLOSE_CROSS, cross_px, cross_alpha, false};
+// The card's ✕, 70 % of Talk's: 3 px ink strokes (1861, 49)-(1875, 63) and (1875, 49)-(1861, 63), on its disc's centre.
+#define CARD_CROSS 20
+static uint16_t card_cross_px[CARD_CROSS * CARD_CROSS];
+static uint8_t card_cross_alpha[CARD_CROSS * CARD_CROSS];
+static const int16_t card_cross_seg[][4] = {{P(1861), P(49), P(1875), P(63)}, {P(1875), P(49), P(1861), P(63)}};
+static stroke_t card_cross = {card_cross_seg, 2, P(3), INK,
+                              1858, 46, CARD_CROSS, CARD_CROSS, card_cross_px, card_cross_alpha, false};
 // The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.25 px, its curves BELL_STEPS chords each
 // (bell_path), in a box from (58, 388), 6 and 4 px into the bell's square: the outline spans (60.3, 390.5)..(91.7,
 // 426.5), grown by half the width and the ramp. Tied to BELL_X and BELL_Y, so a moved disc moves the box with it.
@@ -1241,8 +1257,12 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     const ht_need_t *row = ht_needs_page(n);
     hits->band_x0 = MAX_BAND_CARD_X0;
     hits->band_x1 = MAX_BAND_CARD_X1;
-    close_button(s);
-    add_hit(hits, MAX_HIT_NEED_ASIDE, CLOSE_HIT_X, 0, HT_WIDTH - CLOSE_HIT_X, CLOSE_HIT_H, row ? row->id : "");
+    // The card's ✕: its smaller disc and cross, the touch box round them.
+    ht_pro_rect_aa(s, CARD_CLOSE_X, CARD_CLOSE_Y, CARD_CLOSE, CARD_CLOSE, CARD_CLOSE / 2, ht_rgb(RIM));
+    ht_pro_rect_aa(s, CARD_CLOSE_X + 2, CARD_CLOSE_Y + 2, CARD_CLOSE - 4, CARD_CLOSE - 4, CARD_CLOSE / 2 - 2, ht_rgb(CARD));
+    stroke(s, &card_cross);
+    add_hit(hits, MAX_HIT_NEED_ASIDE, CARD_CLOSE_HIT_X, 0, HT_WIDTH - CARD_CLOSE_HIT_X, CARD_CLOSE_HIT_H,
+            row ? row->id : "");
     if (!row) return UINT32_MAX;   // no page: the feed closes the card, and ✕ until it does
 
     uint32_t next = UINT32_MAX;
@@ -1260,17 +1280,22 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     pod_model_need_who(m, row, &who, &engine);
     next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, PET_ZOOM8,
                                 now_ms));
-    ht_pro_text(s, CARD_NAME_X, CARD_NAME_Y, CARD_NAME_W, &mx_sb_44, ht_rgb(INK), who);
-    // The held agent's host gives the icon and the app's name, so the two agree; where to answer names it only when no
-    // host can: the daemon's where may be "the app" (a card that names who asks) or another app (decision 8: no age).
+    // The run's width is what of the name it drew, cut to CARD_NAME_W: the app follows that.
+    const int drawn =
+        ht_pro_text(s, CARD_NAME_X, CARD_NAME_Y, CARD_NAME_W, &mx_sb_44, ht_rgb(INK), who) ? s->runs[s->count - 1].w : 0;
+    // The app on the name's line, at its size (#5458): the held agent's host gives the icon and the app's name, so the
+    // two agree; where to answer names it only when no host can: the daemon's where may be "the app" (a card that
+    // names who asks) or another app (decision 8: no age).
     const pod_agent_t *a = pod_model_find(m, row->agent);
     const max_app_icon_t *icon = a ? max_app_icon_44(a->host) : NULL;
+    int x = CARD_NAME_X + drawn + CARD_APP_GAP;
     if (icon) {
         const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
-        ht_pro_image(s, CARD_NAME_X, CARD_ICON_Y, &b);
+        ht_pro_image(s, x, CARD_NAME_Y + (mx_sb_44.height - icon->size) / 2, &b);
+        x += icon->size + CARD_ICON_GAP;
     }
     const char *app = a && a->host[0] ? pod_host_name(a->host) : row->where[0] ? row->where : NULL;
-    if (app) ht_pro_text(s, icon ? CARD_APP_X : CARD_NAME_X, CARD_APP_Y, CARD_APP_W, &mx_rg_30, ht_rgb(DIM), app);
+    if (app && x < CARD_ROW_RIGHT) ht_pro_text(s, x, CARD_NAME_Y, CARD_ROW_RIGHT - x, &mx_sb_44, ht_rgb(DIM), app);
 
     // Off with no link, or while a send of any page is on its way.
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
@@ -1300,6 +1325,7 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_W, OPEN_H, row->id);
     } else {
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_ALL_W, OPEN_ALL_H, row->id);
+        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_EDGE_X, OPEN_EDGE_Y, HT_WIDTH - OPEN_EDGE_X, OPEN_EDGE_H, row->id);
     }
     return next ? next : 1;
 }
