@@ -719,3 +719,16 @@ The leader approved the plan and decided the three open calls:
    never ran), the line is "gh failed. Run the same gh command yourself to see why.", as its own kind.
 
 Code starts after #5425 merges (Task 1, Step 0 rebases onto it).
+
+## After Task 1 (builder's calls, 2026-12-15)
+
+- **`{folder}`** is in `Fill` (Task 1). Each later task now carries it:
+  - Task 2's slot test lists all seven slots.
+  - Task 4's table and its "Words that change" rows for `command.ts:229` and `:251` keep `…temporary folder ({folder}) first; {path} is not in it.` (and its write-to-a-file twin). Those two sites drop no detail.
+  - Task 14's `fillOf` maps `folder` with `SHOWN_LONG_MAX`.
+- **`{names}`, Task 5:**
+  - Every candidate is cleaned and capped on its own first, through `shownPart(name, 80)`.
+  - The list shows at most 10 names, then `…and N more`, where N is a number.
+  - The joined list is built so that it never needs `SHOWN_LONG_MAX` to cut it: 10 × 80 characters plus separators is under 1024. The `…and N more` tail therefore always survives.
+  - Tests: a list of 11 or more names, and a candidate over 80 characters.
+  - This replaces `AMBIGUOUS_SHOWN = 6` and its `or N more`.
