@@ -6,6 +6,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { bearer, cleanUrl, ConnectorError, MAX_BYTES, type Client, type Store, type Token } from './store.js'
+import { answerLog } from './answered.js'
 
 const TIMEOUT_MS = 15_000
 export const SIGN_IN_MS = 300_000
@@ -119,9 +120,12 @@ class Callback {
   private done!: () => void
   readonly finished = new Promise<void>(resolve => { this.done = resolve })
   constructor(readonly server: Server, readonly port: number) {
+    const answered = answerLog('callback')
     server.on('request', (request, response) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname !== '/callback') { response.writeHead(404).end(); return }
+      // A browser asks for the page's icon too: no content, not an error. Any other address is answered and logged.
+      if (url.pathname === '/favicon.ico') { response.writeHead(204).end(); return }
+      if (url.pathname !== '/callback') { answered(404, 'no route'); response.writeHead(404).end(); return }
       this.result = Object.fromEntries(url.searchParams)
       const ok = 'code' in this.result
       const page = '<!doctype html><meta charset=utf-8><title>Harness</title>'
