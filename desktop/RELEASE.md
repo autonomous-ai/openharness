@@ -85,8 +85,10 @@ place.
 - **An existing install** moves to it on its next CLI update, when its managed Node is below the pin
   (`ensureNodeFollowsPin`, `cli/src/lib/runtimeInstall.ts`). The new Node is unpacked beside the old one, the
   build's canary runs on it, and the build comes up on it on that update's probation. A daemon that does not
-  come up there goes back to the old Node and build (`rolled-back`), and that Node is not tried again until the
-  pin moves. It never moves down, and never touches a Node outside `~/.harness/runtime`.
+  come up there goes back to the old Node and build (`rolled-back`). A rollback cannot tell the build from the
+  Node, so that Node gets one more try with the next CLI release; after a second rollback it is held until the
+  pin moves. A Node the build does not run on (`does-not-run`) is held at once. The log says each try and hold in
+  one line, `[update] node-try: <pin>, try <n> of 2` or `node-held`. It never moves down, and never touches a Node outside `~/.harness/runtime`.
 - **So publish the runtime first, then the CLI.** A Node pin with no CLI release after it waits for the next one.
 
 `harness status` names why a daemon is still below the pin, and the product health counts say how many are on

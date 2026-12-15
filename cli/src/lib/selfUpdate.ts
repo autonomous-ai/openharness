@@ -599,7 +599,8 @@ function nameNode(node: string, platform: NodeJS.Platform): void {
  * `current-node` back on [previous], the Node the daemon ran on before it was moved to the one named now, which what
  * starts the daemon next reads (the master's re-execution onto the build put back; on Windows, harness-launch.exe):
  * a rolled-back update ('rolled-back'), or a master whose lean bundle did not answer on the new Node ('does-not-run',
- * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and not moved to again (`startSelfUpdater`);
+ * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and moved to again only after a rollback,
+ * once (`startSelfUpdater`, NODE_TRIES);
  * except for 'cannot-switch' (a master that cannot re-execute at all), which blames no Node. Only a Node inside the
  * managed runtime, as `managedNodePath` trusts; nothing when it is already the one named. Returns [previous] once
  * named, else null, and says so in one line with [reason].
@@ -781,8 +782,8 @@ export function startSelfUpdater(opts: {
    * on it (on macOS and Linux `startMasterFromBundle`, ../masterProcess.ts, re-executes onto `current-node`; on Windows
    * harness-launch.exe reads it), and a rollback puts it back (`restore`). A build that is not staged leaves the next
    * start on the Node the daemon runs on. A build that runs on that Node and not on the new one is staged without the
-   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again
-   * (`failedNode`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way. The pin it
+   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again,
+   * but for one more try after a rollback (`failedNode`, `nodeTries`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way. The pin it
    * saw is recorded for every outcome (`nodePin`).
    * `running`: the Node this daemon runs on, which the pending note names for a rollback to go back to.
    * Left out, the Node is left as it is.
