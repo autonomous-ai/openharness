@@ -68,7 +68,6 @@ and **Browser**. Technical documentation may still call the terminal interface a
 | **Store** | The catalog of reusable harnesses and viewers. | Install a harness from the Store. |
 | **Conversation** | An agent's conversation history, including histories started outside Harness. | Provider usage counts native conversations. |
 | **Recorded run** | A saved demonstration of a harness doing work. | Watch the recorded run in the Store. |
-| **Hachi** | The person's own harness for starting and following their other harnesses: their Claude Code or Codex, in the first tab, behind Settings ▸ Experimental. A proper name: never "the Hachi", never "Hachi agent" in copy. System name: `hachi` (experiment, keymap `hachi.open`, package `autonomous/hachi`). | Ask Hachi to fix the flaky test and have Codex review it. |
 
 Use lowercase *harness* and *tab* in ordinary sentences. The action and context
 distinguish the two uses of *harness*: install or update a package in the Store;
@@ -102,7 +101,6 @@ task form.
 | Author a reusable Store package | **Create Harness** |
 | Start the bundled agent from the installed OS home | **Start OpenCode** |
 | Set up wireless networking | **Connect to Wi-Fi** |
-| Open Hachi's tab | **Open Hachi** (palette, ⇧⌘H) |
 
 **Auto-approve** under the Cmd-N box keeps its name: it is what an agent may do
 on the computer. Its field name in code (`autoApprove`) stays as it is.
