@@ -417,7 +417,7 @@ describe('Agent Messages\' mailbox', () => {
     t.tick(LIMITS.expiry - 1)
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })
     expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
     expect(news.state).toBe('queued')
     expect(t.inbox.waiting('%3', news.key)).toBe(true)
@@ -430,7 +430,7 @@ describe('Agent Messages\' mailbox', () => {
     t.tick(LIMITS.expiry)
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped' })
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped.' })
   })
 
   it('never ends a delivery while a typed attempt is in flight', () => {
@@ -448,7 +448,7 @@ describe('Agent Messages\' mailbox', () => {
     t.event(attempt, 'rejected', 'team_waiting_user')
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })
     expect(t.mailbox.canWrite(attempt)).toBe(false)
     expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
   })
@@ -469,7 +469,7 @@ describe('Agent Messages\' mailbox', () => {
     t.claim('%3', taken)
     t.mailbox.start()
     t.mailbox.stop()
-    expect(t.statuses).toEqual([expect.objectContaining({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })])
+    expect(t.statuses).toEqual([expect.objectContaining({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })])
     expect(new MessageStore(join(root, 'state')).state.local.find((d) => d.key === key)).toMatchObject({ state: 'failed' })
     expect(t.inbox.waiting('%3', key)).toBe(false)
     expect(t.delivered).toEqual([])
@@ -489,7 +489,7 @@ describe('Agent Messages\' mailbox', () => {
     // At 7 days to the ms, it ends.
     t.tick(1)
     t.mailbox.pump()
-    expect(delivery).toMatchObject({ state: 'failed', reason: 'Not delivered in 7 days: its harness is stopped' })
+    expect(delivery).toMatchObject({ state: 'failed', reason: 'Not delivered in 7 days: its harness is stopped.' })
   })
 
   it('on start and on a new core: every attempt in flight goes back to the hook; finished deliveries are kept a day', () => {

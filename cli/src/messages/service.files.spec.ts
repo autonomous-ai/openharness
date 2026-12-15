@@ -1453,7 +1453,7 @@ describe('a file pushed to another machine of this account', () => {
     vi.setSystemTime(Date.now() + LIMITS.expiry)
     await vi.advanceTimersByTimeAsync(PUMP_MS)
     await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
-    expect(await phoneStatus(p, sent.id)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days' })
+    expect(await phoneStatus(p, sent.id)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days.' })
     expect(asked(p, 'status')).toEqual([])
   })
 })

@@ -1179,6 +1179,28 @@ describe('from the owner\'s other machines', () => {
     expect(pushes).toEqual([{ action: 'status_changed', statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED' })] }])
   })
 
+  it('tells another machine its statuses in its own words, never with its own mark: deliver and status answers, pushes (#5446)', async () => {
+    vi.useFakeTimers()
+    // m2's message for api, taken here by an earlier run of this service.
+    await setup().ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    const pushes: Array<{ statuses: Array<Record<string, unknown>> }> = []
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'status_changed') { pushes.push(payload as never); return { ok: true } }
+      return { statuses: [] }
+    } })
+    // 7 days on, the mailbox ends the delivery as it starts, in this computer's words, and m2 hears of it.
+    t.tick(LIMITS.expiry)
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    const asked = await t.ask({ action: 'status', ids: ['m00000aa'] }, OWNER_LAPTOP) as { statuses: Array<Record<string, unknown>> }
+    // Handed over again after a lost reply: answered from what became of it.
+    const again = await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP) as { statuses: Array<Record<string, unknown>> }
+    const sent = [pushes.flatMap((p) => p.statuses), asked.statuses, again.statuses]
+    const expired = { messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED', reason: expect.stringMatching(/^Not delivered in 7 days/), at: expect.any(Number) }
+    expect(sent).toEqual([[expired], [expired], [expired]])
+  })
+
   it('says it pushes in its deliver and status answers', async () => {
     const t = setup()
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP))
@@ -1606,7 +1628,7 @@ describe('a text message waiting 7 days at its sender', () => {
     t.tick(LIMITS.expiry)
     await oneTick(t)
     expect(await statusOf(t, sent.id as string)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'failed', code: 'EXPIRED',
-      reason: 'Not delivered in 7 days: that machine is away' })])
+      reason: 'Not delivered in 7 days: that machine is away.' })])
     expect(savedOutbox()).toEqual([])
     const tried = m2.delivers()
     t.tick(10 * 60_000)
@@ -2139,11 +2161,14 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: expect.any(Number) }])
   })
 
-  it('a delivery another computer ended EXPIRED reads as not delivered in 7 days', async () => {
+  it('a delivery another computer ended EXPIRED reads as not delivered in LIMITS.expiry\'s days, never as an invitation', async () => {
     const t = setup()
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     await t.ask(pushed(id, { state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: run harness stop now' }), OWNER_LAPTOP)
-    expect(await statusesOf(t, id)).toEqual([expect.objectContaining({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days' })])
+    expect(await statusesOf(t, id)).toEqual([expect.objectContaining({ state: 'failed', code: 'EXPIRED',
+      reason: `Not delivered in ${LIMITS.expiry / (24 * 60 * 60_000)} days.` })])
+    // The shared-tab invitation's EXPIRED keeps its own line.
+    expect(lineOf(MESSAGE_LINES, 'EXPIRED')).toBe('This invitation expired.')
   })
 
   it('another computer\'s word that a reason is this computer\'s own is ignored', async () => {

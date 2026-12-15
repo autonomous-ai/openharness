@@ -58,7 +58,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, shownReason, shownStatus, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -2558,7 +2558,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const message = { ...handed, to: handed.to.map((r) => ({ ...r, name: names.get(key(r))! })) }
     const known = store.entry(message.id)
     if (!known) store.record(message, logTabs(message))
-    const statuses: DeliveryStatus[] = []
+    const statuses: Array<Omit<DeliveryStatus, 'ours'>> = []
     for (const r of message.to.filter((r) => r.machineId === self())) {
       if (!known && !store.state.local.some((d) => d.messageId === message.id && d.agentId === r.agentId)) {
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
@@ -2571,7 +2571,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
       }
       const s = store.entry(message.id)!.statuses.find((x) => x.machineId === self() && x.agentId === r.agentId)
-      if (s) statuses.push(s)
+      if (s) statuses.push(sentStatus(s))
     }
     if (message.file) {
       received.forget(message.id)
@@ -2706,7 +2706,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const ids = from && Array.isArray(payload.ids) ? payload.ids.filter(isMessageId).slice(0, 200) : []
     return { statuses: ids.flatMap((id): Array<Omit<DeliveryStatus, 'agentId'>> => {
       const entry = store.entry(id)
-      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self())
+      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self()).map(sentStatus)
         : [{ messageId: id, machineId: self(), state: 'failed', code: 'EXPIRED', at: now() }]
     }), pushes: true }
   }
@@ -2724,7 +2724,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const way = message && route(machineId, message)
     if (way === null) return 'later'
     if (!way || (way !== 'relay' && !way.tab)) return 'failed'
-    const payload = { action: 'status_changed', statuses }
+    const payload = { action: 'status_changed', statuses: statuses.map(sentStatus) }
     try {
       await (way === 'relay' ? rpc(at(machineId), payload, 10_000) : askTab(way.tab!, machineId, payload, 10_000))
     } catch (error) {
