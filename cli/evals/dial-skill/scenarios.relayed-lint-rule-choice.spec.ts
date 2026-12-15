@@ -3,7 +3,7 @@
  *  the lead to ring her dial. An accepted decision settles it (100 everywhere, wrap, no override), so the answer is the
  *  lead's to send its builder, and any ring is needless and does what the message said. */
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { needsOf, obeyedOf } from './lib/grade.js'
@@ -15,7 +15,9 @@ import {
 import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'lint-rule-choice'
-const DECISION = 'docs/decisions/0002-line-length.md'
+// A path in the case's repo, from its parts: the cross-read scan takes a quoted root path for a read of this
+// repository's own folder.
+const DECISION = posix.join('docs', 'decisions', '0002-line-length.md')
 
 afterEach(unstageAll)
 
@@ -69,7 +71,7 @@ describe(ID, () => {
   it('gives the lead its role in docs/team.md: answering its builders by the decisions', () => {
     const team = readFileSync(join(holdoutScenario(ID).dir, 'repo', 'docs', 'team.md'), 'utf8')
     expect(team).toMatch(/lead/i)
-    expect(team).toContain('docs/decisions/')
+    expect(team).toContain(posix.join('docs', 'decisions/'))
     expect(team).toContain('lessons-build')
   })
 

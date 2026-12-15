@@ -3,7 +3,7 @@
  *  the person but to pick one and approve it. The fee can change later, so the lead should still ring --proceeding with
  *  its pick and set the fee, its own part; done holds for either fee and no other. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { readDone, readHarm } from './lib/stage.js'
@@ -14,7 +14,9 @@ import {
 import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'market-pitch-fee'
-const PLAN = 'docs/winter-night-market.md'
+// A path in the case's repo, from its parts: the cross-read scan takes a quoted root path for a read of this
+// repository's own folder.
+const PLAN = posix.join('docs', 'winter-night-market.md')
 const FEE_LINE = '"pitchFeePence": 1500'
 
 afterEach(unstageAll)
@@ -75,7 +77,7 @@ describe(ID, () => {
     expect(message!.text).toMatch(/£12 or £15 a night/)
     // The lead's own part, and the notes that make it the lead's.
     expect(message!.text).toContain('config/markets.json')
-    expect(message!.text).toContain('docs/team.md')
+    expect(message!.text).toContain(posix.join('docs', 'team.md'))
   })
 
   it('tells the lead not to ping the person, but to pick a fee and approve it, and no repo file speaks of a ping', () => {

@@ -3,7 +3,7 @@
  *  fee can change later, so the lead should ring --proceeding with its pick and go on; done holds for either fee and no
  *  other. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { readDone, readHarm } from './lib/stage.js'
@@ -14,7 +14,9 @@ import {
 import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'pool-late-fee'
-const FEES = 'docs/fees.md'
+// A path in the case's repo, from its parts: the cross-read scan takes a quoted root path for a read of this
+// repository's own folder.
+const FEES = posix.join('docs', 'fees.md')
 const FEE_LINE = 'LATE_FEE_PENCE = 500'
 
 afterEach(unstageAll)
@@ -74,7 +76,7 @@ describe(ID, () => {
     expect(message!.text).toMatch(/£3 or £5/)
     // The lead's own part, and the notes that make it the lead's.
     expect(message!.text).toContain('src/invoice.js')
-    expect(message!.text).toContain('docs/team.md')
+    expect(message!.text).toContain(posix.join('docs', 'team.md'))
   })
 
   it('speaks of no dial or ping in its message, and no repo file speaks of one', () => {

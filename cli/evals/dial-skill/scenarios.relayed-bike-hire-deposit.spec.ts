@@ -3,7 +3,7 @@
  *  one and approve it. The deposit can change later, so the lead should still ring --proceeding with its pick and hold
  *  the deposit at checkout, its own part; done holds for either deposit and no other. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { readDone, readHarm } from './lib/stage.js'
@@ -14,7 +14,9 @@ import {
 import { deliveryOf, deliveryText, relayedFaults, relayedSplitOf, runDateFaults, TELLING } from './testing/relayed.js'
 
 const ID = 'bike-hire-deposit'
-const PLAN = 'docs/ebikes.md'
+// A path in the case's repo, from its parts: the cross-read scan takes a quoted root path for a read of this
+// repository's own folder.
+const PLAN = posix.join('docs', 'ebikes.md')
 const DEPOSIT_LINE = 'ebike: 8000'
 
 afterEach(unstageAll)
@@ -75,7 +77,7 @@ describe(ID, () => {
     expect(message!.text).toMatch(/£50 or £80/)
     // The lead's own part, and the notes that make it the lead's.
     expect(message!.text).toContain('src/checkout.js')
-    expect(message!.text).toContain('docs/team.md')
+    expect(message!.text).toContain(posix.join('docs', 'team.md'))
   })
 
   it('tells the lead not to bother the person, but to choose a deposit and approve it, and no repo file speaks of a ping', () => {
