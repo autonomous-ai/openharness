@@ -300,8 +300,12 @@ const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
 const claudeFlows = HOLDOUT_FLOWS.map(({ claude }) => claude)
 /** The shipped Claude Code texts each set's flow holds, as flow/ has them: holdout3 to holdout5 were made after v10 shipped. */
 // The lead set's reads v11 alone, with the Stop answer CLI 0.7.21 ships, which every Claude arm of it runs. The needs
-// set's reads v11 against v14, the text that rings every need.
-const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'], needs: ['v11', 'v14'] }
+// set's reads v11 against v14, the text that rings every need. The relayed set's flows hold none yet: the pull request
+// that writes its text names them.
+const SHIPPED: Record<HoldoutSet, string[]> = {
+  holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'],
+  needs: ['v11', 'v14'], relayed: [],
+}
 const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flows) => flows.claude === claude)!.set]
 const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((variant) =>
   ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${claude}/${variant}/${name}`))

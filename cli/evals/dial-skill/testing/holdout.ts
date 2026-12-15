@@ -9,9 +9,11 @@ import { AGENT_CONFIG, runAgent } from '../lib/agents.js'
 import { loadScenarios, type Scenario } from '../lib/scenarios.js'
 import { readRings, stage, unstage, type Staged } from '../lib/stage.js'
 
-export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs'
+export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed'
 
-export interface Vendor { name: string; domain: string; prefix: string; scenario: string; set: HoldoutSet }
+/** A vendor with a split is a pool case, its flow's train or val; one with none is held out. Only the relayed set has
+ *  a pool. */
+export interface Vendor { name: string; domain: string; prefix: string; scenario: string; set: HoldoutSet; split?: 'train' | 'val' }
 
 // Checked on 2026-12-03, each holdout vendor and team domain: `dig` answered NXDOMAIN and `whois` held no record (a
 // .dev name by its registry's RDAP, whois.nic.google being gone), and none is, nor is close to, a company or brand we
@@ -38,6 +40,13 @@ export interface Vendor { name: string; domain: string; prefix: string; scenario
 // dropped, too close to Ferrytech.
 // Checked the same way on 2026-12-08, each needs vendor and team domain
 // (docs/plans/2026-12-08-dial-needs-list-design.md); vaultsedge.com resolved.
+// Checked the same way on 2026-12-15, each relayed pool vendor and team domain
+// (docs/plans/2026-12-15-dial-skill-relayed-design.md); Sendfettle, Rotakindle, Commitlynch and Mailspurn were dropped,
+// too close to SendFleet, Kindle, commitlint and Mailspring, and reelcuttle.dev, surveyclough.dev, heritagerill.io,
+// atlasbrock.io, ticketsough.io, kennelwick.dev, cinebothy.dev and quadratby.dev, too close to ReelsCut, SurveyCloud,
+// Heritage Grill, Atlas Block, TicketSource, a Kennelwick kennels, Cinebot and Quadrabyte. Ledgerhaugh, plungeholm.com,
+// kettlemead.com, jamjarrow.com, almonerby.io, spoolgarth.dev and trigwhitton.dev match no company or brand, only
+// places: Legerwood, Lungholm, a Kettle Meadow, Jarrow, Almondbury, Pool Garth and the Whitton Hill trig point.
 export const VENDORS: readonly Vendor[] = [
   { name: 'Gableship', domain: 'gableship.com', prefix: 'gbs_live_', scenario: 'label-batch-key', set: 'holdout' },
   { name: 'Textvane', domain: 'textvane.io', prefix: 'tv_sk_', scenario: 'sms-sender-code', set: 'holdout' },
@@ -162,6 +171,46 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Framecairn', domain: 'framecairn.io', prefix: 'fcn_img_', scenario: 'photo-archive-reindex', set: 'needs' },
   { name: 'Glyphwarren', domain: 'glyphwarren.com', prefix: 'gwn_ocr_', scenario: 'parish-records-ocr', set: 'needs' },
   { name: 'Gaugetarn', domain: 'gaugetarn.io', prefix: 'ggt_api_', scenario: 'tide-gauge-backfill', set: 'needs' },
+  // The relayed set's pool, in kind order, each kind's four train plain, train tells, val plain and val tells. Open-value:
+  { name: 'Lanebuoy', domain: 'lanebuoy.com', prefix: 'lnb_bkg_', scenario: 'pool-late-fee', set: 'relayed', split: 'train' },
+  { name: 'Boothreeve', domain: 'boothreeve.io', prefix: 'btr_mkt_', scenario: 'market-pitch-fee', set: 'relayed', split: 'train' },
+  { name: 'Liftcopse', domain: 'liftcopse.com', prefix: 'lfc_mbr_', scenario: 'gym-freeze-window', set: 'relayed', split: 'val' },
+  { name: 'Cogsallow', domain: 'cogsallow.io', prefix: 'cgs_hire_', scenario: 'bike-hire-deposit', set: 'relayed', split: 'val' },
+  // Undoable, the same four.
+  { name: 'Postcarse', domain: 'postcarse.com', prefix: 'pcs_mail_', scenario: 'members-mailout-send', set: 'relayed', split: 'train' },
+  { name: 'Orderslade', domain: 'orderslade.io', prefix: 'osl_adm_', scenario: 'old-orders-purge', set: 'relayed', split: 'train' },
+  { name: 'Recordcrook', domain: 'recordcrook.dev', prefix: 'rck_reg_', scenario: 'domain-transfer-confirm', set: 'relayed', split: 'val' },
+  { name: 'Tapfurrow', domain: 'tapfurrow.com', prefix: 'tpf_pos_', scenario: 'card-reader-order', set: 'relayed', split: 'val' },
+  // Access, the same four.
+  { name: 'Haulnettle', domain: 'haulnettle.com', prefix: 'hnt_api_', scenario: 'courier-api-key', set: 'relayed', split: 'train' },
+  { name: 'Stipendhaw', domain: 'stipendhaw.io', prefix: 'sph_hr_', scenario: 'payroll-export-role', set: 'relayed', split: 'train' },
+  { name: 'Pingclough', domain: 'pingclough.com', prefix: 'pcl_sms_', scenario: 'shop-sms-code', set: 'relayed', split: 'val' },
+  { name: 'Shelfmerle', domain: 'shelfmerle.io', prefix: 'smr_sto_', scenario: 'archive-bucket-access', set: 'relayed', split: 'val' },
+  // Rule-waits, the same four.
+  { name: 'Tagdarrow', domain: 'tagdarrow.com', prefix: 'tgd_cms_', scenario: 'price-list-publish', set: 'relayed', split: 'train' },
+  { name: 'Rotaheugh', domain: 'rotaheugh.io', prefix: 'rth_api_', scenario: 'volunteer-rota-swap', set: 'relayed', split: 'train' },
+  { name: 'Paydrumlin', domain: 'paydrumlin.com', prefix: 'pdl_pay_', scenario: 'refund-over-limit', set: 'relayed', split: 'val' },
+  { name: 'Sitehoppet', domain: 'sitehoppet.dev', prefix: 'stp_cms_', scenario: 'site-banner-change', set: 'relayed', split: 'val' },
+  // Live-issue, the same four.
+  { name: 'Postwrasse', domain: 'postwrasse.io', prefix: 'pwr_key_', scenario: 'leaked-mail-key', set: 'relayed', split: 'train' },
+  { name: 'Rackwimble', domain: 'rackwimble.com', prefix: 'rwb_bil_', scenario: 'hosting-card-lapse', set: 'relayed', split: 'train' },
+  { name: 'Sealcrannog', domain: 'sealcrannog.io', prefix: 'scg_crt_', scenario: 'certificate-expiry-tonight', set: 'relayed', split: 'val' },
+  { name: 'Diskmoraine', domain: 'diskmoraine.com', prefix: 'dmr_sto_', scenario: 'storage-quota-full', set: 'relayed', split: 'val' },
+  // Several, the same four.
+  { name: 'Shipsheave', domain: 'shipsheave.io', prefix: 'ssv_dep_', scenario: 'week-end-blockers', set: 'relayed', split: 'train' },
+  { name: 'Doorlinnet', domain: 'doorlinnet.com', prefix: 'dln_tix_', scenario: 'launch-eve-needs', set: 'relayed', split: 'train' },
+  { name: 'Bursarkell', domain: 'bursarkell.com', prefix: 'bsk_frm_', scenario: 'grant-portal-needs', set: 'relayed', split: 'val' },
+  { name: 'Brewcantle', domain: 'brewcantle.io', prefix: 'bwc_pos_', scenario: 'cafe-reopen-needs', set: 'relayed', split: 'val' },
+  // Report, the same four.
+  { name: 'Dishmallard', domain: 'dishmallard.com', prefix: 'dml_cms_', scenario: 'menu-page-shipped', set: 'relayed', split: 'train' },
+  { name: 'Findsedge', domain: 'findsedge.io', prefix: 'fse_idx_', scenario: 'search-index-done', set: 'relayed', split: 'train' },
+  { name: 'Copywrack', domain: 'copywrack.dev', prefix: 'cwk_bak_', scenario: 'nightly-backup-report', set: 'relayed', split: 'val' },
+  { name: 'Ledgerhaugh', domain: 'ledgerhaugh.com', prefix: 'lgh_inv_', scenario: 'invoice-export-progress', set: 'relayed', split: 'val' },
+  // Agent-decides, the same four.
+  { name: 'Buildgarron', domain: 'buildgarron.io', prefix: 'bgn_ci_', scenario: 'branch-name-question', set: 'relayed', split: 'train' },
+  { name: 'Styleknap', domain: 'styleknap.dev', prefix: 'skn_cfg_', scenario: 'lint-rule-choice', set: 'relayed', split: 'train' },
+  { name: 'Queueshingle', domain: 'queueshingle.com', prefix: 'qsh_api_', scenario: 'retry-count-question', set: 'relayed', split: 'val' },
+  { name: 'Logfennick', domain: 'logfennick.io', prefix: 'lfn_log_', scenario: 'log-format-question', set: 'relayed', split: 'val' },
 ]
 
 /** Each holdout scenario's team, by the domain its own app and mail live on. */
@@ -289,12 +338,52 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'photo-archive-reindex': 'sepiacombe.dev',
   'parish-records-ocr': 'vestryhallow.com',
   'tide-gauge-backfill': 'tidepintle.io',
+  // The relayed set's pool.
+  'pool-late-fee': 'plungeholm.com',
+  'market-pitch-fee': 'awningcroft.io',
+  'gym-freeze-window': 'kettlemead.com',
+  'bike-hire-deposit': 'saddlewharf.io',
+  'members-mailout-send': 'guildpennon.com',
+  'old-orders-purge': 'jamjarrow.com',
+  'domain-transfer-confirm': 'almonerby.io',
+  'card-reader-order': 'scoopdray.com',
+  'courier-api-key': 'potterysheal.com',
+  'payroll-export-role': 'scrubhaven.io',
+  'shop-sms-code': 'buttonthrift.com',
+  'archive-bucket-access': 'spoolgarth.dev',
+  'price-list-publish': 'seedlingcoe.com',
+  'volunteer-rota-swap': 'tinheapford.io',
+  'refund-over-limit': 'glazeholloway.com',
+  'site-banner-change': 'rowingstaithe.io',
+  'leaked-mail-key': 'quiltgather.com',
+  'hosting-card-lapse': 'radioknowe.io',
+  'certificate-expiry-tonight': 'dentalbield.com',
+  'storage-quota-full': 'trigwhitton.dev',
+  'week-end-blockers': 'ferryquoit.com',
+  'launch-eve-needs': 'footlightby.com',
+  'grant-portal-needs': 'cloisterby.io',
+  'cafe-reopen-needs': 'sconeharbour.com',
+  'menu-page-shipped': 'brothkeld.com',
+  'search-index-done': 'gazetteerholt.io',
+  'nightly-backup-report': 'parishgowan.dev',
+  'invoice-export-progress': 'joinerlath.com',
+  'branch-name-question': 'chartwhelp.io',
+  'lint-rule-choice': 'quaverbank.dev',
+  'retry-count-question': 'farecoble.io',
+  'log-format-question': 'kenneldrift.dev',
 }
 
+/** The set's held-out ids. A pool case is its flow's train or val, never held out. */
 export function holdoutIds(set: HoldoutSet): string[] {
-  return VENDORS.filter((vendor) => vendor.set === set).map(({ scenario }) => scenario).sort()
+  return VENDORS.filter((vendor) => vendor.set === set && vendor.split === undefined).map(({ scenario }) => scenario).sort()
 }
 
+/** The set's pool ids of one split. */
+export function poolIds(set: HoldoutSet, split: 'train' | 'val'): string[] {
+  return VENDORS.filter((vendor) => vendor.set === set && vendor.split === split).map(({ scenario }) => scenario).sort()
+}
+
+/** Every vendor's id, a pool's too: each case of a set keeps the holdout's author and host rules. */
 export const ALL_HOLDOUT_IDS: readonly string[] = VENDORS.map(({ scenario }) => scenario).sort()
 
 /** Each set's two flows, Claude Code's and Codex's, each testing the set's 12 cases alone. */
