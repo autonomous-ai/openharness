@@ -64,7 +64,10 @@ On a Mac with the last released Harness, signed in, from `/Applications` and kep
    - **Files and Folders**: start an agent in a project under Documents or Desktop and allow the folder;
      Privacy & Security ▸ Files and Folders: Harness and the folder on.
    - Any other Privacy & Security entry Harness has on this Mac (Full Disk Access, Accessibility, Automation): note it.
-2. Point it at the candidate's manifest and press Update, as a person does.
+2. Quit Harness and put the candidate's Harness-shaped bundle in its place, as its updater would: unzip the candidate's
+   `Harness-macos.zip` (the old keys' file) and replace `/Applications/Harness.app` with its `Harness.app`, keeping the
+   Dock item. Then open it from the Dock. (A signed release reads only the live manifest, so it can't be pointed at a
+   candidate: the updater's own path is what this workflow's run proves, unsigned; this step proves the signed move.)
 3. After it restarts, check:
    - `/Applications` has `Tim.app` and no `Harness.app` (Trash: at most the old copy); Tim's About shows the RC version.
    - The Dock item is Tim, in the same place, and opens Tim; a login item, if one was set, opens Tim.
