@@ -101,6 +101,30 @@ int main(void)
     assert(touch_health_reopen_us(false) == TOUCH_REOPEN_US);
     assert(touch_health_reopen_us(true) == TOUCH_RETRY_US);
     assert(TOUCH_REOPEN_US <= 100000 && TOUCH_RETRY_US >= 5000000);
+
+    // Press to read (#5491): the INT's first edge since the last take, to the read that saw the finger land.
+    assert(touch_health_edge_take() == 0);   // no edge yet
+    touch_health_edge(1000);
+    touch_health_edge(1500);                 // the same report's other edge, or a later report: the first one stands
+    assert(touch_health_edge_take() == 1000);
+    assert(touch_health_edge_take() == 0);   // taken
+    touch_health_press(1000, 1800);
+    touch_health_edge(0);                    // the clock at 0 is still an edge
+    const uint32_t at_zero = touch_health_edge_take();
+    assert(at_zero != 0);
+    touch_health_press(at_zero, 12000);
+    touch_health_press(0, 30000);            // a contact read with no edge before it (the INT lost): not counted
+    assert(stats().press_n == 2 && stats().press_max_us == 11999 && stats().press_sum_us == 800 + 11999);
+    touch_health_press(0xFFFFFF00u, 0x100);  // across the clock's wrap
+    assert(stats().press_n == 3 && stats().press_max_us == 11999 && stats().press_sum_us == 800 + 11999 + 0x200);
+
+    // Reads while a finger is down, and the time between them: their rate shows whether held reads keep the
+    // controller's report rate (#5491).
+    assert(stats().held_n == 0 && stats().held_sum_us == 0);
+    touch_health_held(10000);
+    touch_health_held(10000);
+    touch_health_held(5000);
+    assert(stats().held_n == 3 && stats().held_sum_us == 25000);
     printf("test_touch_health: ok\n");
     return 0;
 }

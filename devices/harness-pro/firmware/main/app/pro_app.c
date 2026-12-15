@@ -117,11 +117,11 @@ static char s_updated[24];                  // "Updated to X": set by pro_app_no
 // `wake`, session end or new session since (#5553).
 static atomic_uint s_last_activity, s_change_ms;
 static atomic_bool s_locked;
-// The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
+// The `frames` line (frame_stats.h). s_touch_us, under the lock: the first touch that changed the scene since it was last
 // drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
-static uint32_t s_touch_ms;
+static int64_t s_touch_us;
 static const char *s_shown = "other";
-static uint32_t s_shown_touch_ms;
+static frame_touch_t s_shown_touch;
 static frame_stats_t s_frames;
 
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -953,13 +953,14 @@ bool pro_app_touch(bool down, int x, int y)
     }
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
-    const uint32_t now = ms();
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t now = (uint32_t)(now_us / 1000);
     const bool was_dirty = s_dirty;
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
     noticed();   // after the touch: a DOWN on the rest screen is the clock's (pod_glue.h), never the screen's under it
     if (redraw) change();
     settle(fx);
-    if (!s_touch_ms && (redraw || (s_dirty && !was_dirty))) s_touch_ms = now;   // touch to glass: from a touch that changed the scene
+    if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
     flush_scroll();
     return true;
@@ -1234,10 +1235,14 @@ uint32_t pro_app_next_wake_ms(void)
     return wake;
 }
 
+static uint32_t us_since(int64_t from, int64_t to) { return to > from ? (uint32_t)(to - from) : 0; }
+
 bool pro_app_take_scene(ht_scene_t *scene)
 {
     bool fresh = false;
+    const int64_t asked = esp_timer_get_time();
     pro_app_lock();
+    const int64_t got = esp_timer_get_time();
     if (s_dirty) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
@@ -1246,8 +1251,16 @@ bool pro_app_take_scene(ht_scene_t *scene)
         pod_ui_render(&s_pod, scene, ms());
         meter_note(&s_scene_build, esp_timer_get_time() - built);
         s_shown = pod_ui_screen_name(&s_pod);
-        s_shown_touch_ms = s_touch_ms;
-        s_touch_ms = 0;
+        // Where the touch's time went before the paint (#5491). A touch that took the lock after `asked` has no wait:
+        // its own handling is then in the lock wait.
+        s_shown_touch = (frame_touch_t){0};
+        if (s_touch_us) {
+            s_shown_touch.ms = (uint32_t)(s_touch_us / 1000);
+            s_shown_touch.wait_us = us_since(s_touch_us, asked);
+            s_shown_touch.lock_us = us_since(asked, got);
+            s_shown_touch.build_us = us_since(got, esp_timer_get_time());
+        }
+        s_touch_us = 0;
         fresh = true;
     }
     pro_app_unlock();
@@ -1328,8 +1341,12 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)send_max_us[CABLE_SENDER_TOUCH], (unsigned long)send_max_us[CABLE_SENDER_RENDER],
              (unsigned long)send_max_us[CABLE_SENDER_BUTTON], (unsigned long)send_max_us[CABLE_SENDER_VOICE],
              (unsigned long)send_max_us[CABLE_SENDER_TX]);
-    ESP_LOGI(TAG, "reads touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu", (unsigned long)reads.reads,
-             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms);   // #5471, on its own for the same reason
+    // The touch reads (#5471) and press to read and held reads (#5491), on a line of their own for the same reason
+    ESP_LOGI(TAG, "reads touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu touch_press_n=%lu "
+             "touch_press_avg_us=%lu touch_press_max_us=%lu touch_held_reads_per_s=%lu", (unsigned long)reads.reads,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms, (unsigned long)reads.press_n,
+             (unsigned long)(reads.press_n ? reads.press_sum_us / reads.press_n : 0), (unsigned long)reads.press_max_us,
+             (unsigned long)(reads.held_sum_us ? (uint64_t)reads.held_n * 1000000u / reads.held_sum_us : 0));
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
@@ -1384,7 +1401,7 @@ static void render_task(void *arg)
                 if (frame_us > frame_max_us) frame_max_us = frame_us;
                 frames++;
                 frame_stats_t done;
-                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch_ms : 0, &done)) frames_log(&done);
+                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch : (frame_touch_t){0}, &done)) frames_log(&done);
             }
             front ^= 1;
             painted = true;

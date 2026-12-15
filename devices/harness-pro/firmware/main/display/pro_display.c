@@ -11,6 +11,7 @@
 #include "touch_edge.h"
 #include "touch_health.h"
 
+#include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -43,6 +44,22 @@ static int64_t                 s_touch_retry_at;
 // Closed for failed reads: the next open clears the bus first (#5471).
 static bool                    s_touch_failed;
 
+/* The GT911's INT (#5491): each report it makes pulses the pin. The ISR runs from IRAM (the service is installed
+ * IRAM-only) and does no I2C: it records the edge's time for the press-to-read measure. Any edge, since the chip's
+ * factory trigger mode is not known and is not written. */
+static void IRAM_ATTR touch_int(void *arg)
+{
+    (void)arg;
+    touch_health_edge((uint32_t)esp_timer_get_time());
+}
+
+// Every open's INT strap leaves the pin's interrupt off: armed again after each one.
+static void touch_int_arm(void)
+{
+    ESP_ERROR_CHECK(gpio_set_intr_type(BSP_TOUCH_INT, GPIO_INTR_ANYEDGE));
+    ESP_ERROR_CHECK(gpio_intr_enable(BSP_TOUCH_INT));
+}
+
 /* on_color_trans_done, not on_refresh_done: it reports that the pixels asked for by draw_bitmap have
  * landed in the framebuffer, which is what a copying push waits for. */
 static bool IRAM_ATTR color_done(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_event_data_t *event, void *ctx)
@@ -69,7 +86,11 @@ void pro_display_init(void)
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, NULL));
     pro_backlight_set(255);
 
-    if (!touch_ctrl_open(&s_touch, &s_touch_config, false)) {
+    ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(BSP_TOUCH_INT, touch_int, NULL));
+    if (touch_ctrl_open(&s_touch, &s_touch_config, false)) {
+        touch_int_arm();
+    } else {
         s_touch = NULL;
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
         ESP_LOGW(TAG, "touch not up; pro_touch_read() will retry");
@@ -117,6 +138,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
             s_touch = NULL;
             return PRO_TOUCH_NONE;
         }
+        touch_int_arm();
         s_touch_points.count = 0;
         errors = 0;
     }

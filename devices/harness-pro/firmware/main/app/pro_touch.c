@@ -64,7 +64,12 @@ static void touch_task(void *arg)
     for (;;) {
         touch_health_pass((uint32_t)(esp_timer_get_time() / 1000));
         int x = 0, y = 0;
+        const uint32_t edge_us = touch_health_edge_take();
         const pro_touch_sample_t s = pro_touch_poll(&x, &y);
+        const int64_t read_us = esp_timer_get_time();
+        if (s == PRO_TOUCH_ONE && !t.prev) touch_health_press(edge_us, (uint32_t)read_us);
+        if (t.prev && t.read_us) touch_health_held((uint32_t)(read_us - t.read_us));
+        t.read_us = read_us;
         pro_touch_feed(&t, s, x, y);
         vTaskDelay(pdMS_TO_TICKS(s == PRO_TOUCH_ONE ? 4 : 20));
     }

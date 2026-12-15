@@ -11,6 +11,7 @@ typedef struct {
     bool prev;       // the previous sample was a trusted finger
     bool swallow;    // the rest of this contact is not for Pod
     int last_x, last_y;
+    int64_t read_us;   // when the task last read the controller (0 before its first read)
 } pro_touch_t;
 
 typedef struct {
