@@ -135,7 +135,7 @@ fi
 # It gets back the exact bytes it held before the run (#5110), not the published version bumped from: a stale
 # local one stays stale, and its newline or CRLF stay as they were. One the run created is removed.
 # Every name it reads is set here first: one exported in the caller's shell is not the run's to restore or delete.
-VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; DESCRIBE_ERR=""; BUILD_LOG=""
+VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; ENTRY=""; BUILD_LOG=""
 cleanup() {
   local rc=$?
   # Only a change is undone: a stop before the bump's write, or a write refused (a read-only version.txt, whose
@@ -151,7 +151,7 @@ cleanup() {
       echo ">> restored version.txt as it was before the run (release did not complete)" >&2
     fi
   fi
-  rm -f "${VER_SNAP:-}" "${SRC:-}" "${DST:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
+  rm -f "${VER_SNAP:-}" "${ENTRY:-}" "${BUILD_LOG:-}"
   return $rc
 }
 trap cleanup EXIT
@@ -345,74 +345,34 @@ URL="${GCS_PUBLIC_BASE_URL%/}/${GCS_PATH#/}"
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 BIN_GS="gs://${GCS_BUCKET}/${GCS_PATH}"; META_GS="gs://${GCS_BUCKET}/${METADATA_PATH}"
 
-# Published the way devices/harness-pro's script does (#5051). The manifest is shared by every board, so
-# one that cannot be read stops the upload instead of starting from {} (which dropped the other boards'
-# keys and stopped their cable updates), and the write lands only on the generation it was read at. A
-# published <ver>.bin is never overwritten: identical bytes are accepted, so a rerun after a lost manifest
-# race finishes; different bytes stop the upload. This script's own copy: devices/ has no shared folder.
-# MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
-MERGE_PY='import json,sys
-src,dst,key,version,url,sha,size=sys.argv[1:8]
-try: data=json.load(open(src))
-except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
-if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
-old=data.get(key); w=old.get("withdrawn") if isinstance(old,dict) else None
-data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
-if w: data[key]["withdrawn"]=w   # the versions repoints withdrew (#5361) outlive the release
-json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
-CHECK_PY='import json,sys
-src,dst,key=sys.argv[1:4]
-a,b=json.load(open(src)),json.load(open(dst))
-if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
-    sys.exit("abort: merge changed or dropped a key other than %s" % key)'
-# SAME_PY SRC KEY PREV: the bucket copy's KEY version must be PREV, the one step 1 read publicly (#5068), as
-# devices/harness-pro's script checks: the generation match guards only against a write after our read, so
-# someone who published between step 1 and that read (an explicit higher version mid-build) would otherwise
-# be rolled back. Absent equals absent only (an empty PREV, a manifest without KEY, or none: {}).
-SAME_PY='import json,sys
-src,key,prev=sys.argv[1:4]
-v=json.load(open(src)).get(key)
-got=None if v is None else (v.get("version") if isinstance(v,dict) else v)
-show=lambda x: "absent" if x is None else "%r" % str(x)
-if got!=(prev or None):
-    sys.exit("abort: %s is %s in the bucket but %s publicly; someone published meanwhile. Re-run." % (key, show(got), show(prev or None)))'
-
-# gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
-# Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
-# any message that merely says "not found" or holds "404". stderr is kept apart: gcloud may print a notice
-# there after a describe that succeeded, and it is not part of the generation.
-gcs_generation() {
-  local out
-  if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>"$DESCRIBE_ERR")"; then
-    [[ "$out" =~ ^[0-9]+$ ]] || { echo "abort: cannot describe $1: generation '$out' is not a number" >&2; return 1; }
-    printf '%s' "$out"
-  elif grep -qE 'not found: 404\.|HTTPError 404:' "$DESCRIBE_ERR"; then echo 0
-  else echo "abort: cannot describe $1: $(cat "$DESCRIBE_ERR")" >&2; return 1; fi
-}
+# Published the way devices/harness-pro's script does (#5051, #5421). The manifest is shared by every board: it is
+# written only through scripts/gcs_manifest.py, which reads it at a generation, merges this board's entry, checks that
+# every other key is as read, and writes over that generation; another board's write in between is read again and kept.
+# One that cannot be read stops the upload instead of starting from {}. --held: the bucket's KEY must still be PREV,
+# the version step 1 read publicly (#5068), so someone who published meanwhile is never rolled back. A published
+# <ver>.bin is never overwritten: identical bytes are accepted, so a rerun after a stopped manifest write finishes;
+# different bytes stop the upload.
+MANIFEST_PY="$HERE/../../../scripts/gcs_manifest.py"
 
 echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
 echo "   dest: $BIN_GS"
-SRC="$(mktemp)"; DST="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"   # removed by cleanup() on EXIT
+ENTRY="$(mktemp)"   # removed by cleanup() on EXIT
+# The board's entry, a fields change: these four are set and the versions repoints withdrew (#5361) stay.
+python3 -I -c 'import json,sys; v,u,h,n,f=sys.argv[1:6]; json.dump({"version":v,"url":u,"sha256":h,"size":int(n)},open(f,"w"))' \
+  "$VER" "$URL" "$SHA" "$SIZE" "$ENTRY"
 
 echo ">> merging manifest: $META_GS  (${OTA_KEY} = {version,url,sha256,size})"
-GEN="$(gcs_generation "$META_GS")" || exit 1
-if [ "$GEN" = 0 ]; then
-  echo "   (no existing metadata.json — creating a new one)"
-  printf '{}' > "$SRC"
-else
-  gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
-fi
-python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
-python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
-python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY has checked SRC is a JSON object
+# Read, merged and checked first, so a manifest that cannot be written stops before the image goes up.
+python3 -I "$MANIFEST_PY" --check "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+  || { echo "abort: cannot publish to $META_GS (the reason is above); nothing was uploaded" >&2; exit 1; }
 # A published <ver>.bin is never overwritten (#5051), through the one check (scripts/gcs_put_once.py): nothing there
 # uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a lost manifest race
 # finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
 # bucket holds.
 python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
   || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race, re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
-gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
+python3 -I "$MANIFEST_PY" "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+  || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
 
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit
