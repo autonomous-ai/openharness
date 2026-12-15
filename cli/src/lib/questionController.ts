@@ -256,6 +256,8 @@ export interface AskQuestionDeps {
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
+  /** An answer went in: the question it answered, by each id the watcher could hold it under (QuestionWatcher.noteAnswered). */
+  onAnswered?: (sessionId: string, requestId: string) => void
   /** Injected for tests. */
   wait?: (ms: number) => Promise<void>
 }
@@ -360,6 +362,7 @@ export class AskQuestionController {
       }
       const result = await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, { requestId, owners }, reviewed, native)
       this.pending.delete(requestId)
+      if (result.ok) for (const owner of owners) this.deps.onAnswered?.(owner, requestId)
       const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? 'refused · STALE_QUESTION, nothing typed' : 'FAILED'
       console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome} (req=${requestId || 'none'})`)
       return result
@@ -657,6 +660,8 @@ export class QuestionWatcher {
   private readonly readsLeft = new Map<string, number>()
   /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
   private readonly shown = new Map<string, string>()
+  /** sessionId → the id of its announced question when an answer to it went in through the daemon (noteAnswered). */
+  private readonly answered = new Map<string, string>()
   private timer: NodeJS.Timeout | undefined
   private readonly pendingPolls = new Map<string, { cancelled: boolean }>()
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
@@ -768,27 +773,80 @@ export class QuestionWatcher {
    * watch is left as it is. One count per watched session, spent by the poll the watch already runs: no timer of its own.
    */
   linger(sessionId: string, after: 'turn' | 'attach'): void {
-    if (after === 'turn') this.endTurn(sessionId)
     if (after === 'attach' && this.watching.has(sessionId) && !this.readsLeft.has(sessionId)) return
     if (this.watch(sessionId)) this.readsLeft.set(sessionId, AFTER_TURN_READS)
+    if (after === 'turn') this.endTurn(sessionId)
   }
 
   /**
-   * The turn is over, and so is what it asked: its question is closed now, with no confirmation. Answering it is what
-   * lets a turn end, so its dialog leaves the pane a moment before the end is read, inside the two-poll confirmation
-   * (measured on hardware: the answer landed at ~16:50:19 and the turn ended at 16:50:29); and with no client to read
-   * the pane, a confirmation never comes. Its dialog, if still drawn, is the turn before's to the window that follows:
-   * not announced again (preTurn).
+   * An answer to this session's question went in through the daemon (AskQuestionController `onAnswered`): its dialog,
+   * if still drawn as the turn ends, is answered, not waiting. Kept only for the question announced now.
+   */
+  noteAnswered(sessionId: string, requestId: string): void {
+    const announced = this.lastId.get(sessionId)
+    if (announced && (!requestId || requestId === announced)) this.answered.set(sessionId, announced)
+  }
+
+  /**
+   * The turn is over, and so, mostly, is what it asked. Answering a question is what lets a turn end, so its dialog
+   * leaves the pane a moment before the end is read, inside the two-poll confirmation (measured on hardware: the
+   * answer landed at ~16:50:19 and the turn ended at 16:50:29), and with no client to read the pane a confirmation
+   * never comes. But an engine can also end a turn on a dialog that still waits (one drawn as it stopped on a limit,
+   * read before the turn's end was): closed, every client would be told it was gone and never told again.
+   *
+   * So one read of the pane decides, with no client too: a question answered here, or not on the pane, is closed at
+   * once, and its dialog, if still drawn, is the turn before's to the window that follows (preTurn); a question still
+   * drawn that nobody answered here stays open, read on as one in a turn until it leaves. A read that fails closes it.
    */
   private endTurn(sessionId: string): void {
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
     this.hooks.delete(sessionId)
     this.told.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
+    if (!requestId) { this.forget(sessionId); return }
+    const session = this.deps.getSession(sessionId)
+    const target = session?.agentId || session?.sessionId
+    // A session no longer running has no pane to read, and keeps nothing of its question: no poll would clear it.
+    if (!session || !target || session.active === false || !this.watching.has(sessionId)) {
+      this.closeTurnQuestion(sessionId, requestId, false)
+      return
+    }
+    if (this.answered.get(sessionId) === requestId) { this.closeTurnQuestion(sessionId, requestId, true); return }
+    void this.readAtTurnEnd(sessionId, requestId, session, target)
+  }
+
+  private async readAtTurnEnd(sessionId: string, requestId: string, session: RegisteredSession, target: string): Promise<void> {
+    // A poll is held off while this read runs, as a poll holds off the next; one already running reads on beside it.
+    const pending = { cancelled: false }
+    const own = !this.pendingPolls.has(sessionId)
+    if (own) this.pendingPolls.set(sessionId, pending)
+    const generation = questionCaptureGeneration(session)
+    let capture: string | null = null
+    let view: PaneView = null
+    try {
+      capture = await this.deps.capture(target, CAPTURE_LINES)
+      if (capture !== null) view = await this.deps.readQuestion(session, capture)
+    } catch {
+      capture = null
+    } finally {
+      if (own && this.pendingPolls.get(sessionId) === pending) this.pendingPolls.delete(sessionId)
+    }
+    // Stopped, or a turn started: whoever did that owns the question now.
+    if (pending.cancelled) return
+    const drawn = capture !== null && generation === questionCaptureGeneration(this.deps.getSession(sessionId))
+      && view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
+    if (!drawn) this.closeTurnQuestion(sessionId, requestId, true)
+  }
+
+  /**
+   * Close the turn's question, unless a poll has closed or replaced it since. `keepDrawn`: its dialog, if left drawn, is
+   * not announced again in the window, whose end clears that.
+   */
+  private closeTurnQuestion(sessionId: string, requestId: string, keepDrawn: boolean): void {
+    if (this.lastId.get(sessionId) !== requestId) return
     const shown = this.shown.get(sessionId)
     this.forget(sessionId)
-    if (!requestId) return
-    if (shown) this.preTurn.set(sessionId, shown)
+    if (keepDrawn && shown && this.watching.has(sessionId)) this.preTurn.set(sessionId, shown)
     this.deps.onQuestionGone?.(sessionId, requestId)
   }
 
@@ -874,6 +932,7 @@ export class QuestionWatcher {
     this.watching.clear()
     this.readsLeft.clear()
     this.shown.clear()
+    this.answered.clear()
     for (const pending of this.pendingPolls.values()) pending.cancelled = true
     for (const pending of this.pendingBaselines.values()) pending.cancelled = true
     this.preTurn.clear()
@@ -916,6 +975,7 @@ export class QuestionWatcher {
     this.lastWords.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
+    this.answered.delete(sessionId)
   }
 
   private cancelPending(sessionId: string): void {

@@ -58,6 +58,8 @@ export function createQuestions({
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
     // heldRequestId is.
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
+    // What lets a turn's end close a dialog answered here but still drawn, and leave one still waiting open.
+    onAnswered: (sessionId, requestId) => questionWatcher.noteAnswered(sessionId, requestId),
   })
   // Command Code ENDS its turn in order to ask (its Stop hook fires, the dialog goes up, and the answer
   // opens a NEW turn). With the turn closed the device tile falls back to the PREVIOUS task's recap — so
