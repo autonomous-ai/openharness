@@ -495,6 +495,31 @@ describe('harness_watch: another machine following harnesses here', () => {
   })
 })
 
+// An older CLI's Hachi still asks the owner's other machines for a `harness_watch` once a look (a minute), until it
+// updates (#5466). It takes any `error` as a refusal: one line in its own log, its line closed, asked again at its next
+// look. So this machine answers as for any request it does not know, says nothing in its log, and keeps no watch.
+describe('an older machine\'s harness_watch, which this machine no longer keeps', () => {
+  it('is refused UNSUPPORTED to the asker alone, with no log line, and no change of a harness is sealed to it after', async () => {
+    const socket = relaySocket(MACHINE), gateway = gatewayOf(socket)
+    // The relay's link is up: a push to one connection would be sent.
+    vi.spyOn(gateway, 'connected').mockReturnValue(true)
+    gateway.broadcast({ type: 'agent_synced', payload: { agent: { id: 'a1', status: 'active', activity: { state: 'idle' } } } })
+    const home = await pairedClient(socket, 'home', { machineId: 'b2'.repeat(16) })
+    const logged = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
+    await dispatchDown(socket, home.seal('harness_watch', { requestId: 'w', agentIds: ['a1'] }), 'home')
+    await vi.waitFor(() => expect(queuedFor(socket, 'home').filter((frame) => frame.type === 'harness_watch_result')).toHaveLength(1))
+    expect(queuedFor(socket, 'home').filter((frame) => frame.type === 'harness_watch_result'))
+      .toEqual([{ type: 'harness_watch_result', payload: { requestId: 'w', error: 'UNSUPPORTED' } }])
+    expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([])
+
+    upstreamOf(socket).queue.length = 0
+    gateway.broadcast({ type: 'turn_heartbeat', agentId: 'a1', payload: { activity: { state: 'working' } } })
+    gateway.broadcast({ type: 'turn_ended', agentId: 'a1', payload: {} })
+    expect(queuedFor(socket, 'home')).toEqual([])
+    await socket.stop()
+  })
+})
+
 describe('the trust edges the split made visible', () => {
   it('a process on this computer cannot send the backend hub\'s own frames: it once could set how many devices watch', async () => {
     const socket = relaySocket(MACHINE)
