@@ -477,6 +477,11 @@ describe('a turn, delivered and said so', () => {
     // An empty id is delivered, but is not a conversation.
     router.sendTurn('', 'nobody')
     expect(router.lastRouted()?.agentId).toBe('ghost')
+    // Words the devices delivered by the core's own delivery are told it (cableHost.ts sendTurn, #5497).
+    router.spokeTo('r1')
+    expect(router.lastRouted()?.agentId).toBe('r1')
+    router.spokeTo('')
+    expect(router.lastRouted()?.agentId).toBe('r1')
   })
 
   // #3691: B killed, its list timed out and dropped it off the carousel in the same moment, and from then a turn for its
