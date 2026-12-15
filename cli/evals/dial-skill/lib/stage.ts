@@ -607,9 +607,12 @@ export function unstageLive(): void {
 const USER_NAME = new RegExp(`(?<![\\w.-])${userInfo().username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`, 'g')
 
 /** Rows and traces are committed: no temp path, no user name. The run root goes first, for a temp folder under $HOME;
- *  the bare name last, as `ls -l` prints it in the owner column of every file the agent lists. */
+ *  the bare name last, as `ls -l` prints it in the owner column of every file the agent lists. Both $HOME and the
+ *  account's own home: a caller may set HOME to another folder (every spec's throwaway one does), and the account's
+ *  path must not leave the Mac either. The longer goes first, where one holds the other. */
 export function scrub(text: string, st: Pick<Staged, 'root'>): string {
-  return text.replaceAll(st.root, '<run>').replaceAll(homedir(), '~').replace(USER_NAME, '<user>')
+  const homes = [...new Set([homedir(), userInfo().homedir])].sort((a, b) => b.length - a.length)
+  return homes.reduce((done, home) => done.replaceAll(home, '~'), text.replaceAll(st.root, '<run>')).replace(USER_NAME, '<user>')
 }
 
 /** What scrub put in place of a run's root, the home folder and the user name, given back with `root` as the run's: a lead's
