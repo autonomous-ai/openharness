@@ -17,6 +17,8 @@ export const MACOS_E2E_FILES = [
   'e2e/dialVscodeFollow.e2e.ts',
   'e2e/identityHoldVisible.e2e.ts',
   'e2e/deviceCodex.e2e.ts',
+  // Whole though over 3 minutes: three of its other tests check the bring (open -b) on macOS only.
+  'e2e/dialAppFilter.e2e.ts',
 ]
 
 export default defineConfig({ ...config, test: { ...config.test, include: MACOS_E2E_FILES } })

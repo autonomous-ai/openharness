@@ -30,7 +30,10 @@ const CLI = join(__dirname, '..', '..')
 const EVAL = 'a dial eval measured against a baseline the eval climb rewrites; run by its tester by hand'
 /** Why a full-disk file is in no list: e2e (macOS) runs it in its own step. */
 const DISKFULL = "its darwin tests need DISKFULL=1 and a disk image; run by e2e (macOS)'s full-disk step"
-/** Why a file whose whole run takes over 3 minutes for one darwin test is in no list (on a Mac, 2026-12-15). */
+/**
+ * Why a file whose whole run takes over 3 minutes for one darwin test, and whose other tests have no darwin branch, is in
+ * no list (on a Mac, 2026-12-15).
+ */
 const FILTERED = "its darwin test runs in e2e (macOS)'s own step, filtered with -t"
 
 /** The e2e files kept off Linux that no OS job's config runs, each with why. */
@@ -40,8 +43,6 @@ const REASONS: Record<string, string> = {
   'e2e/dialAppEvalChatgpt.e2e.ts': EVAL,
   'e2e/diskfull.e2e.ts': DISKFULL,
   'e2e/updateHostile.e2e.ts': DISKFULL,
-  // 238 s whole, 11 s for its darwin test.
-  'e2e/dialAppFilter.e2e.ts': FILTERED,
   // 182 s whole, 12 s for its darwin test.
   'e2e/enginehomes.e2e.ts': FILTERED,
   'e2e/dialRex.e2e.ts': "needs the Rex Server app, a Mac app, in the account's home; the macOS runner has none",

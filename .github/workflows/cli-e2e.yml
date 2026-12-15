@@ -121,15 +121,17 @@ jobs:
   # disk image that fills (hdiutil), opt-in locally (DISKFULL=1), filtered to those tests alone. Then
   # the files only macOS runs (vitest.e2e.macos.config.ts), which every Linux job skips: sandbox.e2e.ts
   # went red unseen for a month because no job ran it (#5514). A file whose whole run takes over 3
-  # minutes for one darwin test runs that test alone with -t. src/testing/e2eOsCoverage.spec.ts holds
-  # every file kept off Linux to a list here, the Windows config or a reason.
-  # Timeout: 2 x (4.5 min of the full-disk job's slowest nightly + 4.3 min of these files on a busy
-  # Mac, 2026-12-15) + 10 min for the install and each run's bundle, about 28; at least 30.
+  # minutes for one darwin test, and whose other tests have no darwin branch, runs that test alone
+  # with -t. src/testing/e2eOsCoverage.spec.ts holds every file kept off Linux to a list here, the
+  # Windows config or a reason.
+  # Timeout: 2 x (4.5 min of the full-disk job's slowest nightly + 8.1 min of these runs on a busy
+  # Mac, 2026-12-15: 4.3 with dialAppFilter's darwin test alone, less its 0.2, plus its whole 4.0)
+  # + 10 min for the install and each run's bundle, about 35.
   e2e-macos:
     name: e2e (macOS)
     if: ${{ !inputs.agent_browser_podman && !inputs.dial_hosts }}
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: cli
@@ -158,15 +160,6 @@ jobs:
         run: >-
           npx vitest run --config vitest.e2e.macos.config.ts
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/files.json"
-      - name: The darwin test of dialAppFilter
-        if: ${{ !cancelled() }}
-        env:
-          E2E_BUNDLE: '1'
-          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-daemon-logs
-        run: >-
-          npx vitest run --config vitest.e2e.config.ts e2e/dialAppFilter.e2e.ts
-          -t 'app.pick of VS Code runs one open -b com.microsoft.VSCode, and VS Code then settling in front changes nothing on the dial'
-          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/dialAppFilter.json"
       - name: The darwin test of enginehomes
         if: ${{ !cancelled() }}
         env:
@@ -177,7 +170,7 @@ jobs:
           -t 'Codex binding does not wait for the optional native discovery cooldown'
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e-macos/enginehomes.json"
       # A file whose every test skips here (no sandbox-exec, a tool missing, a -t name that no longer
-      # matches) reads as a pass, as agent-browser-podman's Podman does: each file of the three runs
+      # matches) reads as a pass, as agent-browser-podman's Podman does: each file of the two runs
       # must pass a test, and none fail. A test that skips beside a passing one is fine.
       - name: Every listed file passes a test, none only skipped
         if: ${{ !cancelled() }}

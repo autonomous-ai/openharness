@@ -349,9 +349,10 @@ way (`--config vitest.e2e.ci.config.ts --shard=N/10` reproduces one locally). Ea
 installs tmux, zsh, tcsh and dash, starts every daemon from one bundle (`E2E_BUNDLE=1`) and
 runs its files one at a time. One macOS runner, `e2e (macOS)`, runs the full-disk tests, which need
 macOS disk images, with `DISKFULL=1`, then the files only macOS runs (`cli/vitest.e2e.macos.config.ts`;
-a file whose whole run takes over 3 minutes for one darwin test runs that test alone with `-t`), and
-fails when one of those files passes no test. `cli/src/testing/e2eOsCoverage.spec.ts` holds every e2e
-file kept off Linux to the macOS or Windows config, or names in its `REASONS` why it is in neither.
+a file whose whole run takes over 3 minutes for one darwin test, and whose other tests have no darwin
+branch, runs that test alone with `-t`), and fails when one of those files passes no test.
+`cli/src/testing/e2eOsCoverage.spec.ts` holds every e2e file kept off Linux to the macOS or Windows
+config, or names in its `REASONS` why it is in neither.
 `e2e-summary` applies the default suite's rule: every
 discovered file exactly once, every shard passing. Its summary records each file's duration;
 `scripts/cli-e2e-durations.py` refreshes the hints from passing runs' summaries, and the summary
