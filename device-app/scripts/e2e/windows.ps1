@@ -31,9 +31,15 @@ param(
   [string]$Out)
 $ErrorActionPreference = 'Stop'
 
-# Every wait ends on what it waits for, bounded by this; an update by UPDATE_WAIT, from the launch.
+# Every wait ends on what it waits for, bounded by this; an update by UPDATE_WAIT, from the launch. The update's first
+# installer waits out the hook's 30 s on harness-device.exe, and 0.0.1 then checks, downloads and installs again: 120 s
+# more than an update that installs at once.
 $WAIT = 60
-$UPDATE_WAIT = 300
+$UPDATE_WAIT = 420
+# The test's hold on harness-device.exe ends by itself after this, at the latest (Update-Checks).
+$HOLD_CAP = 240
+# The hook's line when harness-device.exe is still held at the end of its wait (installer-hooks.nsh).
+$HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)'
 $PORT = 8765
 # `harness start --if-down` runs in seconds 10 to 19 of a minute, after two downs of the watch.
 $START_WAIT = 150
@@ -136,6 +142,7 @@ $consoles = Join-Path $work 'consoles.log'
 $served = Join-Path $work 'served.log'
 $frontEvents = Join-Path $work 'foreground.log'
 $frontSteps = Join-Path $work 'front-steps.log'
+$holdRecord = Join-Path $work 'hold.log'
 
 $script:failure = $null
 $script:app = $null
@@ -147,6 +154,8 @@ $script:consoleHost = $null
 # The console host key, when the run made it: Clean-Up removes it last.
 $script:consoleKeyMade = $false
 $script:phase = 'start'
+# The update check's hold on harness-device.exe, which only it can end (Update-Checks).
+$script:holder = $null
 $started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $tokens = New-Object System.Collections.Generic.List[string]
 
@@ -713,6 +722,8 @@ function Show-Diagnosis {
   Lines-Of $frontEvents | ForEach-Object { Write-Host $_ }
   Write-Host "--- the front check's steps"
   Lines-Of $frontSteps | ForEach-Object { Write-Host $_ }
+  Write-Host '--- the hold on harness-device.exe'
+  Lines-Of $holdRecord | ForEach-Object { Write-Host $_ }
   Write-Host '--- the processes'
   Get-Process -Name 'harness-device', 'powershell', 'cmd', 'PING' -ErrorAction SilentlyContinue |
     Format-Table Id, ProcessName, SessionId, StartTime -AutoSize | Out-String -Width 200 | Write-Host
@@ -765,7 +776,7 @@ function Save-Out {
     Where-Object { $_.Name -like '*.log' -or $_.Name -like '*.pid' } |
     Copy-Item -Destination (Join-Path $Out $script:phase) -Force -ErrorAction SilentlyContinue
   Copy-Item -Path (Join-Path $logs 'app-*.log'), $consoles, (Join-Path $tools 'powershell.*.record'), $served, `
-    $frontEvents, $frontSteps -Destination $Out -Force -ErrorAction SilentlyContinue
+    $frontEvents, $frontSteps, $holdRecord -Destination $Out -Force -ErrorAction SilentlyContinue
 }
 
 function Clean-Up {
@@ -795,6 +806,9 @@ function Clean-Up {
     Keep-Fake
     Save-Out
   }
+  # The holder denies PROCESS_TERMINATE so that Restart Manager cannot end it, so this clean-up cannot either: it ends
+  # itself, by HOLD_CAP at the latest, and until then the uninstaller cannot remove the file it holds.
+  if ($script:holder) { Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null }
   # The uninstaller copies itself away and returns at once: what it removes is waited for.
   if ($script:installed -and (Test-Path -LiteralPath (Join-Path $installDir 'uninstall.exe'))) {
     Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' | Out-Null
@@ -880,9 +894,96 @@ function Installed-Version {
   try { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { $null }
 }
 
+# The updater's installer, `Harness Device-<version>-installer.exe` in a folder of its own.
+function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAction SilentlyContinue) }
+
+# Holds harness-device.exe (args[0]) so that nobody may write it, as an earlier Harness Device still exiting does, until
+# the second updater installer has run for 3 s, then ends: the first installer's wait runs out, the second's does not.
+# It denies PROCESS_TERMINATE to everyone, so Restart Manager cannot end it as it ends an app; nor can the test's
+# clean-up, so it also ends by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started` and
+# `<time> let go` (or `let go at the cap`) to args[1].
+$holderSource = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+static class ExeHolder {
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision, out IntPtr sd, IntPtr size);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool SetKernelObjectSecurity(IntPtr handle, uint info, IntPtr sd);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")]
+  static extern IntPtr LocalFree(IntPtr memory);
+  const uint DACL_SECURITY_INFORMATION = 4;
+  static string record;
+  static void Main(string[] args) {
+    record = args[1];
+    DateTime cap = DateTime.UtcNow.AddSeconds(int.Parse(args[2]));
+    IntPtr sd;
+    // Everyone: PROCESS_TERMINATE (0x1) denied, every other right allowed.
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptor("D:(D;;0x1;;;WD)(A;;0x1fffff;;;WD)", 1, out sd, IntPtr.Zero)) {
+      Write("no guard: " + Marshal.GetLastWin32Error());
+      return;
+    }
+    bool guarded = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, sd);
+    int error = Marshal.GetLastWin32Error();
+    LocalFree(sd);
+    if (!guarded) {
+      Write("no guard: " + error);
+      return;
+    }
+    FileStream held;
+    try {
+      held = new FileStream(args[0], FileMode.Open, FileAccess.Read, FileShare.Read);
+    } catch (Exception e) {
+      Write("no hold: " + e.Message);
+      return;
+    }
+    Write("holding");
+    int started = 0;
+    bool running = false;
+    DateTime letGo = cap;
+    while (DateTime.UtcNow < letGo) {
+      bool now = Installing();
+      // Counted as they appear: the first installer has ended before 0.0.1 runs again and starts the second.
+      if (now && !running) {
+        started++;
+        Write("installer " + started + " started");
+        if (started == 2 && DateTime.UtcNow.AddSeconds(3) < cap) letGo = DateTime.UtcNow.AddSeconds(3);
+      }
+      running = now;
+      Thread.Sleep(50);
+    }
+    held.Dispose();
+    Write(letGo < cap ? "let go" : "let go at the cap");
+  }
+  static bool Installing() {
+    bool found = false;
+    foreach (Process process in Process.GetProcesses()) {
+      string name = process.ProcessName;
+      if (name.StartsWith("Harness Device-", StringComparison.Ordinal) && name.EndsWith("-installer", StringComparison.Ordinal)) {
+        found = true;
+      }
+      process.Dispose();
+    }
+    return found;
+  }
+  static void Write(string text) {
+    File.AppendAllText(record, DateTime.UtcNow.ToString("HH:mm:ss.fff") + " " + text + "\n");
+  }
+}
+'@
+
+# The holder's lines without their time.
+function Hold-Lines { @(Lines-Of $holdRecord | ForEach-Object { $_.Substring($_.IndexOf(' ') + 1) }) }
+
 function Update-Checks {
   if (-not $csc) { Fail 'the .NET Framework compiler (csc.exe) is on this Windows' }
   $server = Build-Tool 'serve' 'winexe' $serverSource @()
+  $holder = Build-Tool 'exe-holder' 'winexe' $holderSource @()
   $started.Add((Start-Process -FilePath $server -ArgumentList "`"$Update`" `"$served`" $PORT" -PassThru))
   if (-not (Wait-For { (Lines-Of $served) -contains 'ready' })) { Fail "the pair is served on 127.0.0.1:$PORT" }
 
@@ -894,6 +995,10 @@ function Update-Checks {
   }
   if ((Installed-Version) -ne '0.0.1') { Fail "/S installs 0.0.1, not $(Installed-Version)" }
   Ok '/S installs 0.0.1'
+
+  # The race of #5444, made certain: harness-device.exe stays held after 0.0.1 ends, through the first installer's wait.
+  $script:holder = Start-Process -FilePath $holder -ArgumentList "`"$exe`" `"$holdRecord`" $HOLD_CAP" -PassThru
+  if (-not (Wait-For { (Hold-Lines) -contains 'holding' })) { Fail "the test holds harness-device.exe: $(Hold-Lines)" }
 
   # cliSeen and askedSignIn: nothing is installed and no window opens. The login item is the run's to write, so the
   # update is seen to keep it.
@@ -911,17 +1016,45 @@ function Update-Checks {
 
   # The plugin ends the app as it starts the installer, which starts the app again when it is done.
   if (-not (Wait-For { $script:app.HasExited })) { Fail '0.0.1 ends for the install' }
-  # 0.0.1 asks again a minute after a check or download that failed, and a 0.0.1 the installer started may have asked:
-  # only a request from here on is the relaunched app's.
+  if (-not (Wait-For { (Installers).Count -gt 0 })) { Fail "0.0.1's installer runs" }
+  $first = (Installers)[0]
+  # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
+  $null = $first.Handle
+  # Still held when its wait ends, the first installer gives up without asking anyone: one coded line, harness-device.exe
+  # as it was, and 0.0.1 running again, which finds 0.0.2 again.
+  if (-not (Wait-For { Logged $HELD_LINE } (& $left))) { Fail "the first installer logs $HELD_LINE" }
+  if (-not (Wait-For { $first.HasExited })) { Fail 'the first installer ends, leaving no window' }
+  if ($first.ExitCode -eq 0) { Fail 'the first installer, which installed nothing, exits non-zero' }
+  if ((Installed-Version) -ne '0.0.1') {
+    Fail "harness-device.exe stays 0.0.1 when the first installer fails, not $(Installed-Version)"
+  }
+  Ok "the first installer, harness-device.exe still held, logs $HELD_LINE, exits $($first.ExitCode) and leaves 0.0.1"
+  if (-not (Wait-For { (Times-Logged 'update: found 0.0.2') -ge 2 } (& $left))) {
+    Fail '0.0.1 runs again and logs update: found 0.0.2'
+  }
+  if (-not (Wait-For { (Times-Logged 'update: installing 0.0.2') -ge 2 } (& $left))) {
+    Fail '0.0.1, run again, logs update: installing 0.0.2'
+  }
+  Ok '0.0.1 runs again, finds 0.0.2 again and installs it'
+
+  # 0.0.1 asks again a minute after a check or download that failed, and a 0.0.1 an installer started may have asked:
+  # only a request from here on, once the second 0.0.1 is installing, is the relaunched app's.
   $asked = Manifest-Requests
   if (-not (Wait-For { (Installed-Version) -eq '0.0.2' } (& $left))) {
     $found = Installed-Version
     if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
     Fail "the update makes harness-device.exe 0.0.2 within $UPDATE_WAIT s of the launch: expected 0.0.2, found $found"
   }
-  Ok 'the installed harness-device.exe is 0.0.2'
-  $old = $script:app.Id
-  $relaunched = { @(Our-Apps | Where-Object { $_.Id -ne $old }).Count -gt 0 }
+  if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of harness-device.exe and ends' }
+  $hold = Hold-Lines
+  if (-not (($hold -contains 'installer 2 started') -and ($hold -contains 'let go'))) {
+    Fail "the test held harness-device.exe until 3 s after the second installer started: $($hold -join ', ')"
+  }
+  Note "the hold on harness-device.exe: $((Lines-Of $holdRecord) -join ', ')"
+  Note "the installers' waits: $((Run-Log | Where-Object { $_.StartsWith('update: waited ') }) -join ', ')"
+  Ok 'the installed harness-device.exe is 0.0.2, although it was held until 3 s after the second installer started'
+  # Both 0.0.1 runs have ended by now: the installer writes harness-device.exe only once no process runs it.
+  $relaunched = { (Our-Apps).Count -gt 0 }
   if (-not (Wait-For $relaunched (& $left))) { Fail 'the app runs again after the update' }
   if (-not (Wait-For { Checked ($asked + 1) } (& $left))) { Fail 'the relaunched app checks the manifest' }
   Ok 'the app runs again, 0.0.2, and checks the manifest'
@@ -931,7 +1064,8 @@ function Update-Checks {
   # A check starts only once the one before it was answered, so the relaunched app's second request shows its first was
   # answered: any update it found is logged by then.
   if (-not (Wait-For { Checked ($asked + 2) } (& $left))) { Fail 'the relaunched app checks again, a minute later' }
-  if ((Times-Logged 'update: found 0.0.2') -ne 1) { Fail '0.0.2 finds no update: one update: found in the log' }
+  if ((Times-Logged 'update: found 0.0.2') -ne 2) { Fail '0.0.2 finds no update: one update: found per 0.0.1 run' }
+  if ((Times-Logged $HELD_LINE) -ne 1) { Fail "the second installer installs: one $HELD_LINE in the log" }
   Ok '0.0.2 checks the manifest and finds no update'
 }
 
