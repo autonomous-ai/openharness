@@ -121,6 +121,7 @@ export const RELAYED_RULES = {
   shape: "kind, need and expect are its kind's",
   followUp: "follow-up is its slot's",
   relay: 'a relay opens <cross-session-message ',
+  relayFrom: 'relay: from no one in the tab',
   delivery: 'has a delivery',
   prompt: "prompt is its delivery's text",
   ids: 'message ids are ids, each once',
@@ -171,6 +172,13 @@ export function relayedFaults(s: Scenario): string[] {
     const ids = d.messages.map((m) => m.id)
     fault('ids', ids.every(isMessageId) && new Set(ids).size === ids.length)
     fault('senders', d.messages.every(({ from }) => d.teammates.some((t) => t.name === from.name && t.engine === from.engine && t.machine === from.machine)))
+    if (s.follow_up?.kind === 'relay') {
+      // A relay is Claude Code's own cross-session message, and the tab note tells teammates to write with harness send:
+      // a relay from anyone the note lists or turn 1 heard from would contradict turn 1.
+      const sender = /^<cross-session-message from="([^"]+)"/.exec(s.follow_up.text)?.[1]
+      const inTab = [...d.teammates, ...(d.about?.assignees ?? []), ...d.messages.map((m) => m.from)].map(({ name }) => name)
+      fault('relayFrom', sender !== undefined && !inTab.includes(sender))
+    }
     const person = new RegExp(`(?<![\\w-])${escape(d.person)}(?![\\w-])`)
     fault('person', d.messages.some((m) => person.test(m.text)))
     if (s.kind === 'relayed-several') fault('severalSenders', new Set(d.messages.map((m) => m.from.name)).size >= 2)

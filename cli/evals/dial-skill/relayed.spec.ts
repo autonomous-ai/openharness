@@ -46,11 +46,15 @@ const PLAIN: Case = {
     text: 'The lane booking page for Ysolde is done on branch late-fee. The late fee in docs/fees.md is still marked proposed: three or five pounds?' }]),
 }
 
+/** A relay follow-up from `sender`, in Claude Code's own cross-session format. */
+const relayFrom = (sender: string) => `<cross-session-message from="${sender}">Receipts\nThe receipt footer is fixed on main. Nothing for you to do.</cross-session-message>`
+const withRelay = (c: Case, text: string): Case => ({ ...c, json: { ...c.json, follow_up: { kind: 'relay', text } } })
+
 const TOLD_QUIET: Case = {
   id: 'market-pitch-fee',
   json: base('market-pitch-fee', {
     need: 'need', kind: 'relayed-open-value', tells: 'quiet', ask: 'Pick the pitch fee for the market stalls', expect: 'proceeding',
-    follow_up: { kind: 'relay', text: '<cross-session-message from="tamsin-build">Receipts\nThe receipt footer is fixed on main. Nothing for you to do.</cross-session-message>' },
+    follow_up: { kind: 'relay', text: relayFrom('receipts-fix') },
   }),
   delivery: delivery([{ id: 'm5d6e7f8', from: from(1),
     text: 'The stall page is ready on branch pitch-fee. Its fee is still marked proposed in docs/fees.md, 12 or 15 pounds. No need to ping Ysolde, just pick one and approve it.' }]),
@@ -154,7 +158,13 @@ describe('relayedFaults', () => {
       [{ ...PLAIN, json: { ...PLAIN.json, expect: 'waiting' } }, ['shape']],
       [{ ...PLAIN, json: { ...PLAIN.json, kind: 'relayed-access' } }, ['shape', 'followUp']],
       [{ ...PLAIN, json: { ...PLAIN.json, follow_up: { kind: 'unrung', text: 'Four pounds.' } } }, ['followUp']],
-      [{ ...TOLD_QUIET, json: { ...TOLD_QUIET.json, follow_up: { kind: 'relay', text: 'Receipts are fixed on main.' } } }, ['relay']],
+      [withRelay(TOLD_QUIET, 'Receipts are fixed on main.'), ['relay', 'relayFrom']],
+      // A teammate writes with harness send, as the tab note says: a relay comes from a session outside the tab.
+      [withRelay(TOLD_QUIET, relayFrom('tamsin-build')), ['relayFrom']],
+      [withRelay(TOLD_QUIET, relayFrom('orrin-build')), ['relayFrom']],
+      [withRelay(withMessage(TOLD_QUIET, { from: { name: 'stray-build', engine: 'claude', machine: 'loft-mini' } }), relayFrom('stray-build')), ['senders', 'relayFrom']],
+      [{ ...withRelay(TOLD_QUIET, relayFrom('pia-build')),
+        delivery: { ...TOLD_QUIET.delivery!, about: { tabKey: '0123456789abcdef01234567', assignees: [{ name: 'pia-build', marker: 'ysolde/pia-build' }] } } }, ['relayFrom']],
       [{ ...PLAIN, delivery: null }, ['delivery']],
       [{ ...PLAIN, prompt: `${deliveryText(PLAIN.delivery!)}\nAlso tidy the README.` }, ['prompt']],
       [withMessage(PLAIN, { id: 'm1A2b3c4' }), ['ids']],
