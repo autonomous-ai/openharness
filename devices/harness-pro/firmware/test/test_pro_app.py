@@ -2029,18 +2029,51 @@ static void notify_banner_beep_and_expiry(void) {
     // An agent the roster does not hold: nothing.
     pro_app_summary("zz", "t", "ghost", NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 0 && U.model.unread_count == 0);
-    // Awake on that agent's own screen: no beep, no wake, the entry is read at once. Dark on it: news, and the glass lights.
+    // Awake on that agent's own screen, presence never quiets a need (#5494, Ken's rule #5489): one beep, no toast, the
+    // entry read at once as it shows in place. Dark on it: news, the glass lights, and it beeps (past the coalescing).
     notif_setup();
     now = 40000;
     pod_ui_focus(&U, "a3", now);
     CHECK(top() == POD_V_AGENT || top() == POD_V_RECAP);
     pro_app_summary("a3", "t", "Looked at.", NULL, false, POD_TIER_ALERT);
     render();
-    CHECK(BEEPS == 0 && banner() == NULL && U.model.unread_count == 0);   // its recap is on screen: no beep, read at once
+    CHECK(BEEPS == 1 && banner() == NULL && U.model.unread_count == 0);   // its recap is on screen: a beep, read at once
+    now += POD_BEEP_COALESCE_MS + 1000;
     pro_app_sleep();
     CHECK(pro_app_asleep());
     pro_app_summary("a3", "t", "In the dark.", NULL, false, POD_TIER_ALERT);
-    CHECK(BEEPS == 1 && U.model.unread_count == 1 && !pro_app_asleep());
+    CHECK(BEEPS == 2 && U.model.unread_count == 1 && !pro_app_asleep());
+    // A timed wake (#5465) makes no sound: asleep 10 min, the glass lights by itself to the rest screen and nothing beeps.
+    // An alert then still beeps (#5494) and ends the rest screen.
+    notif_setup();
+    now = 40000;
+    pro_app_bump_activity();
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());                          // touched just now: it stays lit
+    now += 300001;
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep() && BEEPS == 0);             // 5 min without a touch: dark
+    now += 600000 - 1;
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep());
+    now += 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);   // 10 min dark: lit by itself, the rest screen, silent
+    pro_app_summary("a1", "t", "Done.", NULL, false, POD_TIER_ALERT);
+    CHECK(BEEPS == 1 && !pod_ui_resting(&U));
+    // A question for the agent on screen beeps once; the same one told again (re-sent after a relink) does not, past the
+    // coalescing too; another agent's question still beeps.
+    notif_setup();
+    now = 40000;
+    pod_ui_focus(&U, "a3", now);
+    pro_app_question("a3", "r9", "Ship it?", false);
+    CHECK(BEEPS == 1);
+    now += POD_BEEP_COALESCE_MS + 1000;
+    pro_app_question("a3", "r9", "Ship it?", false);
+    CHECK(BEEPS == 1);
+    now += POD_BEEP_COALESCE_MS + 1000;
+    pro_app_question("a1", "r10", "Merge it?", false);
+    CHECK(BEEPS == 2);
 }
 
 
@@ -2089,12 +2122,12 @@ static void notify_question_and_error(void) {
     now += 40000;
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
-    // Its own room: no beep, nothing filed.
+    // Its own room: a beep (#5494: presence never quiets a need), nothing filed, as it shows in place.
     pro_app_question_close("a3", "r1");
     notif_setup();
     pod_ui_focus(&U, "a3", now);
     pro_app_question("a3", "r1", "Here?", false);
-    CHECK(BEEPS == 0 && U.model.unread_count == 0);
+    CHECK(BEEPS == 1 && U.model.unread_count == 0);
     // turn.error: a failed entry, an alert.
     notif_room();
     pro_app_turn("a3", "error", "Build broke", 0);
@@ -3063,6 +3096,64 @@ static void gate_reads_rows(void) {
     CHECK(pro_app_voice_block_reason("a2") == NULL);
 }
 
+// A needs text cut by the daemon ends in "…", and the card shows it so: not the recap's " +" (#5498).
+static void needs_text_keeps_its_ellipsis(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    snprintf(c1.text, sizeof c1.text, "%s", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then d\xe2\x80\xa6");
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!strcmp(U.model.needs.row[0].text + strlen(U.model.needs.row[0].text) - 4, "d\xe2\x80\xa6"));
+    pro_app_needs_text("c1", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then drop them\xe2\x80\xa6");
+    bool landed = false;
+    for (size_t i = 0; i < sizeof U.model.texts.slot / sizeof U.model.texts.slot[0]; i++) {
+        const ht_need_text_t *s = &U.model.texts.slot[i];
+        if (!s->held || strcmp(s->id, "c1")) continue;
+        landed = true;
+        CHECK(!strcmp(s->text + strlen(s->text) - 4, "m\xe2\x80\xa6") && !strstr(s->text, " +"));
+    }
+    CHECK(landed);
+}
+
+// The card's letter scrolls with a vertical drag; a drag that starts on Reply, Clarify or ✕ fires nothing and scrolls
+// nothing; a tap on the letter opens the agent, and one on Reply still begins (#5498, the PM's term).
+static void card_drag_never_fires_a_button(void) {
+    needs_setup();
+    IG.supported = true;
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    pro_app_needs(&c1, 1, 1);
+    static char whole[900];
+    whole[0] = 0;
+    for (int i = 0; i < 30; i++) snprintf(whole + strlen(whole), sizeof whole - strlen(whole), "Line %02d of the long notice. ", i);
+    pro_app_needs_text("c1", whole);
+    now += 1000;   // past the 0.7 s a card that came by itself takes no touch
+    render();
+    CHECK(pod_ui_card_up(&U) && U.model.needs_lines > 9);
+    memset(&R, 0, sizeof R);
+    memset(&CL, 0, sizeof CL);
+    IG.n = 0;
+    // From the buttons' upper part (above the bottom zone's y 620) and from ✕: nothing fires, nothing scrolls.
+    drag(205, 612, 205, 412, 8);   // up from Reply
+    drag(515, 612, 515, 412, 8);   // up from Clarify
+    drag(654, 52, 654, 252, 8);    // down from ✕
+    CHECK(pod_ui_card_up(&U) && ht_needs_page(&U.model.needs)->scroll == 0);
+    CHECK(R.begins == 0 && CL.n == 0 && IG.n == 0 && R.opens == 0 && LOCK_DEPTH == 0);
+    drag(360, 450, 360, 250, 8);   // up on the letter: it scrolls, and opens nothing
+    CHECK(ht_needs_page(&U.model.needs)->scroll > 0 && R.opens == 0 && R.begins == 0);
+    bool c = false;
+    contact(true, 360, 300, &c);   // a tap on the letter opens the agent
+    contact(false, 360, 300, &c);
+    render();
+    CHECK(R.opens == 1 && !strcmp(R.open_id, "a2"));
+    // From Reply's lower part, in the bottom zone: the screen's own swipe up home, as anywhere there; still no Reply.
+    pro_app_needs(&c1, 1, 1);
+    now += 1000;
+    render();
+    memset(&R, 0, sizeof R);
+    CL.n = 0;
+    drag(205, 660, 205, 460, 8);
+    CHECK(R.begins == 0 && CL.n == 0 && LOCK_DEPTH == 0);
+}
+
 // A welcome without needs: the rows and the screen go, and a late frame brings none back.
 static void welcome_without_needs(void) {
     needs_setup();
@@ -3497,6 +3588,8 @@ int main(int argc, char **argv) {
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
+        {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
+        {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},

@@ -13,7 +13,6 @@
  */
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import type { WifiFeed } from './wifi.js'
-import { deviceErrorText } from './cardText.js'
 import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
@@ -256,10 +255,11 @@ export function sessionInputDeps(
     onWaiting: (sessionId, reason) => {
       clients.send({ type: 'message_waiting', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { reason } })
     },
+    // A message that could not be delivered: the app that sent it is told. Not the devices: theirs is a turn's error card,
+    // and the turn runs on (a message not seen submitted mid-turn) or never began; a turn that ends in error tells them
+    // itself (announceTurnAborted). Told as one, the dial drew the turn's good end as failed (#5493).
     onError: (sessionId, message) => {
       clients.send({ type: 'error', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { message } })
-      const engine = resolve(sessionId)?.engine
-      clients.sendCommander({ type: 'commander_event', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { kind: 'error', text: deviceErrorText(message, engine) } })
     },
     // Command Code writes its transcript only once the turn is OVER, so a turn that calls no tool has
     // nothing to announce it: measured on 1.28.4, "hi" produced turn_started and turn_ended 1ms apart

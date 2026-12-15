@@ -5,7 +5,7 @@ import { codeOf, lineOf, shownPart, SHOWN_NAME_MAX } from '../lib/knownLine.js'
 import { refusedLineText } from '../lib/localJsonLimit.js'
 import { errorKind } from '../lib/log.js'
 import { KEYS_LIST } from './keys.js'
-import { codeOfKind, deliveryKindOfCode, kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { codeOfKind, DELIVERY_CODES, deliveryKindOfCode, kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { LIMITS, MessageError, NAME_MAX } from './model.js'
 
 describe('the messages lines (#5378)', () => {
@@ -21,11 +21,19 @@ describe('the messages lines (#5378)', () => {
   })
 
   it('a delivery status\'s code is told only by the delivery codes\' lines, any other by none (#5446)', () => {
-    const delivery = { EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
-      FILE_CORRUPT: 'FILE_CORRUPT' }
     // Every code the table knows, and outside words: only the delivery codes pick a line.
     const codes = new Set([...Object.keys(MESSAGE_LINES).map((k) => codeOfKind(k as MessageLineKind)), ...Object.keys(MESSAGE_LINES), 'ODD_CODE', '<b>x</b>'])
-    for (const code of codes) expect(deliveryKindOfCode(code), code).toBe(delivery[code as keyof typeof delivery])
+    for (const code of codes) expect(deliveryKindOfCode(code) !== undefined, code).toBe((DELIVERY_CODES as readonly string[]).includes(code))
+    expect(deliveryKindOfCode('EXPIRED')).toBe('delivery_expired')
+    expect(deliveryKindOfCode('FILE_EXPIRED')).toBe('delivery_expired')
+  })
+
+  it('the delivery codes are one closed list: each code a receiving computer writes has the sender\'s line, of that code (#5463)', () => {
+    expect(DELIVERY_CODES.filter((code) => deliveryKindOfCode(code) === undefined)).toEqual([])
+    expect(new Set(DELIVERY_CODES).size).toBe(DELIVERY_CODES.length)
+    // Each line's own code is the delivery code it is told for, so a log of the line names that code; a file's EXPIRED
+    // is a delivery's.
+    for (const code of DELIVERY_CODES) expect(codeOfKind(deliveryKindOfCode(code)!), code).toBe(code === 'FILE_EXPIRED' ? 'EXPIRED' : code)
   })
 
   it('every slot a line names is one Fill fills (#5378)', () => {

@@ -86,7 +86,7 @@ void pro_voice_begin(const char *agent_id, const char *reply_id)
     }
     TEST_STEP(2);
     char lang[CFG_VLANG_MAX];
-    config_load_voicelang(lang, sizeof lang);   // NVS: may block, which is why the tick must not run meanwhile
+    config_load_voicelang(lang, sizeof lang);   // held in RAM, but under config_store's lock, which a commit holds (#5477)
     TEST_STEP(3);
     char upload[24];
     snprintf(upload, sizeof upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());

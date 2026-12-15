@@ -1,4 +1,4 @@
-// A Needs you card's words to a Harness pane, and plain words to a Harness agent with a card on the dials, by the core's
+// A Needs you card's words to a Harness pane, and plain words to a Harness agent on the dials, by the core's
 // delivery (docs/plans/2026-12-08-needs-reply-every-app-design.md, "A Harness tab's card"). `turns.send` answers
 // nothing, so a Harness pane's card could not close on "reached" (docs/plans/2026-11-30-notice-reply-design.md, "A
 // Harness pane"); a delivery is told back under an id of the devices' own. An engine that takes typing mid-turn (Claude
@@ -10,6 +10,8 @@
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import { isMessageHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
+import type { DeviceTell } from './outsideHolds.js'
+import type { ToastLine } from './toastLine.js'
 
 /** Heard `queued` and nothing more this long: answered queued. The core says `queued` for a delivery it types at once as
  *  well as for one it holds (lib/sessionInput.ts `submitNow`, `enqueue`), so one being typed now is given this long to be
@@ -17,6 +19,12 @@ import type { SendOutcome } from './cableSession.js'
 export const PANE_QUEUED_MS = 3_000
 /** Nothing heard of it at all, waited for this long from the press and no longer. */
 export const PANE_WAIT_MS = 65_000
+/** How long plain words answered at once (sendTold) are listened for, then nothing. The core keeps no hard bound: words
+ *  held behind a turn of an engine that takes no typing mid-turn are refused `queue_expired` only when that turn ends and
+ *  the queue is next read (lib/sessionInput.ts `dropExpired`). A refusal later than this, rare, goes untold. */
+export const PANE_TOLD_MS = 30 * 60_000
+/** At most this many plain words listened for at once: one more and the oldest goes, telling nothing. */
+export const PANE_TOLD_MAX = 32
 /** `unknown` for words typed into a running turn of an engine that takes typing mid-turn: that turn's follow-up, taken
  *  (lib/sessionInput.ts `TYPED_MID_TURN`, #4850). Its value here: that module is the core's input, which this process
  *  never loads. */
@@ -40,8 +48,10 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
 
 interface Press {
-  name: string
-  answer(outcome: SendOutcome): void
+  /** What it became, once. */
+  answer(end: End, reason?: string): void
+  /** Answered already (sendTold): held is not an end, so it takes no grace and waits for what the core makes of it. */
+  told: boolean
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -84,6 +94,14 @@ function heldBy(hold: MessageHold): string {
   return HELD_LINES.screen
 }
 
+/** The toast for words the core refused (sendTold): an agent or its engine gone before the paste is gone; words typed,
+ *  their Enter withheld, are in its prompt box, and none; any other refusal (a screen open, a draft, a queue full or
+ *  expired) refused. */
+function refusedLine(name: string, reason?: string): ToastLine | undefined {
+  if (reason === 'enter_withheld') return undefined
+  return reason === 'agent_gone' || reason === 'runtime_gone_pre_paste' ? { kind: 'gone', name } : { kind: 'refused', app: 'harness' }
+}
+
 export class PaneDelivery {
   /** Each press not yet answered, by its delivery id. */
   private readonly presses = new Map<string, Press>()
@@ -98,21 +116,43 @@ export class PaneDelivery {
   /** [text] into Harness agent [agentId], answered as the dial says it: reached, queued, refused or no answer. [name] is
    *  the agent's, for the sentences. Each press is a delivery of its own, under a new id. */
   send(agentId: string, text: string, name: string): Promise<SendOutcome> {
-    // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
-    const id = `dial:${this.deps.uuid()}`
-    return new Promise((resolve) => {
-      const press: Press = { name, answer: resolve, timers: [] }
-      press.timers = [this.deps.after(PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
-      // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
-      this.presses.set(id, press)
+    return new Promise((resolve, reject) => {
       try {
-        this.deps.turns.deliver(agentId, text, id)
+        this.press(agentId, text, false, (end, reason) => resolve(outcome(end, name, reason)))
       } catch (error) {
-        // It may have reached the core: the caller's, as any send that throws, with nothing left waiting here.
-        this.forget(id, press)
-        throw error
+        reject(error)
       }
     })
+  }
+
+  /** Plain words to a Harness agent with no card on the dials (#5497): answered ok at once, as `turns.send` answered them,
+   *  so the reply is no slower, and [tell] the device later only when the core refused them: words it does not know the
+   *  end of may be in the pane already, and a "Not sent" there would have them said again. [name] is the agent's. */
+  sendTold(agentId: string, text: string, name: string, tell: DeviceTell | undefined): SendOutcome {
+    const oldest = [...this.presses].find(([, press]) => press.told)
+    if (oldest && [...this.presses.values()].filter((press) => press.told).length >= PANE_TOLD_MAX) this.end(...oldest, 'unknown')
+    this.press(agentId, text, true, (end, reason) => {
+      const line = end === 'refused' ? refusedLine(name, reason) : undefined
+      if (line) tell?.say(line)
+    })
+    return { ok: true }
+  }
+
+  /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
+  private press(agentId: string, text: string, told: boolean, answer: Press['answer']): void {
+    // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
+    const id = `dial:${this.deps.uuid()}`
+    const press: Press = { answer, told, timers: [] }
+    press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
+    // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
+    this.presses.set(id, press)
+    try {
+      this.deps.turns.deliver(agentId, text, id)
+    } catch (error) {
+      // It may have reached the core: the caller's, as any send that throws, with nothing left waiting here.
+      this.forget(id, press)
+      throw error
+    }
   }
 
   /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. */
@@ -125,7 +165,7 @@ export class PaneDelivery {
     const press = this.presses.get(event.deliveryId)
     if (!press) return
     if (event.state === 'queued') {
-      if (press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
+      if (!press.told && press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
     } else if (event.state === 'delivered' || event.state === 'started'
       || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
     else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
@@ -136,7 +176,7 @@ export class PaneDelivery {
   private end(id: string, press: Press, end: End, reason?: string): void {
     this.forget(id, press)
     this.deps.log(`[device] pane words · ${end}`)
-    press.answer(outcome(end, press.name, reason))
+    press.answer(end, reason)
   }
 
   private forget(id: string, press: Press): void {

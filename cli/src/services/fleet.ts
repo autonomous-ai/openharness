@@ -50,6 +50,8 @@ export interface FleetRouting {
   isLocalAgent(agentId: string): boolean
   sendTurn(agentId: string, text: string): SendResult
   lastRouted(): RouterContinuity | undefined
+  /** Plain words to [agentId] delivered outside sendTurn: who the person is talking to (the router's spokeTo). */
+  spokeTo(agentId: string): void
   stopTurn(agentId: string): void
   canSpeakQuestion(agentId: string): boolean
   answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt>
@@ -92,7 +94,7 @@ export const FLEET_FALLBACKS: PortFallbacks<Fleet> = {
   onEvent: () => {},
   stop: undefined,
   listMachines: later(FAIL), listAgentsFlat: later(FAIL), activityTimes: later(FAIL), agentTotal: FAIL, describe: FAIL, noteAgent: FAIL,
-  machineOf: FAIL, knows: FAIL, isLocalAgent: FAIL, sendTurn: FAIL, lastRouted: FAIL, stopTurn: FAIL,
+  machineOf: FAIL, knows: FAIL, isLocalAgent: FAIL, sendTurn: FAIL, lastRouted: FAIL, spokeTo: FAIL, stopTurn: FAIL,
   canSpeakQuestion: FAIL, answerReviewed: later(FAIL), answer: FAIL, updateAgent: FAIL, recentSummaries: later(FAIL),
   recentAsks: later(FAIL), listModels: later(FAIL), forkAgent: later(FAIL), hasLane: FAIL, online: later(FAIL),
   select: later(FAIL), release: FAIL,
@@ -212,6 +214,7 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     isLocalAgent: (agentId) => router.isLocalAgent(agentId),
     sendTurn: (agentId, text) => router.sendTurn(agentId, text),
     lastRouted: () => router.lastRouted(),
+    spokeTo: (agentId) => router.spokeTo(agentId),
     stopTurn: (agentId) => router.stopTurn(agentId),
     canSpeakQuestion: (agentId) => router.canSpeakQuestion(agentId),
     answerReviewed: (answer) => router.answerReviewed(answer),

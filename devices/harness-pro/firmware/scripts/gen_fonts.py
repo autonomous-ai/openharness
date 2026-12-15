@@ -51,7 +51,7 @@ CONSOLE_STROKE = {'ph_num_230': 3}   # at the 2x supersample
 # Faces that draw a known set of characters keep only those (the font total cap is 900 KB).
 # ph_sb_48 draws "Notices", the Update ring's "%" and "Harness" title.
 CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\u2026',
-               'ph_num_230': '0123456789',   # Home's counts
+               'ph_num_230': '0123456789:',   # Home's counts, and the rest screen's clock (#5465)
                'ph_bd_84': 'Harness0123456789'}
 CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6, 0x2713]
 # A card's text may hold the marks the round draws (cli/src/cable/roundGlyphs.ts): dashes, curly quotes, the bullet, the

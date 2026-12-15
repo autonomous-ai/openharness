@@ -7,10 +7,10 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
-import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
-import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
+import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OFF_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
@@ -18,6 +18,7 @@ import { Ledger, ledgerPath, type Starter } from '../agentClient/ledger.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal, type TellCheck } from './tell.js'
 import { PERSON_AGENT_ID, REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
@@ -42,6 +43,9 @@ const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come 
 const unheld = (messageId: string) => ({ messageId, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) })
 /** What the person reads of another computer's status by a code this computer has no line for (#5446). */
 const REFUSED_LINE = lineOf(MESSAGE_LINES, 'REFUSED')
+/** Why news waits, and why a delivery waits held while Agent Messages are off here: the receiving computer's words. */
+const FYI_REASON = deliveryLine('NEWS_WAITS')
+const HELD_OFF_REASON = deliveryLine('OFF_HELD')
 /** m2's phone's status of message [id], still waiting there by [code]: a waiting status's code this computer has no line
  *  for reads no reason, never as refused (#5446). */
 const waitingBy = (id: string, code: string) => ({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'queued', code, at: expect.any(Number) })
@@ -247,7 +251,7 @@ describe('harness send', () => {
   it('sends news that never starts a turn of an idle teammate, marked as news where it is read', async () => {
     const t = setup()
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'quiet window 04:19–04:22Z', fyi: true })
-    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON, code: 'NEWS_WAITS' }])
     expect(t.delivered).toEqual([])
     const read = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
     expect(read.find((m) => m.id === sent.id)).toMatchObject({ unread: true, state: 'delivered', text: 'quiet window 04:19–04:22Z' })
@@ -2230,5 +2234,132 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     const again = setup()
     expect(await statusesOf(again, sent.id as string)).toEqual([expect.objectContaining({ state: 'queued', reason: away })])
     expect(await statusesOf(again, own)).toEqual([expect.objectContaining({ reason: 'it is no longer in a shared tab with the sender' })])
+  })
+})
+
+describe('a reason this computer writes on a status it sends back, by its code (#5463)', () => {
+  type Said = { state: unknown; reason: unknown; code: unknown }
+  /** m2's phone's message [id] for [to] here. */
+  const handed = (id: string, to = 'api', fyi = false) => ({ id, tabId: 'app', text: 'from the phone', at: 5,
+    from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+    to: [{ machineId: 'm1', agentId: to, name: to }], ...(fyi ? { fyi: true } : {}) })
+  const deliver = async (t: ReturnType<typeof setup>, message: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    ((await t.ask({ action: 'deliver', message }, OWNER_LAPTOP)).statuses as Array<Record<string, unknown>>)[0]
+  /** What this computer tells m2 became of its message [id], as m2 asks. */
+  const told = async (t: ReturnType<typeof setup>, id: string): Promise<Record<string, unknown>> =>
+    ((await t.ask({ action: 'status', ids: [id] }, OWNER_LAPTOP)).statuses as Array<Record<string, unknown>>)[0]
+  /** [status] as a sender hears it: m2 pushes it for m1's own message to its phone, and m1 shows what it shows. */
+  const heard = async (t: ReturnType<typeof setup>, status: Record<string, unknown>): Promise<Said> => {
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(await t.ask({ action: 'status_changed', statuses: [{ ...status, messageId: id, agentId: 'phone' }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+    const [shown] = ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
+    return { state: shown.state, reason: shown.reason, code: shown.code }
+  }
+  /** A sender from before #5446, which kept and showed another computer's words and knew no code. */
+  const olderSender = (status: Record<string, unknown>): unknown => status.reason
+  /** [status], as this computer sent it, says [words] by [code]; a sender hears our line by the code alone, and an older
+   *  sender reads the same words as before. */
+  const roundTrip = async (t: ReturnType<typeof setup>, status: Record<string, unknown>, state: string, code: string, words: string) => {
+    expect({ state: status.state, reason: status.reason, code: status.code }, code).toEqual({ state, reason: words, code })
+    expect(status.ours, code).toBeUndefined()
+    expect(olderSender(status), code).toBe(words)
+    expect(await heard(t, status), code).toEqual({ state, reason: words, code })
+  }
+
+  it('the mailbox\'s reasons: the words it wrote before, each with its code, read by the sender in the same words', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    t.service.start()
+    const attempt = (): string => t.delivered.at(-1)![2]
+    const again = async () => { t.tick(MAX_BACKOFF_MS); await vi.advanceTimersByTimeAsync(PUMP_MS) }
+    await deliver(t, handed('m00000a1'))
+    // Working last: its words turn into NO_TOOL_CALL's once it has taken nothing for HOOKLESS_MS.
+    for (const [refusal, code, words] of [
+      ['team_waiting_draft', 'PANE_DRAFT', 'someone is typing in its pane'],
+      ['team_waiting_user', 'PANE_DIALOG', 'a dialog is open in its pane'],
+      ['team_waiting_unavailable', 'PANE_UNAVAILABLE', 'its pane is unavailable'],
+      ['team_waiting_control', 'PANE_WRITE_WAITING', 'waiting to be written'],
+      [TERMINAL_LEASE_REFUSED, 'PANE_LEASE', 'terminal control lease is unavailable or changed'],
+      ['team_waiting_idle', 'AGENT_WORKING', 'working: arrives at its next tool call'],
+    ]) {
+      t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: refusal })
+      await roundTrip(t, await told(t, 'm00000a1'), 'queued', code, words)
+      await again()
+    }
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    t.tick(HOOKLESS_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000a1'), 'queued', 'NO_TOOL_CALL', 'working, and no tool call has taken it: it may have started before '
+      + 'Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once')
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    const api = t.agents[1]
+    t.agents[1] = { ...api, active: false } as RegisteredSession
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000a1'), 'queued', 'STOPPED', 'its harness is stopped')
+    t.agents[1] = api
+    // Told in the deliver answer itself.
+    await roundTrip(t, await deliver(t, handed('m00000a2', 'api', true)), 'queued', 'NEWS_WAITS',
+      'news: arrives at its next tool call, or when it reads its messages; it starts no turn')
+    await deliver(t, handed('m00000a3'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'enter_withheld' })
+    await roundTrip(t, await told(t, 'm00000a3'), 'failed', 'ENTER_WITHHELD',
+      'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it')
+    await deliver(t, handed('m00000a4'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'unknown' })
+    await roundTrip(t, await told(t, 'm00000a4'), 'delivered', 'PANE_UNCONFIRMED', 'unconfirmed: inspect its pane')
+    // The core's own bare token is no words for a person: no code, and the sender shows nothing.
+    await deliver(t, handed('m00000a5'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'queue_full' })
+    const bare = await told(t, 'm00000a5')
+    expect(bare).toMatchObject({ state: 'queued', reason: 'queue_full' })
+    expect(bare.code).toBeUndefined()
+    expect(await heard(t, bare)).toEqual({ state: 'queued', reason: undefined, code: undefined })
+    t.service.stop()
+  })
+
+  it('the tabs\' reasons: no tab, Agent Messages off, held and ended, each with its code, read by the sender in the same words', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    t.service.start()
+    await roundTrip(t, await deliver(t, handed('m00000b1', 'web')), 'failed', 'NO_TAB', 'it is in no tab the sender reaches')
+    // api leaves the tab while m00000b2 waits for it: held, then ended.
+    await deliver(t, handed('m00000b2'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    const panes = t.tabs[0].panes
+    t.tabs[0].panes = panes.filter((p) => p.agentId !== 'api')
+    t.notice({ type: 'desk_changed', revision: 5 })
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, await told(t, 'm00000b2'), 'queued', 'NO_TAB_HELD', 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails')
+    t.tick(HELD_OUTSIDE_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000b2'), 'failed', 'NO_TAB_ENDED', 'it is no longer in a tab the sender reaches')
+    t.tabs[0].panes = panes
+    t.notice({ type: 'desk_changed', revision: 6 })
+    await vi.advanceTimersByTimeAsync(0)
+    // Agent Messages turned off here while m00000b3 waits: held, then ended; and a hand-over while off fails at once.
+    await deliver(t, handed('m00000b3'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    t.setting(false)
+    t.notice({ type: 'desk_changed', revision: 6 })
+    await vi.advanceTimersByTimeAsync(0)
+    const held = await told(t, 'm00000b3')
+    t.tick(HELD_OUTSIDE_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    const ended = await told(t, 'm00000b3')
+    const off = await deliver(t, handed('m00000b4'))
+    // The sender's half needs Agent Messages on here, as m1 then sends.
+    t.setting(true)
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, held, 'queued', 'OFF_HELD', 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails')
+    await roundTrip(t, ended, 'failed', 'OFF_ENDED', 'Agent Messages were turned off on its computer')
+    await roundTrip(t, off, 'failed', 'OFF_THERE', 'Agent Messages are off on its computer')
+    t.service.stop()
+  })
+
+  it('an older computer\'s status of the same words, with no code, shows no reason', async () => {
+    const t = setup()
+    for (const words of ['a dialog is open in its pane', 'its harness is stopped', 'Agent Messages are off on its computer']) {
+      for (const state of ['queued', 'failed']) expect(await heard(t, { state, reason: words }), words).toEqual({ state, reason: undefined, code: undefined })
+    }
   })
 })

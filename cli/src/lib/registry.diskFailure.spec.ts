@@ -1,13 +1,14 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { namesTheDisk } from '../harnessd/supervisor.js'
 import { errorKind } from './log.js'
 import type { registry as Registry } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
-const refuse = vi.hoisted(() => ({ code: undefined as string | undefined, directorySync: undefined as string | undefined }))
+const refuse = vi.hoisted(() => ({ code: undefined as string | undefined, directorySync: undefined as string | undefined,
+  ownModes: undefined as string | undefined, read: undefined as string | undefined }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
 vi.mock('node:fs/promises', async original => {
@@ -20,12 +21,23 @@ vi.mock('node:fs/promises', async original => {
   } }
 })
 
-// After the rename: the folder's fsync, where the write is on disk but unconfirmed.
+// After the rename: the folder's fsync, where the write is on disk but unconfirmed. Also the own-modes marker's write
+// and the registry's read, each refused on its own (a sandbox, a full disk).
 vi.mock('./secureState.js', async original => {
   const actual = await original<typeof import('./secureState.js')>()
   return { ...actual, syncStateDirectory: (...args: Parameters<typeof actual.syncStateDirectory>) => {
     if (refuse.directorySync) throw Object.assign(new Error(`${refuse.directorySync}: fixture, fsync '${args[0]}'`), { code: refuse.directorySync })
     return actual.syncStateDirectory(...args)
+  }, atomicWriteJson: (...args: Parameters<typeof actual.atomicWriteJson>) => {
+    if (refuse.ownModes && basename(String(args[0])) === 'registry-own-modes') {
+      throw Object.assign(new Error(`${refuse.ownModes}: fixture, open '${String(args[0])}'`), { code: refuse.ownModes })
+    }
+    return actual.atomicWriteJson(...args)
+  }, readPrivateStateFile: (...args: Parameters<typeof actual.readPrivateStateFile>) => {
+    if (refuse.read && basename(String(args[0])) === 'registry.json') {
+      throw Object.assign(new Error(`${refuse.read}: fixture, open '${String(args[0])}'`), { code: refuse.read })
+    }
+    return actual.readPrivateStateFile(...args)
   } }
 })
 // Loads the module graph once, before any hook's time limit: cold, it takes seconds on a loaded machine. Each test
@@ -52,6 +64,8 @@ beforeEach(async () => {
 afterEach(async () => {
   refuse.code = undefined
   refuse.directorySync = undefined
+  refuse.ownModes = undefined
+  refuse.read = undefined
   await registry.flush().catch(() => {})
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
@@ -122,4 +136,65 @@ it.each([
     expect(namesTheDisk((failure as Error).message)).toBe(true)
     expect((failure as Error).message).not.toContain(directory)
   }
+})
+
+describe('the own-modes marker', () => {
+  const second = { agentId: 'second-agent', engine: 'claude' as const, tmuxPane: '%2',
+    processIdentity: { pid: 102, executable: '/fixture/claude', startMarker: 'fixture-102' } }
+  let lines: () => string[]
+  let marker: string
+  // A second registry module over the same folder, as the next process (status, a restarted daemon) loads it.
+  async function freshRegistry(): Promise<typeof Registry> {
+    await registry.flush()
+    vi.resetModules()
+    registry = (await import('./registry.js')).registry
+    return registry
+  }
+  beforeEach(() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    lines = () => error.mock.calls.map((call) => call.map(String).join(' '))
+    marker = join(directory, 'registry-own-modes')
+  })
+
+  it('a refused write with no registry.json never throws from load and leaves the registry writable', async () => {
+    const fresh = await freshRegistry()
+    rmSync(join(directory, 'registry.json'))
+    rmSync(marker, { force: true })
+    refuse.ownModes = 'EPERM'
+    expect(() => fresh.load()).not.toThrow()
+    expect(await fresh.openProcessAgent(input)).not.toBeNull()
+    await fresh.flush()
+    expect(existsSync(join(directory, 'registry.json'))).toBe(true)
+    expect(existsSync(marker)).toBe(false)
+    expect(lines()).toContain('[registry] own-modes marker not written · EPERM')
+    expect(lines().join('\n')).not.toContain(directory)
+  })
+
+  it('a refused write keeps the saved rows and never reads as an unreadable registry', async () => {
+    const fresh = await freshRegistry()
+    rmSync(marker)
+    refuse.ownModes = 'EPERM'
+    fresh.load()
+    expect(fresh.byAgent(input.agentId)).toBeDefined()
+    expect(lines().join('\n')).not.toContain('registry is unreadable')
+    // Not blocked from writing: a second agent is admitted and saved.
+    expect(await fresh.openProcessAgent(second)).not.toBeNull()
+  })
+
+  it('a refused write is logged once over two loads', async () => {
+    const fresh = await freshRegistry()
+    rmSync(marker)
+    refuse.ownModes = 'EPERM'
+    fresh.load()
+    fresh.load()
+    expect(lines().filter((line) => line.includes('own-modes marker not written'))).toHaveLength(1)
+  })
+
+  it('a registry.json whose read is refused still blocks writes and says it is unreadable', async () => {
+    refuse.read = 'EACCES'
+    const fresh = await freshRegistry()
+    fresh.load()
+    expect(lines()).toContain('[registry] registry is unreadable; refusing to overwrite it: EACCES')
+    expect(await fresh.openProcessAgent(second)).toBeNull()
+  })
 })

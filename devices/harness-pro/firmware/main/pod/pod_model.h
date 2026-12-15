@@ -51,6 +51,7 @@ typedef struct {
     int16_t step_total;                  // steps pushed this turn (not cut by the list's cap or by done), -1 when no turn.started was seen
     bool turn_started;                   // a turn.started began the current turn (step times are measured from since_ms)
     bool failed;                         // the last turn ended in turn.error; the next turn.started clears it (state stays IDLE)
+    uint16_t turn;                       // counts this agent's turns: an unread entry names the one it was filed in
     int32_t tests_passed, tests_failed, commits;   // turn.stats of the last turn, -1 unknown; cleared by turn.started
     int32_t tokens_in, tokens_out;                 // same, from turn.stats tokensIn / tokensOut
     bool activity_cut;                   // the cable text was longer than activity[]: the view ends it with an ellipsis
@@ -108,6 +109,7 @@ typedef struct {
     pod_unread_kind_t kind;              // FAILED when the agent's last turn ended in an error
     uint32_t at_ms;
     int32_t elapsed_s;                   // the turn's length, -1 unknown
+    uint16_t turn;                       // the agent's turn it was filed in (pod_agent_t.turn)
 } pod_unread_t;
 // An entry read here whose token the host must hear about (notif.read); pro_app drains these.
 typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
@@ -271,6 +273,9 @@ bool pod_model_unread_seen(pod_model_t *, const char *agent, const char *token);
 // Read here: the same, and an entry that had a token is queued in reads[] for notif.read.
 bool pod_model_unread_read(pod_model_t *, const char *agent);
 const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent);
+// Whether the turn the agent's screens show failed: its flag, or an unread FAILED entry filed in this same turn. An entry
+// of an earlier turn stays Failed in the Notices until read, but a later turn's recap is not drawn failed for it (#5493).
+bool pod_model_turn_failed(const pod_model_t *, const pod_agent_t *);
 // The recap as a Notices entry holds it: its lines joined with one space, empty lines skipped, cut to cap on a
 // character. "" for a NULL agent or no lines; nothing written when cap is 0.
 void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap);
