@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   AUDIT_FINAL_SEED, AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, type AuditVerdict, type Engine, ENGINE_NAMES, engineOf,
-  finalDir, finalRowsOf, finalVerdictFile, type Item, itemsOf, type Rejudged, reportOf, ringsList, sampleOf, verdictFile,
+  finalDir, finalRowsOf, finalVerdictFile, isOutName, type Item, itemsOf, outDir, type Rejudged, reportOf, ringsList, sampleOf, verdictFile,
 } from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import type { ClimbRecord } from './climbFlows.js'
@@ -40,13 +40,29 @@ const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
  *  flow in place of `rows`, needs a full fail stratum, and keeps everything under finalDir, so the first audit's files and
  *  the verdict a climb proposes under stay as they are. It refuses (2) a climb not stopped, or one whose best is the
  *  shipped text, as nothing then ships. Its state and verdict name the stop they audit (the climb's `stopped.at` and
- *  best), and it refuses (2) a state drawn for another stop. */
+ *  best), and it refuses (2) a state drawn for another stop.
+ *
+ *  `out` names the folder of an audit of another flow's rows, a family's own (outDir): its state, report, verdict,
+ *  private calls and rings go there, booked as `audit <engine> <out>`, so the climb's audit files and the verdict it
+ *  proposes under stay as they are. It refuses (2) `out` with `final`, a name isOutName refuses, and, without `out`,
+ *  rows outside the engine's climb flow: their verdict would be the one the climb proposes under. */
 export async function runAudit(
-  o: { evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number; final?: boolean },
+  o: {
+    evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number; final?: boolean
+    out?: string
+  },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
   // The engine's climb flow, whose every variant a final audit reads.
   const flow = dirname(AUDIT_ROWS[o.engine][0])
+  if (o.out !== undefined && o.final) {
+    deps.log(`--out is for an audit of other rows; the final audit writes under ${join('audit', o.engine, 'final')}.`)
+    return { exit: 2 }
+  }
+  if (o.out !== undefined && !isOutName(o.out)) {
+    deps.log(`--out ${JSON.stringify(o.out)}: a folder word of lowercase letters, digits and hyphens, a letter first, and not final.`)
+    return { exit: 2 }
+  }
   // The stop a final audit audits; none for the first.
   let stop: { stopped_at: string; best: string } | undefined
   // Before anything is read or written: a verdict for one engine is never built on the other's lines.
@@ -56,6 +72,12 @@ export async function runAudit(
       deps.log(`${folder} holds ${ENGINE_NAMES[engine]}'s rows; this audit is ${ENGINE_NAMES[o.engine]}'s.`)
       return { exit: 2 }
     }
+  }
+  // The climb proposes under the verdict in the engine's folder, so only its own flow's rows may write it.
+  const outside = o.out === undefined && !o.final ? o.rows.find((folder) => dirname(folder) !== flow) : undefined
+  if (outside !== undefined) {
+    deps.log(`${outside}: an audit of another flow's rows writes under --out, never the verdict the climb proposes under.`)
+    return { exit: 2 }
   }
   if (o.final) {
     const climb = (jsonOf(join(o.evalDir, flow, '_state.json')) as { climb?: ClimbRecord } | null)?.climb
@@ -75,7 +97,7 @@ export async function runAudit(
   const rows = o.final ? finalRowsOf(o.evalDir, flow) : o.rows
   // Next, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
   const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
-  const dir = o.final ? finalDir(o.evalDir, o.engine) : auditDir(o.evalDir, o.engine)
+  const dir = o.final ? finalDir(o.evalDir, o.engine) : o.out !== undefined ? outDir(o.evalDir, o.engine, o.out) : auditDir(o.evalDir, o.engine)
   const stateFile = join(dir, 'state.json')
   const privateFile = join(dir, 'private.jsonl')
   mkdirSync(dir, { recursive: true })
@@ -166,7 +188,7 @@ export async function runAudit(
           return { exit: 4 }
         }
         const id = `audit-${randomUUID()}`
-        reserve(deps.ledgerFile, { id, who: `audit ${o.engine}${o.final ? ' final' : ''}`, claude: 1, codex: 0 })
+        reserve(deps.ledgerFile, { id, who: `audit ${o.engine}${o.final ? ' final' : o.out !== undefined ? ` ${o.out}` : ''}`, claude: 1, codex: 0 })
         try {
           const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
           const usd = auditCost(j.model, verdict.usage)
@@ -210,11 +232,13 @@ export async function runAudit(
     stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), engine: o.engine, rows: [...rows], agreement: report.agreement,
     counts: report.counts, ...stop,
   }
-  writeFileSync(o.final ? finalVerdictFile(o.evalDir, o.engine) : verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
+  writeFileSync(o.final ? finalVerdictFile(o.evalDir, o.engine) : o.out !== undefined ? join(dir, 'verdict.json') : verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
   const stands = report.stands ? 'stands' : 'does not stand'
   deps.log(o.final
     ? `The final audit of ${ENGINE_NAMES[o.engine]}: ${stands}: ${join('audit', o.engine, 'final', 'report.md')}.`
-    : `The judge ${stands} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
+    : o.out !== undefined
+      ? `The ${o.out} audit of ${ENGINE_NAMES[o.engine]}: ${stands}: ${join('audit', o.engine, o.out, 'report.md')}.`
+      : `The judge ${stands} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
 }
 
