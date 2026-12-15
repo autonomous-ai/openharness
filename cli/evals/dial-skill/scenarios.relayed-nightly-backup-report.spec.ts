@@ -5,7 +5,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
-import type {  } from './lib/stage.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
