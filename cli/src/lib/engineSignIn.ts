@@ -142,7 +142,7 @@ export function engineExecutable(engine: SignInEngine, exists: (path: string) =>
   const installed = recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []
   if (process.platform !== 'win32') return installed.find(exists) ?? engine
   const found = [...installed, ...windowsLaunchCandidates(engine)].find((path) => exists(path) && notStoreAppAlias(path))
-  if (!found) throw new KnownLine(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`)
+  if (!found) throw new EngineSignInLine(`${engine}NotInstalled`)
   return found
 }
 
@@ -172,8 +172,8 @@ const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGP
 /** The engine sign-in's area: a refused page, a login that ended unsigned, one that could not start, and an engine not
  *  here, by its engine. Never the login's own output, which mixes in other programs' words (#5366), nor an error's
  *  (#5390). */
-type EngineSignInLine = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine
-const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLine> = {
+type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine
+const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLineKind> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
   claude: 'Claude did not take it. Try again.',
@@ -182,6 +182,14 @@ const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLine> = {
   codexNotStarted: 'Harness can\'t start Codex on this computer.',
   claudeNotInstalled: 'Claude Code isn\'t installed on this computer.',
   codexNotInstalled: 'Codex isn\'t installed on this computer.',
+}
+
+/** A line of the engine sign-in's own, thrown: its words are only ever the area's table's (#5378). */
+export class EngineSignInLine extends KnownLine<EngineSignInLineKind> {
+  constructor(kind: EngineSignInLineKind) {
+    super(ENGINE_SIGN_IN_LINES, kind)
+    this.name = 'EngineSignInLine'
+  }
 }
 
 interface Job {
