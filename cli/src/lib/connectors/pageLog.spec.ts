@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -35,6 +35,20 @@ vi.mock('node:child_process', async (original) => ({
     return { unref: () => {} }
   },
 }))
+
+/** Every console and stdout or stderr write for the rest of the test, as text, none of it shown. */
+function watchOutput(): { lines: string[] } {
+  const lines: string[] = []
+  for (const level of ['log', 'warn', 'error', 'info'] as const) {
+    const spy = vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')) })
+    onTestFinished(() => spy.mockRestore())
+  }
+  for (const stream of [process.stdout, process.stderr]) {
+    const spy = vi.spyOn(stream, 'write').mockImplementation((chunk: unknown) => { lines.push(String(chunk)); return true })
+    onTestFinished(() => spy.mockRestore())
+  }
+  return { lines }
+}
 
 describe('the page started in the background (#5437)', () => {
   let home: string
@@ -79,17 +93,24 @@ describe('the page started in the background (#5437)', () => {
     setUp.length = 0
     const io = asBackgroundPage()
     expect(setUp).toEqual(['ignoreLogWriteErrors', 'installTimestampedConsole', 'exitOnFatal [connections page] 2'])
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-    try {
-      io.err('A connection is being changed elsewhere. Try again.')
-      expect(warn.mock.calls).toEqual([['[connections page] A connection is being changed elsewhere. Try again.']])
-      // The page's address carries the key that opens it: never written to the log.
-      io.out('http://127.0.0.1:1/#the-key\n')
-      expect(log).not.toHaveBeenCalled()
-      expect(write).not.toHaveBeenCalled()
-      expect(warn).toHaveBeenCalledTimes(1)
-    } finally { warn.mockRestore(); log.mockRestore(); write.mockRestore() }
+    const output = watchOutput()
+    io.err('A connection is being changed elsewhere. Try again.')
+    expect(output.lines).toEqual(['[connections page] A connection is being changed elsewhere. Try again.'])
+    // The page's address carries the key that opens it: never written to the log, on any stream.
+    io.out('http://127.0.0.1:1/#the-key\n')
+    expect(output.lines).toHaveLength(1)
+  })
+
+  it('serves in the background with nothing that holds its key in its output, and prints the address in the foreground', async () => {
+    // The page serves until a test ends it: closed at once here.
+    vi.spyOn(PageServer.prototype, 'serveUntilIdle').mockImplementation(function (this: PageServer) { this.close(); return Promise.resolve() })
+    for (const argv of [['serve', '--background'], ['serve', '--background', '--port', '0'], ['serve', '--port', '0', '--background']]) {
+      const output = watchOutput()
+      expect(await connectionsCommand(argv, undefined, vault)).toBe(0)
+      expect(output.lines.filter(line => line.includes('/#'))).toEqual([])
+    }
+    const output = watchOutput()
+    expect(await connectionsCommand(['serve'], undefined, vault)).toBe(0)
+    expect(output.lines).toEqual([expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/#[\w-]{43}\n$/)])
   })
 })
