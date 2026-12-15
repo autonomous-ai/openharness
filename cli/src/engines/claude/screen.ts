@@ -87,7 +87,8 @@ function takeover(capture: string): PaneTakeover | null {
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Which account a resumed session goes on with (2.1.347, #5479): the person's to answer, with accounts on its rows.
   if (shown(/^\s*This session belongs to another account\s*$/, /^\s*(?:❯\s*)?(?:\d+\.\s*)?Change login\s*$/)) return 'account'
-  if (shown(/Quick safety check: Is this a project you created or one you trust\?/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
+  // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
+  if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
   // highlighted `❯ Continue without using this MCP server` was read as a draft in the composer, and `harness wait`
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
