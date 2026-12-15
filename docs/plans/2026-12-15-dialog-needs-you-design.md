@@ -104,7 +104,12 @@ These are the leader's binding answers, plus the detail the code forced.
    - The Wi-Fi device and the fleet drop a frame that carries `dialog`.
 8. **Desktop.** `PendingQuestion.fromPayload` accepts `{requestId, questions: [], dialog: <non-empty code>}` with an
    empty prompt and no options, and keeps `dialog`. The existing Needs you dot and alert follow from `blockedAgents`.
-   - Not touched: `app_state.dart`, `pane_name.dart` and `pane_grid.dart`, which #5466 is changing.
+   - `app_state.dart` changes one line: the needs-you mark it hands a dial that lost its drawer carries
+     `PendingQuestion.line`, the dialog's line from the same five (`dialogLines`, held to `cable/dialogLines.ts` by a
+     test), since a blank one reads `done` there. `pane_name.dart` and `pane_grid.dart`, which #5466 is changing, are
+     not touched.
+   - Where a question's words are shown, a dialog shows none: the search preview hides the empty body, and the
+     harnesses needing input say the state alone.
    - No new UI, so the design doc and its gallery do not change.
 9. **`show` and `ps`.**
    - `inspect()` returns `dialog`, checked with `isPersonDialog`.
@@ -192,7 +197,7 @@ Reviewed revision: `1ec4386b87` · Reviewer: the leader. The PR adds a measure a
    - Desktop `app_state.dart`, through `PendingQuestion.fromPayload`:
      - A new Desktop shows the dot.
      - An old Desktop returns null and shows nothing, as today.
-     - The search preview's "Needs your input" box shows an empty body for a dialog (Q3).
+     - The search preview's "Needs your input" box hides its empty body for a dialog (Q3).
    - `mobile/lib/state/app_state.dart`: `fromPayload` returns null, so it ignores the frame, as today.
    - `tui/` is unmaintained.
    - `agent_close` inspect's new `dialog` field: the Desktop's cleanup preview builds its own row and ignores it.

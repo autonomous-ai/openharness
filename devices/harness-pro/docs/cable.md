@@ -72,7 +72,10 @@ dial with `turn.done` in place of `turn.error` and a `silent` summary in place o
 that turn told first, within 30 s, is taken off by `notif.seen`, and the row does not ring where it rang. A dial whose
 firmware is older than `needs` gets no row: it is told the stop as one `turn.error` whose `message` is the row's line,
 which rings under both Notifications settings and is its drawer's failed row; a card of that turn told first, within
-30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in) is a row of its own in one frame, `needs`,
+30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in), and
+each dialog an engine in a Harness pane waits on the person in (#5479: Harness's own line for it, such as `Choose a
+Claude account`, `kind: "pane"`, `act: ""`; no `question` frame goes to any dial for it, and a `question.read` of its
+agent answers that line as its `error`) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
@@ -86,7 +89,7 @@ among them), depending on the host, under the 16 its firmware reads.
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
 | `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
-| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex |
+| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
 | `.engine` | string | 11 B | |
