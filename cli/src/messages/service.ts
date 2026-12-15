@@ -2232,7 +2232,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     self,
     sender: (pane) => (PANE.test(pane) ? sessionForPaneId(live(), pane) ?? null : null),
     on: () => directory.on(),
-    offText: MESSAGES_OFF_TEXT,
     refresh: keysRead,
     // Every harness the sender reaches, as `harness send` names them, and the sender's own name, from one map of names
     // for the command (the plan's Global Constraints).

@@ -228,7 +228,7 @@ describe('what harness send prints', () => {
       .map((f) => join(here, f)).concat(join(here, '../services/messagesProcess.ts'))
     const thrown = new Set<string>()
     for (const file of files) {
-      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:failed|refusal|leave)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:failed|refusal|leave|keysError)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
     }
     expect(thrown.size).toBeGreaterThan(20)
     expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])

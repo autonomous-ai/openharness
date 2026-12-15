@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ambiguousText, matchNamed, nameAll, type NameEntry } from './accountNames.js'
+import { SHOWN_LONG_MAX } from '../lib/knownLine.js'
+import { ambiguousRecipient, ambiguousText, matchNamed, nameAll, type NameEntry } from './accountNames.js'
 import type { Member } from './directory.js'
 import { parseMessage } from './model.js'
 
@@ -198,22 +199,46 @@ describe('matchNamed', () => {
   })
 })
 
-describe('ambiguousText', () => {
+describe('ambiguousRecipient', () => {
   const names = (...list: string[]): Array<{ name: string }> => list.map((name) => ({ name }))
+  const told = (wanted: string, found: Array<{ name: string }>): string => ambiguousRecipient(wanted, found).message
 
   it('names two', () => {
-    expect(ambiguousText('api', names('api-1a2b', 'api-9f3c'))).toBe('"api" could be api-1a2b or api-9f3c.')
+    expect(told('api', names('api-1a2b', 'api-9f3c'))).toBe('"api" could be api-1a2b or api-9f3c.')
   })
 
   it('names three', () => {
-    expect(ambiguousText('a', names('a-1', 'a-2', 'a-3'))).toBe('"a" could be a-1, a-2 or a-3.')
+    expect(told('a', names('a-1', 'a-2', 'a-3'))).toBe('"a" could be a-1, a-2 or a-3.')
   })
 
-  it('names at most six, then how many more', () => {
-    expect(ambiguousText('a', names('a-1', 'a-2', 'a-3', 'a-4', 'a-5', 'a-6', 'a-7', 'a-8'))).toBe('"a" could be a-1, a-2, a-3, a-4, a-5, a-6 or 2 more.')
+  it('an ambiguous name is told with its candidates, each part cleaned (#5378)', () => {
+    expect(ambiguousRecipient('a\u202epi', names('api-1a2b', 'api-9f3c'))).toMatchObject({
+      code: 'AMBIGUOUS_RECIPIENT', kind: 'ambiguous_recipient', message: '"api" could be api-1a2b or api-9f3c.' })
+    expect(told('\x1ba', names('a-1', 'a-2'))).toBe('"a" could be a-1 or a-2.')
+    // A candidate's name is another computer's word: it reaches the line without its bidi override.
+    expect(told('a', names('a-1\u202eexe.txt', 'a-2'))).toBe('"a" could be a-1exe.txt or a-2.')
   })
 
-  it('shows what was asked without what could redraw a terminal', () => {
-    expect(ambiguousText('\x1ba', names('a-1', 'a-2'))).toBe('"a" could be a-1 or a-2.')
+  it('names at most ten, then how many more (#5378)', () => {
+    const eleven = names(...Array.from({ length: 11 }, (_, i) => `a-${i + 1}`))
+    expect(told('a', eleven)).toBe('"a" could be a-1, a-2, a-3, a-4, a-5, a-6, a-7, a-8, a-9, a-10 …and 1 more.')
+    expect(told('a', names(...Array.from({ length: 10 }, (_, i) => `a-${i + 1}`))))
+      .toBe('"a" could be a-1, a-2, a-3, a-4, a-5, a-6, a-7, a-8, a-9 or a-10.')
+  })
+
+  it('a candidate over 80 characters is cut to 80, so the list keeps its tail (#5378)', () => {
+    expect(told('x', names('x'.repeat(81), 'x-2'))).toBe(`"x" could be ${'x'.repeat(79)}… or x-2.`)
+    // Ten names at the most a name holds, and many more: the list is never cut at SHOWN_LONG_MAX, so its count stays.
+    const many = names(...Array.from({ length: 1000 }, () => 'y'.repeat(200)))
+    const list = told('y', many).slice('"y" could be '.length, -1)
+    expect([...list].length).toBeLessThan(SHOWN_LONG_MAX)
+    expect(list).toBe(`${Array(10).fill(`${'y'.repeat(79)}…`).join(', ')} …and 990 more`)
+  })
+})
+
+describe('ambiguousText', () => {
+  it('says what ambiguousRecipient says, until #5378 moves its last callers', () => {
+    const found = [{ name: 'api-1a2b' }, { name: 'api-9f3c' }]
+    expect(ambiguousText('api', found)).toBe(ambiguousRecipient('api', found).message)
   })
 })
