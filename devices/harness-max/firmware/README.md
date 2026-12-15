@@ -7,11 +7,12 @@ app, three to a page, with their pets and states; a tap opens the agent on the c
 page. With no session it shows Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays
 in reset.
 
-M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page (#5442):
-the app's icon and name centred in the left column, the state rail, the pet with the state word under it (the spinner
-word while working), the name with the turn's clock (working) or its age (done, failed) at the end of its row, the
-activity and the last three steps (working) or the recap or the question (settled) under it, and `Tap to talk` beside
-the pet. When the agent cannot talk, the page says why in place of `Tap to talk`, and a tap on it does nothing. A
+M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page (#5442,
+#5455): the app's icon and name centred in the left column, the pet with the state word under it (the spinner word
+while working; none when done, where the age and the recap say it), the name with the turn's clock (working) or its
+age (done, failed) at the end of its row, and the activity and the last three steps (working) or the recap or the
+question (settled, five rows) under it. A tap anywhere on the page starts Talk; no label says so. When the agent cannot
+talk, the page says why beside the pet, and a tap does nothing. A
 sideways swipe anywhere right of the app column moves to the next agent (finger left) or the previous one (finger
 right), in the Overview's order frozen when the page opened, wrapping. It opens that agent as a swipe, so its app is not
 brought forward. A tap on the app column returns to the Overview, on the page holding that agent; the page also returns
@@ -58,7 +59,7 @@ cards to a page, and a sideways swipe turns the page. Each card shows the app's 
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
 agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon and
 name. A done agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
-in a box of four rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
+in a box of five rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
 Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
 at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
 its recap, and the count drops.

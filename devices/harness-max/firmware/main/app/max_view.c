@@ -73,12 +73,13 @@
 #define CHIP_TEXT_DX 52    // the disc and the 12 px gap after it
 #define CHIP_FRAME 104     // 2 + 24 + 14 + 12 before the text, 24 + 2 after
 
-// An agent's page (spec section 4, as round 3's alt, #5442): no Back chevron and no next column.
+// An agent's page (spec section 4, as round 3's alt, #5442, trimmed in #5455): no Back chevron, no next column, no
+// state rail and no "Tap to talk".
 #define BACK_W 160         // the app column, x 0..160: its tap opens the Overview, the one way back (swipes page)
 #define PAGE_ICON 72       // the app's 72 px icon with its name under it, centred as one block in the column
 #define PAGE_ICON_GAP 14
 #define PAGE_NAME_INSET 8
-#define PAGE_X 160         // the rail and the page's hit, x 160 to the glass's edge
+#define PAGE_X 160         // the page's hit, x 160 to the glass's edge: a tap anywhere there starts Talk
 #define PAGE_W (HT_WIDTH - PAGE_X)
 #define PAGE_PET_X 340
 #define PAGE_FEET 316
@@ -89,16 +90,14 @@
 #define TEXT_X 560
 #define TEXT_RIGHT 1880    // the words, and the clock or age on the name's row, end here
 #define WIDE_W (TEXT_RIGHT - TEXT_X)
-#define NAME_TOP 60
+#define NAME_TOP 24
 #define CORNER_GAP 40      // between the name and the clock or age at the end of its row
-#define LINE_TOP 150       // working: the latest line; settled: the question or the recap
-#define STEPS_TOP 214
+#define LINE_TOP 112       // working: the latest line; settled: the question or the recap
+#define STEPS_TOP 176
 #define STEP_GAP 36
 #define STEPS_SHOWN 3
 #define TEXT_STEP 48
-#define TEXT_ROWS 4
-#define MIC_H 36
-#define HINT_TEXT_X 604
+#define TEXT_ROWS 5         // the fifth ends by y 354, above the hint row's notice or reason at y 360
 
 // Talk (spec section 5).
 #define TALK_PET_X 196
@@ -133,6 +132,7 @@
 #define CLOSE_HIT_X 1784
 #define CLOSE_HIT_H 144
 #define MIC_W 30           // M2's mic glyph, 30 x 36, and the gap before the words after it
+#define MIC_H 36
 #define MIC_GAP 14
 
 // The Needs you card (spec Part (b); v5's needs, choices and permission frames).
@@ -273,7 +273,7 @@ _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the
 _Static_assert(CELL_X0 + (MAX_PER_PAGE - 1) * CELL_STEP + CELL <= HT_WIDTH, "the Overview's cells");
 _Static_assert(BELL_HIT_X + BELL_HIT <= COLUMN_LINE_X, "the bell's hit");
 
-static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet", TAP_TO_TALK[] = "Tap to talk",
+static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet",
                   LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
                   AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open", APPS_TITLE[] = "Apps",
                   SHOWN[] = "Shown";
@@ -789,7 +789,7 @@ static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
     steps(s, a);
 }
 
-// The paragraph's rows, walked a row at a time: rows first..first + 3 are kept in `kept`. Returns the rows.
+// The paragraph's rows, walked a row at a time: rows first..first + TEXT_ROWS - 1 are kept in `kept`. Returns the rows.
 static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_MAX])
 {
     char row[2][POD_ROW_MAX];
@@ -799,10 +799,11 @@ static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, four rows from the
-// scroll, held so the box never runs past the last row; that row ends with dots when the model cut the recap, and a
-// row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and kept in
-// one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last four. Returns the rows.
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (five)
+// rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
+// recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
+// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
+// the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
     // A 2 KB recap's paragraph is too big for the render task's stack; only the render task draws, so one buffer.
@@ -842,15 +843,15 @@ static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_
         int i = 0;
         for (; i < a->recap_lines && n < TEXT_ROWS; i++)
             n += wrap(a->recap + a->line_at[i], &mx_rg_36, WIDE_W, TEXT_ROWS - n, rows + n);
-        // Lines the four rows leave out (then n is 4), or a recap the model cut (pod_agent_t.recap_cut).
+        // Lines the five rows leave out (then n is TEXT_ROWS), or a recap the model cut (pod_agent_t.recap_cut).
         if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
     }
     for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
     return 0;
 }
 
-// On the state word's row, beside the pet: the notice for its 3 s (ink), else why the agent cannot talk (dim), else the
-// mic glyph and "Tap to talk". Returns the ms until the notice ends.
+// On the state word's row, beside the pet: the notice for its 3 s (ink), else why the agent cannot talk (dim), else
+// nothing: a tap anywhere on the page starts Talk, and says so no more (#5455). Returns the ms until the notice ends.
 static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
     const int y = STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2;
@@ -859,18 +860,13 @@ static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(INK), notice);
         return screen->talk->notice_until - now_ms;
     }
-    if (screen->why) {
-        ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
-        return UINT32_MAX;
-    }
-    // The mic, centred on the text's line.
-    mic(s, TEXT_X, y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
-    ht_pro_text(s, HINT_TEXT_X, y, TEXT_RIGHT - HINT_TEXT_X, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
+    if (screen->why) ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
     return UINT32_MAX;
 }
 
-// The app column, the rail, the pet with its state word under it, the working or settled words and the hint row. The
-// column's tap is Back (the Overview); a swipe anywhere right of it pages. Returns the ms until one of them next changes.
+// The app column, the pet with its state word under it (none on Done: its age and recap say it, #5455), the working or
+// settled words and the hint row. The column's tap is Back (the Overview); right of it a tap starts Talk and a swipe
+// pages. Returns the ms until one of them next changes.
 static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     const pod_agent_t *a = screen->cell[0];
@@ -880,17 +876,18 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     app_icon(s, (BACK_W - PAGE_ICON) / 2, app_top, max_app_icon_72(screen->app_id));
     centred(s, PAGE_NAME_INSET, BACK_W - 2 * PAGE_NAME_INSET, app_top + PAGE_ICON + PAGE_ICON_GAP, &mx_sb_28, DIM,
             screen->app_name);
-    ht_pro_rect(s, PAGE_X, 0, PAGE_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
     uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
                            PET_ZOOM8, now_ms);
-    char word[sizeof a->verb];
-    if (st == MAX_STATE_WORKING) spinner_word(a, word, sizeof word);
-    else pod_copy_str(word, sizeof word, STATE_WORD[st]);
-    // A spinner word too wide for the 64 px face under the pet ("Reticulating") steps down to the 52 px one, centred on
-    // the same row, and is cut only past that.
-    const ht_pro_font_t *wf = ht_pro_width(&mx_sb_64, word) <= STATE_W ? &mx_sb_64 : &mx_sb_52;
-    centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP + (mx_sb_64.height - wf->height) / 2, wf, STATE_COLOUR[st],
-            word);
+    if (st != MAX_STATE_DONE) {
+        char word[sizeof a->verb];
+        if (st == MAX_STATE_WORKING) spinner_word(a, word, sizeof word);
+        else pod_copy_str(word, sizeof word, STATE_WORD[st]);
+        // A spinner word too wide for the 64 px face under the pet ("Reticulating") steps down to the 52 px one,
+        // centred on the same row, and is cut only past that.
+        const ht_pro_font_t *wf = ht_pro_width(&mx_sb_64, word) <= STATE_W ? &mx_sb_64 : &mx_sb_52;
+        centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP + (mx_sb_64.height - wf->height) / 2, wf,
+                STATE_COLOUR[st], word);
+    }
     if (st == MAX_STATE_WORKING) {
         page_working(s, a, now_ms);
         next = min_u32(next, pod_agent_timer_ms(a, now_ms));

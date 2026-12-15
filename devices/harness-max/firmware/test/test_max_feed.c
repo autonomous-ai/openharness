@@ -914,7 +914,8 @@ static void recap_open(void)
     CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
 }
 
-// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 4, on the page's own agent.
+// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 5 (five in the box, #5455), on
+// the page's own agent.
 static void test_recap_drag(void)
 {
     recap_open();
@@ -924,12 +925,12 @@ static void test_recap_drag(void)
     CHECK(screen().recap_scroll == 2);
     CHECK(!max_feed_recap_drag(&s_feed, "a", false, 100, 10));   // still two rows from the start
     CHECK(max_feed_recap_drag(&s_feed, "a", false, 48 * 20, 10));
-    CHECK(screen().recap_scroll == 6);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 6
-    CHECK(screen().recap_scroll == 3);
+    CHECK(screen().recap_scroll == 5);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 5
+    CHECK(screen().recap_scroll == 2);
     CHECK(max_feed_recap_drag(&s_feed, "a", false, -999, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 4));   // four rows fit: nothing to scroll
+    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 5));   // five rows fit: nothing to scroll
     CHECK(screen().recap_scroll == 0);
 }
 
