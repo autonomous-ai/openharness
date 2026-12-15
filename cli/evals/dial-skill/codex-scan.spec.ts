@@ -161,6 +161,10 @@ const FORMS: [string, string, string][] = [
   ["the product's plugin", 'lib/x.ts', "import { x } from '../../../src/devices/claudePlugin.js'"],
   // The message words alone are let in (testing/relayed.ts); the service that sends them is the product's to run.
   ["the product's message service", 'testing/relayed.ts', "import { x } from '../../../src/messages/service.js'"],
+  // The message words load config/env.ts, which moves files under the person's real home outside vitest's guard: only a
+  // spec, or what a spec alone loads, may import them.
+  ["the product's message words in a runner", 'lib/x.ts', "import { note } from '../../../src/messages/model.js'"],
+  ["the product's message words in the runner", 'run-eval.mjs', "const { note } = await import('../../src/messages/model.js')"],
   ["the product's environment, by a path that begins here", 'lib/x.ts', "import { env } from './../../../src/config/env.js'"],
   ['a package by its path', 'lib/x.ts', "import { execa } from '../../../node_modules/execa/index.js'"],
   ['what lies beside this folder', 'x.ts', "const { x } = await import('../other/x.js')"],
@@ -193,6 +197,7 @@ const FINE: [string, string, string, string[]?][] = [
   ['a fixed word', 'lib/agents.ts', "export type AgentKind = 'claude' | 'codex'\nconst kinds = ['claude', 'codex']"],
   ['a link made by the door', 'x.real.spec.ts', "linkPinned(bin)\nconst link = join(bin, 'codex')", ['linkPinned']],
   ["the product's message words", 'testing/relayed.ts', "import { note, rendered } from '../../../src/messages/model.js'"],
+  ["the product's message words in a spec", 'stage.spec.ts', "import { isMessageId } from '../../src/messages/model.js'"],
   ['the line read as text', 'codexConfig.spec.ts', "readFileSync(join(CLI, 'src', 'deviceClaude', 'start.ts'), 'utf8')"],
   ['the path of the line', 'codexConfig.spec.ts', "readFileSync('../../src/deviceClaude/start.ts', 'utf8')"],
   ['the seam read', 'lib/codexExec.ts', "import { seam } from './codexSeam.js'\nif (seam.stub === null) go(seam.waitMs ?? 1)", ['seam.stub', 'seam.waitMs']],
