@@ -436,7 +436,8 @@ ok "the first run lists the app: harness-device.desktop is the vectors' entry fo
 # A window has its title (WM_NAME) before openbox adopts it, and xdotool's raise reads its _NET_WM_DESKTOP, which only
 # openbox sets, as it adopts it: a raise in between fails, as on arm64 in run 49422604646 (#5420). So a raise waits for
 # that property, bounded by WAIT.
-managed() { xprop -id "$1" _NET_WM_DESKTOP 2>/dev/null | grep -q ' = '; }
+# Each X call is bounded: openbox held still while it grabs the server would block every client.
+managed() { timeout 10 xprop -id "$1" _NET_WM_DESKTOP 2>/dev/null | grep -q ' = '; }
 activate() {
   waits managed "$1" || fail "openbox adopts window $1 (sets its _NET_WM_DESKTOP) before it is brought to the front"
   timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"
@@ -449,12 +450,12 @@ raise_after_adoption() {
   kill -STOP "$openbox_pid"
   env -i "${base[@]}" xterm -T "$1" -e sleep 600 >>"$work/xterm.out" 2>&1 &
   started
-  if ! waits xdotool search --name "^$1\$" >/dev/null; then
+  if ! waits timeout 10 xdotool search --name "^$1\$" >/dev/null; then
     kill -CONT "$openbox_pid"
     fail "an xterm opens while openbox is held"
   fi
-  window="$(xdotool search --name "^$1\$" | head -n 1)"
-  xdotool windowactivate "$window" 2>"$work/unadopted.err" || true
+  window="$(timeout 10 xdotool search --name "^$1\$" | head -n 1)"
+  timeout 10 xdotool windowactivate "$window" 2>"$work/unadopted.err" || true
   if managed "$window"; then
     kill -CONT "$openbox_pid"
     fail "a window openbox has not adopted has no _NET_WM_DESKTOP"
