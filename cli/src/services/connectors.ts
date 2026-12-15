@@ -19,14 +19,14 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
 import { bridgePort, bridgeSocketPath, retireBridgeKey, rotateHarnessKey, saveBridgePort, sync, syncProfileHome } from '../lib/connectors/agents.js'
-import { errorKind } from '../lib/log.js'
+import { codeOrLength, errorKind } from '../lib/log.js'
 import { portHolderIsThisAccount } from '../lib/peerAccount.js'
 import { createBridge, serveBridgePipe, serveBridgeSocket } from '../lib/connectors/bridge.js'
 import { services, type GatewayRow } from '../lib/connectors/catalog.js'
 import { addApiKey, addCustom, cards, disconnect, Flows, signInFor } from '../lib/connectors/connect.js'
 import * as gateway from '../lib/connectors/gateway.js'
 import { connectVia, disconnectVia, elsewhere, type ElsewhereDeps } from '../lib/connectors/elsewhere.js'
-import { keepAlive, KEEP_ALIVE_S } from '../lib/connectors/renew.js'
+import { keepAlive, KEEP_ALIVE_S, logCode } from '../lib/connectors/renew.js'
 import { ConnectorError, Store, validateCode } from '../lib/connectors/store.js'
 import { answerVaultOp } from '../lib/connectors/vaultOps.js'
 import { VaultSync, vaultPortOf, type VaultPort } from '../lib/connectors/vaultSync.js'
@@ -198,7 +198,8 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
     holderIsMine: overrides.holderIsMine ?? portHolderIsThisAccount,
     moved: (port, from) => {
       console.warn(`[connections] another account holds port ${from}; the bridge moved to port ${port}, and agents started from now on use it`)
-      try { saveBridgePort(vault, port); sync(vault, env) } catch (error) { console.warn(`[connections] could not save the bridge's new port: ${errorKind(error)}`) }
+      void (async () => { saveBridgePort(vault, port); await sync(vault, env) })()
+        .catch((error: unknown) => console.warn(`[connections] could not save the bridge's new port: ${errorKind(error)}`))
       // Agents already running keep the old address: they recover here as soon as the other account lets go of it.
       const old = createBridge(vault, bridgeKeys)
       old.unref()
@@ -210,14 +211,14 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
   // Stamped now, not at a client's first call: the day counts from this start.
   if (local) { try { retireBridgeKey(vault) } catch { /* The next request tries again. */ } }
   /** Every agent installed here given its entries; a config that cannot be written now is written at the next change. */
-  const syncAgents = (): void => { try { sync(vault, env) } catch { /* Left as it is. */ } }
+  const syncAgents = (): void => { void sync(vault, env).catch(() => { /* Left as it is. */ }) }
   syncAgents()
   // The core asks as an agent launches on a profile home (core/api.ts ConnectorsPort). A home that cannot be written now
   // (the vault's lock held past its wait, a read-only folder) launches with what its config holds, and is said here: never
   // a failure of this service, which a few launches in a busy minute would switch off.
   ports.connectors = {
     syncProfileHome: async (engine, folder) => {
-      try { return syncProfileHome(vault, engine, folder, env) } catch (error) {
+      try { return await syncProfileHome(vault, engine, folder, env) } catch (error) {
         console.warn(`[connections] could not update a ${engine} profile home · ${errorKind(error)}`)
         return []
       }
@@ -238,7 +239,8 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
   const keepAliveAfter = overrides.keepAliveAfter ?? KEEP_ALIVE_S + Math.floor(Math.random() * KEEP_ALIVE_SPREAD_S)
   const keepRound = (): void => {
     void keepAlive(vault, keepAliveAfter).then((failed) => {
-      for (const [code, why] of Object.entries(failed)) console.warn(`[connections] could not keep ${code} signed in: ${why}`)
+      // An error's words can quote a path or a server's answer: its code or its length only (#5401).
+      for (const [code, why] of Object.entries(failed)) console.warn(`[connections] could not keep ${logCode(code, vault.token(code))} signed in: ${codeOrLength(why)}`)
     }, (error: unknown) => console.warn(`[connections] keeping connections signed in failed: ${errorKind(error)}`))
   }
   setTimeout(keepRound, KEEP_ALIVE_FIRST_MS).unref()

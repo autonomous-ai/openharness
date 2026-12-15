@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/connectors/connector_icons.dart';
 import 'package:harness/connectors/connectors_controller.dart';
@@ -17,6 +18,15 @@ class _ConnectorsApp extends ModelManagerTestApp {
   final requests = <Map<String, dynamic>>[];
   bool gridSignedIn = false;
   final connected = <String>{};
+
+  /// Services whose sign-in is gone (the token `needs_reconnect`): the listing gives them `state: 'reconnect'`.
+  final reconnect = <String>{};
+
+  /// Custom servers the person added, by code: their names. The listing gives each `custom: true`.
+  final custom = <String, String>{};
+
+  /// The service the sign-in being followed is for.
+  String flowing = 'linear';
   final flowScript = <Object>[];
 
   /// The engines that computer has (`elsewhere`), or null for a daemon too old to say.
@@ -38,9 +48,13 @@ class _ConnectorsApp extends ModelManagerTestApp {
     'connector': code,
     'name': name,
     'description': '$name description',
-    'state': connected.contains(code) ? 'connected' : 'not_connected',
+    'state': connected.contains(code)
+        ? 'connected'
+        : reconnect.contains(code)
+        ? 'reconnect'
+        : 'not_connected',
     'auth': auth,
-    'custom': false,
+    'custom': custom.containsKey(code),
     'tools': true,
     'reason': auth == 'app' && !gridSignedIn ? 'Needs harness login' : '',
   };
@@ -63,9 +77,12 @@ class _ConnectorsApp extends ModelManagerTestApp {
             _card('github', 'GitHub', 'app'),
             _card('notion', 'Notion', 'dcr'),
             if (engines != null) _card('gmail', 'Gmail', 'app'),
+            for (final MapEntry(key: code, value: name) in custom.entries)
+              _card(code, name, 'custom'),
           ],
         };
       case 'connect':
+        flowing = payload['connector'] as String;
         return {
           'flow': 'flow-1',
           'authorize_url': 'https://linear.app/oauth/authorize?x=1',
@@ -77,9 +94,9 @@ class _ConnectorsApp extends ModelManagerTestApp {
           if (next is Exception) throw next;
           return next as Map<String, dynamic>;
         }
-        connected.add('linear');
+        connected.add(flowing);
         // As the daemon answers: never an `error` key, which WsConn reads as the request failing.
-        return {'connector': 'linear', 'state': 'connected'};
+        return {'connector': flowing, 'state': 'connected'};
       case 'disconnect':
         connected.remove(payload['connector']);
         return {'connector': payload['connector'], 'state': 'not_connected'};
@@ -514,6 +531,121 @@ void main() {
     expect(find.text('Linear: The service said no.'), findsOneWidget);
     expect(find.text('CONNECTED  0'), findsOneWidget);
   });
+
+  testWidgets('a sign-in that is gone says so, and Reconnect signs in again', (
+    tester,
+  ) async {
+    final app = await pump(tester, engines: {'claude'});
+    app
+      ..gridSignedIn = true
+      ..reconnect.addAll({'linear', 'gmail'});
+    await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+    await tester.pumpAndSettle();
+
+    // A service with one way in: Reconnect on its card, which signs in again.
+    final linear = find.byKey(const ValueKey('connector-linear'));
+    final again = find.descendant(
+      of: linear,
+      matching: find.widgetWithText(TextButton, 'Reconnect'),
+    );
+    expect(again, findsOneWidget);
+    await tester.tap(again);
+    await tester.pumpAndSettle();
+    expect(app.requests.where((r) => r['action'] == 'connect').single, {
+      'action': 'connect',
+      'connector': 'linear',
+    });
+    expect(opened.single.host, 'linear.app');
+    expect(
+      find.descendant(of: linear, matching: find.text('Signed in')),
+      findsOneWidget,
+    );
+
+    // Gmail, with more ways in: its Harness way needs sign-in again, and Reconnect signs in again.
+    await tester.tap(find.byKey(const ValueKey('connector-choose-gmail')));
+    await tester.pumpAndSettle();
+    final harness = find.byKey(const ValueKey('connector-way-row-harness'));
+    expect(
+      find.descendant(of: harness, matching: find.text('Needs sign-in again')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('connector-way-remove-harness')),
+      findsNothing,
+    );
+    final reconnect = find.byKey(
+      const ValueKey('connector-way-connect-harness'),
+    );
+    expect(
+      find.descendant(of: reconnect, matching: find.text('Reconnect')),
+      findsOneWidget,
+    );
+    await tester.tap(reconnect);
+    await tester.pumpAndSettle();
+    expect(app.requests.where((r) => r['action'] == 'connect').last, {
+      'action': 'connect',
+      'connector': 'gmail',
+    });
+    expect(opened, hasLength(2));
+    expect(
+      find.descendant(of: harness, matching: find.text('✓ Connected')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a card that offers Reconnect shows no Reconnect badge', (
+    tester,
+  ) async {
+    final app = await pump(tester);
+    app
+      ..gridSignedIn = true
+      ..reconnect.add('linear');
+    await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+    await tester.pumpAndSettle();
+
+    // The button says it already: one Reconnect on the card, and it is the button.
+    final linear = find.byKey(const ValueKey('connector-linear'));
+    final said = find.descendant(of: linear, matching: find.text('Reconnect'));
+    expect(said, findsOneWidget);
+    expect(
+      find.ancestor(of: said, matching: find.byType(TextButton)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'at larger text, a custom server that needs Reconnect shows its badge and still fits',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final app = await pump(tester);
+      app
+        ..gridSignedIn = true
+        ..custom['sentinel-server'] = 'Sentinel server'
+        ..reconnect.add('sentinel-server');
+      await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+      await tester.pumpAndSettle();
+
+      // A custom server has no Reconnect button: the badge says it. An overflow fails the test on its own; the badge
+      // gives way beside the name, cut short with an ellipsis.
+      final mine = find.byKey(const ValueKey('connector-sentinel-server'));
+      expect(
+        find.descendant(of: mine, matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      final badge = find.descendant(of: mine, matching: find.text('Reconnect'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.ancestor(of: badge, matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.renderObject<RenderParagraph>(badge).didExceedMaxLines,
+        isTrue,
+      );
+    },
+  );
 
   testWidgets('disconnect asks first', (tester) async {
     final app = await pump(tester);

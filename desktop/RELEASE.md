@@ -63,18 +63,20 @@ behave identically.
 for a terminal install alike. This repo still owns the *publishing*, so the command below is unchanged
 and still has to be run before a release needs a newer Node. Publish macOS and Linux
 archives for both ARM64 and x64 (including machines where `uname -m` reports `amd64`) before
-releasing a desktop build that requires a new Node version:
+releasing a desktop build that requires a new Node version. It runs on your machine and needs `gpgv`
+(GnuPG, e.g. `brew install gnupg`) to check Node's signed `SHASUMS256.txt`:
 
 ```bash
-DRY_RUN=1 make upload-node-runtime ARGS="24.22.2"   # prints the object paths, uploads nothing
-make upload-node-runtime ARGS="24.22.2"             # staging: harness/staging/runtime/metadata.json
+DRY_RUN=1 make upload-node-runtime ARGS="24.22.3"   # prints the object paths, uploads nothing
+make upload-node-runtime ARGS="24.22.3"             # staging: harness/staging/runtime/metadata.json
 ```
 
 Publish to staging first, run the E2E against it, and only then publish production with an explicit
-`METADATA_PATH=harness/runtime/metadata.json make upload-node-runtime ARGS="24.22.2"`.
+`METADATA_PATH=harness/runtime/metadata.json make upload-node-runtime ARGS="24.22.3"`.
 
-The publisher downloads the official Node archives and `SHASUMS256.txt`, verifies each archive before
-uploading, then atomically merges the manifest (staging unless `METADATA_PATH` says otherwise). The app verifies the manifest's
+The publisher downloads the official Node archives and `SHASUMS256.txt`, checks the list's signature
+against the pinned Node release keyring (`cli/scripts/lib/verify-node-shasums.sh`, shared with the Windows publisher),
+verifies each archive against it before uploading, then atomically merges the manifest (staging unless `METADATA_PATH` says otherwise). The app verifies the manifest's
 size and SHA-256 again before extracting an archive. Fresh installs get the manifest's Node; an existing
 install below the CLI's minimum major (Node 24) moves to it on its next CLI update, on that update's
 probation. Never replace an existing versioned archive in place.
@@ -169,7 +171,9 @@ commit, differing in one Info.plist key, `FLTEnableImpeller` — which renderer 
 
 CI calls `scripts/build-macos-variants.py <version> --metadata-prefix <run-prefix>`.
 It compiles one universal app, copies it into separate directories, pins and verifies each
-renderer, then packages, notarizes and uploads both variants in parallel. Version/build-number,
+renderer, then packages and notarizes both variants in parallel, and uploads them only once both have
+packaged (`upload-desktop.sh --no-upload`, then `--upload-packaged`): a packaging failure uploads nothing, so
+its rerun starts clean (#5382; 1.4.73's Apple Silicon dmg failed after the Intel zip was up). Version/build-number,
 arm64/x86_64 slices, signatures and hardened runtime are checked before publication. Each variant
 still receives both app and DMG notarization, with the stapled app inside the DMG. Separate scratch
 manifests are combined only after all macOS, Linux and Windows builds succeed, followed by verification of
@@ -277,11 +281,25 @@ For one macOS build, `publish-macos-variant.sh`:
 7. Notarizes the zip, staples the ticket into the `.app`, and asserts Gatekeeper accepts it (`spctl`).
 8. Packages a `.dmg` from that same stapled bundle — a staging folder holding `Harness.app` plus an
    `/Applications` symlink, imaged with `hdiutil` — then signs, notarizes and staples the image too.
+   `hdiutil` gets at most 3 tries, each logged with its status and `hdiutil`'s own error, the failed
+   image removed between them; a retry signs or notarizes nothing again.
    The final ZIP is rebuilt during DMG notarization; both artifacts must finish and pass their checks.
-9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout").
+9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout"), each through
+   `scripts/gcs_put_once.py`, as every versioned upload of the Desktop release is (macOS, Linux, Windows and a
+   candidate's promotion): nothing at the path uploads;
+   the same sha-256 there skips ("already uploaded"); other bytes fail, naming the path, and are never
+   overwritten.
 10. Download-merge-reuploads `metadata.json` in a single write, touching only that build's two keys.
 
 A failed build stops the release; nothing is uploaded and no version is consumed.
+
+**Rerunning a failed release** (`gh run rerun --failed`) is safe: the Linux and Windows uploads and a
+candidate's promotion find their own files already there with the same bytes and skip them (their builds
+are not rerun: a build that failed uploaded nothing). A macOS
+rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
+Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
+matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
+overwritten, and the release goes out as the next version.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 

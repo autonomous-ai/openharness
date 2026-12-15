@@ -3,9 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { HOLD_MS, HOLDS_PER_AGENT, HOLDS_PER_DEVICE, OutsideHolds, type DeviceTell, type OutsideHoldsDeps } from './outsideHolds.js'
 import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
+import { hostDisplayName } from './hosts/hostDetect.js'
+import { toastText } from './toastLine.js'
 
 const NOW = 1_800_000_000_000
 const BUSY = 'api is busy. Say it when it is done.'
+/** A host adapter's own refusal, long and odd: never a device's words nor the log's (#5364). */
+const OUTSIDE = 'ADAPTER-WORDS-5364 <img src=x onerror=alert(1)> sk-live-abc123 "q"\n    at type (/srv/x.js:42:13)\n'
+  .repeat(30).slice(0, 2000)
 
 /** The families of sources that refuse a busy agent: the observed one (Orca and terminal tabs), Herdr's app, herdr, cmux
  *  and opencode. Each fake goes from working to its prompt and tells it by its onChange, as the real ones do. */
@@ -82,7 +87,7 @@ function rig(sending?: OutsideHoldsDeps['sending']) {
   const live = () => armed.filter((t) => !t.cancelled)
   /** The device's toasts, by device. */
   const said = new Map<string, string[]>()
-  const tell = (device: string): DeviceTell => ({ device, say: (text) => said.set(device, [...said.get(device) ?? [], text]) })
+  const tell = (device: string): DeviceTell => ({ device, say: (line) => said.set(device, [...said.get(device) ?? [], toastText(line)]) })
   return { holds, clock, armed, live, lines, said, tell }
 }
 
@@ -98,7 +103,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     const r = rig()
     const s = fakeSource(family)
     expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))).toEqual({ ok: true, queued: true })
-    expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+    expect(r.said.get('d1')).toEqual(['Queued for api.'])
     expect(s.listeners.size).toBe(1)
     s.set({ lastActivityAt: 5 })
     s.set({ state: 'needs-you' })
@@ -107,7 +112,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.set({ state: 'idle' })
     await settle()
     expect(s.typed).toEqual([['run the tests', undefined]])
-    expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.', 'Sent to api.'])
+    expect(r.said.get('d1')).toEqual(['Queued for api.', 'Sent to api.'])
     // Gone before any later change, and nothing listens any more.
     expect(r.holds.has('a1')).toBe(false)
     expect(s.listeners.size).toBe(0)
@@ -142,7 +147,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.set({ sessionId: 's2', state: 'idle' })
     await settle()
     expect(s.send).not.toHaveBeenCalled()
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
     expect(r.holds.has('a1')).toBe(false)
     expect(s.listeners.size).toBe(0)
   })
@@ -154,7 +159,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.gone()
     await settle()
     expect(s.send).not.toHaveBeenCalled()
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
   })
 
   it('an agent whose session ended drops them too', async () => {
@@ -164,7 +169,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.set({ ended: true, state: 'idle' })
     await settle()
     expect(s.send).not.toHaveBeenCalled()
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
   })
 
   it('expire by the one timer, armed for the earliest, with no sleep', async () => {
@@ -176,14 +181,14 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     r.holds.hold({ agent: other.agent(), source: other.source }, 'deploy', undefined, r.tell('d1'))
     expect(r.live().map((t) => t.ms)).toEqual([HOLD_MS])
     r.live()[0].run()
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy.')
     expect(r.holds.has('a1')).toBe(false)
     expect(r.holds.has('a2')).toBe(true)
     // Then the next, and only it.
     expect(r.live()).toHaveLength(1)
     r.clock.now = NOW + HOLD_MS
     r.live()[0].run()
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: web stayed busy 10 minutes.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: web stayed busy.')
     expect(r.live()).toEqual([])
     s.set({ state: 'idle' })
     other.set({ state: 'idle' })
@@ -196,7 +201,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     const s = fakeSource(family)
     r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
     expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the linter', undefined, r.tell('d2'))).toEqual({ ok: true, queued: true })
-    expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words to api.')
+    expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words.')
     s.set({ state: 'idle' })
     await settle()
     expect(s.typed).toEqual([['run the linter', undefined]])
@@ -208,7 +213,7 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     const s = fakeSource(family)
     r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', 'card', r.tell('d1'))
     expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', 'card', r.tell('d1'))).toEqual({ ok: true, queued: true })
-    expect(r.said.get('d1')).not.toContain('Replaced by your newer words to api.')
+    expect(r.said.get('d1')).not.toContain('Replaced by your newer words.')
     s.set({ state: 'idle' })
     await settle()
     expect(s.typed).toEqual([['run the tests', 'card']])
@@ -240,21 +245,41 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.emit()
     await settle()
     expect(r.holds.has('a1')).toBe(false)
-    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: Too long. Say it shorter.')
+    expect(r.said.get('d1')?.at(-1)).toBe(`Not sent: ${hostDisplayName(family)} refused it.`)
     expect(s.typed).toEqual([])
+  })
+
+  it('an adapter\'s own refusal is never its words: the device hears its app refused, the log only that (#5364)', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.answers.push({ ok: false, reason: OUTSIDE })
+    s.set({ state: 'idle' })
+    await settle()
+    expect(r.said.get('d1')).toEqual(['Queued for api.', `Not sent: ${hostDisplayName(family)} refused it.`])
+    expect(r.lines.at(-1)).toBe('cable: outside hold · dropped a1 · 13 chars · refused')
+    expect(JSON.stringify([...r.said, r.lines])).not.toContain('ADAPTER-WORDS-5364')
+  })
+
+  it('a long name is cut to 11 characters, an emoji at the cut kept whole (#5364)', () => {
+    const r = rig()
+    const s = fakeSource(family, { name: `${'n'.repeat(10)}😀😀 and more` })
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    expect(r.said.get('d1')).toEqual([`Queued for ${'n'.repeat(10)}😀….`])
   })
 
   it('a send that throws is never tried again', async () => {
     const r = rig()
     const s = fakeSource(family)
     r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
-    s.send.mockRejectedValueOnce(new Error('gone'))
+    s.send.mockRejectedValueOnce(new Error(OUTSIDE))
     s.set({ state: 'idle' })
     await settle()
     s.emit()
     await settle()
     expect(s.send).toHaveBeenCalledTimes(1)
     expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api did not answer.')
+    expect(JSON.stringify([...r.said, r.lines])).not.toContain('ADAPTER-WORDS-5364')
   })
 
   it('held with no device, under the device \'\'', async () => {
@@ -275,11 +300,11 @@ it('words replaced while their send is under way: the device hears what came of 
   s.set({ state: 'idle' })
   r.holds.hold({ agent: s.agent(), source: s.source }, 'run the linter', undefined, r.tell('d2'))
   // Typed by now, or not: said once its send answers.
-  expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+  expect(r.said.get('d1')).toEqual(['Queued for api.'])
   s.answers.push({ ok: false, reason: BUSY, busy: true })
   open()
   await settle()
-  expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words to api.')
+  expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words.')
   await settle()
   expect(s.typed).toEqual([['run the linter', undefined]])
   expect(s.send).toHaveBeenCalledTimes(2)
@@ -292,7 +317,7 @@ it('expiry while a send is under way waits for its answer', async () => {
   const open = s.hold()
   s.set({ state: 'idle' })
   r.live()[0].run()
-  expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+  expect(r.said.get('d1')).toEqual(['Queued for api.'])
   open()
   await settle()
   expect(r.said.get('d1')?.at(-1)).toBe('Sent to api.')
@@ -308,7 +333,7 @@ it('expiry while a send is under way that another refusal answers says that refu
   s.answers.push({ ok: false, reason: 'api is waiting for your answer in herdr.' })
   open()
   await settle()
-  expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is waiting for your answer in herdr.')
+  expect(r.said.get('d1')?.at(-1)).toBe('Not sent: herdr refused it.')
   expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
 })
 
@@ -322,7 +347,7 @@ it('expiry while a send is under way that is still busy says so', async () => {
   s.answers.push({ ok: false, reason: BUSY, busy: true })
   open()
   await settle()
-  expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+  expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy.')
   expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
 })
 
@@ -349,7 +374,7 @@ describe('a throw', () => {
   it('from a device told what came of its words leaves nothing behind', async () => {
     const r = rig()
     const s = fakeSource('cmux')
-    const tell: DeviceTell = { device: 'd1', say: (text) => { if (text === 'Sent to api.') throw new Error('the port') } }
+    const tell: DeviceTell = { device: 'd1', say: (line) => { if (line.kind === 'sent') throw new Error('the port') } }
     r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, tell)
     s.set({ state: 'idle' })
     await settle()

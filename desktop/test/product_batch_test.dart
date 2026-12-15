@@ -87,6 +87,15 @@ const _batchDelay = Duration(minutes: 15);
 const _maxReports = 8;
 const _perReport = 32;
 
+/// Where every test's fake clock starts: noon UTC, so no test's span (4 hours
+/// 9 minutes at most) crosses midnight. collector_days is counted once per UTC day, so a
+/// test that started at the real now failed near 00:00; a test that crosses
+/// midnight says so with its own start.
+final _start = DateTime.utc(2026, 12, 14, 12);
+
+void _fakeAsync(void Function(FakeAsync async) body) =>
+    fakeAsync(body, initialTime: _start);
+
 /// Health measures every proxy forwards, but collector_days, which a day's
 /// first count adds by itself.
 final _plain = ProductHealthMeasure.values
@@ -118,7 +127,7 @@ void main() {
   test(
     'a batch goes 15 minutes after the first waiting counter, not each minute',
     () {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         final backend = _Backend();
         final usage = _signIn(backend);
         async.flushMicrotasks();
@@ -139,6 +148,41 @@ void main() {
       });
     },
   );
+
+  test('a batch whose 15 minutes cross midnight sends one report a day', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      // The runtime sample from 23:55, every minute.
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      final sample = Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => usage.health(ProductHealthMeasure.rssUnder256m),
+      );
+      async.elapse(const Duration(minutes: 14, seconds: 59));
+      expect(backend.asked, (1, 0));
+      async.elapse(const Duration(seconds: 1));
+      // One batch, one report for each day, each with its collector_days.
+      expect(backend.asked, (2, 2));
+      expect(backend.reports.map((r) => r['day']), [
+        '2026-12-13',
+        '2026-12-14',
+      ]);
+      expect(backend.reports.map((r) => r['counters']), [
+        {
+          'health_desktop_collector_days': 1,
+          'health_desktop_rss_under_256m': 5,
+        },
+        {
+          'health_desktop_collector_days': 1,
+          'health_desktop_rss_under_256m': 10,
+        },
+      ]);
+      sample.cancel();
+      usage.dispose();
+    }, initialTime: DateTime.utc(2026, 12, 13, 23, 55));
+  });
 
   test('one batch sends report after report until the queue is empty', () {
     fakeAsync((async) {
@@ -176,7 +220,7 @@ void main() {
   });
 
   test('a batch sends at most 8 reports; the rest goes in the next batch', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
       async.flushMicrotasks();
@@ -208,7 +252,7 @@ void main() {
   });
 
   test('more than 32 waiting counters, or one counter at 500, sends the batch at once', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend);
       async.flushMicrotasks();
@@ -240,7 +284,7 @@ void main() {
   });
 
   test('a counter that passes 500 while a full batch is out goes a minute after it began, not at 15 minutes', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final answer = Completer<void>();
       final backend = _Backend()..gate = answer.future;
       final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
@@ -271,7 +315,7 @@ void main() {
   });
 
   test('a counter at 500 waiting for the minute still goes at its end after a batch that left it', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
       async.flushMicrotasks();
@@ -314,7 +358,7 @@ void main() {
   test(
     'a storm under 1,000 a minute reaches no cap, even through a slow proxy',
     () {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         // Each report is answered 45 seconds after it is sent.
         final backend = _Backend()..takes = const Duration(seconds: 45);
         final usage = _signIn(backend);
@@ -339,7 +383,7 @@ void main() {
   );
 
   test('an error storm starts at most one early batch a minute', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend);
       async.flushMicrotasks();
@@ -367,7 +411,7 @@ void main() {
   });
 
   test('a held channel starts no early batch; a counter past 500 goes when the hold ends', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       // A busy answer (429) that asks for 10 minutes.
       final backend = _Backend()
         ..answers.add(
@@ -414,7 +458,7 @@ void main() {
   });
 
   test('a hold longer than the batch delay holds the batch until it ends', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       // A busy answer (429) that asks for 30 minutes.
       final backend = _Backend()
         ..answers.add(
@@ -441,7 +485,7 @@ void main() {
   });
 
   test('a report stuck on a failure starts no early batch for new names', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       // Offline: a failure that asks for no wait keeps the report.
       final backend = _Backend()
         ..answers.addAll(List.filled(10, StateError('offline')));
@@ -474,7 +518,7 @@ void main() {
   });
 
   test('counters the proxy cannot carry yet start no early batch', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend);
       async.flushMicrotasks();
@@ -500,7 +544,7 @@ void main() {
   });
 
   test('settings that fail to load hold the batch, and retry at 1, 2, 5, then 15 minutes', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final start = clock.now();
       final backend = _Backend();
       final usage = _signIn(backend);
@@ -531,7 +575,7 @@ void main() {
   });
 
   test('a flush with nothing waiting asks nothing once settings are known', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend);
       async.flushMicrotasks();
@@ -544,7 +588,7 @@ void main() {
   });
 
   test('an observation still open at 15 minutes counts unknown, as before', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final backend = _Backend();
       final usage = _signIn(backend);
       async.flushMicrotasks();
@@ -565,7 +609,7 @@ void main() {
   });
 
   test('a count made by the expiry pass of a starting batch joins it', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       var ahead = Duration.zero;
       final backend = _Backend();
       final usage = _signIn(backend, now: () => clock.now().add(ahead));
@@ -585,12 +629,12 @@ void main() {
       expect(backend.asked, (2, 2));
       expect(backend.totals()['ui_desktop_remote_connect_unknown'], 1);
       usage.dispose();
-    }, initialTime: DateTime.utc(2026, 12, 14, 12));
+    });
   });
 
   test('with nothing waiting, nothing reads settings on a clock', () {
     for (final enabled in [true, false]) {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         final backend = _Backend()
           ..choice = {'enabled': enabled, 'revision': 0};
         final usage = _signIn(backend);
@@ -610,7 +654,7 @@ void main() {
   test(
     'unknown settings retry with backoff until one answers, then nothing',
     () {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         final backend = _Backend()..settingsFail = true;
         final usage = _signIn(backend);
         async.flushMicrotasks();
@@ -627,7 +671,7 @@ void main() {
         usage.dispose();
       });
       // Known once: a later read that fails with nothing waiting arms nothing.
-      fakeAsync((async) {
+      _fakeAsync((async) {
         // The choice changed elsewhere: the queue is dropped, and the read
         // right after answers with no usable choice, so the settings stay
         // unknown.
@@ -660,7 +704,7 @@ void main() {
   test(
     'after CHOICE_CHANGED the settings are read at once, and counting goes on',
     () {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         final backend = _Backend()
           ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
         final usage = _signIn(backend);
@@ -682,7 +726,7 @@ void main() {
   test(
     'a failed settings read after CHOICE_CHANGED retries with the backoff',
     () {
-      fakeAsync((async) {
+      _fakeAsync((async) {
         final answer = Completer<void>();
         final backend = _Backend()
           ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
@@ -713,7 +757,7 @@ void main() {
   );
 
   test('a failed settings read of the account before does not count against the new one', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final start = clock.now();
       final hold = Completer<void>();
       final before = _Backend()
@@ -741,7 +785,7 @@ void main() {
   });
 
   test('a sign-in while a batch of the account before is open reads the new settings at once', () {
-    fakeAsync((async) {
+    _fakeAsync((async) {
       final hold = Completer<void>();
       final before = _Backend()..gate = hold.future;
       final usage = _signIn(before);

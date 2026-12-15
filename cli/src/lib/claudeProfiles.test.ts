@@ -251,13 +251,13 @@ describe('profileHome', () => {
     account(join(home, '.claude-work'), { displayName: 'Work' })
     const options = { home, environment: {} }
     const work = listClaudeProfiles([], { ...options, machineId })[1]
-    expect(profileHome('claude', work.id, machineId, options)).toBe(work.path)
-    expect(profileHome('claude', 'default', machineId, options)).toBe('default')
-    expect(profileHome('claude', profileId(machineId, 'claude', 'default'), machineId, options)).toBe('default')
-    expect(profileHome('codex', profileId(machineId, 'codex', 'default'), machineId, options)).toBe('default')
-    expect(profileHome('claude', 'f'.repeat(16), machineId, options)).toBeNull()
-    expect(profileHome('codex', 'f'.repeat(16), machineId, options)).toBeNull()
-    expect(profileHome('gemini', 'default', machineId, options)).toBeNull()
+    expect(await profileHome('claude', work.id, machineId, options)).toBe(work.path)
+    expect(await profileHome('claude', 'default', machineId, options)).toBe('default')
+    expect(await profileHome('claude', profileId(machineId, 'claude', 'default'), machineId, options)).toBe('default')
+    expect(await profileHome('codex', profileId(machineId, 'codex', 'default'), machineId, options)).toBe('default')
+    expect(await profileHome('claude', 'f'.repeat(16), machineId, options)).toBeNull()
+    expect(await profileHome('codex', 'f'.repeat(16), machineId, options)).toBeNull()
+    expect(await profileHome('gemini', 'default', machineId, options)).toBeNull()
   })
 
   it('finds a Codex folder by its id', async () => {
@@ -265,7 +265,7 @@ describe('profileHome', () => {
     const codex = join(home, '.codex-two')
     mkdirSync(codex)
     writeFileSync(join(codex, 'config.toml'), '')
-    const found = profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })
+    const found = await profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })
     expect(found).toBe(codex)
   })
 
@@ -279,7 +279,7 @@ describe('profileHome', () => {
     expect(linked).toMatchObject({ profile: { path: given, id: profileId(machineId, 'claude', real) } })
     const listed = listClaudeProfiles([], { home, environment: {}, machineId })
     expect(listed.filter((p) => p.path === given)).toHaveLength(1)
-    expect(profileHome('claude', profileId(machineId, 'claude', real), machineId, { home, environment: {} })).toBe(given)
+    expect(await profileHome('claude', profileId(machineId, 'claude', real), machineId, { home, environment: {} })).toBe(given)
   })
 
   it('the default Codex home answers as the default account, by the id of its path too', async () => {
@@ -287,7 +287,7 @@ describe('profileHome', () => {
     const codex = join(home, '.codex')
     mkdirSync(codex)
     writeFileSync(join(codex, 'config.toml'), '')
-    expect(profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })).toBe('default')
+    expect(await profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })).toBe('default')
   })
 
   // Harness's claude-profiles folder is ~/.harness's on macOS and the XDG data root's on a fresh Linux home like this one.

@@ -374,7 +374,7 @@ notStarted "not started". (`SharedTaskRow.pr` gains `autoMerge`, `mergeState`, p
   the palette command; the chip appears in an unshared tab after `setTabLeader`; in a shared tab a member gets no Make
   Leader; the owner gets it on every computer; the leader's pane moved to another tab → no chip there and none in the
   old tab (Review Focus 1); the Swift check for the new item.
-- [ ] **Step 2–4:** run to fail, implement, run to pass; `tool/check_swarm_titlebar.sh`; `flutter analyze`.
+- [ ] **Step 2–4:** run to fail, implement, run to pass; `tool/check_native_window.sh`; `flutter analyze`.
 - [ ] **Step 5: Checkpoint.**
 
 ### Task B3: the panel in every tab, People for unshared tabs, confirmations
@@ -468,7 +468,7 @@ one-line summary of what your harnesses are doing with people in your shared tab
 
 - [ ] **Step 1: Suites** — cli (Node 24): typecheck, `test:shared-tabs`, `test:core`, `test:sharing`, `leanEntry` +
   `architecture`; backend: `test:agent-messages`, `tsc`, experimental tests; desktop: `flutter analyze`, `make -C ..
-  desktop-test` (0 failures; any failure diffed against a clean `main` worktree), `tool/check_swarm_titlebar.sh`, the
+  desktop-test` (0 failures; any failure diffed against a clean `main` worktree), `tool/check_native_window.sh`, the
   Chrome tests under `test/web/` this work added. Record exact counts.
 - [ ] **Step 2: By hand** — `cli/scripts/spike-a-stack.ts`, a desktop under the spike bundle id: one tab of three of
   Alice's harnesses, unshared: Make Leader (chip), give the leader one sentence, watch the sidebar (summaries, steps

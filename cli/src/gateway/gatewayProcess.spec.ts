@@ -61,7 +61,7 @@ function stubGateway() {
     acquireIsolated: vi.fn(async () => { throw new RelayConnectError('NO_PEER_LINK') }),
     invalidate: vi.fn(), invalidateIsolated: vi.fn(),
     acquireShare: vi.fn(async (_machineId: string, shareId: string) => {
-      if (shareId === 'ended') throw new RelayConnectError('Sharing ended or invitation expired', 4403)
+      if (shareId === 'ended') throw new RelayConnectError('SHARING_ENDED', 4403)
       const session = { send: vi.fn(async () => {}), sendBinary: vi.fn(async () => {}), detach: vi.fn() }
       sessions.push(session)
       return session
@@ -492,7 +492,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     expect(windowRelay.acquireShare).toHaveBeenCalledWith('owner', 'share-1', expect.anything(), expect.any(Function))
     await session.send({ type: 'terminal_open', payload: {} })
     expect(sessions[0].send).toHaveBeenCalledWith({ type: 'terminal_open', payload: {} })
-    await expect(w.link.windowRelay.acquireShare!('owner', 'ended', sink, vi.fn())).rejects.toMatchObject({ message: 'Sharing ended or invitation expired', closeCode: 4403 })
+    await expect(w.link.windowRelay.acquireShare!('owner', 'ended', sink, vi.fn())).rejects.toMatchObject({ message: 'SHARING_ENDED', closeCode: 4403 })
   })
 
   it('refuses a window while it has not started, and drops what it cannot read', async () => {

@@ -171,10 +171,10 @@ describe('codexProfiles', () => {
     mkdirSync(folder)
     writeFileSync(file, JSON.stringify([folder]))
     chmodSync(file, 0o664)
-    expect(listCodexProfiles([], emptyDiscovery)).toEqual([])
+    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
 
     writeFileSync(file, '["/a')
-    expect(listCodexProfiles([], emptyDiscovery)).toEqual([])
+    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
     expect(existsSync(`${file}.unreadable`)).toBe(false)
     expect(() => linkCodexProfile(folder)).toThrow('state file is group/world writable')
     expect(readFileSync(file, 'utf8')).toBe('["/a')
@@ -191,7 +191,7 @@ describe('codexProfiles', () => {
     mkdirSync(folder)
     linkCodexProfile(folder)
     // A link is a folder this machine knows (New Harness makes them).
-    expect(listCodexProfiles([], emptyDiscovery)).toEqual([{ path: folder, label: '.codex-linked' }])
+    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([{ path: folder, label: '.codex-linked' }])
   })
 
   it('listCodexProfiles drops a linked folder that has since vanished', async () => {
@@ -200,21 +200,21 @@ describe('codexProfiles', () => {
     mkdirSync(folder)
     linkCodexProfile(folder)
     rmSync(folder, { recursive: true, force: true })
-    expect(listCodexProfiles([], emptyDiscovery)).toEqual([])
+    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
   })
 
   it('listCodexProfiles includes observedPaths without requiring them to be linked', async () => {
     const { listCodexProfiles } = await loadModule()
     const folder = join(home, '.codex-observed')
     mkdirSync(folder)
-    expect(listCodexProfiles([folder], emptyDiscovery)).toEqual([{ path: folder, label: '.codex-observed' }])
+    expect((await listCodexProfiles([folder], emptyDiscovery)).profiles).toEqual([{ path: folder, label: '.codex-observed' }])
   })
 
   it('listCodexProfiles includes freshly discovered folders', async () => {
     const { listCodexProfiles } = await loadModule()
     mkdirSync(join(home, '.codex'))
     writeFileSync(join(home, '.codex', 'config.toml'), '')
-    expect(listCodexProfiles([], { home, environment: {} })).toEqual([
+    expect((await listCodexProfiles([], { home, environment: {} })).profiles).toEqual([
       { path: join(home, '.codex'), label: '.codex' },
     ])
   })
@@ -225,7 +225,7 @@ describe('codexProfiles', () => {
     mkdirSync(folder)
     writeFileSync(join(folder, 'config.toml'), '')
     linkCodexProfile(folder)
-    expect(listCodexProfiles([folder], { home, environment: {} })).toEqual([{ path: folder, label: '.codex' }])
+    expect((await listCodexProfiles([folder], { home, environment: {} })).profiles).toEqual([{ path: folder, label: '.codex' }])
   })
 
   it('listCodexProfiles sorts by label (case-insensitive), then by path', async () => {
@@ -234,7 +234,7 @@ describe('codexProfiles', () => {
     const a = join(home, '.codex-alpha')
     mkdirSync(a)
     mkdirSync(b)
-    expect(listCodexProfiles([a, b], emptyDiscovery)).toEqual([
+    expect((await listCodexProfiles([a, b], emptyDiscovery)).profiles).toEqual([
       { path: a, label: '.codex-alpha' },
       { path: b, label: '.codex-Beta' },
     ])
@@ -243,7 +243,7 @@ describe('codexProfiles', () => {
   it('listCodexProfiles never throws when the state file is malformed', async () => {
     const { listCodexProfiles } = await loadModule()
     writeFileSync(join(dataDir, 'codex-profiles.json'), 'not json', { mode: 0o600 })
-    expect(listCodexProfiles([], emptyDiscovery)).toEqual([])
+    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
   })
 
   // Windows has no mode bits: the data folder's place protects the list there.

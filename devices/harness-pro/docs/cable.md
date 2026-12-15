@@ -309,10 +309,12 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 `question.state`, `answer.receipt`, `draft.state`, `voice.draft`, `voice.question`, `voice.search`, `voice.form`,
 `selection.state`, `carry.state`, `form.state`, `visit.state`, `metrics.state` (and `metrics.get`),
 `player.overview`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
-`machine.error`, `toast`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
+`machine.error`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
-`voice.error`, `needs`, `needs.text`, `clarify.result`; and sends `hello`, `machines.list`, `agents.list`,
+`voice.error`, `needs`, `needs.text`, `clarify.result`, `toast` (its `text` in the notice pill for 3 s; while a Needs
+you card or Talk is up it waits for them, the newest one only, and one older than 10 s is dropped; one shown ends when a
+card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
 `player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 

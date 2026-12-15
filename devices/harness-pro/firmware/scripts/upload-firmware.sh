@@ -57,6 +57,9 @@ esac
 
 # The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
 REPOINT_PY="$(dirname "$0")/../../../firmware-release/repoint.py"
+# The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop. Absolute:
+# the tool cds to the board's firmware folder before it uploads, and the Makefile names it by a relative path.
+PUT_ONCE="$(cd "$(dirname "$0")/../../../../scripts" && pwd)/gcs_put_once.py"
 if [ -n "$REPOINT" ]; then
     # Only --dry-run and --sha256 go with it: a repoint builds, checks and uploads no image.
     [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ] || usage
@@ -208,13 +211,11 @@ release_facts() {
 # print_plan: the gcloud commands the upload would run for release_facts' image; PREV is the key's public version.
 print_plan() {
     echo ">> DRY RUN: nothing is uploaded. Would run:"
-    echo "BIN_GEN=\$(gcloud storage objects describe $BIN_GS --format='value(generation)')   # 0 only if not found; other errors abort"
-    echo "gcloud storage cp $BIN_GS#\$BIN_GEN REMOTE.bin   # only when BIN_GEN != 0: accepted if size $SIZE and sha256 match, else abort"
     echo "GEN=\$(gcloud storage objects describe $META_GS --format='value(generation)')   # 0 only if not found; other errors abort"
     echo "gcloud storage cp $META_GS#\$GEN SRC.json   # {} only when GEN=0; aborts unless $OTA_KEY version == '${PREV:-none}'"
     echo "python3 -I -c '<set data[\"$OTA_KEY\"]={version:$VER,url:$URL,sha256:$SHA,size:$SIZE}; abort if not an object>' SRC.json DST.json"
     echo "python3 -I -c '<abort if any other key of SRC.json is missing or changed in DST.json>' SRC.json DST.json"
-    echo "gcloud storage cp --if-generation-match=0 '$NOCACHE' '$BIN' $BIN_GS   # only when BIN_GEN=0; aborts if it appeared since"
+    echo "python3 -I scripts/gcs_put_once.py '$BIN' $BIN_GS --sha256 $SHA '$NOCACHE'   # nothing there: create-only; the same bytes: accepted; other bytes: abort"
     echo "gcloud storage cp --if-generation-match=\$GEN --content-type=application/json '$NOCACHE' DST.json $META_GS"
 }
 
@@ -308,22 +309,8 @@ release_facts
 if [ "$DRY" -eq 1 ]; then print_plan; exit 0; fi
 
 echo ">> uploading $VER ($SIZE bytes, sha256=$SHA)"
-SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"
-trap 'rm -f "$SRC" "$DST" "$REMOTE_BIN" "$DESCRIBE_ERR"' EXIT
-# A published <ver>.bin is never overwritten (#5051): identical bytes are accepted, so a --no-build rerun after a lost
-# manifest race finishes; different bytes stop the upload.
-BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
-if [ "$BIN_GEN" != 0 ]; then
-    gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
-    REMOTE_SHA="$(shasum -a 256 "$REMOTE_BIN" | awk '{print $1}')"
-    REMOTE_SIZE="$(wc -c < "$REMOTE_BIN" | tr -d ' ')"
-    if [ "$REMOTE_SIZE" != "$SIZE" ] || [ "$REMOTE_SHA" != "$SHA" ]; then
-        echo "abort: $BIN_GS already exists with different bytes (bucket: $REMOTE_SIZE bytes, sha256=$REMOTE_SHA;" \
-             "local: $SIZE bytes, sha256=$SHA); a published image is never overwritten" >&2
-        exit 1
-    fi
-    echo "   $BIN_GS already exists with the same size and sha256: accepted, nothing uploaded"
-fi
+SRC="$(mktemp)"; DST="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"
+trap 'rm -f "$SRC" "$DST" "$DESCRIBE_ERR"' EXIT
 GEN="$(gcs_generation "$META_GS")" || exit 1
 if [ "$GEN" = 0 ]; then printf '{}' > "$SRC"
 else gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
@@ -333,14 +320,13 @@ GOT="$(key_version < "$SRC")" || { echo "abort: cannot read the bucket's manifes
 [ "$GOT" = "$PREV" ] || { echo "abort: $OTA_KEY is '$GOT' in the bucket but '$PREV' publicly; someone published meanwhile" >&2; exit 1; }
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
-if [ "$BIN_GEN" = 0 ]; then
-    # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and exits 0,
-    # and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
-    gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
-        || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the" \
-                  "manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop" \
-                  "the upload." >&2; exit 1; }
-fi
+# A published <ver>.bin is never overwritten (#5051), through the one check (scripts/gcs_put_once.py): nothing there
+# uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a lost manifest race
+# finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
+# bucket holds.
+python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
+    || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race," \
+              "re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
     || { echo "abort: manifest changed since it was read (generation $GEN); someone else published." \
               "Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }

@@ -59,6 +59,12 @@ describe('detectHost', () => {
     expect(['orca', 'herdr', 'rex', 'zellij', 'kitty', 'wezterm', 'iterm', 'terminal-app', 'ghostty', 'vscode', 'cursor', 'warp', 'terminal', 'harness'].map(hostDisplayName))
       .toEqual(['Orca', 'herdr', 'Rex', 'Zellij', 'kitty', 'WezTerm', 'iTerm2', 'Terminal', 'Ghostty', 'VS Code', 'Cursor', 'Warp', 'Terminal', 'Harness'])
   })
+
+  // The name reaches a device's toast (#5364): an id that is an object's own key is no host of the table.
+  it('names only from its own table: an object\'s keys give the fallback', () => {
+    expect(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf'].map(hostDisplayName))
+      .toEqual(['Terminal', 'Terminal', 'Terminal', 'Terminal', 'Terminal'])
+  })
 })
 
 describe('detectApp', () => {

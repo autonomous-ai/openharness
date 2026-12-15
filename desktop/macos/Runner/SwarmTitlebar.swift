@@ -23,6 +23,13 @@ enum HarnessControlSymbols {
   }
 }
 
+/// A window whose opening maximise can skip AppKit's resize animation (task #3559).
+/// MainFlutterWindow is the one; the title bar names only this, so the native
+/// window checks build it without the app's window and its Flutter services.
+protocol InstantResizing: NSWindow {
+  var resizesInstantly: Bool { get set }
+}
+
 /// Real AppKit controls in the title bar, beside the system traffic lights.
 /// https://developer.apple.com/documentation/appkit/nstitlebaraccessoryviewcontroller/layoutattribute
 /// One point of the workspace's color. Takes no clicks, so the title bar under
@@ -100,7 +107,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       case "maximize":
         // The opening maximise, without AppKit's animation. The zoom itself is
         // unchanged, so the green button still returns to the frame it left.
-        if let window = self.window as? MainFlutterWindow, !window.isZoomed {
+        if let window = self.window as? InstantResizing, !window.isZoomed {
           window.resizesInstantly = true
           window.zoom(nil)
           window.resizesInstantly = false

@@ -10,18 +10,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hashOf } from '../log.js'
 import { managedNodePath } from '../nodeRuntime.js'
+import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
 import { FakeGateway, FakeService } from '../../testing/connectorServers.js'
 import { bridgeKey, harnessKey, resetProfileCache, sync, syncProfileHome } from './agents.js'
 import { createBridge } from './bridge.js'
 import { CATALOG, services } from './catalog.js'
 import { addApiKey, addCustom, cards, customCode, disconnect, finish, Flows, signInFor } from './connect.js'
 import * as gateway from './gateway.js'
-import { LocalSignIn, probe } from './oauth.js'
+import { LocalSignIn, probe, refresh as oauthRefresh, SignInError, type SignIn } from './oauth.js'
 import { forgetPage, PAGE_BUILD, PageServer, rememberPage, runningPage } from './page.js'
 import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
 import { connectionsCommand } from './command.js'
-import { readPrivate, Store, writePrivate, type Token } from './store.js'
+import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './store.js'
+import { CONNECTOR_LINES } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 
 let home: string
@@ -30,6 +32,8 @@ let vault: Store
 const closers: (() => void)[] = []
 /** Another program's words: long, with markup and a stack line. They reach no answer, flow or log (#5366). */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+/** What a grant that is gone says, wherever it is thrown (#5378). */
+const GRANT_GONE = 'This account needs to be connected again in Connections.'
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'connectors-'))
@@ -59,7 +63,7 @@ async function signIn(fake: FakeService, forge = false): Promise<Token> {
 describe('signing in from this computer (MCP OAuth)', () => {
   it('registers this computer once, uses PKCE and saves a renewable token', async () => {
     const fake = await service()
-    finish(vault, 'linear', await signIn(fake), undefined, env)
+    await finish(vault, 'linear', await signIn(fake), undefined, env)
     const saved = vault.token('linear')!
     expect(saved).toMatchObject({ source: 'dcr', refresh_token: 'refresh-1', mcp_entry: { url: fake.base + '/mcp', headers: { Authorization: 'Bearer access-1' } } })
     expect(fake.registered[0]).toMatchObject({ token_endpoint_auth_method: 'none' })
@@ -69,11 +73,20 @@ describe('signing in from this computer (MCP OAuth)', () => {
     expect(fake.registered).toHaveLength(1)
   })
 
+  it('a code the service refuses for invalid_grant while signing in says the sign-in did not finish, not Reconnect (#5378)', async () => {
+    const fake = await service()
+    fake.refusals = ['invalid_grant']
+    const refused = await signIn(fake).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SignInError)
+    expect(refused).toMatchObject({ kind: 'sign_in_failed', code: 'HTTP_400', message: 'The sign-in did not finish. Try again.' })
+    expect(fake.tokenForms.map((form) => form.grant_type)).toEqual(['authorization_code'])
+  })
+
   it('signs in to a server that answers its handshake to anyone but says it is protected', async () => {
     const fake = await service()
     fake.openHandshake = true
     expect(await probe(fake.base + '/mcp')).toMatchObject({ kind: 'oauth' })
-    finish(vault, 'fo', await signIn(fake), undefined, env)
+    await finish(vault, 'fo', await signIn(fake), undefined, env)
     expect(vault.token('fo')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
   })
 
@@ -97,6 +110,71 @@ describe('signing in from this computer (MCP OAuth)', () => {
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'))
     expect(vault.token('linear')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
     expect(() => flows.deliver(flow, caught)).toThrow('ended')
+  })
+})
+
+describe('a sign-in whose save throws (#5402)', () => {
+  /** A sign-in the service has already finished: its token is ready at once. */
+  const finished = (): SignIn => ({ prepare: async () => 'https://service.example/authorize', wait: async () => ({ access_token: 'tok-5402' }) })
+  const savesThrow = (error: Error) => { vault.save = () => { throw error } }
+  const PATH_ERROR = Object.assign(new Error("EACCES: permission denied, open '/private/secret-5402/tokens.json'"), { code: 'EACCES' })
+
+  async function ends(saveError: Error | null, signIn: SignIn = finished()): Promise<{ state: string, error: string, said: string[], unhandled: unknown[] }> {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      if (saveError) savesThrow(saveError)
+      const flows = new Flows(vault, env)
+      const { flow } = await flows.start('linear', signIn)
+      await vi.waitFor(() => expect(flows.get(flow).state).not.toBe('pending'))
+      // Node reports an unhandled rejection after the microtasks drain: let two turns pass.
+      for (let n = 0; n < 2; n++) await new Promise(resolve => setImmediate(resolve))
+      expect(flows.pending).toBe(false)
+      return { ...flows.get(flow), said: warn.mock.calls.map(([line]) => String(line)), unhandled }
+    } finally { warn.mockRestore(); process.off('unhandledRejection', onUnhandled) }
+  }
+
+  it('ends failed with the fixed line, logged by its code alone, with no unhandled rejection', async () => {
+    const ended = await ends(PATH_ERROR)
+    expect(ended).toMatchObject({ state: 'failed', error: 'The sign-in did not finish. Try again.' })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: EACCES'])
+    expect(ended.said.join('\n')).not.toContain('secret-5402')
+    expect(ended.said.join('\n')).not.toContain('permission denied')
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('ends failed with a ConnectorError\'s own line', async () => {
+    const ended = await ends(new ConnectorError('lock_busy'))
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.lock_busy })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: ConnectorError'])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('a sign-in whose wait throws at once ends failed with its own line, and logs nothing', async () => {
+    const throwsAtOnce: SignIn = { prepare: async () => 'https://service.example/authorize', wait: () => { throw new ConnectorError('sign_in_cancelled') } }
+    const ended = await ends(null, throwsAtOnce)
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.sign_in_cancelled })
+    expect(ended.said).toEqual([])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('lets the page close after 15 quiet minutes', async () => {
+    const page = new PageServer(vault, env)
+    await page.listen()
+    closers.push(() => page.close())
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    try {
+      savesThrow(PATH_ERROR)
+      await page.flows.start('linear', finished())
+      let closed = false
+      void page.serveUntilIdle().then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000)
+      expect(page.server.listening).toBe(false)
+      expect(closed).toBe(true)
+    } finally { vi.useRealTimers(); warn.mockRestore() }
   })
 })
 
@@ -142,7 +220,7 @@ describe('the bridge', () => {
 
   beforeEach(async () => {
     fake = await service()
-    finish(vault, 'linear', await signIn(fake), undefined, env)
+    await finish(vault, 'linear', await signIn(fake), undefined, env)
     key = bridgeKey(vault)
     const bridge = createBridge(vault, { key: () => String(vault.file('bridge.json').key) })
     await new Promise<void>(resolve => bridge.listen(0, '127.0.0.1', resolve))
@@ -239,6 +317,79 @@ describe('the bridge', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a revoked grant is grant_gone through oauth\'s refresh: asked once, not again without the resource (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.revoked = true
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    try {
+      const refused = await oauthRefresh(vault, vault.token('linear')!).catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(SignInError)
+      expect(refused).toMatchObject({ kind: 'grant_gone', code: 'HTTP_400', message: GRANT_GONE })
+      expect(fetched.mock.calls.filter(([url]) => String(url).endsWith('/token'))).toHaveLength(1)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+      } finally { warn.mockRestore() }
+      expect(vault.status('linear', 'Linear', vault.token('linear')).state).toBe('reconnect')
+    } finally { fetched.mockRestore() }
+  })
+
+  it('a renewal the service refuses for invalid_grant is grant_gone, and marks the connection for Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.refusals = ['invalid_grant']
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', code: undefined, message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(fake.tokenForms.at(-1)).toMatchObject({ grant_type: 'refresh_token' })
+    expect(vault.token('linear')!.needs_reconnect).toBe(true)
+  })
+
+  it('a renewal refused for anything but invalid_grant is no_token, asked again without the resource, never Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(oauthRefresh(vault, vault.token('linear')!)).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    // Refused once, then answered: the bridge's request goes through on the renewed token.
+    fake.refusals = ['invalid_target']
+    const answer = await post(`/${key}/linear/mcp`)
+    expect(answer.status).toBe(200)
+    expect(fake.seen.at(-1)!.auth).toBe('Bearer access-2')
+    expect(fake.tokenForms.slice(asked + 2).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')).toMatchObject({ access_token: 'access-2' })
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a renewal refused twice for anything but invalid_grant leaves the connection unmarked, through renew (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400', message: 'The service did not issue a token.' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {
+    await expect(oauthRefresh(vault, { ...vault.token('linear')!, issuer: 'https://unregistered.example' }))
+      .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
+  })
+
+  // A renewal saves the service's answer as a `dcr` token and keeps only the label (#5401).
+  it('still logs a custom server as custom once a renewal has saved it as dcr', async () => {
+    vault.save('sentinel-server', { ...vault.token('linear')!, source: 'custom', label: 'Sentinel server', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    await refresh(vault, 'sentinel-server')
+    expect(vault.token('sentinel-server')).toMatchObject({ source: 'dcr', label: 'Sentinel server' })
+    fake.revoked = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'sentinel-server', true)).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+      const said = warn.mock.calls.map(([line]) => String(line)).find(line => line.includes('refused to renew'))
+      expect(said).toMatch(/^\[connections\] custom: [0-9a-f]{8} refused to renew it/)
+      expect(said).not.toMatch(/sentinel/i)
+    } finally { warn.mockRestore() }
+  })
+
   it('keeps a self-signed-in connection alive when it has gone unrenewed for a day, used or not', async () => {
     const now = Math.floor(Date.now() / 1000)
     vault.save('linear', { ...vault.token('linear')!, obtained_at: now - 3600, expires_at: now + 3600 })
@@ -293,17 +444,17 @@ describe('key-only connections for the cloud agents', () => {
   const send = (method: string, path: string, body?: string) => fetch(`http://127.0.0.1:${port}${path}`, { method, body, headers: body ? { 'Content-Type': 'application/json' } : {} })
 
   it('saves a key only for Harness, never in an agent\'s MCP configuration', async () => {
-    expect(addApiKey(vault, { name: 'Devin', url: `${api}/ignored/path?q=1`, key: 'cog_secret' }, env)).toEqual({ connector: 'devin', state: 'connected' })
+    expect(await addApiKey(vault, { name: 'Devin', url: `${api}/ignored/path?q=1`, key: 'cog_secret' }, env)).toEqual({ connector: 'devin', state: 'connected' })
     expect(vault.token('devin')).toMatchObject({ access_token: 'cog_secret', api_entry: { origin: api }, transport: 'none', source: 'custom', label: 'Devin' })
-    expect(JSON.stringify(sync(vault, env))).not.toContain('devin')
-    expect(() => addApiKey(vault, { name: 'Devin', url: api, key: ' ' }, env)).toThrow('Paste the API key.')
-    expect(() => addApiKey(vault, { name: '', url: api, key: 'k' }, env)).toThrow('Give the service a name.')
-    expect(() => addApiKey(vault, { name: 'Bad', url: 'http://example.com', key: 'k' }, env)).toThrow('https://')
+    expect(JSON.stringify(await sync(vault, env))).not.toContain('devin')
+    await expect(addApiKey(vault, { name: 'Devin', url: api, key: ' ' }, env)).rejects.toThrow('Paste the API key.')
+    await expect(addApiKey(vault, { name: '', url: api, key: 'k' }, env)).rejects.toThrow('Give the service a name.')
+    await expect(addApiKey(vault, { name: 'Bad', url: 'http://example.com', key: 'k' }, env)).rejects.toThrow('https://')
   })
 
   it('calls the API with the key, pinned to its origin, and lists connections without a secret', async () => {
-    addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
-    finish(vault, 'fo', { mcp_entry: { url: 'https://mcp.example.com/fo?key=hidden', headers: { 'X-API-Key': 'wak_secret' } } }, 'Fo', env)
+    await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
+    await finish(vault, 'fo', { mcp_entry: { url: 'https://mcp.example.com/fo?key=hidden', headers: { 'X-API-Key': 'wak_secret' } } }, 'Fo', env)
     const answer = await send('POST', `/${key}/devin/api/v3/self?x=1`, '{"a":1}')
     expect(answer.status).toBe(200)
     expect(await answer.json()).toEqual({ ok: true })
@@ -321,7 +472,7 @@ describe('key-only connections for the cloud agents', () => {
     expect((await send('GET', `/wrong/devin/api/v3/self`)).status).toBe(404)
     expect((await send('GET', `/${key}/devin/other/v3/self`)).status).toBe(404)
     // The key in every agent's MCP entry reaches no API key and lists nothing.
-    expect(JSON.stringify(sync(vault, env))).not.toContain(key)
+    expect(JSON.stringify(await sync(vault, env))).not.toContain(key)
     expect((await send('GET', `/${agentKey}/connections`)).status).toBe(404)
     expect((await send('GET', `/${agentKey}/devin/api/v3/self`)).status).toBe(404)
     expect(seen.filter((call) => call.url.startsWith('/v3/self'))).toHaveLength(1)
@@ -338,7 +489,7 @@ describe('key-only connections for the cloud agents', () => {
   })
 
   it('turns a refused key into Reconnect and an unreachable API into a retry', async () => {
-    addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
+    await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
     status = 401
     const refused = await send('GET', `/${key}/devin/api/v3/self`)
     expect(refused.status).toBe(401)
@@ -349,7 +500,7 @@ describe('key-only connections for the cloud agents', () => {
 })
 
 describe('agent configs', () => {
-  it('gives each agent the shim and keeps its own servers', () => {
+  it('gives each agent the shim and keeps its own servers', async () => {
     const claude = join(home, '.claude.json')
     writeFileSync(claude, JSON.stringify({ numStartups: 3, mcpServers: { notion: { command: 'my-notion' } } }))
     const codex = join(home, '.codex', 'config.toml')
@@ -360,7 +511,7 @@ describe('agent configs', () => {
     writeFileSync(opencode, JSON.stringify({ model: 'opencode/muse' }))
     for (const code of ['linear', 'notion']) vault.save(code, { access_token: 'secret-' + code, source: 'dcr', mcp_entry: { url: `https://mcp.${code}.example/mcp`, headers: { Authorization: 'Bearer secret-' + code } } })
     vault.save('github', { access_token: 'secret-github', source: 'gateway' })
-    expect(sync(vault, env)).toEqual({ claude: ['linear'], codex: ['linear', 'notion'], opencode: ['linear', 'notion'] })
+    expect(await sync(vault, env)).toEqual({ claude: ['linear'], codex: ['linear', 'notion'], opencode: ['linear', 'notion'] })
     const socket = join(vault.root, 'bridge.sock')
     const shim = (code: string) => [join(vault.root, 'mcp-shim.mjs'), '--socket', socket, code]
     const data = JSON.parse(readFileSync(claude, 'utf8'))
@@ -374,7 +525,7 @@ describe('agent configs', () => {
     for (const path of [claude, codex, opencode]) expect(readFileSync(path, 'utf8')).not.toContain('secret-')
     vault.disconnect('linear')
     vault.disconnect('notion')
-    sync(vault, env)
+    await sync(vault, env)
     expect(JSON.parse(readFileSync(claude, 'utf8')).mcpServers).toEqual({ notion: { command: 'my-notion' } })
     expect(readFileSync(codex, 'utf8')).toBe('model = "gpt-5"\n\n[mcp_servers.mine]\ncommand = "mine"\n')
     expect(JSON.parse(readFileSync(opencode, 'utf8'))).toEqual({ model: 'opencode/muse' })
@@ -382,100 +533,104 @@ describe('agent configs', () => {
 
   describe('under a profile home', () => {
     const shim = (code: string) => [join(vault.root, 'mcp-shim.mjs'), '--socket', join(vault.root, 'bridge.sock'), code]
-    beforeEach(() => resetProfileCache())
+    beforeEach(() => {
+      resetProfileCache()
+      resetDiscoveryForTests()
+    })
     const connect = (...codes: string[]) => { for (const code of codes) vault.save(code, { access_token: 'secret-' + code, source: 'dcr', mcp_entry: { url: `https://mcp.${code}.example/mcp`, headers: {} } }) }
 
-    it('gives an agent on a Claude profile the shim in the profile\'s .claude.json, and the default home as it was', () => {
+    it('gives an agent on a Claude profile the shim in the profile\'s .claude.json, and the default home as it was', async () => {
       const profile = join(home, '.claude-work')
       mkdirSync(profile)
       writeFileSync(join(profile, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'a@b.c' }, mcpServers: { mine: { command: 'mine' } } }))
       connect('linear')
-      expect(syncProfileHome(vault, 'claude', profile, env)).toEqual(['linear'])
+      expect(await syncProfileHome(vault, 'claude', profile, env)).toEqual(['linear'])
       const data = JSON.parse(readFileSync(join(profile, '.claude.json'), 'utf8'))
       expect(data.oauthAccount).toEqual({ emailAddress: 'a@b.c' })
       expect(data.mcpServers).toEqual({ mine: { command: 'mine' }, linear: { type: 'stdio', command: managedNodePath(), args: shim('linear') } })
       expect(existsSync(join(home, '.claude.json'))).toBe(false)
     })
 
-    it('gives an agent on a Codex profile the shim in the profile\'s config.toml, and the default home as it was', () => {
+    it('gives an agent on a Codex profile the shim in the profile\'s config.toml, and the default home as it was', async () => {
       const profile = join(home, 'codex-work')
       mkdirSync(profile)
       writeFileSync(join(profile, 'config.toml'), 'model = "gpt-5"\n')
       connect('linear')
-      expect(syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
+      expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
       expect(readFileSync(join(profile, 'config.toml'), 'utf8'))
         .toBe(`model = "gpt-5"\n\n[mcp_servers.linear]\ncommand = ${JSON.stringify(managedNodePath())}\nargs = ${JSON.stringify(shim('linear'))}\n`)
       expect(existsSync(join(home, '.codex', 'config.toml'))).toBe(false)
     })
 
-    it('keeps the profile current: a later connection arrives, a disconnected one leaves, and a gone folder is forgotten', () => {
+    it('keeps the profile current: a later connection arrives, a disconnected one leaves, and a gone folder is forgotten', async () => {
       const claude = join(home, '.claude-work'), codex = join(home, 'codex-work'), gone = join(home, '.claude-gone')
       for (const folder of [claude, codex, gone]) mkdirSync(folder)
       for (const folder of [claude, gone]) writeFileSync(join(folder, '.claude.json'), '{}')
       writeFileSync(join(codex, 'config.toml'), '')
-      expect(syncProfileHome(vault, 'claude', claude, env)).toEqual([]) // Nothing connected yet: the home is only recorded.
-      syncProfileHome(vault, 'codex', codex, env)
-      syncProfileHome(vault, 'claude', gone, env)
+      expect(await syncProfileHome(vault, 'claude', claude, env)).toEqual([]) // Nothing connected yet: the home is only recorded.
+      await syncProfileHome(vault, 'codex', codex, env)
+      await syncProfileHome(vault, 'claude', gone, env)
       connect('linear', 'notion')
-      expect(sync(vault, env)).toMatchObject({ [`claude:${claude}`]: ['linear', 'notion'], [`codex:${codex}`]: ['linear', 'notion'] })
+      expect(await sync(vault, env)).toMatchObject({ [`claude:${claude}`]: ['linear', 'notion'], [`codex:${codex}`]: ['linear', 'notion'] })
       expect(Object.keys(JSON.parse(readFileSync(join(claude, '.claude.json'), 'utf8')).mcpServers)).toEqual(['linear', 'notion'])
       vault.disconnect('notion')
       rmSync(gone, { recursive: true })
-      sync(vault, env)
+      await sync(vault, env)
       expect(Object.keys(JSON.parse(readFileSync(join(claude, '.claude.json'), 'utf8')).mcpServers)).toEqual(['linear'])
       expect(readFileSync(join(codex, 'config.toml'), 'utf8')).not.toContain('notion')
       expect(Object.keys(vault.file('projections.json'))).not.toContain(`claude:${gone}`)
       vault.disconnect('linear')
-      sync(vault, env)
+      await sync(vault, env)
       expect(JSON.parse(readFileSync(join(claude, '.claude.json'), 'utf8')).mcpServers).toBeUndefined()
       expect(readFileSync(join(codex, 'config.toml'), 'utf8')).toBe('')
     })
 
-    it('writes into a Codex folder only when this machine lists it as a profile', () => {
+    it('writes into a Codex folder only when this machine lists it as a profile', async () => {
       const unlisted = join(home, 'elsewhere')
       mkdirSync(unlisted)
       connect('linear')
-      expect(syncProfileHome(vault, 'codex', unlisted, env)).toEqual([])
+      expect(await syncProfileHome(vault, 'codex', unlisted, env)).toEqual([])
       expect(existsSync(join(unlisted, 'config.toml'))).toBe(false)
       expect(Object.keys(vault.file('projections.json'))).toEqual([])
       // The folder a native launch picked is not a profile either.
-      expect(syncProfileHome(vault, 'codex', join(home, 'not-yet-made'), env)).toEqual([])
+      expect(await syncProfileHome(vault, 'codex', join(home, 'not-yet-made'), env)).toEqual([])
       expect(existsSync(join(home, 'not-yet-made'))).toBe(false)
     })
 
-    it('never writes through a link that leaves the profile, nor treats a link to the default home as a profile', () => {
+    it('never writes through a link that leaves the profile, nor treats a link to the default home as a profile', async () => {
       const profile = join(home, '.claude-work'), outside = join(home, 'dotfiles', 'claude.json')
       mkdirSync(profile)
       mkdirSync(join(home, 'dotfiles'))
       writeFileSync(outside, '{"mine":true}')
       symlinkSync(outside, join(profile, '.claude.json'))
       connect('linear')
-      expect(syncProfileHome(vault, 'claude', profile, env)).toEqual([])
+      expect(await syncProfileHome(vault, 'claude', profile, env)).toEqual([])
       expect(readFileSync(outside, 'utf8')).toBe('{"mine":true}')
       const codex = join(home, 'codex-work')
       mkdirSync(codex)
       writeFileSync(join(home, 'dotfiles', 'config.toml'), 'model = "x"\n')
       symlinkSync(join(home, 'dotfiles', 'config.toml'), join(codex, 'config.toml'))
-      expect(syncProfileHome(vault, 'codex', codex, env)).toEqual([])
+      expect(await syncProfileHome(vault, 'codex', codex, env)).toEqual([])
       expect(readFileSync(join(home, 'dotfiles', 'config.toml'), 'utf8')).toBe('model = "x"\n')
       const alias = join(home, 'alias')
       symlinkSync(home, alias)
-      expect(syncProfileHome(vault, 'claude', alias, env)).toEqual([])
+      expect(await syncProfileHome(vault, 'claude', alias, env)).toEqual([])
       expect(existsSync(join(home, '.claude.json'))).toBe(false)
     })
 
-    it('keeps one home that cannot be written from stopping the others, and records what was written', () => {
+    it('keeps one home that cannot be written from stopping the others, and records what was written', async () => {
       if (process.getuid?.() === 0) return // root writes anywhere
       const locked = join(home, '.claude-locked'), open = join(home, '.claude-open')
       for (const folder of [locked, open]) { mkdirSync(folder); writeFileSync(join(folder, '.claude.json'), '{}') }
-      syncProfileHome(vault, 'claude', locked, env)
-      syncProfileHome(vault, 'claude', open, env)
+      await syncProfileHome(vault, 'claude', locked, env)
+      await syncProfileHome(vault, 'claude', open, env)
       chmodSync(locked, 0o500)
       closers.push(() => chmodSync(locked, 0o700))
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       connect('linear')
-      const changed = sync(vault, env)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`claude:${locked}`))
+      const changed = await sync(vault, env)
+      // Logged by engine and tag: the folder holds the person's user name (#5401).
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[connections\] could not update claude profile [0-9a-f]{8}: EACCES$/))
       warn.mockRestore()
       expect(changed[`claude:${open}`]).toEqual(['linear'])
       expect(vault.file('projections.json')[`claude:${open}`]).toEqual(['linear'])
@@ -483,32 +638,32 @@ describe('agent configs', () => {
       chmodSync(locked, 0o700)
     })
 
-    it('takes its entries out of a Codex folder this machine no longer lists, and forgets it', () => {
+    it('takes its entries out of a Codex folder this machine no longer lists, and forgets it', async () => {
       const folder = join(home, 'once-a-profile')
       mkdirSync(folder)
       writeFileSync(join(folder, 'config.toml'), 'model = "x"\n\n[mcp_servers.linear]\ncommand = "node"\nargs = []\n')
       writePrivate(join(vault.root, 'projections.json'), { [`codex:${folder}`]: ['linear'] })
-      sync(vault, env)
+      await sync(vault, env)
       expect(readFileSync(join(folder, 'config.toml'), 'utf8')).toBe('model = "x"\n')
       expect(Object.keys(vault.file('projections.json'))).not.toContain(`codex:${folder}`)
     })
 
-    it('leaves the default home\'s own file and a path that is not absolute to the default agent', () => {
+    it('leaves the default home\'s own file and a path that is not absolute to the default agent', async () => {
       connect('linear')
-      expect(syncProfileHome(vault, 'claude', home, env)).toEqual([])
-      expect(syncProfileHome(vault, 'codex', join(home, '.codex'), env)).toEqual([])
-      expect(syncProfileHome(vault, 'claude', 'relative/profile', env)).toEqual([])
+      expect(await syncProfileHome(vault, 'claude', home, env)).toEqual([])
+      expect(await syncProfileHome(vault, 'codex', join(home, '.codex'), env)).toEqual([])
+      expect(await syncProfileHome(vault, 'claude', 'relative/profile', env)).toEqual([])
       expect(existsSync(join(home, '.claude.json'))).toBe(false)
       expect(Object.keys(vault.file('projections.json'))).toEqual([])
     })
   })
 
-  it('leaves a config it cannot read safely as it is', () => {
+  it('leaves a config it cannot read safely as it is', async () => {
     const opencode = join(home, '.config', 'opencode', 'opencode.json')
     mkdirSync(join(home, '.config', 'opencode'), { recursive: true })
     writeFileSync(opencode, '{ // a comment\n "model": "x" }')
     vault.save('linear', { access_token: 'a', mcp_entry: { url: 'https://mcp.example/mcp', headers: {} } })
-    sync(vault, env)
+    await sync(vault, env)
     expect(readFileSync(opencode, 'utf8')).toBe('{ // a comment\n "model": "x" }')
   })
 })
@@ -530,7 +685,7 @@ describe('the connector gateway', () => {
     expect(Object.keys(await gateway.available())).toContain('github')
     const flow = signInFor(vault, 'github', services(await gateway.available()))
     expect(await flow.prepare()).toMatch(/^https:\/\/github\.com\//)
-    finish(vault, 'github', await flow.wait(), undefined, env)
+    await finish(vault, 'github', await flow.wait(), undefined, env)
     expect(vault.token('github')).toMatchObject({ source: 'gateway', account_name: 'octo', access_token: 'gho-fixture', transport: 'mcp' })
     expect((await refresh(vault, 'github', true)).access_token).toBe('gho-renewed')
     await disconnect(vault, 'github', env)
@@ -554,6 +709,38 @@ describe('the connector gateway', () => {
       expect(said[1]).toMatch(/^\[connections\] github: gateway refused to renew it \(GatewayError INVALID_GRANT\)$/)
       expect(said.join('\n')).not.toContain('someone')
     } finally { warn.mockRestore() }
+  })
+
+  it('a grant the gateway no longer holds is grant_gone, its code kept for the log (#5378)', async () => {
+    const fake = await signedIn()
+    fake.fail = { status: 404, code: 'NOT_CONNECTED', message: OUTSIDE }
+    const refused = await gateway.call('connectors/refresh', {}).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(gateway.GatewayError)
+    expect(refused).toMatchObject({ kind: 'grant_gone', code: 'NOT_CONNECTED', message: GRANT_GONE })
+  })
+
+  it('only a grant_gone line marks a connection for Reconnect: an error that says invalid_grant does not (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    // Read before call's try, so it reaches renew.ts as it is.
+    gateway.backend.signedIn = () => { throw new Error('invalid_grant') }
+    await expect(refresh(vault, 'github')).rejects.toThrow(/^invalid_grant$/)
+    expect(vault.token('github')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a refresh that throws grant_gone, told by its kind, marks the connection, and the listing offers Reconnect (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('connected')
+    // Read before call's try, so the line reaches renew.ts as it was thrown: only its kind can tell it.
+    gateway.backend.signedIn = () => { throw new gateway.GatewayError('grant_gone', { code: 'NOT_CONNECTED' }) }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'github')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(vault.token('github')!.needs_reconnect).toBe(true)
+    gateway.backend.signedIn = () => true
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('reconnect')
   })
 
   it('takes no caught redirect for a gateway sign-in, which the gateway finishes', async () => {
@@ -610,7 +797,7 @@ describe('the connector gateway', () => {
     Object.assign(gateway.backend, { signedIn: () => true, base: async () => `http://127.0.0.1:${(failing.address() as AddressInfo).port}`, headers: async () => ({}) })
     const direct = new gateway.GatewaySignIn('github')
     await direct.prepare()
-    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('The sign-in did not finish. Try again.'))
+    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('sign_in_failed'))
     const flows = new Flows(vault, env)
     const { flow } = await flows.start('github', new gateway.GatewaySignIn('github'))
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('failed'))

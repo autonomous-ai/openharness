@@ -321,6 +321,25 @@ def eye_build_reads(root):
                        [(eye / script, bases, seeds) for script in ("test/run.sh", "test/golden.sh", "test/eye_render.sh")])
 
 
+def includes(source, folders):
+    """The files a C source's includes reach: #include "x" beside the source (search_folders) and then in the include
+    folders its build names, #include <x> in those folders only, as a compiler's -I. A <x> in none of them is the
+    toolchain's (a system header); one in them is read, a board header that shadows a system one too (#5393). Each
+    include checks only the named folders and, when quoted, the source's own one or two: nothing walks the repository."""
+    text = source.read_text()
+    quoted = re.findall(r'(?m)^\s*#\s*include\s*"([^"]+)"', text)
+    angled = re.findall(r"(?m)^\s*#\s*include\s*<([^>]+)>", text)
+    return ([as_named(folder / name) for name in quoted for folder in (*search_folders(source), *folders)
+             if (folder / name).is_file()]
+            + [as_named(folder / name) for name in angled for folder in folders if (folder / name).is_file()])
+
+
+def stale_reads(entries, reads):
+    """The entries under devices/ that cover none of a board's reads: PR_READS lines its builds no longer read."""
+    return [entry for entry in entries
+            if entry.startswith("devices/") and not any(planner.covers(entry, path) for path in reads)]
+
+
 def as_named(path):
     """A path with its folder resolved and its own name kept, so a symlink stays one: a build reads it where it points,
     but looks for what it names beside it as named."""
@@ -336,8 +355,8 @@ def search_folders(path):
 def build_reads(root, fw, bases, scripts):
     """The files outside a device's firmware folder fw that its builds read: each path its CMakeLists.txt files
     (`bases`: each with the bases its paths start from and the files it compiles without naming them) and its test
-    scripts (`scripts`: the same, for each script) name, and each file a quoted #include reaches from those through the
-    folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
+    scripts (`scripts`: the same, for each script) name, and each file an #include reaches from those (includes():
+    "x" beside the source too, <x> only) through the folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
     expands). A quoted path in CMakeLists.txt is in the device's main/."""
     # A CMakeLists.txt or script that is a symlink is read where it points.
     read = {path.resolve().relative_to(root.resolve()).as_posix()
@@ -366,16 +385,14 @@ def build_reads(root, fw, bases, scripts):
             if fw not in source.resolve().parents:
                 read.add(source.resolve().relative_to(root.resolve()).as_posix())
             if source.suffix in (".c", ".h", ".inc"):
-                for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                    todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                             if (folder / name).is_file()]
+                todo += includes(source, folders)
     return read
 
 
 def pro_sim_reads(root):
     """The files the Pro sim's build reads: test/pro_sim.sh, each file it names under $m (firmware/main), $here
     (firmware/test) or $fw (firmware), globs expanded, one real file of each folder it names, each file a quoted
-    #include reaches through the source's own folder and those folders, and each file a Python input names by a quoted
+    #include reaches (includes(): "x" through the source's own folder and those folders, <x> through those folders), and each file a Python input names by a quoted
     name in a named file's folder (gen_fonts.py bakes more fonts than --font). cJSON comes from ESP-IDF, outside the
     repo."""
     fw = (root / "devices/harness-pro/firmware").resolve()
@@ -396,9 +413,7 @@ def pro_sim_reads(root):
         seen.add(source)
         read.add(source.resolve().relative_to(root.resolve()).as_posix())
         if source.suffix in (".c", ".h", ".inc"):
-            for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                         if (folder / name).is_file()]
+            todo += includes(source, folders)
         if source.suffix == ".py":
             for name in re.findall(r"""['"]([\w.-]+\.\w+)['"]""", source.read_text()):
                 todo += [as_named(folder / name) for folder in beside if (folder / name).is_file()]
@@ -556,6 +571,9 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read | unscanned):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["max"], read | unscanned), [],
+                         "PR_READS['max'] lists Pro paths the Max's builds no longer read: drop them, or, for a read the "
+                         "scan cannot see, add it to `unscanned` here with its reason")
 
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
@@ -623,6 +641,9 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read):
             with self.subTest(path=path):
                 self.assertIn("eye", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["eye"], read), [],
+                         "PR_READS['eye'] lists Pro or dial paths the Eye's builds no longer read: drop them, or, for a "
+                         "read the scan cannot see, teach eye_build_reads to see it")
 
     def eye_tree(self, root, files):
         """A small Eye, Pro and dial in a git checkout at root: the base files, then `files` (a str is a file's text, a
@@ -646,6 +667,39 @@ class SelectionTests(unittest.TestCase):
                 (root / path).write_text(content)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+    def test_the_scan_follows_an_angle_include_through_the_builds_include_folders(self):
+        # A board header named like a system one shadows it through the build's include folders (#5393): the Eye's
+        # <string.h> is the Pro's display/string.h, and a change to it must run the Eye's jobs. A system header found
+        # in none of those folders is the toolchain's, outside the repository.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.eye_tree(root, {"devices/harness-eye/firmware/main/core/eye.c": "#include <string.h>\n#include <stdio.h>\n",
+                                 # No space after include is C too, in both forms.
+                                 "devices/harness-pro/firmware/main/display/string.h": '#include<frame_api.h>\n'
+                                                                                       '#include"frame_x.h"\n',
+                                 "devices/harness-pro/firmware/main/display/frame_api.h": "",
+                                 "devices/harness-pro/firmware/main/display/frame_x.h": "",
+                                 # The Eye compiles pro_app.c through this symlink; its <stdio.h> sits beside it, in no
+                                 # include folder the build names: <> never looks beside the source.
+                                 "devices/harness-eye/firmware/main/core/zz.c":
+                                     Path("../../../../harness-pro/firmware/main/app/pro_app.c"),
+                                 "devices/harness-pro/firmware/main/app/pro_app.c": "#include <stdio.h>\n",
+                                 "devices/harness-pro/firmware/main/app/stdio.h": ""})
+            read = eye_build_reads(root)
+            self.assertIn("devices/harness-pro/firmware/main/display/string.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_api.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_x.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+            self.assertNotIn("devices/harness-pro/firmware/main/app/stdio.h", read)
+
+    def test_a_board_read_no_scan_finds_is_stale(self):
+        # PR_READS rots the other way too: an entry the board no longer reads runs its jobs on PRs that cannot break it,
+        # and hides the real reads among dead ones (#5393).
+        reads = {"devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/Inter-Bold.ttf"}
+        self.assertEqual(stale_reads(("devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/",
+                                      "devices/harness-pro/firmware/main/pod/pod_calm.c", ".github/assets/apps/"), reads),
+                         ["devices/harness-pro/firmware/main/pod/pod_calm.c"])
 
     def test_the_eye_scan_reads_a_symlinked_source_where_it_points(self):
         # CMake's GLOB_RECURSE and run.sh compile a symlink under main/ as the file it names: a Pro file reached so is
@@ -925,7 +979,7 @@ class SelectionTests(unittest.TestCase):
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
                      "cli/scripts/windows-ci/opencode.mts", "cli/scripts/windows-install-manifest.mjs",
-                     ".github/workflows/windows.yml"):
+                     ".github/workflows/windows.yml", ".node-version"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_only(path))
@@ -2534,6 +2588,15 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select(["cli/.gitignore"]))
         self.assertNotEqual(set(plan["suites"]), planner.SUITES)
 
+    def test_a_change_to_the_node_pin_runs_every_suite(self):
+        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass, and
+        # windows.yml fetches the Windows Node the install ships by it, on both legs.
+        self.ci_files_base()
+        plan = self.ci_file_plan(".node-version")
+        self.assertEqual(set(plan["suites"]), planner.SUITES)
+        self.assertEqual(plan["reasons"][".node-version"], sorted(planner.SUITES))
+        self.assertTrue(plan["e2e"]["windows_arm64"])
+
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()
         (self.root / "scripts/some-tool.sh").chmod(0o755)
@@ -3787,9 +3850,12 @@ class FullCheckoutTests(unittest.TestCase):
         module = sys.modules[__name__]
         for job in ("plan", "process-checks", "required"):
             block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
-            self.assertIsNotNone(block, job)
+            # process-checks checks out what the head declares (#5424): its SOURCE_INPUTS["process"].
+            derived = "sparse-checkout: ${{ steps.declared.outputs.paths }}" in jobs[job]
+            self.assertTrue(block or derived, job)
+            patterns = ["/" + path for path in planner.ci.SOURCE_INPUTS["process"]] if derived else block.group(1).split()
             with tempfile.TemporaryDirectory() as sparse:
-                for pattern in block.group(1).split():
+                for pattern in patterns:
                     path = pattern.strip("/")
                     if (REPOSITORY / path).exists():
                         (Path(sparse) / path).parent.mkdir(parents=True, exist_ok=True)

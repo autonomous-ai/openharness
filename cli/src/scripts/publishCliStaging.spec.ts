@@ -49,32 +49,13 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
     expect(run(['0.4.18-dev.win1', '--no-build'], { DRY_RUN: 'yes' }).status).toBe(2)
   })
 
-  it('refuses a version that is already there, before the bundle and without uploading', () => {
-    const root = scratch()
-    const path = `${shim(root, 'case "$3" in */notify.mjs) exit 0;; *) echo "One or more URLs matched no objects" >&2; exit 1;; esac')}:${process.env.PATH}`
-    const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path, CLI_DIST_DIR: join(root, 'none') })
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('gs://s3-autonomous-upgrade-3/harness/staging/cli/0.4.18-dev.win1/notify.mjs already exists')
-    const log = readFileSync(join(root, 'gcloud.log'), 'utf8')
-    expect(log).toContain('storage ls gs://s3-autonomous-upgrade-3/harness/staging/cli/0.4.18-dev.win1/cli.js')
-    expect(log).not.toMatch(/ cp /)
-  })
-
-  it('refuses a version whose inbox.mjs is already there, before the bundle and without uploading', () => {
-    const root = scratch()
-    const path = `${shim(root, 'case "$3" in */inbox.mjs) exit 0;; *) echo "One or more URLs matched no objects" >&2; exit 1;; esac')}:${process.env.PATH}`
-    const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path, CLI_DIST_DIR: join(root, 'none') })
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('gs://s3-autonomous-upgrade-3/harness/staging/cli/0.4.18-dev.win1/inbox.mjs already exists')
-    const log = readFileSync(join(root, 'gcloud.log'), 'utf8')
-    expect(log).toContain('storage ls gs://s3-autonomous-upgrade-3/harness/staging/cli/0.4.18-dev.win1/inbox.mjs')
-    expect(log).not.toMatch(/ cp /)
-  })
-
+  // A rerun of a version already there is test_release_uploads.py's (#5406): the same bytes skip, other
+  // bytes fail. A read of the bucket that fails for another reason than "not there" stops before any upload.
   it('aborts, uploading nothing, when gcloud fails for a reason other than not found', () => {
     const root = scratch()
-    const path = `${shim(root, 'echo "ERROR: Reauthentication failed" >&2; exit 1')}:${process.env.PATH}`
-    const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path })
+    const { dist, path } = bundle(root, "console.log('{\"off\":true}')\n")
+    writeFileSync(join(root, 'shim', 'gcloud'), `#!/bin/sh\necho "$@" >> '${join(root, 'gcloud.log')}'\nif [ "$2" = ls ]; then echo "ERROR: Reauthentication failed" >&2; exit 1; fi\nexit 0\n`, { mode: 0o755 })
+    const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path, CLI_DIST_DIR: dist })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Reauthentication failed')
     expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/ cp /)
@@ -130,7 +111,7 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("the inbox follower's check (device claude inbox not-a-session-id) did not answer {\"off\":true}")
     expect(result.stderr + result.stdout).not.toContain('private words')
-    expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/ cp /)
+    expect(existsSync(join(root, 'gcloud.log'))).toBe(false)
   })
 
   it('refuses with --no-build a dist/ whose inbox.mjs an older checkout built, whose require loads any name', () => {

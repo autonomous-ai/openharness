@@ -102,7 +102,7 @@ describe('encoders', () => {
   it('base64url, and refuses one it does not know', () => {
     expect(encode('base64url', { value: 'hi?>' })).toBe(Buffer.from('hi?>').toString('base64url'))
     expect(encode('base64url', {})).toBe('')
-    expect(() => encode('rot13', {})).toThrow('does not know ("rot13")')
+    expect(() => encode('rot13', {})).toThrow('This connection asked for an encoding this version of Harness does not know. Update Harness.')
   })
 })
 
@@ -178,7 +178,7 @@ describe('calling a tool', () => {
     const query = entryOf({ ...GMAIL, auth: { in: 'query' } })
     expect((await invoke(query, query.tools[0], token, {})).text).toContain('("query")')
     const odd = entryOf({ tools: [{ name: 'x', request: { method: 'POST', url: 'https://x.example', json: { a: { $encode: 'rot13' } } } }] })
-    expect((await invoke(odd, odd.tools[0], token, {})).text).toContain('does not know ("rot13")')
+    expect((await invoke(odd, odd.tools[0], token, {})).text).toBe('This connection asked for an encoding this version of Harness does not know. Update Harness.')
     const broken = entryOf({ tools: [{ name: 'y', params: { host: {} }, request: { url: 'https://{host}' } }] })
     expect((await invoke(broken, broken.tools[0], token, {})).text).toMatch(/^Couldn't build the request: /)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -280,10 +280,10 @@ describe('through the bridge', () => {
     expect(called.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('no longer connected') }] })
   })
 
-  it('gives agents the connection like any MCP one', () => {
+  it('gives agents the connection like any MCP one', async () => {
     const applied: Record<string, string>[] = []
     const agent = { name: 'fake', installed: () => true, apply: (wanted: Record<string, string>) => { applied.push(wanted); return Object.keys(wanted) } } as unknown as Agent
-    sync(vault, { HOME: home }, [agent])
+    await sync(vault, { HOME: home }, [agent])
     expect(Object.keys(applied[0])).toEqual(['gmail'])
   })
 })

@@ -4,8 +4,10 @@
 
 import { errorKind } from '../lib/log.js'
 import type { SendOutcome } from './cableSession.js'
+import { agentPlace } from './hosts/hostDetect.js'
 import type { HostEntry } from './hosts/registry.js'
 import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
+import type { ToastLine } from './toastLine.js'
 
 /** Held words per agent: newer words replace older ones, which the person has taken back by speaking again. */
 export const HOLDS_PER_AGENT = 1
@@ -14,10 +16,11 @@ export const HOLDS_PER_DEVICE = 3
 /** How long words wait for a busy agent before the device is told they were not sent. */
 export const HOLD_MS = 10 * 60_000
 
-/** The device that spoke, told later what came of its words. `device` keys its share of holds. */
+/** The device that spoke, told later what came of its words, by a listed toast line (#5364). `device` keys its share of
+ *  holds. */
 export interface DeviceTell {
   device: string
-  say(text: string): void
+  say(line: ToastLine): void
 }
 
 export interface OutsideHoldsDeps {
@@ -35,6 +38,8 @@ interface Hold {
   /** The session the source listed it with: another session in its place takes nothing. None when it named none. */
   session?: string
   name: string
+  /** Where the agent is, by id (agentPlace): the app a refusal names. */
+  app: string
   text: string
   what?: SendKind
   device: string
@@ -67,7 +72,7 @@ export class OutsideHolds {
     // A retry of the same words: they are sent once.
     if (mine.some((h) => h.text === text && (h.what ?? 'plain') === (what ?? 'plain'))) {
       this.log('held', agent.id, text.length, 'again')
-      this.say(tell, `Queued. Sent when ${agent.name} is done.`)
+      this.say(tell, { kind: 'queued', name: agent.name })
       return { ok: true, queued: true }
     }
     const replaced = mine.slice(0, Math.max(0, mine.length + 1 - HOLDS_PER_AGENT))
@@ -82,14 +87,14 @@ export class OutsideHolds {
       this.log('replaced', old.agentId, old.text.length)
       // One under way is told once its send answers: it may have been typed.
       if (this.sending.get(old.agentId) === old) old.replaced = true
-      else this.say(old.tell, `Replaced by your newer words to ${old.name}.`)
+      else this.say(old.tell, { kind: 'replaced' })
     }
-    this.holds.push({ agentId: agent.id, source, session: agent.sessionId, name: agent.name, text, what, device, tell,
-      deadline: this.deps.now() + HOLD_MS })
+    this.holds.push({ agentId: agent.id, source, session: agent.sessionId, name: agent.name, app: agentPlace(agent), text,
+      what, device, tell, deadline: this.deps.now() + HOLD_MS })
     this.watch(source)
     this.arm()
     this.log('held', agent.id, text.length, 'queued')
-    this.say(tell, `Queued. Sent when ${agent.name} is done.`)
+    this.say(tell, { kind: 'queued', name: agent.name })
     return { ok: true, queued: true }
   }
 
@@ -119,7 +124,7 @@ export class OutsideHolds {
       if (this.sending.has(hold.agentId) || !this.holds.includes(hold)) continue
       const agent = listed.get(hold.agentId)
       if (!agent || agent.ended || (hold.session !== undefined && agent.sessionId !== hold.session)) {
-        this.end(hold, 'dropped', 'gone', `Not sent: ${hold.name} is no longer there.`)
+        this.end(hold, 'dropped', 'gone', { kind: 'gone', name: hold.name })
         continue
       }
       if (agent.state === 'working' || agent.state === 'needs-you') continue
@@ -133,26 +138,29 @@ export class OutsideHolds {
     this.sending.set(hold.agentId, hold)
     // The mark is the core's: a throw there neither stops the words nor leaves them under way for good.
     const done = this.guard(() => this.deps.sending?.({ agent, source: hold.source }, hold.what ?? 'plain'))
-    let sent: SendResult
+    let sent: SendResult | 'threw'
     try {
       sent = await hold.source.send!(agent, hold.text, hold.what)
     } catch {
       // It may have reached the agent: never sent again.
-      sent = { ok: false, reason: `${hold.name} did not answer.` }
+      sent = 'threw'
     } finally {
       // Ended while still under way: a change its end tells sends nothing more.
       this.guard(() => done?.())
       this.sending.delete(hold.agentId)
     }
-    if (sent.ok) {
-      this.end(hold, 'sent', 'ok', `Sent to ${hold.name}.`)
+    if (sent !== 'threw' && sent.ok) {
+      this.end(hold, 'sent', 'ok', { kind: 'sent', name: hold.name })
     } else if (hold.replaced) {
-      this.say(hold.tell, `Replaced by your newer words to ${hold.name}.`)
+      this.say(hold.tell, { kind: 'replaced' })
+    } else if (sent === 'threw') {
+      this.end(hold, 'dropped', 'refused', { kind: 'no_answer', name: hold.name })
     } else if (!sent.busy) {
-      this.end(hold, 'dropped', 'refused', `Not sent: ${sent.reason}`)
+      // The adapter's reason is its own words: the device hears that its app refused, the log only that (#5364).
+      this.end(hold, 'dropped', 'refused', { kind: 'refused', app: hold.app })
     } else if (hold.expired) {
       // Still busy as its time ran out.
-      this.end(hold, 'expired', undefined, this.busyTooLong(hold))
+      this.end(hold, 'expired', undefined, { kind: 'stayed_busy', name: hold.name })
     }
     this.unwatch(hold.source)
     this.arm()
@@ -164,13 +172,9 @@ export class OutsideHolds {
     this.timer = undefined
     for (const hold of this.holds.filter((h) => h.deadline <= at)) {
       if (this.sending.get(hold.agentId) === hold) hold.expired = true
-      else this.end(hold, 'expired', undefined, this.busyTooLong(hold))
+      else this.end(hold, 'expired', undefined, { kind: 'stayed_busy', name: hold.name })
     }
     this.arm()
-  }
-
-  private busyTooLong(hold: Hold): string {
-    return `Not sent: ${hold.name} stayed busy ${HOLD_MS / 60_000} minutes.`
   }
 
   /** The one timer, for the earliest deadline of the holds not yet expired. */
@@ -183,7 +187,7 @@ export class OutsideHolds {
     this.timer = { at: next, cancel: this.deps.after(Math.max(0, next - this.deps.now()), () => this.expire(next)) }
   }
 
-  private end(hold: Hold, event: string, outcome: string | undefined, told: string): void {
+  private end(hold: Hold, event: string, outcome: string | undefined, told: ToastLine): void {
     this.remove(hold)
     this.log(event, hold.agentId, hold.text.length, outcome)
     this.say(hold.tell, told)
@@ -192,8 +196,8 @@ export class OutsideHolds {
   }
 
   /** Tells the device, whatever its toast does: a throw there neither keeps nor loses a hold. */
-  private say(tell: DeviceTell | undefined, text: string): void {
-    this.guard(() => tell?.say(text))
+  private say(tell: DeviceTell | undefined, line: ToastLine): void {
+    this.guard(() => tell?.say(line))
   }
 
   /** Runs what is not the holds' own; a throw is logged and stops there. */

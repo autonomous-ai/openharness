@@ -20,7 +20,7 @@ private let kClipboardImageChannel = "harness/clipboard_image"
 /// `system_profiler SPFontsDataType` takes ~10s, and it can say which families are monospaced.
 private let kFontsChannel = "harness/fonts"
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, InstantResizing {
   /// True only while the opening maximise runs (task #3559). AppKit's zoom
   /// animates the resize on the main thread, ~400-500 ms before the first
   /// Flutter frame; at launch the window is not on screen long enough to be

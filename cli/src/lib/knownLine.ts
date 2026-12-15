@@ -19,6 +19,9 @@ export function lineOf<K extends string>(lines: KnownLines<K>, kind: K, status?:
 export class KnownLine<K extends string = string> extends Error {
   constructor(lines: KnownLines<K>, readonly kind: K, status?: number) {
     super(lineOf(lines, kind, status))
+    // The table's line is the message for good: an assignment, an Object.assign or a subclass's `message` field after
+    // super would put other words under a known line, past the known-line check, which reads only the table (#5378).
+    Object.defineProperty(this, 'message', { value: this.message, writable: false, configurable: false, enumerable: false })
     this.name = 'KnownLine'
   }
 }

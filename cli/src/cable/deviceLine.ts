@@ -1,13 +1,13 @@
 import { KnownLine, type KnownLines } from '../lib/knownLine.js'
-import type { PaneLineKind } from './hosts/types.js'
 
 export { shownLine } from '../lib/knownLine.js'
 
 /** The fixed token a known line is logged by. */
 export type DeviceLineKind = 'signed_out' | 'sign_in' | 'upload_refused' | 'quota' | 'voice_unavailable'
-  | 'stt_http' | 'stt_failed' | 'upload_timed_out' | PaneLineKind
+  | 'stt_http' | 'stt_failed' | 'upload_timed_out'
 
-/** Every known line, by kind: the one place a device line's words are written (code over prompts, #5352). */
+/** Every known line, by kind: the one place a device line's words are written (code over prompts, #5352). A toast's
+ *  words are cable/toastLine.ts's (#5364). */
 export const DEVICE_LINES: KnownLines<DeviceLineKind> = {
   signed_out: 'Sign in on your computer to use voice',
   sign_in: 'Sign in again on your computer to use voice',
@@ -17,7 +17,6 @@ export const DEVICE_LINES: KnownLines<DeviceLineKind> = {
   stt_http: 'Transcription failed (HTTP {status})',
   stt_failed: 'Transcription failed. Try again',
   upload_timed_out: 'Voice upload timed out. Try again',
-  rex_remote_control: 'Rex: turn on Remote Control',
 }
 
 /** The device area's known line (lib/knownLine.ts): the only error whose words a device catch-all sends, as a

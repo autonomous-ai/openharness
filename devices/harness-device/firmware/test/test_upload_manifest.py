@@ -65,25 +65,37 @@ rest = args[3:] if args[:3] == ['storage', 'objects', 'describe'] else args[2:]
 flags = [a for a in rest if a.startswith('--')]
 pos = [a for a in rest if not a.startswith('--')]
 if args[:3] == ['storage', 'objects', 'describe']:
-    assert flags == ['--format=value(generation)'], flags
+    assert flags in (['--format=value(generation)'], ['--format=json']), flags
     path, _ = obj(pos[0])
     if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
         die(os.environ.get('FAKE_DESCRIBE_ERROR') or
             'ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
     gen = state['gens'].get(path)
     if gen is None and path == os.environ.get('FAKE_RACE_AFTER_DESCRIBE'):
-        # Someone else uploads this object right after we saw it missing.
+        # Someone else uploads this object right after we saw it missing: FAKE_RACE_CONTENT names their bytes' file.
         os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        racer = os.environ.get('FAKE_RACE_CONTENT')
         with open(os.path.join(root, path), 'wb') as f:
-            f.write(b'racer image')
+            f.write(open(racer, 'rb').read() if racer else b'racer image')
         state['counter'] += 1
         state['gens'][path] = state['counter']
         save()
     if gen is None:
         # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
         die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
+    if flags == ['--format=json']:
+        # How scripts/gcs_put_once.py describes an object it would upload (#5413).
+        print(json.dumps({'generation': str(state['gens'][path]), 'size': os.path.getsize(os.path.join(root, path))}))
+        sys.exit(0)
     print(os.environ.get('FAKE_DESCRIBE_STDOUT', gen))
     sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
+    sys.exit(0)
+if args[:2] == ['storage', 'cat'] and len(pos) == 1 and not flags:
+    path, gen = obj(pos[0])
+    if state['gens'].get(path) is None or (gen and int(gen) != state['gens'][path]):
+        die('ERROR: (gcloud.storage.cat) The following URLs matched no objects or files: %s' % pos[0])
+    with open(os.path.join(root, path), 'rb') as f:
+        sys.stdout.buffer.write(f.read())
     sys.exit(0)
 if args[:2] == ['storage', 'ls'] and len(pos) == 1 and not flags:
     # The images published in a folder, for the next version (#5361).
@@ -137,6 +149,14 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
 die('fake gcloud: unsupported call %r' % (args,))
 '''
 
+def destination(call):
+    """A `storage cp` call's destination, its flags before or after it (scripts/gcs_put_once.py puts them last)."""
+    if call[:2] != ['storage', 'cp']:
+        return None
+    operands = [a for a in call[2:] if not a.startswith('--')]
+    return operands[1] if len(operands) == 2 else None
+
+
 MKTEMP_SHIM = r'''
 import os, sys, tempfile
 assert sys.argv[1:] == [], sys.argv
@@ -180,6 +200,9 @@ class UploadCircle(unittest.TestCase):
         shutil.copy(SCRIPT, self.fw / 'scripts/upload-firmware.sh')
         (self.tmp / 'devices/firmware-release').mkdir()
         shutil.copy(FIRMWARE.parents[1] / 'firmware-release/repoint.py', self.tmp / 'devices/firmware-release/repoint.py')
+        # And the one check before each versioned upload (#5413), at the repository's root.
+        (self.tmp / 'scripts').mkdir()
+        shutil.copy(FIRMWARE.parents[2] / 'scripts/gcs_put_once.py', self.tmp / 'scripts/gcs_put_once.py')
         shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
         self.build = self.tmp / 'build'
         self.build.mkdir()
@@ -250,7 +273,7 @@ class UploadCircle(unittest.TestCase):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def writes_to(self, path):
-        return [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1] == f'gs://fake/{path}']
+        return [c for c in self.calls() if destination(c) == f'gs://fake/{path}']
 
     def manifest(self):
         return json.loads((self.root / META).read_text())
@@ -489,7 +512,7 @@ class UploadCircle(unittest.TestCase):
         self.assertIn('someone published meanwhile', self.out)
         self.assertNotIn('Traceback', self.out)
         # Nothing went to the bucket: no image, no manifest, and the manifest's bytes and generation are as seeded.
-        self.assertEqual([c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1].startswith('gs://')], [])
+        self.assertEqual([c for c in self.calls() if (destination(c) or '').startswith('gs://')], [])
         self.assertFalse((self.root / BIN_OBJ).exists())
         if bucket_manifest is None:
             self.assertFalse((self.root / META).exists())
@@ -523,7 +546,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(BIN_OBJ, IMAGE)
         gen = self.gen(BIN_OBJ)
         self.assertEqual(self.run_upload(), 0, self.out)
-        self.assertIn('accepted', self.out)
+        self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual(self.writes_to(BIN_OBJ), [])
         self.assertEqual(self.gen(BIN_OBJ), gen)
         self.assert_commander(self.manifest())
@@ -534,7 +557,7 @@ class UploadCircle(unittest.TestCase):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
         self.seed(BIN_OBJ, IMAGE)
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
-        self.assertIn('accepted', self.out)
+        self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
         self.assertEqual(self.manifest()['commander']['version'], VER)
 
     # The versions repoints withdrew outlive the release (#5361): no later repoint goes back to one.
@@ -554,14 +577,26 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, mgen))
         self.assertEqual(self.writes_to(META), [])
 
+    # #5413: an image someone uploads after our check with our very bytes is read back and accepted (scripts/
+    # gcs_put_once.py), and the release goes on; before, a lost race stopped it to be run again with --no-build.
+    def test_image_uploaded_by_someone_else_with_the_same_bytes_is_accepted(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        same = self.tmp / 'same.bin'
+        same.write_bytes(IMAGE)
+        self.assertEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ, FAKE_RACE_CONTENT=str(same)), 0, self.out)
+        self.assertIn(f'already uploaded: gs://fake/{BIN_OBJ}', self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+        self.assert_commander(self.manifest())
+
     def test_different_existing_image_stops(self):  # (e)
         other = b'another image under the same version'
         self.seed(BIN_OBJ, other)
         self.seed(META, {'commander': {'version': '1.2.2'}})
         gen, mgen = self.gen(BIN_OBJ), self.gen(META)
         self.assertNotEqual(self.run_upload(), 0, self.out)
-        for part in ('abort:', str(len(other)), str(len(IMAGE)),
-                     hashlib.sha256(other).hexdigest(), hashlib.sha256(IMAGE).hexdigest()):
+        # The one check (#5413) names the object, both sizes and our sha256; a size that differs needs no read.
+        for part in (f'error: gs://fake/{BIN_OBJ} already holds different bytes', f'abort: cannot upload gs://fake/{BIN_OBJ}',
+                     f'{len(other)} bytes', f'{len(IMAGE)} bytes', hashlib.sha256(IMAGE).hexdigest()):
             self.assertIn(part, self.out)
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), other)
         self.assertEqual((self.gen(BIN_OBJ), self.gen(META)), (gen, mgen))

@@ -17,6 +17,7 @@
  *     afresh, as a core's restart did when the relay ran in the core.
  */
 import { RelayConnectError } from '../lib/relayFrames.js'
+import { codeOrLength } from '../lib/log.js'
 import { decodeGatewayBinary, encodeGatewayBinary, GatewayBinary, GATEWAY_CALLS } from '../lib/gatewayWire.js'
 import { decodeTerminalLocal, encodeTerminalLocal } from '../lib/terminalBinary.js'
 import { currentToken, RENEWAL_WAIT_MS, tokenOf } from '../lib/authSession.js'
@@ -480,9 +481,12 @@ export function createGatewayLink(deps: GatewayLinkDeps) {
         return
       }
       case 'windowFailed':
-      case 'windowClosed':
-        closeWindow(text(payload.id), typeof payload.code === 'number' ? payload.code : 1011, text(payload.reason) || 'relay failed')
+      case 'windowClosed': {
+        // The gateway's reason may carry a relay's or a backend's words: a window is told only a code.
+        const reason = text(payload.reason)
+        closeWindow(text(payload.id), typeof payload.code === 'number' ? payload.code : 1011, codeOrLength(reason) === reason ? reason : 'relay failed')
         return
+      }
       case 'windowFrame':
         windows.get(text(payload.id))?.sink.sendFrame(record(payload.frame))
         return

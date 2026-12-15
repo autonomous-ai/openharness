@@ -32,7 +32,7 @@ if args[:3] == ['storage', 'objects', 'describe']:
     if os.environ.get('FAKE_READ_ERROR'): fail(os.environ['FAKE_READ_ERROR'])
     obj = objects.get(args[3])
     if obj is None: fail('HTTPError 404: object not found')
-    print(json.dumps({'generation': str(obj['generation'])}))
+    print(json.dumps({'generation': str(obj['generation']), 'size': len(obj['data'].encode())}))
 elif args[:2] == ['storage', 'cat']:
     uri, generation = args[2].rsplit('#', 1)
     obj = objects[uri]
@@ -40,7 +40,7 @@ elif args[:2] == ['storage', 'cat']:
         obj['generation'] += 1
         obj['data'] = '{"external": "preserved"}'
     if int(generation) != obj['generation']: fail('HTTPError 404: old generation gone')
-    print(obj['data'])
+    sys.stdout.write(obj['data'])
 elif args[:2] == ['storage', 'cp']:
     source, target = [a for a in args[2:] if not a.startswith('--')]
     obj = objects.get(target)
@@ -176,7 +176,7 @@ class DesktopPublicationTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(state["objects"][URI]["data"], payload)
 
-    def test_real_artifact_upload_commands_cannot_overwrite_existing_bytes(self):
+    def test_real_artifact_upload_commands_skip_the_same_bytes_and_never_overwrite_others(self):
         for script, variable in (("upload-desktop.sh", "ZIP"), ("upload-desktop.sh", "DMG"), ("upload-desktop-linux.sh", "OUTPUT"),
                                  ("upload-desktop-windows.sh", "FILE")):
             with self.subTest(script=script, variable=variable):
@@ -187,9 +187,14 @@ class DesktopPublicationTests(unittest.TestCase):
                 command = ["bash", "-eu", "-c", artifact_upload_script(script, variable)]
                 first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
                 self.assertEqual(first.returncode, 0, first.stderr)
+                # A rerun with the bytes already there skips the upload: a rerun of the release is safe.
+                again = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertIn(f"already uploaded: gs://fixture-bucket/{target}", again.stdout)
                 payload.write_text("replacement bytes")
                 second = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
                 self.assertNotEqual(second.returncode, 0)
+                self.assertIn(f"gs://fixture-bucket/{target} already holds different bytes", second.stderr)
                 self.assertEqual(self.state()["objects"][f"gs://fixture-bucket/{target}"]["data"], "original bytes")
 
 

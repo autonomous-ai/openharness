@@ -1117,28 +1117,32 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_sink_slower_than_the_child_loses_no_line() {
+        // The child is ahead of the sink by more than the run queues before the sink takes line 2, then writes more
+        // than any pipe holds (~170 KB), and on a Mac short of pipe memory a new pipe holds 512 bytes (#5374). So
+        // `ahead` appears once the child is ahead, never once it has written everything, which no pipe holds.
+        let (lead, last) = (LINES_QUEUED * 4, 30_000);
         let folder = tempfile::tempdir().unwrap();
         let mut command = Command::new("sh");
-        // `written` opens once every line is in the pipe, past the lines the run queues.
-        command.args(["-c", "mkfifo written; seq 2000; : > written"]).current_dir(folder.path());
-        let written = folder.path().join("written");
-        let (all_written, child_done) = mpsc::channel();
+        command.args(["-c", &format!("seq {lead}; : > ahead; seq {} {last}", lead + 1)]).current_dir(folder.path());
+        let ahead = folder.path().join("ahead");
         let mut seen = Vec::new();
         // On a clock that stays at the start: the sink's wait would spend a real deadline, and a loaded machine would
         // then drop lines for the deadline, not for the sink. Each wait for a line is still bounded by WAIT.
         let start = Instant::now();
         let output = run_until(command, start + WAIT, &|| start, &mut |line| {
             if seen.is_empty() {
-                // The first line waits for the child to have written them all. On a thread, so a run that never gets
-                // there fails the test instead of hanging it.
-                let (written, all_written) = (written.clone(), all_written.clone());
-                thread::spawn(move || all_written.send(fs::read(written).is_ok()));
-                assert_eq!(child_done.recv_timeout(WAIT), Ok(true));
+                // The first line waits for the child to be ahead. A file, not a FIFO: on a loaded Mac a FIFO's reader
+                // can miss its end when the writer opens and closes at once, and wait for good (#5374).
+                let end = Instant::now() + WAIT;
+                while !ahead.exists() {
+                    assert!(Instant::now() < end, "the child never got ahead of the sink");
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             seen.push(line.to_string());
         })
         .unwrap();
-        let all: Vec<String> = (1..=2000).map(|line| line.to_string()).collect();
+        let all: Vec<String> = (1..=last).map(|line| line.to_string()).collect();
         assert_eq!(seen, all);
         assert_eq!((output.code, output.timed_out), (Some(0), false));
     }

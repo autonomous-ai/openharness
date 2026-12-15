@@ -50,15 +50,9 @@ python3 "$REPO/desktop/scripts/check-windows-zip.py" "$DIR/Harness-windows-arm64
   exit 1
 }
 
-# gcs_cp <src> <dst> [cache-control] [content-type] [generation-match], as upload-desktop-linux.sh has it.
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" generation="${5:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  if [ -n "$generation" ]; then args+=("--if-generation-match=$generation"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
-
+# The one check before every versioned upload (#5382): nothing there uploads create-only, the same sha-256 skips
+# (a rerun of the release goes on), other bytes fail naming the path and are never overwritten.
+PUT_ONCE="$REPO/scripts/gcs_put_once.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 python3 - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" <<'PY'
@@ -89,11 +83,12 @@ for name in "${NAMES[@]}"; do
   FILE="$DIR/$name"
   GCS_PATH="$ARTIFACT_PREFIX/$name"
   echo ">> uploading $name ($(wc -c < "$FILE" | tr -d ' ') bytes) to gs://${GCS_BUCKET}/${GCS_PATH}"
-  # Create-only: a versioned file is immutable, because the CDN keeps the first bytes it served for a path
-  # (upload-desktop.sh, gcs_refuse_republish). A re-run fails here instead of replacing them.
-  gcs_cp "$FILE" "gs://${GCS_BUCKET}/${GCS_PATH}" "public, max-age=31536000, immutable" "" 0
+  # A versioned file is immutable, because the CDN keeps the first bytes it served for a path (upload-desktop.sh).
+  # A rerun skips this file if it is there with the same bytes.
+  python3 -I "$PUT_ONCE" "$FILE" "gs://${GCS_BUCKET}/${GCS_PATH}"
 done
 for part in windows-x64.json windows-arm64.json; do
-  gcs_cp "$WORK/$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$part" "no-cache, no-store, must-revalidate" "application/json" 0
+  python3 -I "$PUT_ONCE" "$WORK/$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$part" \
+    --cache-control "no-cache, no-store, must-revalidate" --content-type application/json
 done
 echo ">> Windows desktop $VERSION uploaded to gs://${GCS_BUCKET}/${ARTIFACT_PREFIX}/ and its parts to ${SCRATCH_PREFIX}/"

@@ -1266,16 +1266,18 @@ class RunCheckTests(PRFixture):
         return dict(check="cli-core", command="npm run test:core", cwd="cli", head=head, status="passed", passed=5,
                     platform="macos")
 
-    # validate_receipts' words for a missing cli-core receipt, and the run check's after them.
-    MISSING = ("Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
+    # validate_receipts' words for a refused cli-core receipt, with its reason, and the run check's after them.
+    REFUSED = ("Missing or invalid local check receipts: cli-core ({}). Run python3 scripts/local-checks.py --run on the "
                "tested commit and paste its output into the PR body.")
     NEEDED = "Main's local checks need them for this PR's diff"
 
     def test_main_requires_cli_core_from_the_heads_core_list_and_the_pr_page_lacks_it_or_names_another_head(self):
         self.pr_commit("cli/src/x/y.ts", "x\n")
-        for index, page in enumerate([None, receipt_page([]), receipt_page([self.core_receipt("e" * 40)])]):
+        for index, (page, reason) in enumerate([(None, "missing"), (receipt_page([]), "missing"),
+                                                (receipt_page([self.core_receipt("e" * 40)]), "for another head")]):
             with self.subTest(index=index):
-                self.assertRefused(self.run_with(f"local-{index}", {}, page=page), f"{self.MISSING} {self.NEEDED}")
+                self.assertRefused(self.run_with(f"local-{index}", {}, page=page),
+                                   f"{self.REFUSED.format(reason)} {self.NEEDED}")
         result = self.run_with("local", {}, page=receipt_page([self.core_receipt(self.head)]))
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         self.assertEqual(result["pr_evidence"]["run_check"]["local_checks"], 1)
@@ -1287,7 +1289,7 @@ class RunCheckTests(PRFixture):
         self.assertEqual((result["status"], self.client.pr_reads), ("ready_for_queue", []), result.get("error"))
         self.pr_commit("cli/src/x/y.ts", "x\n")
         valid = [self.core_receipt(self.head)]
-        self.assertRefused(self.run_with("receipt", {}, local=valid), f"{self.MISSING} {self.NEEDED}")
+        self.assertRefused(self.run_with("receipt", {}, local=valid), f"{self.REFUSED.format('missing')} {self.NEEDED}")
         result = self.run_with("page", {}, local=[], page=receipt_page(valid))
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         self.assertEqual(self.client.pr_reads, [PR_READ])
@@ -1299,10 +1301,10 @@ class RunCheckTests(PRFixture):
         valid = [self.core_receipt(self.head)]
         body, page = receipt_page(valid)
         result = self.run_with("twice", {}, local=valid, page=(f"{body}\n{body}", f"{page}\n{page}"))
-        self.assertRefused(result, f"{self.MISSING} {self.NEEDED}")
+        self.assertRefused(result, f"{self.REFUSED.format('missing')} {self.NEEDED}")
         details = (f"<details>\n\n{body}\n</details>\n", f"<details><summary>Details</summary>\n{page}\n</details>")
         self.assertRefused(self.run_with("details", {}, local=valid, page=details),
-                           f"{self.MISSING} The receipt does not match the one the PR page shows: put the receipt at the "
+                           f"{self.REFUSED.format('not shown')} The receipt does not match the one the PR page shows: put the receipt at the "
                            f"top level, not inside <details>. {self.NEEDED}")
 
     def test_a_pr_answer_that_cannot_be_read_is_refused_in_fixed_words(self):

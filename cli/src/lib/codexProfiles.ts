@@ -13,6 +13,7 @@ import { lstatSync, realpathSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
 import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, probeState, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
@@ -24,6 +25,12 @@ export interface CodexProfile {
 
 export type CodexProfileError = { error: 'INVALID_PATH' | 'NOT_FOUND' }
 
+/** The profiles a listing found; `complete` is false when discovery was cut off at its bound or failed. */
+export interface CodexProfileList {
+  profiles: CodexProfile[]
+  complete: boolean
+}
+
 const FILE = join(env.ADAPTER_DATA_DIR, 'codex-profiles.json')
 const MAX_LINKED = 256
 const LIST_MAX_BYTES = 1024 * 1024
@@ -32,8 +39,9 @@ const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 /** A path a link takes as given: absolute, at most 4096 characters, no control character. */
 const wellFormed = (path: string): boolean => homeIsAbsolute(path) && path.length <= 4096 && !CONTROL_CHARS_RE.test(path)
 
-function labelFor(path: string): string {
-  const parts = path.split('/').filter((p) => p.length > 0)
+/** A profile's folder name: on Windows past either separator; on a Mac or Linux a backslash is part of a name. */
+export function profileLabel(path: string, platform: NodeJS.Platform = hostPlatform()): string {
+  const parts = path.split(platform === 'win32' ? /[\\/]/ : '/').filter((p) => p.length > 0)
   return parts.length > 0 ? parts[parts.length - 1] : path
 }
 
@@ -165,7 +173,7 @@ export function resolveCodexProfilePath(path: string): CodexProfile | CodexProfi
     return { error: 'NOT_FOUND' }
   }
   if (resolved.length > 4096 || CONTROL_CHARS_RE.test(resolved)) return { error: 'INVALID_PATH' }
-  return { path: resolved, label: labelFor(resolved) }
+  return { path: resolved, label: profileLabel(resolved) }
 }
 
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
@@ -195,22 +203,25 @@ function processEnvironment(): Record<string, string> {
 /**
  * Every Codex profile this machine lists: previously linked folders, `observedPaths` (Codex
  * homes the caller already knows about from this same machine's other Codex agents), and freshly
- * discovered folders. Never throws — a discovery scan that fails still returns the linked/observed
- * folders that resolved fine.
+ * discovered folders. Never rejects — a discovery scan that fails still returns the linked/observed
+ * folders that resolved fine, marked incomplete.
  */
-export function listCodexProfiles(
+export async function listCodexProfiles(
   observedPaths: readonly string[] = [],
   /** Injectable for tests only; production always discovers this machine's own home/environment. */
   discoveryOptions: { home: string; environment: Record<string, string> } = {
     home: accountHome(),
     environment: processEnvironment(),
   },
-): CodexProfile[] {
+): Promise<CodexProfileList> {
   const candidates = new Set<string>([...readLinkedPaths(), ...observedPaths])
+  let complete = false
   try {
-    for (const path of discoverCodexProfiles(discoveryOptions)) {
+    const found = await discoverCodexProfiles(discoveryOptions)
+    for (const path of found.paths) {
       candidates.add(path)
     }
+    complete = found.complete
   } catch {
     // A discovery failure must not hide linked/observed profiles that are still good.
   }
@@ -220,8 +231,11 @@ export function listCodexProfiles(
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
     if (!('error' in resolved)) profiles.set(resolved.path, resolved)
   }
-  return [...profiles.values()].sort((a, b) => {
-    const byLabel = a.label.toLowerCase().localeCompare(b.label.toLowerCase())
-    return byLabel !== 0 ? byLabel : a.path.localeCompare(b.path)
-  })
+  return {
+    profiles: [...profiles.values()].sort((a, b) => {
+      const byLabel = a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+      return byLabel !== 0 ? byLabel : a.path.localeCompare(b.path)
+    }),
+    complete,
+  }
 }

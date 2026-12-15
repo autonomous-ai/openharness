@@ -30,8 +30,8 @@ import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
-import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
-  type PaneTell, type SendResult, type TabsReason, type TypeResult } from './types.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isAdapterRefusal, isTabsReason, type Nest, type PaneSwitch,
+  type SendKind, type PaneTell, type SendResult, type TabsReason, type TypeResult } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -1012,7 +1012,8 @@ export class ObservedSource implements HostSource {
         actions.count({ notSent: typer.adapter, reason: typed.notSent })
         return { ok: false, reason: `${name} did not answer.` }
       }
-      if (typeof typed.refused !== 'string') return saysNothing()
+      // Only a sentence of the adapters' list: words beyond it may be an app's own, and they would reach the device.
+      if (!isAdapterRefusal(typed.refused)) return saysNothing()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }

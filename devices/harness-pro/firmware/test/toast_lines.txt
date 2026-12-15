@@ -1,0 +1,103 @@
+# Every toast line at its worst case (cli/src/cable/toastLine.ts). Regenerate: UPDATE_TOAST_FIXTURE=1 npx vitest run src/cable/toastLine.spec.ts
+Answer it on your computer.
+Change its model in Harness.
+Change its model in Orca.
+Change its model in herdr.
+Change its model in Rex.
+Change its model in Zellij.
+Change its model in tmux.
+Change its model in kitty.
+Change its model in WezTerm.
+Change its model in iTerm2.
+Change its model in Terminal.
+Change its model in Ghostty.
+Change its model in cmux.
+Change its model in VS Code.
+Change its model in Cursor.
+Change its model in Warp.
+Change its model in Claude.
+Change its model in ChatGPT.
+Change its model in opencode.
+Stop it in Harness.
+Stop it in Orca.
+Stop it in herdr.
+Stop it in Rex.
+Stop it in Zellij.
+Stop it in tmux.
+Stop it in kitty.
+Stop it in WezTerm.
+Stop it in iTerm2.
+Stop it in Terminal.
+Stop it in Ghostty.
+Stop it in cmux.
+Stop it in VS Code.
+Stop it in Cursor.
+Stop it in Warp.
+Stop it in Claude.
+Stop it in ChatGPT.
+Stop it in opencode.
+Answer it in Harness.
+Answer it in Orca.
+Answer it in herdr.
+Answer it in Rex.
+Answer it in Zellij.
+Answer it in tmux.
+Answer it in kitty.
+Answer it in WezTerm.
+Answer it in iTerm2.
+Answer it in Terminal.
+Answer it in Ghostty.
+Answer it in cmux.
+Answer it in VS Code.
+Answer it in Cursor.
+Answer it in Warp.
+Answer it in Claude.
+Answer it in ChatGPT.
+Answer it in opencode.
+Harness did not open it.
+Orca did not open it.
+herdr did not open it.
+Rex did not open it.
+Zellij did not open it.
+tmux did not open it.
+kitty did not open it.
+WezTerm did not open it.
+iTerm2 did not open it.
+Terminal did not open it.
+Ghostty did not open it.
+cmux did not open it.
+VS Code did not open it.
+Cursor did not open it.
+Warp did not open it.
+Claude did not open it.
+ChatGPT did not open it.
+opencode did not open it.
+Fork after WWWWWWWWWWW…'s turn.
+That agent is gone.
+Could not fork. Try again.
+This agent can't be forked.
+Queued for WWWWWWWWWWW….
+Replaced by your newer words.
+Not sent: WWWWWWWWWWW… is gone.
+Sent to WWWWWWWWWWW….
+Not sent: WWWWWWWWWWW… stayed busy.
+Not sent: WWWWWWWWWWW… did not answer.
+Not sent: Harness refused it.
+Not sent: Orca refused it.
+Not sent: herdr refused it.
+Not sent: Rex refused it.
+Not sent: Zellij refused it.
+Not sent: tmux refused it.
+Not sent: kitty refused it.
+Not sent: WezTerm refused it.
+Not sent: iTerm2 refused it.
+Not sent: Terminal refused it.
+Not sent: Ghostty refused it.
+Not sent: cmux refused it.
+Not sent: VS Code refused it.
+Not sent: Cursor refused it.
+Not sent: Warp refused it.
+Not sent: Claude refused it.
+Not sent: ChatGPT refused it.
+Not sent: opencode refused it.
+Rex: turn on Remote Control

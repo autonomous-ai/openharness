@@ -4,6 +4,15 @@ import * as gateway from './gateway.js'
 import * as oauth from './oauth.js'
 import { errorKind, hashOf } from '../log.js'
 
+/**
+ * How a log line names a connection: a custom server's code is made from the name the person gave it (connect.ts customCode).
+ * Only a token known not to be one is named by its code: a renewal saves a custom server as `dcr` and keeps only its label
+ * (renewNow), and a connection removed meanwhile has no token left to tell (#5401).
+ */
+export function logCode(code: string, token: Token | null | undefined): string {
+  return token && token.source !== 'custom' && !token.label ? code : 'custom'
+}
+
 /** Serialises renewals in this process: the file lock (store.locked) is held only around each write. */
 const inFlight = new Map<string, Promise<Token>>()
 
@@ -22,18 +31,16 @@ export function refresh(vault: Store, code: string, force = false): Promise<Toke
 
 async function renewNow(vault: Store, code: string, force: boolean): Promise<Token> {
   const token = vault.token(code)
-  if (!token) throw new ConnectorError('Not connected. Open harness connections to connect an account.')
+  if (!token) throw new ConnectorError('not_connected')
   if (!(force && refreshable(token)) && !needsRefresh(token)) return token
   let renewed: Token
   try {
     renewed = token.source === 'gateway' ? await gateway.refresh(code, token) : await oauth.refresh(vault, token)
   } catch (error) {
-    if ((error as Error).message !== 'invalid_grant') throw error
+    if (!(error instanceof ConnectorError && error.kind === 'grant_gone')) throw error
     // Why a connection asks for Reconnect: without this, a grant the service dropped leaves no trace of when or why.
     const age = token.obtained_at ? `, issued ${new Date(token.obtained_at * 1000).toISOString()}` : ''
-    // A custom server's code is made from the name the person gave it (connect.ts customCode).
-    const who = token.source === 'custom' ? 'custom' : code
-    console.warn(`[connections] ${who}: ${token.issuer ? hashOf(token.issuer) : token.source || 'the service'} refused to renew it (${errorKind(error)}${age})`)
+    console.warn(`[connections] ${logCode(code, token)}: ${token.issuer ? hashOf(token.issuer) : token.source || 'the service'} refused to renew it (${errorKind(error)}${age})`)
     locked(vault.root, () => {
       // Another process may have renewed it with a rotated refresh token meanwhile: keep that one.
       const now = vault.token(code)
@@ -41,7 +48,7 @@ async function renewNow(vault: Store, code: string, force: boolean): Promise<Tok
     })
     const now = vault.token(code)
     if (now && !now.needs_reconnect) return now
-    throw new ConnectorError('This account needs to be connected again in Connections.')
+    throw new ConnectorError('grant_gone')
   }
   for (const field of ['label', 'account_name'] as const) if (token[field] && !renewed[field]) renewed[field] = token[field]
   vault.save(code, renewed)
@@ -80,10 +87,10 @@ export async function keepAlive(vault: Store, after = KEEP_ALIVE_S, now = Date.n
 /** A usable token for one request, renewed first when it is about to expire. */
 export async function ready(vault: Store, code: string): Promise<Token> {
   let token = vault.token(code)
-  if (!token) throw new ConnectorError('Not connected. Open harness connections to connect an account.')
+  if (!token) throw new ConnectorError('not_connected')
   if (needsRefresh(token)) token = await refresh(vault, code)
   const expires = token.expires_at ?? 0
-  if (token.needs_reconnect || (expires && expires <= Date.now() / 1000)) throw new ConnectorError('This account has expired. Reconnect it in Connections.')
-  if (!token.access_token) throw new ConnectorError('This connection has no account token.')
+  if (token.needs_reconnect || (expires && expires <= Date.now() / 1000)) throw new ConnectorError('account_expired')
+  if (!token.access_token) throw new ConnectorError('no_account_token')
   return token
 }

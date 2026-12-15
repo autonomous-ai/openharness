@@ -18,6 +18,7 @@ import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { MAX_CWD } from './herdrSource.js'
+import type { AdapterRefusal } from './types.js'
 import { CMUX_ID } from './hostDetect.js'
 import { RUN_TIMEOUT_MS } from './orca.js'
 
@@ -25,7 +26,7 @@ export const CMUX_WORD = /^[a-z][a-z0-9-]{0,31}$/
 /** A store file's name; group 1 is cmux's word for its agent. */
 export const CMUX_STORE = /^([a-z][a-z0-9-]{0,31})-hook-sessions\.json$/
 export const CMUX_APP_BINARY = '/Applications/cmux.app/Contents/Resources/bin/cmux'
-export const CMUX_AUTOMATION_OFF = 'Turn on Automation mode in cmux.'
+export const CMUX_AUTOMATION_OFF: AdapterRefusal = 'Turn on Automation mode in cmux.'
 export const cmuxStoreDir = (home: string): string => join(home, '.cmuxterm')
 /** The key a hooked copy and a listed copy of one agent share (registry.ts). */
 export const cmuxPaneKey = (surface: string): string => `cmux:${surface.toLowerCase()}`

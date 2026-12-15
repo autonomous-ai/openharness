@@ -31,7 +31,7 @@ describe('shared machines in their own process', () => {
     })
     const port = given!.overrides.port!
     // No core yet: it reads as unreachable.
-    expect(await port.shared()).toMatchObject({ failed: { code: expect.stringContaining('not connected') } })
+    expect(await port.shared()).toMatchObject({ failed: { code: 'UNAVAILABLE' } })
     const query = vi.fn(async (_query: string, payload: Record<string, unknown>) =>
       payload.op === 'shared' ? { status: 200, body: { success: true, data: { machines: [] } } } : {})
     options!.onConnected!({ query } as never)

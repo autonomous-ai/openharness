@@ -45,7 +45,7 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -131,6 +131,7 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
 void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
+void pro_app_toast(const char *text) { ev_t *e = add(EV_TOAST, NULL); put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     ev_t *e = add(EV_MACHINES, NULL); e->n1 = count; put(e->a, selected);
@@ -629,7 +630,6 @@ static void pro_cable_test_ignores_round(void)
         "{\"t\":\"metrics.state\",\"requestId\":\"r\"}",
         "{\"t\":\"workspace.state\"}",
         "{\"t\":\"perf\"}",
-        "{\"t\":\"toast\",\"text\":\"hi\"}",
         "{\"t\":\"models\",\"agentId\":\"a\",\"items\":[]}",
         "{\"t\":\"speech.state\",\"agentId\":\"a\"}",
         "{\"t\":\"wifi.configure\",\"ssid\":\"x\",\"password\":\"y\"}",
@@ -676,6 +676,7 @@ static void pro_cable_test_no_session(void)
     feed("{\"t\":\"machines.begin\"}");
     feed("{\"t\":\"machines.end\"}");
     feed("{\"t\":\"agent.updated\",\"agentId\":\"a1\"}");
+    feed("{\"t\":\"toast\",\"text\":\"Sent to Alpha.\"}");
     CHECK(nev == 0 && nsent == 0);   // no pro_app call, no reply on the wire
     feed("{\"t\":\"ping\"}");
     CHECK(nev == 0 && nsent == 1 && strstr(sent[0], "pong"));   // the link's own keepalive still answers
@@ -2675,6 +2676,31 @@ static void needs_text_in(void)
     free(body); free(id16); free(text960);
 }
 
+// The daemon's toast (#5364): its words reach pro_app_toast, cut to PRO_VERB_BYTES on a codepoint. A toast with no words,
+// or words that are not a string, is refused and counted.
+static void toast_in(void)
+{
+    welcome();
+    reset();
+    feed("{\"t\":\"toast\",\"text\":\"Queued for fix-login.\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_TOAST && !strcmp(evs[0].a, "Queued for fix-login.") && nsent == 0);
+    reset();
+    feedf("{\"t\":\"toast\",\"text\":\"%s\"}", "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026");   // 50 three-byte letters, 150 B
+    CHECK(nev == 1 && evs[0].kind == EV_TOAST && strlen(evs[0].a) == 126);   // 42 whole letters under 128 B
+    for (size_t i = 0; i < 126; i += 3) CHECK(!memcmp(evs[0].a + i, "\xe2\x80\xa6", 3));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"toast\"}");
+    feed("{\"t\":\"toast\",\"text\":7}");
+    feed("{\"t\":\"toast\",\"text\":\"\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && bad1 == bad0 + 3 && unknown1 == unknown0);
+}
+
 static void clarify_result_in(void)
 {
     feed(NEEDS_WELCOME);
@@ -2935,6 +2961,7 @@ int main(void)
     hello_names_its_board();
     needs_text_in();
     clarify_result_in();
+    toast_in();
     sends_needs();
     a_gap_names_its_lost_frames();
     two_gaps_in_one_window_send_one_range();

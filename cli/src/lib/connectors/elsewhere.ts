@@ -11,6 +11,7 @@
 import { statSync } from 'node:fs'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
 import { engineRunner, notOver } from '../engineCommand.js'
+import { isLong } from '../engineLines.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
 import { ConnectorError } from './store.js'
@@ -142,8 +143,13 @@ const run: Run = async (bin, args, timeoutMs, engine) => {
   const env = { ...process.env, ...loginShellEnvironment(), NO_COLOR: '1' }
   const answer = await engineRunner({ engine, bin, env, cwd: accountHome(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
   const held = notOver(engine, answer)
-  // The code is the reason as errorKind logs it.
-  if (held) throw Object.assign(new ConnectorError(held.line), { code: held.reason.toUpperCase().replaceAll(' ', '_') })
+  // A fixed line per engine and case, as the command's words and minutes are the status pages' (#5378). Past
+  // LONG_MS the advice is a restart, as engineLines.ts says it. The code is the reason as errorKind logs it.
+  if (held) {
+    const long = answer.running !== undefined && isLong(answer.running.began)
+    const kind = answer.unrecorded !== undefined ? `${engine}_unrecorded` as const : long ? `${engine}_stuck` as const : `${engine}_busy` as const
+    throw new ConnectorError(kind, { code: held.reason.toUpperCase().replaceAll(' ', '_') })
+  }
   if (answer.code !== 0) throw new Error(`${engine} gave no answer`)
   return answer.stdout
 }
@@ -294,8 +300,8 @@ export async function elsewhere(deps: ElsewhereDeps = {}): Promise<Elsewhere> {
 
 function routeOf(code: unknown, via: unknown): { route: Route, via: Via } {
   const route = typeof code === 'string' ? ROUTES[code] : undefined
-  if (!route) throw new ConnectorError('Only Gmail, Google Calendar, Google Drive and Microsoft 365 connect through Claude or Codex.')
-  if (via !== 'claude' && via !== 'codex') throw new ConnectorError('Choose Claude or Codex.')
+  if (!route) throw new ConnectorError('elsewhere_unsupported')
+  if (via !== 'claude' && via !== 'codex') throw new ConnectorError('engine_unknown')
   return { route, via }
 }
 
@@ -307,16 +313,16 @@ export async function connectVia(code: unknown, viaName: unknown, deps: Elsewher
   const { route, via } = routeOf(code, viaName)
   if (via === 'codex') {
     const codex = (deps.binary ?? engineBinary)('codex')
-    if (!codex) throw new ConnectorError('Codex is not installed on this computer.')
+    if (!codex) throw new ConnectorError('codex_missing')
     const plugins = pluginsOf(route, part)
     try { for (const plugin of plugins) await (deps.run ?? run)(codex, ['plugin', 'add', plugin], 120_000, 'codex') } catch (error) {
       if (error instanceof ConnectorError) throw error
-      throw new ConnectorError('Codex could not install its plugin. Sign in to Codex with ChatGPT, then try again.')
+      throw new ConnectorError('codex_install_failed')
     }
     lastListing.delete('codex')
     return { url: await pluginPage(codex, plugins[0], deps) }
   }
-  if (!(deps.binary ?? engineBinary)('claude')) throw new ConnectorError('Claude Code is not installed on this computer.')
+  if (!(deps.binary ?? engineBinary)('claude')) throw new ConnectorError('claude_missing')
   return { url: signInPage(route, via) }
 }
 
@@ -330,7 +336,7 @@ export async function disconnectVia(code: unknown, viaName: unknown, deps: Elsew
   if (!codex) return {}
   try { for (const plugin of pluginsOf(route, part)) await (deps.run ?? run)(codex, ['plugin', 'remove', plugin], 60_000, 'codex') } catch (error) {
     if (error instanceof ConnectorError) throw error
-    throw new ConnectorError('Codex could not remove its plugin. Try again.')
+    throw new ConnectorError('codex_remove_failed')
   }
   lastListing.delete('codex')
   return {}
@@ -339,7 +345,7 @@ export async function disconnectVia(code: unknown, viaName: unknown, deps: Elsew
 /** The one of [route]'s plugins [part] names, or all of them when it names none (an app from before parts). */
 function pluginsOf(route: Route, part: unknown): string[] {
   if (part === undefined || part === null) return route.codex
-  if (typeof part !== 'string' || !route.codex.includes(part)) throw new ConnectorError('Choose one of this service\'s plugins.')
+  if (typeof part !== 'string' || !route.codex.includes(part)) throw new ConnectorError('plugin_unknown')
   return [part]
 }
 

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inChild } from '../../testing/inChild.js'
 import { notAFile } from '../../testing/notAFile.js'
@@ -14,16 +14,31 @@ vi.mock('node:fs', async original => {
 })
 
 const actual = await vi.importActual<typeof fs>('node:fs')
-let dir = '', file = ''
+let parent = '', dir = '', file = ''
+/** A folder's listing counts only while its whole route holds still (`directoryRoute`, every ancestor's stamp), and
+ *  the folders above a worker's own temporary folder are shared: the run's folder, where every worker makes its own
+ *  (vitest.tmpdir.ts), and /tmp (#5423). So each test's folder has a parent of its own, and every lstat of an ancestor
+ *  above that parent gets its first answer, per `bigint` option: only this test moves its route. */
+const held = new Map<string, ReturnType<typeof actual.lstatSync>>()
+function lstat(target: fs.PathLike, options?: fs.StatSyncOptions): ReturnType<typeof actual.lstatSync> {
+  const path = String(target)
+  if (!(parent.startsWith(path.endsWith(sep) ? path : path + sep))) return actual.lstatSync(target, options)
+  const key = `${!!options?.bigint}:${path}`
+  if (!held.has(key)) held.set(key, actual.lstatSync(target, options))
+  return held.get(key)
+}
 beforeEach(() => {
-  vi.mocked(fs.lstatSync).mockReset().mockImplementation(actual.lstatSync)
+  held.clear()
+  vi.mocked(fs.lstatSync).mockReset().mockImplementation(lstat as typeof fs.lstatSync)
   vi.mocked(fs.opendirSync).mockReset().mockImplementation(actual.opendirSync)
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-files-')))
+  parent = realpathSync(mkdtempSync(join(tmpdir(), 'native-files-')))
+  dir = join(parent, 'pool')
+  mkdirSync(dir)
   file = join(dir, 't.jsonl')
 })
 afterEach(() => {
   chmodSync(file, 0o700) // A closed folder is removed only once it is open.
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(parent, { recursive: true, force: true })
 })
 
 /** What a reading of the file says, in a process of its own; `then` runs before it is opened. */
@@ -70,7 +85,7 @@ function freeze(path: string): void {
   const future = new Date(Date.now() + 60_000); utimesSync(path, future, future)
   const first = new Map<boolean, ReturnType<typeof actual.lstatSync>>()
   vi.mocked(fs.lstatSync).mockImplementation(((target: fs.PathLike, options?: fs.StatSyncOptions) => {
-    if (target !== path) return actual.lstatSync(target, options)
+    if (target !== path) return lstat(target, options)
     const bigint = !!options?.bigint
     if (!first.has(bigint)) first.set(bigint, actual.lstatSync(target, options))
     return first.get(bigint)
@@ -112,6 +127,46 @@ describe('a folder whose stamp cannot move', () => {
       return handle
     })
     expect(new NativeFiles().entries(dir)).toHaveLength(4000)
+  })
+
+  // #5423: under cli-core's 4 workers a folder above this one changed during the listing (another worker's folder made
+  // in the run's), which moved its route (every ancestor's stamp, nativeFiles.directoryRoute), and entries rightly
+  // looked again. Here a file made in this worker's temporary folder, dated back first so the write moves its time
+  // even on Linux's coarse folder times, stands in for it.
+  it('lists a folder older than the racy window once while a folder above its own parent changes', () => {
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(dir, past, past)
+    const above = realpathSync(tmpdir()), busy = join(above, `native-files-busy-${process.pid}`)
+    utimesSync(above, past, past)
+    vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
+      writeFileSync(busy, '')
+      return actual.opendirSync(path, options)
+    })
+    try {
+      const files = new NativeFiles()
+      expect(files.entries(dir)).toEqual(['t.jsonl'])
+      expect(() => files.verify()).not.toThrow()
+      expect(vi.mocked(fs.opendirSync).mock.calls.filter(([path]) => path === dir)).toHaveLength(1)
+    } finally {
+      rmSync(busy, { force: true })
+    }
+  })
+
+  // The product is right to look again when the route moves: a busy parent costs entries a second listing, never verify.
+  it('lists a folder again when its own parent moves during the listing, and verify lists it no more', () => {
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(dir, past, past)
+    utimesSync(parent, past, past) // so the write moves its time even on Linux's coarse folder times
+    vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
+      writeFileSync(join(parent, 'busy'), '')
+      return actual.opendirSync(path, options)
+    })
+    const files = new NativeFiles()
+    expect(files.entries(dir)).toEqual(['t.jsonl'])
+    const listings = () => vi.mocked(fs.opendirSync).mock.calls.filter(([path]) => path === dir).length
+    expect(listings()).toBe(2)
+    expect(() => files.verify()).not.toThrow()
+    expect(listings()).toBe(2)
   })
 
   it('lists a folder older than the racy window once, for its entries and its verify', () => {

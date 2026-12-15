@@ -13,7 +13,8 @@
 //     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
 //     apps-none, no app with agents;
-//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry
+//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry;
+//     notice-queued: page 1 with the daemon's toast in the notice's pill (toasted())
 #include <stdio.h>
 #include <string.h>
 
@@ -198,6 +199,15 @@ static const char *updating(const char *name)
     return screen.kind == MAX_SCREEN_UPDATE ? NULL : "the update is not on the glass";
 }
 
+// notice-queued: the daemon's toast over the Overview's page 1, in the notice's pill, as max_app.c hands it to the feed
+// (#5364). NULL, or why the fixture did not reach its screen.
+static const char *toasted(void)
+{
+    max_feed_toast(&f, "Queued for fix-login.", NOW);
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_OVERVIEW && screen.notice && !screen.notice_bad ? NULL : "no toast in the pill";
+}
+
 // The Apps page opened from page 1, as the app column's tap opens it: frame 09's rows in the daemon's order with Orca
 // shown (Cursor has no agents, so six cards); apps-page2 adds three rows and turns to the second page; apps-none has no
 // rows. NULL, or why the fixture did not reach its screen.
@@ -244,6 +254,7 @@ int main(int argc, char **argv)
         {"overview-1", NULL}, {"overview-3", NULL}, {"overview-7", NULL}, {"overview-ghostty", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
         {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
+        {"notice-queued", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -313,6 +324,7 @@ int main(int argc, char **argv)
     const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strncmp(name, "bell-", 5);
     const char *why = needing                        ? needs(name)
                       : !strncmp(name, "update-", 7) ? updating(name)
+                      : !strcmp(name, "notice-queued") ? toasted()
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
                                                      : NULL;
     if (why) {

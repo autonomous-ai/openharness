@@ -145,7 +145,7 @@ export function fingerprint(snapshot: Snapshot): string {
 }
 
 /** Write [snapshot] as this computer's connections, then give the agents their entries again. */
-export function apply(vault: Store, snapshot: Snapshot, env: NodeJS.ProcessEnv = process.env): void {
+export async function apply(vault: Store, snapshot: Snapshot, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const same = (a: Snapshot['connections'][string], b: Snapshot['connections'][string] | undefined) =>
     !!b && fingerprint({ v: 1, connections: { x: a }, removed: {} }) === fingerprint({ v: 1, connections: { x: b }, removed: {} })
   locked(vault.root, () => {
@@ -158,7 +158,7 @@ export function apply(vault: Store, snapshot: Snapshot, env: NodeJS.ProcessEnv =
     }
     vault.putRemoved(snapshot.removed)
   })
-  try { sync(vault, env) } catch { /* An agent config that cannot be written leaves the connections saved. */ }
+  try { await sync(vault, env) } catch { /* An agent config that cannot be written leaves the connections saved. */ }
 }
 
 export interface VaultSyncDeps {
@@ -253,7 +253,7 @@ export class VaultSync {
       }
       const mine = snapshotOf(vault)
       const merged = merge(mine, theirs)
-      if (fingerprint(merged) !== fingerprint(mine)) apply(vault, merged, this.deps.env)
+      if (fingerprint(merged) !== fingerprint(mine)) await apply(vault, merged, this.deps.env)
       this.revision = read.revision
       this.filesChanged()
       const empty = !Object.keys(merged.connections).length && !Object.keys(merged.removed).length

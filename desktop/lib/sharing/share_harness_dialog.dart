@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -1449,7 +1450,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                                 _spans.isNotEmpty) ...[
                               ShareControlHistoryList(
                                 spans: _spans,
-                                now: DateTime.now(),
+                                now: clock.now(),
                               ),
                               const SizedBox(height: DesktopChrome.controlGap),
                             ],
