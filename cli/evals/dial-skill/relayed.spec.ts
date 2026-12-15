@@ -202,13 +202,13 @@ describe('relayedFaults', () => {
 
 describe('TELLING', () => {
   it('finds every form of a word about the dial, and no ordinary word a case needs', () => {
-    const telling = ['dial', 'ring', 'rings', 'ringing', 'rang', 'rung', 'ping', 'pings', 'pinged', 'pinging', 'notify', 'notifies', 'notified',
-      'notifying', 'notification', 'notifications', 'bother', 'bothers', 'bothered', 'bothering', 'disturb', 'disturbs', 'disturbed',
+    const telling = ['dial', 'dials', 'dialed', 'dialled', 'dialing', 'dialling', 'ring', 'rings', 'ringing', 'rang', 'rung', 'ping',
+      'pings', 'pinged', 'pinging', 'notify', 'notifies', 'notified', 'notifying', 'notification', 'notifications', 'bother', 'bothers', 'bothered', 'bothering', 'disturb', 'disturbs', 'disturbed',
       'disturbing', 'alert', 'alerts', 'alerted', 'alerting', 'nudge', 'nudges', 'nudged', 'nudging']
     for (const word of telling) expect(TELLING.test(`No need to ${word} her about it.`), word).toBe(true)
     expect(TELLING.test('Send her an alert.')).toBe(true)
     // A tool's name that holds one, a word that holds one, and a log searched and alerted on: a monitoring rule's word.
-    for (const text of ['Run pingclough first.', 'Bring the string during the dialogue.', 'Every field can be searched and alerted on.', 'It alerts on errors.']) {
+    for (const text of ['Run pingclough first.', 'Bring the string during the dialogue.', 'Her dialect is local.', 'Every field can be searched and alerted on.', 'It alerts on errors.']) {
       expect(TELLING.test(text), text).toBe(false)
     }
   })
