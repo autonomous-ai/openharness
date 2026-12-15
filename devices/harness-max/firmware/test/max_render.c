@@ -3,7 +3,8 @@
 // main/app/max_view.c.
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
-//     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
+//     page-working, page-done, page-needs, page-failed, page-resting: auth-refactor's, flaky-e2e's, fix-login's,
+//     migrate-db's and docs-pass's pages;
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
@@ -249,6 +250,7 @@ int main(int argc, char **argv)
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"page-failed", "migrate-db"}, {"page-resting", "docs-pass"},
         {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},

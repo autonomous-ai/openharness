@@ -364,19 +364,19 @@ static void check_detail(int c, const char *text)
 }
 
 // The run drawn with `font` and `text` at (x, y), or NULL.
-// The run drawn with `font` from x, whatever its text.
-static const ht_run_t *text_run_at_x(const ht_pro_font_t *font, int x)
-{
-    for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_font == font && s.runs[i].x == x) return &s.runs[i];
-    return NULL;
-}
-
 static const ht_run_t *text_at(const ht_pro_font_t *font, const char *text, int x, int y)
 {
     for (int i = 0; i < s.count; i++)
         if (s.runs[i].pro_font == font && s.runs[i].x == x && s.runs[i].y == y && !strcmp(s.runs[i].text, text))
             return &s.runs[i];
+    return NULL;
+}
+
+// The run drawn with `font` from x, whatever its text.
+static const ht_run_t *text_run_at_x(const ht_pro_font_t *font, int x)
+{
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_font == font && s.runs[i].x == x) return &s.runs[i];
     return NULL;
 }
 
@@ -1005,12 +1005,14 @@ static max_talk_t talk;
 static int hint_y(void) { return STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2; }
 static int app_top(void) { return (480 - (72 + 14 + mx_sb_28.height)) / 2; }
 
-// The state word under the pet: SemiBold 64 in the state's colour, centred on x 340, at most 340 px wide.
+// The state word under the pet, whole, in the state's colour, centred in x 160..520: SemiBold 64, or SemiBold 52 on the
+// same row when the 64 does not fit.
 static void check_state_word(const char *text, unsigned colour)
 {
-    const int x = 170 + (340 - imin_(ht_pro_width(&mx_sb_64, text), 340)) / 2;
-    const ht_run_t *r = text_at(&mx_sb_64, text, x, STATE_TOP);
-    if (!r) fprintf(stderr, "no state word \"%s\" at (%d, %d)\n", text, x, STATE_TOP);
+    const ht_pro_font_t *f = ht_pro_width(&mx_sb_64, text) <= 360 ? &mx_sb_64 : &mx_sb_52;
+    const int x = 160 + (360 - imin_(ht_pro_width(f, text), 360)) / 2, y = STATE_TOP + (mx_sb_64.height - f->height) / 2;
+    const ht_run_t *r = text_at(f, text, x, y);
+    if (!r) fprintf(stderr, "no state word \"%s\" at (%d, %d)\n", text, x, y);
     CHECK(r != NULL && r->fg == ht_rgb(colour));
 }
 
@@ -1035,7 +1037,10 @@ static int check_age(const char *text)
     const ht_run_t *r[4];
     int n = 0;
     for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x > 560) r[n++] = &s.runs[i];
+        if (s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x > 560) {
+            CHECK(n < 4);
+            r[n++] = &s.runs[i];
+        }
     if (!text) {
         CHECK(n == 0);
         return PAGE_RIGHT;
@@ -1223,7 +1228,7 @@ static void test_page_working(void)
     const ht_run_t *name = text_at(&mx_sb_52, "auth-refactor", 560, NAME_Y);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
     check_state_word("Editing", LAVENDER);
-    const ht_run_t *verb = text_at(&mx_sb_64, "Editing", 170 + (340 - ht_pro_width(&mx_sb_64, "Editing")) / 2, STATE_TOP);
+    const ht_run_t *verb = text_at(&mx_sb_64, "Editing", 160 + (360 - ht_pro_width(&mx_sb_64, "Editing")) / 2, STATE_TOP);
     const ht_run_t *act = text_at(&mx_rg_36, "session.ts", 560, LINE_Y);
     CHECK(act != NULL && act->fg == ht_rgb(WORDS));
     // The three steps, oldest first, 36 px apart.
@@ -1268,6 +1273,62 @@ static void test_page_working(void)
     w->elapsed_s = 191;
     draw_page_at(NOW);
     CHECK(check_clock("3:11") == x0);
+}
+
+// Every engine's pet in every page scene stands clear of the state word under it and of the rail over it: nothing drawn
+// in the pet's column on the 12 px over the word's row (Fo's asking and resting pets reach 7 px past their feet, to
+// y 323), and the rail whole.
+static void test_page_pets_clear(void)
+{
+    static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
+    static const struct { pod_state_t pod; max_state_t max; bool alt; } scenes[] = {
+        {POD_ASKING, MAX_STATE_NEEDS, false}, {POD_WORKING, MAX_STATE_WORKING, false},
+        {POD_WORKING, MAX_STATE_WORKING, true}, {POD_DONE, MAX_STATE_DONE, false}, {POD_IDLE, MAX_STATE_RESTING, false}};
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
+        for (unsigned k = 0; k < sizeof scenes / sizeof scenes[0]; k++) {
+            fresh();
+            pod_agent_t *a = agent(0, "a", engines[e], scenes[k].pod);
+            a->work_alt = scenes[k].alt;
+            page(a, scenes[k].max);
+            for (uint32_t t = 0; t < 4000; t += 250) {
+                draw_page_at(NOW + t);
+                for (int x = 160; x < 560; x++) {
+                    for (int y = 0; y < 8; y++) CHECK(at(x, y) != ht_rgb(0x000000));
+                    for (int y = STATE_TOP - 12; y < STATE_TOP; y++) {
+                        if (at(x, y) != ht_rgb(0x000000))
+                            fprintf(stderr, "%s scene %u: (%d, %d) drawn over the state word\n", engines[e], k, x, y);
+                        CHECK(at(x, y) == ht_rgb(0x000000));
+                    }
+                }
+            }
+        }
+}
+
+// A spinner word too wide for the 64 px face under the pet steps down to the 52 px one; one too wide for that is cut.
+static void test_page_long_spinner_word(void)
+{
+    fresh();
+    pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
+    page(w, MAX_STATE_WORKING);
+    // Whole: on the 64 px face, or the 52 px one ("Reticulating" and "Manifesting" are wider than 360 px at 64).
+    static const char *const whole[] = {"Editing", "Reticulating", "Manifesting"};
+    for (unsigned i = 0; i < sizeof whole / sizeof whole[0]; i++) {
+        pod_copy_str(w->verb, sizeof w->verb, whole[i]);
+        draw_page_at(NOW);
+        CHECK(ht_pro_width(&mx_sb_52, whole[i]) <= 360);
+        check_state_word(whole[i], LAVENDER);
+    }
+    CHECK(ht_pro_width(&mx_sb_64, "Reticulating") > 360 && ht_pro_width(&mx_sb_64, "Manifesting") > 360);
+    // Cut: wider than 360 px at 52 too, inside x 160..520 with dots.
+    static const char *const cut[] = {"Combobulating", "Accomplishing"};
+    for (unsigned i = 0; i < sizeof cut / sizeof cut[0]; i++) {
+        pod_copy_str(w->verb, sizeof w->verb, cut[i]);
+        draw_page_at(NOW);
+        CHECK(ht_pro_width(&mx_sb_52, cut[i]) > 360);
+        const ht_run_t *r = text_run_at_x(&mx_sb_52, 160);
+        CHECK(r != NULL && r->y == STATE_TOP + (mx_sb_64.height - mx_sb_52.height) / 2 && r->x + r->w <= 520 &&
+              ends_with_dots(r->text) && r->fg == ht_rgb(LAVENDER));
+    }
 }
 
 static void test_page_working_no_verb_no_steps(void)
@@ -1795,8 +1856,9 @@ static void test_page_long_texts(void)
     draw_page_at(NOW);
     for (int i = 0; i < s.count; i++) {
         const ht_run_t *r = &s.runs[i];
-        // The state word: centred under the pet, at most 340 px.
-        if (r->pro_font == &mx_sb_64) CHECK(r->x >= 170 && r->x + r->w <= 510 && ends_with_dots(r->text));
+        // The state word: on the 52 px face, centred under the pet in x 160..520, cut.
+        CHECK(r->pro_font != &mx_sb_64);
+        if (r->pro_font == &mx_sb_52 && r->x < 560) CHECK(r->x >= 160 && r->x + r->w <= 520 && ends_with_dots(r->text));
         if (r->pro_font == &mx_rg_36 || r->pro_font == &mx_rg_30 || r->pro_font == &mx_sb_32)
             CHECK(r->x == 560 && r->x + r->w <= PAGE_RIGHT && ends_with_dots(r->text));
     }
@@ -1827,25 +1889,23 @@ static void test_page_run_budget(void)
     vietnamese(vn, sizeof vn, 300);
     static const char *const three[] = {"Edited token.ts", "Ran 14 tests", "Read session.ts"};
 
-    // An asking Claude (its bubble), four rows of question, a chip, a reason, the Harness icon, an asking next pet.
+    // An asking Claude (its bubble), four rows of question, the state word, a reason, the Harness icon and name.
     fresh();
     pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
     pod_copy_str(q->question, sizeof q->question, vn);
     set_steps(q, 3, three);
-    pod_copy_str(agent(1, "q2", "claude", POD_ASKING)->question, sizeof q->question, "Yes?");
     page(q, MAX_STATE_NEEDS);
     sc.app_id = POD_APP_HARNESS;
     sc.why = WAIT_WHY;
     check_budget();
 
-    // Codex at work: three steps, the clock at 23h 59m, a notice, an asking Codex next.
+    // Codex at work: three steps, the clock at 23h 59m, a spinner word on the smaller face, a notice.
     fresh();
     pod_agent_t *w = agent(0, "w", "codex", POD_WORKING);
     pod_copy_str(w->verb, sizeof w->verb, "Reticulating");
     pod_copy_str(w->activity, sizeof w->activity, vn);
     set_steps(w, 3, three);
     w->elapsed_s = 86399;
-    agent(1, "q2", "codex", POD_ASKING);
     page(w, MAX_STATE_WORKING);
     max_talk_notice(&talk, "Can't talk right now", NOW);
     check_budget();
@@ -1866,7 +1926,6 @@ static void test_page_redraw(void)
     // No pets (Cursor has a logo): nothing moves, but a notice's end and a Done page's age.
     fresh();
     agent(0, "c", "cursor", POD_IDLE);
-    agent(1, "c2", "cursor", POD_IDLE);
     page(&m.agents[0], MAX_STATE_RESTING);
     CHECK(draw_page_at(NOW) == UINT32_MAX);
     max_talk_notice(&talk, "Voice failed", NOW - 1000);
@@ -4101,6 +4160,8 @@ int main(int argc, char **argv)
     test_hit();
     test_app_column();
     test_page_working();
+    test_page_pets_clear();
+    test_page_long_spinner_word();
     test_page_working_no_verb_no_steps();
     test_page_steps_fit();
     test_page_done();

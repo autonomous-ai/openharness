@@ -85,7 +85,7 @@
 #define PAGE_PET_SIDE 150
 #define PAGE_PET_ROOM 300
 #define STATE_TOP (PAGE_FEET + 22)   // the state word, under the pet
-#define STATE_W 340
+#define STATE_W 360        // x 160..520: the state word's room, centred on the pet, 40 px short of the text
 #define TEXT_X 560
 #define TEXT_RIGHT 1880    // the words, and the clock or age on the name's row, end here
 #define WIDE_W (TEXT_RIGHT - TEXT_X)
@@ -221,8 +221,8 @@
 #define QUOTE_Y 100
 #define QUOTE_W 1300
 
-// The update (M5's mockup, C1): the headline and status from x 200, the percent right-aligned to x 1720 as the working
-// clock, one bar across 200..1720 under them (C3: a RIM track, the INK fill).
+// The update (M5's mockup, C1): the headline and status from x 200, the percent right-aligned to x 1720, one bar across
+// 200..1720 under them (C3: a RIM track, the INK fill).
 #define UPDATE_X0 200
 #define UPDATE_X1 1720
 #define UPDATE_HEAD_Y 135
@@ -245,8 +245,6 @@
 #define APPS_TITLE_Y 40
 #define APPS_TITLE_W 198
 #define APPS_LINE_X 238    // Back's 2 px line; Back is the column left of it
-#define APPS_CHEVRON_DX 8  // M2's Back chevron, baked at (52, 150), drawn here at v5's (60, 180)
-#define APPS_CHEVRON_DY 30
 #define APPS_CARD_X0 256
 #define APPS_CARD_STEP 276
 #define APPS_CARD_Y 32
@@ -316,14 +314,14 @@ typedef struct {
     bool baked;
 } stroke_t;
 
-// The Back chevron: 7 px ink strokes through (94, 158), (64, 190), (94, 222).
+// The Apps page's Back chevron (v5's, at its (60, 180)): 7 px ink strokes through (102, 188), (72, 220), (102, 252).
 #define BACK_CHEVRON_W 38
 #define BACK_CHEVRON_H 72
 static uint16_t back_px[BACK_CHEVRON_W * BACK_CHEVRON_H];
 static uint8_t back_alpha[BACK_CHEVRON_W * BACK_CHEVRON_H];
-static const int16_t back_seg[][4] = {{P(94), P(158), P(64), P(190)}, {P(64), P(190), P(94), P(222)}};
+static const int16_t back_seg[][4] = {{P(102), P(188), P(72), P(220)}, {P(72), P(220), P(102), P(252)}};
 static stroke_t back_chevron = {back_seg, 2, P(7), INK,
-                                60, 154, BACK_CHEVRON_W, BACK_CHEVRON_H, back_px, back_alpha, false};
+                                68, 184, BACK_CHEVRON_W, BACK_CHEVRON_H, back_px, back_alpha, false};
 // Talk's ✕: 4 px ink strokes (1838, 62)-(1858, 82) and (1858, 62)-(1838, 82), crossing on the disc's centre.
 #define CLOSE_CROSS 26
 static uint16_t cross_px[CLOSE_CROSS * CLOSE_CROSS];
@@ -417,8 +415,8 @@ static void bell_path(void)
                   P(41) + P(5) * cs[i + 1][1] / 1000);
 }
 
-// The stroke's image, dx, dy from where it was baked: the Apps page draws Back's chevron lower than the agent page.
-static void stroke_at(ht_scene_t *s, stroke_t *k, int dx, int dy)
+// The stroke's image, where it was baked.
+static void stroke(ht_scene_t *s, stroke_t *k)
 {
     if (!k->baked) {
         const uint16_t ink = ht_rgb(k->colour);
@@ -437,10 +435,8 @@ static void stroke_at(ht_scene_t *s, stroke_t *k, int dx, int dy)
         k->baked = true;
     }
     const ht_pro_bitmap_t b = {k->px, k->alpha, (uint16_t)k->w, (uint16_t)k->h, 0, NULL};
-    ht_pro_image(s, k->x0 + dx, k->y0 + dy, &b);
+    ht_pro_image(s, k->x0, k->y0, &b);
 }
-
-static void stroke(ht_scene_t *s, stroke_t *k) { stroke_at(s, k, 0, 0); }
 
 // ---- shared parts -------------------------------------------------------------------------------------------------
 
@@ -890,7 +886,11 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     char word[sizeof a->verb];
     if (st == MAX_STATE_WORKING) spinner_word(a, word, sizeof word);
     else pod_copy_str(word, sizeof word, STATE_WORD[st]);
-    centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP, &mx_sb_64, STATE_COLOUR[st], word);
+    // A spinner word too wide for the 64 px face under the pet ("Reticulating") steps down to the 52 px one, centred on
+    // the same row, and is cut only past that.
+    const ht_pro_font_t *wf = ht_pro_width(&mx_sb_64, word) <= STATE_W ? &mx_sb_64 : &mx_sb_52;
+    centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP + (mx_sb_64.height - wf->height) / 2, wf, STATE_COLOUR[st],
+            word);
     if (st == MAX_STATE_WORKING) {
         page_working(s, a, now_ms);
         next = min_u32(next, pod_agent_timer_ms(a, now_ms));
@@ -1063,7 +1063,7 @@ static void app_card(ht_scene_t *s, int x, const pod_app_t *a, bool shown)
 static void apps_page(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
 {
     ht_pro_text(s, APPS_TITLE_X, APPS_TITLE_Y, APPS_TITLE_W, &mx_sb_46, ht_rgb(INK), APPS_TITLE);
-    stroke_at(s, &back_chevron, APPS_CHEVRON_DX, APPS_CHEVRON_DY);
+    stroke(s, &back_chevron);
     ht_pro_rect(s, APPS_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
     add_hit(hits, MAX_HIT_BACK, 0, 0, APPS_LINE_X, HT_HEIGHT, "");
     const int cards = screen->app_cards < MAX_APPS_PER_PAGE ? screen->app_cards : MAX_APPS_PER_PAGE;

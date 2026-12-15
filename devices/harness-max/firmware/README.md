@@ -132,8 +132,8 @@ the toast, the bell and its done entries, the chime's coalescing, Reply and Clar
 notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
-`golden: 35 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
-(the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+`golden: 39 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done,
+page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
 update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps),
 overview-bell-done (the bell counting a done entry), and notice-queued (the daemon's toast in the pill). `--record`
