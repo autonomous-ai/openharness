@@ -23,6 +23,7 @@ import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
 import { connectionsCommand } from './command.js'
 import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './store.js'
+import { CONNECTOR_LINES } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 
 let home: string
@@ -145,16 +146,16 @@ describe('a sign-in whose save throws (#5402)', () => {
   })
 
   it('ends failed with a ConnectorError\'s own line', async () => {
-    const ended = await ends(new ConnectorError('The connections folder is locked. Try again.'))
-    expect(ended).toMatchObject({ state: 'failed', error: 'The connections folder is locked. Try again.' })
+    const ended = await ends(new ConnectorError('lock_busy'))
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.lock_busy })
     expect(ended.said).toEqual(['[connections] a sign-in could not be saved: ConnectorError'])
     expect(ended.unhandled).toEqual([])
   })
 
   it('a sign-in whose wait throws at once ends failed with its own line, and logs nothing', async () => {
-    const throwsAtOnce: SignIn = { prepare: async () => 'https://service.example/authorize', wait: () => { throw new ConnectorError('The sign-in was cancelled.') } }
+    const throwsAtOnce: SignIn = { prepare: async () => 'https://service.example/authorize', wait: () => { throw new ConnectorError('sign_in_cancelled') } }
     const ended = await ends(null, throwsAtOnce)
-    expect(ended).toMatchObject({ state: 'failed', error: 'The sign-in was cancelled.' })
+    expect(ended).toMatchObject({ state: 'failed', error: CONNECTOR_LINES.sign_in_cancelled })
     expect(ended.said).toEqual([])
     expect(ended.unhandled).toEqual([])
   })
