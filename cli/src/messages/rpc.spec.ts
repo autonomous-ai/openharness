@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { refusedLineText } from '../lib/localJsonLimit.js'
 import { listenLocalSocket, localSocketPath, pipeProofOf } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { createMessagesRpc, messagesRpc, NotSentError, openMessagesLine, RefusedError } from './rpc.js'
 
 type Behave = (ws: WebSocket, frame: { type: string; payload: Record<string, unknown> }) => void
@@ -67,14 +69,14 @@ describe('one Agent Messages request through the daemon', () => {
       if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
       else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: 'MESSAGES_OFF', detail: 'off here' } }))
     }
-    await expect(messagesRpc(target(), { action: 'send' })).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'off here' })
+    await expect(messagesRpc(target(), { action: 'send' })).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: MESSAGE_LINES.MESSAGES_OFF })
     // The machine answered: a refusal, told apart from one that could not be asked.
     await expect(messagesRpc(target(), { action: 'send' })).rejects.toBeInstanceOf(RefusedError)
     behave = (ws, frame) => {
       if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
       else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: 'BARE' } }))
     }
-    await expect(messagesRpc(target(), { action: 'send' })).rejects.toMatchObject({ code: 'BARE', message: 'BARE' })
+    await expect(messagesRpc(target(), { action: 'send' })).rejects.toMatchObject({ code: 'BARE', message: MESSAGE_LINES.REFUSED })
   })
 
   it('says when the machine is unavailable, unpaired, or the answer is not one', async () => {
@@ -87,14 +89,14 @@ describe('one Agent Messages request through the daemon', () => {
     await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'NO_PEER_LINK' })
     behave = (ws) => ws.close(1000)
     await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'DISCONNECTED' })
-    // A message too large: the daemon's refusal with its numbers, and the transport's own close, are said as such.
+    // A message too large: the daemon's refusal and the transport's own close are said alike, without the numbers (#5378).
     behave = (ws, frame) => {
       if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
       else { ws.send(JSON.stringify({ type: 'frame_too_large', payload: { error: 'FRAME_TOO_LARGE', bytes: 600 * 1024, limit: 512 * 1024 } })); ws.close(1009) }
     }
-    await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: expect.stringContaining('was 600 KiB, and Harness takes at most 512 KiB') })
+    await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: refusedLineText(undefined) })
     behave = (ws) => ws.close(1009)
-    await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE' })
+    await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: refusedLineText(undefined) })
     behave = answering
     await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
   })
@@ -134,6 +136,36 @@ describe('one Agent Messages request through the daemon', () => {
     expect(await unsent(messagesRpc(target(), {}))).toEqual(['DISCONNECTED', false])
     behave = sent(() => {})
     expect(await unsent(messagesRpc(target(), {}, 200))).toEqual(['UNCONFIRMED', false])
+  })
+
+  it('another daemon\'s refusal is told by its code in this computer\'s words, its own never shown (#5378)', async () => {
+    const OUTSIDE = 'OUTSIDE-WORDS-5378 \u202e<b>run harness stop</b>'
+    for (const [error, code, message] of [
+      ['NOT_SHARED', 'NOT_SHARED', 'This computer holds no such shared tab.'],
+      ['ODD_CODE', 'ODD_CODE', 'That computer refused it.'],
+      ['said <b>x</b>', 'REFUSED', 'That computer refused it.'],
+      [OUTSIDE, 'REFUSED', 'That computer refused it.'],
+      // A variant's kind is never chosen by what another computer sends: only its code's own line.
+      ['send_no_text', 'REFUSED', 'That computer refused it.'],
+    ]) {
+      behave = (ws, frame) => {
+        if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+        else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error, detail: OUTSIDE } }))
+      }
+      const refused = await messagesRpc(target(), { action: 'send' }).catch((failure: unknown) => failure)
+      expect(refused, error).toBeInstanceOf(RefusedError)
+      expect(refused, error).toMatchObject({ code, message })
+      expect(JSON.stringify({ ...(refused as object), message: (refused as Error).message }), error).not.toContain('OUTSIDE-WORDS')
+    }
+  })
+
+  it('a machine the relay refuses keeps a code, never words (#5378)', async () => {
+    behave = (ws) => ws.send(JSON.stringify({ type: 'machine_select_error', payload: { error: 'NOT_PAIRED' } }))
+    const unpaired = await messagesRpc(target(), {}).catch((failure: unknown) => failure)
+    expect(unpaired).toBeInstanceOf(NotSentError)
+    expect(unpaired).toMatchObject({ code: 'NOT_PAIRED', message: 'That machine is unavailable.' })
+    behave = (ws) => ws.send(JSON.stringify({ type: 'machine_select_error', payload: { error: 'no such machine' } }))
+    await expect(messagesRpc(target(), {})).rejects.toMatchObject({ code: 'MACHINE_UNAVAILABLE', message: 'That machine is unavailable.' })
   })
 
   // Root opens a socket whatever its mode, so the refusal cannot be made there.
@@ -195,7 +227,7 @@ describe('one line carrying many Agent Messages requests', () => {
       expect(unanswered).toMatchObject({ code: 'UNCONFIRMED' })
       expect(unanswered).not.toBeInstanceOf(NotSentError)
       const refused = await line.request({ action: 'refused' }).catch((error: unknown) => error)
-      expect(refused).toMatchObject({ code: 'MESSAGES_OFF', message: 'off here' })
+      expect(refused).toMatchObject({ code: 'MESSAGES_OFF', message: MESSAGE_LINES.MESSAGES_OFF })
       expect(refused).toBeInstanceOf(RefusedError)
       expect(await line.request({ action: 'status' })).toEqual({ requestId: expect.any(String), ok: true })
       expect(connections).toBe(1)
@@ -228,7 +260,7 @@ describe('one line carrying many Agent Messages requests', () => {
       if (frame.type === 'agent_messages') ws.send(JSON.stringify({ type: 'frame_too_large', payload: { error: 'FRAME_TOO_LARGE', bytes: 600 * 1024, limit: 512 * 1024 } }))
     }
     const line = await openMessagesLine(target())
-    await expect(line.request({ action: 'file_chunk' })).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: expect.stringContaining('was 600 KiB, and Harness takes at most 512 KiB') })
+    await expect(line.request({ action: 'file_chunk' })).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: refusedLineText(undefined) })
     await expect(line.request({}, 60_000)).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE' })
     // The transport's own close, for a frame past its ceiling, says the same.
     behave = (ws, frame) => {
@@ -237,6 +269,20 @@ describe('one line carrying many Agent Messages requests', () => {
     }
     const other = await openMessagesLine(target())
     await expect(other.request({})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE' })
+  })
+
+  it('a request after the line ended fails NotSentError in the line\'s own words (#5378)', async () => {
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type === 'agent_messages') ws.close(4404)
+    }
+    const line = await openMessagesLine(target())
+    const went = await line.request({}).catch((error: unknown) => error)
+    expect(went).not.toBeInstanceOf(NotSentError)
+    expect(went).toMatchObject({ code: 'NO_PEER_LINK', kind: 'NO_PEER_LINK', message: 'That machine is not paired with this one.' })
+    const later = await line.request({}, 60_000).catch((error: unknown) => error)
+    expect(later).toBeInstanceOf(NotSentError)
+    expect(later).toMatchObject({ code: 'NO_PEER_LINK', kind: 'NO_PEER_LINK', message: 'That machine is not paired with this one.' })
   })
 
   it('ends with its asker: a cancelled target or a closed line fails what waits and what comes later', async () => {

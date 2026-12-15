@@ -3,7 +3,6 @@
  * owner's machines the daemon carries them over the paired E2EE relay (localWsServer `machine_select`). `harness
  * send` reaches its own daemon the same way.
  */
-import { refusedLineText } from '../lib/localJsonLimit.js'
 import { randomBytes } from 'node:crypto'
 import { env } from '../config/env.js'
 import { WebSocket } from 'ws'
@@ -11,12 +10,14 @@ import { localWsTarget } from '../lib/localTransport.js'
 import type { LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
 import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import { pipeWebSocket } from '../lib/windows/pipeClient.js'
-import { NOT_RUNNING, pidIn, unreachableText } from '../lib/unreachable.js'
+import { codeOf, type Fill } from '../lib/knownLine.js'
+import { pidIn, type UnreachableKind, unreachableKind } from '../lib/unreachable.js'
+import { kindOfCode, type MessageLineKind } from './messageLines.js'
 import { MessageError } from './model.js'
 
 /** The machine answered, and its answer was a refusal: told apart from a machine that could not be asked, so that a
- *  forwarded request's refusal (sharedTabs.ts `addHarness`) reaches the person as that machine said it rather than as
- *  a machine away. */
+ *  forwarded request's refusal (sharedTabs.ts `addHarness`) reaches the person by that machine's code rather than as a
+ *  machine away. */
 export class RefusedError extends MessageError {}
 
 /** The request never left this computer: the machine could not be asked (no daemon here, not paired, away), so nothing
@@ -37,6 +38,9 @@ export interface MessagesLine {
 
 const TIMEOUT_MS = 20_000
 
+/** A line's parts, and the code it is sent under when not its kind's own. */
+type LineOptions = Fill & { code?: string }
+
 /**
  * Lines to a daemon, each carrying many requests: a file's chunks go over one line, not a connection each (#4995). The
  * Unix socket on macOS/Linux; on Windows the daemon's proven pipe (agentClient/daemon.ts `connectSocket` does the same).
@@ -53,12 +57,14 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
     }
     const waiting = new Map<string, { answered: (reply: Record<string, unknown>) => void; failed: (error: MessageError) => void; timer: NodeJS.Timeout }>()
     let line: MessagesLine | null = null
-    let ended: MessageError | null = null
+    // The line's own error, kept as its kind and parts: a request asked later fails with the same line, unsent.
+    let ended: { kind: MessageLineKind; options: LineOptions } | null = null
     // Requests go only once the machine is selected: a failure before that is a line that never carried one.
-    const failed = (code: string, text: string): MessageError => (line ? new MessageError(code, text) : new NotSentError(code, text))
-    const end = (error: MessageError): void => {
+    const failed = (kind: MessageLineKind, options: LineOptions = {}): MessageError => (line ? new MessageError(kind, options) : new NotSentError(kind, options))
+    const end = (kind: MessageLineKind, options: LineOptions = {}): void => {
       if (ended) return
-      ended = error
+      ended = { kind, options }
+      const error = failed(kind, options)
       clearTimeout(opening)
       target.signal?.removeEventListener('abort', abort)
       if (ws) { if (ws.readyState === WebSocket.CONNECTING) ws.terminate(); else ws.close() }
@@ -66,18 +72,18 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
       waiting.clear()
       if (!line) reject(error)
     }
-    const opening = setTimeout(() => end(failed('UNCONFIRMED', 'The daemon did not answer in time.')), timeoutMs)
-    const abort = () => end(failed('CANCELLED', 'Cancelled.'))
-    const unreachable = (error?: unknown) => failed('DAEMON_UNREACHABLE', target.dataDir ? unreachableText({ error, pid: pidIn(target.dataDir) }) : NOT_RUNNING)
+    const opening = setTimeout(() => end('UNCONFIRMED'), timeoutMs)
+    const abort = () => end('CANCELLED')
+    const unreachable = (error?: unknown): UnreachableKind => (target.dataDir ? unreachableKind({ error, pid: pidIn(target.dataDir) }) : 'daemon_not_running')
     const opened = (socket: WebSocket): MessagesLine => ({
       request: (payload, requestTimeoutMs = TIMEOUT_MS) => new Promise((answered, rejected) => {
         // Asked after the line ended, it never left this computer.
-        if (ended) { rejected(new NotSentError(ended.code, ended.message)); return }
+        if (ended) { rejected(new NotSentError(ended.kind, ended.options)); return }
         const requestId = randomBytes(16).toString('hex')
         const text = JSON.stringify({ type: 'agent_messages', payload: { ...payload, requestId } })
         const timer = setTimeout(() => {
           waiting.delete(requestId)
-          rejected(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.'))
+          rejected(new MessageError('UNCONFIRMED'))
         }, requestTimeoutMs)
         waiting.set(requestId, { answered, failed: rejected, timer })
         socket.send(text)
@@ -86,18 +92,17 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
     })
     const attach = (socket: WebSocket): void => {
       socket.on('error', (error) => end(unreachable(error)))
-      socket.on('close', (code) => end(code === 1009 ? failed('REQUEST_TOO_LARGE', refusedLineText(undefined))
-        : failed(code === 4404 ? 'NO_PEER_LINK' : 'DISCONNECTED', code === 4404
-          ? 'That machine is not paired with this one.' : 'The daemon connection closed.')))
+      socket.on('close', (code) => end(code === 1009 ? 'REQUEST_TOO_LARGE' : code === 4404 ? 'NO_PEER_LINK' : 'DISCONNECTED'))
       socket.on('open', () => socket.send(JSON.stringify({ type: 'machine_select', payload: { machineId: target.machineId, localProtocolVersion: 1 } })))
       socket.on('message', (raw, binary) => {
         if (binary || ended) return
         try {
           const frame = JSON.parse(raw.toString())
-          // The daemon refused a request as too large and closes the line, with its numbers: no request is named, so
-          // every one waiting hears it.
-          if (frame.type === 'frame_too_large') { end(failed('REQUEST_TOO_LARGE', refusedLineText(frame.payload))); return }
-          if (frame.type === 'machine_select_error') { end(failed(String(frame.payload?.error ?? 'MACHINE_UNAVAILABLE'), 'That machine is unavailable.')); return }
+          // The daemon refused a request as too large and closes the line: no request is named, so every one waiting
+          // hears it. Its numbers are another program's, so the line names none (#5378).
+          if (frame.type === 'frame_too_large') { end('REQUEST_TOO_LARGE'); return }
+          // The relay's reason is kept only as a code (NOT_PAIRED), never as words.
+          if (frame.type === 'machine_select_error') { end('MACHINE_UNAVAILABLE', { code: frame.payload?.error }); return }
           if (frame.type === 'connected' && !line) {
             clearTimeout(opening)
             line = opened(socket)
@@ -107,10 +112,10 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
           if (request) {
             waiting.delete(frame.payload.requestId)
             clearTimeout(request.timer)
-            if (frame.payload.error) request.failed(new RefusedError(String(frame.payload.error), String(frame.payload.detail ?? frame.payload.error)))
+            if (frame.payload.error) request.failed(refusalOf(frame.payload))
             else request.answered(frame.payload)
           }
-        } catch { end(failed('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')) }
+        } catch { end('INVALID_RESPONSE') }
       })
     }
     if (ws) attach(ws)
@@ -127,6 +132,13 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
     target.signal?.addEventListener('abort', abort, { once: true })
     if (target.signal?.aborted) abort()
   })
+}
+
+/** A daemon's refusal, told by its code alone in this computer's words: its `detail` is another program's text, and a
+ *  code that could be words is `REFUSED` (#5378). */
+export function refusalOf(payload: Record<string, unknown>): RefusedError {
+  const code = codeOf(payload.error, 'REFUSED')
+  return new RefusedError(kindOfCode(code), { code })
 }
 
 export const openMessagesLine = createMessagesLines()
