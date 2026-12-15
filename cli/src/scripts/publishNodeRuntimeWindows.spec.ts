@@ -104,10 +104,13 @@ describe.skipIf(process.platform === 'win32')('publish-node-runtime-windows.sh, 
   })
 
   // The real upload path, against a gcloud shim that logs its arguments. $2 is the subcommand, $3 the first operand.
-  // A `cp` from gs:// writes PUBLISHED (default: the bytes the signed list has) to the destination.
+  // A `cp` from gs:// writes PUBLISHED (default: the bytes the signed list has) to the destination. The manifest is not
+  // there (gcloud's 404 to its generation read), so its write is create-only (#5421).
   const live = (ls: string, published = 'zip x64') => ({
     dryRun: '0',
-    gcloud: `if [ "$2" = ls ]; then ${ls}; fi\nif [ "$2" = cp ]; then case "$3" in gs://*) printf '%s' '${published}' > "$4";; esac; fi\nexit 0\n`,
+    gcloud: `if [ "$2" = ls ]; then ${ls}; fi\n`
+      + `if [ "$2" = objects ]; then echo "ERROR: $4 not found: 404." >&2; exit 1; fi\n`
+      + `if [ "$2" = cp ]; then case "$3" in gs://*) printf '%s' '${published}' > "$4";; esac; fi\nexit 0\n`,
   })
   const log = (root: string) => readFileSync(join(root, 'gcloud.log'), 'utf8')
 
@@ -125,6 +128,24 @@ describe.skipIf(process.platform === 'win32')('publish-node-runtime-windows.sh, 
     expect(log(root)).not.toMatch(/cp .*--cache-control/)
   })
 
+  // The Mac Node publisher writes this manifest too: when it writes between this run's read and its write, this run
+  // reads the manifest again, keeps the Mac's entries and writes over the new generation (#5421).
+  it('reads, merges and writes again when another publish wrote the manifest meanwhile', () => {
+    const state = '"$(dirname "$0")/raced"'
+    const { root, result } = fixture({
+      dryRun: '0',
+      gcloud: `if [ "$2" = ls ]; then echo "One or more URLs matched no objects" >&2; exit 1; fi\n`
+        + `if [ "$2" = objects ]; then [ -e ${state} ] && echo 2 || echo 1; exit 0; fi\n`
+        + `if [ "$2" = cp ]; then case "$3" in gs://*metadata.json#*) printf '%s' '{"node":{"darwin-arm64":{"version":"v22.0.0"}}}' > "$4"; exit 0;; esac\n`
+        + `  case "$*" in *--if-generation-match=1*) touch ${state}; echo "HTTPError 412: At least one of the pre-conditions you specified did not hold." >&2; exit 1;; esac\n`
+        + `  case "$*" in *--if-generation-match=2*) cp "$3" "$(dirname "$0")/written.json";; esac\nfi\nexit 0\n`,
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('changed since it was read (generation 1): reading it again, try 2 of 3')
+    const written = JSON.parse(readFileSync(join(root, 'bin', 'written.json'), 'utf8'))
+    expect(Object.keys(written.node).sort()).toEqual(['darwin-arm64', 'win32-arm64', 'win32-x64'])
+  })
+
   it('skips an object already published with the same bytes, uploads the missing one, and writes the manifest', () => {
     // x64 is there (same bytes); arm64 and the manifest are confirmed absent.
     const { root, result } = fixture(live('case "$3" in *win-x64.zip) exit 0;; *) echo "One or more URLs matched no objects" >&2; exit 1;; esac'))
@@ -135,6 +156,6 @@ describe.skipIf(process.platform === 'win32')('publish-node-runtime-windows.sh, 
     expect(uploads[0]).toContain('win-arm64.zip')
     const manifest = log(root).split('\n').filter((line) => line.includes('application/json'))
     expect(manifest).toHaveLength(1)
-    expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json')
+    expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json --if-generation-match=0')
   })
 })

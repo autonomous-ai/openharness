@@ -301,8 +301,8 @@ class CliStagingTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.copy("cli/scripts/publish-cli-staging.sh", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
-                  "scripts/gcs_put_once.py")
+        self.copy("cli/scripts/publish-cli-staging.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh",
+                  "scripts/gcs_put_once.py", "scripts/gcs_manifest.py")
         for check in ("test-core-harness-upgrade.mjs", "check-lean-bundle.mjs", "check-inbox-bundle.mjs"):
             (self.tree / "cli/scripts" / check).write_text("")
         self.build("")
@@ -359,7 +359,7 @@ class PtyPayloadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.copy("cli/scripts/publish-pty-payload.sh", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
-                  "scripts/gcs_put_once.py")
+                  "scripts/gcs_put_once.py", "scripts/gcs_manifest.py")
         self.payloads = {arch: self.root / arch for arch in ("x64", "arm64")}
         self.build("")
 

@@ -36,7 +36,7 @@ fi
 # Only a runtime manifest, production's or a staging prefix's: a typo must never rewrite the cli manifest every daemon polls.
 [[ "$METADATA_PATH" =~ ^harness/(staging[a-z0-9-]*/)?runtime/metadata\.json$ ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a runtime manifest (harness/runtime/metadata.json, or one under a staging prefix)" >&2; exit 2; }
 
-for command in curl gpgv node; do
+for command in curl gpgv node python3; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 if [ "$DRY_RUN" != 1 ]; then
@@ -78,9 +78,7 @@ for arch in x64 arm64; do
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "win32-$arch" "v$VERSION" "$url" "$actual" "$size" "node-v${VERSION}-win-${arch}"
 done
 
-if [ "$DRY_RUN" = 1 ]; then
-  printf '{}' > "$WORK/metadata.json"
-else
+if [ "$DRY_RUN" != 1 ]; then
   # Every check before any upload, so a failed lookup never leaves one zip published without the other.
   # An object that is already there is fine only with these same bytes; different bytes never replace it.
   TO_UPLOAD=()
@@ -97,7 +95,7 @@ else
       TO_UPLOAD+=("$item")
     fi
   done
-  # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
+  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
   for item in ${TO_UPLOAD[@]+"${TO_UPLOAD[@]}"}; do
     IFS='|' read -r archive object actual size <<< "$item"
@@ -105,15 +103,17 @@ else
     gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$WORK/$archive" "gs://${GCS_BUCKET}/${object}"
   done
 fi
-node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" node "$WORK/entries.json"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  # A dry run reads no bucket: its manifest is these entries alone.
+  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" platforms node "$WORK/entries.json"
   echo ">> dry run: manifest in $out/metadata.json"
   exit 0
 fi
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, and read and merged again when another publish got there first: the Mac
+# Node publisher writes this manifest too (#5421).
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" platforms node "$WORK/entries.json"
 echo ">> published Node v${VERSION} for Windows to ${PUBLIC_BASE%/}/${METADATA_PATH}"

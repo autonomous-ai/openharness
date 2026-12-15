@@ -53,7 +53,7 @@ PTY_MANIFEST='^harness/(staging[a-z0-9-]*/)?pty/metadata\.json$'
 [[ "$METADATA_PATH" =~ $PTY_MANIFEST ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a pty manifest" >&2; exit 2; }
 [ "$STAGING_METADATA_PATH" != "$METADATA_PATH" ] || { echo "error: the staging and the target manifest are the same ($METADATA_PATH)" >&2; exit 2; }
 
-for command in node curl gcloud; do
+for command in node curl gcloud python3; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"
@@ -114,16 +114,18 @@ JS
   # The same checks every publish makes on an entry (https, a hex sha256, a real size).
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "$key" "$version" "$url" "$sha" "$size"
 done
-node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" pty "$WORK/entries.json"
-[ -s "$WORK/metadata.next.json" ] || { echo "error: the merged manifest was not written; nothing was promoted." >&2; exit 1; }
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  python3 -I "$MANIFEST" --local "$WORK/metadata.json" "$out/metadata.json" platforms pty "$WORK/entries.json"
   echo ">> dry run: the manifest for gs://${GCS_BUCKET}/${METADATA_PATH} is in $out/metadata.json; nothing was promoted"
   exit 0
 fi
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, read and merged again when another publish got there first, and never
+# over a newer payload published meanwhile unless --allow-downgrade (#5421).
+NOT_OLDER=(--not-older "$VERSION" pty.win32-x64 pty.win32-arm64)
+[ "$ALLOW_DOWNGRADE" != 1 ] || NOT_OLDER=()
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" platforms pty "$WORK/entries.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
 echo ">> promoted the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"
