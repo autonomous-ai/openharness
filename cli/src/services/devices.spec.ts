@@ -12756,6 +12756,82 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(quotaLines()).toEqual(['weekly · rang', 'weekly · rang', 'credits · quiet'].map((said) => `[device] quota · claude · ${said}`))
       })
 
+      // The core tells a failed turn as it reads it (core/turns/funnel.ts announceTurnAborted), while its start and its end
+      // come back from the recaps in the edge process (services/recaps.ts): a turn whose start and failure the core read
+      // at once, as a Codex rollout written in one go, reaches the devices failed before it began. Its own start is no
+      // next turn: Ken's round dial lost Codex's row to it beside Claude Code's (2026-12-15, 0.1.16).
+      describe('a failed turn told before its own start', () => {
+        const DONE = { type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } }
+        /** A core with h1, a Codex pane, and h2, a Claude Code pane bound to s-h2. */
+        const twoPanes = () => codexPane([{ agentId: 'h2', registeredAt: 2, engine: 'claude', sessionId: 's-h2' } as RegisteredSession])
+        const started = () => calls('turnStarted').filter(([agentId]) => agentId === 'h1')
+        beforeEach(() => { vi.setSystemTime(AT_C) })
+
+        it('a Codex pane\'s quota row stays beside another agent\'s, and its next turn still ends it', async () => {
+          const { port, listener } = devices({ core: twoPanes() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async ([needs]) => {
+            // Claude Code's row first, seen and tapped, as at Ken's step j.
+            listener.quota({ engine: 'claude', sessionId: 's-h2', kind: 'session', resets: AT_C + 3_600_000 })
+            await vi.advanceTimersByTimeAsync(0)
+            needs.say({ t: 'question.read', agentId: 'h2', requestId: 'read-1' })
+            await vi.advanceTimersByTimeAsync(60_000)
+            // In the order the devices hear the replay: the core's error card, then the recaps' start, working card and end.
+            for (const frame of [failed(AT_TIME), turnStarted(), processing(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            const both = (agentIds: string[]) => [...agentIds].sort()
+            expect(both(rows().map(({ agentId }) => agentId))).toEqual(['h1', 'h2'])
+            expect(both(items(framed(needs, 'needs').at(-1))!.map(({ agentId }) => agentId))).toEqual(['h1', 'h2'])
+            // Nor does the dial show it working again after its end.
+            expect(started()).toEqual([])
+            // Its next turn ends it, as an answered question's.
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows().map(({ agentId }) => agentId)).toEqual(['h2'])
+            expect(items(framed(needs, 'needs').at(-1))!.map(({ agentId }) => agentId)).toEqual(['h2'])
+            expect(started()).toHaveLength(1)
+          }, ['turnError', 'turnDone', 'summary'])
+          expect(quotaLines()).toEqual(['[device] quota · claude · session · rang', '[device] quota · codex · usage · rang',
+            '[device] quota · closed · turn'])
+        })
+
+        // Every failed turn, not a quota stop's alone: its failure stays the agent's last turn, in the round dial's drawer too.
+        it('an ordinary failed turn stays failed, and its start is not told after it', async () => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([OLDER], async ([older]) => {
+            for (const frame of [failed('stream disconnected before completion'), turnStarted(), processing(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(framed(older, 'turn.error').map(({ agentId }) => agentId)).toEqual(['h1'])
+            expect(started()).toEqual([])
+            expect(host().failedRows({ needs: false })).toEqual([{ agentId: 'h1', text: 'stream disconnected before completion' }])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // Bounded: a start that never comes back, or a turn that starts after it with no end between, is the next turn's.
+        it.each<[string, (port: DevicesPort) => Promise<void>]>([
+          ['its own start never came within QUOTA_TURN_MS', async () => { await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS + 1) }],
+          ['another start followed its own', async (port) => { port.card(turnStarted()); port.card(processing()) }],
+        ])('the next turn start ends its row when %s', async (_, between) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await plugged([NEEDS], async () => {
+            port.card(failed(AT_TIME))
+            await between(port)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toHaveLength(1)
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+            expect(started()).toHaveLength(1)
+          })
+        })
+      })
+
       it.each<[string, (port: DevicesPort) => void]>([
         ['its next turn starts, as an answered question\'s', (port) => port.card(turnStarted())],
         ['its agent is deleted', (port) => port.card(deleted())],
