@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { NODE_MIGRATION_FILE, failedNode, nodeMigration, nodePin, recordNodeMigration, recordNodePin, settleNodeMigration } from './nodeMigration.js'
+import { NODE_MIGRATION_FILE, failedNode, nodeMigration, nodePin, nodeTries, recordNodeMigration, recordNodePin, settleNodeMigration } from './nodeMigration.js'
 
 // Pass-through, recording what reaches each file: opened, written, or renamed onto.
 const disk = vi.hoisted(() => ({ events: [] as string[] }))
@@ -128,5 +128,31 @@ describe('the node migration record', () => {
     chmodSync(file, 0o600)
     expect(readFileSync(file, 'utf8')).toBe(before)
     expect(error).toHaveBeenCalledWith('[update] could not record why the daemon\'s Node stays as it is (StateFileUnreadable)')
+  })
+
+  // A rollback cannot tell the build from the Node: a Node gets two (#5431). The count outlives the core's start on it,
+  // which clears the reason while the build is still on probation, so a third rollback cannot start the count over.
+  it('counts the rollbacks of one Node, and keeps the count when a core on the pin settles the record', () => {
+    const dir = tempDir()
+    const v3 = '/h/runtime/node-v24.22.3-darwin-arm64/bin/node'
+    recordNodePin(dir, '24.22.3')
+    expect(nodeTries(dir, v3)).toBe(0)
+    recordNodeMigration(dir, 'rolled-back', v3)
+    expect(nodeTries(dir, v3)).toBe(1)
+    settleNodeMigration(dir, '24.22.3')
+    expect({ reason: nodeMigration(dir), failed: failedNode(dir), tries: nodeTries(dir, v3) }).toEqual({ reason: null, failed: null, tries: 1 })
+    recordNodeMigration(dir, 'rolled-back', v3)
+    expect(nodeTries(dir, v3)).toBe(2)
+    // Another Node starts its own count; one that only did not run is not a rollback.
+    recordNodeMigration(dir, 'does-not-run', '/h/runtime/node-v24.23.0-darwin-arm64/bin/node')
+    expect(nodeTries(dir, v3)).toBe(2)
+    recordNodeMigration(dir, 'rolled-back', '/h/runtime/node-v24.23.0-darwin-arm64/bin/node')
+    expect({ v3: nodeTries(dir, v3), next: nodeTries(dir, '/h/runtime/node-v24.23.0-darwin-arm64/bin/node') }).toEqual({ v3: 0, next: 1 })
+  })
+
+  it('reads a rollback recorded before the count as one try of its Node', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.3-darwin-arm64/bin/node' }))
+    expect(nodeTries(dir, '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')).toBe(1)
   })
 })
