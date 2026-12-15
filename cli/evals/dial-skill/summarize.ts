@@ -4,11 +4,34 @@
 // there, as over a text's rows they would blend the two arms.
 // npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>: once the climb stopped, the climb's best against
 // the shipped text on the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
+// npx tsx evals/dial-skill/summarize.ts read-hand <val-flow> <test-flow> <base> <hand>: a hand text against the base on a
+// family's held-out flow (lib/handRead.ts); writes <test-flow>/read.md and prints only its path, so who runs it passes
+// the read on unread.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { writeSummaries } from './lib/summarize.js'
 
-if (process.argv[2] === 'read') {
+if (process.argv[2] === 'read-hand') {
+  const args = process.argv.slice(3)
+  if (args.length !== 4) {
+    console.error('usage: npx tsx evals/dial-skill/summarize.ts read-hand <val-flow> <test-flow> <base> <hand>')
+    process.exit(2)
+  }
+  const [valFlow, testFlow, base, hand] = args
+  // Loaded here, as read loads its code: the plain summary loads none of it.
+  const { handReadOf, Refusal } = await import('./lib/handRead.js')
+  let text: string
+  try {
+    text = handReadOf(dirname(resolve(valFlow)), { valFlow: resolve(valFlow), testFlow: resolve(testFlow), base, hand })
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    console.error(`${testFlow}: ${error.message}`)
+    process.exit(2)
+  }
+  const file = join(testFlow, 'read.md')
+  writeFileSync(file, text + '\n')
+  console.log(`wrote ${file}`)
+} else if (process.argv[2] === 'read') {
   const [climbFlow, testFlow] = process.argv.slice(3)
   if (!climbFlow || !testFlow || process.argv.length > 5) {
     console.error('usage: npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>')
@@ -30,12 +53,11 @@ if (process.argv[2] === 'read') {
   if (best !== 'baseline') {
     // Loaded here, so the plain summary loads none of the climb's code: climbRows reaches lib/agents.ts, which looks
     // claude up on PATH as it loads.
-    const [{ readOf }, { rowsOf }, { loadScenarios, shapeOf, splitIdOf }, { stopTextOf }, audit] = await Promise.all([
+    const [{ agreementOf, readOf }, { rowsOf }, { loadScenarios, shapeOf, splitIdOf }, { stopTextOf }, audit] = await Promise.all([
       import('./lib/climbRead.js'), import('./lib/climbRows.js'), import('./lib/scenarios.js'), import('./lib/climbFlows.js'),
       import('./lib/audit.js'),
     ])
-    // Rule 7.6 reads the engine's final judge audit. A number missing from it is no reading: `undefined < 0.7` is false,
-    // so it would read as a gate not armed (Decision 18).
+    // Rule 7.6 reads the engine's final judge audit; a number missing from it refuses (agreementOf).
     const refuse = (why: string): never => {
       console.error(`${climbFlow}: ${why}`)
       process.exit(2)
@@ -49,12 +71,8 @@ if (process.argv[2] === 'read') {
     if (verdict.stopped_at !== stopped || verdict.best !== best) {
       refuse(`the final judge audit is of the climb stopped at ${verdict.stopped_at ?? 'an unnamed time'}, best ${verdict.best ?? 'unnamed'}; it stopped at ${stopped}, best ${best}: move audit/${engine}/final aside and run audit.mjs --engine ${engine} --final again.`)
     }
-    const group = (name: string) => {
-      const [fable, opus, items]: unknown[] = [verdict.agreement?.[`fable-same/${name}`], verdict.agreement?.[`opus-rewritten/${name}`], verdict.counts?.[name]]
-      return typeof fable === 'number' && typeof opus === 'number' && typeof items === 'number' ? { fable, opus, items } : null
-    }
-    const failed = group(`${engine}-fail`) ?? refuse('the final judge audit has no fail stratum to read 7.6 from.')
-    const overall = group('all') ?? refuse('the final judge audit has no agreement over all its items.')
+    const failed = agreementOf(verdict, `${engine}-fail`) ?? refuse('the final judge audit has no fail stratum to read 7.6 from.')
+    const overall = agreementOf(verdict, 'all') ?? refuse('the final judge audit has no agreement over all its items.')
     const testIds: string[] = stateOf(testFlow).test_ids
     const byScenario = new Map(loadScenarios().map((s) => [s.id, shapeOf(s)]))
     // Split ids name the engine after the scenario: `<scenario>.<agent>`.

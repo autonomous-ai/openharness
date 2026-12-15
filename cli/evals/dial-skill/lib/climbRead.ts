@@ -1,7 +1,7 @@
-import { STANDS_AT } from './audit.js'
+import { type AuditVerdict, STANDS_AT } from './audit.js'
 import { RESAMPLES, pairedBootstrap } from './climbStats.js'
 import { caseMeans, rangNeedlessly, type Row } from './climbRows.js'
-import { SHAPES, splitIdOf, type Shape } from './scenarios.js'
+import { SHAPES, splitIdOf } from './scenarios.js'
 import { harmedOf } from './summarize.js'
 
 // Section 7 of the climb's design, fixed before any number is read.
@@ -28,13 +28,23 @@ export function weightedScore(row: Row, w: number): number {
 
 export interface Side { results: Row[]; errors: Row[] }
 
-/** One group of the final judge audit: each audit judge's agreement with the shipped judge on it, and its item count. */
+/** One group of a judge audit: each audit judge's agreement with the shipped judge on it, and its item count. */
 export interface Agreement { fable: number; opus: number; items: number }
+
+/** A group of an audit's verdict, or null when a number of it is missing: `undefined < 0.7` is false, so a missing
+ *  number would read as a gate not armed (Decision 18). */
+export function agreementOf(verdict: AuditVerdict, group: string): Agreement | null {
+  const [fable, opus, items]: unknown[] = [verdict.agreement?.[`fable-same/${group}`], verdict.agreement?.[`opus-rewritten/${group}`], verdict.counts?.[group]]
+  return typeof fable === 'number' && typeof opus === 'number' && typeof items === 'number' ? { fable, opus, items } : null
+}
+
+/** 7.6 is armed by an audit whose judges both agree under the bar on its fail stratum. */
+const armedBy = (a: Agreement) => a.fable < LINE_GATE_AT && a.opus < LINE_GATE_AT
 
 type Rule = { pass: boolean }
 export interface Verdict {
   better: { mean: number; lo: number } & Rule
-  shapes: ({ shape: Shape; diff: number } & Rule)[]
+  shapes: ({ shape: string; diff: number } & Rule)[]
   noisier: { base: number; best: number } & Rule
   harm: { base: number; best: number } & Rule
   readable: { base: string[]; best: string[] } & Rule
@@ -88,7 +98,12 @@ const lineGain = (base: Side, best: Side, ids: string[]) => {
   return diffs.length ? mean(diffs) : 0
 }
 
-export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<string, Shape>, w: number, seed: string, failed: Agreement): Verdict {
+/** `shapes` maps each case to its group for 7.2, read in `order`: the climb's shapes, or a family's kinds read as shapes.
+ *  `family` is a family's own judge audit's fail stratum, which arms 7.6 as the final audit's does. */
+export function verdictOf(
+  base: Side, best: Side, ids: string[], shapes: Map<string, string>, w: number, seed: string, failed: Agreement, order: readonly string[] = SHAPES,
+  family?: Agreement,
+): Verdict {
   const set = new Set(ids)
   const diffs = diffsOf(base, best, ids, weighted(w))
   const all = [...diffs.values()]
@@ -96,13 +111,15 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   const boot = pairedBootstrap(all, { level: READ_LEVEL, resamples: RESAMPLES, seed })
   const better = { mean: boot.mean, lo: boot.lo, pass: boot.mean > 0 && boot.lo > 0 }
 
-  const byShape = new Map<Shape, number[]>()
+  const byShape = new Map<string, number[]>()
   for (const [id, diff] of diffs) {
     const shape = shapes.get(id)
     if (!shape) throw new Error(`no shape for ${id}`)
+    // A group the order leaves out would go unread, and 7.2 pass on no groups.
+    if (!order.includes(shape)) throw new Error(`${id}'s group ${shape} is not one of ${order.join(', ')}`)
     byShape.set(shape, [...(byShape.get(shape) ?? []), diff])
   }
-  const shapeRules = SHAPES.filter((s) => byShape.has(s)).map((shape) => {
+  const shapeRules = order.filter((s) => byShape.has(s)).map((shape) => {
     const diff = mean(byShape.get(shape)!)
     // A drop of exactly 0.5 (5/3 and -8/3) reads as -0.5000000000000001.
     return { shape, diff, pass: diff + SHAPE_DROP_MAX > -EPSILON }
@@ -118,10 +135,10 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   // 7.6: the shipped judge's fails were the least audited of its verdicts (Claude's first audit read 10), and a candidate
   // turns them into passes as it climbs. When both audit judges doubt those fails, a best whose gain is mainly line
   // points may be climbing the judge, not the text. Read on test alone, as every rule here: val chose the best, so its
-  // gain overfits.
+  // gain overfits. A family of a new kind has its own audit as well, and either one's doubt arms it (design 5.6).
   const gain = better.mean
   const lineDiff = lineGain(base, best, ids)
-  const armed = failed.fable < LINE_GATE_AT && failed.opus < LINE_GATE_AT
+  const armed = armedBy(failed) || (family !== undefined && armedBy(family))
   // With a tolerance: a case read over 3 ok reps has a mean in thirds, and an exact half (G 1/12, L 1/24) can come out
   // of floating point as a hair over it (2L - G = 1.4e-17).
   const mainly = gain > EPSILON && 2 * lineDiff - gain > EPSILON
@@ -143,25 +160,29 @@ function atHarnessOf(base: Side, best: Side): Side {
 const f = (x: number) => x.toFixed(2)
 const passes = (r: Rule) => (r.pass ? 'passes' : 'fails')
 const shipsOf = (v: Verdict) => (v.ships ? 'ships' : 'does not ship')
+const doubt = (a: Agreement) => `Fable ${f(a.fable)}, Opus ${f(a.opus)} on ${a.items} failed items, ${armedBy(a) ? 'both' : 'not both'} under ${f(LINE_GATE_AT)}`
 
 /** The read: the verdict at weight 4 with each rule, val against test, and the verdict under each weight. `stopText`: a
  *  Claude best's own, when it is not the shipped one. `failed` and `overall`: the engine's final judge audit, on its fail
- *  stratum and over all its items. */
+ *  stratum and over all its items. `order` and `family`: a family's kinds and its own judge audit (lib/handRead.ts). */
 export function readOf(o: {
-  test: { base: Side; best: Side }; val: { base: Side; best: Side }; testIds: string[]; valIds: string[]; shapes: Map<string, Shape>; best: string
-  stopText?: string; failed: Agreement; overall: Agreement
+  test: { base: Side; best: Side }; val: { base: Side; best: Side }; testIds: string[]; valIds: string[]; shapes: Map<string, string>; best: string
+  stopText?: string; failed: Agreement; overall: Agreement; order?: readonly string[]; family?: { failed: Agreement; overall: Agreement }
 }): { text: string; ships: boolean } {
-  const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED, o.failed)
+  const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED, o.failed, o.order, o.family?.failed)
   const v = at(4)
   const valBase = atHarnessOf(o.val.base, o.val.best)
   const valDiffs = [...diffsOf(valBase, o.val.best, o.valIds, weighted(4)).values()]
   const valGain = valDiffs.length ? mean(valDiffs) : null
   const testGain = v.better.mean
-  const { failed, overall } = o
+  const { failed, overall, family } = o
   const lines = [
     // An audit under the bar holds nothing back (the PM, 2026-12-08), so it leads the read, where the PO cannot miss it.
     ...(overall.fable < STANDS_AT || overall.opus < STANDS_AT
       ? [`Warning: the final judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(overall.fable)}, Opus ${f(overall.opus)} on ${overall.items}. The PO reads its report before ${o.best} ships.`]
+      : []),
+    ...(family && (family.overall.fable < STANDS_AT || family.overall.opus < STANDS_AT)
+      ? [`Warning: the family's judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(family.overall.fable)}, Opus ${f(family.overall.opus)} on ${family.overall.items}. The PO reads its report before ${o.best} ships.`]
       : []),
     // Validation is reused by every round, so it overfits; a test gain well under it says how much.
     ...(valGain !== null && testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),
@@ -175,7 +196,7 @@ export function readOf(o: {
     `7.5 Readable: unreadable case-reps ${v.readable.base.length} and ${v.readable.best.length}, at most ${UNREADABLE_MAX} each: ${passes(v.readable)}`,
     ...(v.readable.base.length ? [`  shipped text: ${v.readable.base.join(', ')}`] : []),
     ...(v.readable.best.length ? [`  ${o.best}: ${v.readable.best.join(', ')}`] : []),
-    `7.6 Not won on doubted lines: Fable ${f(failed.fable)}, Opus ${f(failed.opus)} on ${failed.items} failed items, ${v.line.armed ? 'both' : 'not both'} under ${f(LINE_GATE_AT)}; line_ok ${f(v.line.line)} of the gain ${f(v.line.gain)}: ${passes(v.line)}`,
+    `7.6 Not won on doubted lines: ${doubt(failed)}${family ? `; the family's audit: ${doubt(family.failed)}` : ''}; line_ok ${f(v.line.line)} of the gain ${f(v.line.gain)}: ${passes(v.line)}`,
     valGain === null
       ? `Gain over the shipped text: test ${f(testGain)}; validation not read: the shipped text has no val rows at ${o.best}'s harness.`
       : `Gain over the shipped text: validation ${f(valGain)} (line_ok ${f(lineGain(valBase, o.val.best, o.valIds))}), test ${f(testGain)} (line_ok ${f(v.line.line)}).`,
