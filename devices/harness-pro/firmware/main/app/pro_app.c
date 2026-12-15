@@ -1165,6 +1165,27 @@ static void frames_log(const frame_stats_t *w)
     ESP_LOGI(TAG, "%s", line);
 }
 
+void pro_app_glass_tick(void)
+{
+    switch (pod_wake_due(pro_app_asleep(), ms(), atomic_load(&s_last_activity), atomic_load(&s_asleep_since))) {
+        case POD_WAKE_SLEEP:
+            pro_app_lock();
+            // A touch may have refreshed the activity while we waited for the lock: do not act on the stale reading.
+            if (pod_wake_due(false, ms(), atomic_load(&s_last_activity), 0) == POD_WAKE_SLEEP) pro_app_sleep();
+            pro_app_unlock();
+            break;
+        case POD_WAKE_TIMED:
+            pro_app_wake();
+            pro_app_lock();
+            pod_ui_timed_wake(&s_pod);
+            change();
+            pro_app_unlock();
+            ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");
+            break;
+        case POD_WAKE_STAY: break;
+    }
+}
+
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
 {
     static uint32_t last;
@@ -1245,25 +1266,7 @@ static void render_task(void *arg)
             front ^= 1;
             painted = false;
         }
-        // The one wake timer (#5465): this loop passes at least once a second, asleep too. No touch for 5 min and the
-        // glass sleeps; asleep 10 min and it wakes by itself, with no beep, to a card that is up or the rest screen.
-        switch (pod_wake_due(!on, ms(), atomic_load(&s_last_activity), atomic_load(&s_asleep_since))) {
-            case POD_WAKE_SLEEP:
-                pro_app_lock();
-                // A touch may have refreshed the activity while we waited for the lock: do not act on the stale reading.
-                if (pod_wake_due(false, ms(), atomic_load(&s_last_activity), 0) == POD_WAKE_SLEEP) pro_app_sleep();
-                pro_app_unlock();
-                break;
-            case POD_WAKE_TIMED:
-                pro_app_wake();
-                pro_app_lock();
-                pod_ui_timed_wake(&s_pod);
-                change();
-                pro_app_unlock();
-                ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");
-                break;
-            case POD_WAKE_STAY: break;
-        }
+        pro_app_glass_tick();
         // The awake minutes of each hour (#5465's measure: about 5 before the timed wakes, 20 with them, with nobody there).
         static pod_wake_hour_t awake_hour;
         unsigned awake_min;
