@@ -76,10 +76,10 @@ export interface ServiceProcessDeps {
 }
 
 /**
- * Run the services [named] (`search`, or `workspaces,usage`) until the master stops them; exits 2 for a
- * name this build does not know. Exits 1 when none of them starts, as a lone service whose start threw
- * always did: the process ends, and the master decides whether to try again. Never by throwing on: Node
- * would print the error whole, its words and its stack, into the daemon's log.
+ * Run the services [named] (`search`, or `workspaces,usage`) until the master stops them. A name this build
+ * does not know is skipped, and with none it knows it exits 2. Exits 1 when none of them starts, as a lone
+ * service whose start threw always did: the process ends, and the master decides whether to try again. Never
+ * by throwing on: Node would print the error whole, its words and its stack, into the daemon's log.
  */
 export async function startServiceProcess(named: string | undefined, deps: ServiceProcessDeps = {}): Promise<ServiceProcess> {
   // First, before any service starts a child that would inherit them: the viewers' servers, an engine's
@@ -88,11 +88,14 @@ export async function startServiceProcess(named: string | undefined, deps: Servi
   const runners = deps.runners ?? SERVICE_RUNNERS
   const exit = deps.exit ?? ((code: number) => process.exit(code))
   const fatal = deps.fatal ?? ((tag: string) => exitOnFatal(tag, 2))
-  const names = [...new Set((named ?? '').split(',').map((name) => name.trim()).filter(Boolean))]
+  const asked = [...new Set((named ?? '').split(',').map((name) => name.trim()).filter(Boolean))]
+  // A master from an older build can start this one, during an update, still asking for services it no longer
+  // has: refusing them all would take down every service the host shares with them, retried until parked.
+  const names = asked.filter((name) => runners.has(name))
+  const skipped = asked.filter((name) => !runners.has(name))
   const socketPath = unixSocketPath(env.ADAPTER_DATA_DIR, env.PORT)
-  const unknown = names.length ? names.find((name) => !runners.has(name)) : '(none)'
-  if (unknown !== undefined) {
-    console.error(`[service] ${unknown}: no such service in this build`)
+  if (!names.length) {
+    console.error(`[service] ${skipped[0] ?? '(none)'}: no such service in this build`)
     return exit(2)
   }
   // The updater never reaches the core: it tells the master. Without a socket (a data folder too deep for
@@ -116,6 +119,7 @@ export async function startServiceProcess(named: string | undefined, deps: Servi
   // Its lines go to the daemon's log between the core's and the master's, which are stamped: unstamped,
   // a service's said nothing of when.
   installTimestampedConsole()
+  if (skipped.length) console.error(`[service] skipped, not in this build: ${skipped.join(',')}`)
   const loaded = await Promise.all(names.map(async (name) => [name, await runners.get(name)!()] as const))
   const options: ServiceProcessOptions = {
     dataDir: env.ADAPTER_DATA_DIR,
