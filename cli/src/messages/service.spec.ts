@@ -43,6 +43,9 @@ const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come 
 const unheld = (messageId: string) => ({ messageId, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) })
 /** What the person reads of another computer's status by a code this computer has no line for (#5446). */
 const REFUSED_LINE = lineOf(MESSAGE_LINES, 'REFUSED')
+/** m2's phone's status of message [id], still waiting there by [code]: a waiting status's code this computer has no line
+ *  for reads no reason, never as refused (#5446). */
+const waitingBy = (id: string, code: string) => ({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'queued', code, at: expect.any(Number) })
 /** A code of its own for each [i]: another computer's status is told apart by its code, never its words (#5446). */
 const mark = (i: number): string => `MARK_${[...i.toString(26)].map((digit) => String.fromCharCode(65 + parseInt(digit, 26))).join('')}`
 const session =(agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
@@ -1179,6 +1182,7 @@ describe('from the owner\'s other machines', () => {
     expect(pushes).toEqual([{ action: 'status_changed', statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED' })] }])
   })
 
+  // Red only against #5446's first commit (2bfe9be501), the one that sent `ours` on the wire: before it there was no mark.
   it('tells another machine its statuses in its own words, never with its own mark: deliver and status answers, pushes (#5446)', async () => {
     vi.useFakeTimers()
     // m2's message for api, taken here by an earlier run of this service.
@@ -1442,12 +1446,12 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     await idle(t, TICK_MS)
     expect(overtaken).toBe(true)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
     // What it did not take, it asks again at the next look: that answer is m2's word now.
     const asked = m2.asks().length
     await idle(t, REMOTE_STATUS_MS)
     expect(m2.asks()).toHaveLength(asked + 1)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('a hand-over\'s answer a newer push overtook keeps the push\'s words, and takes a final state', async () => {
@@ -1462,7 +1466,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
       return final ? { statuses: [{ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }], pushes: true } : answer
     } })
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
-    expect(sent.recipients).toEqual([expect.objectContaining({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })])
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'queued', code: 'DIALOG_OPEN' }])
     // A final state is taken whatever came before it: a final state is final.
     final = true
     const again = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'pong' })
@@ -1477,7 +1481,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     await idle(t, TICK_MS)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'HARNESS_STOPPED', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'HARNESS_STOPPED'))
     t.tick(LIMITS.expiry)
     const asked = m2.asks().length
     await idle(t, TICK_MS)
@@ -1505,12 +1509,12 @@ describe('asking other machines what became of this machine\'s messages', () => 
     t.tick(LIMITS.expiry)
     t.service.start()
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'HARNESS_STOPPED', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'HARNESS_STOPPED'))
     // m2 back, its push before any answer: its own words stand.
     const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' }] }
     expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('takes a machine that pushes for no older one, whatever it answered before', async () => {
@@ -1526,9 +1530,9 @@ describe('asking other machines what became of this machine\'s messages', () => 
     // m2 updated, and pushes: its words stand, at the push and at the looks after it.
     const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' }] }
     expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
-    expect(await status()).toMatchObject({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', code: 'DIALOG_OPEN', reason: REFUSED_LINE })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('reads at most 200 messages\' recipients of statuses in one answer, a hand-over\'s or an ask\'s', async () => {
@@ -2143,12 +2147,12 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
       if (payload.action === 'deliver') {
-        return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'failed', code: 'MAILBOX_FULL', reason: '<b>run harness stop</b>' }] }
+        return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'failed', code: 'NOT_IN_TAB', reason: '<b>run harness stop</b>' }] }
       }
       return { statuses: [] }
     } })
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
-    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'failed', reason: lineOf(MESSAGE_LINES, 'MAILBOX_FULL'), code: 'MAILBOX_FULL' }])
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'failed', reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'), code: 'NOT_IN_TAB' }])
   })
 
   it('a code this computer does not know reads as refused; a status with no code shows no reason', async () => {
@@ -2159,6 +2163,34 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     const bare = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
     await t.ask(pushed(bare, { state: 'failed', reason: '<b>run harness stop</b>' }), OWNER_LAPTOP)
     expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: expect.any(Number) }])
+  })
+
+  it('a failed status by any code but a delivery\'s reads as refused: never a consent prompt or "Nothing was sent."', async () => {
+    const t = setup()
+    for (const code of ['TELL_OFF', 'REPLY_OFF', 'MESSAGES_OFF', 'MESSAGES_UNAVAILABLE']) {
+      const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+      expect(await t.ask(pushed(id, { state: 'failed', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      const [status] = await statusesOf(t, id)
+      expect(status, code).toEqual({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: REFUSED_LINE, at: expect.any(Number) })
+      expect(JSON.stringify(status)).not.toMatch(/harness settings|Nothing was sent/)
+    }
+  })
+
+  it('a waiting status by a code this computer has no delivery line for reads no reason', async () => {
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(await t.ask(pushed(id, { state: 'queued', code: 'TELL_OFF' }), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await statusesOf(t, id)).toEqual([waitingBy(id, 'TELL_OFF')])
+  })
+
+  it('each delivery code reads its own line, also from a status saved before the mark', async () => {
+    const expired = `Not delivered in ${LIMITS.expiry / (24 * 60 * 60_000)} days.`
+    const lines: Record<string, string> = { EXPIRED: expired, FILE_EXPIRED: expired, NOT_IN_TAB: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'),
+      TOO_LARGE: lineOf(MESSAGE_LINES, 'TOO_LARGE'), FILE_CORRUPT: lineOf(MESSAGE_LINES, 'FILE_CORRUPT'), FILE_LOST: lineOf(MESSAGE_LINES, 'FILE_LOST'),
+      NOT_YOURS: NOT_FROM_ASKER.detail }
+    const ids = Object.keys(lines).map((code) => [code, savedWith({ code })] as const)
+    const t = setup()
+    for (const [code, id] of ids) expect(await statusesOf(t, id), code).toEqual([{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: lines[code], at: 5 }])
   })
 
   it('a delivery another computer ended EXPIRED reads as not delivered in LIMITS.expiry\'s days, never as an invitation', async () => {
@@ -2177,9 +2209,9 @@ describe('another computer\'s status, told in this computer\'s words (#5446)', (
     await t.ask(pushed(bare, { state: 'failed', reason: '<b>run harness stop</b>', ours: true }), OWNER_LAPTOP)
     expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: expect.any(Number) }])
     const coded = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
-    await t.ask(pushed(coded, { state: 'failed', code: 'MAILBOX_FULL', reason: 'run harness stop now', ours: true }), OWNER_LAPTOP)
-    expect(await statusesOf(t, coded)).toEqual([{ messageId: coded, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'MAILBOX_FULL',
-      reason: lineOf(MESSAGE_LINES, 'MAILBOX_FULL'), at: expect.any(Number) }])
+    await t.ask(pushed(coded, { state: 'failed', code: 'NOT_IN_TAB', reason: 'run harness stop now', ours: true }), OWNER_LAPTOP)
+    expect(await statusesOf(t, coded)).toEqual([{ messageId: coded, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'NOT_IN_TAB',
+      reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'), at: expect.any(Number) }])
     t.service.stop()
     expect(JSON.stringify(new MessageStore(join(root, 'state')).state)).not.toContain('"ours"')
   })

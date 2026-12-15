@@ -81,8 +81,8 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // This computer's own Harness's code this table does not hold: the core's (INTERNAL, UNSUPPORTED), or an older or
   // newer daemon's that sends no kind this build knows (rpc.ts `refusalOf`). Never "That computer": it is this one.
   own_refused: 'Harness refused it. Try again in a moment.',
-  // A message that waited LIMITS.expiry (messages/model.ts), whichever computer ended it: a delivery's EXPIRED
-  // (`deliveryKindOfCode`), never the shared-tab invitation's.
+  // A message or file that waited LIMITS.expiry (messages/model.ts), whichever computer ended it: a delivery's EXPIRED
+  // and FILE_EXPIRED (`deliveryKindOfCode`), never the shared-tab invitation's.
   delivery_expired: 'Not delivered in {count} days.',
   // messages/service.ts's and sharedTabs.ts's answer to a failure they did not expect
   MESSAGES_UNAVAILABLE: 'Agent Messages are unavailable right now. Nothing was sent.',
@@ -325,11 +325,17 @@ export function kindOfCode(code: string): MessageLineKind {
   return Object.hasOwn(MESSAGE_LINES, code) && !Object.hasOwn(CODE_OF, code) ? code as MessageCodeKind : 'REFUSED'
 }
 
-/** A delivery status's codes whose meaning there is not the code's own line: a delivery's EXPIRED is the days it
- *  waited, where the code's own line is the shared-tab invitation's. */
-const DELIVERY_KIND_OF_CODE: Readonly<Record<string, MessageLineKind>> = { EXPIRED: 'delivery_expired' }
+/** The codes a delivery status is told by, each in a line that reads as why a message was not delivered: those a
+ *  receiving computer sends (EXPIRED, NOT_IN_TAB), and those this computer saved before it marked its own words
+ *  (`ownReason`). A closed list: another computer's code never picks any other line, a consent prompt or "Nothing was
+ *  sent." among them (#5446). A delivery's EXPIRED, and a file's, is the days it waited, where the code's own line is the
+ *  shared-tab invitation's. */
+const DELIVERY_KIND_OF_CODE: Readonly<Record<string, MessageLineKind>> = {
+  EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
+  FILE_CORRUPT: 'FILE_CORRUPT', FILE_LOST: 'FILE_LOST', NOT_YOURS: 'NOT_YOURS',
+}
 
-/** The line a delivery status's code is told in, as another computer sends one: its delivery meaning, else `kindOfCode`. */
-export function deliveryKindOfCode(code: string): MessageLineKind {
-  return Object.hasOwn(DELIVERY_KIND_OF_CODE, code) ? DELIVERY_KIND_OF_CODE[code]! : kindOfCode(code)
+/** The line a delivery status's code is told in, or none for a code outside `DELIVERY_KIND_OF_CODE`. */
+export function deliveryKindOfCode(code: string): MessageLineKind | undefined {
+  return Object.hasOwn(DELIVERY_KIND_OF_CODE, code) ? DELIVERY_KIND_OF_CODE[code] : undefined
 }

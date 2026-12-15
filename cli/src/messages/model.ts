@@ -88,14 +88,15 @@ export const ownReason = (reason: string | undefined): Pick<DeliveryStatus, 'rea
 
 /**
  * What a status tells the person, the one rule wherever one is shown (#5446): a reason this computer wrote, in its own
- * words; else its code's line as a delivery's code is told (`deliveryKindOfCode`); else nothing. So another computer's
- * words, or a reason saved before the `ours` mark, never show: an older one of this computer's own shows its code's line.
- * Of those lines only delivery_expired names a slot, its days.
+ * words; else its code's line as a delivery's code is told (`deliveryKindOfCode`); else, failed, the general refusal;
+ * else nothing. So another computer's words, or a reason saved before the `ours` mark, never show, and its code picks no
+ * line outside the delivery codes'. Of those lines only delivery_expired names a slot, its days.
  */
-export function shownReason(status: Pick<DeliveryStatus, 'reason' | 'ours' | 'code'> | undefined): string | undefined {
+export function shownReason(status: Pick<DeliveryStatus, 'state' | 'reason' | 'ours' | 'code'> | undefined): string | undefined {
   if (status?.ours) return status.reason
   if (!status?.code) return undefined
-  return lineOf(MESSAGE_LINES, deliveryKindOfCode(status.code), { count: EXPIRY_DAYS })
+  const kind = deliveryKindOfCode(status.code) ?? (status.state === 'failed' ? 'REFUSED' : undefined)
+  return kind && lineOf(MESSAGE_LINES, kind, { count: EXPIRY_DAYS })
 }
 
 /** [status] as a window or a command is told it: its reason as `shownReason` gives it, and no `ours`. */

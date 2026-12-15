@@ -5,7 +5,7 @@ import { codeOf, lineOf, shownPart, SHOWN_NAME_MAX } from '../lib/knownLine.js'
 import { refusedLineText } from '../lib/localJsonLimit.js'
 import { errorKind } from '../lib/log.js'
 import { KEYS_LIST } from './keys.js'
-import { codeOfKind, kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { codeOfKind, deliveryKindOfCode, kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { LIMITS, MessageError, NAME_MAX } from './model.js'
 
 describe('the messages lines (#5378)', () => {
@@ -18,6 +18,14 @@ describe('the messages lines (#5378)', () => {
     expect(kindOfCode('NOT_SHARED')).toBe('NOT_SHARED')
     for (const code of ['TOO_LONG', 'id_taken', 'ODD_CODE', 'OUTSIDE-WORDS-5378 <b>x</b>']) expect(kindOfCode(code)).toBe('REFUSED')
     expect(lineOf(MESSAGE_LINES, 'REFUSED')).toBe('That computer refused it.')
+  })
+
+  it('a delivery status\'s code is told only by the delivery codes\' lines, any other by none (#5446)', () => {
+    const delivery = { EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
+      FILE_CORRUPT: 'FILE_CORRUPT', FILE_LOST: 'FILE_LOST', NOT_YOURS: 'NOT_YOURS' }
+    // Every code the table knows, and outside words: only the delivery codes pick a line.
+    const codes = new Set([...Object.keys(MESSAGE_LINES).map((k) => codeOfKind(k as MessageLineKind)), ...Object.keys(MESSAGE_LINES), 'ODD_CODE', '<b>x</b>'])
+    for (const code of codes) expect(deliveryKindOfCode(code), code).toBe(delivery[code as keyof typeof delivery])
   })
 
   it('every slot a line names is one Fill fills (#5378)', () => {
