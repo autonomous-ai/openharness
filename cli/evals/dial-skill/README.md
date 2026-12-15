@@ -1749,7 +1749,8 @@ From `cli/`:
 4. Locked set (the same builder; its cases are not opened): both texts rerun on `flow-climb-test`, labelled `seen`, 36
    cases × 4 reps a text, 144 case-runs, 96 of them two turns, read case by case by `seen.ts`. In a climb flow the
    runner stages a variant folder's own `SKILL.md`, so `v<T>/` holds the hand text's and neither arm takes
-   `--skill-file`.
+   `--skill-file`. Its approved sha predates this family's `lib/stage.ts` and `lib/grade.ts`, which its `harness_paths`
+   list, so its first `seen` pass stops (exit 2) for a person's `--approve-harness` too.
 
    ```sh
    npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant v<S> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
