@@ -47,6 +47,9 @@ const REDACTIONS: [RegExp, string][] = [
 const IMAGE_HASH = /^ELF file SHA256: [0-9a-f]{64}$/
 /** The hour's tails given, per dial, across its sessions; a dial not heard from in an hour is let go. */
 const GIVEN = new Map<string, number[]>()
+/** The dials that greeted in this process: a boot-looping dial of ours sends no frame, and the fleet makes a new session
+ *  for it at each try, so whether it is ours is the dial's, not the session's. One entry a dial, as its log's folder. */
+const GREETED = new Set<string>()
 
 export interface PlainTail { lines: string[]; held: number }
 
@@ -81,6 +84,16 @@ export class DialPlainText {
   flush(): void {
     this.escape = 0
     this.end()
+  }
+
+  /** The dial greeted: its text is ours to keep, in this session and the ones after it. */
+  greeted(): void {
+    GREETED.add(this.dial)
+  }
+
+  /** The dial greeted here, in this session or one before it. */
+  ours(): boolean {
+    return GREETED.has(this.dial)
   }
 
   /** The lines kept since the last call: the link line's count. */

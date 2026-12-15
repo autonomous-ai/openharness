@@ -9024,6 +9024,32 @@ describe('hello capabilities', () => {
       ])
     })
 
+    it('writes the boot loop\'s lines from a new session for a dial that greeted in an earlier one, as the fleet makes one each time', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cable-'))
+      const first = await connect(makeHost(), new DialLog(dir))
+      try {
+        first.port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(first.port.types()).toContain('agents.end'))
+      } finally { await first.session.stop() }
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const log = new DialLog(dir)
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.raw(Buffer.from('Guru Meditation Error: Core  0 panic\'ed (Load access fault)\r\n'))
+        await settle()
+        vi.setSystemTime(Date.now() + 13_000)
+        await vi.waitFor(async () => {
+          await log.flush()
+          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+        }, NEXT_TICKS)
+      } finally { vi.useRealTimers(); await session.stop() }
+      await log.flush()
+      expect(plainLines(log).map((l) => l.replace(/^.*\[daemon\] (\| )?/, ''))).toEqual([
+        'plain text from the dial, last 1 lines:',
+        "Guru Meditation Error: Core  0 panic'ed (Load access fault)",
+      ])
+    })
+
     it('keeps no plain text of a port that never greeted, and none of it reaches the process log', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       const log = tmpLog()

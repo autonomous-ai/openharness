@@ -1660,8 +1660,8 @@ export class CableSession {
   /** The device's own plain lines since the last time, when its bound lets them in: a boot loop's or a panic's, which
    *  come as no frame and were only counted (#5469). Redacted and bounded in DialPlainText. */
   private logPlain(last: boolean): void {
-    // Only a dial of ours that greeted here: another product's port keeps its text to itself.
-    if (!this.everGreeted) { this.plainText = null; return }
+    // Only a dial of ours, which greeted in this process: another product's port keeps its text to itself.
+    if (!this.plain.ours()) { this.plainText = null; return }
     if (last) this.plain.flush()
     const tail = this.plain.take(Date.now())
     if (!tail) return
@@ -1881,6 +1881,7 @@ export class CableSession {
           this.expectedAppFocusEchoUntil = 0
           this.log(`cable: dial ${mac} ${returning ? 'back ' : ''}on fw ${fw} proto ${msg.proto}${hw ? ` hw ${hw}` : ''}${board ? ` board ${board}` : ''}${this.capabilitiesNamed()}`)
           this.dialLog.greeted()
+          this.plain.greeted()
           this.report({ fw })
           // BEFORE the state push, not after: the push reads the selected machine, and for a remote one
           // that means an RPC over a lane this is what re-opens.
