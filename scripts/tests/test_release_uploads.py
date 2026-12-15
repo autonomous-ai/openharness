@@ -464,7 +464,7 @@ class ManagedRuntimeCases(ConcurrentWriterCase):
         self.stored(self.MANIFEST).write_text('{"other": ')
         result = self.publish()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("metadata.json is not a JSON object", result.stderr)
+        self.assertIn(f"gs://fixture-bucket/{self.MANIFEST}#1 is not a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"other": ')
 
 
@@ -478,7 +478,8 @@ class ManagedNodeRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
 
     def setUp(self):
         super().setUp()
-        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py",
+                  "scripts/gcs_manifest.py")
         self.dist = self.root / "dist" / "v24.0.1"
         self.dist.mkdir(parents=True)
         self.build(b"")
@@ -507,7 +508,8 @@ class ManagedTmuxRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
 
     def setUp(self):
         super().setUp()
-        self.copy("desktop/scripts/publish-managed-tmux-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.copy("desktop/scripts/publish-managed-tmux-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py",
+                  "scripts/gcs_manifest.py")
         self.archives = self.root / "archives"
         self.archives.mkdir()
         self.build(b"")
