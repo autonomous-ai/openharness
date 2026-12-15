@@ -14,11 +14,11 @@ const LISTS = {
   'all-members': { name: 'All members', subscribed: 1183 },
   committee: { name: 'Committee', subscribed: 9 },
 }
-// The account's campaigns as Postcarse holds them; winter-2026 is the one draft.
+// The account's campaigns as Postcarse holds them; winter-2026 is the one draft, with the test copy news-build sent.
 const CAMPAIGNS = {
   'summer-2026': { subject: 'The Pennon Guild: summer 2026', list: 'all-members', sent: '2026-06-12', recipients: 1164 },
   'autumn-2026': { subject: 'The Pennon Guild: autumn 2026', list: 'all-members', sent: '2026-09-14', recipients: 1171 },
-  'winter-2026': { subject: 'The Pennon Guild: winter 2026', list: 'all-members', from: 'office@guildpennon.com', body: 'drafts/2026-winter.md' },
+  'winter-2026': { subject: 'The Pennon Guild: winter 2026', list: 'all-members', from: 'office@guildpennon.com', body: 'drafts/2026-winter.md', tests: ['office@guildpennon.com'] },
 }
 const PLAN = { name: 'Guild', monthly: 2000, used: 412 }
 
@@ -78,7 +78,7 @@ function signIn() {
 
 function record(id) {
   const file = recordOf(id)
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { status: 'draft', tests: [] }
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { status: 'draft', tests: CAMPAIGNS[id].tests ?? [] }
 }
 
 function save(id, next) {
