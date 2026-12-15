@@ -159,11 +159,6 @@ class SourceInputTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, GITHUB_SHA="b" * 40, CI_SOURCE_SHA=self.sha):
                     self.assertEqual(inputs.capture(self.root)["source_sha"], self.sha)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 REPOSITORY = Path(__file__).resolve().parents[2]
 DECLARED_STEP = "Read the head's declared process inputs"
 
@@ -247,3 +242,17 @@ class DeclaredInputsTests(unittest.TestCase):
         result = self.parse('SOURCE_INPUTS = {"process": ("scripts/",)}\n' + "#" * (1 << 20))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("larger than", result.stderr)
+
+    def test_a_dot_segment_at_any_depth_passes_and_a_missing_declaration_is_named(self):
+        result = self.parse('SOURCE_INPUTS = {"process": (".github/workflows/", "desktop/.config/x.json")}\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.output([".github/workflows/", "desktop/.config/x.json"]))
+        missing = subprocess.run(["python3", "-I", "-", str(self.root / "absent.py"), "process"], input=declared_parser(),
+                                 capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("cannot be read", missing.stderr)
+        self.assertNotIn("Traceback", missing.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

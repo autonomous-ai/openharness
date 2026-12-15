@@ -171,16 +171,20 @@ jobs:
           import ast, re, sys
           path, scope = sys.argv[1:3]
           MAX_BYTES, MAX_PATHS, MAX_LENGTH = 1 << 20, 64, 200
-          PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/?|\.[A-Za-z0-9_][A-Za-z0-9._-]*/?")
+          # Each segment letters, digits, ".", "_" or "-", never led by "-"; ".", ".." and ".git" are refused below.
+          PATH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*(/[A-Za-z0-9._][A-Za-z0-9._-]*)*/?")
           def refuse(reason):
               sys.exit(f"error: {path}: {reason}; nothing was checked out")
-          with open(path, "rb") as source:
-              text = source.read(MAX_BYTES + 1)
+          try:
+              with open(path, "rb") as source:
+                  text = source.read(MAX_BYTES + 1)
+          except OSError as error:
+              refuse(f"cannot be read ({error.__class__.__name__})")
           if len(text) > MAX_BYTES:
               refuse(f"larger than {MAX_BYTES} bytes")
           try:
               tree = ast.parse(text)
-          except (SyntaxError, ValueError) as error:
+          except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
               refuse(f"does not parse ({error.__class__.__name__})")
           found = [node.value for node in tree.body if isinstance(node, ast.Assign)
                    and [getattr(target, "id", None) for target in node.targets] == ["SOURCE_INPUTS"]]
