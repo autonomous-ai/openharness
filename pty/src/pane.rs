@@ -1927,7 +1927,17 @@ mod windows_tests {
 
     /// Wait until the visible screen contains `needle`; the screen then.
     fn wait_text(pane: &Pane, rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
-        let end = Instant::now() + Duration::from_secs(20);
+        wait_text_within(pane, rx, needle, Duration::from_secs(20))
+    }
+
+    /// [wait_text] with its own bound.
+    fn wait_text_within(
+        pane: &Pane,
+        rx: &Receiver<(String, PaneEvent)>,
+        needle: &str,
+        bound: Duration,
+    ) -> String {
+        let end = Instant::now() + bound;
         loop {
             let (text, _) = pane.capture(None, false);
             if text.contains(needle) {
@@ -2021,6 +2031,34 @@ mod windows_tests {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// What [f]'s panic said.
+    fn panic_text(f: impl FnOnce()) -> String {
+        let err =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("no timeout");
+        err.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+
+    /// A wait that times out says whether the child runs (#5534): a blank pane with a live child is a child
+    /// that has not drawn yet, a blank pane with none is a child that ended without a word.
+    #[test]
+    fn a_timeout_says_whether_the_child_runs() {
+        let (tx, rx) = channel();
+        let pane = Pane::spawn("%11".into(), cmd("set /p x="), 1000, tx).unwrap();
+        let said = panic_text(|| {
+            wait_text_within(&pane, &rx, "never", Duration::from_secs(1));
+        });
+        assert!(said.contains("child alive: true"), "{said}");
+        pane.kill(Duration::from_secs(2));
+
+        let (tx, rx) = channel();
+        let pane = Pane::spawn("%12".into(), cmd("exit 0"), 1000, tx).unwrap();
+        exit_of(&rx);
+        let said = panic_text(|| {
+            wait_text_within(&pane, &rx, "never", Duration::from_secs(1));
+        });
+        assert!(said.contains("child alive: false"), "{said}");
     }
 
     #[test]

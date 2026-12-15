@@ -1804,8 +1804,19 @@ mod windows_tests {
 
     /// [until] on a live pane: a timeout also says whether its child runs and what its screen shows (blank:
     /// nothing reached the pane).
-    fn wait_on(panes: &Panes, pane: &str, what: &str, mut f: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+    fn wait_on(panes: &Panes, pane: &str, what: &str, f: impl FnMut() -> bool) {
+        wait_on_within(panes, pane, what, Duration::from_secs(20), f)
+    }
+
+    /// [wait_on] with its own bound.
+    fn wait_on_within(
+        panes: &Panes,
+        pane: &str,
+        what: &str,
+        bound: Duration,
+        mut f: impl FnMut() -> bool,
+    ) {
+        let end = Instant::now() + bound;
         while !f() {
             if Instant::now() >= end {
                 let root = panes.handle(Op::Inventory).unwrap()["panes"][0]["rootPid"].as_u64();
@@ -1829,6 +1840,26 @@ mod windows_tests {
                 _ => {}
             }
         }
+    }
+
+    /// A wait on a pane that times out says whether its child runs and what it drew (#5534).
+    #[test]
+    fn a_timeout_says_whether_the_child_runs_and_what_it_drew() {
+        let (panes, _n) = table();
+        let pane = create(&panes, "echo drawn& set /p x=", false);
+        wait_on(&panes, &pane, "drawn", || {
+            capture(&panes, &pane).contains("drawn")
+        });
+        let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wait_on_within(&panes, &pane, "never", Duration::from_secs(1), || false)
+        }))
+        .expect_err("no timeout");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("child alive: true"), "{said}");
+        assert!(said.contains("drawn"), "{said}");
+        panes
+            .handle(op(json!({"op": "kill", "pane": pane, "graceMs": 300})))
+            .unwrap();
     }
 
     #[test]
