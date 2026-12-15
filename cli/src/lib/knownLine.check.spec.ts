@@ -46,7 +46,7 @@ const WHY: Record<Rule, string> = {
   'known-line-class': 'Declare a known-line class by name at a module\'s top, so FOLDED can list it.',
   'unlisted-subclass': 'A subclass of a class #5378 has not folded: declare it by name at a module\'s top and list it in NOT_FOLDED with its count.',
   'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
-  'shown-type': 'Shown is made only by shownPart (lib/knownLine.ts): name Shown or Fill, or a type of this file made of them, only to type a parameter, a variable, a property or a return, or in a type of this file it does not export; never in a cast, a satisfies, a type argument, a type parameter or a class\'s heritage, each of which would make one of any string.',
+  'shown-type': 'Shown is made only by shownPart (lib/knownLine.ts): name Shown or Fill only to type a parameter, a variable, a property or a return, never in a cast, a type argument or a type of your own, each of which would make one of any string.',
   'logged-line': 'A messages line\'s parts are for the person\'s screen: a log names its code or kind, never .message, .detail, .fill, lineOf(…), shownLine(…) or the caught error itself.',
 }
 
@@ -517,72 +517,40 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
 
   // Pass 5: Shown is made only by shownPart, its one cast (lib/knownLine.ts). Anywhere else Shown and Fill only type a
   // parameter, a variable, a property or a return, which take a Shown made already. A cast, a satisfies, a type argument
-  // (`id<Shown>('x')`), a type parameter or a class's heritage would make one of any string. A type alias or an
-  // interface made of them is one more such name, held to the same rule: so it stays in its file, unexported, where the
-  // prefilter keeps it for naming Shown or Fill. Out of reach of a syntax check: `as any`, and `as typeof x` of a Shown x.
+  // (`id<Shown>('x')`), a type parameter, a class's heritage, or a type alias or an interface of your own (which a cast
+  // could name in their place) would make one of any string. Out of reach of a syntax check: `as any`, and `as typeof x`
+  // of a Shown x.
   const shownTypes = new Set([`${KNOWN_LINE_MODULE}#Shown`, `${KNOWN_LINE_MODULE}#Fill`])
-  type OwnType = ts.TypeAliasDeclaration | ts.InterfaceDeclaration
-  /** What the reference [ref] types, climbing through types, type members and a function type's parameters: `'typed'`
-   *  for a parameter, a variable, a property or a return, the type alias or interface it is part of, else null. */
-  const typedBy = (ref: ts.Node): 'typed' | OwnType | null => {
+  /** Whether the reference [ref] types a parameter, a variable, a property or a return, climbing through types, type
+   *  literals' members and a function type's parameters. */
+  const typesAValue = (ref: ts.Node): boolean => {
     let node = ref
     for (let up = ref.parent; up; node = up, up = up.parent) {
-      if (ts.isTypeNode(up) || ts.isTypeElement(up)) continue
+      if (ts.isTypeNode(up) || (ts.isTypeElement(up) && ts.isTypeLiteralNode(up.parent))) continue
       if (ts.isParameter(up) && up.type === node) {
         if (ts.isTypeNode(up.parent) || ts.isTypeElement(up.parent)) continue
-        return 'typed'
+        return true
       }
-      if ((ts.isVariableDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isFunctionLike(up)) && up.type === node) return 'typed'
-      if (ts.isHeritageClause(up) && ts.isInterfaceDeclaration(up.parent)) continue
-      if ((ts.isTypeAliasDeclaration(up) && up.type === node) || ts.isInterfaceDeclaration(up)) return up
-      return null
+      return (ts.isVariableDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isFunctionLike(up)) && up.type === node
     }
-    return null
+    return false
   }
-  /** [type]'s name when it is at its module's top and not exported, so every use of it is in its own file. */
-  const ownType = (file: Parsed, type: OwnType): string | null => ts.isSourceFile(type.parent)
-    && !ts.getModifiers(type)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ? `${file.path}#${type.name.text}` : null
-  const shownReferences = (): typeof typeReferences => typeReferences.filter(({ file, name }) => {
+  const shownReferences = typeReferences.filter(({ file, name }) => {
     const origin = originOf(file, name)
     return !!origin && shownTypes.has(keyOf(origin))
   })
-  // The types made of them, to a fixed point: a type made of one made of Shown is one too.
-  for (let grew = true; grew;) {
-    grew = false
-    for (const { file, node } of shownReferences()) {
-      const by = file.path === KNOWN_LINE_MODULE ? null : typedBy(node)
-      const own = by && by !== 'typed' ? ownType(file, by) : null
-      if (own && !shownTypes.has(own)) {
-        shownTypes.add(own)
-        grew = true
-      }
-    }
-  }
   const inShownPart = (node: ts.Node): boolean => {
     for (let up = node.parent; up; up = up.parent) if (ts.isFunctionDeclaration(up) && up.name?.text === 'shownPart') return true
     return false
   }
-  for (const { file, node } of shownReferences()) {
+  for (const { file, node } of shownReferences) {
     if (file.path === KNOWN_LINE_MODULE) {
       // There Shown and Fill are declared, made of each other and exported: only its casts are read.
       let up = node.parent
       while (ts.isTypeNode(up)) up = up.parent
       if ((ts.isAsExpression(up) || ts.isTypeAssertionExpression(up) || ts.isSatisfiesExpression(up)) && !inShownPart(up))
         findings.push({ at: lineAt(file, node), rule: 'shown-type' })
-      continue
-    }
-    const by = typedBy(node)
-    if (by !== 'typed' && !(by && ownType(file, by))) findings.push({ at: lineAt(file, node), rule: 'shown-type' })
-  }
-  // Nor is a type made of them exported by name later.
-  for (const file of files.values()) {
-    for (const statement of file.file.statements) {
-      const names = ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)
-        ? statement.exportClause.elements.map((element) => element.propertyName ?? element.name)
-        : ts.isExportAssignment(statement) && ts.isIdentifier(statement.expression) ? [statement.expression] : []
-      for (const name of names)
-        if (ts.isIdentifier(name) && shownTypes.has(`${file.path}#${name.text}`)) findings.push({ at: lineAt(file, name), rule: 'shown-type' })
-    }
+    } else if (!typesAValue(node)) findings.push({ at: lineAt(file, node), rule: 'shown-type' })
   }
   return { findings, knownLineClasses: knownLineClasses.sort(), constructions, tables: tableSites.size, tableArguments }
 }
@@ -740,8 +708,8 @@ function outsideKnownLine(classes: Readonly<Record<string, { prototype: unknown 
  * - a word: `KnownLine` (`KnownLines` too), `lineOf`, `Shown`, `Fill`, a class of [names] (FOLDED's and NOT_FOLDED's,
  *   which list every known-line class and every subclass of a class not folded yet: an unlisted one, found in a file
  *   naming its base, fails), or a name a kept file gives one in an import or export clause (`import { MessageError as
- *   ME }`, then `export { ME as Oops }`, then `import { Oops }`). A type made of Shown or Fill is used only in its own
- *   file, which names them (the walk's pass 5), so its name is no word;
+ *   ME }`, then `export { ME as Oops }`, then `import { Oops }`). `Shown` and `Fill` are words, as a named import of
+ *   lib/knownLine.ts keeps no file by its target alone;
  * - `export *`;
  * - as a relative target (`'./model.js'`, resolved as the walk resolves it) of anything but an import of named bindings
  *   alone, none of them `default`, which reaches a guarded name only by naming it: a namespace, a default import, an
@@ -848,12 +816,12 @@ describe('the known-line check (#5378)', () => {
 
   it('the text prefilter keeps a file that names Shown or Fill, under another name too (#5378)', () => {
     const sources: Source[] = [
-      { path: 'messages/rpc.ts', text: "import { codeOf, type Fill } from '../lib/knownLine.js'\ntype LineOptions = Fill & { code?: string }\nexport const o = {} as LineOptions" },
+      { path: 'messages/rpc.ts', text: "import { codeOf, type Fill } from '../lib/knownLine.js'\nexport const o = {} as Fill" },
       { path: 'area/again.ts', text: "export { type Shown as Part } from '../lib/knownLine.js'" },
       { path: 'area/use.ts', text: "import type { Part } from './again.js'\nexport const p = 'x' as Part" },
     ]
     expect(walk(prefilter(sources, [], []), []).findings).toEqual([
-      { at: 'messages/rpc.ts:3', rule: 'shown-type' }, { at: 'area/use.ts:2', rule: 'shown-type' }])
+      { at: 'messages/rpc.ts:2', rule: 'shown-type' }, { at: 'area/use.ts:2', rule: 'shown-type' }])
   })
 
   it('the text prefilter keeps a table typed through an alias of KnownLines (#5378)', () => {
@@ -1073,11 +1041,8 @@ describe('the known-line check: Shown, and a line\'s parts never logged (#5378)'
     ['a cast to Fill', "const f = { name: 'x' } as Fill"], ['a cast inside a type', "const f = { name: 'x' } as Partial<Fill>"],
     ['a literal type naming it', "const f = { name: 'x' } as { name: Shown }"], ['a satisfies', 'const f = { count: 1 } satisfies Fill'],
     ['a type argument', "const s = id<Shown>('x')"], ['an instantiation expression', 'const make = id<Shown>'],
-    ['an exported type alias', 'export type S = Shown'], ['an exported interface', 'export interface O extends Fill { code?: string }'],
-    ['a type of this file exported later', 'type O = Fill & { code?: string }; export type { O }'],
-    ['a cast to a type alias of this file', "type S = Shown; const s = 'x' as S"], ['a cast to an interface of this file', "interface O { name: Shown }; const o = { name: 'x' } as O"],
-    ['a cast to a type made of a type of this file', 'type A = Fill; type B = A & { code?: string }; const b = {} as B'],
-    ['a type alias inside a function', "function h() { type S = Shown; return 'x' }"],
+    ['a type alias', 'type S = Shown'], ['an interface', 'interface O extends Fill { code?: string }'], ['a member', 'interface O { name: Shown }'],
+    ['a method\'s parameter in an interface', 'interface O { f(s: Shown): void }'],
     ['a type parameter', 'function g<T extends Fill>(t: T) { return t }'], ['a class\'s heritage', 'class C implements Fill { name = undefined }'],
     ['through a namespace', "const s = 'x' as kl.Shown"], ['under another name', "const s = 'x' as S2"],
   ])('Shown is never made outside shownPart: %s fails (#5378)', (_shape, line) => {
@@ -1085,12 +1050,11 @@ describe('the known-line check: Shown, and a line\'s parts never logged (#5378)'
     expect(walk([file], []).findings).toEqual([{ at: 'area/x.ts:3', rule: 'shown-type' }])
   })
 
-  it('Shown and Fill type a parameter, a variable, a property and a return, and a type of this file; knownLine.ts\'s shownPart casts (#5378)', () => {
+  it('Shown and Fill type a parameter, a variable, a property and a return; knownLine.ts\'s shownPart casts (#5378)', () => {
     const text = "import { shownPart, type Shown, type Fill } from '../lib/knownLine.js'\n"
       + "export const f = (name: Shown, o: Fill & { code?: string }): Fill => ({ name, ...o })\nconst v: { fill: Fill } | null = null\n"
       + "export class C { fill: Fill = {} }\nexport const g = (cb: (s: Shown) => void) => cb(shownPart('x'))\n"
-      // messages/rpc.ts's shape: a type of its own made of Fill, typing parameters and a variable.
-      + 'type LineOptions = Fill & { code?: string }\nconst failed = (options: LineOptions = {}) => options\nlet ended: { options: LineOptions } | null = null'
+      + 'export const h = (o: { make(s: Shown): Fill }) => o'
     expect(walk([{ path: 'area/x.ts', text }], []).findings).toEqual([])
     const own = "declare const SHOWN: unique symbol\nexport type Shown = string & { readonly [SHOWN]: true }\nexport type Fill = { name?: Shown }\n"
       + 'export function shownPart(v: string): Shown { return v as Shown }'

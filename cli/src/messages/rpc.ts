@@ -38,9 +38,6 @@ export interface MessagesLine {
 
 const TIMEOUT_MS = 20_000
 
-/** A line's parts, and the code it is sent under when not its kind's own. */
-type LineOptions = Fill & { code?: string }
-
 /**
  * Lines to a daemon, each carrying many requests: a file's chunks go over one line, not a connection each (#4995). The
  * Unix socket on macOS/Linux; on Windows the daemon's proven pipe (agentClient/daemon.ts `connectSocket` does the same).
@@ -58,10 +55,10 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
     const waiting = new Map<string, { answered: (reply: Record<string, unknown>) => void; failed: (error: MessageError) => void; timer: NodeJS.Timeout }>()
     let line: MessagesLine | null = null
     // The line's own error, kept as its kind and parts: a request asked later fails with the same line, unsent.
-    let ended: { kind: MessageLineKind; options: LineOptions } | null = null
+    let ended: { kind: MessageLineKind; options: Fill & { code?: string } } | null = null
     // Requests go only once the machine is selected: a failure before that is a line that never carried one.
-    const failed = (kind: MessageLineKind, options: LineOptions = {}): MessageError => (line ? new MessageError(kind, options) : new NotSentError(kind, options))
-    const end = (kind: MessageLineKind, options: LineOptions = {}): void => {
+    const failed = (kind: MessageLineKind, options: Fill & { code?: string } = {}): MessageError => (line ? new MessageError(kind, options) : new NotSentError(kind, options))
+    const end = (kind: MessageLineKind, options: Fill & { code?: string } = {}): void => {
       if (ended) return
       ended = { kind, options }
       const error = failed(kind, options)
