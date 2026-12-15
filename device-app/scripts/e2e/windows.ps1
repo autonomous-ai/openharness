@@ -1258,7 +1258,7 @@ function Update-Checks {
   # The first installer could not move the file aside under the hold, which shares no deleting; the second did, once
   # the hold let go, and deleted it after the copy.
   if ((Times-Logged $ASIDE_LINE) -ne 1) {
-    Fail "the second installer, and only it, logs $ASIDE_LINE: $(Times-Logged $ASIDE_LINE) in all"
+    Fail "the second installer, and only it, logs ${ASIDE_LINE}: $(Times-Logged $ASIDE_LINE) in all"
   }
   if (-not (Wait-For { -not (Test-Path -LiteralPath $aside) })) { Fail 'the update leaves no harness-device.exe.old' }
   Ok 'the installed harness-device.exe is 0.0.2, although it was held until 10 s after the second installer started'
