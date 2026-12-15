@@ -42,8 +42,8 @@ import { randomBytes } from 'node:crypto'
 import type { TabFrame, TabKey, TabLink, TabRelay } from '../core/api.js'
 import { b64d, fingerprint, verify } from '../lib/e2ee/core.js'
 import { NO_ANSWER_CODES } from '../lib/accountLine.js'
-import { codeOf } from '../lib/knownLine.js'
-import { kindOfCode, type MessageLineKind } from './messageLines.js'
+import { codeOf, lineOf } from '../lib/knownLine.js'
+import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { MessageError } from './model.js'
 import { NoticeStore } from './noticeStore.js'
 import type { QueuedRequest, RequestStore } from './requestStore.js'
@@ -1376,7 +1376,7 @@ export class SharedTabs {
     const answer = this.deps.answer ?? (async () => { throw new MessageError('UNKNOWN_ACTION') })
     void Promise.resolve().then(() => answer({ sharedTabId: id, from }, payload))
       .catch((error: unknown) => (error instanceof MessageError ? { error: error.code, detail: error.message }
-        : { error: 'MESSAGES_UNAVAILABLE', detail: 'Agent Messages are unavailable on that computer right now.' }))
+        : { error: 'MESSAGES_UNAVAILABLE', detail: lineOf(MESSAGE_LINES, 'MESSAGES_UNAVAILABLE') }))
       .then((reply) => this.serial(async () => {
         const held = this.deps.store.current(id)
         // The tab gone, or the tabs asleep, while the answer was made: there is no session to seal it for.

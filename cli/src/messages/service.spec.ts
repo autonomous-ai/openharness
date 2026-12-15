@@ -1867,7 +1867,12 @@ describe('the roster note and the directory', () => {
     const t = setup()
     const broken = startAgentMessages(fakeCore({ dataDir: root, agents: { live: () => { throw new Error('boom') } } }), { stateDir: join(root, 's2'), inboxRoot: join(root, 'i2') })
     onTestFinished(() => broken.stop())
-    expect(await broken.requests.agent_messages!({ action: 'send', pane: '%1', to: 'a', text: 'b' }, OWNER_LOCAL)).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
+    // Its words are the table's; this computer's own client hears its kind, so it never reads as another's refusal (#5378).
+    expect(await broken.requests.agent_messages!({ action: 'send', pane: '%1', to: 'a', text: 'b' }, OWNER_LOCAL))
+      .toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE, kind: 'MESSAGES_UNAVAILABLE' })
+    expect(MESSAGE_LINES.MESSAGES_UNAVAILABLE).toBe('Agent Messages are unavailable right now. Nothing was sent.')
+    expect(await broken.requests.agent_messages!({ action: 'reply_local', agentId: 'a', text: 'b' }, OWNER_REMOTE))
+      .toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE })
     broken.stop()
     t.service.stop()
   })

@@ -29,7 +29,8 @@ export interface RpcTarget {
   machineId: string
   dataDir?: string
   signal?: AbortSignal
-  /** The machine asked is this computer's own: its daemon is our code, so its refusal's kind and parts are its line. */
+  /** The machine asked is this computer's own: its daemon is our code, so its refusal's kind and parts are its line.
+   *  Honoured only on its local link (`createMessagesLines`). */
   own?: boolean
 }
 export type Rpc = (target: RpcTarget, payload: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>
@@ -76,6 +77,10 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
       waiting.clear()
       if (!line) reject(error)
     }
+    // Whether this line reaches this computer's own daemon: the target says so, and the daemon's `connected` says it is
+    // its own select of this machine (localWsServer.ts answers only that one with `transport: 'local'`). A `connected`
+    // a relay passed on says neither, so a target marked own but reached another way is told by its code (#5378).
+    let own = false
     const opening = setTimeout(() => end('UNCONFIRMED'), timeoutMs)
     const abort = () => end('CANCELLED')
     const unreachable = (error?: unknown): UnreachableKind => (target.dataDir ? unreachableKind({ error, pid: pidIn(target.dataDir) }) : 'daemon_not_running')
@@ -108,6 +113,7 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
           // The relay's reason is kept only as a code (NOT_PAIRED), never as words.
           if (frame.type === 'machine_select_error') { end('MACHINE_UNAVAILABLE', { code: frame.payload?.error }); return }
           if (frame.type === 'connected' && !line) {
+            own = target.own === true && frame.payload?.transport === 'local' && frame.payload?.machineId === target.machineId
             clearTimeout(opening)
             line = opened(socket)
             resolve(line)
@@ -116,7 +122,7 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
           if (request) {
             waiting.delete(frame.payload.requestId)
             clearTimeout(request.timer)
-            if (frame.payload.error) request.failed(refusalOf(frame.payload, target.own === true))
+            if (frame.payload.error) request.failed(refusalOf(frame.payload, own))
             else request.answered(frame.payload)
           }
         } catch { end('INVALID_RESPONSE') }
@@ -140,12 +146,15 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
 
 /** A daemon's refusal, in this computer's words: its `detail` is never shown, and a code that could be words is
  *  `REFUSED`. This computer's own daemon ([own]) is our code, so a kind it names that this table holds is its line, each
- *  part made again; any other daemon's, or a kind this build lacks (a newer daemon's), is told by its code alone (#5378). */
+ *  part made again; any other daemon's, or a kind this build lacks (a newer daemon's), is told by its code alone. A code
+ *  this table does not hold is another computer's general line, or this computer's own: the core's codes and an older
+ *  or newer daemon's come with no kind this build knows, and "That computer refused it." would name another (#5378). */
 export function refusalOf(payload: Record<string, unknown>, own: boolean): RefusedError {
   const code = codeOf(payload.error, 'REFUSED')
   const { kind } = payload
   if (own && typeof kind === 'string' && Object.hasOwn(MESSAGE_LINES, kind)) return new RefusedError(kind as MessageLineKind, { code, ...fillOf(payload.fill) })
-  return new RefusedError(kindOfCode(code), { code })
+  const byCode = kindOfCode(code)
+  return new RefusedError(own && byCode === 'REFUSED' ? 'own_refused' : byCode, { code })
 }
 
 export const openMessagesLine = createMessagesLines()

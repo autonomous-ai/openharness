@@ -42,6 +42,9 @@ afterEach(async () => {
 })
 
 const target = (over: Record<string, unknown> = {}) => ({ port: PORT, machineId: 'm2', dataDir: dir, ...over })
+/** What localWsServer.ts answers a select of this computer itself: the one `connected` an own target is honoured on. */
+const LOCAL_LINK = { type: 'connected', payload: { machineId: 'm2', transport: 'local', localProtocolVersion: 1, e2ee: false } }
+const OWN_REFUSED = 'Harness refused it. Try again in a moment.'
 const answering: Behave = (ws, frame) => {
   if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
   if (frame.type === 'agent_messages') {
@@ -163,7 +166,7 @@ describe('one Agent Messages request through the daemon', () => {
 
   it('this computer\'s own daemon\'s refusal keeps its line, each part made again (#5378)', async () => {
     const refusing = (payload: Record<string, unknown>): Behave => (ws, frame) => {
-      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      if (frame.type === 'machine_select') ws.send(JSON.stringify(LOCAL_LINK))
       else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, detail: 'OUTSIDE-WORDS-5378', ...payload } }))
     }
     const asked = (own: boolean) => messagesRpc(target({ own }), { action: 'send' }).catch((failure: unknown) => failure)
@@ -175,16 +178,60 @@ describe('one Agent Messages request through the daemon', () => {
     expect((own as MessageError).fill).toEqual({ name: 'bob' })
     // Another computer's answer is told by its code alone, whatever kind and parts it says.
     expect(await asked(false)).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'REFUSED', message: 'That computer refused it.', fill: {} })
-    // A newer daemon's kind this CLI lacks: its code's own line, here the general one.
+    // A newer daemon's kind this CLI lacks: its code's own line, here Harness's own general one, never another computer's.
     behave = refusing({ error: 'UNKNOWN_RECIPIENT', kind: 'kind_of_a_newer_daemon', fill: { name: 'bob' } })
-    expect(await asked(true)).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'REFUSED', message: 'That computer refused it.' })
+    expect(await asked(true)).toMatchObject({ code: 'UNKNOWN_RECIPIENT', kind: 'own_refused', message: OWN_REFUSED })
     behave = refusing({ error: 'NOT_SHARED', kind: 'toString', fill: {} })
     expect(await asked(true)).toMatchObject({ code: 'NOT_SHARED', kind: 'NOT_SHARED', message: 'This computer holds no such shared tab.' })
   })
 
+  // A new CLI and an older daemon of this computer, on its local link: a refusal with a code and no kind or parts is
+  // Harness's own, never "That computer refused it." (#5378). The core's own codes come with no kind either.
+  it('this computer\'s older daemon\'s refusal with no kind reads as Harness\'s own, by its code (#5378)', async () => {
+    for (const [error, kind, message] of [
+      ['USAGE', 'own_refused', OWN_REFUSED],
+      ['ODD_CODE', 'own_refused', OWN_REFUSED],
+      ['said <b>x</b>', 'own_refused', OWN_REFUSED],
+      ['INTERNAL', 'own_refused', OWN_REFUSED],
+      ['UNSUPPORTED', 'own_refused', OWN_REFUSED],
+      ['SERVICE_UNAVAILABLE', 'SERVICE_UNAVAILABLE', 'Agent Messages are restarting. Try again in a moment.'],
+      ['MESSAGES_UNAVAILABLE', 'MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now. Nothing was sent.'],
+      ['NOT_SHARED', 'NOT_SHARED', 'This computer holds no such shared tab.'],
+    ]) {
+      behave = (ws, frame) => {
+        if (frame.type === 'machine_select') ws.send(JSON.stringify(LOCAL_LINK))
+        else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error, detail: 'OUTSIDE-WORDS-5378' } }))
+      }
+      const refused = await messagesRpc(target({ own: true }), { action: 'send' }).catch((failure: unknown) => failure)
+      expect(refused, error).toBeInstanceOf(RefusedError)
+      expect(refused, error).toMatchObject({ kind, message })
+      expect((refused as Error).message, error).not.toBe(MESSAGE_LINES.REFUSED)
+    }
+  })
+
+  // Only localWsServer.ts's own select of this computer says `transport: 'local'` with its machine id: a relayed
+  // `connected` (lib/remoteRelay.ts) says neither, so a target marked own but reached another way is told by its code.
+  it('own is honoured only on this computer\'s local link, naming the machine asked (#5378)', async () => {
+    const refusal = { error: 'USAGE', kind: 'send_no_text', fill: {} }
+    for (const [connected, kind] of [
+      [LOCAL_LINK, 'send_no_text'],
+      [{ type: 'connected', payload: {} }, 'REFUSED'],
+      [{ type: 'connected', payload: { machineId: 'm2', e2ee: false } }, 'REFUSED'],
+      [{ type: 'connected', payload: { machineId: 'm2', e2ee: false, relayIsolation: true } }, 'REFUSED'],
+      [{ type: 'connected', payload: { machineId: 'm9', transport: 'local' } }, 'REFUSED'],
+    ] as const) {
+      behave = (ws, frame) => {
+        if (frame.type === 'machine_select') ws.send(JSON.stringify(connected))
+        else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, ...refusal } }))
+      }
+      const refused = await messagesRpc(target({ own: true }), { action: 'send' }).catch((failure: unknown) => failure)
+      expect(refused, JSON.stringify(connected)).toMatchObject({ code: 'USAGE', kind })
+    }
+  })
+
   it('this computer\'s own daemon\'s name is cleaned and cut at 200 in its line (#5378)', async () => {
     behave = (ws, frame) => {
-      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      if (frame.type === 'machine_select') ws.send(JSON.stringify(LOCAL_LINK))
       else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: `‮${'x'.repeat(300)}` } } }))
     }
     const refused = await messagesRpc(target({ own: true }), { action: 'send' }).catch((failure: unknown) => failure) as MessageError

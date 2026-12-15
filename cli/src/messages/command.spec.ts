@@ -4,10 +4,12 @@ import {
   chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
   statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
 import {
   accountTempFolders, formatSent, PANE_COMMAND_CODES, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
   sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
@@ -15,6 +17,7 @@ import {
 import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { LIMITS, MessageError } from './model.js'
 import { lineOf } from '../lib/knownLine.js'
+import { localSocketPath } from '../lib/localSocket.js'
 import { RefusedError, refusalOf, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
@@ -245,6 +248,59 @@ describe('what harness send prints', () => {
     expect(targets.at(-1)).toMatchObject({ own: true })
     expect(await sendCommand(['ev‮il', 'x', '--json'], { ...io, rpc: answering({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'ev‮il' } }) })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "evil" in your account. harness send lists them.' })
+  })
+
+  // Harness's own failures on this computer come with no kind (the service's catch-all, the core's codes when the service
+  // is away) or from an older daemon: each is Harness's line, never "That computer refused it." (#5378).
+  it('harness send says this computer\'s Harness unavailable, restarting or refusing in its own words (#5378)', async () => {
+    const out: string[] = [], err: string[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    const answering = (payload: Record<string, unknown>): Rpc => async (target) => { throw refusalOf(payload, target.own === true) }
+    for (const [error, line] of [
+      ['MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now. Nothing was sent.'],
+      ['SERVICE_UNAVAILABLE', 'Agent Messages are restarting. Try again in a moment.'],
+      ['INTERNAL', 'Harness refused it. Try again in a moment.'],
+      ['UNSUPPORTED', 'Harness refused it. Try again in a moment.'],
+      ['USAGE', 'Harness refused it. Try again in a moment.'],
+    ]) {
+      expect(await sendCommand(['api', 'x'], { ...io, rpc: answering({ error, detail: 'OUTSIDE-WORDS-5378' }) }), error).toBe(1)
+      expect(err.at(-1), error).toBe(line)
+      // An agent reads the code itself: each is one --json passes on.
+      expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: answering({ error }) }), error).toBe(1)
+      expect(JSON.parse(out.at(-1)!), error).toEqual({ error, detail: line })
+    }
+  })
+
+  // A new CLI and this computer's older daemon, which sends a refusal's code with no kind or parts: through the real
+  // line, on this computer's local link as localWsServer.ts answers its own select (#5378).
+  it('harness send hears this computer\'s older daemon\'s refusal with no kind as Harness\'s, never as another computer\'s (#5378)', async () => {
+    const port = 47_000 + Math.floor(Math.random() * 1000)
+    const server = createServer()
+    const wss = new WebSocketServer({ server, path: '/api/local-ws' })
+    let code = ''
+    wss.on('connection', (ws) => ws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString())
+      if (frame.type === 'machine_select') {
+        ws.send(JSON.stringify({ type: 'connected', payload: { machineId: frame.payload.machineId, transport: 'local', localProtocolVersion: 1, e2ee: false } }))
+      } else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: code } }))
+    }))
+    await new Promise<void>((done) => server.listen(localSocketPath(dir, port)!, done))
+    try {
+      const out: string[] = [], err: string[] = []
+      const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port, dataDir: dir }) }
+      // send_no_text's code, which an older daemon sends alone, and a code this CLI has never heard of.
+      for (code of ['USAGE', 'CODE_OF_A_LATER_BUILD']) {
+        expect(await sendCommand(['api', 'x'], io), code).toBe(1)
+        expect(err.at(-1), code).toBe('Harness refused it. Try again in a moment.')
+        expect(await sendCommand(['api', 'x', '--json'], io), code).toBe(1)
+        expect(JSON.parse(out.at(-1)!).detail, code).toBe('Harness refused it. Try again in a moment.')
+      }
+      expect([...out, ...err].join('\n')).not.toContain(MESSAGE_LINES.REFUSED)
+    } finally {
+      for (const client of wss.clients) client.terminate()
+      await new Promise((done) => wss.close(done))
+      await new Promise((done) => server.close(done))
+    }
   })
 
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.

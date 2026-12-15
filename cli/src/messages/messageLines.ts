@@ -19,6 +19,7 @@ export type MessageCodeKind = SharedTabCode
   | 'ACCOUNT_UNAVAILABLE' | 'OWNER_REQUIRED' | 'LOCAL_ONLY' | 'REMOTE_ONLY' | 'SHARES_UNAVAILABLE' | 'INVALID_HARNESS'
   | 'ROSTER_INVALID' | 'NOT_OWNER' | 'SHARE_ID_MISMATCH' | 'PEER_AWAY' | 'SHARED_TABS_UNSUPPORTED' | 'SHARED_ELSEWHERE'
   | 'NOT_IN_TAB' | 'INVALID_KEY' | 'NOT_OUR_MACHINE' | 'OWNER_KEY_MISMATCH' | 'RELAY_TAKEN' | 'DAEMON_TOO_OLD'
+  | 'MESSAGES_UNAVAILABLE' | 'SERVICE_UNAVAILABLE'
 
 /** Each variant's code: the one `--json` and the wire name, and a log line. */
 const CODE_OF = {
@@ -63,7 +64,7 @@ const CODE_OF = {
   roster_newer_here: 'STALE_ROSTER', is_owner_retrust: 'IS_OWNER', not_a_member: 'NOT_SHARED', owner_pane_add: 'OWNER_PANE',
   not_this_machine_add: 'NOT_THIS_MACHINE', machine_away_add: 'MACHINE_AWAY', machine_away_key: 'MACHINE_AWAY',
   is_owner_leave: 'IS_OWNER', too_large_for_tab: 'TOO_LARGE', computer_no_answer: 'UNCONFIRMED',
-  computer_not_in_tab: 'NOT_IN_TAB',
+  computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED',
 } as const satisfies Readonly<Record<string, string>>
 
 /** A line that is a variant of its code's, which `CODE_OF` names. */
@@ -77,6 +78,13 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   ...SHARED_TAB_LINES,
   // Another computer's code this table does not hold (#5378)
   REFUSED: 'That computer refused it.',
+  // This computer's own Harness's code this table does not hold: the core's (INTERNAL, UNSUPPORTED), or an older or
+  // newer daemon's that sends no kind this build knows (rpc.ts `refusalOf`). Never "That computer": it is this one.
+  own_refused: 'Harness refused it. Try again in a moment.',
+  // messages/service.ts's and sharedTabs.ts's answer to a failure they did not expect
+  MESSAGES_UNAVAILABLE: 'Agent Messages are unavailable right now. Nothing was sent.',
+  // The core's while the Agent Messages service is not running: started again on demand (core/serviceLinks.ts).
+  SERVICE_UNAVAILABLE: 'Agent Messages are restarting. Try again in a moment.',
   // lib/github.ts, messages/tasks.ts
   GH_MISSING: 'The GitHub CLI (gh) is not installed on this computer.',
   GH_SIGNED_OUT: 'gh is not signed in on this computer: run `gh auth login`.',

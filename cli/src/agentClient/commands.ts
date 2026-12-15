@@ -30,7 +30,7 @@ import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from './daemon.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
-import { messagesRpc, type Rpc } from '../messages/rpc.js'
+import { messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
 import { PERSON_AGENT_ID, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
 import { TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
@@ -480,7 +480,12 @@ async function accountTarget(s: Setup, o: Opened, name: string): Promise<{ targe
   const answer = await o.daemon.request('agent_messages', { action: 'resolve', name })
   if (answer.error === 'MESSAGES_OFF' || answer.error === 'UNKNOWN_ACTION' || answer.error === 'UNKNOWN_RECIPIENT') return null
   if (typeof answer.error === 'string') {
-    if (typeof answer.detail === 'string') throw new AgentClientError(answer.error, answer.detail)
+    // Its daemon's words are never shown as they came: the line is rebuilt from its kind and parts, as rpc.ts reads
+    // every answer. [o.daemon] is opened for this computer's own machine id, so it is this computer's own (#5378).
+    if (typeof answer.detail === 'string') {
+      const refused = refusalOf(answer, true)
+      throw new AgentClientError(refused.code, refused.message)
+    }
     return null
   }
   const { machineId, agentId } = answer

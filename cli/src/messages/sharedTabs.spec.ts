@@ -2479,7 +2479,7 @@ describe('Agent Messages\' requests between accounts', () => {
     w.bob.deps.answer = async () => { throw new MessageError('MAILBOX_FULL') }
     expect(await ask()).toEqual({ error: 'MAILBOX_FULL', detail: MESSAGE_LINES.MAILBOX_FULL })
     w.bob.deps.answer = async () => { throw new Error('boom') }
-    expect(await ask()).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
+    expect(await ask()).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE })
     // The answer's own `kind` and `rid` never replace the reply's framing.
     w.bob.deps.answer = async () => ({ kind: 'roster', rid: 'other', ok: true })
     expect(await ask()).toEqual({ ok: true })

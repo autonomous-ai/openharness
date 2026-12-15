@@ -648,14 +648,21 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     }
   })
 
+  // As this computer's daemon answers its own client: the code, its line's kind and parts, and a detail never shown as
+  // it came, but rebuilt here by rpc.ts `refusalOf` (#5378).
   it('another account\'s harness is refused with its line', async () => {
-    const { laptop, h } = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    const other = () => ({ error: 'OTHER_ACCOUNT', detail: 'OUTSIDE-WORDS-5378', kind: 'other_account', fill: { name: 'bob/web‮-b0b0' } })
+    const { laptop, h } = account(other)
     expect(await showCommand(['bob/web-b0b0'], h.deps)).toBe(EXIT.failed)
     expect(h.err).toEqual(['bob/web-b0b0 is another account\'s.'])
-    const json = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    const json = account(other)
     expect(await showCommand(['bob/web-b0b0', '--json'], json.h.deps)).toBe(EXIT.failed)
     expect(JSON.parse(json.h.out.join('\n'))).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
     expect(laptop.requests).toEqual([])
+    // An older daemon of this computer, which sends its words with no kind: Harness's own line, never its words.
+    const older = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'OUTSIDE-WORDS-5378' }))
+    expect(await showCommand(['bob/web-b0b0'], older.h.deps)).toBe(EXIT.failed)
+    expect(older.h.err).toEqual([MESSAGE_LINES.own_refused])
   })
 
   it('--machine reads as before', async () => {
