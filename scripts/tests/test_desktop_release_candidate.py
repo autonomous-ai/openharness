@@ -51,7 +51,10 @@ def tree_entry(path, number, kind='tree'):
 TREES = {
     TREE: dict(sha=TREE, truncated=False, tree=[tree_entry('desktop', 1), tree_entry('scripts', 2),
         tree_entry('.github', 3), tree_entry('mobile', 4), tree_entry('installer', 9), tree_entry('pty', 'd'),
-        tree_entry('term', 'e'), tree_entry('tui', 'f'), tree_entry('device-app', 10)]),
+        tree_entry('term', 'e'), tree_entry('tui', 'f'), tree_entry('device-app', 10), tree_entry('cli', 15)]),
+    '15' * 20: dict(sha='15' * 20, truncated=False, tree=[tree_entry('scripts', 16)]),
+    '16' * 20: dict(sha='16' * 20, truncated=False, tree=[tree_entry('lib', 17)]),
+    '17' * 20: dict(sha='17' * 20, truncated=False, tree=[tree_entry('gcs.sh', 18, 'blob')]),
     'f' * 40: dict(sha='f' * 40, truncated=False, tree=[tree_entry('vendor', 0), tree_entry('src', 'c')]),
     '3' * 40: dict(sha='3' * 40, truncated=False, tree=[tree_entry('actions', 5), tree_entry('workflows', 6)]),
     '6' * 40: dict(sha='6' * 40, truncated=False, tree=[tree_entry('release-desktop.yml', 7, 'blob')]),
@@ -159,7 +162,7 @@ class CandidateIdentityTests(unittest.TestCase):
         release_tree = 'd' * 40
         client.trees[release_tree] = copy.deepcopy(client.trees[TREE])
         client.trees[release_tree]['sha'] = release_tree
-        client.trees[release_tree]['tree'].append(tree_entry('cli', 9))
+        client.trees[release_tree]['tree'].append(tree_entry('website', 9))
         release_inputs = candidate.build_inputs(release_tree, lambda sha: client.trees[sha])
         receipt = candidate.find_candidate(client, VERSION, release_inputs, BUCKET, 456)
         self.assertEqual(receipt['source_tree'], TREE)
@@ -213,7 +216,8 @@ class CandidateIdentityTests(unittest.TestCase):
         client = FakeGithub()
         candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
         paths = [path for path in client.calls if path.startswith('git/trees/')]
-        self.assertEqual(len(paths), 8)
+        # The root, then each folder on a build input's path once: cli/scripts/lib holds the macOS upload's gcs.sh.
+        self.assertEqual(len(paths), 11)
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all('?' not in path for path in paths))
 
@@ -389,6 +393,7 @@ class BuildInputTests(unittest.TestCase):
             'tui/src/main.rs': 'terminal interface',
             'device-app/scripts/release-setup.sh': 'pinned Linux signer',
             'device-app/src-tauri/tauri.conf.json': 'pinned update key',
+            'cli/scripts/lib/gcs.sh': "the macOS upload's hash",
         }
         for path, content in self.files.items():
             file = self.root / path
@@ -420,7 +425,7 @@ class BuildInputTests(unittest.TestCase):
 
     def test_every_source_dependency_toolchain_and_packaging_scope_invalidates(self):
         for path in self.files:
-            if path.startswith(('cli/', 'devices/', 'docs/', 'tui/src/')):
+            if path.startswith(('cli/main.ts', 'devices/', 'docs/', 'tui/src/')):
                 continue
             with self.subTest(path=path):
                 before = self.inputs()
