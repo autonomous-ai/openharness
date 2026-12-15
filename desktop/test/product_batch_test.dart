@@ -87,8 +87,8 @@ const _batchDelay = Duration(minutes: 15);
 const _maxReports = 8;
 const _perReport = 32;
 
-/// Where every test's fake clock starts: noon UTC, so no test's span (3 hours
-/// at most) crosses midnight. collector_days is counted once per UTC day, so a
+/// Where every test's fake clock starts: noon UTC, so no test's span (4 hours
+/// 9 minutes at most) crosses midnight. collector_days is counted once per UTC day, so a
 /// test that started at the real now failed near 00:00; a test that crosses
 /// midnight says so with its own start.
 final _start = DateTime.utc(2026, 12, 14, 12);
