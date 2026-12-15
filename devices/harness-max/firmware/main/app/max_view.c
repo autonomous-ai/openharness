@@ -174,6 +174,9 @@
 #define OPEN_H 300
 #define OPEN_ALL_W 1450    // to x 1780, short of the ✕'s touch box
 #define OPEN_ALL_H 330
+#define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
+#define OPEN_EDGE_Y 136    // `Answer in <app>` ends
+#define OPEN_EDGE_H 304
 // The bell, while a card waits, on the Overview and No agents yet: at the app column's foot, level with the cells'
 // chips (#5353's placement C).
 #define BELL_DISC_X ((COLUMN_LINE_X - BELL_DISC) / 2)   // the 72 px disc: a 2 px rim round the card
@@ -1322,6 +1325,7 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_W, OPEN_H, row->id);
     } else {
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_ALL_W, OPEN_ALL_H, row->id);
+        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_EDGE_X, OPEN_EDGE_Y, HT_WIDTH - OPEN_EDGE_X, OPEN_EDGE_H, row->id);
     }
     return next ? next : 1;
 }

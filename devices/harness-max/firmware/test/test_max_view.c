@@ -2436,7 +2436,7 @@ static unsigned dim40(unsigned rgb)
     return r;
 }
 
-// A 440 x 120 button at (1330, y), radius 28: its rim, its fill inset by `edge`, and `label` in SemiBold 34 centred in
+// A 440 x 120 button at (BTN_X, y), radius 28: its rim, its fill inset by `edge`, and `label` in SemiBold 34 centred in
 // it, after the mic glyph (30 px, then 14) when `mic`. Off: every colour at 40 % over the ground.
 static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned ink, const char *label, bool mic, bool on)
 {
@@ -2518,7 +2518,7 @@ static void test_card_two_buttons(void)
     CHECK(max_view_hit(&hits, 600, 300)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1430, 300) == NULL && max_view_hit(&hits, 600, 460) == NULL);
     CHECK(max_view_hit(&hits, 1500, 440) == NULL);
-    CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == ASIDE_X);
+    CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == 1920);
     CHECK(hits.letter_lines == 1);
 
     // No k/N at a total of 1.
@@ -2587,8 +2587,24 @@ static void test_card_close_near_miss(void)
     R[0] = row_of("n3", "a1", "fix-login", "claude", 0, HT_NEED_CARD, "Orca", "Proceed?");
     card_screen(1, 1, 0);
     draw_card(NOW);
-    CHECK(max_view_hit(&hits, 1779, 200)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1780, 200) == NULL);
-    CHECK(max_view_hit(&hits, 1792, 111)->kind == MAX_HIT_NEED_ASIDE && max_view_hit(&hits, 1850, 112) == NULL);
+    // The column under ✕ opens it too, where a long `Answer in <app>` ends: from y 136, 24 px under ✕'s box.
+    CHECK(max_view_hit(&hits, 1779, 200)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1780, 200)->kind == MAX_HIT_NEED_OPEN);
+    CHECK(max_view_hit(&hits, 1919, 230)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1919, 439)->kind == MAX_HIT_NEED_OPEN);
+    CHECK(max_view_hit(&hits, 1792, 111)->kind == MAX_HIT_NEED_ASIDE);
+    for (int x = 1780; x < 1920; x += 4)
+        for (int y = ASIDE_H; y < 136; y++) CHECK(max_view_hit(&hits, x, y) == NULL);
+    CHECK(max_view_hit(&hits, 1850, 136)->kind == MAX_HIT_NEED_OPEN);
+
+    // A sideways swipe anywhere on the card turns k/N: on Reply's and Clarify's right ends under ✕ too.
+    two_buttons_row();
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(hits.band_x0 == 0 && hits.band_x1 == 1920);
+    static const int from[][2] = {{1850, 200}, {1880, 340}, {1600, 200}, {600, 300}};
+    for (int i = 0; i < 4; i++) {
+        const max_touch_t t = max_view_touch(&hits, from[i][0], from[i][1]);
+        CHECK(t.band_x0 <= from[i][0] && from[i][0] < t.band_x1);
+    }
 }
 
 static void test_card_reply_alone(void)
@@ -2626,9 +2642,10 @@ static void test_card_answer_in(void)
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
     check_no_buttons();
     // ✕, then the whole card.
-    CHECK(hits.n == 2);
+    CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n3");
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n3");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n3");
     CHECK(max_view_hit(&hits, 1500, 250)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_NEED_ASIDE);
 
@@ -2657,8 +2674,9 @@ static void test_card_tap_to_open(void)
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
     CHECK(text_run(&mx_sb_34, "Answer in Harness") == NULL);
     check_no_buttons();
-    CHECK(hits.n == 2);
+    CHECK(hits.n == 3);
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n4");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n4");
 }
 
 static void test_card_proceeding(void)
@@ -2671,9 +2689,10 @@ static void test_card_proceeding(void)
     check_no_buttons();
     CHECK(text_run(&mx_rg_30, TAP) == NULL);
     for (int i = 0; i < s.count; i++) CHECK(strncmp(s.runs[i].text, "Answer in", 9));
-    CHECK(hits.n == 2);
+    CHECK(hits.n == 3);
     check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "n5");
     check_card_hit(1, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1450, 330, "n5");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n5");
 }
 
 static void test_card_total(void)
@@ -2870,7 +2889,7 @@ static void test_card_whole_text(void)
     CHECK(hits.letter_lines == 1 && text_at(&mx_rg_36, "Mark it flaky and merge?", 340, L_TOP + lead()) != NULL);
 }
 
-// The glass in x 340..1280, rows y0..y1, holds nothing but the ground.
+// The glass in x 340..340 + L_W, rows y0..y1, holds nothing but the ground.
 static bool clear_rows(int y0, int y1)
 {
     static uint16_t strip[L_W * 80];
