@@ -132,11 +132,13 @@ describe('the connectors service', () => {
       const vault = new Store(join(home, 'connections'), env)
       vault.save('someones-notes', { access_token: 'a', refresh_token: 'r', source: 'dcr', label: 'Someone notes',
         mcp_entry: { url: 'https://notes.example/mcp', headers: {} } })
-      vi.mocked(keepAlive).mockResolvedValueOnce({ 'someones-notes': 'invalid_grant', 'someones-diary': 'invalid_grant' })
+      // keepAlive's {code: message}: a revoked grant's line is grant_gone's words (#5378).
+      const why = 'This account needs to be connected again in Connections.'
+      vi.mocked(keepAlive).mockResolvedValueOnce({ 'someones-notes': why, 'someones-diary': why })
       startConnectors(fakeCore(), emptyPorts(), { env, vault, keepAliveAfter: 5 })
       await vi.advanceTimersByTimeAsync(120_000)
       const lines = () => warn.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[connections] could not keep'))
-      await vi.waitFor(() => expect(lines()).toEqual(Array(2).fill('[connections] could not keep custom signed in: text(13)')))
+      await vi.waitFor(() => expect(lines()).toEqual(Array(2).fill(`[connections] could not keep custom signed in: text(${why.length})`)))
     } finally { warn.mockRestore(); vi.useRealTimers() }
   })
 

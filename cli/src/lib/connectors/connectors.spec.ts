@@ -317,7 +317,7 @@ describe('the bridge', () => {
     fake.revoked = true
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      await expect(refresh(vault, 'sentinel-server', true)).rejects.toThrow('connected again')
+      await expect(refresh(vault, 'sentinel-server', true)).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
       const said = warn.mock.calls.map(([line]) => String(line)).find(line => line.includes('refused to renew'))
       expect(said).toMatch(/^\[connections\] custom: [0-9a-f]{8} refused to renew it/)
       expect(said).not.toMatch(/sentinel/i)
