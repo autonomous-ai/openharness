@@ -7,14 +7,22 @@
 
 #include "cable/cable_link.c"
 
-static int checks;
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
-
 static int64_t now_us = 1000000;
 int64_t esp_timer_get_time(void) { return now_us; }
 esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t *cfg) { (void)cfg; return ESP_OK; }
 esp_err_t usb_serial_jtag_driver_uninstall(void) { return ESP_OK; }
-int usb_serial_jtag_read_bytes(void *b, uint32_t n, TickType_t t) { (void)b; (void)n; (void)t; return 0; }
+// Bytes already in the driver's ring come back at once; with none, the read waits out its timeout on the clock.
+static const uint8_t *ring;
+static size_t ring_len;
+int usb_serial_jtag_read_bytes(void *b, uint32_t n, TickType_t t)
+{
+    if (!ring_len) { now_us += (int64_t)t * 1000; return 0; }
+    const size_t k = ring_len < n ? ring_len : n;
+    memcpy(b, ring, k);
+    ring += k;
+    ring_len -= k;
+    return (int)k;
+}
 
 // The wire: each frame written, and how long the host takes to drain one (a recording holding the port, a host not
 // reading). The time passes on the clock of whichever task wrote.
@@ -51,21 +59,31 @@ TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t m) { (void)m; return NUL
 void vSemaphoreDelete(SemaphoreHandle_t m) { (void)m; }
 void last_words_add(const char *l, size_t n) { (void)l; (void)n; }
 struct host_mutex { int unused; };
-static struct host_mutex a_mutex, a_binary;
-SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &a_mutex; }
+static struct host_mutex tx_mutex, queue_mutex, a_binary;
+static TaskHandle_t tx_holder, queue_holder;
+SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &tx_mutex; }
 SemaphoreHandle_t xSemaphoreCreateBinary(void) { return &a_binary; }
 // Room for an awaited reply: none comes unless a test drains the queue meanwhile; a wait passes its time on the clock.
 static int room_waits;
 static void (*while_waiting)(void);
+static int checks;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
 BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t w)
 {
-    if (m != &a_binary) return pdTRUE;
+    if (m == &tx_mutex) { CHECK(!tx_holder && !queue_holder); tx_holder = current; return pdTRUE; }   // one order
+    if (m == &queue_mutex) { CHECK(!queue_holder); queue_holder = current; return pdTRUE; }
+    CHECK(!queue_holder);   // never wait for room holding the queue
     room_waits++;
     if (while_waiting) { while_waiting(); while_waiting = NULL; return pdTRUE; }
     now_us += (int64_t)w * 1000;
     return pdFALSE;
 }
-BaseType_t xSemaphoreGive(SemaphoreHandle_t m) { (void)m; return pdTRUE; }
+BaseType_t xSemaphoreGive(SemaphoreHandle_t m)
+{
+    if (m == &tx_mutex) { CHECK(tx_holder == current); tx_holder = NULL; }
+    if (m == &queue_mutex) { CHECK(queue_holder == current); queue_holder = NULL; }
+    return pdTRUE;
+}
 static int tx_wakes;
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { if (t == &tx_handle) tx_wakes++; return pdPASS; }
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait) { (void)clear; (void)wait; return 1; }
@@ -295,11 +313,69 @@ static void queue_bounds(void)
     current = &other_handle;
 }
 
+// An update that cannot fit even after every queued update is shed sheds nothing else (review of #5472): the queue
+// holds more awaited replies than the updates' share, so shedding the old refresh would lose both.
+static void update_that_cannot_fit(void)
+{
+    current = &reader_handle;
+    written = 0;
+    const uint32_t shed = cable_link_stats().tx_shed;
+    CHECK(update_text("{\"t\":\"swarms.list\"}"));
+    for (int i = 0; i < TX_UPDATE_SLOTS; i++) CHECK(send_text("{\"t\":\"settings.state\"}"));
+    CHECK(!update_text("{\"t\":\"agents.list\"}"));
+    CHECK(cable_link_stats().tx_shed == shed + 1);            // the new one only
+    drain();
+    CHECK(written == TX_UPDATE_SLOTS + 1 && !strcmp(written_text[0], "{\"t\":\"swarms.list\"}"));
+    // The same for an awaited reply too big for the room the updates hold: they stay, it waits and is dropped.
+    static char big[TX_QUEUE_BYTES - 64];
+    memset(big, ' ', sizeof(big));
+    big[0] = '{'; big[sizeof(big) - 1] = '}';
+    CHECK(send_text("{\"t\":\"settings.state\"}") && update_text("{\"t\":\"swarms.list\"}"));
+    CHECK(cable_link_send(CABLE_TYPE_JSON, (const uint8_t *)big, sizeof(big)));   // fits beside them: no shedding
+    const uint32_t dropped = cable_link_stats().tx_dropped;
+    CHECK(!cable_link_send(CABLE_TYPE_JSON, (const uint8_t *)big, sizeof(big)));
+    CHECK(cable_link_stats().tx_shed == shed + 1 && cable_link_stats().tx_dropped == dropped + 1);
+    written = 0;
+    drain();
+    CHECK(written == 3 && !strcmp(written_text[1], "{\"t\":\"swarms.list\"}"));
+    current = &other_handle;
+}
+
+// The reader's loop as it runs: away 400 ms in its tick (a stalled send, a flash erase) while the tail of a frame lands
+// in the ring. The next read brings it at once and the frame is whole: the loop counts only the reads' own waits.
+static int64_t tick_away_us;
+static void slow_tick(void *ctx) { (void)ctx; now_us += tick_away_us; tick_away_us = 0; }
+static void reader_loop_away(void)
+{
+    current = &reader_handle;
+    s_tick = slow_tick;
+    uint8_t a[1024], chunk[READ_CHUNK];
+    const size_t la = frame(a, 100);
+    const int before = got;
+    const uint32_t expired = cable_link_stats().expired;
+    ring = a; ring_len = 64;
+    tick_away_us = 400 * 1000;
+    reader_turn(chunk);                       // half a frame, then the tick is away 400 ms
+    ring = a + 64; ring_len = la - 64;        // the tail landed meanwhile
+    reader_turn(chunk);
+    CHECK(got == before + 1 && s_decoder.len == 0 && cable_link_stats().expired == expired);
+    // With nothing in the ring, each read waits 100 ms: the partial expires on the third empty one, not before.
+    ring = a; ring_len = 64;
+    reader_turn(chunk);
+    reader_turn(chunk); reader_turn(chunk);
+    CHECK(s_decoder.len == 64);
+    reader_turn(chunk);
+    CHECK(s_decoder.len == 0 && cable_link_stats().expired == expired + 1);
+    s_tick = NULL;
+    current = &other_handle;
+}
+
 // The reader's longest time away from reading, per minute: the measure #5472 asks for.
 static void away_measure(void)
 {
     current = &reader_handle;
-    s_away_window_us = now_us;
+    s_away_window_us = now_us;   // a fresh window: the loop test above was away 400 ms
+    s_away_max_us = 0;
     reader_read_done();
     now_us += 120 * 1000;                     // 120 ms of callbacks and tick
     reader_read_starts();
@@ -318,8 +394,8 @@ int main(void)
     s_cb = on_frame;
     s_reader = &reader_handle;
     s_tx = &tx_handle;
-    s_tx_lock = &a_mutex;
-    s_tx_queue_lock = &a_mutex;
+    s_tx_lock = &tx_mutex;
+    s_tx_queue_lock = &queue_mutex;
     s_tx_room = &a_binary;
     s_running = true;
     cable_decoder_init(&s_decoder);
@@ -327,6 +403,8 @@ int main(void)
     reader_timeout();
     reader_never_waits_on_a_send();
     queue_bounds();
+    update_that_cannot_fit();
+    reader_loop_away();
     away_measure();
 
     printf("test_cable_link: %d checks passed\n", checks);

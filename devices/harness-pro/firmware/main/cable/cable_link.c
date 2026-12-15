@@ -253,20 +253,24 @@ static void reader_read_starts(void)
     }
 }
 
+// One turn of the reader: a read, timed, then its frames and the tick. Split from the loop for the host test.
+static void reader_turn(uint8_t chunk[READ_CHUNK])
+{
+    reader_read_starts();
+    const int64_t start = esp_timer_get_time();
+    const int n = usb_serial_jtag_read_bytes(chunk, READ_CHUNK, pdMS_TO_TICKS(READ_WAIT_MS));
+    reader_read_done();
+    reader_step(chunk, n, esp_timer_get_time() - start);
+    if (s_tick) s_tick(s_ctx);
+}
+
 static void reader_task(void *arg)
 {
     (void)arg;
     s_reader = xTaskGetCurrentTaskHandle();   // from here on this task's sends are queued
     s_away_window_us = esp_timer_get_time();
     uint8_t chunk[READ_CHUNK];
-    while (1) {
-        reader_read_starts();
-        const int64_t start = esp_timer_get_time();
-        const int n = usb_serial_jtag_read_bytes(chunk, sizeof(chunk), pdMS_TO_TICKS(READ_WAIT_MS));
-        reader_read_done();
-        reader_step(chunk, n, esp_timer_get_time() - start);
-        if (s_tick) s_tick(s_ctx);
-    }
+    while (1) reader_turn(chunk);
 }
 
 // ── the reader's send queue ─────────────────────────────────────────────────────────────────────────
@@ -309,13 +313,17 @@ static tx_put_t tx_put(uint8_t type, const uint8_t *payload, size_t len, bool up
     }
     const size_t slots = update ? TX_UPDATE_SLOTS : TX_QUEUE_SLOTS;
     const size_t bytes = update ? TX_QUEUE_BYTES * TX_UPDATE_SLOTS / TX_QUEUE_SLOTS : TX_QUEUE_BYTES;
-    while (s_tx_count >= slots || s_tx_used + len > bytes) {
-        if (!tx_shed_oldest_update()) {
-            if (!update) return TX_FULL;
-            atomic_fetch_add_explicit(&s_tx_shed, 1, memory_order_relaxed);   // nothing older to shed: this one goes
-            return TX_SHED;
-        }
+    // Shed only when shedding helps: with every update gone the awaited replies alone must leave room, or the
+    // updates would be lost for nothing.
+    size_t kept = 0, kept_bytes = 0;
+    for (size_t i = 0; i < s_tx_count; i++)
+        if (!s_tx_q[i].update) { kept++; kept_bytes += s_tx_q[i].len; }
+    if (kept >= slots || kept_bytes + len > bytes) {
+        if (!update) return TX_FULL;
+        atomic_fetch_add_explicit(&s_tx_shed, 1, memory_order_relaxed);   // no room to make: this one goes
+        return TX_SHED;
     }
+    while (s_tx_count >= slots || s_tx_used + len > bytes) tx_shed_oldest_update();
     s_tx_q[s_tx_count++] = (tx_entry_t){ .type = type, .update = update, .len = (uint16_t)len };
     memcpy(s_tx_bytes + s_tx_used, payload, len);
     s_tx_used += len;
