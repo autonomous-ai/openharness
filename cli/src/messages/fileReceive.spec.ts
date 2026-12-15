@@ -198,6 +198,18 @@ describe('the received folder', () => {
     expect(existsSync(join(root, id(26)))).toBe(false)
   })
 
+  it('the received folder\'s limit is told from LIMITS (#5378)', () => {
+    const files = new ReceivedFiles(root)
+    for (let n = 1; n <= 25; n++) files.begin(id(n), lead, big(), always, T0)
+    let refusal: unknown
+    try { files.begin(id(26), lead, big(), always, T0) } catch (error) { refusal = error }
+    expect(refusal).toMatchObject({
+      code: 'RECEIVED_FULL',
+      kind: 'received_full',
+      message: `This computer holds ${LIMITS.receivedBytes / (1024 * 1024)} MB of received files still waiting to be read.`,
+    })
+  })
+
   it('makes room by deleting the oldest files whose messages reached their panes, never one that waits', () => {
     for (let n = 1; n <= 25; n++) left(id(n), 100 - n)
     const waiting = new Set([id(1), id(3)])
