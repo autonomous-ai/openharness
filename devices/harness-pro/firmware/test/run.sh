@@ -158,6 +158,9 @@ cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_sto
 cc "${cc_flags[@]}" -I"$fw/main/sys" -Wframe-larger-than=1024 -c -o "$out/cable_link.o" "$cable/cable_link.c"
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_cable_link" "$here/test_cable_link.c" "$cable/cable_frame.c"
 "$out/test_cable_link"
+# The RAM line and its field measures: each saturates and the longest line fits the cable's log line bound (#5478).
+cc "${cc_flags[@]}" -o "$out/test_ram_line" "$here/test_ram_line.c"
+"$out/test_ram_line"
 
 # fw_update: the OTA receiver over an in-memory partition (host_esp has the esp_ota_ops / partition / sha256 stand-ins;
 # the cable and UI hooks are recorded by the test). Stack-capped like the rest of the cable task's code.
