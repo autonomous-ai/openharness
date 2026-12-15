@@ -144,7 +144,7 @@
 #define CARD_NAME_W 620    // the agent's name; its app's icon and name follow on the same line, at the same size
 #define CARD_APP_GAP 24
 #define CARD_ICON_GAP 12
-#define CARD_ROW_RIGHT 1410   // the name's line and the letter end here, 40 px short of the buttons
+#define CARD_ROW_RIGHT 1410   // the name's line ends here, 40 px short of the touch boxes
 // The card's ✕: 70 % of Talk's 96 px disc, in the corner; its touch box stays at least the 96 px square the old ✕
 // drew, and ends 24 px above Reply's, so a near miss of either hits nothing.
 #define CARD_CLOSE 68
@@ -153,15 +153,14 @@
 #define CARD_CLOSE_HIT_X 1792   // x 1792..1920, y 0..112
 #define CARD_CLOSE_HIT_H 112
 #define LETTER_X 340
-#define LETTER_W (CARD_ROW_RIGHT - LETTER_X)
-#define LETTER_TOP 108     // the letter: nine 40 px rows to y 468
-#define LETTER_LINE 48     // the daemon's line (or a Talk notice) over it, SemiBold 32 in 48 px; then eight rows, to y 476
-#define LETTER_FACE mx_rg_30   // nine lines of it in 40 px rows (#5480; Regular 36 in 48 px rows held six)
+#define LETTER_W (BUTTON_DRAWN_X - 40 - LETTER_X)   // to x 1476, 40 px before the drawn buttons (#5480)
+#define LETTER_TOP 120     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
 #define LETTER_SHOW 4      // a line is drawn once 4 px of it are in the window (ph_need_text.c)
 #define LETTER_FADE 28
 #define BUTTON_X 1450      // the right column, under the ✕: x 1450..1890. The touch box, which keeps its size and the 24 px
 #define BUTTON_W 440       // gaps round it; the button is drawn 70 % of it, centred in it, its label at the Max's
 #define BUTTON_H 120       // smallest full face (#5480)
+#define BUTTON_DRAWN_X (BUTTON_X + (BUTTON_W - BUTTON_DRAWN_W) / 2)   // x 1516: Answer in, Tap to open and k/N centre here
 #define BUTTON_DRAWN_W 308
 #define BUTTON_DRAWN_H 84
 #define BUTTON_R 20
@@ -176,7 +175,7 @@
 #define OPEN_X 330         // the text opens the agent's app; with no buttons the whole card does
 #define OPEN_Y 110
 #define OPEN_W 1090        // to x 1420, 30 px short of the buttons
-#define OPEN_H 370         // to the glass's foot: the letter's ninth row ends at y 468, its eighth under a line at 476
+#define OPEN_H 370         // to the glass's foot, past the letter's seventh row (y 456)
 #define OPEN_ALL_W 1450    // to x 1780, short of the ✕'s touch box
 #define OPEN_ALL_H 370
 #define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
@@ -278,8 +277,8 @@
 #define SHOWN_PAD 24
 
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
-// main/CMakeLists.txt), nine lines of 40 px, eight under a line (#5480).
-_Static_assert(HT_NEEDS_PITCH == 40 && HT_NEEDS_WINDOW == 360 && HT_NEEDS_WINDOW_LINE == 320,
+// main/CMakeLists.txt), seven lines of 48 px, six under a line (#5480).
+_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
@@ -1170,7 +1169,7 @@ static int line_width(const char *t, size_t len)
     char row[HT_TEXT_BYTES];
     memcpy(row, t, len);
     row[len] = 0;
-    return ht_pro_width(&LETTER_FACE, row);
+    return ht_pro_width(&mx_rg_36, row);
 }
 
 // The text in lines as the Pro's ph_need_layout lays its letter out (decision 12: up to 48 lines of its 959 B; past
@@ -1234,7 +1233,7 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
 {
     const int end = ht_needs_scroll_end(n, window);
     const int bottom = top + (n * HT_NEEDS_PITCH < window ? n * HT_NEEDS_PITCH : window);
-    const int lead = (HT_NEEDS_PITCH - LETTER_FACE.height) / 2;   // the face's cell centred in its line
+    const int lead = (HT_NEEDS_PITCH - mx_rg_36.height) / 2;   // the face's cell centred in its line, as v5's 48 px lines
     if (scroll > end) scroll = end;
     for (int i = scroll / HT_NEEDS_PITCH; i < n; i++) {
         const int y = top + i * HT_NEEDS_PITCH - scroll;
@@ -1243,7 +1242,7 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
         char row[HT_TEXT_BYTES];
         memcpy(row, text + lines[i].at, lines[i].len);
         row[lines[i].len] = 0;
-        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &LETTER_FACE, ht_rgb(WORDS), row);
+        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), row);
     }
     if (!end) return;   // every line in the window: nothing to cover or fade
     const uint16_t ground = ht_rgb(GROUND);
@@ -1279,7 +1278,7 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
     const int lines = letter_layout(m, row, &text, laid);
     hits->letter_lines = (int16_t)lines;
-    letter(s, line ? LETTER_TOP + LETTER_LINE : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
+    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
            lines, row->scroll);
     if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
 
@@ -1316,14 +1315,14 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         if (row->kind != HT_NEED_PANE) {
             char answer[sizeof row->where + 16];
             snprintf(answer, sizeof answer, "Answer in %s", row->where);
-            centred(s, BUTTON_X, BUTTON_W, ANSWER_Y, &mx_sb_34, INK, answer);
+            centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, ANSWER_Y, &mx_sb_34, INK, answer);
         }
-        centred(s, BUTTON_X, BUTTON_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
+        centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
     }
     if (n->total >= 2) {
         char kn[24];
         snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-        centred(s, BUTTON_X, BUTTON_W, KN_Y, &mx_sb_30, DIM, kn);
+        centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, KN_Y, &mx_sb_30, DIM, kn);
     }
 
     if (row->act) {

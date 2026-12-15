@@ -42,7 +42,7 @@ python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.tt
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 # needs.c and the card view agree on the letter (needs.h)
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 \
-   -DHT_NEEDS_PITCH=40 -DHT_NEEDS_WINDOW=360 -DHT_NEEDS_WINDOW_LINE=320 \
+   -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=336 -DHT_NEEDS_WINDOW_LINE=288 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
    "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
    "$pro/main/pod/pod_card.c" "$pro/main/pod/pod_apps.c" \

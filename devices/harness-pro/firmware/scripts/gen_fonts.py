@@ -69,9 +69,9 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names
              ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips (the spinner word is the daemon's)
              # counts, details, Reply's quoted line (its ↳)
-             ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),  # and the card's question (#5480)
+             ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
              ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
-             ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap
+             ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
              ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789', CONSOLE_EXTRA),  # the update's percent
              ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
              ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),       # Talk's state word, the Apps card's name
