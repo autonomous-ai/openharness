@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest } from '../testing/agentSettings.js'
 import type { DshInstallProgress } from '../dsh/install.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -31,7 +32,7 @@ describe('the store service', () => {
   it('prepares the release-owned harnesses before answering requests, with no Hachi among them (#5466)', () => {
     // An account whose switch this computer still keeps on changes nothing.
     const dataDir = mkdtempSync(join(tmpdir(), 'store-'))
-    setAgentSettingsForTest(dataDir, { hachi: true })
+    setAgentSettingsForTest(dataDir, { hachi: true } as Partial<AgentSettings>)
     const { deps } = setup({}, dataDir)
     expect(deps.prepare).toHaveBeenCalledExactlyOnceWith()
   })
