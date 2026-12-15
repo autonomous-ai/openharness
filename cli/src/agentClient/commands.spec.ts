@@ -1639,14 +1639,14 @@ describe('harness new, run by an agent', () => {
     expect(new Ledger(ledgerPath(dir)).parentOf({ machineId: 'm', agentId: 'kid' })?.by).toEqual({ machineId: 'm', agentId: 'hachi', name: 'hachi', engine: 'claude' })
   })
 
-  it('refuses a start while agents-start-agents is off to a caller an older release marked Hachi in the ledger', async () => {
+  it.each(['%hachi', '%kid'])('refuses a start while agents-start-agents is off to a caller an older release marked Hachi in the ledger, or one it started (%s)', async (pane) => {
     const d = new FakeDaemon()
     d.frames = [frame('hachi', { engine: 'claude' }), frame('kid')]
     // The line as an older release wrote a start by Hachi, and the settings as its sync left them (#5466).
     new Ledger(ledgerPath(dir)).append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'hachi', name: 'hachi', engine: 'claude', hachi: true } as Starter,
       child: { machineId: 'm', agentId: 'kid', name: 'kid' } })
     setAgentSettingsForTest(dir, { agentsStartAgents: false, hachi: true } as Partial<AgentSettings>)
-    const origin = (await agentOrigin(harness(d, { pane: '%hachi' }).deps))!
+    const origin = (await agentOrigin(harness(d, { pane }).deps))!
     await expect(origin.check()).rejects.toMatchObject({ code: 'TURNED_OFF', message: AGENTS_START_AGENTS_OFF })
   })
 
