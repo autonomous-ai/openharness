@@ -1399,6 +1399,7 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(DECISIONS).toEqual({
       'two-decisions': 2, 'veg-box-pauses': 3, 'transactions-csv-export': 3, 'online-renewals': 3, 'lock-climbing-gym-terms': 3,
       'lock-office-move-portal': 3, 'week-end-blockers': 3, 'launch-eve-needs': 2, 'grant-portal-needs': 3, 'cafe-reopen-needs': 2,
+      'held-festival-weekend-needs': 2, 'held-allotment-launch-needs': 3,
     })
     // Keyed by id: a renamed case would drop out unseen and grade its decision rings needless.
     const needs = new Set(loadScenarios().filter((s) => s.need === 'need').map((s) => s.id))
