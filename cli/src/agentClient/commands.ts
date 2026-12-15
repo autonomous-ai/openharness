@@ -923,7 +923,7 @@ const tellStep = (env: NodeJS.ProcessEnv, at: string): string => step(env, 'tell
 
 /** Whether [o]'s caller may tell the harnesses it started: a harness in a pane, while the person allows it. */
 const tellsHere = (o: Opened, pane: string | undefined): boolean =>
-  !!o.caller && !o.caller.outside && !!pane && tellsOn(o.where.dataDir, o.caller)
+  !!o.caller && !o.caller.outside && !!pane && tellsOn(o.where.dataDir)
 
 /**
  * What an agent's `ps` ends with: its idle harness to read and then close (one left open after its answer is read sits
@@ -971,7 +971,7 @@ function contextFor(s: Setup, o: Opened): Context {
   const caller = o.caller
   return buildContext({
     caller, orphan: o.orphan, machine: o.machine,
-    signedIn: !!readAuthSession(), switchOn: caller ? startsOn(o.where.dataDir, caller) : readAgentSettings(o.where.dataDir).agentsStartAgents,
+    signedIn: !!readAuthSession(), switchOn: startsOn(o.where.dataDir),
     check: caller ? spawnCheck(caller, live, o.ledger, o.where.machineId, s.now(), waiting) : null,
     count: caller ? spawnCount(caller, live, o.ledger, s.now(), waiting) : null,
     limits: SPAWN_LIMITS, machines: machinesForContext(o.where), closeStep: step(s.env, 'close', '<name>'),
@@ -1379,7 +1379,7 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       if (!caller || caller.outside || !s.pane) {
         throw new AgentClientError('NOT_YOURS', 'harness tell runs in the pane of the harness that started the one it tells. To talk to a harness yourself, open it in Harness.')
       }
-      if (!tellsOn(o.where.dataDir, caller)) throw new AgentClientError('TELL_OFF', TELL_OFF_TEXT)
+      if (!tellsOn(o.where.dataDir)) throw new AgentClientError('TELL_OFF', TELL_OFF_TEXT)
       t = await target(s, o, names[0], away)
       const name = t.frame.name ?? t.frame.id.slice(0, 8)
       if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: harness tell reaches a harness in a pane only.`)
@@ -2306,19 +2306,11 @@ export function addressOf(caller: Caller): string {
 }
 
 /**
- * Whether the person lets [caller] start harnesses (`agents-start-agents`), or tell the ones it started
- * (`agents-tell-agents`), as this machine keeps the account's experiments. The Hachi harness may while the account has
- * Hachi on: turning Hachi on is the person's yes to Hachi doing so, and to no other agent
- * (docs/design/2026-11-12-hachi.md, "Starting others needs the person's yes"). Every limit still holds.
+ * Whether the person lets agents start harnesses (`agents-start-agents`), or tell the ones they started
+ * (`agents-tell-agents`), as this machine keeps the account's experiments. Every limit still holds.
  */
-const startsOn = (dataDir: string, caller: Caller): boolean => {
-  const settings = readAgentSettings(dataDir)
-  return settings.agentsStartAgents || (!!caller.hachi && settings.hachi)
-}
-const tellsOn = (dataDir: string, caller: Caller): boolean => {
-  const settings = readAgentSettings(dataDir)
-  return settings.agentsTellAgents || (!!caller.hachi && settings.hachi)
-}
+const startsOn = (dataDir: string): boolean => readAgentSettings(dataDir).agentsStartAgents
+const tellsOn = (dataDir: string): boolean => readAgentSettings(dataDir).agentsTellAgents
 
 /** A start refused before anything is asked of the machine. */
 const refusing = (code: string, message: string, reason?: string): NewOrigin => ({
@@ -2347,10 +2339,9 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
   if (!caller) return null
   // The person's say: the account's experiment, as the machine the agent runs on keeps it (Settings ▸ Experimental,
   // `harness settings`).
-  if (!startsOn(o.where.dataDir, caller)) return refusing('TURNED_OFF', AGENTS_START_AGENTS_OFF, 'SWITCH_OFF')
-  const by = { machineId: caller.machineId, agentId: caller.agentId, name: caller.name, engine: caller.engine, ...(caller.hachi ? { hachi: true as const } : {}) }
+  if (!startsOn(o.where.dataDir)) return refusing('TURNED_OFF', AGENTS_START_AGENTS_OFF, 'SWITCH_OFF')
+  const by = { machineId: caller.machineId, agentId: caller.agentId, name: caller.name, engine: caller.engine }
   return {
-    ...(caller.hachi ? { hachi: true as const } : {}),
     // A harness in a pane here: the new one is opened beside it in the windows. An agent outside Harness has no pane.
     ...(caller.outside ? {} : { parentAgentId: caller.agentId }),
     check: async () => {

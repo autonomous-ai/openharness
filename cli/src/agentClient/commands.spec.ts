@@ -1619,7 +1619,8 @@ describe('harness new, run by an agent', () => {
 
   it('refuses the Hachi harness a start while agents-start-agents is off, whatever the account\'s old hachi says', async () => {
     const d = new FakeDaemon()
-    d.frames = [frame('hachi', { engine: 'claude', dsh: 'autonomous/hachi' })]
+    // The daemon still names the harness's package, which the verbs no longer read.
+    d.frames = [frame('hachi', { engine: 'claude', dsh: 'autonomous/hachi' } as Partial<Frame>)]
     // The settings as an older CLI's sync left them: Hachi's key still on, which lets nothing through any more (#5466).
     const switchOn = (agentsStartAgents: boolean) => setAgentSettingsForTest(dir, { agentsStartAgents, hachi: true } as Partial<AgentSettings>)
     switchOn(false)
@@ -2576,7 +2577,7 @@ describe('harness tell', () => {
 
   it('refuses the Hachi harness a tell while agents-tell-agents is off, whatever the account\'s old hachi says', async () => {
     const d = new FakeDaemon()
-    d.frames = [frame('hachi', { engine: 'claude', dsh: 'autonomous/hachi' }), frame('kid')]
+    d.frames = [frame('hachi', { engine: 'claude', dsh: 'autonomous/hachi' } as Partial<Frame>), frame('kid')]
     const r = told()
     started(new Ledger(ledgerPath(dir)), 'hachi', 'kid')
     // The settings as an older CLI's sync left them (#5466).

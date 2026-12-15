@@ -623,7 +623,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // records it, are looked at again at each look: turned off meanwhile, it is refused at once. Whether the harness
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
-      const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
+      const refusal = tellRefusal({ on: tellOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
       return refusal ? { refused: lineOf(MESSAGE_LINES, refusal.kind) } : null
     }
 
@@ -1173,7 +1173,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!agentId) throw new MessageError('tell_no_name')
     if (!text.trim()) throw new MessageError('tell_no_work')
     if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
-    const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
+    const refusal = tellRefusal({ on: tellOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
     if (refusal) throw new MessageError(refusal.kind)
     const key = `${from.machineId}/${from.agentId}`
     const times = (toldAt.get(key) ?? []).filter((t) => now() - t < LIMITS.window)
