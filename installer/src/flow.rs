@@ -62,7 +62,7 @@ impl Finished {
         }
     }
 
-    /// What the person reads at the end: install.ps1's closing lines, with the app named Tim (#5407).
+    /// What the person reads at the end: install.ps1's closing lines, in the same words.
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match &self.outcome {
@@ -510,7 +510,7 @@ mod tests {
         let finished = go(&mut fake, &mut seen);
         assert_eq!(
             failed(&finished),
-            (Step::Manifest, "The desktop manifest has no Harness desktop app for this computer (win32-x64) yet.")
+            (Step::Manifest, "The desktop manifest has no Tim app for this computer (win32-x64) yet.")
         );
     }
 

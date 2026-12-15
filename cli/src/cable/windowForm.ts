@@ -61,7 +61,7 @@ export class WindowForm {
     if (this.pending) return Promise.resolve(fail('Wait for the current choice.'))
     if (command.op === 'open' && this.form?.id !== command.formId) {
       const focus = this.wiring.focus()
-      if (!focus) return Promise.resolve(fail('Open Harness on this computer.'))
+      if (!focus) return Promise.resolve(fail('Open Tim on this computer.'))
       this.form = { id: command.formId, surface: command.surface ?? 'new', ...focus }
     }
     const form = this.form
@@ -73,13 +73,13 @@ export class WindowForm {
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         if (this.pending?.requestId !== requestId) return
-        this.finish(fail('No reply. Check Harness on desktop.'))
+        this.finish(fail('No reply. Check Tim on desktop.'))
         // Keep the window identity for a read-only state request. Never replay
         // the action and never automatically dismiss an uncertain creation.
       }, timeout)
       this.pending = { form, requestId, command, resolve, timer }
       if (!this.wiring.send(form.connId, { ...command, requestId, expiresAt: Date.now() + timeout })) {
-        this.finish(fail('Open Harness on this computer.'))
+        this.finish(fail('Open Tim on this computer.'))
       }
     })
   }
@@ -126,7 +126,7 @@ export class WindowForm {
   disconnected(connId: string): void {
     if (this.form?.connId !== connId) return
     this.form = undefined
-    this.finish({ ok: false, active: false, error: 'Harness disconnected. Open the picker again.' })
+    this.finish({ ok: false, active: false, error: 'Tim disconnected. Open the picker again.' })
   }
 
   clear(): void {

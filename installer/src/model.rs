@@ -73,8 +73,7 @@ pub enum Step {
 }
 
 impl Step {
-    /// install.ps1's `$step` names, with the app named Tim here (#5407): install.ps1 ships with the CLI and says
-    /// Harness until the CLI renames the app too. Their failure lines are otherwise the same.
+    /// install.ps1's `$step` names: its failure line and this program's say the same.
     pub fn name(self) -> &'static str {
         match self {
             Step::Check => "Checking this computer",
@@ -189,7 +188,7 @@ fn entry(document: &serde_json::Map<String, Value>, key: &'static str) -> Option
 pub fn select_entry(document: &Value, machine: Machine) -> Result<Entry, String> {
     let none = || {
         format!(
-            "The desktop manifest has no Harness desktop app for this computer ({}) yet.",
+            "The desktop manifest has no Tim app for this computer ({}) yet.",
             machine.platform()
         )
     };

@@ -48,7 +48,7 @@ export const AGENTS_FRESH_MS = 1_000
 /** What shared tabs say under a core from before them: the person restarts Harness, and core and master both run the
  *  new build. Without it, a share action under such a core said "try again in a moment" or that the backend could not
  *  be reached, neither of which a moment or the network would ever change. */
-export const CORE_TOO_OLD_TEXT = 'This computer runs an older Harness core than its Agent Messages. Quit and reopen Harness, or run harness stop and then harness start, to restart it and share tabs.'
+export const CORE_TOO_OLD_TEXT = 'This computer runs an older Harness core than its Agent Messages. Quit and reopen Tim, or run harness stop and then harness start, to restart it and share tabs.'
 
 export interface MessagesServiceOptions {
   dataDir: string
