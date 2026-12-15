@@ -155,7 +155,7 @@ The person knows, and wants the row gone without sending the agent anything.
 | Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
-has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
+has it. A wait, a pane question or a pane dialog is hidden from every dial's `needs` until its prompt is over; a new prompt shows
 again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again. The
 prompt stays live in its app or pane, and so does its `question` frame: a round
 dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
