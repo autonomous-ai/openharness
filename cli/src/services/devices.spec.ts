@@ -1904,6 +1904,20 @@ describe('what the windows say, reaching the dial', () => {
       expect(read).toHaveBeenCalledTimes(1)
     })
 
+    // The same turn in the order the core can tell it: its failure as it reads it, its start, steps and end from the recaps
+    // after (#5343). Its sums and tokens are a failed turn's still.
+    it('drops the start reading and the sums of a turn told failed before its start', async () => {
+      const read = readings({ input: 1, cached: 0, output: 1 }, { input: 9, cached: 0, output: 9 })
+      const { port } = start({ readUsage: read })
+      ev(port, { kind: 'error', text: 'boom' })
+      ev(port, { kind: 'turn_started' })
+      ev(port, { kind: 'tool_end', id: 't1', tool: 'Bash', command: 'git commit -m x', isError: false, outputTail: '[main abc] x' })
+      ev(port, { kind: 'done', text: 'done' })
+      await eventually(() => expect(calls('turnDone')).toHaveLength(1))
+      expect(stats()).toEqual([])
+      expect(read).toHaveBeenCalledTimes(1)
+    })
+
     it('keeps a card that follows a delayed done behind it', async () => {
       const { port } = start({ readUsage: readings({ input: 1, cached: 0, output: 1 }, { input: 2, cached: 0, output: 2 }) })
       ev(port, { kind: 'turn_started' })
@@ -12809,6 +12823,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(started()).toEqual([])
             expect(host().failedRows({ needs: false })).toEqual([{ agentId: 'h1', text: 'stream disconnected before completion' }])
           }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // No frame names the turn it is of, so the window bounds the working cards it hides as it bounds the start it takes:
+        // a turn whose end never comes shows working again past QUOTA_TURN_MS, at its next card.
+        it('a working card past QUOTA_TURN_MS shows, its end never told', async () => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await plugged([OLDER], async () => {
+            for (const frame of [failed('stream disconnected before completion'), turnStarted(), processing()]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS)
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(started()).toEqual([])
+            await vi.advanceTimersByTimeAsync(1)
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(started()).toHaveLength(1)
+          }, ['turnError'])
         })
 
         // Bounded: a start that never comes back, or a turn that starts after it with no end between, is the next turn's.
