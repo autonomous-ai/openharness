@@ -15,7 +15,8 @@ priority. The aim is to improve what works, not to replace it.
 
 1. **Need.** The agent cannot, or should not, go on without the person: a decision, a fact, an approval, an action
    outside its reach.
-2. **Absence.** The person is not already with that agent.
+2. **Absence.** The person is not already with that agent. Dropped on 2026-12-15 (Ken, #5489): presence quiets no
+   need (Part 2).
 3. **Once.** One ring per need, gone when the person answers.
 
 Three kinds of signal feed this:
@@ -64,7 +65,8 @@ Done when, on a computer with a dial:
 
 - Goal: the agent says it needs the person every time its turn ends on an ask, on Claude Code and Codex, in sessions
   that hold many other skills.
-- Goal: the dial sounds for that only when the person is not already there.
+- Goal: the dial sounds for that only when the person is not already there. Dropped on 2026-12-15 (Ken, #5489): it
+  sounds whoever is there (Part 2).
 - Goal: both are measured before and after: Claude Code by an eval that resembles real sessions, both engines by
   the field counts.
 - Non-goal: questions, permission asks and failed turns. They ring each time, as today (a question that came through
@@ -77,7 +79,8 @@ Done when, on a computer with a dial:
 - Anti-goal: a model of Harness's, or a watcher, reading turns (decided 2026-11-02 and 2026-11-25).
 - Anti-goal: Harness ringing from the words of an answer. Words may at most make Harness ask the agent to decide
   (Part 5).
-- Anti-goal: a beep at a person who is reading the question on screen.
+- Anti-goal: a beep at a person who is reading the question on screen. Accepted on 2026-12-15 (Ken, #5489) for a
+  need: while the person chats with an agent and it asks back, the dial rings (Part 2).
 - Anti-goal: writing into the person's `CLAUDE.md`, `AGENTS.md` or `config.toml`; a reminder at every prompt; a
   blocked stop at every turn.
 - Anti-goal: an agent that rings for done, for progress, or to offer more work.
@@ -537,12 +540,11 @@ real Codex CLI against the local stub, as Part 7's spike was. On a stop it:
 3. Tells the devices' listener at every such stop, with a new message `nudge`: the engine, the session id and one bit,
    `ask`, whether it found a question (the one bit the nudge already gave away). With `ask` false the devices only
    take the report (below) and the stop goes on. With `ask` true they answer yes or no within 300 ms (no answer is
-   no). Yes only when a dial is attached, the skill is on, and that agent rang no
-   notice in this turn (a card left from an earlier turn does not count: it may be stale), whoever is with it (Ken,
-   2026-12-15, #5489). A turn started by another session's message (a relayed prompt) is no prompt of the person's, for this
-   and for the once rule.
-4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something; if the task cannot go on without them, run `harness device notify` now and end; if
-   nothing is needed from them, end.
+   no). Yes only when a dial is attached, the skill is on, and that agent rang no notice in this turn (a card left
+   from an earlier turn does not count: it may be stale), whoever is with it (Ken, 2026-12-15, #5489). A turn started
+   by another session's message (a relayed prompt) is no prompt of the person's, for this and for the once rule.
+4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something; if
+   the task cannot go on without them, run `harness device notify` now and end; if nothing is needed from them, end.
 
 The agent still judges and still writes the line. Harness only makes it look again.
 
