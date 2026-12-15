@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
-import { ensureBundledCoreHarnesses, ensureBundledDevices, ensureBundledHachi, ensureBundledHarnessMonitor, ensureBundledMemories, ensureBundledModelManager,
-  DEVICES_HARNESS_ID, HACHI_BUILTIN_SOURCE, HACHI_ID, HARNESS_MONITOR_ID, HARNESS_MONITOR_BUILTIN_SOURCE, isHiddenBuiltin, MEMORIES_BUILTIN_SOURCE, MEMORIES_ID,
+import { ensureBundledCoreHarnesses, ensureBundledDevices, ensureBundledHarnessMonitor, ensureBundledMemories, ensureBundledModelManager,
+  DEVICES_HARNESS_ID, HARNESS_MONITOR_ID, HARNESS_MONITOR_BUILTIN_SOURCE, isHiddenBuiltin, MEMORIES_BUILTIN_SOURCE, MEMORIES_ID,
   MODEL_MANAGER_ID, type BundledFiles } from './builtins.js'
 import { dshListRows } from './wire.js'
 import { installedDsh, invalidateInstalledDsh, readInstalledIndex, upsertInstalledRecord } from './installed.js'
@@ -296,34 +296,20 @@ it('ships Memories with the release, adopting the Store copy and never a develop
   expect(ensureBundledMemories({})).toBe(false)
 })
 
-it('ships Hachi as a hidden DSH: its short instructions and the harness skill, from the plugin\'s one copy', async () => {
-  // @ts-expect-error — production build helper is plain ESM without a declaration file
-  const { readHachiBundle } = await import('../../scripts/lib/modelManagerBundle.mjs')
-  const { fileURLToPath } = await import('node:url')
-  const files = readHachiBundle(fileURLToPath(new URL('../../../store/agents/hachi/', import.meta.url))) as BundledFiles
-  // Read on every turn, so it stays cheap (docs/design/2026-11-12-hachi.md, "How it starts").
-  expect(Buffer.byteLength(files['AGENTS.md']!.content)).toBeLessThan(2048)
-  expect(ensureBundledHachi(files)).toBe(true)
-  const installed = installedDsh(HACHI_ID)!
-  expect(installed.source).toBe(HACHI_BUILTIN_SOURCE)
-  expect(installed.manifest.agent?.skills).toEqual(['skills'])
-  expect(readFileSync(join(installed.dir, 'skills/harness/SKILL.md')))
-    .toEqual(readFileSync(new URL('../../../plugins/harness/skills/harness/SKILL.md', import.meta.url)))
-  expect(readFileSync(join(installed.dir, 'AGENTS.md'))).toEqual(readFileSync(new URL('../../../store/agents/hachi/AGENTS.md', import.meta.url)))
-  expect(existsSync(join(installed.dir, 'template', installed.manifest.workspace!.marker!))).toBe(true)
-  // The switch is the only way in: never in the Store's list or New Harness.
+it('keeps an installed Hachi as it was and out of every list: nothing uninstalls it (#5466)', () => {
+  const dir = join(root, 'autonomous', 'hachi')
+  mkdirSync(dir, { recursive: true })
+  for (const [name, file] of Object.entries(coreFiles('autonomous/hachi', 'an earlier release'))) writeFileSync(join(dir, name), file.content)
+  upsertInstalledRecord({ id: 'autonomous/hachi', dir, source: 'builtin:hachi', ref: null, commit: null, revision: 'h1', linked: false, installedAt: 9 })
+  const record = readInstalledIndex().find(row => row.id === 'autonomous/hachi')
+  const installed = installedDsh('autonomous/hachi')!
   expect(isHiddenBuiltin(installed)).toBe(true)
   expect(dshListRows([installed], [])).toEqual([])
-  expect(ensureBundledHachi({})).toBe(false)
-})
-
-it('generates Hachi only while the account\'s hachi switch is on, and keeps it once turned off', () => {
-  vi.stubGlobal('__HACHI_BUNDLE__', JSON.stringify(coreFiles(HACHI_ID)))
-  ensureBundledCoreHarnesses({ hachi: false })
-  expect(installedDsh(HACHI_ID)).toBeUndefined()
-  ensureBundledCoreHarnesses({ hachi: true })
-  expect(installedDsh(HACHI_ID)!.source).toBe(HACHI_BUILTIN_SOURCE)
-  // Off removes nothing: its goals and conversation are there when it is turned on again.
-  ensureBundledCoreHarnesses({ hachi: false })
-  expect(installedDsh(HACHI_ID)).toBeDefined()
+  vi.stubGlobal('__MODEL_MANAGER_BUNDLE__', JSON.stringify(coreFiles(MODEL_MANAGER_ID)))
+  vi.stubGlobal('__DEVICES_BUNDLE__', JSON.stringify(coreFiles(DEVICES_HARNESS_ID)))
+  vi.stubGlobal('__HARNESS_MONITOR_BUNDLE__', JSON.stringify(coreFiles(HARNESS_MONITOR_ID)))
+  vi.stubGlobal('__MEMORIES_BUNDLE__', JSON.stringify(coreFiles(MEMORIES_ID)))
+  expect(ensureBundledCoreHarnesses({ hachi: false })).toBe(true)
+  expect(readInstalledIndex().find(row => row.id === 'autonomous/hachi')).toEqual(record)
+  expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('an earlier release')
 })
