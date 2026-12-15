@@ -35,7 +35,7 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
 #define MAX_BAND_APPS_X1 1920
 #define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
-#define MAX_BAND_CARD_X1 1784
+#define MAX_BAND_CARD_X1 1792   // the card's ✕'s touch box begins here (#5458)
 
 // Clears s to black and draws the screen; hits gets the zones drawn, the swipe band, the screen's kind and the card's
 // letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
