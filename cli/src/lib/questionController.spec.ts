@@ -436,20 +436,67 @@ describe('the watch after a turn ends, and from an attach', () => {
     watcher.stopAll()
   })
   // An engine can draw a dialog inside its turn whose end is read while it still waits (a turn that stops on a limit).
-  it('a question of the turn still waiting as the turn ends stays open through the window and after, until it leaves the pane', async () => {
+  // (i) The race the dialog wins: a poll announced it before the turn's end was read.
+  it('a question of the turn still waiting as the turn ends stays announced through the window and after, with no reads after it', async () => {
     const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
     watcher.start(id)
     pane.view = view
     await vi.advanceTimersByTimeAsync(POLL_MS)
     watcher.linger(id, 'turn')
-    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS * 3)
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
+    expect(await readsIn(60_000)).toBe(0)
     expect(onQuestionGone).not.toHaveBeenCalled()
-    expect(await readsIn(POLL_MS)).toBe(1)
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  // An answer to a kept question can start no turn ("Stop and wait"): it reads one window again to see the dialog go.
+  it('a kept question answered through the daemon after its window is read for one window more, and closed once it leaves', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
+    expect(await readsIn(60_000)).toBe(0)
+    watcher.noteAnswered(id, onQuestion.mock.calls[0][1])
     pane.view = null
     await vi.advanceTimersByTimeAsync(POLL_MS * 2)
     expect(onQuestionGone).toHaveBeenCalledOnce()
+    // The rest of that window is read, and nothing after it.
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS)
     expect(await readsIn(60_000)).toBe(0)
+  })
+  it('a kept question answered through the daemon and still drawn after one window more stays announced, unread', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
+    watcher.noteAnswered(id, onQuestion.mock.calls[0][1])
+    expect(await readsIn(AFTER_TURN_MS + POLL_MS * 2)).toBeGreaterThan(0)
+    expect(await readsIn(60_000)).toBe(0)
+    expect(onQuestionGone).not.toHaveBeenCalled()
     expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  // (ii) Answered by hand in the terminal, not through the daemon, and left drawn: nothing tells it from one waiting.
+  it('a question answered by hand and still drawn as the turn ends stays announced until the next turn, which closes it once two reads find it gone', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
+    pane.view = null
+    expect(await readsIn(60_000)).toBe(0)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    watcher.start(id)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.stopAll()
   })
   it('a question of the turn answered through the daemon and still drawn as the turn ends is closed then, and not announced again', async () => {
     const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
@@ -462,6 +509,46 @@ describe('the watch after a turn ends, and from an attach', () => {
     await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
     expect(await readsIn(60_000)).toBe(0)
     expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  it('a read at the turn\'s end that a poll overlapped, and a turn started over, leaves nothing to hide that turn\'s dialog', async () => {
+    const { watcher, pane, capture, onQuestion, onQuestionGone, id } = watching()
+    const poll = deferred<string | null>(), atEnd = deferred<string | null>()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    capture.mockImplementationOnce(() => poll.promise).mockImplementationOnce(() => atEnd.promise)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    expect(capture).toHaveBeenCalledTimes(3)
+    // The next turn starts while both reads run, with no dialog on the pane; the same one is drawn in it later.
+    pane.view = null
+    watcher.start(id)
+    watcher.noteTurnStart(id)
+    poll.resolve('pane'); atEnd.resolve('pane')
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledTimes(2)
+    watcher.stopAll()
+  })
+  it('an answer to a question that closed is not kept for the same dialog drawn again, still waiting as the turn ends', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.noteAnswered(id, onQuestion.mock.calls[0][1])
+    pane.view = null
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestion).toHaveBeenCalledTimes(2)
+    expect(onQuestion.mock.calls[1][1]).toBe(onQuestion.mock.calls[0][1])
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    watcher.stopAll()
   })
   it('reads the pane once as the turn ends, with no client too, and closes the question when that read fails', async () => {
     const { watcher, pane, state, capture, onQuestionGone, id } = watching()
