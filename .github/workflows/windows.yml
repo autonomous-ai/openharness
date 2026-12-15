@@ -310,7 +310,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      NODE_VERSION: v24.22.3
       CLI_VERSION: 0.0.0-dev.ci${{ github.run_id }}
     steps:
       - uses: actions/checkout@v7
@@ -336,6 +335,9 @@ jobs:
       - name: Fetch Node for Windows, checked against nodejs.org's SHASUMS256.txt
         shell: pwsh
         run: |
+          # The Node the install ships is the runtime pin, the root .node-version (X.Y.Z), as setup-node's above.
+          $env:NODE_VERSION = 'v' + (Get-Content .node-version -Raw).Trim()
+          "NODE_VERSION=$env:NODE_VERSION" >> $env:GITHUB_ENV
           $zip = "node-$env:NODE_VERSION-win-${{ matrix.arch }}.zip"
           Invoke-WebRequest "https://nodejs.org/dist/$env:NODE_VERSION/$zip" -OutFile "$env:RUNNER_TEMP\$zip"
           $sums = (Invoke-WebRequest "https://nodejs.org/dist/$env:NODE_VERSION/SHASUMS256.txt").Content

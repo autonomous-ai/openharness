@@ -804,7 +804,7 @@ def windows_only(path):
         # The host's crate, the terminal it builds on (term/, and the vendored one in tui/vendor/), the serial bridge.
         path.startswith(("pty/", "term/", "tui/vendor/", "serial/", "cli/src/lib/ptyHost", "cli/scripts/windows-ci/"))
         or PurePosixPath(path).name == "install.ps1"
-        # The runtime pin: windows.yml's jobs set up Node from it.
+        # The runtime pin: windows.yml's jobs set up Node from it, and fetch the Windows Node the install ships by it.
         or path in {".github/workflows/windows.yml", "cli/vitest.e2e.windows.config.ts",
                     "cli/scripts/windows-install-manifest.mjs", ".node-version"}
         # The Store's pipe script: check-install.ps1 runs it against the installed daemon.

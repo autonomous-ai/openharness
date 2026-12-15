@@ -14,7 +14,7 @@ PIN_FILE = ".node-version"
 PIN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\n")
 
 # Workflows whose setup-node jobs check out the whole tree before setup-node: each reads the pin file, as many times as
-# it sets up Node, and names no version.
+# it sets up Node, and names the version nowhere but in a copy COPIES lists.
 READ_THE_PIN = {
     ".github/workflows/codex-hook-trust.yml": 1,
     ".github/workflows/release-node-runtime-windows.yml": 1,
@@ -33,9 +33,8 @@ COPIES = (
     (".github/workflows/cli-e2e.yml", r"^  CLI_NODE_VERSION: (\S+)$", 1),
     (".github/workflows/cli-e2e-dial-hosts.yml", r"^  CLI_NODE_VERSION: (\S+)$", 1),
     (".github/workflows/release-device.yml", r"^\s+node-version: (\S+)$", 3),
-    # The Windows runtime's publish input, and the Windows install test's nodejs.org download.
+    # The Windows runtime's publish input: a dispatch form's default cannot read a file.
     (".github/workflows/release-node-runtime-windows.yml", r"^        default: '([^']*)'$", 1),
-    (".github/workflows/windows.yml", r"^      NODE_VERSION: v(\S+)$", 1),
     # The runtime publishers' usage lines.
     ("desktop/scripts/publish-managed-node-runtime.sh", r"publish-managed-node-runtime\.sh (\S+)$", 1),
     ("desktop/scripts/publish-managed-node-runtime.sh", r"<Node version, e\.g\. ([^>]+)>", 1),
@@ -71,6 +70,11 @@ def pin_faults(root):
         found = len(NODE_VERSION_FILE_LINE.findall(text))
         if found != count:
             faults.append(f"{path}: node-version-file: {PIN_FILE} {found} times, not {count}")
+        copies = {match.start(1) for copy, pattern, _ in COPIES if copy == path
+                  for match in re.finditer(pattern, text, re.MULTILINE)}
+        for match in re.finditer(rf"(?<![0-9.]){re.escape(pin)}(?![0-9])", text):
+            if match.start() not in copies:
+                faults.append(f"{path}:{line_of(text, match.start())}: names Node {pin}; a full checkout reads {PIN_FILE}")
     for path, pattern, count in COPIES:
         text = (root / path).read_text(encoding="utf-8")
         matches = list(re.finditer(pattern, text, re.MULTILINE))
@@ -116,6 +120,12 @@ class PinFaultTests(unittest.TestCase):
         self.assertEqual(pin_faults(self.root), [
             f"{path}:{line}: names a Node version; a full checkout reads node-version-file: {PIN_FILE}",
             f"{path}: node-version-file: {PIN_FILE} 1 times, not 2"])
+
+    def test_a_full_checkout_that_names_the_version_elsewhere_fails(self):
+        path = ".github/workflows/windows.yml"
+        line = self.edit(path, "    env:\n", f"    env:\n      NODE_VERSION: v{self.pin}\n")
+        self.assertEqual(pin_faults(self.root), [
+            f"{path}:{line + 1}: names Node {self.pin}; a full checkout reads {PIN_FILE}"])
 
     def test_a_copy_that_changed_its_form_fails(self):
         self.edit("cli/scripts/windows-cli-e2e/fake-cdn.sh", f"NODE_VERSION:-{self.pin}}}", "NODE_VERSION-x}")
