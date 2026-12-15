@@ -18,9 +18,18 @@ import { tells, type Stage } from './testing/neutral.js'
 const seen = vi.hoisted(() => ({ account: '' }))
 
 // Node and npm are software as it ships: no copy of them is made to be left out, nor its first start waited for.
+// Every git here reads a system config with no auto maintenance, which would repack a repo, or the origin a push reached,
+// in a process of its own while it is read (the test below). In the system config, as a push's receive-pack gets no -c;
+// the Command Line Tools' own (the stage's DEVELOPER_DIR) is kept in it.
 vi.mock('node:child_process', async (original) => {
   const child = await original<typeof import('node:child_process')>()
-  const execFileSync = (file: string, args: string[], options: object) => /^\/bin\/cp$|\/node\/bin\/node$/.test(file) ? '' : child.execFileSync(file, args, options)
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const system = join(mkdtempSync(join(tmpdir(), 'git-')), 'gitconfig')
+  writeFileSync(system, '[include]\n\tpath = /Library/Developer/CommandLineTools/usr/share/git-core/gitconfig\n[maintenance]\n\tauto = false\n')
+  const execFileSync = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => /^\/bin\/cp$|\/node\/bin\/node$/.test(file) ? ''
+    : child.execFileSync(file, args, /(^|\/)git$/.test(file) ? { ...options, env: { ...options.env ?? process.env, GIT_CONFIG_SYSTEM: system } } : options)
   return { ...child, execFileSync, default: { ...child, execFileSync } }
 })
 
