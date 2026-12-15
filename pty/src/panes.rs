@@ -2044,7 +2044,10 @@ mod windows_tests {
                 .clone();
             assert_eq!(st["dead"], false, "hold {hold}");
             assert_eq!(st["engineExit"], 7);
-            assert_eq!(st["command"][0], "cmd.exe");
+            assert_eq!(
+                st["command"][2], "/k",
+                "the shell given, not the engine: {st}"
+            );
             // The shell is the pane's child now, alone in a job of its own.
             assert_eq!(job_pids(&panes, &pane).unwrap(), vec![root_pid(&panes)]);
             let history = panes

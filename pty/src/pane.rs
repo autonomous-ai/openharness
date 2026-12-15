@@ -1919,12 +1919,10 @@ mod windows_tests {
         spec(&["cmd.exe", "/d", "/v:on", "/c", script])
     }
 
-    /// What a timeout says of the pane's child: whether it runs, and the sequence number of the last output drawn
-    /// (0: nothing reached the pane).
-    fn child_state(pane: &Pane) -> String {
-        let running = pane.root_pid().is_some_and(alive);
-        let (_, seq) = pane.capture(None, false);
-        format!("child alive: {running}, output seq: {seq}")
+    /// What a timeout says of the pane's child: whether it runs. (ConPTY draws a first frame of its own, so a
+    /// count of output says nothing of the child; the screen does.)
+    fn child_alive(pane: &Pane) -> bool {
+        pane.root_pid().is_some_and(alive)
     }
 
     /// Wait until the visible screen contains `needle`; the screen then.
@@ -1937,8 +1935,8 @@ mod windows_tests {
             }
             assert!(
                 Instant::now() < end,
-                "no {needle:?} in {text:?} ({})",
-                child_state(pane)
+                "no {needle:?} in {text:?} (child alive: {})",
+                child_alive(pane)
             );
             let _ = rx.recv_timeout(Duration::from_millis(100));
         }
@@ -2017,8 +2015,9 @@ mod windows_tests {
             }
             assert!(
                 Instant::now() < end,
-                "no descendant in the job ({})",
-                child_state(pane)
+                "no descendant in the job (child alive: {}, screen: {:?})",
+                child_alive(pane),
+                pane.capture(None, false).0
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -2134,8 +2133,16 @@ mod windows_tests {
     #[test]
     fn a_respawned_child_starts_on_a_cleared_screen_at_the_top_left() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%42".into(), cmd("set /p =first-run PS^> <nul"), 1000, tx).unwrap();
+        // The first child ends mid-line, once its line is on the grid: it waits, and the test ends it.
+        let pane = Pane::spawn(
+            "%42".into(),
+            cmd("set /p =first-run PS^> <nul& set /p x="),
+            1000,
+            tx,
+        )
+        .unwrap();
         wait_text(&pane, &rx, "first-run");
+        terminate(pane.root_pid().unwrap(), 0);
         exit_of(&rx);
         pane.respawn(cmd("echo second-run& set /p x=")).unwrap();
         let text = wait_text(&pane, &rx, "second-run");

@@ -35,7 +35,7 @@ changes, plus what a timeout's message says.
 3. **A respawned child's first line must still start on a cleared screen** after a first child that ended mid-line.
    That needs `set /p =… <nul`, which prints without a line break.
 4. **`job_pids` with ≥ 3 members** needs a grandchild: `start /b cmd /c ping …`, not `start /b ping …`.
-5. **A timeout's message must not hang**: reading `alive` and the sequence number takes no lock that the stalled path
+5. **A timeout's message must not hang**: reading `alive` and the screen takes no lock that the stalled path
    holds. `capture` takes the screen lock, which is free in every test except `a_kill_after…`, and that test never
    times out while holding it.
 
@@ -100,9 +100,10 @@ changes, plus what a timeout's message says.
   grace (≥ 450 ms). A descendant on the pane's console would get CTRL_CLOSE_EVENT and end early, and the assertion
   would fail. That assertion is the check.
 - [ ] **Step 4: A timeout says what the child did.**
-  - `wait_text`'s panic becomes `no {needle:?} in {text:?} (child alive: {alive}, output seq: {seq})`, with `seq` from
-    `pane.capture(None, false).1` and `alive` from `pane.root_pid().map_or(false, alive)`.
-  - `descendants` uses the same suffix in place of `until`'s `timed out: a descendant in the job`.
+  - `wait_text`'s panic becomes `no {needle:?} in {text:?} (child alive: {alive})`, with `alive` from
+    `pane.root_pid().is_some_and(alive)`. It gives no output count, because ConPTY's own first frame counts as
+    output; the screen shows what the child drew.
+  - `descendants` says `no descendant in the job (child alive: {alive}, screen: {text:?})`.
 - [ ] **Step 5: Typecheck where possible.** Run
   `rustup target add x86_64-pc-windows-msvc && cargo check --locked --tests --target x86_64-pc-windows-msvc --manifest-path pty/Cargo.toml`
   on the Mac. If a dependency needs the MSVC toolchain to check, say so and leave it to Task 4's Windows build.

@@ -47,7 +47,7 @@ any terminal. Nothing ships in the CLI.
 ## Goals
 
 - The PTY host's Windows unit tests pass whatever PowerShell's start costs on the runner.
-- A test that times out says what the child did: alive or not, and how many bytes reached the pane.
+- A test that times out says what the child did: alive or not, and what reached the screen.
 
 **Non-goals:**
 - No change to the host (`pane.rs` and `panes.rs` outside their test modules, the vendored ConPTY code), so there are
@@ -63,7 +63,7 @@ any terminal. Nothing ships in the CLI.
    - Read: `set /p`.
    - Sleep: `ping -n N 127.0.0.1 >nul`, or `set /p` where the test asserts the job holds the child alone.
    - Flood: `for /l %i in () do @echo …`.
-   - Descendant outside the console: `start "" /min …`.
+   - Descendant outside the console: `start /min …`.
    - Same-console descendant: `start /b …`.
 
    The 20 s bounds stay.
@@ -81,7 +81,7 @@ any terminal. Nothing ships in the CLI.
   shell handed the pane is a command the test names, and it becomes `cmd.exe` too. The test checks the hand-off, not
   PowerShell, so no test still needs PowerShell. If the build shows one does, it keeps PowerShell and the PR says why.
 - **A timeout says what the child did.** `wait_text` and `until` add, in their message, whether the root pid is alive
-  and the pane's output sequence number (0 = nothing arrived). This is test code only.
+  and what the screen shows. This is test code only.
 - **Red first.** On a Windows machine:
   - Run the unchanged `windows_tests` under load with `COMPlus_ZapDisable=1` in the test process's environment. The
     pane's children inherit it, and PowerShell 5.1 then JITs everything, as on a runner with no native images.
@@ -101,7 +101,7 @@ any terminal. Nothing ships in the CLI.
 
 - Each test's exact `cmd` script. Every test is read again on Windows to check that it still proves its subject:
   CTRL_CLOSE_EVENT, a descendant outside the console, the backed-up output and the job's members.
-- Whether `start "" /min` gives a descendant outside the console on the runner (it has a desktop session). If not,
+- Whether `start /min` gives a descendant outside the console on the runner (it has a desktop session). If not,
   that test alone keeps a PowerShell child, and the PR says why.
 
 ## Open
