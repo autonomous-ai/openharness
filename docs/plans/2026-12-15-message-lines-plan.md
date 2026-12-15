@@ -28,7 +28,7 @@
 3. **Values no slot takes are dropped** (named in "Words that change"): an OS error code, the terminal host's cause, a file's size text, the KiB numbers of a refused frame, the clock time a file fits again, and the person's own path beside the temporary folder.
 4. **"in 10 minutes"** stays written in six lines (`LIMITS.window` beside a `{count}`); `messageLines.spec.ts` fails when `LIMITS.window` is not 10 minutes.
 5. **Copies the table cannot spread** (core files or computed text), each pinned by `messageLines.spec.ts`: `askThePersonFirst`'s three off lines, `LocalPathRefused`'s two flag lines, `refusedLineText(undefined)`.
-6. **The design's peer list** holds two of our own: `refusal.message` (service.ts:1171, 1220: tell.ts and replyLocal.ts's refusals) and `ended.message` (rpc.ts:75: this line's own error). Their words stay. It misses one outside text: **lib/github.ts:35**, gh's stderr, which becomes `gh failed.`.
+6. **The design's peer list** holds two of our own: `refusal.message` (service.ts:1171, 1220: tell.ts and replyLocal.ts's refusals) and `ended.message` (rpc.ts:75: this line's own error). Their words stay. It misses one outside text: **lib/github.ts:35**, gh's stderr, which becomes the leader's line ("Leader's go", 3): `gh failed (exit {count}). Run the same gh command yourself to see why.`, or with no exit code `gh failed. Run the same gh command yourself to see why.`
 
 ## Review Focus
 
@@ -46,8 +46,8 @@
 
 Each site, `line kind {slots}`. ★ = another program's words today: code only, our line by `kindOfCode(code)`, `REFUSED` (the general line) for a code the table does not hold.
 
-- **lib/github.ts** (Task 8): 29 `GH_MISSING` · 30 `GH_SIGNED_OUT` · 31 `gh_rate_limited` · 33 `gh_too_much` · 34 `gh_timeout` · 35 `GH_FAILED` ★ (gh's stderr, dropped).
-- **messages/command.ts** (Task 4): 220 `FILE_READER_OLD` (readerOld: the cause dropped) · 229 `text_file_missing {path}` | `text_file_outside {path: the folder}` | `text_file_outside_unnamed` · 249 `file_unreadable {path}` · 250 `not_a_file {path}` · 251 `file_not_in_tmp {path: the folder}` | `file_not_in_tmp_unnamed` · 254 `file_too_large_path {path, count: LIMITS.fileBytes / MiB}` · 267, 270, 272, 280 `send_usage {count: LIMITS.fileBytes / MiB}` · 276 `file_flag_off_computer` | `text_file_flag_off_computer` · 470 `INVALID_RESPONSE`.
+- **lib/github.ts** (Task 8): 29 `GH_MISSING` · 30 `GH_SIGNED_OUT` · 31 `gh_rate_limited` · 33 `gh_too_much` · 34 `gh_timeout` · 35 `gh_failed_exit {count: gh's exit code}` | `GH_FAILED` ★ (gh's stderr, dropped).
+- **messages/command.ts** (Task 4): 220 `FILE_READER_OLD` (readerOld: the cause dropped) · 229 `text_file_missing {path}` | `text_file_outside {folder, path}` | `text_file_outside_unnamed {path}` · 249 `file_unreadable {path}` · 250 `not_a_file {path}` · 251 `file_not_in_tmp {folder, path}` | `file_not_in_tmp_unnamed {path}` · 254 `file_too_large_path {path, count: LIMITS.fileBytes / MiB}` · 267, 270, 272, 280 `send_usage {count: LIMITS.fileBytes / MiB}` · 276 `file_flag_off_computer` | `text_file_flag_off_computer` · 470 `INVALID_RESPONSE`.
 - **messages/keysCommand.ts** (Task 4): 29, 33 `keys_usage {count: KEYS_LIMITS.perCommand}`.
 - **messages/rpc.ts** (Task 3): 58 ×2 `failed(kind, options)`, whose callers give `UNCONFIRMED`, `CANCELLED`, `daemon_not_running` | `daemon_sandboxed` | `daemon_start_outside`, `REQUEST_TOO_LARGE` (close 1009, and `frame_too_large`: its numbers dropped), `NO_PEER_LINK`, `DISCONNECTED`, `MACHINE_UNAVAILABLE {code: the frame's error}`, `INVALID_RESPONSE` · 75 the ended line's own kind and options · 80 `UNCONFIRMED` · 110 ★ `RefusedError(kindOfCode(code), { code })` (Task 14: this computer's own daemon by its kind and parts).
 - **messages/keySend.ts** (Task 5): 102 `keysError(code, said)` (moves to keys.ts) · 111 `keys_unknown_pane` · 113, 133 `MESSAGES_OFF` · 123 `ambiguousRecipient(name, found)` → `ambiguous_recipient {name, names}` · 182 `keysError(result.error, …)` (our words, by code; the recorded line is the error's message).
@@ -81,7 +81,8 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   gh_rate_limited: 'GitHub is limiting this computer\'s requests. Try again in a minute.',            // → RATE_LIMITED
   gh_too_much: 'GitHub returned too many or too large results.',                                     // → GH_FAILED
   gh_timeout: 'GitHub did not answer in time.',                                                      // → TIMEOUT
-  GH_FAILED: 'gh failed.',
+  gh_failed_exit: 'gh failed (exit {count}). Run the same gh command yourself to see why.',            // → GH_FAILED
+  GH_FAILED: 'gh failed. Run the same gh command yourself to see why.',
   gh_unreadable: 'gh answered with something Harness cannot read.',                                  // → GH_FAILED
   not_a_shared_tab: 'That is not a shared tab.',                                                     // → NOT_SHARED
   // messages/command.ts, messages/keysCommand.ts
@@ -97,12 +98,12 @@ Use --json for structured output.`,                                             
   text_file_flag_off_computer: '--text-file must be a full path on this computer.',                  // → USAGE
   FILE_READER_OLD: 'This computer\'s terminal host could not read the file for harness send. Update Harness, then send again.',
   text_file_missing: 'There is no file at {path}.',                                                  // → TEXT_FILE
-  text_file_outside: 'Write the message to a file in the temporary folder ({path}) first.',          // → TEXT_FILE
-  text_file_outside_unnamed: 'Write the message to a file in the temporary folder first.',           // → TEXT_FILE
+  text_file_outside: 'Write the message to a file in the temporary folder ({folder}) first; {path} is not one.', // → TEXT_FILE
+  text_file_outside_unnamed: 'Write the message to a file in the temporary folder first; {path} is not one.',     // → TEXT_FILE
   file_unreadable: 'Harness could not read {path}.',                                                 // → FILE_UNREADABLE
   not_a_file: '{path} is not a file. Send one file; zip a folder first.',                            // → NOT_A_FILE
-  file_not_in_tmp: 'Copy the file to the temporary folder ({path}) first.',                          // → FILE_NOT_IN_TMP
-  file_not_in_tmp_unnamed: 'Copy the file to the temporary folder first.',                           // → FILE_NOT_IN_TMP
+  file_not_in_tmp: 'Copy the file to the temporary folder ({folder}) first; {path} is not in it.',  // → FILE_NOT_IN_TMP
+  file_not_in_tmp_unnamed: 'Copy the file to the temporary folder first; {path} is not in it.',      // → FILE_NOT_IN_TMP
   file_too_large_path: '{path} is over {count} MB, the most a file sent holds.',                     // → FILE_TOO_LARGE
   INVALID_RESPONSE: 'The daemon answered something that is not a message reply.',
   // messages/rpc.ts
@@ -280,7 +281,7 @@ Use --json for structured output.`,                                             
 }
 ```
 
-`<…>` marks text to paste whole (`send_usage`, `messages_off_not_sent`): Task 2's spec pins both. 200 kinds; 185 written here, 15 by the two spreads.
+`<…>` marks text to paste whole (`send_usage`, `messages_off_not_sent`): Task 2's spec pins both. 201 kinds; 186 written here, 15 by the two spreads.
 
 `lib/unreachable.ts` (Task 2): `UNREACHABLE_LINES: KnownLines<UnreachableKind>` holds its three constants' words verbatim (`daemon_not_running` = `NOT_RUNNING`, `daemon_sandboxed` = `SANDBOXED`, `daemon_start_outside` = `START_OUTSIDE`); the three exports become `lineOf(UNREACHABLE_LINES, …)` reads, `unreachableText(e)` becomes `lineOf(UNREACHABLE_LINES, unreachableKind(e))`.
 
@@ -288,19 +289,20 @@ Use --json for structured output.`,                                             
 
 | base site | before | after |
 |---|---|---|
-| lib/github.ts:35 ★ | gh's stderr, cleaned, 200 characters, or `gh failed.` | `gh failed.` |
+| lib/github.ts:35 ★ | gh's stderr, cleaned, 200 characters, or `gh failed.` | `gh failed (exit {count}). Run the same gh command yourself to see why.`; with no exit code `gh failed. Run the same gh command yourself to see why.` |
 | command.ts:220 | `…for harness send ({cause}). Update Harness, then send again.` | `…for harness send. Update Harness, then send again.` |
-| command.ts:229 (outside) | `Write the message to a file in the temporary folder ({folder}) first; {path} is not one.` | `Write the message to a file in the temporary folder ({path}) first.` (no folder: `…folder first.`) |
+| command.ts:229 (outside) | `Write the message to a file in the temporary folder ({folder}) first; {path} is not one.` | unchanged: `{folder}` and `{path}` both kept, each cleaned and capped (no folder: `…folder first; {path} is not one.`) |
 | command.ts:249 | `Harness could not read {path} ({OS code}).` | `Harness could not read {path}.` |
-| command.ts:251 | `Copy the file to the temporary folder ({folder}) first; {path} is not in it.` | `Copy the file to the temporary folder ({path}) first.` (no folder: `…folder first.`) |
+| command.ts:251 | `Copy the file to the temporary folder ({folder}) first; {path} is not in it.` | unchanged: `{folder}` and `{path}` both kept, each cleaned and capped (no folder: `…folder first; {path} is not in it.`) |
 | command.ts:254 | `{path} is {21.3 MB}; a file sent holds at most 20 MB.` | `{path} is over {count} MB, the most a file sent holds.` |
 | rpc.ts:58 (`frame_too_large`) | `A request on this line was {N} KiB, and Harness takes at most {M} KiB in one: …` | `REQUEST_TOO_LARGE` (no numbers) |
 | rpc.ts:110 ★ | the other daemon's `detail` | `kindOfCode(code)`'s line; an unknown code `That computer refused it.` (Task 14: this computer's own daemon keeps its line) |
 | service.ts:1596 | `…This file fits again at {HH:MM} (in {N} min).` | `…This file fits again in {wait} min.` |
 | service.ts:1686 ★ | another account's `detail`, cleaned, 300, or `refused` | `kindOfCode(code)`'s line |
 | sharedTabs.ts:393 ★, :957 ★ | the other machine's `message` | `kindOfCode(code)`'s line |
+| accountNames.ts `ambiguousText` | `"{name}" could be A, B, … or N more.`, at most 6 names, each as it came | at most 10 names, each cleaned and cut at 80, then `…and N more` |
 
-Parts now cleaned (Cc, Cf, U+2028, U+2029 out) and capped, same words for an ordinary value: every `{path}` (command.ts; before, raw), every `{name}` (cut at 200), `{names}` (cut at 1024). Readers whose words follow the table: service.ts:1730, :2014; agentClient/commands.ts:1271, :1391 for another computer.
+Parts now cleaned (Cc, Cf, U+2028, U+2029 out) and capped, same words for an ordinary value: every `{path}` and `{folder}` (command.ts; before, raw), every `{name}` (cut at 200), `{names}` (cut at 1024). Readers whose words follow the table: service.ts:1730, :2014; agentClient/commands.ts:1271, :1391 for another computer.
 
 ## The log rule (checkable)
 
@@ -532,7 +534,7 @@ it('a messages line keeps its code for the log, never its parts (#5378)', () => 
 
 **Interfaces:** `ghError` returns kinds; `CORE_TOO_OLD_TEXT = lineOf(MESSAGE_LINES, 'DAEMON_TOO_OLD')` (messagesProcess.ts:117 keeps it).
 
-- [ ] **Step 1: Write the failing test:** replace `'any other failure is GH_FAILED with the first 200 characters of stderr, cleaned'` with `'any other failure is GH_FAILED, never gh\'s own words (#5378)'`: stderr `` `\x1b[31m${OUTSIDE}` `` gives `GH_FAILED: gh failed.`, as do `''`, no stderr and `undefined`.
+- [ ] **Step 1: Write the failing test:** replace `'any other failure is GH_FAILED with the first 200 characters of stderr, cleaned'` with `'any other failure is GH_FAILED, never gh\'s own words: its exit code when it has one (#5378)'`: an exit code with stderr `` `\x1b[31m${OUTSIDE}` ``, `''` or none gives `GH_FAILED`, kind `gh_failed_exit`, `gh failed (exit {count}). Run the same gh command yourself to see why.`; no exit code (a signal, a spawn error, `undefined`) gives `GH_FAILED: gh failed. Run the same gh command yourself to see why.`.
 - [ ] **Step 2: Run, expect fail** — `npx vitest run src/messages/tasks.spec.ts src/services/messagesProcess.spec.ts`.
 - [ ] **Step 3: Implement** the sites (github.ts drops `cleanText` once unused).
 - [ ] **Step 4: Run, expect pass** — the same specs, then `npm run typecheck`.
@@ -732,3 +734,22 @@ Code starts after #5425 merges (Task 1, Step 0 rebases onto it).
   - The joined list is built so that it never needs `SHOWN_LONG_MAX` to cut it: 10 × 80 characters plus separators is under 1024. The `…and N more` tail therefore always survives.
   - Tests: a list of 11 or more names, and a candidate over 80 characters.
   - This replaces `AMBIGUOUS_SHOWN = 6` and its `or N more`.
+
+## Review round notes (Tasks 3-13)
+
+What the built tasks changed from the plan above, which now says what was built:
+
+- **Task 4:** `command.ts:229` and `:251` keep `{folder}` and `{path}`, their `_unnamed` twins keep `{path}`: no detail dropped.
+- **Task 8:** gh's line is the leader's, with `gh_failed_exit {count}` (gh's exit code) as a kind of its own; the table has
+  201 kinds.
+- **Task 12:** the check also fails a `satisfies`, an instantiation expression, an interface method's parameter and a
+  class's `implements` naming `Shown` or `Fill`, and logs of `error['message']`, `error.message.slice(…)` and a
+  destructured `{ message }`. So `rpc.ts`'s `LineOptions` alias went; it spells `Fill & { code?: string }`.
+- **Task 13:**
+  - `prefilter` keeps its `names` (FOLDED's): a file holding a subclass of `MessageError`, such as `rpc.ts`, names no
+    other guarded word.
+  - `NOT_FROM_ASKER` stays: `service.ts` reads it for two hand-over failures, not for an old shape.
+  - The `--json` codes test reads `MESSAGE_LINES` alone. Its regex over the folder counted 19, under its floor of 20,
+    and found no code the table does not hold but `FILE_EXPIRED`, a recipient's status code.
+  - Also gone: a missing file's OS code (`command.ts`, `hostReadFile.ts`), the host's `reader_old` cause, and the gh test
+    stub's `stderr`. No line read any of them.
