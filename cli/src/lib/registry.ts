@@ -514,6 +514,7 @@ const LOCK_DIR = join(env.ADAPTER_DATA_DIR, 'registry.json.lock')
 const PRE_V2_BACKUP_FILE = join(env.ADAPTER_DATA_DIR, 'registry.pre-v2.json')
 /** Written once this machine's saved agents are cleared of the permission modes Harness forced (`withoutForcedModes`). */
 const OWN_MODES_FILE = join(env.ADAPTER_DATA_DIR, 'registry-own-modes')
+let ownModesMarkerFailureLogged = false
 const NAME_OVERRIDES = new Map<string, string>()
 
 const PANE_RE = /^%\d+$/
@@ -1649,7 +1650,7 @@ class Registry {
         return
       }
       if (changed) this.save()
-      if (ownModes) atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+      if (ownModes) this.markOwnModes()
     } catch (error) {
       // Not the parse error's message: it quotes the rows around the fault, and they hold the person's harness names.
       if (error instanceof SyntaxError) this.quarantine('is not JSON')
@@ -1657,10 +1658,22 @@ class Registry {
         this.writeBlocked = true
         console.error('[registry] registry is unreadable; refusing to overwrite it:', errorKind(error))
       } else {
-        atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+        this.markOwnModes()
       }
       // A genuinely absent file starts empty. A file that cannot be opened safely (a symlink, another
       // owner, open permissions) is left exactly as it is, and nothing is written over it.
+    }
+  }
+
+  /** A marker that cannot be written (a sandbox, a full disk) only means the next load sweeps the forced modes again:
+   *  no reason to fail the load or refuse the registry. Logged once per process, its kind only. */
+  private markOwnModes(): void {
+    try {
+      atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+    } catch (error) {
+      if (ownModesMarkerFailureLogged) return
+      ownModesMarkerFailureLogged = true
+      console.error(`[registry] own-modes marker not written · ${errorKind(error)}`)
     }
   }
 
