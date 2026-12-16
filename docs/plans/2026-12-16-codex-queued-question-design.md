@@ -38,8 +38,9 @@ Codex 0.175.0 in a throwaway `CODEX_HOME`, with a fake key and a local stub of t
   `<send_user_message_question_reply>`, with `questionItemId = ["request_user_input_async","<call id>",<index>]`. One
   call can carry several questions. Each is `{title, options: string[]}`, with no header and no id.
 - **Queued.** `Queued follow-up inputs`, then `? N question(s)`, then `<key> to answer`. The key is ⇧← by default. It is
-  a binding Codex lets the person remap, and the hint draws the bound key. Two questions from one call and two from two
-  calls look the same: `? 2 questions`.
+  a binding Codex lets the person remap, and the hint draws the bound key: remapped to ⌥↑ it reads `⌥↑ to answer`
+  (`remapped-queued-0.175.0-100x30.txt`). Codex refuses an ambiguous keymap at start. Two questions from one call and
+  two from two calls look the same: `? 2 questions`.
 - **Opened.** The key opens the question's own view. It shows the title and the numbered options, plus an `N. Other`
   that Codex always adds. With several questions it shows `k of N`, oldest first. The footer reads
   `enter submit   ⌃] skip   ⇧→ main prompt`. The opened view takes the composer's place.
@@ -56,7 +57,6 @@ Codex 0.175.0 in a throwaway `CODEX_HOME`, with a fake key and a local stub of t
 - **It lives only within its turn.** It vanishes from the pane, with no record anywhere, if the turn ends or is
   interrupted, the person skips it (`⌃]`), or the person sends or queues any message.
 - **Not measured.** A real model may call the tool nested inside code mode (the spike ran with `code_mode_host = false`).
-  A remapped open key was not captured: the spike remapped skip only. Codex refuses an ambiguous keymap at start.
 
 ## Goals
 
@@ -184,17 +184,22 @@ These are the leader's binding answers, plus the detail the code forced.
       key and check) and types nothing else.
    4. It presses the option's digit, its place among the question's own options. That selects and submits at once, so
       no Enter follows. Other's number is never pressed.
-   5. Capture. Success is its own title as `↳ > <title>` in the `Messages to be submitted after next tool call` block.
+   5. Capture. Success is a sign the answer went in, judged against the view read before the digit: its title once more
+      among those waiting as `↳ > <title>` in the `Messages to be submitted after next tool call` block and those Codex
+      sent to the model at once as `↪ Re: <title>` (0.174.0 on Windows), the two counted together, so two calls asking
+      the same thing work and an earlier answer of that title moving from waiting to sent is not this one; or the view
+      moved on to another question with its count fallen. The view closing is no sign: it closes too when Codex drops
+      the answer (the turn ends or is interrupted, a skip, Esc or a message).
    6. If Codex left its view open on another question (measured with two from one call), it presses that view's footer's
       own `main prompt` key, read from the footer as the hint's key is, never Esc. It then checks that the queued line
       is back. The answer is in either way: the row closes. The next question is shown, and an answer to it starts again
       from step 1 at the queued line, so the drive only ever acts on a view it opened itself.
 
    Any mismatch types nothing more, and the dial says to answer on the computer: the answer's result is a refusal whose
-   detail says so. The drive never sends Esc. After the digit, a pane that does not show its title in the block within
-   two more reads is the stopping drive's `STUCK`, and the pane decides the row from then on. A view that does not close
-   on the main-prompt key is left as it is and logged by code; the next answer then finds no queued line and types
-   nothing.
+   detail says so. The drive never sends Esc. After the digit, a pane that shows no such sign within two more reads is
+   the stopping drive's `STUCK`: nothing is claimed, and the row still closes once the block leaves. A view that does
+   not close on the main-prompt key is left as it is and logged by code; the next answer then finds no queued line and
+   types nothing.
    - **A draft in the composer does not block.** It was measured to stay intact while the view is open and after.
    - **A queued message does block.** Its hint (`edit last queued message`) is not the question's, and the same key would
      edit the message.
@@ -221,8 +226,9 @@ These are the leader's binding answers, plus the detail the code forced.
    needs an independent core review and the cli-core receipt (`npm run test:core`) on the PR head.
    - `engines/facets/screen.ts`: the screen reading gains a generic queued-question part, read by the watcher with
      `PaneAsk`. It says whether the queued line shows and with which logical key, whether an opened view shows with its
-     title and its `main prompt` key, and which titles wait as submitted. `engines/worker/screenProtocol.ts` checks each
-     field's type and bound, and the keys against the closed list. `SCREEN_VERSION` stays at 1: the core and its
+     title and its `main prompt` key, which titles wait as submitted (`submitted`), and which the pane shows sent to the
+     model at once this turn (`sent`, the newest 16 at most). `engines/worker/screenProtocol.ts` checks each field's
+     type and bound, and the keys against the closed list. `SCREEN_VERSION` stays at 1: the core and its
      readers are one build.
    - `lib/questionController.ts`: the watcher keeps each session's queued questions from the hook, bounded. It announces
      the oldest while the reading shows the block, closes on the rules above, and holds the id a queued answer is
@@ -233,8 +239,12 @@ These are the leader's binding answers, plus the detail the code forced.
    - `hookServer.ts` and one wiring line in `core/main.ts`, beside `onHookQuestion`.
    - No new file joins the core's process. If one must, it is a line of `architecture.coreFiles.txt` with its reason.
 8. **Reading Codex stays in Codex's code.** `engines/codex/screen.ts` (the engine worker) reads the queued line and its
-   hint, the opened view (its title, `k of N`, rows, and the footer's `main prompt` key) and the submitted block. The
-   hint's key is drawn `⇧←` on macOS and `shift+←` elsewhere, and both are read. The opened view is told apart from a
+   hint, the opened view (its title, `k of N`, rows, and the footer's `main prompt` key) and the submitted block. It
+   reads `sent` strictly, as the captures draw it: a `↪ Re: <title>` line with a blank line right under it (one with a
+   line under it, as a wrapped title would be, is not read), only up from the working line to the prompt that started
+   the turn or the last steer, the newest 16 kept (`QUEUED_SENT`), each title folded and masked as the hook shapes it,
+   and none once the working line is gone. A title past the core's bound reads as no block. The hint's key is drawn
+   `⇧←` on macOS and `shift+←` elsewhere, and both are read. The opened view is told apart from a
    stopping question by its footer, so it is never announced as one. Its footer's `enter submit` also matches the shared
    question parser's anchor, which the first red test settles. `engines/codex/hookContract.ts` and `hook/notify.mjs`
    hold the hook. Nothing else learns the tool's name.
@@ -289,7 +299,7 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    | Announced | The oldest unanswered one, while the reading shows the block |
    | Answered by the drive | Removed; the next is announced, quiet |
    | Answered or skipped elsewhere | Removed when its title shows under `Messages to be submitted…` or leaves the opened view; the next is announced, quiet |
-   | Finished | The block leaves (two misses), or the turn ends (`stop`): all of the session's go |
+   | Finished | The block leaves (two misses), or the turn ends (`stop`): all of the session's go. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
    | Lost | No hook came: nothing is announced, nothing is kept |
    | Agent gone | `forgetGone` and `stop`, as for every question |
    | Daemon restart | Lost with the process: the hook is not sent again, so those questions show nothing (Risks) |
@@ -314,9 +324,11 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    - One ring per agent's row is kept by the stable id, `Needs.pane`'s same-request check and `NeedsDial`'s `told`
      record. The quiet next question is kept by the devices' rule in Decision 3.
 3. **Read cost.** No new capture in the core. The queued reading rides the watcher's read every 1.5 s, only while a
-   turn is open and someone can answer. A drive takes at most four captures (plus two re-reads after the digit) and
-   at most three keys: open, digit, and main prompt when Codex leaves its view open. The hook body is at most
-   `HOOK_QUESTION_BOUNDS.bodyBytes` (48 KiB). The frame is a question's: at most 2,000 units of question and 8 options.
+   turn is open and someone can answer. A drive takes at most eight captures: one before the open key, one after it
+   and up to two re-reads, one after the digit and up to two re-reads (a read can land before the repaint), and one
+   after the main-prompt key. It takes at most three keys: open, digit, and main prompt when Codex leaves its view
+   open. The hook body is at most `HOOK_QUESTION_BOUNDS.bodyBytes` (48 KiB). The frame is a question's: at most 2,000
+   units of question and 8 options.
    Removals reach readers by `commander_question_close` and `commander_questions_open`, as today. A unit test asserts
    the per-session bound and the body bound.
 4. **Scale.** At 10x (about 160 live agents) the watcher's cost per session is unchanged, and each session's list is
@@ -413,7 +425,8 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
   platform, throwaway home, local stub, no login.
   - 0.175.0 (macOS, the spike): queued (one, two in one call, two calls), opened (one, `1 of 2`, `2 of 2`, Other
     highlighted), answered (one; one of two, with the view left open on the other; both), released, interrupted, turn
-    ended, draft (queued, opened, answered), queued message (with the question, edited, cleared), a remapped skip key.
+    ended, draft (queued, opened, answered), queued message (with the question, edited, cleared), a remapped open key
+    (`⌥↑ to answer`) and a remapped skip key.
   - 0.174.0 (macOS, on the stub, a plan task): at least queued, opened, answered one of two with the view left open, and
     back at the queued line after the main-prompt key.
   - Windows (on the stub, on the Windows VM, in a window the leader gives): the same four states.
@@ -436,7 +449,9 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
   message, with a view already open (the person's, or the phone's), with a key Harness cannot name, or with a stale id.
   Its keys are only the hint's key, the digit, and the footer's main-prompt key, never Esc and never Enter.
   - A wrong title: it closes the view it opened with the main-prompt key and types nothing else.
-  - Success is its own title under `Messages to be submitted…`. A missing title there is `STUCK`.
+  - Success is its own title once more under `Messages to be submitted…` or sent at once, or the view moved on with its
+    count fallen. With none of them it is `STUCK`, also on the turn-ended, steer and interrupted captures, where the
+    view closed with the answer dropped.
   - On the capture with two questions from one call: after the first answer it presses the main-prompt key, checks the
     queued line is back, and answers the second only from the queued line, through a fresh open and title check.
   - A draft does not block.
@@ -463,8 +478,9 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
 
 ## Risks
 
-- **A remapped open key** was not captured. The reader takes the key from the hint, and one Harness cannot name types
-  nothing. A remap to a key Harness can name but the hint draws differently would also type nothing.
+- **A remapped open key.** The hint draws the bound key (`⌥↑ to answer` in `remapped-queued-0.175.0-100x30.txt`). The
+  reader takes the key from the hint, and one Harness cannot name reads as none and types nothing. A remap to a key
+  Harness can name but the hint draws differently would also type nothing.
 - **Code mode.** If a real model nests the call in code mode and no PostToolUse comes, nothing shows (unmeasured).
 - **A question skipped on the computer that leaves no trace.** It drops when it leaves the opened view. If it was
   skipped while the watcher never read that view, the row can show it until the block changes. The title check keeps

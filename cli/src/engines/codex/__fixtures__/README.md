@@ -29,6 +29,8 @@ What the captures show:
   rule is drawn round the composer, and the working line can end `· Running hook`.
 - 0.174.0 on Windows sent the first of two answers to the model at once (`↪ Re: …`), with nothing under `Messages to be
   submitted…`, and left its view on the other question with no `1 of 2`
-  (`answered-first-delivered-view-on-second-0.174.0-windows`).
+  (`answered-first-delivered-view-on-second-0.174.0-windows`). The reader takes those as `sent`, strictly as drawn:
+  `↪ Re: <title>` with a blank line right under it, read up from the working line to the turn's prompt or last steer,
+  the newest 16 kept, and none once the working line is gone.
 - `hooks/list` (`codex app-server`) gives the PostToolUse block with matcher `request_user_input_async` the hash
   `sha256:abd75a0fd827dcb754f309c9083e9e90034af37f5b66c0a1a06f24ed06445af6` on both versions.
