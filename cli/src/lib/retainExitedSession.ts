@@ -29,6 +29,8 @@ export interface RetainExitedSessionDeps {
   turnOpen(sessionId: string): boolean
   /** The turn's end is read and held for its Stop (core/turns/turnHooks.ts `held`, R7). */
   turnHeld(sessionId: string): boolean
+  /** The conversation's turn record ends, and what its hooks said of that turn, as core/agents/forget.ts ends them. */
+  endTurn(sessionId: string): void
   announceSession(session: RegisteredSession): void
   invalidateTerminalControl(agentId: string): void
   forgetInput(agentId: string): void
@@ -60,6 +62,11 @@ export function createRetainExitedSession(deps: RetainExitedSessionDeps) {
       // Read once the exit is confirmed, so an interrupt the transcript watcher read meanwhile (a Ctrl-C twice) counts.
       const stoppedIn = exit.dormant && paneAlive && publication.entry && entry.sessionId
         && deps.turnOpen(entry.sessionId) && !deps.turnHeld(entry.sessionId) ? publication.entry.agentId : undefined
+      // Its engine is gone, so the core no longer follows its turn: read above, the record ends here, for every caller.
+      // Left open, it outlived the conversation's archive. Opened again, the same conversation resumes and its attach
+      // closes the old turn in its parser alone (core/transcripts/attach.ts), so a quit before a new prompt was read as
+      // a second stop mid-turn (#5545).
+      deps.endTurn(entry.sessionId)
       deps.invalidateTerminalControl(entry.agentId)
       deps.forgetInput(entry.agentId)
       deps.forgetRelaunch?.(entry.sessionId)

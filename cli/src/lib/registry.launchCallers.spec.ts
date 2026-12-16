@@ -285,7 +285,7 @@ it.each([false, true])('new-pane engine exit publishes its shell before release,
   const store = new StoppedAgentStore(join(directory, 'stopped')), send = vi.fn()
   const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, announceSession: announce,
     invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn(),
-    turnOpen: () => false, turnHeld: () => false })
+    turnOpen: () => false, turnHeld: () => false, endTurn: vi.fn() })
   const watch = createPaneWatcher({ registry, announceSession: announce, triggerHint: async () => {}, captureTerminal: async () => 'engine exited',
     retainExitedSession: retain, terminals: { backendFor: () => terminal }, holdRoute: () => () => {} })
   const result = watch('claude', structuredClone(row), { runtime }, ['fixture-engine'], undefined)
@@ -615,7 +615,7 @@ it('discovery cannot retire an engine that appeared while its exit image was pre
   const store = new StoppedAgentStore(join(directory, 'dormant-archive')), send = vi.fn()
   const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, announceSession: announce,
     invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn(),
-    turnOpen: () => false, turnHeld: () => false })
+    turnOpen: () => false, turnHeld: () => false, endTurn: vi.fn() })
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(),
     forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
