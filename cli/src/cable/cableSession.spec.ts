@@ -9088,6 +9088,76 @@ describe('hello capabilities', () => {
       expect(line).not.toContain('xxxx')
     })
   })
+
+  // #5191: the Mac's write count beside the dial's own `alive` line, to read against the Pro's isr_rx/link_rx then.
+  describe('tx at the dial\'s alive line', () => {
+    const ALIVE = 'I (60000) ui: alive up=60s heap=100/200 lv=1 touches=3 last_press=12s'
+    const txLines = (log: DialLog) => readFileSync(log.currentPath, 'utf8').split('\n').filter((l) => l.includes('[daemon] tx at alive'))
+    const bytes = (frames: Uint8Array[]) => frames.reduce((n, f) => n + f.length, 0)
+
+    it('writes the tx bytes and frames, and the bursts of writes with the largest, right after the alive line', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        // Not vi.waitFor: under a fake Date it moves the clock as it polls, and would split the greeting's burst.
+        for (let i = 0; i < 50 && !port.types().includes('agents.end'); i++) await settle()
+        expect(port.types()).toContain('agents.end')
+        await settle()
+        const first = bytes(port.frames)                // the greeting's answer: one burst, the clock never moved
+        vi.setSystemTime(Date.now() + 1_000)
+        await session.replaceNotifications([])
+        await session.replaceNotifications([])
+        const second = bytes(port.frames) - first
+        vi.setSystemTime(Date.now() + 1_000)
+        await session.replaceNotifications([])
+        const third = bytes(port.frames) - first - second
+        expect(second).toBeGreaterThan(0)
+        expect(third).toBeGreaterThan(0)
+        port.logLine(ALIVE)
+        await log.flush()
+        const lines = readFileSync(log.currentPath, 'utf8').split('\n')
+        const at = lines.findIndex((l) => l.includes('alive up=60s'))
+        expect(lines[at + 1]).toMatch(new RegExp(`\\[daemon\\] tx at alive · ${bytes(port.frames)} B in ${port.frames.length} frames · 3 bursts, largest ${Math.max(first, second, third)} B$`))
+      } finally { await session.stop() }
+    })
+
+    it('writes one line however many alive lines come within a minute', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        for (let i = 0; i < 10; i++) {
+          port.logLine(ALIVE)
+          vi.setSystemTime(Date.now() + 4_000)
+        }
+        await log.flush()
+      } finally { await session.stop() }
+      expect(txLines(log)).toHaveLength(1)
+    })
+
+    it('stays under 160 characters with large counters, so a day of them is far below the log\'s cap', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      const big = 9_999_999_999
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        // Counters past what a long day reaches, set where the session keeps them.
+        const traffic = (session as unknown as { traffic: Record<string, number> }).traffic
+        Object.assign(traffic, { tx: big, txFrames: big, bursts: big, largest: big })
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      const [line] = txLines(log)
+      expect(line).toContain(`tx at alive · ${big} B in ${big} frames · ${big} bursts, largest ${big} B`)
+      expect(line.length).toBeLessThan(160)
+    })
+  })
 })
 
 // A notice card stays open through its agent's turn start (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md,
