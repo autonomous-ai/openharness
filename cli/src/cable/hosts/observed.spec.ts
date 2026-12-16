@@ -546,7 +546,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     const processes = vi.fn(async (): Promise<PlaceRow[]> => [...rows.values()])
     const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean | TurnUnread> => true)
     const stopped = vi.fn((_agent: HostAgent) => {})
-    const stopClosed = vi.fn((_agentId: string) => {})
+    const stopClosed = vi.fn((_agentId: string, _why: 'place' | 'kept') => {})
     const t = setup({ processes, turnOpen, stopped, stopClosed, ...deps })
     const hook = (event: ObservedHookEvent['event'], more: Partial<ObservedHookEvent> = {}): void => {
       t.src.ingest(t.ev(event, { engine, ...(transcript ? { transcriptPath: TRANSCRIPT } : {}), ...more }))
@@ -856,7 +856,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     s.rows.delete(60)
     await s.src.tick()
     await s.src.tick()
-    expect(s.stopClosed.mock.calls).toEqual([[s.id]])
+    expect(s.stopClosed.mock.calls).toEqual([[s.id, 'place']])
     expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.holdsStops()).toBe(false)
   })
@@ -882,7 +882,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.stopClosed).not.toHaveBeenCalled()
     await s.src.tick()
     await s.src.tick()
-    expect(s.stopClosed.mock.calls).toEqual([[s.id]])
+    expect(s.stopClosed.mock.calls).toEqual([[s.id, 'place']])
     expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.holdsStops()).toBe(false)
   })
@@ -933,7 +933,8 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(actions.open).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps at most STOPS_KEPT, the oldest first out, and closes none of them for it', async () => {
+  // Its Needs you row would stay with nothing a tap reaches, and no place's end to close it.
+  it('keeps at most STOPS_KEPT, the oldest first out, its row closed as kept', async () => {
     const s = midTurn()
     await killed(s)
     for (let i = 0; i < STOPS_KEPT; i++) {
@@ -951,7 +952,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.kept(observedAgentId('claude', 'k0'))).toMatchObject({ sessionId: 'k0' })
     expect(s.src.kept(observedAgentId('claude', `k${STOPS_KEPT - 1}`))).toMatchObject({ sessionId: `k${STOPS_KEPT - 1}` })
-    expect(s.stopClosed).not.toHaveBeenCalled()
+    expect(s.stopClosed.mock.calls).toEqual([[s.id, 'kept']])
   })
 })
 
