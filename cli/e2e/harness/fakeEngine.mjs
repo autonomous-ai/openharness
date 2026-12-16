@@ -2512,8 +2512,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (part === '\x1b' && open && !suggestions(buffer)) {
         // Observed on real Claude Code 2.1.307: Esc interrupts the response,
         // then runs a queued follow-up; it does not restore it as an unsent draft. Codex's Esc interrupts too.
-        noteInterrupt('Escape')
+        // Noted after the stop is in the transcript (Claude Code's interrupt line; Codex's `turn_aborted` when it runs no
+        // Interrupt hook, which otherwise comes once they end): a test that kills the engine after the note kills a
+        // stopped turn.
         interrupt()
+        noteInterrupt('Escape')
         continue
       }
       if (part.startsWith('\x1b')) {

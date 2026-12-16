@@ -3,14 +3,15 @@
  * the real daemon: fake engines in Harness panes and, outside a pane, in a terminal tab under an interactive shell
  * (outsideAgent.ts openTab, in Ghostty by its hints), a fake dial that says `needs` beside an older round dial, and the
  * daemon signed in to a fake backend, so the day counts are written:
- * - in a pane, Ctrl-C twice mid-turn, a pane closed mid-turn, a quit at the prompt
+ * - in a pane, Ctrl-C twice mid-turn, the app's cancel and then a SIGKILL, a pane closed mid-turn, a quit at the prompt
  *   (also while a background subagent runs past the lead's Stop), a kill while the turn's end is held for a Stop that has
  *   not come, and a quit at the prompt of the conversation opened again after its stop: no row, no `turn.error` with the
  *   line, no count;
  * - in a pane, an engine SIGKILLed mid-turn, or sent SIGTERM with its pane alive: one row `Stopped mid-turn` on the shell
  *   the pane keeps and one ring, the older dial one `turn.error`, and its count; a tap on the row opens the shell and
  *   closes it;
- * - outside, Ctrl-C twice mid-turn, a tab closed mid-turn, a quit at the prompt, and (Claude Code) a SIGKILL while its
+ * - outside, Ctrl-C twice mid-turn, a tab closed mid-turn, a quit at the prompt, Esc and then a SIGKILL (Codex's of a
+ *   release with no Interrupt hook, so its transcript alone tells the stop), and (Claude Code) a SIGKILL while its
  *   background subagent runs past the lead's Stop: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native
  *   child is SIGKILLed under its npm launcher: the same as in a pane, the row closing when the tab's shell goes.
  * Nothing is read as absent by waiting: each case that rings nothing ends with a control, an agent killed mid-turn after
@@ -30,7 +31,7 @@ import { STOPPED_LINE, STOPPED_ROW_ID } from '../src/cable/needs.js'
 import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
 import { startTimes } from '../src/testing/spawnedRuns.js'
 import { LocalClient, type Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
@@ -248,14 +249,15 @@ describe('a turn whose engine died with no end', () => {
 
   /**
    * [engine] in a tab of Ghostty under an interactive shell, as a person starts it there: Claude Code is the shell's job;
-   * Codex is its npm launcher, whose native child runs the hooks. Listed on the dial.
+   * Codex is its npm launcher, whose native child runs the hooks. Started from [command], the daemon's own fake by
+   * default. Listed on the dial.
    */
-  const inTab = async (d: IsolatedDaemon, dial: FakeDial, engine: Engine, folder: string): Promise<InTab> => {
+  const inTab = async (d: IsolatedDaemon, dial: FakeDial, engine: Engine, folder: string, command?: string): Promise<InTab> => {
     const cwd = join(d.projectsDir, folder)
     mkdirSync(cwd, { recursive: true })
     const from = d.hookLog().length
     const tab = await openTab(d, cwd, { ...d.env, TERM: 'xterm-256color', ...GHOSTTY },
-      [engine === 'claude' ? d.env.CLAUDE_PATH! : d.env.CODEX_PATH!], { shell: true })
+      [command ?? (engine === 'claude' ? d.env.CLAUDE_PATH! : d.env.CODEX_PATH!)], { shell: true })
     const started = await until(`${folder} to run its SessionStart hook`, () => {
       const match = new RegExp(`${engine} pid=(\\d+) SessionStart\\(startup\\) session=(\\S+) ran`).exec(d.hookLog().slice(from))
       return match ? { pid: Number(match[1]), sessionId: match[2]! } : null
@@ -295,9 +297,10 @@ describe('a turn whose engine died with no end', () => {
     await until('a look at the processes', async () => !(await listNow(dial)).includes(witness.id) || null, SEEN_MS, 500)
   }
 
-  it.each(engines)('%s in a Harness pane: Ctrl-C twice mid-turn, the pane closed mid-turn, and a quit at the prompt after a finished turn ring nothing; a SIGKILL mid-turn rings once on its shell, the older dial one turn.error, its count, and a tap on the row opens the shell and closes the row', async (engine) => {
+  it.each(engines)('%s in a Harness pane: Ctrl-C twice mid-turn, the app\'s cancel then a SIGKILL, the pane closed mid-turn, and a quit at the prompt after a finished turn ring nothing; a SIGKILL mid-turn rings once on its shell, the older dial one turn.error, its count, and a tap on the row opens the shell and closes the row', async (engine) => {
     const { d, dial, old, window } = await fresh()
     const twice = await inPane(d, dial, engine, `twice-${engine}`)
+    const cancelled = await inPane(d, dial, engine, `cancelled-${engine}`)
     const closed = await inPane(d, dial, engine, `closed-${engine}`)
     const quit = await inPane(d, dial, engine, `quit-${engine}`)
     const control = await inPane(d, dial, engine, `control-${engine}`)
@@ -306,6 +309,15 @@ describe('a turn whose engine died with no end', () => {
     const twiceLeft = deleted(twice.agentId)
     await ctrlCTwice(d, twice.pid, async () => { await d.tmux.run('send-keys', '-t', twice.tmuxPane, 'C-c') })
     expect(await twiceLeft, 'the pane keeps its shell').toBeTruthy()
+
+    // The person stopped the turn: the core closes its turn as the cancel comes, before it presses Ctrl-C, so the
+    // engine's death once it took the key is no stop.
+    await holding(cancelled)
+    window.send('cancel', { agentId: cancelled.agentId })
+    await until('the cancel\'s Ctrl-C taken', () => interrupts(d, 'C-c', cancelled.pid) > 0 || null, 10_000, 20)
+    const cancelledLeft = deleted(cancelled.agentId)
+    process.kill(cancelled.pid, 'SIGKILL')
+    expect(await cancelledLeft, 'the pane keeps its shell').toBeTruthy()
 
     await holding(closed)
     const closedLeft = deleted(closed.agentId)
@@ -342,7 +354,7 @@ describe('a turn whose engine died with no end', () => {
     expect(stoppedIds(dial)).toEqual([row.id])
     expect(rings(dial, row.id)).toBe(1)
     expect(stoppedErrors(old)).toHaveLength(1)
-    logHolds(d, ...[twice, closed, quit, control].flatMap((pane) => [pane.agentId, pane.sessionId]), shell)
+    logHolds(d, ...[twice, cancelled, closed, quit, control].flatMap((pane) => [pane.agentId, pane.sessionId]), shell)
   }, 240_000)
 
   // The held end (the leader's Q1 b): an end read and held for its Stop is the turn's end. Claude Code only: Codex runs no
@@ -411,14 +423,23 @@ describe('a turn whose engine died with no end', () => {
       ...(again ? [again] : []))
   }, 240_000)
 
-  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, and (Claude Code) a SIGKILL while its background subagent runs ring nothing; a SIGKILL mid-turn rings once on its agent, the older dial one turn.error, its count, and the row closes when the tab\'s shell goes', async (engine) => {
+  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, Esc then a SIGKILL, and (Claude Code) a SIGKILL while its background subagent runs ring nothing; a SIGKILL mid-turn rings once on its agent, the older dial one turn.error, its count, and the row closes when the tab\'s shell goes', async (engine) => {
     const { d, dial, old } = await fresh()
     const twice = await inTab(d, dial, engine, `twice-${engine}`)
     const closed = await inTab(d, dial, engine, `closed-${engine}`)
     const quit = await inTab(d, dial, engine, `quit-${engine}`)
+    // Codex's Interrupt hook tells the stop before its transcript does: a release without one leaves the final read of
+    // the transcript its only guard, as Claude Code's is.
+    let escapedFrom: string | undefined
+    if (engine === 'codex') {
+      escapedFrom = join(d.root, 'codex-no-interrupt', 'codex')
+      mkdirSync(join(d.root, 'codex-no-interrupt'), { recursive: true })
+      writeFileSync(escapedFrom, fakeEngineShim('codex', { ...d.engineConfig, withoutHooks: ['Interrupt'] }), { mode: 0o755 })
+    }
+    const escaped = await inTab(d, dial, engine, `escaped-${engine}`, escapedFrom)
     const spawned = engine === 'claude' ? await inTab(d, dial, engine, 'spawn') : undefined
     const control = await inTab(d, dial, engine, `control-${engine}`)
-    for (const agent of [twice, closed, control]) await underWay(d, agent)
+    for (const agent of [twice, closed, escaped, control]) await underWay(d, agent)
     await finished(d, quit, 'a finished turn')
     if (spawned) {
       keys(spawned, '!spawn scout\r')
@@ -436,6 +457,11 @@ describe('a turn whose engine died with no end', () => {
     await ended(engine, closed.pid)
     keys(quit, '!exit\r')
     await ended(engine, quit.pid)
+    // The person stopped the turn, then the engine died with its shell alive: its transcript tells the stop.
+    keys(escaped, '\x1b')
+    await until('the Esc taken', () => interrupts(d, 'Escape', escaped.pid) > 0 || null, 10_000, 20)
+    process.kill(escaped.pid, 'SIGKILL')
+    await ended(engine, escaped.pid)
     if (spawned) {
       // Its turn's end heard, the engine dies with its shell alive while its subagent runs.
       process.kill(spawned.pid, 'SIGKILL')
@@ -461,6 +487,6 @@ describe('a turn whose engine died with no end', () => {
     expect(rings(dial, row.id)).toBe(1)
     expect(stoppedErrors(old)).toHaveLength(1)
     writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
-    logHolds(d, ...[twice, closed, quit, control, ...(spawned ? [spawned] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
+    logHolds(d, ...[twice, closed, quit, escaped, control, ...(spawned ? [spawned] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
   }, 240_000)
 })
