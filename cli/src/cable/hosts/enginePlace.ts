@@ -79,7 +79,7 @@ function interactiveShell(row: PlaceRow): boolean {
     const word = words[i]!
     if (values.has(word)) i++
     else if (word === '--interactive') stays = true
-    else if (word === '--command' || word === '--commands') runs = true
+    else if (/^--commands?(?:=|$)/.test(word)) runs = true
     else if (/^-[A-Za-z]+$/.test(word)) {
       stays ||= word.includes('i')
       runs ||= word.includes('c')
