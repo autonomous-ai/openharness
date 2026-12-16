@@ -700,23 +700,24 @@ export class AskQuestionController {
     failure = await press({ kind: 'select', row: { number: digit, label: asked.options[option], checked: false }, enterSubmits: false }, digit)
     if (failure) return stopped(failure)
 
-    // 4. Taken, judged against the view read just before the digit:
-    //    (a) its title joined those waiting to be submitted, counted, as two calls can ask the same thing;
-    //    (b) it went to the model at once, as the captures show of one version: the view moved on to another question
-    //        with its count fallen (moving between the questions keeps the count, and a view left on one reads like a lone
-    //        one), or it closed, as after the last answer, with no queued line or message back, read so twice in a row so
-    //        a repaint is not taken for it.
-    //    Else, after two more reads, the stopping drive's STUCK, and the pane decides the row from then on.
-    const titled = (titles: readonly string[]) => titles.filter((title) => sameTitle(title, asked.question)).length
-    const waiting = titled(opened.submitted)
+    // 4. Taken only on a sign of it, judged against the view read just before the digit:
+    //    (a) its title shows once more among those waiting to be submitted and those the pane shows sent to the model at
+    //        once, the two counted together: two calls can ask the same thing, and an earlier answer of that title moving
+    //        from waiting to sent is not this one;
+    //    (b) the view moved on to another question with its count fallen, as the captures show of one version that sends
+    //        at once (moving between the questions keeps the count, and a view left on one reads like a lone one).
+    //    A view that closed is no sign: it closes too when the engine drops the answer, as the turn ends or is interrupted,
+    //    or the person skips, presses Esc or sends a message (#5520 review, M1). Else, after two more reads, the stopping
+    //    drive's STUCK: nothing is claimed, and the row still closes once the block leaves the pane.
+    const titled = (reading: QueuedReading | undefined) =>
+      [...reading?.submitted ?? [], ...reading?.sent ?? []].filter((title) => sameTitle(title, asked.question)).length
+    const before = titled(opened)
     const count = view.of?.n ?? 1
     let after: QueuedReading | undefined
-    for (let read = 1, closed = 0; ; read++) {
-      const pane = await look()
-      after = pane?.queued
+    for (let read = 1; ; read++) {
+      after = (await look())?.queued
       const moved = !!after?.view && !sameTitle(after.view.title, asked.question) && (after.view.of?.n ?? 1) < count
-      closed = pane && !pane.question && !pane.dialog && !after?.view && !after?.line && !after?.message ? closed + 1 : 0
-      if (titled(after?.submitted ?? []) > waiting || moved || closed === 2) break
+      if (titled(after) > before || moved) break
       if (read === 3) return end('stuck', STUCK)
       await wait(STEP_MS)
     }
