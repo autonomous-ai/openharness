@@ -1210,7 +1210,10 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('session variables on a real tmux 
 describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', () => {
   let tmux: IsolatedTmux
 
-  beforeEach(async () => {
+  beforeEach(async (context) => {
+    // This machine's real tmux, not the newest the specs above assume; `create` sets the session's variables (3.2).
+    resetTmuxVersionCache()
+    if (!(await tmuxFeatures()).sessionEnv) context.skip()
     tmux = await isolatedTmux()
     // The backend's own bare `tmux` reaches this private server and no other, with no ~/.tmux.conf.
     vi.stubEnv('HOME', tmux.root)
@@ -1230,7 +1233,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', ()
     const first = await backend.create({ label: 'harness-gone-first', command: ['/bin/sleep', '300'] })
     if (first.state !== 'succeeded') throw new Error(first.reason)
     const live = await backend.inventory()
-    expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }] })
+    expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }], server: expect.stringMatching(/^\d+$/) })
     expect(live).not.toHaveProperty('serverGone')
 
     await killServer(tmux.run)
@@ -1243,5 +1246,8 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', ()
     expect(back).toMatchObject({ state: 'available', roots: [{ runtime: next.runtime }] })
     expect(back.state === 'available' && back.roots).toHaveLength(1)
     expect(back).not.toHaveProperty('serverGone')
+    // Another server answers, which is how a server replaced between two scans is told (#5407).
+    expect(back).toMatchObject({ server: expect.stringMatching(/^\d+$/) })
+    expect(back.state === 'available' && back.server).not.toBe(live.state === 'available' && live.server)
   })
 })

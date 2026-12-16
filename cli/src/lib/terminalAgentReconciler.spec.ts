@@ -369,6 +369,27 @@ describe('composite terminal reconciliation', () => {
       expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
     })
 
+    it('says so when another server answers before the first scan after the crash', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots(panes), server: '4242' })
+      await run.reconciler.trigger()
+      // The crash and a new server both fell between two scans: a server runs, without the old panes.
+      run.inventory({ state: 'available', roots: roots([{ backend: 'tmux', paneId: '%0' }]), server: '5151' })
+      await run.reconciler.trigger()
+      expect(run.onRemoved).not.toHaveBeenCalled()
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it('retires a pane first missed while its server ran as before, though the server ends by the next scan', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots([panes[1]]), server: '4242' })
+      await run.reconciler.trigger()
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual([[run.agents[0], 'terminal runtime absent after 2 confirmed scans']])
+    })
+
     it('retires one pane gone while its server runs as before', async () => {
       const run = setup()
       run.inventory({ state: 'available', roots: roots([panes[1]]) })

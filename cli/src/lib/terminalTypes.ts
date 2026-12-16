@@ -47,8 +47,9 @@ export interface TerminalRootObservation {
 
 export type TerminalInventoryResult =
   /** `serverGone`: no server runs (tmux's "no server"), so there are no panes, and every pane it had ended with it:
-   *  nobody closed them (#5407). */
-  | { state: 'available'; roots: readonly TerminalRootObservation[]; serverGone?: true }
+   *  nobody closed them (#5407). `server`: which server answered, where the backend has one (tmux's pid): another
+   *  than the last one's is a server replaced between two listings, whose panes ended the same way. */
+  | { state: 'available'; roots: readonly TerminalRootObservation[]; serverGone?: true; server?: string }
   | { state: 'unavailable'; reason: string }
   | { state: 'incompatible'; reason: string }
 

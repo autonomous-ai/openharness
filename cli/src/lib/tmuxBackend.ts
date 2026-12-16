@@ -578,6 +578,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
         cwd: pane.cwd,
       })),
       ...(result.noServer ? { serverGone: true as const } : {}),
+      ...(result.server !== undefined ? { server: String(result.server) } : {}),
     }
   }
 

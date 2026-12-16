@@ -15,8 +15,8 @@ import { errorKind } from './log.js'
 
 const MISS_LIMIT = 2
 
-/** Every pane the agent had was missed with no server running at least once: they ended with the server (a tmux
- *  crash, `kill-server`), not because anybody closed one (#5407). */
+/** Every pane the agent had was first missed when its server had ended (none ran, or another answered): they ended
+ *  with the server (a tmux crash, `kill-server`), not because anybody closed one (#5407). */
 export const TERMINAL_SERVER_GONE = 'terminal server gone'
 
 /** Why the reconciler retires an agent: fixed words, so the core's discovery lines may print it as it is. */
@@ -147,9 +147,12 @@ function passFailed(error: unknown): void {
 
 /** Serialized, failure-isolated reconciliation across every enabled backend instance. */
 export class TerminalAgentReconciler {
-  /** Consecutive scans that missed an agent's pane, and whether any of them found no server running: a pane does not
-   *  outlive its server, so one missed then ended with it, whatever a new server says by the next scan (#5407). */
+  /** Consecutive scans that missed an agent's pane, and whether the first of them found its server ended: a pane does
+   *  not outlive its server, so one missed then ended with it, whatever a new server says by the next scan (#5407).
+   *  One first missed while its server ran was closed, whatever happens to the server after. */
   private readonly misses = new Map<string, { count: number; serverGone: boolean }>()
+  /** The server each backend instance last answered from, where it says (`TerminalInventoryResult.server`). */
+  private readonly servers = new Map<string, string>()
   /** Consecutive scans that found no engine for an agent, counted against the process identity they
    *  missed: an engine identified since is a different engine, and its count starts again. A scan in
    *  which the agent's recorded process still runs in its pane is no miss (`boundProcessRuns`). */
@@ -389,6 +392,17 @@ export class TerminalAgentReconciler {
       return
     }
     this.hints.clear()
+    // The backends whose server ended since the last pass that looked: none runs, or another answers. Noted only by
+    // a pass that applies what it saw, so a pass that kept every agent cannot hide a replacement from the next.
+    const serverEnded = new Set<string>()
+    for (const target of probe.targets) {
+      if (target.result.state !== 'available') continue
+      const { server, serverGone } = target.result
+      const before = this.servers.get(target.instanceId)
+      if (serverGone || (server !== undefined && before !== undefined && before !== server)) serverEnded.add(target.instanceId)
+      if (server !== undefined) this.servers.set(target.instanceId, server)
+      else if (serverGone) this.servers.delete(target.instanceId)
+    }
 
     const observedKeys = new Set(probe.agents.map((agent) => processIdentityKey(agent.engine, agent.processIdentity)))
     for (const key of [...this.suppressed]) if (!observedKeys.has(key)) this.suppressed.delete(key)
@@ -479,7 +493,7 @@ export class TerminalAgentReconciler {
           }
           if (!probedAs.get(current.agentId)?.placements.has(placement)) continue
           const prior = this.misses.get(missKey)
-          const miss = { count: (prior?.count ?? 0) + 1, serverGone: !!prior?.serverGone || target.result.serverGone === true }
+          const miss = { count: (prior?.count ?? 0) + 1, serverGone: prior ? prior.serverGone : serverEnded.has(target.instanceId) }
           if (miss.count < MISS_LIMIT) {
             this.misses.set(missKey, miss)
             continue
