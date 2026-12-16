@@ -1067,8 +1067,9 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   const START_LINE = `"start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
   /**
    * Why a restart over [harness] answered as it did, for a failure's message to name: the fake never ran `start` (no
-   * such line in its log), `start` ran but not through the stand-in, `start` exited N and the call then threw, `start`
-   * exited non-zero (its own code), or `start` exited 0 and the status after it said safe mode.
+   * such line in its log), no start line (the host ended before its finally), `start` ran but not through the stand-in,
+   * `start` exited N and the call then threw, `start` exited non-zero (its own code), or `start` exited 0 and the status
+   * after it said safe mode.
    */
   function named(harness: { calls: () => string[] }, stdout: string, stderr: string) {
     const calls = harness.calls()
@@ -1079,7 +1080,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
         : code === 'none' ? 'start ran, but not through the stand-in for Start-Process'
           : start.endsWith('; it threw') ? `start exited ${code}, then the call threw`
             : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
-    return { why, message: `${why}; ${start ?? 'no start line'}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
+    return { why, message: `${why}${start ? `; ${start}` : ''}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
   }
   /** Restart-HarnessDaemon over [harness] with [args]: its answer, and why it answered so. */
   async function restart(harness: { command: string; calls: () => string[] }, args = `-Before '1.0.0' -After '1.0.1'`) {
