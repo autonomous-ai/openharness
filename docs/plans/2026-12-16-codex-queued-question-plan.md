@@ -737,9 +737,10 @@ The rules. The tests below pin each one:
     stopping question or a dialog confirmed gone while the block shows drops none.
   - When the held question is dropped as answered (by `queuedAnswered`, or its title under `submitted`) and none is
     left, close it at once, as after the drive (plan Q3).
-  - `stop` closes and forgets everything of the session, except queued questions whose block showed: they are held two
-    ticks, taken on by a turn that starts then (a queued answer Codex sends at once ends the turn and starts the next),
-    and closed otherwise.
+  - `stop` closes and forgets everything of the session, except queued questions whose block showed: they are held
+    until the batch is done (a microtask), taken on by a turn that starts in it (a queued answer Codex sends at once
+    ends the turn and starts the next, in one batch), and closed as it ends otherwise, before the recaps decide the
+    turn's done notice.
 - **`reset`** re-announces under the same id.
 
 - [ ] **Step 1: Write the failing tests.** `lib/questionController.queued.spec.ts`,

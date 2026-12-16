@@ -213,13 +213,15 @@ These are the leader's binding answers, plus the detail the code forced.
      block counts as present while either the queued line or the opened view shows. The `Messages to be submitted…`
      block alone does not count;
    - the drive succeeds;
-   - the turn ends (`stop`) and no turn starts within two ticks (about 3 s at most): the row closes then. The daemon's
+   - the turn ends (`stop`) and no turn starts in the same batch: the row closes as that batch ends. The daemon's
      turn is not the question's. Codex 0.175.0 running a command sends an answer back at once, between tool calls, and
      the daemon reads its turn ending and the next starting in one batch while Codex still holds the call's next
-     question. A turn that starts within the two ticks takes the row on, and the pane decides by the rules above. The
-     devices close no queued row at a turn's start, here or from another computer: the watcher sends its close or the
-     next question in its place, which keeps the row and its ring (Decision 3). A stopping question or a dialog in the
-     slot, and queued questions whose block never showed, still close at the turn's end at once.
+     question. A turn that starts in that batch takes the row on, and the pane decides by the rules above. The hold
+     ends with the batch, a microtask, because the recaps decide the turn's done notice 1.5 s after its end and a
+     question still open then holds it back. The devices close no queued row at a turn's start, here or from another
+     computer: the watcher sends its close or the next question in its place, which keeps the row and its ring
+     (Decision 3). A stopping question or a dialog in the slot, and queued questions whose block never showed, still
+     close at the turn's end at once.
 
    **Answered or skipped on the computer** (or from the phone) while others stay queued: that question drops from the
    row when its title shows under `Messages to be submitted…`, or when it leaves the opened view. The block still shows,
@@ -305,7 +307,7 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    | Announced | The oldest unanswered one, while the reading shows the block |
    | Answered by the drive | Removed; the next is announced, quiet |
    | Answered or skipped elsewhere | Removed when its title shows under `Messages to be submitted…` or leaves the opened view; the next is announced, quiet |
-   | Finished | The block leaves (two misses), or the turn ends (`stop`) and no turn starts within two ticks: all of the session's go. A turn that starts within them takes them on, and the pane decides. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
+   | Finished | The block leaves (two misses), or the turn ends (`stop`) and no turn starts in the same batch: all of the session's go as the batch ends. A turn that starts in it takes them on, and the pane decides. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
    | Lost | No hook came: nothing is announced, nothing is kept |
    | Agent gone | `forgetGone` and `stop`, as for every question |
    | Daemon restart | Lost with the process: the hook is not sent again, so those questions show nothing (Risks) |
@@ -387,8 +389,8 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
      for the person, and the next answer from the dial types nothing until the queued line is back.
    - Nobody can answer (no window, dial or app): the watcher is paused (`hasDevice`), as for questions.
    - Daemon restart mid-question: no row for those questions until a new call comes (Risks).
-   - The turn ends with the row open: it closes within two ticks (about 3 s at most) unless a turn starts within them,
-     and then the pane decides (Decision 6). The devices wait for the watcher's close, or the next question in its place.
+   - The turn ends with the row open: it closes as the batch ends unless a turn starts in it, and then the pane decides
+     (Decision 6). The devices wait for the watcher's close, or the next question in its place.
 10. **Platforms.** macOS, Windows and Linux.
     - The reader reads both hint spellings (`⇧←`, `shift+←`, and the same for `⇧→`). Shift+Left and Shift+Right are
       sent the same way by both terminal backends, and the pty host already reads modifier names (`term/src/keys.rs`).
@@ -449,8 +451,8 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
   `hooks/list`, as `engines/kit/hookReview.spec.ts` checks the others.
 - **Watcher (core).** It announces only with both the hook and the block. The oldest goes first, and the next comes
   after the drive succeeds. A question drops when its title shows under `Messages to be submitted…` or leaves the
-  opened view, and the next is announced. The id is stable across `reset`. It closes on two misses, two ticks after
-  `stop` with no turn started, and on drive success. All of a session's questions go when the block leaves. A stopping question takes the slot. The bounds
+  opened view, and the next is announced. The id is stable across `reset`. It closes on two misses, as the batch of
+  a `stop` with no turn started ends (the turn is still told done), and on drive success. All of a session's questions go when the block leaves. A stopping question takes the slot. The bounds
   hold. Old Codex, and a pane no capture matches, announce nothing.
 - **Drive (core).** It types nothing unless the queued line with its own hint shows: with no block, with a queued
   message, with a view already open (the person's, or the phone's), with a key Harness cannot name, or with a stale id.

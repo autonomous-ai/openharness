@@ -281,12 +281,13 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual([['question', A], ['question', B], ['gone', B]])
     t.watcher.stopAll()
   })
-  it('a turn that ends with none starting closes the row and forgets the session\'s queued questions', async () => {
+  it('a turn that ends with none starting in its batch closes the row as the batch ends, and forgets the session\'s queued questions', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
     await t.show(pane(LINE))
     t.watcher.stop('s1')
-    await vi.advanceTimersByTimeAsync(2 * POLL_MS)
+    expect(t.calls).toEqual([['question', A]])
+    await vi.advanceTimersByTimeAsync(0)
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     expect(t.watcher.queuedQuestion('s1', A)).toBeUndefined()
     // Nothing is left on the clock.
@@ -320,32 +321,30 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(told).toEqual(['done'])
     watcher.stopAll()
   })
-  it('a turn that starts only after two ticks finds the session\'s queued questions gone', async () => {
+  it('a turn that starts in a later batch finds the session\'s queued questions gone', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
     t.watcher.stop('s1')
-    await vi.advanceTimersByTimeAsync(2 * POLL_MS)
+    await vi.advanceTimersByTimeAsync(0)
     t.watcher.start('s1')
     t.watcher.noteTurnStart('s1')
     await t.show(pane(LINE), pane(LINE))
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
-  // One close a session, on the watcher's one clock: an end said again in the window extends nothing, and a session pushed
-  // out of the 64 held still closes its row.
-  it('holds a turn\'s end two ticks at most, once a session, on the one clock', async () => {
+  // One close a session: an end said again in the batch closes nothing more, and a session pushed out of the 64 held still
+  // closes its row. Nothing is left on the clock.
+  it('holds a turn\'s end for its batch alone, and closes its row once', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
     t.watcher.stop('s1')
-    await vi.advanceTimersByTimeAsync(POLL_MS)
     t.watcher.stop('s1')
     for (let s = 2; s <= 65; s++) t.watcher.noteQueuedQuestions(`s${s}`, 'c1', [Q1])
-    expect(vi.getTimerCount()).toBe(1)
-    await vi.advanceTimersByTimeAsync(POLL_MS)
-    expect(t.calls).toEqual([['question', A], ['gone', A]])
     expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
   it('a turn\'s end closes at once what the block never showed, and a question that is not a queued one', async () => {

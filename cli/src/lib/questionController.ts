@@ -935,8 +935,8 @@ export class QuestionWatcher {
   private readonly unjoined = new Map<string, string>()
   /** sessionId → what its agent queued while its turn goes on, from its hook (noteQueuedQuestions, #5520). */
   private readonly queued = new Map<string, Queued>()
-  /** sessionId → the clock's ticks since its turn ended holding queued questions whose block showed (stop, #5520). */
-  private readonly ending = new Map<string, number>()
+  /** The sessions whose turn ended in the batch being run, holding queued questions whose block showed (stop, #5520). */
+  private readonly ending = new Set<string>()
 
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
@@ -1029,7 +1029,7 @@ export class QuestionWatcher {
     this.noClient.delete(sessionId)
     // The last turn's end read is the last turn's: this turn owns its question now (readAtTurnEnd).
     this.cancelTurnEndRead(sessionId)
-    // A turn that starts while the last one's end holds its queued questions takes them on (#5520, stop says why).
+    // A turn that starts in the batch whose end holds its queued questions takes them on (#5520, stop says why).
     if (this.watch(sessionId)) this.ending.delete(sessionId)
   }
 
@@ -1174,19 +1174,12 @@ export class QuestionWatcher {
     if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
     this.watching.add(sessionId)
     this.unread.delete(sessionId)
-    this.clock()
-    return true
-  }
-
-  /**
-   * One clock also starts the reads in one event-loop turn, allowing the tmux backend to batch them without delaying
-   * polls or caching terminal content. It counts the turns' ends held for their queued questions too (#5520).
-   */
-  private clock(): void {
+    // One clock also starts the reads in one event-loop turn, allowing the tmux
+    // backend to batch them without delaying polls or caching terminal content.
     this.timer ??= setInterval(() => {
       for (const id of this.watching) void this.tick(id)
-      for (const id of this.ending.keys()) this.endTick(id)
     }, POLL_MS)
+    return true
   }
 
   /**
@@ -1280,9 +1273,12 @@ export class QuestionWatcher {
    * agent can send an answer back at once, between tool calls, as a message, and the daemon reads that as its turn
    * ending and the next starting, in one batch, while the agent still holds the call's other questions. Measured on a
    * real agent running a command: the first was answered, its reply ended and restarted the turn, and the next stood
-   * in the pane for over 60 s with no row. So they and their row are held for the two ticks a miss is confirmed in: a
-   * turn that starts within them takes them on and the pane decides (start), and with none they close then (endTick).
-   * Once a session, on the one clock: an end said again in the window extends nothing.
+   * in the pane for over 60 s with no row. So they and their row are held until the batch is done: a turn that starts
+   * in it takes them on and the pane decides (start), and with none they close as it ends (endHeld). Not a moment
+   * longer: the recaps decide the turn's done notice 1.5 s after its end, and a question still open then holds it back
+   * (core review H1). The funnel runs a batch's events in one synchronous loop (core/turns/funnel.ts), and Codex's end
+   * and next start come from one rollout line, so in one batch (engines/codex/normalizer.ts, core/turns/turnHooks.ts
+   * `atOnce`): a microtask runs past both, and before any hook or read, so nothing of another turn joins what is held.
    */
   stop(sessionId: string): void {
     this.unwatch(sessionId)
@@ -1295,14 +1291,13 @@ export class QuestionWatcher {
     // A queued question held as the row: its block showed, and the questions it leads are the session's still (closeQueued
     // closes the row once none is left). A stopping question or a dialog in the slot closes now, and they go with it.
     if (this.queued.has(sessionId) && requestId?.startsWith(QUEUED_ID)) {
-      if (!this.ending.has(sessionId)) this.ending.set(sessionId, 0)
-      this.clock()
+      this.ending.add(sessionId)
+      queueMicrotask(() => this.endHeld(sessionId))
       return
     }
     this.ending.delete(sessionId)
     // Otherwise its queued questions go with the turn: they live only within it.
     this.queued.delete(sessionId)
-    if (!this.watching.size && !this.ending.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
     this.forget(sessionId)
     if (requestId) this.deps.onQuestionGone?.(sessionId, requestId)
   }
@@ -1315,14 +1310,12 @@ export class QuestionWatcher {
     this.cancelPending(sessionId)
     this.blocked.delete(sessionId)
     this.watching.delete(sessionId)
-    if (!this.watching.size && !this.ending.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
+    if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
   }
 
-  /** A clock's tick for a turn's end held for its queued questions (stop): with no turn started in two, they close. */
-  private endTick(sessionId: string): void {
-    const ticks = this.ending.get(sessionId)! + 1
-    if (ticks < GONE_TICKS) { this.ending.set(sessionId, ticks); return }
-    this.ending.delete(sessionId)
+  /** The batch whose turn's end held its queued questions is done (stop): with no turn started in it, they close. */
+  private endHeld(sessionId: string): void {
+    if (!this.ending.delete(sessionId)) return
     this.queued.delete(sessionId)
     this.stop(sessionId)
   }
