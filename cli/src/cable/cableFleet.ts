@@ -399,6 +399,8 @@ export class CableFleet {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
           if (key === 'locked') return () => this.glass.state === 'sleep'
+          // A count, untagged: the proxied log would name the dial by its chip's MAC.
+          if (key === 'sleptLocked') return () => this.host.log('cable: lock sleep · greeted')
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
             if (board) return this.silentP4(id, entry, board)

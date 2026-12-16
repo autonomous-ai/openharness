@@ -706,6 +706,8 @@ export interface CableHost {
   onDialGone?(): void
   /** The computer is locked: the last glass state sent to the dials is `sleep` (the fleet's). Absent: never. */
   locked?(): boolean
+  /** This dial was put to sleep as it lit its glass while locked: counted by the fleet with no dial's id. */
+  sleptLocked?(): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -2019,11 +2021,15 @@ export class CableSession {
         // agents.list says.
         if (this.greeting && !this.keptAlive) return
         // A Pro or Max asks for it only at a new session (pro_cable.c session_up), which drops the list it was building:
-        // after a keepalive-looking hello, this is its reboot, and a list in flight stops. Not after a greeting anew, whose
-        // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
-        // without a begin: the one torn list the Pro then resyncs.
+        // after a keepalive-looking hello, its session started again with its port open (a reboot, or its link lost and
+        // back: the host gone 300 ms or more, as a Mac sleeping and waking while locked, or 15 s of silence), and a list
+        // in flight stops. Not after a greeting anew, whose epoch moved at its welcome and whose own push must go on. Rows
+        // written between that welcome and this ask land without a begin: the one torn list the Pro then resyncs.
         if (this.seqOn && this.keptAlive) {
           this.epoch++
+          // Its new session lit its glass. A glass already dark takes the sleep again harmlessly; one a person lit by a
+          // touch while locked may be cut short when the link comes back, which is accepted: the unlock follows and
+          // lights it.
           await this.sleepIfLocked()
         }
         // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
@@ -4136,13 +4142,16 @@ export class CableSession {
     return this.send({ t: 'sleep' })
   }
 
-  /** A dial that has just lit its glass, greeting anew or a Pro rebooted with its port open, while the computer is
-   *  locked: a glass dial has no idle sleep, so it would stay lit all night. Never at a keepalive, which comes every
-   *  15 s and would cut short the firmware's minute awake on a touch while locked. This dial alone: the fleet's last
-   *  state and its 5 s stay the lock's. */
+  /** A dial that has just lit its glass while the computer is locked, greeting anew or a Pro whose session starts again
+   *  with its port open (a reboot, or its link lost and back): a glass dial has no idle sleep, so it would stay lit all
+   *  night. Never at a keepalive, which comes every 15 s and would cut short the firmware's minute awake on a touch
+   *  while locked. This dial alone: the fleet's last state and its 5 s stay the lock's. The fleet counts it with no
+   *  dial's id; the dial's own log keeps its trace. */
   private async sleepIfLocked(): Promise<void> {
     if (!this.glassOn || !this.host.locked?.()) return
-    if (await this.sleep()) this.log('cable: lock sleep · greeted')
+    if (!await this.sleep()) return
+    this.dialLog.daemon('lock sleep · greeted')
+    this.host.sleptLocked?.()
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
