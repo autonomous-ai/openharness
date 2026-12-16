@@ -121,7 +121,10 @@ class RelaySessionCrypto {
       final opened = keys.initial;
       final initial = opened == null ? null : jsonObjectOf(opened);
       final groupKey = initial?['groupKey'], epoch = initial?['epoch'];
-      if (groupKey is! String || groupKey.isEmpty || epoch is! String || epoch.isEmpty) {
+      if (groupKey is! String ||
+          groupKey.isEmpty ||
+          epoch is! String ||
+          epoch.isEmpty) {
         return false;
       }
       _groupKey = b64d(groupKey);
@@ -158,7 +161,10 @@ class RelaySessionCrypto {
       final opened = aeadOpen(s2c, n, utf8Bytes('e2e-rekey'), b64d(enc));
       final next = opened == null ? null : jsonObjectOf(opened);
       final groupKey = next?['groupKey'], epoch = next?['epoch'];
-      if (groupKey is! String || groupKey.isEmpty || epoch is! String || epoch.isEmpty) {
+      if (groupKey is! String ||
+          groupKey.isEmpty ||
+          epoch is! String ||
+          epoch.isEmpty) {
         return false;
       }
       _groupKey = b64d(groupKey);
@@ -179,7 +185,14 @@ class RelaySessionCrypto {
         !sealsDown(type, strictDown: _strictDown)) {
       return frame;
     }
-    final payload = wrapPayload(c2s, 'p', _c2sCounter++, type, null, frame['payload']);
+    final payload = wrapPayload(
+      c2s,
+      'p',
+      _c2sCounter++,
+      type,
+      null,
+      frame['payload'],
+    );
     return {...frame, 'payload': payload};
   }
 

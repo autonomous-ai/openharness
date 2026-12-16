@@ -24,7 +24,8 @@ Future<void> main() => integrationDriver(
       return;
     }
     final env = Platform.environment;
-    final root = env['HARNESS_PERF_OUT'] ?? '../docs/performance/2026-09-26-mobile-data';
+    final root =
+        env['HARNESS_PERF_OUT'] ?? '../docs/performance/2026-09-26-mobile-data';
     final label = env['HARNESS_PERF_LABEL'] ?? 'baseline';
     final failed = data['success'] != true;
     final directory = Directory(failed ? '$root/failed' : root);
@@ -42,7 +43,8 @@ Future<void> main() => integrationDriver(
     data['host'] = await _host();
     await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
     print('[perf] wrote ${file.path}');
-    if (failed) print('[perf] FAILED scenarios: ${(data['failures'] as Map).keys}');
+    if (failed)
+      print('[perf] FAILED scenarios: ${(data['failures'] as Map).keys}');
   },
 );
 
@@ -63,12 +65,20 @@ Future<Map<String, Object?>> _host() async {
   if (sdk != null) {
     final version = File('$sdk/bin/cache/flutter.version.json');
     if (version.existsSync()) {
-      final json = jsonDecode(version.readAsStringSync()) as Map<String, dynamic>;
-      flutter = '${json['frameworkVersion']} (${json['frameworkRevision']}), '
+      final json =
+          jsonDecode(version.readAsStringSync()) as Map<String, dynamic>;
+      flutter =
+          '${json['frameworkVersion']} (${json['frameworkRevision']}), '
           'Dart ${json['dartSdkVersion']}';
     }
   }
-  final dirty = await git(['status', '--porcelain', '--', 'lib', 'third_party']);
+  final dirty = await git([
+    'status',
+    '--porcelain',
+    '--',
+    'lib',
+    'third_party',
+  ]);
   return {
     'revision': await git(['rev-parse', 'HEAD']),
     'appSourcesModified': dirty?.isNotEmpty,

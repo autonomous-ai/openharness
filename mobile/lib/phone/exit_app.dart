@@ -42,7 +42,7 @@ Future<void> confirmExitApp(BuildContext context) async {
     confirmed = await confirmPhoneAction(
       context,
       icon: LucideIcons.logOut300,
-      title: 'Exit Harness?',
+      title: 'Exit Tim?',
       message: 'Your harnesses keep running on your computers.',
       confirmLabel: 'Exit',
     );

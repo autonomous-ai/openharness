@@ -70,7 +70,7 @@ abstract final class OnboardingCopy {
   /// ② The first step under the link: getting Harness from it — the link is the download, and the
   /// step says so (owner, 2026-10-19) (`set_up_computer.dart`'s [goToSteps]; the second is signing
   /// in with this account). Under the camera, the note under the first step's address.
-  static const installStep = 'Download and install Harness';
+  static const installStep = 'Download and install Tim';
 
   /// ② Right under the account the steps name, at home: the question, and the way out after it.
   static const notYou = 'Not you?';

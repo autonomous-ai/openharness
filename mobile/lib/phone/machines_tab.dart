@@ -190,7 +190,7 @@ class _Body extends StatelessWidget {
         icon: LucideIcons.laptopMinimal300,
         title: 'No computers yet',
         message:
-            'Set up Harness on your computer, signed in to this account, and it '
+            'Set up Tim on your computer, signed in to this account, and it '
             'appears here.',
         action: FilledButton(
           key: const ValueKey('machines-set-up'),
@@ -720,9 +720,8 @@ class _StartButtonState extends State<_StartButton> {
 
   AppNotifier get _app => widget.notifier;
 
-  Agent? _harness() => startOpens(
-    _app.machineStates[widget.machineId]?.agents ?? const [],
-  );
+  Agent? _harness() =>
+      startOpens(_app.machineStates[widget.machineId]?.agents ?? const []);
 
   Future<void> _start() async {
     final messenger = ScaffoldMessenger.maybeOf(context);

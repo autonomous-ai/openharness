@@ -20,6 +20,7 @@ import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
 import 'core/test_run.dart';
+import 'core/watch_rescan.dart';
 import 'devices/device_app_launcher.dart';
 import 'settings/settings_screen.dart';
 import 'settings/settings_section.dart';
@@ -345,6 +346,9 @@ class _RootShellState extends ConsumerState<RootShell>
 
   SharedAgentLocation? _sharedLocation;
 
+  /// Reads again what the file watches may have missed (#5528).
+  final _rescanOnFocus = watchRescans.followFocus();
+
   @override
   void initState() {
     super.initState();
@@ -361,6 +365,7 @@ class _RootShellState extends ConsumerState<RootShell>
   void dispose() {
     flushAppLog();
     WidgetsBinding.instance.removeObserver(this);
+    _rescanOnFocus.dispose();
     _appMenuChannel.setMethodCallHandler(null);
     appMenuActionSink = null;
     super.dispose();

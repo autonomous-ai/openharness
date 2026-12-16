@@ -1737,7 +1737,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     for (final band in _bands()) {
       if (cell.y < band.first || cell.y > band.last) continue;
       final columns = band.columns;
-      if (columns != null && (cell.x < columns.start || cell.x >= columns.end)) {
+      if (columns != null &&
+          (cell.x < columns.start || cell.x >= columns.end)) {
         continue;
       }
       return band;

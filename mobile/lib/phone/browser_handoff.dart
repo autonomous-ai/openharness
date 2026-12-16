@@ -111,9 +111,9 @@ class BrowserHandoff {
       ..write(
         '<!doctype html><meta charset=utf-8>'
         '<meta name=viewport content="width=device-width,initial-scale=1">'
-        '<title>Harness</title>'
+        '<title>Tim</title>'
         "<body style='font:16px ui-monospace,monospace;background:#11140f;color:#e7e8de;padding:32px'>"
-        '<h1>Signed in.</h1><p>Return to Harness to finish.</p>',
+        '<h1>Signed in.</h1><p>Return to Tim to finish.</p>',
       );
     await request.response.close();
     await _stop();

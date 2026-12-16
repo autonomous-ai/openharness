@@ -77,38 +77,35 @@ void main() {
     ]);
   });
 
-  test(
-    'an agent created for a picked tab joins it, not the tab the phone is in',
-    () async {
-      final app = await deskApp(
-        _Conn(),
-        opensTerminals: false,
-        tabs: [
-          deskTab('t1', 'Desktop', ['a']),
-          deskTab('t2', 'Docker', ['c']),
-        ],
-      );
-      addTearDown(app.dispose);
-      // The tab of the harness Find was opened over; Find was narrowed to Docker.
-      app.noteDeskTab('t1');
+  test('an agent created for a picked tab joins it, not the tab the phone is in', () async {
+    final app = await deskApp(
+      _Conn(),
+      opensTerminals: false,
+      tabs: [
+        deskTab('t1', 'Desktop', ['a']),
+        deskTab('t2', 'Docker', ['c']),
+      ],
+    );
+    addTearDown(app.dispose);
+    // The tab of the harness Find was opened over; Find was narrowed to Docker.
+    app.noteDeskTab('t1');
 
-      final error = await app.createAgent(
-        'm',
-        engine: 'claude',
-        folder: '/work',
-        deskTabId: 't2',
-      );
-      await pumpEventQueue();
+    final error = await app.createAgent(
+      'm',
+      engine: 'claude',
+      folder: '/work',
+      deskTabId: 't2',
+    );
+    await pumpEventQueue();
 
-      expect(error, isNull);
-      expect(agentsOf(app, 't1'), ['a']);
-      expect(agentsOf(app, 't2'), ['c', 'new']);
-      expect(app.activeDeskTabId, 't2');
-      expect(deskApiOf(app).written, [
-        {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
-      ]);
-    },
-  );
+    expect(error, isNull);
+    expect(agentsOf(app, 't1'), ['a']);
+    expect(agentsOf(app, 't2'), ['c', 'new']);
+    expect(app.activeDeskTabId, 't2');
+    expect(deskApiOf(app).written, [
+      {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
+    ]);
+  });
 
   test('a Check status after a lost reply keeps the tab picked', () async {
     final app = await deskApp(

@@ -31,6 +31,106 @@ void pod_utf8_trim(char *s) {
     if (n - (i - 1) < need) s[i - 1] = 0;
 }
 
+// ── the cable's texts and id tables, as the Pro and the Max read them (#5509: one copy for both boards) ──────────
+
+// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', and with `plus`
+// rewrites a trailing U+2026 to '+', as the `action` sentence under the pet wants (R3). A needs text keeps its "…": the
+// daemon cuts it whole-character with one, and the font draws it (#5498, #5508).
+void pod_recap_preview(char *dst, size_t cap, const char *src, bool plus)
+{
+    if (!cap) return;
+    size_t used = 0;
+    bool space = false;
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    while (*p) {
+        if (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+            space = used > 0;
+            p++;
+            continue;
+        }
+        size_t n = *p < 0x80 ? 1 : *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
+        for (size_t i = 1; i < n; i++) {
+            if ((p[i] & 0xc0) != 0x80) {
+                n = 0;
+                break;
+            }
+        }
+        size_t bytes = n ? n : 1;
+        if (used + space + bytes >= cap) break;   // keep whole UTF-8 characters, including at the buffer edge
+        if (space) dst[used++] = ' ';
+        if (n) memcpy(dst + used, p, n);
+        else dst[used] = '?';
+        used += bytes;
+        p += bytes;
+        space = false;
+    }
+    if (plus && used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
+        dst[used - 3] = '+';
+        used -= 2;
+    }
+    if (plus && used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
+        dst[used - 1] = ' ';
+        dst[used++] = '+';
+    }
+    dst[used] = 0;
+}
+
+// UH activity_text: the engine's word without the spinner dots (R2).
+void pod_activity_text(char *dst, size_t cap, const char *src)
+{
+    while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
+    pod_copy_str(dst, cap, src);
+    size_t n = strlen(dst);
+    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
+    if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
+        n -= 3;
+        dst[n] = 0;
+    }
+    while (n && dst[n - 1] == ' ') dst[--n] = 0;
+}
+
+// The engine's own words for no turn in particular, which say nothing of the work (R2).
+bool pod_generic_label(const char *text)
+{
+    return !strcmp(text, "Processing") || !strcmp(text, "Summarizing...") || !strcmp(text, "Summarizing\xe2\x80\xa6");
+}
+
+// ── tables keyed by agent id: a board's busy and question tables, POD_AGENTS_MAX ids each ("" = a free slot) ──
+
+bool pod_model_holds(const pod_model_t *m, const char *id) { return pod_model_find(m, id) != NULL; }
+
+bool pod_id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
+int pod_id_set_find(const char (*set)[ID_MAX], const char *id)
+{
+    for (int i = 0; i < POD_AGENTS_MAX; i++)
+        if (set[i][0] && !strcmp(set[i], id)) return i;
+    return -1;
+}
+
+// Add `id`; a full table first drops entries for agents [m] no longer holds. False when it is still full.
+bool pod_id_set_add(const pod_model_t *m, char (*set)[ID_MAX], const char *id)
+{
+    if (pod_id_set_find(set, id) >= 0) return true;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < POD_AGENTS_MAX; i++) {
+            if (!set[i][0]) {
+                pod_copy_str(set[i], ID_MAX, id);
+                return true;
+            }
+        }
+        for (int i = 0; i < POD_AGENTS_MAX; i++)
+            if (!pod_model_holds(m, set[i])) set[i][0] = 0;
+    }
+    return false;
+}
+
+void pod_id_set_remove(char (*set)[ID_MAX], const char *id)
+{
+    const int i = pod_id_set_find(set, id);
+    if (i >= 0) set[i][0] = 0;
+}
+
 static bool same(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 
 // ── model ────────────────────────────────────────────────────────────────────────────────────────────
