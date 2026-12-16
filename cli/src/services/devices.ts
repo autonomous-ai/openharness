@@ -1708,6 +1708,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (card) usage.waitEnded(noticeWait(agentId, card), 'answered')
       })
     },
+    // A dial older than `needs` was told a pane's stop mid-turn by the agent that died: its tap goes to the shell (#5545).
+    tapOpens: (agentId) => needs.stoppedOf(agentId),
     noticeFrom: (agentId) => notices.from(agentId),
     newsKept: (agentId) => !quotaEnds.has(agentId) && (notifyMode.get() !== 'you' || failedLast.has(agentId)),
     // Newest first, as the window's unread is.
@@ -2529,7 +2531,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return sounds
     }
     const dropped = (): void => { log('[device] stopped · closed · kept') }
-    const said = needs.stopped(key, { engine, where: place, rings, dropped })
+    const said = needs.stopped(key, { engine, where: place, rings, dropped, agent: told })
     if (said === 'same') return
     log(`[device] stopped · ${engine} · ${where} · ${said}`)
     tally('alert', 'rule:stopped', 'stopped', 0)

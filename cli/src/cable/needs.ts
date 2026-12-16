@@ -84,8 +84,9 @@ export const STOPPED_KEPT = 64
 
 /** A turn whose engine died with no end (#5545). [where]: the name of the place it ran in, as the row shows it, since
  *  its agent is gone from every list. [rings]: whether it may sound now (Notices.sounds), which counts it, so it is asked
- *  only for a new row with a dial attached. [dropped]: the oldest row went to make room for it (STOPPED_KEPT). */
-export interface StoppedAsk { engine: string; where: string; rings(): boolean; dropped(): void }
+ *  only for a new row with a dial attached. [dropped]: the oldest row went to make room for it (STOPPED_KEPT). [agent]:
+ *  the agent that stopped, by which a dial older than `needs` knows it. */
+export interface StoppedAsk { engine: string; where: string; rings(): boolean; dropped(): void; agent: string }
 
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
@@ -113,8 +114,9 @@ interface Pane extends Asked { request: string }
 /** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
 /** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). */
 interface Quota extends Asked { host: string; session?: string; made: number }
-/** Its engine and place as told at its stop: its agent is deleted or unlisted, so no list names them later. */
-interface Stopped { id: string; at: number; newAt?: number; engine: string; where: string }
+/** Its engine and place as told at its stop: its agent is deleted or unlisted, so no list names them later. [agent]: as
+ *  StoppedAsk's. */
+interface Stopped { id: string; at: number; newAt?: number; engine: string; where: string; agent: string }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -215,7 +217,7 @@ export class Needs {
     const newAt = this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
     this.stops.set(key, {
       id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.clock(), newAt, engine: ask.engine,
-      where: dialText(ask.where, WHERE_MAX),
+      where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
     })
     for (const old of this.stops.keys()) {
       if (this.stops.size <= STOPPED_KEPT) break
@@ -235,6 +237,13 @@ export class Needs {
   /** The key of the stopped row [id], if it is one. */
   stoppedKey(id: string): string | undefined {
     for (const [key, stop] of this.stops) if (stop.id === id) return key
+    return undefined
+  }
+
+  /** The key of the open stopped row its stopped agent [agentId] is told by: the shell a pane's engine left, or the
+   *  outside agent itself. */
+  stoppedOf(agentId: string): string | undefined {
+    for (const [key, stop] of this.stops) if (stop.agent === agentId) return key
     return undefined
   }
 
