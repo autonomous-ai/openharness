@@ -235,6 +235,28 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual(calls)
     t.watcher.stopAll()
   })
+  // They live only within their turn: a hook held past its turn's end must not stand for the next turn's question.
+  it('a turn starting drops queued questions whose block never showed', async () => {
+    const t = watching()
+    t.watcher.stop('s1')
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    t.watcher.start('s1')
+    t.watcher.noteTurnStart('s1')
+    t.watcher.noteQueuedQuestions('s1', 'c2', [Q2])
+    await t.show(pane(LINE))
+    expect(t.calls).toEqual([['question', queuedRequestId('s1', 'c2', 0)]])
+    t.watcher.stopAll()
+  })
+  it('a turn seen to start once its block showed keeps its queued questions', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(pane(LINE))
+    t.watcher.noteTurnStart('s1')
+    await t.show(pane(LINE))
+    expect(t.calls).toEqual([['question', A]])
+    expect(t.watcher.queuedQuestion('s1', A)).toEqual({ requestId: A, callId: 'c1', index: 0, ...Q1 })
+    t.watcher.stopAll()
+  })
   it('stop closes it and forgets the session\'s queued questions', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
