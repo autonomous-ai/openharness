@@ -120,6 +120,11 @@ void ram_telemetry_periodic(const char *tag, const field_measures_t *measures)
         measures = &m;
     }
     log_ram_line(tag, measures);
+    if (measures) {
+        char line[CABLE_LOG_LINE_MAX];
+        glass_line(line, sizeof line, measures);
+        ESP_LOGI(TAG, "%s", line);
+    }
     if (++s_periodic_count % 10 != 0) return;
 
     // Every long-lived task; one not running (a Max has no ptt) is skipped. The voice tasks and the beep's run from the
