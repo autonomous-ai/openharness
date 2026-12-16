@@ -664,7 +664,7 @@ regrades); a row so marked by the same grader is not asked again. A row B1's gra
 every card to the case's `expect` and joined only those that carried the blocking need or nothing) is asked again
 where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
 mark of any other earlier grader is asked again. A row it cannot rebuild, or whose `hit` the grader
-now reads otherwise (run `regrade-needs.ts` first), is left as it is, counted by reason. It prints one line a variant,
+now reads otherwise (its run needs a rerun: `regrade-needs.ts` leaves it too), is left as it is, counted by reason. It prints one line a variant,
 counts alone (rows read, judge calls, already regraded, left as they are), never an id or a verdict, so a builder runs
 it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error, a
 missing variant, a pass holding the flow or the cap refused, with nothing written, 3 when a judge call stopped it at

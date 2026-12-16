@@ -152,7 +152,7 @@ export function boundUsd(calls: number): number {
   return Math.ceil(Math.round(calls * JUDGE_RESERVE_USD * 1e6) / 1e4) / 100
 }
 
-const HIT_OTHERWISE = 'hit read otherwise: run regrade-needs.ts first'
+const HIT_OTHERWISE = 'hit read otherwise: its run needs a rerun'
 
 /** Judges again the line of each several-need row whose clean cards the grader now joins (design 5.8), as no other
  *  regrade does it: the joined line is a new input, so its verdict is the judge's to give, while a one-card line, the
@@ -227,7 +227,8 @@ async function planLine(flow: string, variant: string, row: Row, tasks: Map<stri
     joined = input.line!
     return { pass: true, reason: '', model: '', usage: NONE }
   })
-  // The hit is the needs counts', which regrade-needs.ts grades again; a line regrade would read it on other rules.
+  // The hit is the needs counts', which neither regrade gives anew: regrade-needs.ts leaves such a row too, as its line
+  // needs the judge.
   if (again.grade.hit !== grade.hit) return { left: HIT_OTHERWISE }
   // The verdict B1's grader gave stands where its input is the one this grader would give the judge.
   if (mark === B1_GRADE_SHA && joined === joinedByB1(s, run)) return 'skipped'
