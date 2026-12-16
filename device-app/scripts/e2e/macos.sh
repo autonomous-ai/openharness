@@ -182,7 +182,7 @@ if [[ -z "$update" ]]; then
   # The desktop app's row follows what AppKit says of it on this Mac, as the app reads it.
   desktop="$(osascript -l JavaScript -e 'ObjC.import("AppKit");
     $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("ai.autonomous.harness").isNil() ? "" : "y"')"
-  menu="menu: Plug in your device | Sign in… | ${desktop:+Open Harness | }Export logs | About | Quit"
+  menu="menu: Plug in your device | Sign in… | ${desktop:+Open Tim | }Export logs | About | Quit"
 
   launch HARNESS_DEVICE_CLI="$fake_cli" FAKE_HARNESS="$fake"
   waits logged "$menu" || fail "the menu reads ${menu#menu: }"

@@ -49,7 +49,9 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       tester.view.padding = const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
       addTearDown(tester.view.resetPadding);
-      final palette = brightness == Brightness.light ? HarnessPalette.paper : HarnessPalette.graphite;
+      final palette = brightness == Brightness.light
+          ? HarnessPalette.paper
+          : HarnessPalette.graphite;
       final before = (AppTheme.palette.value, AppTheme.brightness.value);
       AppTheme.palette.value = palette;
       AppTheme.brightness.value = brightness;
@@ -59,19 +61,41 @@ void main() {
       });
       final app = edgeApp();
       app.api = EdgeApi(app, AuthSession());
-      app.currentUser = const CurrentUserProfile(id: 'u', name: 'Ada Lovelace', email: 'ada@example.com');
+      app.currentUser = const CurrentUserProfile(
+        id: 'u',
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+      );
       final boundary = GlobalKey();
-      await tester.pumpWidget(RepaintBoundary(key: boundary, child: phoneApp(
-        Builder(builder: (context) => Scaffold(body: Center(child: TextButton(
-          onPressed: () => showAccountProfile(context, app), child: const Text('open'))))),
-        brightness: brightness)));
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: phoneApp(
+            Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showAccountProfile(context, app),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+            brightness: brightness,
+          ),
+        ),
+      );
       await tester.tap(find.text('open'));
       await frames(tester);
       Future<void> shot(String name) => tester.runAsync(() async {
-        final image = await (boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage(pixelRatio: 3);
+        final image =
+            await (boundary.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary)
+                .toImage(pixelRatio: 3);
         final png = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory(shots!).create(recursive: true);
-        await File('$shots/account-profile-$name-${brightness.name}.png').writeAsBytes(png!.buffer.asUint8List());
+        await File('$shots/account-profile-$name-${brightness.name}.png')
+            .writeAsBytes(png!.buffer.asUint8List());
         image.dispose();
       });
       FocusManager.instance.primaryFocus?.unfocus();

@@ -121,12 +121,15 @@ void main() {
     expect(app.agentNotices.unread.count, 0);
   });
 
-  test('the daemon\'s tier on the recap after a turn decides the mark', () async {
-    await turn(app, 'b', summary: {'tier': 'silent'});
-    expect(unread(app, 'b'), isFalse);
-    await turn(app, 'b', summary: {'tier': 'list'});
-    expect(kindOf(app, 'b'), NoticeKind.done);
-  });
+  test(
+    'the daemon\'s tier on the recap after a turn decides the mark',
+    () async {
+      await turn(app, 'b', summary: {'tier': 'silent'});
+      expect(unread(app, 'b'), isFalse);
+      await turn(app, 'b', summary: {'tier': 'list'});
+      expect(kindOf(app, 'b'), NoticeKind.done);
+    },
+  );
 
   test('the agent on screen is not marked whatever the tier', () async {
     await turn(app, 'a', summary: {'tier': 'alert'});

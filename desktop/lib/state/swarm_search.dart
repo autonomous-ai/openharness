@@ -1110,7 +1110,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// first line, and Add machine's first line of [createDescription] is only "On the other
   /// computer:". The steps stay in the preview beside it.
   String get createDetail => isMachineMode
-      ? 'Install Harness there and sign in to the same account'
+      ? 'Install Tim there and sign in to the same account'
       : createDescription;
   SwarmGroupScope? _groupScope;
   bool get canGoBack => _groupScope != null;
@@ -1603,7 +1603,11 @@ class SwarmSearchController extends ChangeNotifier {
           return SwarmDestination(
             id: session.id,
             title: session.agent.displayName,
-            detail: '${session.status} · ${session.question!.prompt}',
+            // A dialog's wait has no words (#5479): its state alone.
+            detail: [
+              session.status,
+              session.question!.prompt,
+            ].where((part) => part.isNotEmpty).join(' · '),
             machineLabel: session.machine.machine.displayName,
             terminalDetail:
                 '${session.status} · ${session.machine.machine.displayName}',

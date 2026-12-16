@@ -421,7 +421,7 @@ void main() {
   ) async {
     await swarmMenuBus.send('update', {'enabled': false});
     await pumpBar(tester);
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-settings');
     expect(appActions, ['settings']);
     expect(swarmCalls, isEmpty);
@@ -441,25 +441,25 @@ void main() {
     expect(find.text('View'), findsNothing);
   });
 
-  testWidgets('the Harness menu carries the app-menu commands', (tester) async {
+  testWidgets('the Tim menu carries the app-menu commands', (tester) async {
     await pumpBar(tester);
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-about');
     expect(appActions.last, 'showAbout');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     // The panel it opens is Appearance, as Settings' rail calls it; "…" like Settings… beside it.
     expect(find.text('Appearance…'), findsOneWidget);
     expect(find.text('Customize Harness'), findsNothing);
     await tap(tester, 'menu-bar-customize');
     expect(swarmCalls.last.method, 'customize');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-shortcuts');
     expect(appActions.last, 'showShortcuts');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-check-for-updates');
     expect(appActions.last, 'checkForUpdates');
   });
@@ -836,7 +836,7 @@ void main() {
           (button.key! as ValueKey<String>).value,
       ],
       [
-        'menu-bar-harness',
+        'menu-bar-tim',
         'menu-bar-file',
         'menu-bar-edit',
         'menu-bar-view',
@@ -858,13 +858,13 @@ void main() {
       return shown;
     }
 
-    expect(await rows('menu-bar-harness'), [
-      'menu-bar-about About Harness',
+    expect(await rows('menu-bar-tim'), [
+      'menu-bar-about About Tim',
       'menu-bar-customize Appearance…',
       'menu-bar-settings Settings…',
       'menu-bar-shortcuts Keyboard Shortcuts…',
       'menu-bar-check-for-updates Check for Updates…',
-      'menu-bar-quit Quit Harness',
+      'menu-bar-quit Quit Tim',
     ]);
     expect(await rows('menu-bar-file'), [
       'menu-bar-new-harness New Harness',
@@ -915,7 +915,7 @@ void main() {
       'menu-bar-export-logs Export Logs…',
     ]);
   });
-  testWidgets('Quit Harness quits through the platform\'s own path', (
+  testWidgets('Quit Tim quits through the platform\'s own path', (
     tester,
   ) async {
     var quits = 0;
@@ -939,7 +939,7 @@ void main() {
         ),
       ),
     );
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-quit');
     expect(quits, 1);
     expect(appActions, isEmpty);

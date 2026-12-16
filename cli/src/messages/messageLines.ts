@@ -333,7 +333,7 @@ Use --json for structured output.`,
   RELAY_TAKEN: 'Another Harness on this computer holds the shared tab\'s connection.',
   computer_not_in_tab: 'That computer is not in the shared tab.',
   // services/messagesProcess.ts
-  DAEMON_TOO_OLD: 'This computer runs an older Harness core than its Agent Messages. Quit and reopen Harness, or run harness stop and then harness start, to restart it and share tabs.',
+  DAEMON_TOO_OLD: 'This computer runs an older Harness core than its Agent Messages. Quit and reopen Tim, or run harness stop and then harness start, to restart it and share tabs.',
 }
 
 /** The code [kind] stands for: its own, or the one its variant names. */

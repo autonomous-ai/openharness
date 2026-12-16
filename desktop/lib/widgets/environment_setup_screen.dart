@@ -251,7 +251,7 @@ class _EnvironmentSetupScreenState extends State<EnvironmentSetupScreen> {
             _notice(
               AppIcons.terminal,
               'Admin prompts stay in Terminal',
-              'Complete any installation prompts there, then return to Harness.',
+              'Complete any installation prompts there, then return to Tim.',
             ),
             const SizedBox(height: 16),
           ],
@@ -277,8 +277,8 @@ class _EnvironmentSetupScreenState extends State<EnvironmentSetupScreen> {
       if (state.phase == EnvironmentSetupPhase.waitingForTerminal)
         _notice(
           AppIcons.lock,
-          'Harness cannot see your password',
-          'Finish the prompts in Terminal, then return here. Harness checks progress automatically.',
+          'Tim cannot see your password',
+          'Finish the prompts in Terminal, then return here. Tim checks progress automatically.',
         ),
       const SizedBox(height: 18),
       _checkList(state, checking: true),
@@ -322,10 +322,8 @@ class _EnvironmentSetupScreenState extends State<EnvironmentSetupScreen> {
     ],
   );
 
-  Widget _checkList(
-    EnvironmentReadiness state, {
-    bool checking = false,
-  }) => EnvironmentCheckList(readiness: state, checking: checking);
+  Widget _checkList(EnvironmentReadiness state, {bool checking = false}) =>
+      EnvironmentCheckList(readiness: state, checking: checking);
 
   Widget _planList(List<EnvironmentPlanItem> items) {
     if (items.isEmpty) {

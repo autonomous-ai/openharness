@@ -811,8 +811,8 @@ No failing test (words, and a doc no code links to; one commit).
 ### Verification (Part 3)
 
 1. **Tests.** B1's and B2's red and green runs; `cd backend && npm run typecheck && npm test`. PR CI runs the backend
-   suite. `python3 scripts/local-checks.py --list` names no local gate for these paths ("none": no `cli/` or
-   `desktop/macos` path).
+   suite. `python3 scripts/local-checks.py --list` names `cli-core` (`npm run test:core`, macOS): B2 changes the core file
+   `cli/src/lib/productUsageContract.ts` and the core spec `lib/appProductUsageReport.spec.ts`. Its receipt goes in the body.
 2. **The relay:** nothing to remove (generic forward; "What the code says" 4), said in the body.
 3. **Backend AGENTS.md rule 5** (measure on the read-only database before and after) does not apply: no collection,
    index or query changes, and the column stays.

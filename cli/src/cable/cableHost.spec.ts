@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
 import { hour24, localOffsetMin } from './dialClock.js'
-import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
+import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableQuestionFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
@@ -3133,7 +3133,7 @@ describe('the dial that shows one app at a time', () => {
     onTab(host, ['h2'])
     const tab = (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps
     expect(tab).toStrictEqual({ shown: 'harness', apps: [
-      { id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 },
+      { id: 'harness', name: 'Tim', count: 1, waiting: 0, working: 0 },
       { id: 'ghostty', name: 'Ghostty', count: 3, waiting: 0, working: 0 },
       { id: 'vscode', name: 'VS Code', count: 2, waiting: 0, working: 0 },
     ] })
@@ -3148,7 +3148,7 @@ describe('the dial that shows one app at a time', () => {
     const harness = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.find((a) => a.id === 'harness')
     // A window of another machine's agent alone: the row is there, for Tabs, which it opens, lists it.
     onTab(host, ['r1'])
-    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 })
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Tim', count: 1, waiting: 0, working: 0 })
     // Two tabs sharing an agent, and a tile no machine lists: each listed agent once, as the Pets card counts them.
     host.setSwarms({ active: 't1', swarms: [
       { id: 't1', name: 'A', agentIds: ['h2', 'r1'], panes: 2 },
@@ -3156,7 +3156,7 @@ describe('the dial that shows one app at a time', () => {
     ], tiles: [] })
     host.harness.noteCard('r1', 'question')
     host.harness.noteCard('h2', 'processing')
-    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 1, working: 1 })
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Tim', count: 2, waiting: 1, working: 1 })
   })
 
   it('on the tab, a window that lists no agent gives the Pro no Harness row, as no app with none is listed', async () => {
@@ -3925,6 +3925,24 @@ describe('cableEventFor', () => {
   })
 })
 
+
+// A dialog the engine waits on (#5479) comes as a question with none asked and the dialog's code: the devices make its row.
+describe('cableQuestionFor a dialog (#5479)', () => {
+  const frame = (payload: Record<string, unknown>) =>
+    ({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'd_1', questions: [], ...payload } })
+
+  it('carries a dialog the devices know', () => {
+    expect(cableQuestionFor(frame({ dialog: 'account' }))).toEqual({ agentId: 'a1', requestId: 'd_1', questions: [], dialog: 'account' })
+  })
+
+  it.each(['rewind', 'toString', 7, null])('takes nothing for a dialog they do not, %s', (dialog) => {
+    expect(cableQuestionFor(frame({ dialog }))).toBeNull()
+  })
+
+  it('a question has no dialog key', () => {
+    expect(cableQuestionFor(frame({}))).not.toHaveProperty('dialog')
+  })
+})
 
 describe('reviewed device answer receipts', () => {
   const answer = { agentId: 'review-local', requestId: 'question-1',

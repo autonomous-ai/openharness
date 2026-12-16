@@ -127,7 +127,7 @@ String codingMemoryError(Object error) => switch (error) {
   CodingMemoryFailure(
     code: 'PERSON_ONLY' || 'UNKNOWN_CALLER' || 'UNVERIFIED_CALLER',
   ) =>
-    'Open Harness directly on this computer to manage memories.',
+    'Open Tim directly on this computer to manage memories.',
   CodingMemoryFailure(
     code: 'PREVIEW_CHANGED' ||
         'REVISION_CONFLICT' ||

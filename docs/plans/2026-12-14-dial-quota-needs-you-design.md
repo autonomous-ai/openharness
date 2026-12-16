@@ -87,6 +87,7 @@ openai/codex#12299. No real account's quota.
   shows for that agent, and no `quotaStopped` while it is up.
 - Kind `pane`, id `u` + 8 hex (`QUOTA_ROW_ID = /^u[0-9a-f]{8}$/`), `where` as a pane row's (`harness` or the outside
   agent's place), `takes` while the person is not with the agent.
+  > 2026-12-15 (#5489): a quota row takes the screen whoever is with its agent, as every need does.
 - The same line again for that agent changes nothing (no ring); another line is a new entry, under a new id, in its
   place: a new card for an agent replaces its old one.
 - **Limits:** the row rings only when `Notices.sounds(agentId, line)` says so, the desk's own `NoticeLimits` (one a

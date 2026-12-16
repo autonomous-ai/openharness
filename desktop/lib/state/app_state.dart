@@ -12,6 +12,7 @@ import '../measurement/product_connections.dart';
 import '../core/crash_log.dart';
 import '../core/first_task.dart';
 import '../core/guest_folders.dart';
+import '../core/other_copies.dart';
 import '../measurement/desktop_setup_report.dart';
 import 'attached_task_delivery.dart';
 import 'task_route.dart';
@@ -1001,6 +1002,7 @@ class AppNotifier extends ChangeNotifier {
           ownPid: pid,
           // An uninstall at work as well: this restart is a `harness stop` and a start beside it.
           paused: _discovery.spawnHeld,
+          otherCopies: () => OtherCopies.current?.pids ?? const {},
           restart: () async {
             final probe = await _discovery.restart();
             return probe.ready ? probe.pid : null;
@@ -5373,7 +5375,7 @@ class AppNotifier extends ChangeNotifier {
             'text':
                 machineStates[mark.machineId]
                     ?.blockedAgents[mark.agentId]
-                    ?.prompt ??
+                    ?.line ??
                 '',
         },
     ];
@@ -6031,13 +6033,14 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// A zip copy yields to Harness.exe; installed copies schedule cleanup.
+  /// A zip copy, or an install from before the app was Tim, yields to its
+  /// launcher; installed copies schedule cleanup.
   Future<bool> _selfInstallTookOver() async {
     final selfInstall = windowsSelfInstall;
     if (selfInstall == null) return false;
     switch (await selfInstall.ensureInstalled()) {
       case Relaunching():
-        appLog.info('setup', 'handing over to Harness.exe --install');
+        appLog.info('setup', 'handing over to its launcher --install');
         flushAppLog(durable: true);
         _exitApp(0);
         return true;
@@ -7825,7 +7828,7 @@ class AppNotifier extends ChangeNotifier {
       if (staged == null) {
         finish(ProductOutcome.failed);
         productRuntimeHealth?.cancelUpdate();
-        updateError = 'Could not download and verify Harness ${info.version}.';
+        updateError = 'Could not download and verify Tim ${info.version}.';
         return false;
       }
       // The next consented launch can confirm the version; never wait for reporting.
@@ -7835,8 +7838,7 @@ class AppNotifier extends ChangeNotifier {
       finishApply(applied ? ProductOutcome.ok : ProductOutcome.failed);
       if (!applied) {
         productRuntimeHealth?.cancelUpdate();
-        updateError =
-            'This copy of Harness cannot install updates automatically.';
+        updateError = 'This copy of Tim cannot install updates automatically.';
         return false;
       }
       flushAppLog(durable: true);
@@ -7848,16 +7850,16 @@ class AppNotifier extends ChangeNotifier {
       productRuntimeHealth?.cancelUpdate();
       windowsUpdatePartiallyPublished = true;
       updateError = error.launcherNeedsRepair
-          ? 'Harness changed update files but could not finish. Close Harness, rename Harness.exe.old to Harness.exe in the install folder, then open Harness again.'
+          ? 'Tim changed update files but could not finish. Close Tim, rename Tim.exe.old (or Harness.exe.old) in the install folder without ".old", then open Tim again.'
           : error.publicationIncomplete
-          ? 'Harness changed update files but could not finish. Close Harness and open it again. The update may not be installed.'
-          : 'Harness installed update files but could not open. Close Harness and open it again.';
+          ? 'Tim changed update files but could not finish. Close Tim and open it again. The update may not be installed.'
+          : 'Tim installed update files but could not open. Close Tim and open it again.';
       return false;
     } catch (error) {
       finish(ProductOutcome.failed);
       finishApply?.call(ProductOutcome.failed);
       productRuntimeHealth?.cancelUpdate();
-      updateError = 'Could not install Harness ${info.version}: $error';
+      updateError = 'Could not install Tim ${info.version}: $error';
       return false;
     } finally {
       finish(ProductOutcome.unknown);
@@ -21584,7 +21586,9 @@ class AppNotifier extends ChangeNotifier {
         ...reply,
         'ok': false,
         'active': false,
-        'error': 'Return to the Harness window first.',
+        // Word for word: the CLI names its log reason by this line, and still
+        // reads the Harness wording of an older app (cli/src/cable/windowForm.ts).
+        'error': 'Return to the Tim window first.',
       };
     }
     final result =
@@ -21592,7 +21596,7 @@ class AppNotifier extends ChangeNotifier {
         {
           'ok': false,
           'active': false,
-          'error': 'Open the Harness workspace first.',
+          'error': 'Open the Tim workspace first.',
         };
     return {...reply, ...result};
   }
@@ -21647,7 +21651,7 @@ class AppNotifier extends ChangeNotifier {
         expires is! int ||
         expires <= DateTime.now().millisecondsSinceEpoch ||
         stateOf(connectionMachineId)?.machine.isShared != false) {
-      return fail('Return to the Harness window first.');
+      return fail('Return to the Tim window first.');
     }
     if (deviceNavigationAllowed?.call() != true) {
       return fail('Close the picker and return to the terminal.');
@@ -21854,7 +21858,7 @@ class AppNotifier extends ChangeNotifier {
       ...?target.session?.selectPassage(command),
       if (target.session == null) ...{
         'ok': false,
-        'error': 'Select that terminal pane in Harness first.',
+        'error': 'Select that terminal pane in Tim first.',
       },
     };
   }
@@ -21876,7 +21880,7 @@ class AppNotifier extends ChangeNotifier {
         ...?result
       else ...{
         'ok': false,
-        'error': 'Select that terminal pane in Harness first.',
+        'error': 'Select that terminal pane in Tim first.',
       },
     };
   }

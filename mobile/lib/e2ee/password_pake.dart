@@ -44,5 +44,8 @@ Future<Uint8List> stretchPassword(String password, String machineId) {
 String pwContext(String machineId) =>
     'autonomous-e2e-pw-pair|agent:$machineId|a:adapter|b:machine';
 
-RistrettoPoint pwCpaceGenerator(List<int> stretched, List<int> sid, String ci) =>
-    hashToRistretto255(lvCat([_pwDsi, stretched, sid, ci]), utf8Bytes(_pwDsi));
+RistrettoPoint pwCpaceGenerator(
+  List<int> stretched,
+  List<int> sid,
+  String ci,
+) => hashToRistretto255(lvCat([_pwDsi, stretched, sid, ci]), utf8Bytes(_pwDsi));

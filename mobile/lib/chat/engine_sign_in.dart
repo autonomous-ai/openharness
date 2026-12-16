@@ -298,56 +298,56 @@ class _EngineSignInPanelState extends State<EngineSignInPanel> {
                     style: AppType.body(color: AppPalette.textPrimary),
                   ),
                   if (!widget.checking || signIn.busy) ...[
-                  const SizedBox(height: AppSpace.l),
-                  // Never held once the page is open: a page left without signing in, or a sign-in that failed there,
-                  // is tried again from here, as a new one.
-                  FilledButton(
-                    onPressed: signIn.busy
-                        ? null
-                        : () => unawaited(
-                            widget.setup
-                                ? signIn.finishSetup()
-                                : signIn.start(),
-                          ),
-                    child: Text(switch ((signIn.busy, widget.setup)) {
-                      (true, true) => 'Starting…',
-                      (true, false) => 'Signing in…',
-                      (false, true) => 'Continue',
-                      (false, false) => 'Sign in',
-                    }),
-                  ),
-                  if (signIn.opened && !signIn.busy && !widget.setup) ...[
-                    const SizedBox(height: AppSpace.s),
-                    Text(
-                      'Finish signing in on the page that opened.',
-                      textAlign: TextAlign.center,
-                      style: AppType.caption(color: AppPalette.textSecondary),
-                    ),
-                  ],
-                  if (signIn.opened && signIn.needsCode) ...[
                     const SizedBox(height: AppSpace.l),
-                    TextField(
-                      controller: _code,
-                      decoration: InputDecoration(
-                        hintText: 'Code from ${signIn.account}',
-                      ),
-                    ),
-                    const SizedBox(height: AppSpace.s),
-                    TextButton(
+                    // Never held once the page is open: a page left without signing in, or a sign-in that failed there,
+                    // is tried again from here, as a new one.
+                    FilledButton(
                       onPressed: signIn.busy
                           ? null
-                          : () => unawaited(signIn.submitCode(_code.text)),
-                      child: const Text('Continue'),
+                          : () => unawaited(
+                              widget.setup
+                                  ? signIn.finishSetup()
+                                  : signIn.start(),
+                            ),
+                      child: Text(switch ((signIn.busy, widget.setup)) {
+                        (true, true) => 'Starting…',
+                        (true, false) => 'Signing in…',
+                        (false, true) => 'Continue',
+                        (false, false) => 'Sign in',
+                      }),
                     ),
-                  ],
-                  if (signIn.error != null) ...[
-                    const SizedBox(height: AppSpace.m),
-                    Text(
-                      signIn.error!,
-                      textAlign: TextAlign.center,
-                      style: AppType.caption(color: AppPalette.dangerFill),
-                    ),
-                  ],
+                    if (signIn.opened && !signIn.busy && !widget.setup) ...[
+                      const SizedBox(height: AppSpace.s),
+                      Text(
+                        'Finish signing in on the page that opened.',
+                        textAlign: TextAlign.center,
+                        style: AppType.caption(color: AppPalette.textSecondary),
+                      ),
+                    ],
+                    if (signIn.opened && signIn.needsCode) ...[
+                      const SizedBox(height: AppSpace.l),
+                      TextField(
+                        controller: _code,
+                        decoration: InputDecoration(
+                          hintText: 'Code from ${signIn.account}',
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.s),
+                      TextButton(
+                        onPressed: signIn.busy
+                            ? null
+                            : () => unawaited(signIn.submitCode(_code.text)),
+                        child: const Text('Continue'),
+                      ),
+                    ],
+                    if (signIn.error != null) ...[
+                      const SizedBox(height: AppSpace.m),
+                      Text(
+                        signIn.error!,
+                        textAlign: TextAlign.center,
+                        style: AppType.caption(color: AppPalette.dangerFill),
+                      ),
+                    ],
                   ],
                 ],
               ),

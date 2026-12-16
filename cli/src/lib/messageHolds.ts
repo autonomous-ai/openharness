@@ -4,7 +4,7 @@ export type { MessageHold } from '../engines/facets/screen.js'
 
 const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'question_open', 'menu_open', 'rewind_picker_open',
   'transcript_open', 'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
-  'prompt_hidden', 'screen_unreadable'])
+  'prompt_hidden', 'screen_unreadable', 'account_open'])
 
 /**
  * The holds that can be passing: an engine still starting draws nothing yet, a redraw can be caught
@@ -67,6 +67,9 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
       return `${name} is asking whether to switch to a new model. Answer it in its terminal, then send the message again.`
     case 'sign_in_open':
       return `${name} is asking how to sign in. Sign in in its terminal, then send the message again.`
+    case 'account_open':
+      // Claude Code's own dialog (2.1.347): the session was started under another Claude account (#5479).
+      return `${name} is asking which Claude account to use. Answer it in its terminal, then send the message again.`
     case 'popup_open':
       return `${name} message not sent. Close suggestions with Esc in its terminal, then retry.`
     case 'prompt_hidden':

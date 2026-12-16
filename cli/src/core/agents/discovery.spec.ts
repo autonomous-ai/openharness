@@ -9,6 +9,8 @@ import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../../engines/openclaw/con
 import { createDiscoveryHandlers, type DiscoveryDeps } from './discovery.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 vi.mock('../../lib/paneEngineProcess.js', () => ({ resolvePaneEngineProcess: vi.fn() }))
+import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
+vi.mock('../../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(async () => ({ state: 'gone', reason: 'fixture' })) }))
 
 // The pane's backend, asked what became of an unconfirmed start's pane.
 const paneState = vi.fn<TerminalBackend['paneState']>(async () => 'gone')
@@ -75,6 +77,8 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     retainExitedSession: vi.fn(async () => ({ state: 'confirmed' as const, entry: null })),
     stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => null), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
     send: vi.fn(),
+    sendCommander: vi.fn(),
+    publishStoppedAgent: vi.fn(async () => {}),
     restoreDegraded: (agentId) => restoreDegraded(agentId),
     terminals: { backendFor: vi.fn(() => paneBackend) },
     ...over,
@@ -845,6 +849,90 @@ describe('discovery', () => {
     expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
     expect(run.deps.registry.setActive).toHaveBeenCalledWith('a1', false)
     expect(run.deps.announceSession).toHaveBeenCalled()
+  })
+
+  // The tmux server holding every agent ended (#5407). Retired as closed, every agent's `agent_deleted` closed every
+  // tab's panes on the desk. Each is saved instead, and the windows told so: the pane says Stopped, with Open.
+  it('saves a row whose pane ended with its terminal server, and tells the windows it is saved, not deleted', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const saved = { ...row(), active: false }
+    const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+    expect(run.deps.stoppedAgents.get).toHaveBeenCalledWith('a1')
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
+    expect(run.deps.send).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('[discovery] a1 saved · terminal server gone')
+    // A held launch and a row restore never rebuilt stay as they are, whatever took the pane.
+    const held = row({ launch: { state: 'held', service: 'store', detail: 'Waiting for preparation.' } })
+    await run.handlers.onRemoved(held, 'terminal server gone')
+    run.degrade()
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledTimes(1)
+    log.mockRestore()
+  })
+
+  describe('a pane that ended with its terminal server', () => {
+    const removedAsBefore = (run: ReturnType<typeof setup>, agent: RegisteredSession) => {
+      expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith(agent.agentId, { force: true, captured: agent })
+      expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
+    }
+    beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => vi.restoreAllMocks())
+
+    // A person's `exit` in the last shell pane ends the server too (a shell pane is not kept when its process
+    // exits): that pane was closed, and nothing is left to Open.
+    it('retires a shell as before', async () => {
+      const run = setup()
+      const shell = row({ engine: 'terminal', sessionId: '' } as Partial<RegisteredSession>)
+      await run.handlers.onRemoved(shell, 'terminal server gone')
+      removedAsBefore(run, shell)
+    })
+
+    // A server whose socket was removed reads as none while its engines run on: Open would start a second one.
+    it.each(['alive', 'unknown'] as const)('retires an agent whose engine process is %s as before', async (state) => {
+      const run = setup()
+      const agent = row({ processIdentity: { pid: 42, startMarker: 'now', executable: 'claude' } } as Partial<RegisteredSession>)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state, reason: 'fixture' } as never)
+      await run.handlers.onRemoved(agent, 'terminal server gone')
+      expect(checkPidRuntime).toHaveBeenCalledWith(agent)
+      removedAsBefore(run, agent)
+    })
+
+    it('does not hold the pass for the saved announcement', async () => {
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => row()), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
+        publishStoppedAgent: vi.fn(() => new Promise<void>(() => {})) })
+      let done = false
+      void run.handlers.onRemoved(row(), 'terminal server gone').then(() => { done = true })
+      await settle()
+      expect(done).toBe(true)
+      expect(run.deps.publishStoppedAgent).toHaveBeenCalledOnce()
+    })
+
+    it('keeps it saved when the saved announcement fails, and says so', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => row()), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
+        publishStoppedAgent: vi.fn(async () => { throw new Error('fixture') }) })
+      await expect(run.handlers.onRemoved(row(), 'terminal server gone')).resolves.toBeUndefined()
+      await settle()
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.send).not.toHaveBeenCalled()
+      expect(run.deps.sendCommander).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, not announced · Error')
+    })
+
+    it.each(['missing', 'unreadable'] as const)('closes its views as before when its saved record is %s', async (fault) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const get = vi.fn(() => { if (fault === 'unreadable') throw new Error('fixture'); return null })
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get, list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+      await run.handlers.onRemoved(row(), 'terminal server gone')
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
+      expect(run.deps.send).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1', retained: true } })
+      expect(run.deps.sendCommander).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1' } })
+      expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, its saved record unreadable; its views close')
+    })
   })
 
   it('keeps only the rows restore could not look at, and retires any other whose pane is gone', () => {

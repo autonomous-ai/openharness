@@ -56,7 +56,7 @@ speaker beyond the chime, OTA and the factory image (M5), the automatic micropho
 following the computer's focus, Wi-Fi and Ethernet.
 
 M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
-Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
+Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon's order, an app with no agents left out, six
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
 `terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
@@ -99,8 +99,8 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
   box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), Harness's own among
-  them at every size (#5353), with v5's `>_` tile
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), the Desktop app's (Tim's)
+  among them at every size (#5353, #5407), with v5's `>_` tile
   for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
@@ -247,7 +247,8 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
+max: sends touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
 display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
 display: PPA turn <w>x<h> at <x>,<y> not landed in <ms> ms: the CPU turns from now on
 max: open sent
@@ -281,7 +282,12 @@ fw: no first frame: rolling back
 ```
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
-  and `ring_drop` are the cable's counts. The frame maxima restart with each line.
+  and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
+  maxima restart with each line.
+- `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
+  `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
+  own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
+  queue (the action then says "Not sent").
 - The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,
   or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
   notice from the voice).
@@ -414,7 +420,7 @@ Not run yet. Each item: not measured yet. The PM runs it with Diego on his board
 daemon and test agents, never Diego's daily daemon.
 
 - Build: size and % of `ota_0`.
-- Apps: a tap on the app column opens Apps with the Harness card first; a pick logs `max: app pick sent`, the app comes
+- Apps: a tap on the app column opens Apps with Tim's card first; a pick logs `max: app pick sent`, the app comes
   forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
   `max: apps page 2/<n>`; Back returns to the Overview.
 - Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the 72 px icon; a long recap scrolls

@@ -693,11 +693,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
     _wasRunning = _machine?.status == 'running';
     _ssid.clear();
     try {
-      await _hotspot.connect(
-        ssid: '',
-        password: '',
-        ticket: _ticket,
-      );
+      await _hotspot.connect(ssid: '', password: '', ticket: _ticket);
       _ticketSent = true;
     } on SetupException catch (e) {
       _show(_Step.join, error: e.message);
@@ -1052,7 +1048,10 @@ class _AddDevicePageState extends State<AddDevicePage> {
                   : 'Talking to Intern 3…',
             ),
           if (_progress == _Progress.reading)
-            const SetupLine(done: false, text: 'Reading the Wi-Fi Intern 3 sees…'),
+            const SetupLine(
+              done: false,
+              text: 'Reading the Wi-Fi Intern 3 sees…',
+            ),
         ];
       case _Step.unlock:
         return [

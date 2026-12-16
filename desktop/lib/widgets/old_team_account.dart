@@ -303,7 +303,7 @@ class _OldTeamAccountPromptState extends State<OldTeamAccountPrompt> {
     final footer = switch (_step) {
       _Step.ask => null,
       _Step.removing => DesktopPromptMessage(
-        "Enter your password in the system's window. It may be behind Harness.",
+        "Enter your password in the system's window. It may be behind Tim.",
         color: DesktopChrome.muted,
       ),
       _Step.removed => DesktopPromptMessage(

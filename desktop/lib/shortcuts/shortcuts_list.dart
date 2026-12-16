@@ -266,7 +266,7 @@ class ShortcutsNote extends StatelessWidget {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     final text = Text(
-      'Harness shortcuts control your workspace. Other input goes to the '
+      'Tim shortcuts control your workspace. Other input goes to the '
       'focused harness, where prompt editing and cancellation follow that '
       'coding agent’s behavior.',
       style: grid.AppType.body(

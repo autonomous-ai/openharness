@@ -18,6 +18,8 @@
 #include "pro_display.h"
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
+#include "pro_canvas.h"   // ht_pro_24, the hold line's face
+#include "pro_frame.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
 
@@ -55,6 +57,8 @@ void app_main(void)
     // went to internal RAM, beside the DMA strips, and the RAM line's json_fb counted nothing (#5476).
     ram_telemetry_init();
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
+    // The boot-loop guard (#5470), before anything that could be what keeps crashing: boot.fallback does not return.
+    const bool hold = fw_boot_guard() == BG_HOLD;
     board_max_describe(held);
     describe_chip();
     config_store_init();   // the stored brightness, and the settings pro_cable reports
@@ -68,6 +72,10 @@ void app_main(void)
     }
 
     pro_display_init();
+    if (hold) {   // no image to fall back to: one plain line, no app, until a power-on clears the count
+        pro_frame_hold_line("Restart failed. Unplug and plug in.", &ht_pro_24);
+        for (;;) vTaskDelay(portMAX_DELAY);
+    }
     // The recorder's ring, tasks and mic while the heap is whole and no task can reach it, where the Pro starts them.
     if (!pro_voice_init()) ESP_LOGE(TAG, "recorder not started");
     audio_beep_init();   // the chime's DAC half and task; on failure it logs once and audio_beep stays a no-op
@@ -76,6 +84,13 @@ void app_main(void)
 
     // The callbacks pro_cable makes are the app's, so the app is up first.
     max_app_start();
+    // After usj.reset the cable waits, longer each time in a row (#4851's wedge): the daemon's reopen burst comes later,
+    // so a fault it sets off again cannot cycle the port faster than a Mac will serve it.
+    const uint32_t usj_hold = bg_usj_hold_ms(last_words_usj_streak());
+    if (usj_hold) {
+        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
+        vTaskDelay(pdMS_TO_TICKS(usj_hold));
+    }
     pro_cable_start();
 
     // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then

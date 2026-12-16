@@ -1,0 +1,13 @@
+{
+  "name": "button-thrift-orders",
+  "version": "1.3.0",
+  "private": true,
+  "description": "Button Thrift's online orders: click and collect at the shop",
+  "scripts": {
+    "test": "node --test",
+    "texts": "node scripts/build-texts.js && pingclough send --batch build/texts.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

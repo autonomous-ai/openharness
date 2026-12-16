@@ -99,7 +99,8 @@ import 'voice_input_controller.dart';
 /// Whether [agent] can show as Chat UI: a Terminal harness is a shell, with no conversation for a chat to show, so its
 /// menu offered "Show chat" and the tap left it on a blank terminal (Pixel 8 Pro, 2026-11-19).
 @visibleForTesting
-bool showsAsChat(Agent? agent) => agent != null && agent.engine != null && agent.engine != 'terminal';
+bool showsAsChat(Agent? agent) =>
+    agent != null && agent.engine != null && agent.engine != 'terminal';
 
 /// The chip in Chat UI's composer: the engine as people know it, then the model and effort the daemon saw it running
 /// (`Claude Opus 5.5 · Medium`) — read the way the desktop reads it — or the grid model it was moved to.
@@ -3191,8 +3192,7 @@ class _TerminalPageState extends State<TerminalPage>
                                             return ChatTranscriptView(
                                               conversation: chat,
                                               topInset: 72,
-                                              question:
-                                                  _questionWatcher?.view,
+                                              question: _questionWatcher?.view,
                                               onAnswer: (view, number) =>
                                                   _tapAnswer(view, (
                                                     label: '',
@@ -3206,14 +3206,11 @@ class _TerminalPageState extends State<TerminalPage>
                                             signIn: now,
                                             setup: signedInNow(),
                                             checking: checkingNow(),
-                                            engineName:
-                                                agent?.engine == 'codex'
+                                            engineName: agent?.engine == 'codex'
                                                 ? 'Codex'
                                                 : 'Claude Code',
                                             machineName:
-                                                machine
-                                                    ?.machine
-                                                    .displayName ??
+                                                machine?.machine.displayName ??
                                                 'this computer',
                                           );
                                         },
@@ -3296,48 +3293,53 @@ class _TerminalPageState extends State<TerminalPage>
                                 // would go into them.
                                 final blocked = signInNow() != null;
                                 return ChatComposer(
-                                working: chat.working,
-                                enabled: !blocked,
-                                // A terminal another app holds is taken back by the send
-                                // itself ([_sendChat]), as a tap on it would be.
-                                onSend: _sendChat,
-                                onStop: () => unawaited(_stopChat()),
-                                onAttach: session != null && !blocked
-                                    ? () => _attachToChat(session, machine)
-                                    : null,
-                                model: _chatModelOnScreen(agent),
-                                onModel: blocked ? null : () => unawaited(
-                                  showAgentSettingsSheet(
-                                    context,
-                                    widget.notifier,
-                                    machineId: widget.machineId,
-                                    agentId: widget.agentId,
-                                    livePermission: switch (agent?.engine) {
-                                      'claude' => _claudePermissionOnScreen,
-                                      'codex' => () => _codexPermission,
-                                      _ => null,
-                                    },
-                                    liveModel: agent?.engine == 'opencode'
-                                        ? _opencodeOnScreen
-                                        : null,
-                                    onPermission: _changePermission,
-                                    onClearPrompt: _clearPromptForModel,
+                                  working: chat.working,
+                                  enabled: !blocked,
+                                  // A terminal another app holds is taken back by the send
+                                  // itself ([_sendChat]), as a tap on it would be.
+                                  onSend: _sendChat,
+                                  onStop: () => unawaited(_stopChat()),
+                                  onAttach: session != null && !blocked
+                                      ? () => _attachToChat(session, machine)
+                                      : null,
+                                  model: _chatModelOnScreen(agent),
+                                  onModel: blocked
+                                      ? null
+                                      : () => unawaited(
+                                          showAgentSettingsSheet(
+                                            context,
+                                            widget.notifier,
+                                            machineId: widget.machineId,
+                                            agentId: widget.agentId,
+                                            livePermission: switch (agent
+                                                ?.engine) {
+                                              'claude' =>
+                                                _claudePermissionOnScreen,
+                                              'codex' => () => _codexPermission,
+                                              _ => null,
+                                            },
+                                            liveModel:
+                                                agent?.engine == 'opencode'
+                                                ? _opencodeOnScreen
+                                                : null,
+                                            onPermission: _changePermission,
+                                            onClearPrompt: _clearPromptForModel,
+                                          ),
+                                        ),
+                                  // The phone's own voice input, as the terminal's mic.
+                                  mic: session == null || blocked
+                                      ? null
+                                      : ChatMicButton(
+                                          voice: widget.voice,
+                                          session: session,
+                                        ),
+                                  commands: () => widget.notifier.agentCommands(
+                                    widget.machineId,
+                                    widget.agentId,
                                   ),
-                                ),
-                                // The phone's own voice input, as the terminal's mic.
-                                mic: session == null || blocked
-                                    ? null
-                                    : ChatMicButton(
-                                        voice: widget.voice,
-                                        session: session,
-                                      ),
-                                commands: () => widget.notifier.agentCommands(
-                                  widget.machineId,
-                                  widget.agentId,
-                                ),
-                                sheetCommands:
-                                    _sheetCommands[agent?.engine] ?? const {},
-                              );
+                                  sheetCommands:
+                                      _sheetCommands[agent?.engine] ?? const {},
+                                );
                               },
                             )
                           else if (session != null)
@@ -3580,7 +3582,12 @@ class _TerminalPageState extends State<TerminalPage>
     final switching = _switchingTo;
     return switching == null
         ? scaffold
-        : Stack(children: [scaffold, _SwitchingVeil(label: switching)]);
+        : Stack(
+            children: [
+              scaffold,
+              _SwitchingVeil(label: switching),
+            ],
+          );
   }
 
   /// Pops after the frame: this runs from inside a build, where popping a route synchronously is
@@ -4082,13 +4089,7 @@ class _TerminalPageState extends State<TerminalPage>
     final notifier = widget.notifier, machineId = widget.machineId;
     final moved = widget.agentId;
     if (mounted) {
-      openAgent(
-        context,
-        notifier,
-        machineId,
-        next,
-        replacingCurrentPage: true,
-      );
+      openAgent(context, notifier, machineId, next, replacingCurrentPage: true);
     } else {
       shell?.onOpenAgent(machineId, next);
     }

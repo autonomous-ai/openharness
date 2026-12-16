@@ -447,7 +447,8 @@ export class DeviceFleet implements MachineFleet {
     }
     if (frame.type === 'commander_question' && frame.agentId) {
       const requestId = payload.requestId
-      if (typeof requestId !== 'string' || !Array.isArray(payload.questions)) return
+      // A dialog the far engine waits on (#5479) is answered there alone, and that machine's own devices give it a row.
+      if (typeof requestId !== 'string' || !Array.isArray(payload.questions) || payload.dialog !== undefined) return
       this.emit({ machineId: from, kind: 'question', agentId: frame.agentId, requestId, questions: payload.questions })
 
       return

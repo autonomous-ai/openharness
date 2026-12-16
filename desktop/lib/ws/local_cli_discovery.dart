@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/other_copies.dart';
 import '../core/serial_port_lease.dart';
 import '../core/uninstall_marker.dart';
 import '../core/config.dart';
@@ -234,6 +235,10 @@ class LocalCliDiscovery {
   /// own answer otherwise.
   final bool Function() _uninstalling;
 
+  /// A copy of the app from before Tim is open and supervises the daemon itself: [OtherCopies.current]
+  /// by default, and a test's own answer otherwise.
+  final bool Function() _otherCopyOpen;
+
   /// What the waits and the spawn backoff are timed on: a stopwatch by default, and a test's own
   /// clock otherwise. Monotonic, so a wall clock that jumps (NTP, a person changing the time) can
   /// neither hold a respawn off nor stretch a wait or cut it short.
@@ -252,6 +257,7 @@ class LocalCliDiscovery {
     LocalDaemonTransport? transport,
     bool Function()? flashing,
     bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
     Duration Function()? monotonicClock,
   }) : identity = identity ?? LocalMachineIdentity(),
        transport =
@@ -261,6 +267,8 @@ class LocalCliDiscovery {
        _stopCommand = stopCommand ?? _defaultStopCommand,
        _flashing = flashing ?? SerialPortLease.heldByAnotherProcess,
        _uninstalling = uninstalling ?? UninstallMarker.held,
+       _otherCopyOpen =
+           otherCopyOpen ?? (() => OtherCopies.current?.legacyOpen ?? false),
        _clock = monotonicClock ?? _stopwatchClock(),
        _dio =
            dio ??
@@ -279,7 +287,9 @@ class LocalCliDiscovery {
   /// and kills the flash, which is what made a firmware update fail at a few tens of kilobytes.
   /// While `harness uninstall` holds its marker it is removing the daemon's files: a daemon started
   /// now holds them (on Windows the removal then fails) and undoes the uninstall (UninstallMarker).
-  bool spawnHeld() => _flashing() || _uninstalling();
+  /// While a copy of the app from before Tim is open, the daemon is ITS to supervise: two apps each
+  /// restarting a daemon the other owned went on 39 times in 3.5 minutes (#5407).
+  bool spawnHeld() => _flashing() || _uninstalling() || _otherCopyOpen();
 
   /// `harness uninstall` holds its marker: the CLI itself is being removed, so nothing may run it either. A flash
   /// holds only the daemon down; the CLI stays.

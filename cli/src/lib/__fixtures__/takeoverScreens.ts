@@ -183,3 +183,23 @@ export const CLAUDE_SIGN_IN = [
   '',
   '   3. 3rd-party platform · \u001b[2mAmazon Bedrock, Microsoft Foundry, or Vertex AI\u001b[0m',
 ].join('\n')
+
+/**
+ * Claude Code asking which account a resumed session goes on with (2.1.347, #5479): transcribed from a screenshot
+ * (Claude Code 2.1.347, Ken, 2026-12-15), not a pane capture. The accounts are redacted to `<account>`. Styled as
+ * CLAUDE_TRUST_PROMPT is; a live capture can replace it. Its options are the person's: never a question to answer.
+ */
+export const CLAUDE_ACCOUNT_PROMPT = [
+  `\u001b[38;5;220m${RULE}\u001b[39m`,
+  ' \u001b[1m\u001b[38;5;220mThis session belongs to another account\u001b[0m',
+  '',
+  ' Started as <account>',
+  ' Logged in as <account>',
+  '',
+  ' \u001b[38;5;153m❯\u001b[39m \u001b[38;5;153mExit Claude Code\u001b[39m',
+  '   Change login',
+  '   Copy to <account> and continue',
+  '   Continue, and don\'t ask again for <account> → <account>',
+  '',
+  ' \u001b[2m\u001b[3menter to confirm · esc to exit\u001b[0m',
+].join('\n')

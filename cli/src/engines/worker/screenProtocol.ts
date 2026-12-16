@@ -12,7 +12,8 @@ export const SCREEN_CAPTURE_BYTES = 256 * 1024
 export const SCREEN_REPLY_BYTES = 1024 * 1024
 const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_open', 'transcript_open',
   'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
-  'prompt_hidden', 'screen_unreadable']
+  'prompt_hidden', 'screen_unreadable', 'account_open']
+const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model']
 const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max
@@ -43,7 +44,7 @@ function questionView(value: unknown): value is PaneView {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -52,4 +53,7 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.teamHold === null || TEAM_HOLDS.includes(value.teamHold as string))
     && !(value.pane.idle && (value.pane.dialog || value.pane.draft))
     && !(value.question && value.messageHold === null)
+    // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
+    && (value.dialog === null || DIALOGS.includes(value.dialog as string))
+    && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
 }

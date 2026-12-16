@@ -1102,7 +1102,7 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
     const announced: string[] = []
     const reader = read && { readQuestion: (_s: RegisteredSession, capture: string) => read(capture) }
     const watcher = new QuestionWatcher({
-      ...reader,
+      ...read && { readPane: (_s: RegisteredSession, capture: string) => ({ question: read(capture), dialog: null }) },
       getSession: () => session,
       capture: async () => screen,
       hasDevice: () => true,

@@ -1,0 +1,10 @@
+{
+  "name": "rowingstaithe-site",
+  "version": "3.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "banner": "node src/preview-banner.js"
+  }
+}

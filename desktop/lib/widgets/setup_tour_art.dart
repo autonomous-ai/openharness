@@ -426,7 +426,7 @@ class _Hub extends StatelessWidget {
             errorBuilder: (_, _, _) => const SizedBox.square(dimension: 70),
           ),
           const SizedBox(height: 6),
-          Text('Harness', style: _sans(18, weight: FontWeight.w700)),
+          Text('Tim', style: _sans(18, weight: FontWeight.w700)),
           const SizedBox(height: 2),
           Text(thisComputer, style: _sans(13, color: _soft)),
         ],

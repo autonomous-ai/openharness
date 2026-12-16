@@ -158,7 +158,7 @@ describe('a pane question with a key in it', () => {
     const current = { ...session(), engine }
     const onQuestion = vi.fn()
     const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => capture, hasDevice: () => true,
-      readQuestion: (_session, pane) => screenFor(engine).inspect(pane).question, onQuestion })
+      readPane: (_session, pane) => screenFor(engine).inspect(pane), onQuestion })
     watcher.start(current.sessionId)
     await vi.advanceTimersByTimeAsync(1_500)
     watcher.stopAll()
@@ -261,7 +261,7 @@ describe('two tabbed questions that mask to the same words', () => {
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = () => tabbed(1, KEY)
     const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true,
-      readQuestion: (_session, capture) => screenFor('claude').inspect(capture).question,
+      readPane: (_session, capture) => screenFor('claude').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)
     await vi.advanceTimersByTimeAsync(1_500)
@@ -313,7 +313,7 @@ describe('two Codex questions that mask to the same words', () => {
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = first
     watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true,
-      readQuestion: (_session, capture) => screenFor('codex').inspect(capture).question,
+      readPane: (_session, capture) => screenFor('codex').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)
     await vi.advanceTimersByTimeAsync(1_500)

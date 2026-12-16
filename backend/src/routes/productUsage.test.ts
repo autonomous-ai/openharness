@@ -51,6 +51,20 @@ it('an older CLI\'s report naming not_leader or leads_tab keeps its known counte
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { agent_keys_sent: 1, health_cli_report_unknown_metric: 1 } })
 })
+it('keeps an older client\'s report minus its Hachi counters, and refuses one made of them alone', async () => {
+  // Gone with Hachi (#5466): a Desktop or CLI from before still counts them, and its report is not refused for it.
+  const desktop = { surface: 'desktop', release: '0.7.40', platform: 'macos', channel: 'production' }
+  expect((await submit({ ...good, context: desktop, counters: { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: desktop, counters: { ui_desktop_sign_in_ok: 1, health_desktop_report_unknown_metric: 1 } })
+  const cli = { surface: 'cli', release: '0.7.40', platform: 'linux', channel: 'production' }
+  expect((await submit({ ...good, context: cli, counters: { hachi_turns_person: 2, launch_hachi_started_claude: 1, turns_started: 3 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: cli, counters: { turns_started: 3, health_cli_report_unknown_metric: 1 } })
+  // Hachi's names alone are refused as any report of unknown names alone is: it loses nothing but Hachi's counts.
+  expect((await submit({ ...good, context: cli, counters: { hachi_goal_done: 1 } })).statusCode).toBe(400)
+  expect(methods.ingestProductUsage).toHaveBeenCalledTimes(2)
+})
 it('keeps a setup report with a name this backend does not know yet, without that name', async () => {
   const setup = { schemaVersion: 1, id: good.id, day: good.day, sharing: 'default',
     counters: { setup_desktop_sign_in_started: 1, setup_desktop_PRIVATE_CANARY: 1 } }
@@ -459,8 +473,15 @@ it('takes the dial skill\'s names', async () => {
     'dial_notice_installation_days', 'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other',
     'dial_notice_claude_installation_days', 'dial_notice_codex_installation_days', 'dial_notice_other_installation_days',
     'dial_notice_shown', 'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting',
-    'dial_notice_plain', 'dial_notice_present', 'dial_notice_present_roused']
+    'dial_notice_plain']
     .map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
+it('takes the dialog rings\' names (#5479)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+    'dial_needs_dialog_update', 'dial_needs_dialog_model'].map((name) => [name, 1]))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
@@ -485,7 +506,8 @@ it('takes Claude Code\'s clarified waiting cards, and no other agent\'s', async 
   }
 })
 // Retired names (DIAL_RETIRED_METRICS): an older CLI still sends them, and a report refused for one is sent again for days.
-it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])(
+it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m', 'dial_stop_claude_no_nudge_present',
+  'dial_stop_codex_no_nudge_present', 'dial_notice_present', 'dial_notice_present_roused'])(
   'takes a report with a retired name alone, as an older CLI sends it: %s', async (name) => {
     expect((await submit({ ...good, context: cli, counters: { [name]: 2 } })).statusCode).toBe(200)
     expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters: { [name]: 2 } })
@@ -517,10 +539,10 @@ it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
   const counters = Object.fromEntries([
     ...['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
       .map((s) => `dial_codex_plugin_${s}_installation_days`),
-    ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'present', 'clarify', 'cooldown']
+    ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'clarify', 'cooldown']
       .map((w) => `dial_stop_${e}_no_nudge_${w}`)),
   ].map((name) => [name, 1]))
-  expect(Object.keys(counters)).toHaveLength(18)
+  expect(Object.keys(counters)).toHaveLength(16)
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })

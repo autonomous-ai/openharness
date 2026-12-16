@@ -493,7 +493,7 @@ DEPENDS = {
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
@@ -662,6 +662,8 @@ PR_READS = {
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
+                # pending_question_test.dart holds the Desktop's account-dialog lines to the devices' (#5479).
+                "cli/src/cable/dialogLines.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
@@ -714,7 +716,7 @@ PR_READS = {
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
     "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
     # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
@@ -725,7 +727,9 @@ PR_READS = {
 NOT_READ = {"cli": ("cli/e2e/",)}
 # Strings in a suite's files that name another directory's path but are not read by its PR jobs:
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
-# A folder covers the paths under it named from the repository root. A relative read ("../../cli/x.ts") is always a
+# A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
+# folder) is covered by itself, as the scan reads it ("desktop/My" of "desktop/My Harness.lnk"): an entry for the
+# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is always a
 # read, but one that also names a path inside its file's own directory, which the scan then fails closed on: there an
 # entry naming exactly the outside path covers it (the setup action's `../backend`, also beside it in .github/actions/).
 NOT_READS = {
@@ -735,6 +739,8 @@ NOT_READS = {
     **{source: ("end-to-end and local stack scripts, run by hand", {"backend/"})
        for source in ("cli/e2e/harness/realBackend.ts", "cli/scripts/box-claim-e2e.ts", "cli/scripts/local-stack-peer.ts",
                       "cli/scripts/remote-viewers-stack.ts", "cli/scripts/share-harness-e2e.ts")},
+    "cli/scripts/upload-install-ps1.sh": ("the bucket's desktop/metadata.json named in a refusal; it reads no file "
+                                          "there", {"desktop/metadata.json"}),
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
@@ -755,6 +761,8 @@ NOT_READS = {
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
     "mobile/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "os/tests/build-update-fixture.py": ("the CLI bundle a hand-run build copies from its work folder", {"cli/"}),
+    "pty/src/desktop/shortcut.rs": ("test data: a shortcut in a temporary user's Desktop folder, "
+                                    "\"desktop/My Harness.lnk\" (#5407's repointed shortcuts)", {"desktop/My"}),
     "tui/src/runtime_model.rs": ("test data: a model name", {"provider/"}),
     # tui-test runs cargo test only (tui/tests/ holds no Rust tests); these read build output and installed packages.
     "tui/tests/local-first.py": ("a script run by hand against the built CLI (cli/dist)", {"cli/"}),
@@ -1355,7 +1363,9 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
                     for start in (top, str(PurePosixPath(source).parent))):
                 continue
             known = existing(target)
-            if known is None or any(covers(entry, known) for entry in data):
+            # An entry covers the path the scan reports, or the string itself: one naming no file there is trimmed to
+            # its folder, which an entry covering all of it would leave every real read of that folder unseen.
+            if known is None or any(covers(entry, known) or entry == target for entry in data):
                 continue
             probe = known + "x" if known.endswith("/") else known
             if not shared_input(probe) and not reads(suite, probe, inputs):

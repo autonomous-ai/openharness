@@ -37,7 +37,7 @@ export interface ClientConn {
   guest?: boolean
   // A daemon's background relay (`machine_select { relayIsolation: true }`): a tool or pane poller on the person's other
   // machine that reads only its own replies. Like a guest it hears only the frames addressed to it, and it is no app, so
-  // it never opens the machine's viewer gate (`ui`) and live events stay off the relay (Hachi, docs/design/2026-11-12-hachi.md).
+  // it never opens the machine's viewer gate (`ui`) and live events stay off the relay.
   relayIsolated?: boolean
 }
 

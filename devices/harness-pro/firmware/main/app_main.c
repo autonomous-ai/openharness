@@ -23,6 +23,9 @@
 #include "pro_display.h"
 #include "ram_telemetry.h"
 #include "sys/fw_update.h"
+#include "sys/last_words.h"
+#include "pro_canvas.h"   // ht_pro_24, the hold line's face
+#include "pro_frame.h"
 
 #include "esp_log.h"
 #include "esp_random.h"
@@ -43,6 +46,8 @@ void app_main(void)
     ram_telemetry_init();
     ram_telemetry_checkpoint("boot");
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
+    // The boot-loop guard (#5470), before anything that could be what keeps crashing: boot.fallback does not return.
+    const bool hold = fw_boot_guard() == BG_HOLD;
     board_detect();
     power_init();
     config_store_init();
@@ -52,6 +57,10 @@ void app_main(void)
     if (!board_i2c_get()) ESP_LOGE(TAG, "shared I2C bus did not come up; touch will stay off");
 
     pro_display_init();
+    if (hold) {   // no image to fall back to: one plain line, no app, until a power-on clears the count
+        pro_frame_hold_line("Restart failed. Unplug and plug in.", &ht_pro_24);
+        for (;;) vTaskDelay(portMAX_DELAY);
+    }
     pro_voice_init();    // the PSRAM ring and the microphone, while the heap is unfragmented
     audio_beep_init();   // the ES8311 speaker for the notification beep
     pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
@@ -64,6 +73,13 @@ void app_main(void)
     ram_telemetry_checkpoint("ui_ready");
 
     // The callbacks pro_cable makes are pro_app's, so the app is up first.
+    // After usj.reset the cable waits, longer each time in a row (#4851's wedge): the daemon's reopen burst comes later,
+    // so a fault it sets off again cannot cycle the port faster than a Mac will serve it.
+    const uint32_t usj_hold = bg_usj_hold_ms(last_words_usj_streak());
+    if (usj_hold) {
+        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
+        vTaskDelay(pdMS_TO_TICKS(usj_hold));
+    }
     pro_cable_start();
     ram_telemetry_checkpoint("app_ready");
 

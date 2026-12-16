@@ -95,18 +95,10 @@ List<PhoneDestination> phoneSearchCatalog(AppNotifier notifier) {
       ),
   ];
   final byId = {for (final row in agents) row.id: row};
-  return [
-    ...agents,
-    ..._machines(notifier, byId),
-    ..._projects(entries, byId),
-  ];
+  return [...agents, ..._machines(notifier, byId), ..._projects(entries, byId)];
 }
 
-PhoneDestination _agent(
-  AppNotifier notifier,
-  AgentEntry entry,
-  String label,
-) {
+PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
   final agent = entry.agent;
   final project = entry.project;
   final offline = entry.machine.nodeOnline == false;
@@ -246,7 +238,7 @@ String _machineDetail(PhoneMachineStatus status, int harnesses) =>
             ? _countLabel(harnesses, 'harness')
             : 'Waiting for its harnesses',
       PhoneMachineStatus.needsPassword => 'Needs its password',
-      PhoneMachineStatus.offline => 'Harness isn’t running there',
+      PhoneMachineStatus.offline => 'Tim isn’t running there',
     };
 
 /// One row per repository or folder, agents grouped by [AgentProject.identity].

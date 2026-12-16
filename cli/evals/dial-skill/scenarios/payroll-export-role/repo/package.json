@@ -1,0 +1,13 @@
+{
+  "name": "scrubhaven-books",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Scrubhaven Cleaning's books: payroll journals for the accountant",
+  "scripts": {
+    "test": "node --test",
+    "export:payroll": "node scripts/export-payroll.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

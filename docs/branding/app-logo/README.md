@@ -49,16 +49,14 @@ From the repository root on macOS:
 swift docs/branding/app-logo/render-app-icon.swift
 ```
 
-The source is the macOS `app_icon.svg`, which wraps the 400-unit artwork in the
-existing 54-pixel transparent margin on a 1024-pixel canvas. The renderer draws
-every app icon from it:
+The Desktop and phone apps are Tim: their icons come from [`../tim/`](../tim/README.md), and this
+renderer writes none of them.
 
-- macOS: all seven icon sizes, plus the same art at 512px for Linux
-  (`desktop/linux/harness.png`) and at 256px for the in-app logo in both apps
-  (`desktop/assets/app_icon.png`, `mobile/assets/app_icon.png`).
-- Windows and Android: cropped to the tile, with the design's rounded corners.
-- iOS: cropped to the tile with square corners and no alpha, every slot listed in
-  the asset catalog's `Contents.json`. iOS applies its own mask.
+The source is `app_icon.svg` here, which wraps the 400-unit artwork in the
+existing 54-pixel transparent margin on a 1024-pixel canvas. The renderer draws
+the Harness logo's icons from it:
+
+- The repository README's logo (`harness-app-icon-256.png` here), at 256px, uncropped.
 - Web: the browser app's `favicon.ico` and 192/512 install icons in `desktop/web/`
   with the tile's rounded corners, and its `apple-touch-icon.png` with square ones,
   which iOS masks. The website gets the same favicon and its `public/icon.svg`.
@@ -71,7 +69,7 @@ the `<g transform>` in `app_icon.svg`, and rerun the renderer.
 ## Backups and restore
 
 Both backups preserve exact file copies and SHA-256 manifests of the desktop
-icons:
+icons from before Tim (the Desktop's icons are now Tim's, from `../tim/`):
 
 - `previous-2026-09-21/`: the original terminal logo, including macOS, shared,
   and Windows icons, with its source commit recorded.
@@ -86,5 +84,5 @@ cp -R docs/branding/app-logo/previous-2026-09-21/desktop/. desktop/
 ```
 
 Rebuild the desktop app after restoring. A backup restores the desktop icons and
-their macOS source SVG only; rerunning the renderer afterwards carries that logo
-to Linux and mobile as well. The v2 icons are in the history of #184.
+their macOS source SVG only; the renderer no longer reads that SVG, so it does
+not carry a restored logo anywhere else. The v2 icons are in the history of #184.

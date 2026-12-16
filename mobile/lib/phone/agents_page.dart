@@ -192,9 +192,9 @@ class _AgentsBody extends StatelessWidget {
     if (status == PhoneMachineStatus.offline) {
       return EmptyState(
         icon: LucideIcons.cloudOff300,
-        title: "Harness isn't running there",
+        title: "Tim isn't running there",
         message:
-            'Start Harness on ${machine.machine.displayName} and its harnesses '
+            'Start Tim on ${machine.machine.displayName} and its harnesses '
             'will show up here.',
       );
     }
@@ -217,7 +217,7 @@ class _AgentsBody extends StatelessWidget {
       return EmptyState(
         icon: LucideIcons.squareTerminal300,
         title: 'No harnesses yet',
-        message: 'Start one here, or from Harness on that machine.',
+        message: 'Start one here, or from Tim on that machine.',
         action: FilledButton(
           onPressed: () => openNewAgent(context, notifier, _machineId),
           child: const Text('New Harness'),

@@ -17,12 +17,12 @@ typedef enum { MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED, MAX_STATE_D
 // NEEDS: pod_model_eff == POD_ASKING; WORKING; FAILED: POD_IDLE with a->failed; DONE; RESTING: POD_IDLE; OFFLINE.
 max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
 
-// The one pill over any linked screen (C4), the Pro's notice: an update's words, or the daemon's toast (pro_app_toast,
-// #5364). A newer one takes the pill.
+// The one pill over any linked screen (C4), the Pro's notice: an update's words, the daemon's toast (pro_app_toast,
+// #5364), or an action's "Not sent" (max_feed_notice, #5475). A newer one takes the pill.
 #define MAX_NOTICE_MS 3000u   // pod_ui_notice(_bad)'s 3 s
-typedef enum { MAX_NOTICE_UPDATE, MAX_NOTICE_TOAST } max_notice_kind_t;
+typedef enum { MAX_NOTICE_UPDATE, MAX_NOTICE_TOAST, MAX_NOTICE_SAID } max_notice_kind_t;
 typedef struct {
-    max_notice_kind_t kind;           // a link drop ends a toast; an update's stays for the relink
+    max_notice_kind_t kind;           // a link drop ends a toast and a said one; an update's stays for the relink
     char text[80];                    // "": none (pod_glue.h's notice[80])
     bool bad;                         // the update's failure: drawn in FAIL
     uint32_t ms;                      // shown from; ends at + MAX_NOTICE_MS
@@ -57,7 +57,7 @@ typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
     const char *app_id;                           // the app column's icon (max_app_icon); POD_APP_HARNESS for Harness
-    const char *app_name;                         // the shown row's name, or "Harness"
+    const char *app_name;                         // the shown row's name, or "Tim" (the Desktop app)
     int agents;                                   // the list's length: "N agents"
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
     const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
@@ -207,6 +207,9 @@ void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms);       // a start 
 // max_feed_card_tick shows it once neither is; one that waited longer than PRO_TOAST_WAIT_MS is dropped. One in the pill
 // ends when the card or Talk comes up. A link drop forgets it.
 void max_feed_toast(max_feed_t *f, const char *text, uint32_t now_ms);
+// A person's action the link was too busy to take (#5475): its words in the pill at once for MAX_NOTICE_MS, over the
+// card and Talk too, as the Pro's pod_ui_notice. A link drop ends it.
+void max_feed_notice(max_feed_t *f, const char *text, uint32_t now_ms);
 
 // The Overview's list: by need (max_state_t), ties in the daemon's order. At most `max` agents.
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);

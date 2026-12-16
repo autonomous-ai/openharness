@@ -1213,7 +1213,11 @@ void main() {
         warnIfMissed: false,
       );
       await frames(tester);
-      expect(find.text('Rename'), findsNothing, reason: 'the veil took the tap');
+      expect(
+        find.text('Rename'),
+        findsNothing,
+        reason: 'the veil took the tap',
+      );
       expect(conn.migrations, 1);
 
       migrate.completeError(

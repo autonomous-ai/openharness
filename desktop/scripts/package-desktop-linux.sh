@@ -4,18 +4,21 @@
 # to write to the bucket and no signing key. sign-desktop-linux.sh signs what it writes; upload-desktop-linux.sh
 # publishes it.
 #
-# Usage: bash desktop/scripts/package-desktop-linux.sh <X.Y.Z>
-# Writes desktop/build/linux-release/Harness-linux-<x64|arm64>.AppImage and its .sha256 (sha256sum form), nothing else.
+# Usage: bash desktop/scripts/package-desktop-linux.sh <X.Y.Z> [--bridge]
+# Writes desktop/build/linux-release/Tim-linux-<x64|arm64>.AppImage and its .sha256 (sha256sum form), nothing else.
+# --bridge: the bridge release (RELEASE.md, "Tim: the bridge release") also writes Harness-linux-<arch>.AppImage, a copy of
+# the same bytes under the name every install from before Tim checks its signature for, with its own .sha256.
 # Prereqs: a Linux host (flutter build linux cannot cross-compile), flutter on PATH, and APPIMAGETOOL pointing at an
 # executable appimagetool-<x86_64|aarch64>.AppImage (release-desktop.yml fetches a pinned one).
 set -euo pipefail
 set +x
 
 VERSION="${1:-}"
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -ne 1 ]; then
-  echo "usage: $0 <X.Y.Z>" >&2
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != --bridge ]; }; then
+  echo "usage: $0 <X.Y.Z> [--bridge]" >&2
   exit 2
 fi
+BRIDGE="${2:-}"
 [ "$(uname -s)" = "Linux" ] || { echo "error: this must run on Linux: flutter build linux cannot cross-compile" >&2; exit 1; }
 case "$(uname -m)" in
   aarch64|arm64) RELEASE_ARCH=arm64; APPIMAGE_ARCH=aarch64 ;;
@@ -31,7 +34,7 @@ done
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUNDLE_DIR="$APP_DIR/build/linux/$RELEASE_ARCH/release/bundle"
 OUT_DIR="$APP_DIR/build/linux-release"
-NAME="Harness-linux-$RELEASE_ARCH.AppImage"
+NAME="Tim-linux-$RELEASE_ARCH.AppImage"
 STAGE_ROOT="$(mktemp -d)"
 trap 'rm -rf "$STAGE_ROOT"' EXIT
 
@@ -59,7 +62,7 @@ cp "$BUNDLE_DIR/harness.png" "$APPDIR/harness.png"
 cat > "$APPDIR/harness.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Harness
+Name=Tim
 Comment=Attach terminals to the agents running on your Harness machines
 Exec=harness %u
 MimeType=x-scheme-handler/harness;
@@ -79,3 +82,9 @@ ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT
 chmod +x "$OUT_DIR/$NAME"
 ( cd "$OUT_DIR" && sha256sum "$NAME" > "$NAME.sha256" )
 echo ">> linux-$RELEASE_ARCH $VERSION packaged: $(cat "$OUT_DIR/$NAME.sha256")"
+if [ -n "$BRIDGE" ]; then
+  BRIDGE_NAME="Harness-linux-$RELEASE_ARCH.AppImage"
+  cp -p "$OUT_DIR/$NAME" "$OUT_DIR/$BRIDGE_NAME"
+  ( cd "$OUT_DIR" && sha256sum "$BRIDGE_NAME" > "$BRIDGE_NAME.sha256" )
+  echo ">> linux-$RELEASE_ARCH $VERSION packaged for the old keys: $(cat "$OUT_DIR/$BRIDGE_NAME.sha256")"
+fi

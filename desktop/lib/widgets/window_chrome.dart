@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/build_identity.dart';
 import '../core/runtime_platform.dart';
 import '../core/desktop_window.dart';
 import '../core/test_run.dart';
@@ -67,7 +68,7 @@ class HarnessTopBar extends StatelessWidget {
         padding: EdgeInsets.only(left: trafficLightClearance),
         alignment: Alignment.centerLeft,
         child: Text(
-          'Harness',
+          desktopAppName,
           // Title-bar chrome, set like the native tabs beside it.
           style: grid.AppType.monoLabel(
             fontWeight: FontWeight.w600,

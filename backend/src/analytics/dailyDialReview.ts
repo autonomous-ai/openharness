@@ -35,7 +35,7 @@ const VALUE_LABELS = {
 } as const satisfies Record<DialValueCount, string>
 const WAITING_TIME_LABELS = { under_30s: 'under 30 s', '30s_to_2m': '30 s to 2 min', '2m_to_10m': '2 to 10 min', '10m_to_1h': '10 min to 1 h',
   over_1h: 'over 1 h' } as const satisfies Record<DialWaitingTime, string>
-const NO_NUDGE_LABELS = { no_dial: 'no dial attached', rang: 'rang in that turn', present: 'the person with the agent', clarify: 'a Clarify turn',
+const NO_NUDGE_LABELS = { no_dial: 'no dial attached', rang: 'rang in that turn', clarify: 'a Clarify turn',
   cooldown: 'a yes within the once rule' } as const satisfies Record<DialNoNudge, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
 // 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3).
@@ -144,8 +144,6 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         ...line('Any notice (computer-days)', noticed),
         ...DIAL_NOTICE_RESULTS.flatMap(r => line(`Reach: ${r.replace('_', ' ')}`, noticed, sum(`dial_notice_${r}`))),
         ...DIAL_NOTICE_KINDS.flatMap(k => line(`Rule: ${k}`, noticed, sum(`dial_notice_${k}`))),
-        ...line('Quiet: the person was with that agent', noticed, sum('dial_notice_present')),
-        ...line("Quiet, rung: the person had gone by its turn's end", noticed, sum('dial_notice_present_roused')),
         // The stops heard show with their engine's flag, even at 0, as 0 asks is the signal. With no flag they have no
         // row: a report of 64 names can carry the asks and not the flag.
         // The second look asks only where Harness's skill is on, so its computers are the skill's. Those show before any
@@ -294,7 +292,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       'day is the last complete UTC day; d7 and d28 the 7 and 28 complete days before today.',
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
-      'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.',
+      'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with no dial attached.',
       "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
       "Codex versions: below min, known and newer are against the oldest Codex the plugin is set up for and the newest whose hooks Harness checked, as the computer's CLI has them, so a CLI release can move a computer from one to another. Each pass sets the flag of the version its devices last read, asked once a binary, so a computer whose Codex changed that day counts in two versions, and one whose served homes all have the person's own marketplace counts in none; unknown is a codex not found, or a --version that failed or hung, asked again after an hour.",
       "Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer's order: with the yeses they add up to the stops that ask.",

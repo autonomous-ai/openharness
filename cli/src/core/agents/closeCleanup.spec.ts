@@ -28,7 +28,7 @@ vi.mock('../../engines/transcriptBindings.js', async original => ({ ...await ori
 const dispose: Array<() => void> = []
 afterEach(() => { for (const stop of dispose.splice(0)) stop(); vi.restoreAllMocks(); resetTmuxVersionCache() })
 const idleScreen = (): ScreenReading => ({ busy: false, activity: null, stoppedGoal: false,
-  pane: { idle: true, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: null })
+  pane: { idle: true, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: null, dialog: null })
 
 // The first group exercises each close await; the physical group additionally
 // installs the real Stop service and tmux queue before reaching the OS stub.

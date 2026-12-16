@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../../engines/screens.js'
+import { CLAUDE_ACCOUNT_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createScreens } from './screens.js'
 
@@ -17,7 +18,7 @@ describe('core screen evidence', () => {
   it('reads a bound worker without retaining or reusing its screen', async () => {
     const t = setup()
     expect(await t.screen.read(t.row, capture)).toEqual(t.answer)
-    expect(await t.screen.question(t.row, capture)).toBeNull()
+    expect(await t.screen.question(t.row, capture)).toEqual({ question: null, dialog: null })
     expect(t.remote).toHaveBeenCalledTimes(2)
     expect(t.inline).not.toHaveBeenCalled()
     t.handles.mockReturnValue(false)
@@ -31,6 +32,13 @@ describe('core screen evidence', () => {
     expect(await t.screen.read(t.row, capture)).toEqual(t.answer)
     t.inline.mockReturnValueOnce(Promise.resolve(undefined) as never)
     expect(await t.screen.read(t.row, capture)).toBeNull()
+  })
+  // The question watcher reads the dialog with the question, in one read (#5479).
+  it('gives the question watcher the question and the dialog the person waits on', async () => {
+    const t = setup()
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    t.remote.mockResolvedValueOnce(account)
+    expect(await t.screen.question(t.row, CLAUDE_ACCOUNT_PROMPT)).toEqual({ question: null, dialog: 'account' })
   })
   it('refuses missing, oversized or foreign captures before consulting an adapter', async () => {
     const t = setup()

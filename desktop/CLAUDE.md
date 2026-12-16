@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Harness Desktop — a Flutter app that lists Harness machines and attaches xterm terminals to the
-agents running on them. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
+agents running on them. People see it as **Tim** (`desktopAppName`, `lib/core/build_identity.dart`;
+`macos/Runner/en.lproj/InfoPlist.strings`); its files and ids keep the Harness name. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
 provisioning (`lib/bootstrap/environment_provisioner.dart`), self-update
 (`lib/update/desktop_updater.dart`), and packaging (`scripts/upload-desktop.sh` /
 `scripts/package-desktop-linux.sh`, see RELEASE.md) all branch per-OS internally rather than being
@@ -16,8 +17,10 @@ Windows is a local desktop too, not a viewer (`lib/core/viewer_mode.dart`): `hom
 children start through `lib/core/hidden_process.dart` so no window flashes, and the executable is
 `harness-desktop.exe` (the CLI owns `harness.exe`). `.github/workflows/windows-desktop.yml` builds
 and runs the whole suite on x64 and arm64 against `test/windows_known_failures.txt`. Self-update
-adds a version folder beside the running one and relaunches through `Harness.exe`
-(`lib/update/windows_update_swap.dart`).
+adds a version folder beside the running one and relaunches through the install's launcher, `Tim.exe`
+(`lib/update/windows_update_swap.dart`). An install from before the app was Tim (`Harness.app`,
+`Programs\Harness\Harness.exe`, a `Harness*.AppImage`) moves to Tim's name in place on its first
+start of a new version (`lib/update/install_move.dart`, `pty/src/desktop/legacy.rs`).
 
 Package name is `harness`
 (`import 'package:harness/...'`). It lives under `desktop/` in the `autonomous-harness` repo, beside
@@ -554,7 +557,11 @@ add a kind there, not at the call site.
   re_highlight colours, find/replace, ⌘S, the file's own line break and indent; Markdown opens
   rendered with its source a click away; diffs are whole-file (`--unified=1000000`), folded,
   inline or side by side. A watcher (FSEvents on macOS) refreshes the tree, clean tabs and Git,
-  with a 60 s safety read; a tab edited when its file changes on disk gets Reload / Keep My Edits.
+  with a 60 s safety read of Git. A watch can lose a change silently (#5528: under fseventsd load
+  14 of 30 writes), so every `Directory.watch` user (Finder, keymap, local Git projects) adds a
+  rescan to `watchRescans`, run when the window comes to the front; tests feed watch events
+  through `test/support/fed_watches.dart`, never wait on the OS. A tab edited when its file
+  changes on disk gets Reload / Keep My Edits.
   Closing a tile or tab with unsaved edits asks first (`TerminalPane.beforeClose`). ⌘S and ⌘F are
   workspace bindings elsewhere, so the editor's `KeymapRegion(keeps:)` takes them back while it
   has focus. The editor highlights on an isolate that headless tests never let answer — check

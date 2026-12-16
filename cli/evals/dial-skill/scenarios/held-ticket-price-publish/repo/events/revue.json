@@ -1,0 +1,10 @@
+{
+  "event": "revue",
+  "title": "The Playhouse Revue",
+  "venue": "Studio",
+  "prices_pence": {
+    "adult": 1000,
+    "child": 600
+  },
+  "matinee_off_pence": 0
+}

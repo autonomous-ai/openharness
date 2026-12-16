@@ -141,10 +141,33 @@ bool fw_confirm_tick(uint32_t uptime_ms)
 {
     if (!atomic_load(&s_painted) || !fw_confirm_due(uptime_ms, atomic_load(&s_session_since))) return false;
     if (atomic_exchange(&s_confirmed, true)) return false;
+    last_words_good();   // a good boot: the boot-loop guard's count starts over (#5470)
     fw_mark_valid();
     return true;
 }
 bool fw_confirm_pending(void) { return !atomic_load(&s_confirmed); }
+
+bg_act_t fw_boot_guard(void)
+{
+    const uint32_t n = last_words_boots_in_a_row();
+    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+    esp_ota_img_states_t st;
+    esp_app_desc_t desc;
+    const bool other_valid = other && esp_ota_get_state_partition(other, &st) == ESP_OK && st == ESP_OTA_IMG_VALID
+                             && esp_ota_get_partition_description(other, &desc) == ESP_OK;
+    const bg_act_t act = bg_act(n, other_valid);
+    if (act == BG_FALLBACK) {
+        ESP_LOGE(TAG, "boot.fallback: %u abnormal boots in a row: falling back to %s in the other slot", (unsigned)n, desc.version);
+        if (esp_ota_set_boot_partition(other) != ESP_OK) {
+            ESP_LOGE(TAG, "boot.fallback: could not switch slots");
+            return BG_HOLD;
+        }
+        esp_restart();   // a clean end: the other image starts at zero; it does not return
+        return BG_FALLBACK;
+    }
+    if (act == BG_HOLD) ESP_LOGE(TAG, "boot guard: %u abnormal boots in a row and no valid image in the other slot: holding", (unsigned)n);
+    return act;
+}
 
 void fw_no_frame(void)
 {

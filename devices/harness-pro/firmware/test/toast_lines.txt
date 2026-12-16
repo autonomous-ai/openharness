@@ -1,6 +1,6 @@
 # Every toast line at its worst case (cli/src/cable/toastLine.ts). Regenerate: UPDATE_TOAST_FIXTURE=1 npx vitest run src/cable/toastLine.spec.ts
 Answer it on your computer.
-Change its model in Harness.
+Change its model in Tim.
 Change its model in Orca.
 Change its model in herdr.
 Change its model in Rex.
@@ -18,7 +18,7 @@ Change its model in Warp.
 Change its model in Claude.
 Change its model in ChatGPT.
 Change its model in opencode.
-Stop it in Harness.
+Stop it in Tim.
 Stop it in Orca.
 Stop it in herdr.
 Stop it in Rex.
@@ -36,7 +36,7 @@ Stop it in Warp.
 Stop it in Claude.
 Stop it in ChatGPT.
 Stop it in opencode.
-Answer it in Harness.
+Answer it in Tim.
 Answer it in Orca.
 Answer it in herdr.
 Answer it in Rex.
@@ -54,7 +54,7 @@ Answer it in Warp.
 Answer it in Claude.
 Answer it in ChatGPT.
 Answer it in opencode.
-Harness did not open it.
+Tim did not open it.
 Orca did not open it.
 herdr did not open it.
 Rex did not open it.
@@ -82,7 +82,7 @@ Not sent: WWWWWWWWWWW… is gone.
 Sent to WWWWWWWWWWW….
 Not sent: WWWWWWWWWWW… stayed busy.
 Not sent: WWWWWWWWWWW… did not answer.
-Not sent: Harness refused it.
+Not sent: Tim refused it.
 Not sent: Orca refused it.
 Not sent: herdr refused it.
 Not sent: Rex refused it.
