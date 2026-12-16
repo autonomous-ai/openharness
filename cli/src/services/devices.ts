@@ -2543,6 +2543,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  it went. */
   const stoppedGone = (key: string, why: 'opened' | 'ignored' | 'place', id?: string): boolean => {
     if (!needs.stoppedClosed(key, id)) return false
+    // An outside agent's stop kept past its row would have the 30 s look read the process table for as long as its shell
+    // lives, with no agent listed (#5545). A pane's shell has none kept.
+    observed?.forgetStop(key)
     log(`[device] stopped · closed · ${why}`)
     needsChanged()
     return true

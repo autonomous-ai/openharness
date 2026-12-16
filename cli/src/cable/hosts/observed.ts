@@ -523,6 +523,8 @@ interface Stop {
   entry: Entry
   place: RanIn
   seq: number
+  /** Its row closed (forgetStop): watched no more, and gone at the next look. */
+  forgotten?: true
 }
 
 export class ObservedSource implements HostSource {
@@ -588,15 +590,17 @@ export class ObservedSource implements HostSource {
     return stop && { ...stop.entry.agent }
   }
 
-  /** A kept stop whose Needs you row the person opened or cleared (#5545): kept no more, so a tap reaches it no longer
-   *  and its place's end tells nothing, as the row is gone already. */
+  /** A kept stop whose Needs you row the person opened or cleared (#5545): its place is watched no more and its end tells
+   *  nothing, as the row is gone already. It goes at the next look, not now: the devices close a row as its tap comes,
+   *  before that tap reaches it here (cableHost.ts openAgent). */
   forgetStop(agentId: string): void {
-    this.stops.delete(agentId)
+    const stop = this.stops.get(agentId)
+    if (stop) stop.forgotten = true
   }
 
-  /** Whether a stop is kept: the tick watches its place, with no agent listed too. */
+  /** Whether a stop is watched: the tick watches its place, with no agent listed too. */
   holdsStops(): boolean {
-    return this.stops.size > 0
+    return [...this.stops.values()].some((stop) => !stop.forgotten)
   }
 
   /** What a tap reaches: a listed agent whose session lives, or one kept for its stop. */
@@ -2816,6 +2820,7 @@ export class ObservedSource implements HostSource {
    *  place it ran in lives is told as stopped and kept unlisted (#5545), and each stop kept is watched for its place's
    *  end. Called every 30 s by the owner. */
   async tick(): Promise<void> {
+    for (const [id, stop] of this.stops) if (stop.forgotten) this.stops.delete(id)
     if (!this.entries.size && !this.stops.size) return
     // Only the sessions known as the read begins, each in the process it ran in then, and at the client it had then: one
     // first heard of, brought back in a new process (ingest) or at a client found while `ps` runs may have a process it
