@@ -13300,6 +13300,114 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place))$/)
         expect(stoppedLines()).toHaveLength(2)
       })
+
+      // An engine outside a pane whose process died mid-turn by its hooks, the shell it ran in alive: the observed source
+      // judges it at its 30 s look, after one last read of its transcript, and its agent has the row until the shell closes
+      // or a session starts in it.
+      describe('outside a pane', () => {
+        const TICK_MS = 30_000
+        /** The look the devices take at the processes a second after a session's start or end. */
+        const GONE_MS = 1_000
+        const SHELL = 4000
+        const SESSIONS = { claude: 'sess-1', codex: 'cx-1' } as const
+        /** The machine's processes: Terminal, its shell, and the engine at 4242 in it with [also], less [gone]. */
+        const table = (engine: string, gone: number[] = [], also: Array<RunningProcess & { startMarker?: string }> = []) => [
+          { pid: 3900, ppid: 1, executable: 'Terminal', args: 'Terminal', generation: 'g3900' },
+          { pid: SHELL, ppid: 3900, executable: '-zsh', args: '-zsh', generation: `g${SHELL}` },
+          { pid: 4242, ppid: SHELL, executable: engine, args: engine, generation: 'g4242' },
+          ...also,
+        ].filter(({ pid }) => !gone.includes(pid))
+        /** The folders the transcripts were written in, removed after each test. */
+        const made: string[] = []
+        afterEach(() => { for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true }) })
+        /** [session]'s transcript of [engine], whose last turn began and never ended, in its engine's own folders unless
+         *  [folder] is given. */
+        const transcript = (engine: 'claude' | 'codex', session: string = SESSIONS[engine], folder = engine === 'claude'
+          ? join(env.CLAUDE_PROJECTS_DIR, '-work-stopped') : join(env.CODEX_HOME, 'sessions', '2026', '12', '16')): string => {
+          mkdirSync(folder, { recursive: true })
+          made.push(folder)
+          const path = join(folder, `${session}.jsonl`)
+          writeFileSync(path, `${JSON.stringify(engine === 'claude'
+            ? { type: 'user', uuid: 'u1', message: { role: 'user', content: 'Fix the build' } }
+            : { type: 'event_msg', payload: { type: 'task_started' } })}\n`)
+          return path
+        }
+        /** [engine]'s session, its turn begun in the shell; the first look notes its process and the shell, and the next
+         *  finds its process gone. */
+        const killed = async (port: DevicesPort, engine: 'claude' | 'codex' = 'claude', over: Partial<ObservedHookEvent> = {}) => {
+          readers.listProcesses.mockResolvedValue(table(engine))
+          port.observed(hook('turn-start', { engine, sessionId: SESSIONS[engine], transcriptPath: transcript(engine), ...over }))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          readers.listProcesses.mockResolvedValue(table(engine, [4242]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+        }
+
+        it.each(['claude', 'codex'] as const)(
+          'a %s whose process died mid-turn, its shell alive, is one ringing row on its agent, where its app, counted once', async (engine) => {
+            const id = observedAgentId(engine, SESSIONS[engine])
+            const { port } = devices()
+            port.swarms(null)
+            await plugged([ROUND, NEEDS], async ([older, needs]) => {
+              await killed(port, engine)
+              await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID),
+                agentId: id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Orca' })]))
+              await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id]))
+              await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: id, message: STOPPED_LINE }]))
+              expect((await host().listAgentSnapshot()).agents.map((agent) => agent.id)).not.toContain(id)
+            })
+            expect(stoppedLines()).toEqual([`[device] stopped · ${engine} · outside · rang`])
+            expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_outside`]: 1 })
+          })
+
+        it('its shell gone at a later look closes the row as place', async () => {
+          const { port } = devices()
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          readers.listProcesses.mockResolvedValue(table('claude', [4242, SHELL]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          expect(rows()).toEqual([])
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet', '[device] stopped · closed · place'])
+        })
+
+        it('a session started in its shell closes the row as place within a second, not at the next 30 s look', async () => {
+          const { port } = devices()
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          readers.listProcesses.mockResolvedValue(table('claude', [4242], [{ pid: 4343, ppid: SHELL, executable: 'claude', args: 'claude', generation: 'g4343' }]))
+          port.observed(hook('session-start', { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }))
+          await vi.advanceTimersByTimeAsync(GONE_MS)
+          expect(rows()).toEqual([])
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet', '[device] stopped · closed · place'])
+        })
+
+        it('a tap on its row brings its terminal forward through the source\'s focus, and closes it as opened', async () => {
+          const { port } = devices({ orca: { ...orca, platform: 'darwin' as const } })
+          port.swarms(null)
+          await plugged([NEEDS], async ([needs]) => {
+            await killed(port, 'claude', { hostHints: { TERM_PROGRAM: 'WarpTerminal' } })
+            await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: ID, where: 'Warp' })]))
+            const [{ id }] = rows()
+            needs.say({ t: 'agent.open', agentId: ID, id })
+            await eventually(() => expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'dev.warp.Warp-Stable'], 10_000]]))
+            expect(rows()).toEqual([])
+          })
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · rang', '[device] stopped · closed · opened'])
+        })
+
+        // A hook can name any path: read in the engine's own folders alone, a transcript elsewhere tells no stop.
+        it('the transcript\'s last read is asked inside the engine\'s own folders: one outside them is no row', async () => {
+          const { port } = devices()
+          readers.listProcesses.mockResolvedValue(table('claude', [], [{ pid: 4343, ppid: SHELL, executable: 'claude', args: 'claude', generation: 'g4343' }]))
+          // sess-1's transcript lies outside Claude Code's folders, sess-2's inside; both die in the same look, sess-1 read first.
+          port.observed(hook('turn-start', { transcriptPath: transcript('claude', 'sess-1', join(dataDir, 'elsewhere')) }))
+          port.observed(hook('turn-start', { ...SESS_2, transcriptPath: transcript('claude', 'sess-2') }))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          readers.listProcesses.mockResolvedValue(table('claude', [4242]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          await eventually(() => expect(rows().map(({ agentId }) => agentId)).toEqual([ID_2]))
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet'])
+        })
+      })
     })
 
     // It answers that card alone (Diego, 2026-11-30): its words go to the session that rang it, with the card quoted, and
