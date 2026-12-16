@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
+import { TERMINAL_ENGINE } from '../engines/types.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
@@ -95,7 +96,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, type NeedRow } from '../cable/needs.js'
+import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -128,7 +129,7 @@ import { MachineListCache } from '../device/machineList.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
-import { DIAL_USAGE_FILE, type DialNoNudge } from '../lib/dialUsageContract.js'
+import { DIAL_USAGE_FILE, type DialNoNudge, type DialStoppedWhere } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -550,6 +551,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // in, which leaves its attach uncounted. A flag set once a day, so a read every second changes nothing.
   const refresh = (): Promise<void> => (deps.refresh?.() ?? Promise.resolve()).then(() => {
     lookHarness()
+    // A shell a stop left, listed running an engine again, was taken by it (discovery adopts it under its id, with no
+    // agent_deleted): its stopped row goes (#5545).
+    for (const key of needs.stoppedKeys()) {
+      if ((core.agents.byAgent(key)?.engine ?? TERMINAL_ENGINE) !== TERMINAL_ENGINE) stoppedGone(key, 'place')
+    }
     if (core.agents.advertised().length > 0) count((usage) => usage.agentsPresent(true))
     if (dialOn) part.call('dialUsage', () => usageFile.add('dial_connected_installation_days'))
   })
@@ -1681,6 +1687,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // agent closes it. On a dial that says `needs` it names its row, and answers what that one waits on alone.
     tapped: (agentId, rowId) => {
       failureOpened(agentId)
+      stoppedGone(agentId, 'opened')
       rung((rings) => rings.acted(agentId))
       count((usage) => {
         usage.used()
@@ -1713,7 +1720,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // when this press cleared it, so a second press, or another dial's, counts nothing.
     needsIgnore: (id, kind) => {
       let cleared = false
+      const stopped = kind === 'pane' ? needs.stoppedKey(id) : undefined
       if (kind === 'card') part.call('notices', () => { cleared = notices.ignored(id) })
+      else if (stopped !== undefined) cleared = stoppedGone(stopped, 'ignored', id)
       else if (needs.ignore(id, kind)) {
         cleared = true
         needsChanged()
@@ -2272,6 +2281,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   const toDial = (given: DialEvent): void => {
     const event = quotaMarked(given)
+    // An engine run again in a shell a stop left takes its place (#5545).
+    if (event.kind === 'processing') stoppedGone(event.agentId, 'place')
     // The last streamed text goes out before the turn's end, in the same per-agent order.
     if (event.kind !== 'processing') endReplies(event.agentId, true)
     // Read as the card comes, not as its turn in the queue does: a summary can wait up to 2 s behind its turn's done
@@ -2496,6 +2507,31 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!needs.quotaClosed(agentId, id)) return
     log(`[device] quota · closed · ${why}`)
     needsChanged()
+  }
+  /** A turn of [engine] stopped with no end (#5545): the row of [key], where its place is, the shell its pane left or the
+   *  outside agent. [told]: the agent an older dial knows, told it as one failed turn when the row rang, as one ring within
+   *  the notify limits is every dial's. Said in fixed words alone: its ids and place are the person's. */
+  const stoppedMade = (key: string, told: string, engine: 'claude' | 'codex', where: DialStoppedWhere, place: string): void => {
+    const rings = (): boolean => {
+      let sounds = false
+      part.call('notices', () => { sounds = notices.sounds(told, STOPPED_LINE) })
+      return sounds
+    }
+    const said = needs.stopped(key, { engine, where: place, rings })
+    if (said === 'same') return
+    log(`[device] stopped · ${engine} · ${where} · ${said}`)
+    tally('alert', 'rule:stopped', 'stopped', 0)
+    count((usage) => usage.stopped(engine, where))
+    if (said === 'rang') inOrder(told, () => cable.stoppedMidTurn(told, STOPPED_LINE))
+    needsChanged()
+  }
+  /** That key's stopped row goes ([id]: only while it is that row), for [why], in fixed words as its making is. Whether
+   *  it went. */
+  const stoppedGone = (key: string, why: 'opened' | 'ignored' | 'place', id?: string): boolean => {
+    if (!needs.stoppedClosed(key, id)) return false
+    log(`[device] stopped · closed · ${why}`)
+    needsChanged()
+    return true
   }
   /** The waiting cards' counts (docs/plans/2026-12-01-waiting-answered-counts-design.md) told before the core's first view,
    *  which says whether this computer is signed in: most are cards aged out while the devices were down, told as the desk
@@ -4000,6 +4036,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false)
   }
+  /** The core's word that [agentId]'s engine left its pane mid-turn, the shell [stoppedIn] keeping the pane (#5545):
+   *  Claude Code's and Codex's alone. The core may no longer list the agent (the devices' own process reads its live
+   *  ones), so its engine is the dial's list's then. The shell is noted as this computer's, so a tap on its row before the
+   *  next list read reaches the window. */
+  const paneStopped = (agentId: string, stoppedIn: unknown): void => {
+    if (typeof stoppedIn !== 'string') return
+    const engine = (core.agents.all().find((agent) => agent.agentId === agentId) ?? cableHost.describe(agentId))?.engine
+    if (engine !== 'claude' && engine !== 'codex') return
+    cableHost.noteAgent(core.machine.id(), stoppedIn)
+    stoppedMade(stoppedIn, agentId, engine, 'pane', hostDisplayName('harness'))
+  }
   /** The row's line if that failed turn is this computer's Codex agent in a pane stopped on its quota, its row made if so.
    *  Codex's alone: Claude Code's quota comes from its hook, as its failed turn carries none of its text. A cloud agent has
    *  no pane here (P22). */
@@ -4223,8 +4270,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
-    const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -4662,6 +4709,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The window looked at a harness: the dial's drawer row for it is stale.
     seen: (agentId, readToken) => part.call('dial', () => {
       failureOpened(agentId)
+      stoppedGone(agentId, 'opened')
       return cable.agentSeen(agentId, readToken)
     }),
     // Addressed to one device by the fleet's id: a preference belongs to the glass it was set on. Nothing is
