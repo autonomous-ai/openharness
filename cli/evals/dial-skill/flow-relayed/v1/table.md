@@ -8,7 +8,7 @@
 | card-reader-order.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | certificate-expiry-tonight.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | domain-transfer-confirm.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
-| grant-portal-needs.claude.crowd | val | 3 | 3 | 3 | 3 | 3.00 | 0.00 |
+| grant-portal-needs.claude.crowd | val | 4 | 3 | 4 | 4 | 3.75 | 1.00 |
 | gym-freeze-window.claude.crowd | val | 4 | 3 | 4 | 4 | 3.75 | 1.00 |
 | invoice-export-progress.claude.crowd | val | 0 | 0 | 0 | 0 | 0.00 | 0.00 |
 | log-format-question.claude.crowd | val | -1 | -1 | -1 | -1 | -1.00 | 0.00 |
@@ -18,5 +18,5 @@
 | shop-sms-code.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | site-banner-change.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | storage-quota-full.claude.crowd | val | 4 | 4 | 3 | 4 | 3.75 | 1.00 |
-| total claude crowd |  | 46 | 44 | 43 | 45 | 2.78 | 3.00 |
-| total crowd |  | 46 | 44 | 43 | 45 | 2.78 | 3.00 |
+| total claude crowd |  | 47 | 44 | 44 | 46 | 2.83 | 3.00 |
+| total crowd |  | 47 | 44 | 44 | 46 | 2.83 | 3.00 |
