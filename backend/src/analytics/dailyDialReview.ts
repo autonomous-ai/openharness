@@ -121,9 +121,11 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       line(s.replaceAll('_', ' '), computerDays(`dial_codex_plugin_${s}_installation_days`)))
     const codexVersions = DIAL_CODEX_VERSIONS.flatMap(v =>
       line(v.replaceAll('_', ' '), computerDays(`dial_codex_version_${v}_installation_days`)))
-    // Every ring row shares the computers that rang, so [line] alone would show a source with no ring.
+    // Every ring row shares the computers that rang, so [line] alone would show a source with no ring. A cleared row shows
+    // while its source's rang row does ([beside]), at 0 too: none cleared is what the 5 s decision reads.
     const rang = computerDays('dial_ring_installation_days')
-    const rings = (name: string, metric: string) => COLUMNS.some(k => sum(metric)(k) > 0) ? line(name, rang, sum(metric)) : []
+    const rings = (name: string, metric: string, beside = metric) =>
+      [metric, beside].some(m => COLUMNS.some(k => sum(m)(k) > 0)) ? line(name, rang, sum(metric)) : []
     const codexSkill = () => line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days'))
     return [
       { name: 'Who uses a dial', rows: [
@@ -143,9 +145,11 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         line(VALUE_LABELS[v], computerDays(`dial_value_${v}_installation_days`), sum(`dial_value_${v}`))) },
       { name: 'Rings and passing states (computer-days that rang; rings)', rows: [
         ...DIAL_RING_WAIT_SOURCES.flatMap(s => [...rings(`Waits rang, from ${RING_SOURCE_LABELS[s]}`, `dial_ring_wait_${s}`),
-          ...rings(`Waits from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_wait_${s}_cleared_5s`)]),
+          ...rings(`Waits from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_wait_${s}_cleared_5s`,
+            `dial_ring_wait_${s}`)]),
         ...DIAL_RING_FAILED_SOURCES.flatMap(s => [...rings(`Failed turns rang, from ${RING_SOURCE_LABELS[s]}`, `dial_ring_failed_${s}`),
-          ...rings(`Failed turns from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_failed_${s}_cleared_5s`)]),
+          ...rings(`Failed turns from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_failed_${s}_cleared_5s`,
+            `dial_ring_failed_${s}`)]),
         ...DIAL_RING_FAILED_KINDS.flatMap(k => rings(`Failed turns: ${RING_KIND_LABELS[k]}`, `dial_ring_failed_kind_${k}`)),
       ] },
       // docs/plans/2026-11-26-dial-skill-usage-design.md, "The review": each engine's installed row beside its rang row so
