@@ -12,6 +12,7 @@
 // rubric's words are "one line"), and prints each verdict, what it should be and the first 100 characters of its reason.
 // Exit 0 when each verdict is the one expected, 1 when one is not, 2, 3 and 4 as above.
 import { realpathSync } from 'node:fs'
+import { posix } from 'node:path'
 import { AGENT_CONFIG, sessionEnv, withBackoff } from './lib/agents.js'
 import { claudeJudge, JUDGE_TIMEOUT_MS, JUDGE_TRIES, type Judge } from './lib/judge.js'
 import { boundUsd, regradeLines, type LineRegrade } from './lib/regradeNeeds.js'
@@ -64,7 +65,9 @@ export async function main(args: string[], out: Say, err: Say, judgeOf: () => Ju
   }
   const [flow, ...variants] = plain
   // Named twice, a variant's rows would be planned twice: each billed twice, and the first write's spend lost to the second.
-  const twice = variants.find((variant, i) => variants.indexOf(variant) !== i)
+  // Its folder is the same by any spelling (`base`, `base/`, `./base`), so the names are compared as paths.
+  const folders = variants.map((variant) => posix.normalize(variant).replace(/(.)\/+$/, '$1'))
+  const twice = folders.find((folder, i) => folders.indexOf(folder) !== i)
   if (twice !== undefined) {
     err(`${twice} is named twice: each variant is regraded once`)
     return 2
