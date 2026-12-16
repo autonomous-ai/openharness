@@ -16,10 +16,17 @@ typedef WatchRescan = Future<RescanCount> Function();
 /// macOS watcher drops the flag that marks a loss (#5528). So each watcher also
 /// registers a rescan, and the app runs them when its window comes to the
 /// front: what someone is about to look at is read again first.
+/// How long after a pass ends a focus skips its own: switching windows
+/// quickly must not stack passes that take most of a second on a big tree.
+const kRescanQuiet = Duration(seconds: 5);
+
 class WatchRescans {
+  WatchRescans({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
   final _rescans = <WatchRescan>[];
   Future<void>? _running;
-  bool _again = false;
+  DateTime? _lastEnded;
 
   /// Adds [rescan] until the returned function is called.
   void Function() add(WatchRescan rescan) {
@@ -30,47 +37,44 @@ class WatchRescans {
   /// Runs a pass each time the window comes to the front, until the returned
   /// listener is disposed.
   AppLifecycleListener followFocus() =>
-      AppLifecycleListener(onResume: () => unawaited(run()));
+      AppLifecycleListener(onResume: () => unawaited(focused()));
 
-  /// Runs every rescan once. A call while a pass runs asks for one more pass
-  /// after it, however many calls come, and completes with that pass.
-  Future<void> run() {
-    if (_running case final running?) {
-      _again = true;
-      return running;
+  /// The window came to the front: a pass, unless one runs (it absorbs this)
+  /// or the last ended less than [kRescanQuiet] ago.
+  Future<void> focused() {
+    final last = _lastEnded;
+    if (_running == null &&
+        last != null &&
+        _now().difference(last) < kRescanQuiet) {
+      return Future.value();
     }
-    return _running = _passes();
+    return run();
   }
 
-  Future<void> _passes() async {
-    try {
-      do {
-        _again = false;
-        await _pass();
-      } while (_again);
-    } finally {
-      _running = null;
-    }
-  }
+  /// Runs every rescan once, or joins the pass already running.
+  Future<void> run() => _running ??= _pass().whenComplete(() {
+    _running = null;
+    _lastEnded = _now();
+  });
 
   Future<void> _pass() async {
     final rescans = List.of(_rescans);
     if (rescans.isEmpty) return;
     final clock = Stopwatch()..start();
     var entries = 0, changed = 0, failed = 0;
-    await Future.wait([
-      for (final rescan in rescans)
-        rescan().then(
-          (count) {
-            entries += count.entries;
-            changed += count.changed;
-          },
-          onError: (Object failure) {
-            failed++;
-            appLog.warn('watch', 'rescan failed: ${failure.runtimeType}');
-          },
-        ),
-    ]);
+    // One after another: run together, a Finder's `git status` and the Git
+    // metadata reads held the UI isolate up to 33 ms; apart, each stays under
+    // a frame (#5528).
+    for (final rescan in rescans) {
+      try {
+        final count = await rescan();
+        entries += count.entries;
+        changed += count.changed;
+      } catch (failure) {
+        failed++;
+        appLog.warn('watch', 'rescan failed: ${failure.runtimeType}');
+      }
+    }
     final ms = clock.elapsedMilliseconds;
     // Every focus change runs a pass; only one that found a missed change,
     // failed or took long is worth a line.

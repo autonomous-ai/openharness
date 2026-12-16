@@ -40,16 +40,20 @@ class FinderTree {
 
   bool isExpanded(String folder) => _expanded.contains(folder);
 
-  /// Reads the root, and every open folder again.
-  Future<RescanCount> reload() => refresh({root, ..._expanded});
+  /// Reads the root, and every open folder again. Leaves the ignored marks to
+  /// the caller, who asks for every listed entry at once: one `git
+  /// check-ignore` a folder is a process start each, and together they held
+  /// the UI isolate for up to 60 ms on a 2,300-entry tree (#5528).
+  Future<RescanCount> reload() => refresh({root, ..._expanded}, marks: false);
 
   /// Reads [folders] again — those already listed; a folder never opened is
   /// read when it is. Says how many entries they hold and how many of the
   /// folders read differently from what was shown.
-  Future<RescanCount> refresh(Set<String> folders) async {
+  Future<RescanCount> refresh(Set<String> folders, {bool marks = true}) async {
     final counts = await Future.wait([
       for (final folder in folders)
-        if (folder == root || _listings.containsKey(folder)) _list(folder),
+        if (folder == root || _listings.containsKey(folder))
+          _list(folder, marks: marks),
     ]);
     return (
       entries: counts.fold(0, (sum, count) => sum + count.entries),
@@ -97,7 +101,7 @@ class FinderTree {
     return rows;
   }
 
-  Future<RescanCount> _list(String folder) async {
+  Future<RescanCount> _list(String folder, {bool marks = true}) async {
     final shown = _listings[folder];
     // A refresh keeps the rows on screen until the new ones arrive.
     if (shown is! FinderLoaded) {
@@ -107,7 +111,7 @@ class FinderTree {
     try {
       final entries = await _files.list(folder);
       _listings[folder] = FinderLoaded(entries);
-      onListed?.call(entries);
+      if (marks) onListed?.call(entries);
       final same =
           shown is FinderLoaded<List<FinderEntry>> &&
           _sameEntries(shown.value, entries);

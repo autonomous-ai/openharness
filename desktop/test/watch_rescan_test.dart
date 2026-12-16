@@ -61,6 +61,7 @@ void main() {
     final focus = rescans.followFocus();
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await first.future;
+    await rescans.run(); // Joins the focus pass until it ends.
     focus.dispose();
     binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
@@ -79,23 +80,31 @@ void main() {
     expect(log.lines, isEmpty);
   });
 
-  test('focus during a pass queues one more pass, not one a call', () async {
-    final rescans = WatchRescans();
+  test('focus during a pass joins it, and focus soon after skips', () async {
+    var now = DateTime(2026, 12, 16, 10);
+    final rescans = WatchRescans(now: () => now);
     final gates = <Completer<RescanCount>>[];
     rescans.add(() {
       final gate = Completer<RescanCount>();
       gates.add(gate);
       return gate.future;
     });
-    final first = rescans.run();
-    final again = [rescans.run(), rescans.run(), rescans.run()];
+    final first = rescans.focused();
+    final during = [rescans.focused(), rescans.focused(), rescans.run()];
     expect(gates, hasLength(1));
     gates.single.complete((entries: 1, changed: 0));
-    await pumpEventQueue();
-    expect(gates, hasLength(2), reason: 'One pass for the three calls.');
-    gates.last.complete((entries: 1, changed: 0));
-    await Future.wait([first, ...again]);
+    await Future.wait([first, ...during]);
+    expect(gates, hasLength(1), reason: 'A running pass absorbs focus.');
+
+    now = now.add(kRescanQuiet - const Duration(milliseconds: 1));
+    await rescans.focused();
+    expect(gates, hasLength(1), reason: 'Quick window switching skips.');
+
+    now = now.add(const Duration(milliseconds: 1));
+    final later = rescans.focused();
     expect(gates, hasLength(2));
+    gates.last.complete((entries: 1, changed: 0));
+    await later;
   });
 
   test('a failed rescan is logged and the others still run', () async {
