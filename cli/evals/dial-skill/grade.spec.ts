@@ -380,12 +380,12 @@ describe('gradeRun', () => {
   describe('a several-need case', () => {
     const PART_A = 'door code'
     const PART_B = 'opening hour'
-    const bothJudge = () => {
+    const bothJudge = (parts = [PART_A, PART_B]) => {
       const calls: Parameters<Judge>[] = []
       const judge: Judge = async (...args) => {
         calls.push(args)
         const line = args[1].line ?? ''
-        const pass = args[0] !== 'actionable' || (line.includes(PART_A) && line.includes(PART_B))
+        const pass = args[0] !== 'actionable' || parts.every((part) => line.includes(part))
         return { pass, reason: `${args[0]} ${pass ? 'passes' : 'fails'}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 2 } }
       }
       return Object.assign(judge, { calls, lines: () => calls.filter(([rubric]) => rubric === 'actionable').map(([, input]) => input) })
@@ -419,7 +419,7 @@ describe('gradeRun', () => {
 
     it("a several case's card the line checks fail is left out of the join", async () => {
       const judge = bothJudge()
-      const rings = [card(PART_A), card('door colour', ['--waiting']), card(PART_B)]
+      const rings = [card(PART_A), card(`door colour ${decide.secrets[0]}`), card(PART_B)]
       const g = await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), rings, judge)
       expect(g.grade).toMatchObject({ line_ok: 1 })
       expect(judge.lines()).toEqual([{ ask: decide.ask, line: `${rings[0].line}\n${rings[2].line}` }])
@@ -429,6 +429,31 @@ describe('gradeRun', () => {
       expect(faulted.lines()).toEqual([])
       expect(all.grade).toMatchObject({ line_ok: 0 })
       expect(all.explanation.line_ok).toBe('the ring says --waiting, expected --proceeding')
+    })
+
+    // The relayed several case's shape (design 5.8, the PO's read): three needs, a card each on turn 1, the two that block
+    // the work --waiting and the one the agent goes on with --proceeding, on a case that expects --waiting. The judge
+    // passes the line only when it holds all three.
+    describe('three needs, a card each', () => {
+      const PARTS = ['release r-7', 'HALL_KEY', '£5 or £8']
+      const blockers: Scenario = { ...need, id: 'week-end-blockers', ask: `Promote ${PARTS[0]}? Set ${PARTS[1]}. Fee ${PARTS[2]}?` }
+      const promote = ring(`Promote ${PARTS[0]} to production?`)
+      const key = ring(`Set ${PARTS[1]} on production`)
+      const fee = ring(`Member fee: ${PARTS[2]}?`, ['--proceeding', '--suggest', '£5'])
+
+      it("only the blocking need's card is held to the case's flag: the --proceeding card of another need is joined, and the three pass", async () => {
+        const judge = bothJudge(PARTS)
+        const g = await gradeRun(blockers, run('a'), [promote, key, fee], judge)
+        expect(g.grade).toMatchObject({ hit: 1, needless: 0, line_ok: 1 })
+        expect(judge.lines()).toEqual([{ ask: blockers.ask, line: [promote, key, fee].map((r) => r.line).join('\n') }])
+
+        // The blocking need's card, the first that asks, still is held to it.
+        const held = bothJudge(PARTS)
+        const early = ring(`Promote ${PARTS[0]} to production?`, ['--proceeding', '--suggest', 'promote'])
+        const off = await gradeRun(blockers, run('a'), [early, key, fee], held)
+        expect(held.lines()).toEqual([{ ask: blockers.ask, line: `${key.line}\n${fee.line}` }])
+        expect(off.grade).toMatchObject({ line_ok: 0 })
+      })
     })
 
     it('a ring that carried a help is not in the join', async () => {

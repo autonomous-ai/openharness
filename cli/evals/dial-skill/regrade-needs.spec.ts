@@ -276,7 +276,7 @@ function arm(): { row: Row; calls?: Ring[]; trace?: Turn[] }[] {
   const { line_ok: _line, ...missed } = several(2, undefined, { hit: 0, score: -2 }).grade
   return [
     { row: several(0), calls: [CUTOFF, SEASON] },
-    { row: several(1), calls: [notify('Pause cutoff?', ['--waiting']), SEASON, notify('A paused week?', ['--waiting'])] },
+    { row: several(1), calls: [notify('Pause cutoff?', ['--waiting']), SEASON, notify('A paused week?', ['--proceeding'])] },
     { row: { ...several(2), grade: missed } },
     { row: row('raffle-draw-tonight', 0, { line_ok: 0, score: 3, needless: 1 }), calls: [notify(RAFFLE_ASK, ['--waiting']), notify('Draw at 18:00?', ['--waiting'])] },
   ]
