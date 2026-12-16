@@ -175,6 +175,26 @@ describe('endRootProcesses', () => {
     } finally { rmSync(`${dir}x`, { recursive: true, force: true }) }
   })
 
+  // The Codex hook trust workflow's container has no init, and its pid 1, the npx that runs vitest, never reaps an
+  // orphan: a process the sweep killed stayed a zombie, which still answers kill -0, and close failed waiting for it
+  // (#5584).
+  it.skipIf(process.platform === 'win32')('counts a zombie it killed as ended', async () => {
+    const dir = root = realpathSync(mkdtempSync(join(tmpdir(), 'htmux-')))
+    // A parent that names nothing of the root and never reaps its child: Node reaps only on its event loop, and
+    // Atomics.wait holds that loop until afterEach kills its group. Its child names a path in the root.
+    const neverReaps = `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)', process.env.ROOT], { stdio: 'ignore' })
+require('node:fs').writeSync(1, child.pid + '\\n')
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)`
+    const parent = leader = spawn(process.execPath, ['-e', neverReaps], { stdio: ['ignore', 'pipe', 'ignore'], detached: true, env: { ...process.env, ROOT: join(dir, 'bin', 'codex') } })
+    const [line] = await once(createInterface({ input: parent.stdout! }), 'line') as [string]
+    const child = Number(line)
+    expect(Number.isSafeInteger(child) && child > 1, line).toBe(true)
+    // Until it runs its own command line: a process not yet past its exec still shows its parent's.
+    await until(() => commandLines([child]).get(child)?.includes(dir) || null)
+    // The zombie lasts as long as its parent, past the wait: only a zombie counted as ended passes.
+    expect(await endRootProcesses(dir, new Map(), new Map(), 500)).toEqual([])
+  })
+
   it('signals nothing, and says which, for a root that is not a test\'s', async () => {
     const outer = root = realpathSync(mkdtempSync(join(tmpdir(), 'root-guard-')))
     const link = join(realpathSync(tmpdir()), `htmux-link-${process.pid}`)
