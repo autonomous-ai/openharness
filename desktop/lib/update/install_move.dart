@@ -86,6 +86,30 @@ abstract interface class MoveHost {
 
   /// Runs [script] with `/bin/sh`, outliving this app. Throws [MoveFailed].
   Future<void> startHelper(String script);
+
+  /// The bundles of the other apps open with this app's identifier, whatever
+  /// their name: never this process. macOS.
+  Future<List<String>> othersOpen();
+
+  /// Asks the app open from [app] to quit, as its Quit menu item does: it may
+  /// ask the person first, and it is never forced. macOS.
+  Future<void> quit(String app);
+
+  /// Completes once no app is open from [app]. macOS.
+  Future<void> waitQuit(String app);
+}
+
+/// A Harness.app from before the app was Tim, open when Tim started (#5407).
+/// Until it quits, the daemon, the terminals and the tabs are its own.
+class LegacyAppOpen {
+  const LegacyAppOpen({required this.quit, required this.gone});
+
+  /// Asks it to quit; it may ask the person first.
+  final Future<void> Function() quit;
+
+  /// Completes once it has quit and the move that waited for it is done;
+  /// never with an error.
+  final Future<void> gone;
 }
 
 /// The last install and version a move was tried for: one attempt each.
@@ -157,6 +181,13 @@ class InstallMove {
     }
     if (name != legacyMacBundle) return false;
     final target = _posix.join(folder, timMacBundle);
+    // Not while another copy of ours is open: an open Tim.app would go to the
+    // Trash, or a Tim would open beside an app still at work (#5407). Before
+    // the attempt is recorded, so the next start tries again.
+    if ((await host.othersOpen()).isNotEmpty) {
+      log('another copy is open; staying');
+      return false;
+    }
     if (!await _ready(running, version)) return false;
     if (host.exists(target)) {
       final theirs = await host.bundle(target);
@@ -194,6 +225,45 @@ class InstallMove {
     if (!await _helped(helper, renamed: (running, target))) return false;
     log('moving $legacyMacBundle to $timMacBundle');
     return true;
+  }
+
+  /// From Tim.app [running]: every Harness.app still open, wherever it is,
+  /// or null when none is (#5407). Tim opened beside an open Harness took
+  /// over its daemon and sent it to the Trash, and every agent's terminal
+  /// ended a minute later: one app owns the state at a time. Once they have
+  /// quit, the move beside Tim goes on as at any start.
+  Future<LegacyAppOpen?> legacyOpen({
+    required String running,
+    required String version,
+  }) async {
+    if (_posix.basename(running) != timMacBundle) return null;
+    final open = [
+      for (final app in await host.othersOpen())
+        if (_posix.basename(app) == legacyMacBundle) app,
+    ];
+    if (open.isEmpty) return null;
+    log('$legacyMacBundle is open; waiting for it to quit');
+    Future<void> gone() async {
+      try {
+        for (final app in open) {
+          await host.waitQuit(app);
+        }
+        log('$legacyMacBundle quit');
+        await mac(running: running, version: version);
+      } catch (error) {
+        // The launch goes on: a move is never worth failing a start over.
+        log('the wait for $legacyMacBundle failed: ${error.runtimeType}');
+      }
+    }
+
+    return LegacyAppOpen(
+      quit: () async {
+        for (final app in open) {
+          await host.quit(app);
+        }
+      },
+      gone: gone(),
+    );
   }
 
   /// From [appImage] (`$APPIMAGE`): true when this app must quit now.
@@ -287,10 +357,15 @@ class InstallMove {
     }
   }
 
-  /// A Harness.app beside this Tim.app that a move left, ours and not newer.
+  /// A Harness.app beside this Tim.app that a move left, ours, not newer and
+  /// not open: an open one is moved out from under its own process (#5407).
   Future<void> _trashLegacyBeside(String running) async {
     final legacy = _posix.join(_posix.dirname(running), legacyMacBundle);
     if (!host.exists(legacy)) return;
+    if ((await host.othersOpen()).contains(legacy)) {
+      log('$legacyMacBundle is open; keeping it');
+      return;
+    }
     final theirs = await host.bundle(legacy);
     final ours = await host.bundle(running);
     if (theirs == null ||
@@ -431,6 +506,20 @@ class IoMoveHost implements MoveHost {
   }
 
   @override
+  Future<List<String>> othersOpen() async => [
+    for (final app
+        in await _channel.invokeListMethod<String>('othersOpen') ?? const [])
+      p.posix.normalize(app),
+  ];
+
+  @override
+  Future<void> quit(String app) => _channel.invokeMethod<void>('quit', app);
+
+  @override
+  Future<void> waitQuit(String app) =>
+      _channel.invokeMethod<void>('waitQuit', app);
+
+  @override
   Duration? age(String path) {
     final stat = FileStat.statSync(path);
     if (stat.type == FileSystemEntityType.notFound) return null;
@@ -463,9 +552,10 @@ class IoMoveHost implements MoveHost {
 
 /// Before the first frame of a release build on macOS or Linux: moves an
 /// install from before the app was Tim, and quits this process when it does.
-Future<void> moveInstallBeforeFirstFrame() async {
-  if (kIsWeb || !kReleaseMode || kUnderTest) return;
-  if (!RuntimePlatform.isMacOS && !RuntimePlatform.isLinux) return;
+/// A Harness.app still open is returned instead, for the launch to wait on.
+Future<LegacyAppOpen?> moveInstallBeforeFirstFrame() async {
+  if (kIsWeb || !kReleaseMode || kUnderTest) return null;
+  if (!RuntimePlatform.isMacOS && !RuntimePlatform.isLinux) return null;
   try {
     final move = InstallMove(
       host: IoMoveHost(),
@@ -477,8 +567,10 @@ Future<void> moveInstallBeforeFirstFrame() async {
     final bool quitting;
     if (RuntimePlatform.isMacOS) {
       final running = currentBundlePath(isLinux: false, isWindows: false);
-      quitting =
-          running != null && await move.mac(running: running, version: version);
+      if (running == null) return null;
+      final open = await move.legacyOpen(running: running, version: version);
+      if (open != null) return open;
+      quitting = await move.mac(running: running, version: version);
     } else {
       final appImage = RuntimePlatform.environment['APPIMAGE'];
       quitting =
@@ -494,4 +586,5 @@ Future<void> moveInstallBeforeFirstFrame() async {
     // A move is never worth failing a start over.
     appLog.warn('update', 'install move failed: ${error.runtimeType}');
   }
+  return null;
 }

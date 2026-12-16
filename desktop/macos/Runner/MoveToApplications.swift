@@ -31,22 +31,80 @@ enum MoveToApplications {
   }
 
   /// `harness/install_move`: the Trash for the Dart side's move of a Harness.app (lib/update/install_move.dart),
-  /// which has no other way to send a bundle there and keep it recoverable.
+  /// which has no other way to send a bundle there and keep it recoverable; and the other copies of this app
+  /// that are open, which the move waits for (#5407). It filters nothing by name: Dart decides which count.
   static func installChannel(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "harness/install_move", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
-      guard call.method == "trash", let path = call.arguments as? String else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      do {
-        try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+      switch (call.method, call.arguments) {
+      case ("trash", let path as String):
+        do {
+          try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+          result(nil)
+        } catch {
+          result(FlutterError(code: "trash", message: error.localizedDescription, details: nil))
+        }
+      case ("othersOpen", _):
+        result(othersOpen().compactMap { $0.bundleURL?.path })
+      case ("quit", let path as String):
+        // As its Quit menu item does: it may ask the person first. Never forced.
+        othersOpen(at: path).forEach { $0.terminate() }
         result(nil)
-      } catch {
-        result(FlutterError(code: "trash", message: error.localizedDescription, details: nil))
+      case ("waitQuit", let path as String):
+        ExitWatch.start(pids: othersOpen(at: path).map(\.processIdentifier)) { result(nil) }
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
     Self.channel = channel
+  }
+
+  /// The other apps open with this app's bundle identifier: a Harness.app from before the app was Tim has it too.
+  private static func othersOpen() -> [NSRunningApplication] {
+    guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+      .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }
+  }
+
+  private static func othersOpen(at path: String) -> [NSRunningApplication] {
+    let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
+    return othersOpen().filter { $0.bundleURL?.standardizedFileURL.path == wanted }
+  }
+
+  /// Calls `done` once every one of `pids` has exited, from the kernel's exit event: no poll, however long the
+  /// person takes to quit.
+  private final class ExitWatch {
+    private var left: Set<pid_t>
+    private var sources: [DispatchSourceProcess] = []
+    private let done: () -> Void
+
+    private init(pids: [pid_t], done: @escaping () -> Void) {
+      left = Set(pids)
+      self.done = done
+    }
+
+    static func start(pids: [pid_t], done: @escaping () -> Void) {
+      let watch = ExitWatch(pids: pids, done: done)
+      guard !watch.left.isEmpty else { return done() }
+      for pid in watch.left {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        // The handler holds the watch until the sources are cancelled.
+        source.setEventHandler { watch.exited(pid) }
+        watch.sources.append(source)
+        source.resume()
+      }
+      // One that exited before its source was set never reports.
+      for pid in Array(watch.left) where kill(pid, 0) != 0 && errno == ESRCH {
+        watch.exited(pid)
+      }
+    }
+
+    private func exited(_ pid: pid_t) {
+      guard left.remove(pid) != nil, left.isEmpty else { return }
+      sources.forEach { $0.cancel() }
+      sources = []
+      done()
+    }
   }
 
   private static var channel: FlutterMethodChannel?

@@ -3,6 +3,7 @@
 /// is done with them. Every file system and process step is a fake here.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -74,6 +75,26 @@ class FakeHost implements MoveHost {
   Future<void> startHelper(String script) async {
     if (failHelper) throw const MoveFailed('no temp folder');
     helpers.add(script);
+  }
+
+  /// The other apps of ours open now, by bundle.
+  final open = <String>[];
+  final quitAsked = <String>[];
+  final _quit = <String, Completer<void>>{};
+
+  @override
+  Future<List<String>> othersOpen() async => List.of(open);
+
+  @override
+  Future<void> quit(String app) async => quitAsked.add(app);
+
+  @override
+  Future<void> waitQuit(String app) => (_quit[app] ??= Completer()).future;
+
+  /// The app open from [app] quits.
+  void quits(String app) {
+    open.remove(app);
+    (_quit[app] ??= Completer()).complete();
   }
 }
 
@@ -333,6 +354,92 @@ void main() {
       expect(await move().mac(running: tim, version: '1.4.0'), isFalse);
       expect(logged.last, contains('the Trash refused it'));
     });
+
+    // #5407: Tim opened beside a Harness that was still open trashed it and
+    // restarted its daemon; a minute later every agent's terminal had ended.
+    group('while Harness.app is open', () {
+      setUp(() {
+        host.paths.add(tim);
+        host.bundles[tim] = const BundleFacts(ours, '1.5.0+100');
+        host.open.add(harness);
+      });
+
+      test('Tim.app never sends it to the Trash', () async {
+        expect(await move().mac(running: tim, version: '1.5.0'), isFalse);
+        expect(host.trashed, isEmpty);
+        expect(logged.single, 'Harness.app is open; keeping it');
+      });
+
+      test('Tim waits for it to quit, then trashes it as before', () async {
+        final open = await move().legacyOpen(running: tim, version: '1.5.0');
+        expect(open, isNotNull);
+        expect(logged.single, 'Harness.app is open; waiting for it to quit');
+        var gone = false;
+        unawaited(open!.gone.then((_) => gone = true));
+        await pumpEventQueue();
+        expect(gone, isFalse);
+        expect(host.trashed, isEmpty);
+
+        await open.quit();
+        expect(host.quitAsked, [harness]);
+        await pumpEventQueue();
+        expect(gone, isFalse, reason: 'asked is not quit: it may ask first');
+
+        host.quits(harness);
+        await open.gone;
+        expect(host.trashed, [harness]);
+        expect(logged.last, 'moved Harness.app beside Tim.app to the Trash');
+      });
+
+      test(
+        'one open elsewhere is waited for too; it stays where it is',
+        () async {
+          const downloads = '/Users/a/Downloads/Harness.app';
+          host.open
+            ..clear()
+            ..add(downloads);
+          final open = await move().legacyOpen(running: tim, version: '1.5.0');
+          expect(open, isNotNull);
+          await open!.quit();
+          expect(host.quitAsked, [downloads]);
+          host.quits(downloads);
+          await open.gone;
+          expect(host.trashed, [harness], reason: 'only the one beside Tim');
+        },
+      );
+
+      test('another Tim open, or none, is not waited for', () async {
+        host.open
+          ..clear()
+          ..add('/Volumes/Tim/Tim.app');
+        expect(await move().legacyOpen(running: tim, version: '1.5.0'), isNull);
+        host.open.clear();
+        expect(await move().legacyOpen(running: tim, version: '1.5.0'), isNull);
+        expect(logged, isEmpty);
+      });
+
+      test('only Tim waits: Harness.app itself does not', () async {
+        expect(
+          await move().legacyOpen(running: harness, version: '1.5.0'),
+          isNull,
+        );
+      });
+    });
+
+    test(
+      'Harness.app does not move while another copy of ours is open',
+      () async {
+        host.paths.add(tim);
+        host.bundles[tim] = const BundleFacts(ours, '1.4.9+99');
+        host.open.add(tim);
+        expect(await move().mac(running: harness, version: '1.5.0'), isFalse);
+        expect(host.trashed, isEmpty);
+        expect(host.renamed, isEmpty);
+        expect(host.helpers, isEmpty);
+        expect(logged.single, 'another copy is open; staying');
+        expect(await record.read(), isNull, reason: 'tried again next start');
+      },
+    );
 
     test(
       'nothing else is moved: a renamed copy or a Tim without a Harness',

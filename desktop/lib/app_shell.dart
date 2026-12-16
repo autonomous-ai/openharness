@@ -57,6 +57,7 @@ import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
 import 'update/install_move.dart';
+import 'update/legacy_app_wait.dart';
 import 'sharing/shared_agent_location.dart';
 import 'sharing/shared_agent_page.dart';
 import 'viewer/viewer_link_incomplete.dart';
@@ -106,7 +107,8 @@ Future<void> startHarness({
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
-  await moveInstallBeforeFirstFrame();
+  // A Harness still open holds the state until it quits (LegacyAppGate).
+  final legacyApp = await moveInstallBeforeFirstFrame();
   final keymap = AppKeymap(store: kIsWeb ? null : AppKeymap.fileStore());
   // Keyboard configuration has its own file and watchers. It can load beside
   // the appearance, but both must be ready before the window becomes usable.
@@ -123,14 +125,19 @@ Future<void> startHarness({
         keymap: keymap,
         authenticatedScreen: authenticatedScreen,
         frame: frame,
+        legacyApp: legacyApp,
       ),
     ),
   );
   // After the first frame is on its way: a launcher entry is not worth
-  // holding the window up for, nor is clearing what the Swarm left.
-  unawaited(registerAppImageLauncher());
-  unawaited(forgetGoneDeviceAppLauncher());
-  if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  // holding the window up for, nor is clearing what the Swarm left, which
+  // writes the settings an open Harness still owns: after it has quit.
+  unawaited(() async {
+    await legacyApp?.gone;
+    unawaited(registerAppImageLauncher());
+    unawaited(forgetGoneDeviceAppLauncher());
+    if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  }());
 }
 
 class HarnessApp extends StatelessWidget {
@@ -140,7 +147,12 @@ class HarnessApp extends StatelessWidget {
     required this.authenticatedScreen,
     this.frame,
     this.deferFirstScreen,
+    this.legacyApp,
   });
+
+  /// A Harness.app still open when Tim started (#5407): until it quits, the
+  /// window says so and builds nothing that touches the daemon or the tabs.
+  final LegacyAppOpen? legacyApp;
 
   /// Whether the first frame draws only the window colour, leaving the app
   /// state and the screen to the next frame (task #3563). Null: on, except in
@@ -207,8 +219,11 @@ class HarnessApp extends StatelessWidget {
             ? _AfterFirstFrame(build: shell)
             : shell();
       },
-      home: StatsLifecycle(
-        child: RootShell(authenticatedScreen: authenticatedScreen),
+      home: LegacyAppGate(
+        legacy: legacyApp,
+        child: StatsLifecycle(
+          child: RootShell(authenticatedScreen: authenticatedScreen),
+        ),
       ),
     );
   }
