@@ -136,7 +136,7 @@ Also out of scope:
 - Its text is "Stopped mid-turn". Its `where` and `engine` are the agent's.
 - **It rings once,** within the notify limits (`notices.sounds`), with a dial attached; otherwise it is shown quiet.
 - **It closes,** for good, when any of these happens:
-  - the person opens it (a tap, or `failureOpened` for that id);
+  - the person opens it (a tap on its row, or an older dial's tap on the agent that stopped);
   - the person clears it (✕, `needs.ignore`);
   - its place closes: the shell's `agent_deleted`, or outside, the place's process is gone at a tick;
   - its place is taken again:
@@ -144,10 +144,14 @@ Also out of scope:
       `agent_deleted` (`core/agents/discovery.ts` adopt). The row closes at that id's first `processing` card or its
       first listing as an agent;
     - outside, a session-start arrives from a process under the same place;
+  - it is the oldest past the rows kept (`kept`);
   - the devices restart.
-- Each close is logged in fixed words, as the quota row's are: `[device] stopped · closed · opened|ignored|place`.
+- Each close is logged in fixed words, as the quota row's are: `[device] stopped · closed · opened|ignored|place|kept`.
 - Its making is logged as `[device] stopped · <engine> · pane|outside · rang|quiet`, and is `tally('alert',
   'rule:stopped', …)` in the cable's log.
+- A stop that cannot be told is logged in fixed words too: a pane's whose engine nothing gave,
+  `[device] stopped · pane · engine unknown`; an outside one whose final read could not tell,
+  `[observed] stop · not told · outside|unread|late`.
 
 ### Measures
 
