@@ -1,0 +1,83 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/terminal/key_chord.dart';
+import 'package:harness_mobile/terminal/question_pane.dart';
+
+/// Real Codex captures of a question queued while it works (#5520), shared
+/// with the CLI's reader so the phone is held to the same panes.
+const _fixtures = '../cli/src/engines/codex/__fixtures__';
+
+/// The captures carry only colour escapes; the phone reads the text.
+final _sgr = RegExp('\x1b\\[[0-9;]*m');
+
+List<String> _lines(File capture) =>
+    capture.readAsStringSync().replaceAll(_sgr, '').split('\n');
+
+/// The capture's state: its name without the prefix, version and size.
+String _state(File capture) => capture.uri.pathSegments.last
+    .replaceFirst('async-question-', '')
+    .replaceFirst(RegExp(r'-0\.\d+\.\d+-\d+x\d+\.txt$'), '');
+
+/// What the phone should read, null for no queue, or absent when the plan
+/// sets no expectation for the state.
+({QueuedQuestions? queued})? _expected(String state) {
+  final shiftLeft = KeyChord.parse('⇧←')!;
+  if (state == 'queued' || state.startsWith('back-to-queued-line')) {
+    return (queued: QueuedQuestions(count: 1, answerKey: shiftLeft));
+  }
+  if (state.startsWith('queued-two-in-one-call') ||
+      state.startsWith('queued-two-calls')) {
+    return (queued: QueuedQuestions(count: 2, answerKey: shiftLeft));
+  }
+  // The phone presses the hint's own key, so a remapped `⌥↑` is still a
+  // queue here; the CLI's reader reads only the default key.
+  if (state == 'remapped-queued') {
+    return (
+      queued: QueuedQuestions(count: 1, answerKey: KeyChord.parse('⌥↑')!),
+    );
+  }
+  if (state.startsWith('opened') ||
+      state.startsWith('answered') ||
+      state.startsWith('queued-message') ||
+      state.startsWith('turn-ended')) {
+    return (queued: null);
+  }
+  return null;
+}
+
+void main() {
+  final captures =
+      Directory(_fixtures)
+          .listSync()
+          .whereType<File>()
+          .where((f) => RegExp(r'async-question-.*\.txt$').hasMatch(f.path))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+
+  test('the captures are there, on both versions and both sizes', () {
+    final names = captures.map((f) => f.uri.pathSegments.last).toSet();
+    for (final name in [
+      'async-question-queued-0.175.0-100x30.txt',
+      'async-question-queued-0.175.0-80x24.txt',
+      'async-question-queued-0.174.0-100x30.txt',
+      'async-question-queued-two-in-one-call-0.174.0-100x30.txt',
+      'async-question-back-to-queued-line-0.174.0-100x30.txt',
+    ]) {
+      expect(names, contains(name));
+    }
+  });
+
+  for (final capture in captures) {
+    final expected = _expected(_state(capture));
+    if (expected == null) continue;
+    final name = capture.uri.pathSegments.last;
+    final queued = expected.queued;
+    test(
+      queued == null
+          ? '$name reads no queue'
+          : '$name reads ${queued.count} queued',
+      () => expect(parseQueuedQuestions(_lines(capture)), queued),
+    );
+  }
+}
