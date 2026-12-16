@@ -257,15 +257,83 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.watcher.queuedQuestion('s1', A)).toEqual({ requestId: A, callId: 'c1', index: 0, ...Q1 })
     t.watcher.stopAll()
   })
-  it('stop closes it and forgets the session\'s queued questions', async () => {
+  // The agent sends an answer back at once between its tool calls, as a message of the person's: the daemon reads it as
+  // its turn ending and the next starting, in one batch, while the agent still holds the call's other questions. Measured
+  // on a real agent running a command: the first answered, the next stood in the pane with no row for over 60 s.
+  it('an answer that ends the turn and starts the next keeps the call\'s others: the next comes in place, answerable', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
+    await t.show(pane(LINE))
+    // The drive holds the pane; the agent takes its answer before the drive's last key.
+    t.state.driving = true
+    await t.show(pane(VIEW(Q2, null)))
+    t.watcher.stop('s1')
+    t.watcher.start('s1')
+    t.watcher.noteTurnStart('s1')
+    t.watcher.queuedAnswered('s1', A)
+    t.state.driving = false
+    await t.show(pane(LINE), pane(LINE))
+    expect(t.calls).toEqual([['question', A], ['question', B]])
+    expect(t.watcher.queuedQuestion('s1', B)).toEqual({ requestId: B, callId: 'c1', index: 1, ...Q2 })
+    // The pane still decides: the block gone for two reads closes the row.
+    await t.show(NONE, NONE)
+    expect(t.calls).toEqual([['question', A], ['question', B], ['gone', B]])
+    t.watcher.stopAll()
+  })
+  it('a turn that ends with none starting closes the row and forgets the session\'s queued questions', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
+    await t.show(pane(LINE))
+    t.watcher.stop('s1')
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS)
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
+    expect(t.watcher.queuedQuestion('s1', A)).toBeUndefined()
+    // Nothing is left on the clock.
+    expect(vi.getTimerCount()).toBe(0)
+    t.watcher.stopAll()
+  })
+  it('a turn that starts only after two ticks finds the session\'s queued questions gone', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
     t.watcher.stop('s1')
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS)
     t.watcher.start('s1')
+    t.watcher.noteTurnStart('s1')
     await t.show(pane(LINE), pane(LINE))
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
+  })
+  // One close a session, on the watcher's one clock: an end said again in the window extends nothing, and a session pushed
+  // out of the 64 held still closes its row.
+  it('holds a turn\'s end two ticks at most, once a session, on the one clock', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(pane(LINE))
+    t.watcher.stop('s1')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    t.watcher.stop('s1')
+    for (let s = 2; s <= 65; s++) t.watcher.noteQueuedQuestions(`s${s}`, 'c1', [Q1])
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
+    expect(vi.getTimerCount()).toBe(0)
+    t.watcher.stopAll()
+  })
+  it('a turn\'s end closes at once what the block never showed, and a question that is not a queued one', async () => {
+    const hookAlone = watching()
+    hookAlone.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await hookAlone.show(NONE)
+    hookAlone.watcher.stop('s1')
+    expect(vi.getTimerCount()).toBe(0)
+    hookAlone.watcher.stopAll()
+    const asking = watching()
+    asking.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await asking.show(pane(LINE), ASK)
+    asking.watcher.stop('s1')
+    expect(asking.calls).toEqual([['question', A], ['question', Q], ['gone', Q]])
+    expect(vi.getTimerCount()).toBe(0)
+    asking.watcher.stopAll()
   })
   it('a device joining has it said again under the same id', async () => {
     const t = watching()
