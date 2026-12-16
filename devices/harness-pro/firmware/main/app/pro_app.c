@@ -981,11 +981,11 @@ void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 
 // Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way, in
 // 64-bit ms from the 64-bit clock, so a Pro asleep for months still adds up. All under the lock, the flag's flip with
-// its span: a wake from the touch task cannot land between a sleep's flip and its accounting. The sleeps by kind and
-// the rest screens shown (#5553) likewise.
+// its span: a wake from the touch task cannot land between a sleep's flip and its accounting. The sleeps by kind, the
+// computer's locks a voice held off and the rest screens shown (#5553) likewise.
 static uint64_t s_awake_ms, s_asleep_ms;
 static int64_t s_span_since_ms;
-static uint32_t s_wakes[PRO_WAKE_KINDS], s_sleeps[PRO_SLEEP_KINDS], s_rests;
+static uint32_t s_wakes[PRO_WAKE_KINDS], s_sleeps[PRO_SLEEP_KINDS], s_deferred, s_rests;
 
 static int64_t clock_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -1040,7 +1040,7 @@ void pro_app_field_measures(field_measures_t *out)
     uint32_t wakes[PRO_WAKE_KINDS], sleeps[PRO_SLEEP_KINDS];
     memcpy(wakes, s_wakes, sizeof wakes);
     memcpy(sleeps, s_sleeps, sizeof sleeps);
-    const uint32_t rests = s_rests;
+    const uint32_t deferred = s_deferred, rests = s_rests;
     pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
@@ -1057,6 +1057,7 @@ void pro_app_field_measures(field_measures_t *out)
         .sleeps_lock = sleeps[PRO_SLEEP_LOCK],
         .sleeps_button = sleeps[PRO_SLEEP_BUTTON],
         .sleeps_locked = sleeps[PRO_SLEEP_LOCKED],
+        .sleeps_deferred = deferred,
         .rests = rests,
     };
 }
@@ -1073,14 +1074,20 @@ static bool rest_begin(void)
     return true;
 }
 
-// The computer locked (pro_app_api.h, #5553): dark as the button's hold makes it, with no beep.
+// The computer locked (pro_app_api.h, #5553): dark as the button's hold makes it, with no beep. Not while a voice is
+// under way (Talk or a card's Reply opening its recording, recording, or its send awaiting the reply): dark with the
+// mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as deferred and the lock stands:
+// pro_app_tick counts an open voice as activity, so the locked minute darkens the glass a minute after it ends.
 void pro_app_host_sleep(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, true);
-    const bool dark = pro_app_sleep(PRO_SLEEP_LOCK);
+    const bool voice = pro_voice_open() || s_begin_pending, deferred = voice && !pro_app_asleep();
+    if (deferred) s_deferred++;
+    const bool dark = !voice && pro_app_sleep(PRO_SLEEP_LOCK);
     pro_app_unlock();
     if (dark) ESP_LOGI(TAG, "glass: lock sleep");
+    if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
 }
 
 // The computer unlocked (pro_app_api.h, #5553): a dark glass lights with no beep, counted as an unlock, to the Needs
@@ -1546,7 +1553,7 @@ void pro_app_test_reset(void)
     s_span_since_ms = clock_ms();
     memset(s_wakes, 0, sizeof s_wakes);
     memset(s_sleeps, 0, sizeof s_sleeps);
-    s_rests = 0;
+    s_deferred = s_rests = 0;
     meter_take(&s_lock_wait);
     meter_take(&s_lock_hold);
     meter_take(&s_scene_build);

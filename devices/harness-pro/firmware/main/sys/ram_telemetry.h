@@ -96,13 +96,16 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
 }
 
 // The glass line (#5553), after the alive tag's RAM line: what darkened the glass, by kind (the computer's lock, the
-// button's hold, the locked minute), and the rest screens shown, since boot. Counts only. Returns snprintf's count.
+// button's hold, the locked minute), the computer's locks a voice held off (deferred), and the rest screens shown,
+// since boot. Counts only. Returns snprintf's count.
 static inline int glass_line(char *out, size_t cap, const field_measures_t *m)
 {
-    return snprintf(out, cap, "glass sleeps=lock:%u,button:%u,locked:%u rests=%u",
+    return snprintf(out, cap, "glass sleeps=lock:%u,button:%u,locked:%u deferred=%u rests=%u",
                     (unsigned)field_cap(m->sleeps_lock, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->sleeps_button, FIELD_COUNT_CAP),
-                    (unsigned)field_cap(m->sleeps_locked, FIELD_COUNT_CAP), (unsigned)field_cap(m->rests, FIELD_COUNT_CAP));
+                    (unsigned)field_cap(m->sleeps_locked, FIELD_COUNT_CAP),
+                    (unsigned)field_cap(m->sleeps_deferred, FIELD_COUNT_CAP),
+                    (unsigned)field_cap(m->rests, FIELD_COUNT_CAP));
 }
 
 // A minute's longest time (#5478): noted by any task with a compare-and-swap, no lock and no log, so it costs a timer

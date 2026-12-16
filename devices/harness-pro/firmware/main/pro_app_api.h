@@ -139,8 +139,9 @@ void pro_app_wall(uint32_t epoch_s, int offset_min);
 // the rest screen, ready to be glanced at; a lit one stays as it is, with no count. Only inside a session.
 void pro_app_host_wake(void);
 // A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
-// one stays dark. Until the next `wake`, the session's end or a new session, a glass lit again goes dark after 1 min
-// with no touch. Only inside a session.
+// one stays dark; a voice under way (a recording, or its start or send) keeps it lit, and it goes dark 1 min after the
+// voice ends. Until the next `wake`, the session's end or a new session, a glass lit again goes dark after 1 min with
+// no touch. Only inside a session.
 void pro_app_host_sleep(void);
 
 // ---- voice ----

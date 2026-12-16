@@ -42,7 +42,7 @@ void pro_app_wake(pro_wake_t why);
 void pro_app_glass_tick(void);
 // The field measures for the RAM line (#5478): the minute's longest lock wait and hold, scene build and cable send,
 // each then started again from 0; awake and asleep seconds and the wakes by kind, since boot; and for the glass line
-// (#5553) the sleeps by kind and the rest screens shown, since boot.
+// (#5553) the sleeps by kind, the computer's locks a voice held off and the rest screens shown, since boot.
 void pro_app_field_measures(field_measures_t *out);
 void pro_app_bump_activity(void);
 
