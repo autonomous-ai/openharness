@@ -36,15 +36,32 @@ bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap)
                            " session=%d seq_gaps=%" PRIu32 " corrupt=%" PRIu32 " discarded=%" PRIu32
                            " isr_rx=%" PRIu32 " ring_drop=%" PRIu32 " talk=%" PRIu32 " sent=%" PRIu32
                            " cancel=%" PRIu32 " silent=%" PRIu32 " vfail=%" PRIu32 " ppa=%d"
-                           " ppa_cpu=%" PRIu32,
+                           " ppa_cpu=%" PRIu32 " link_dropped_logs=%" PRIu32,
                            v->up_s, b->frames, b->raster_max_us, b->frame_max_us, v->heap_kb, v->heap_min_kb,
                            v->psram_kb, v->psram_min_kb, touch, v->session ? 1 : 0, v->seq_gaps, v->corrupt,
                            v->discarded, v->isr_rx, v->ring_drop, v->talk, v->sent, v->cancel, v->silent, v->vfail,
-                           v->ppa ? 1 : 0, v->ppa_cpu);
+                           v->ppa ? 1 : 0, v->ppa_cpu, v->dropped_logs);
     b->raster_max_us = b->frame_max_us = 0;
     if (n < 0 || (size_t)n >= cap || !v->die_ok) return n >= 0 && (size_t)n < cap;
     char die[8];
     die_text(die, sizeof die, v->die_tenths);
     const int more = snprintf(out + n, cap - (size_t)n, " die=%s", die);
     return more >= 0 && (size_t)(n + more) < cap;
+}
+
+bool max_beat_sends(const max_vitals_t *v, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap,
+                           "sends touch_send_max_us=%" PRIu32 " render_send_max_us=%" PRIu32 " voice_send_max_us=%" PRIu32
+                           " tx_send_max_us=%" PRIu32,
+                           v->touch_send_max_us, v->render_send_max_us, v->voice_send_max_us, v->tx_send_max_us);
+    return n >= 0 && (size_t)n < cap;
+}
+
+bool max_beat_reads(const max_vitals_t *v, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap,
+                           "reads touch_reads=%" PRIu32 " touch_read_timeouts=%" PRIu32 " touch_read_max_ms=%" PRIu32,
+                           v->touch_reads, v->touch_read_timeouts, v->touch_read_max_ms);
+    return n >= 0 && (size_t)n < cap;
 }

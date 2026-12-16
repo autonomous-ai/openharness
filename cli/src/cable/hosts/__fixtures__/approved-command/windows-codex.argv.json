@@ -1,0 +1,5 @@
+[
+  "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  "-Command",
+  "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\nping -n 41 127.0.0.1; echo 'capture-done'"
+]

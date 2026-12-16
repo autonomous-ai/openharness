@@ -639,9 +639,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->hit_valid = true;
         }
         if (u->rest) {   // #5465: the touch that ends the rest screen is not for the screen under it, nor the rest of its contact
-            u->rest = false;
             u->cancelled = true;
             *changed = true;
+            pod_ui_rest_leave(u, now_ms);
             return none;
         }
         if (u->nav.card.up) {
@@ -1246,9 +1246,9 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
-void pod_ui_timed_wake(pod_ui_t *u)
+void pod_ui_rest_begin(pod_ui_t *u)
 {
-    if (u->ota || u->nav.card.up) return;   // the update owns the glass; a card up is what shows
+    if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
     u->rest = true;
     u->dirty = true;
 }
@@ -1258,6 +1258,16 @@ void pod_ui_rest_end(pod_ui_t *u)
     if (!u->rest) return;
     u->rest = false;
     u->dirty = true;
+}
+
+// A Needs you card that waits is what the person finds, as the band's tap opens it: never hidden behind the clock
+// (Diego, 2026-12-16, #5553). None: the screen under the clock.
+void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->rest) return;
+    pod_ui_rest_end(u);
+    int first;
+    if (ht_needs_waiting(&u->model.needs, &first)) card_open(u, u->model.needs.row[first].id, now_ms);
 }
 
 bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }

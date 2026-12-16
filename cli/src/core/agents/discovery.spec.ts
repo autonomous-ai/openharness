@@ -714,15 +714,27 @@ describe('discovery', () => {
       expect(run.deps.deviceInput.forget).toHaveBeenCalledWith('a1')
       expect(run.deps.questionWatcher.stop).toHaveBeenCalledWith('s1')
       expect(run.deps.stopHeartbeat).toHaveBeenCalledWith('s1')
-      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(exited, true, expect.any(Object))
+      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(exited, true, expect.any(Object), { dormant: true })
       expect(run.deps.stoppedAgents.finishResume).toHaveBeenCalledWith('a1')
     })
 
     it('keeps the conversation of an agent that was not a resume, with nothing to finish', async () => {
       const run = setup()
       await run.handlers.onDormant(row(), 'engine process absent after 2 confirmed scans')
-      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(row(), true, expect.any(Object))
+      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(row(), true, expect.any(Object), { dormant: true })
       expect(run.deps.stoppedAgents.finishResume).not.toHaveBeenCalled()
+    })
+
+    // Every row loads inactive at the core's start (core/main.ts). An engine that died while the core was down stays on
+    // its inactive row: this guard keeps it from a retain, which would tell its exit as a stop mid-turn (#5545).
+    it('an engine found gone on an inactive row, as every row is at the core\'s start, is never retained', async () => {
+      const run = setup()
+      const gone = row({ active: false, launch: { state: 'ready' } } as Partial<RegisteredSession>)
+      run.rows.set('a1', gone)
+      await run.handlers.onDormant(gone, 'engine process absent after 2 confirmed scans')
+      await settle()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+      expect(run.deps.input.forget).not.toHaveBeenCalled()
     })
 
     describe('an OpenClaw that left before it bound a session', () => {

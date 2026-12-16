@@ -42,7 +42,9 @@ idf_component_register(
         "${PRO_MAIN}/cable/cable_scroll.c"
         "${PRO_MAIN}/cable/hello_pace.c"
         "${PRO_MAIN}/cable/pro_cable.c"
+        "${PRO_MAIN}/display/gt911.c"
         "${PRO_MAIN}/display/terminal.c"
+        "${PRO_MAIN}/display/touch_health.c"
         "${PRO_MAIN}/display/pro_canvas.c"
         "${PRO_MAIN}/display/pro_frame.c"
         "${PRO_MAIN}/pod/engine_logos.c"
@@ -84,7 +86,6 @@ idf_component_register(
         esp_driver_ppa
         esp_driver_tsens
         esp_lcd
-        esp_lcd_touch
         esp_timer
         esp_psram
         esp_hw_support

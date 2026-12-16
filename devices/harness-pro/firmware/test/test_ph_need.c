@@ -8,6 +8,7 @@
 #include "pod/needs.h"
 #include "pod/pod_draw.h"
 #include "pro_canvas.h"
+#include "touch_edge.h"
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
@@ -447,6 +448,47 @@ static void page_two_buttons(void)
     pod_model_agents_end(&M);
 }
 
+// #5567: a finger anywhere on Reply or Clarify, as the Pro's GT911 reports it, lands on that button once corrected.
+// The buttons are the card's bottom row, by the glass's edge, where the chip stretches its report outward: uncorrected,
+// the buttons' bottom and Clarify's right end missed. The stretch is the hardware team's measurement (test_touch_edge.c).
+static int stretched(int t, const int *reported)
+{
+    static const int TRUE_AT[] = { 0, 36, 198, 360, 522, 684, 719 };
+    int i = 1;
+    while (t > TRUE_AT[i]) i++;
+    const int a = TRUE_AT[i - 1], b = TRUE_AT[i], ra = reported[i - 1], rb = reported[i];
+    return ra + ((t - a) * (rb - ra) + (b - a) / 2) / (b - a);
+}
+static const pod_hit_t *hit_under(int x, int y)
+{
+    for (int i = F.hit_count - 1; i >= 0; i--) {   // last to first, as the glue scans them
+        const pod_hit_t *h = &F.hits[i];
+        if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h) return h;
+    }
+    return NULL;
+}
+static void page_buttons_hit_at_the_edge(void)
+{
+    static const int REPORTED_X[] = { 0, 7, 198, 360, 522, 713, 719 }, REPORTED_Y[] = { 0, 12, 198, 360, 522, 708, 719 };
+    page_rows();
+    rows(2, 2, 0);
+    draw_page();
+    const pod_action_t buttons[] = { POD_A_NEED_REPLY, POD_A_NEED_CLARIFY };
+    int missed = 0;
+    for (int b = 0; b < 2; b++) {
+        const pod_hit_t *h = hit_of(buttons[b]);
+        CHECK(h);
+        for (int y = h->y; y < h->y + h->h; y++)
+            for (int x = h->x; x < h->x + h->w; x++) {
+                int rx = stretched(x, REPORTED_X), ry = stretched(y, REPORTED_Y);
+                if (hit_under(rx, ry) != h) missed++;
+                touch_edge_correct(TOUCH_EDGE_CONFIG, &rx, &ry);
+                CHECK(hit_under(rx, ry) == h);
+            }
+    }
+    CHECK(missed > 0);   // the field's misses, as the stretch made them
+}
+
 static void page_reply_alone(void)
 {
     page_rows();
@@ -762,6 +804,7 @@ int main(void)
     letter_runs();
     pod_model_reset(&M);
     page_two_buttons();
+    page_buttons_hit_at_the_edge();
     page_reply_alone();
     page_answer_in();
     page_tap_to_open();

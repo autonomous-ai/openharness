@@ -478,6 +478,21 @@ export function lastTurnTextFromRawLines(rawLines: string[]): LastTurnText | nul
   return assistantText ? { userMessage, assistantText } : null
 }
 
+/**
+ * A record's word on the transcript's last turn, read newest first once its engine died (#5545): a real prompt opens a
+ * turn (true), an interrupt line ends it (false), any other says nothing (null), each as `lastTurnTextFromRawLines` reads
+ * it. The newest record with a word is the turn's state. A turn that ended on its own is not read here: the hooks' end
+ * is the word for that.
+ */
+export function claudeTurnMark(line: string): boolean | null {
+  const raw = parseRecord(line)
+  if (!raw || compactEventFromRaw(raw) !== undefined) return null
+  const msg = transformLine(raw)
+  if (!msg?.message) return null
+  if (isInterruptLine(msg)) return false
+  return realUserText(msg) !== null ? true : null
+}
+
 /** Aggregates computed from a sub-agent's OWN transcript. Async/background agents never get totals
  *  in the launcher's toolUseResult (it only records `{isAsync, status:'async_launched', agentId}` at
  *  launch) — the real numbers live in `<session>/subagents/agent-<id>.jsonl`. totalTokens mirrors the

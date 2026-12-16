@@ -40,6 +40,7 @@ cable/dialSetup.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
 cable/hosts/codexQueue.spec.ts
+cable/hosts/enginePlace.spec.ts
 cable/hosts/folderWatch.spec.ts
 cable/hosts/kitty.spec.ts
 cable/hosts/lastAnswer.spec.ts
@@ -272,6 +273,7 @@ engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
 engines/codex/lastTurn.spec.ts
 engines/codex/providerMove.spec.ts
+engines/codex/screenHolds.spec.ts
 engines/codex/subagent.spec.ts
 engines/cursor/home.spec.ts
 engines/cursor/localE2e.spec.ts

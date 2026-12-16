@@ -185,10 +185,52 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": written out from it, not from the
+  // contract's lists.
+  it('names an outside wait\'s clear by kind: two counts sent as they come, no flag', () => {
+    const two = ['dial_wait_cleared_process', 'dial_wait_cleared_transcript']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_wait_cleared_/.test(m)).sort()).toEqual(two)
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    const raw = new Set<string>(DIAL_WAIT_RAW_METRICS)
+    for (const name of two) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name) || raw.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+    }
+  })
+
+  // docs/plans/2026-12-16-turn-without-end-design.md: written out from it, not from the contract's lists.
+  it('names each stop told by its engine and place: dial_stopped_<claude|codex>_<pane|outside>', () => {
+    const four = ['dial_stopped_claude_pane', 'dial_stopped_claude_outside', 'dial_stopped_codex_pane',
+      'dial_stopped_codex_outside']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_stopped_/.test(m)).sort()).toEqual([...four].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of four) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
   // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
   it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
     const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }
     expect([...DIAL_NEEDS_ROW_KINDS].sort()).toEqual(Object.keys(kinds).sort())
+  })
+
+  // docs/plans/2026-12-16-passing-states-capacity-design.md, "The names": written out from it, not from the lists.
+  it('names the rings and passing states: twenty names, one computer flag', () => {
+    const twenty = [
+      ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
+      ...['harness', 'hook', 'herdr_core', 'listing', 'remote']
+        .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
+      ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days']
+    expect(twenty).toHaveLength(20)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_ring_/.test(m)).sort()).toEqual([...twenty].sort())
+    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_ring_/.test(m))).toEqual(['dial_ring_installation_days'])
+    const usage = new Set<string>(DIAL_USAGE_METRICS)
+    for (const name of twenty) expect(usage.has(name), name).toBe(true)
   })
 
   // The contract imports nothing, so this pins its words to the devices' own.

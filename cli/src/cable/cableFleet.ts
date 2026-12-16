@@ -616,6 +616,7 @@ export class CableFleet {
   summary(...args: Parameters<Surface['summary']>) { return this.send('summary', ...args) }
   turnError(...args: Parameters<Surface['turnError']>) { return this.send('turnError', ...args) }
   quotaReplaced(...args: Parameters<Surface['quotaReplaced']>) { return this.send('quotaReplaced', ...args) }
+  stoppedMidTurn(...args: Parameters<Surface['stoppedMidTurn']>) { return this.send('stoppedMidTurn', ...args) }
   /** The computer unlocked: each dial that says `wake` is woken. */
   wake(): Promise<void> { return this.turnGlass('wake') }
   /** The computer locked: each dial that says `glass` turns its glass off. */

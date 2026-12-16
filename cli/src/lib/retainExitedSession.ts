@@ -22,8 +22,15 @@ export interface RetainExitedSessionDeps {
   registry: Pick<typeof registry, 'confirmEngineExit'>
   /** Web and desktop: `agent_deleted` closes this identity's views, `agent_synced` carries frames. */
   send(frame: { type: string; payload: Record<string, unknown> }): void
-  /** The archive, announced to every client that lists saved harnesses (and removed from the dial). */
-  publishStoppedAgent(saved: RegisteredSession): Promise<void>
+  /** The archive, announced to every client that lists saved harnesses (and removed from the dial). `stoppedIn` names
+   *  the shell an engine left mid-turn, to the devices alone. */
+  publishStoppedAgent(saved: RegisteredSession, stoppedIn?: string): Promise<void>
+  /** The core's own turn record holds the session's turn open (core/main.ts `turnStartedAt`). */
+  turnOpen(sessionId: string): boolean
+  /** The turn's end is read and held for its Stop (core/turns/turnHooks.ts `held`, R7). */
+  turnHeld(sessionId: string): boolean
+  /** The conversation's turn record ends, and what its hooks said of that turn, as core/agents/forget.ts ends them. */
+  endTurn(sessionId: string): void
   announceSession(session: RegisteredSession): void
   invalidateTerminalControl(agentId: string): void
   forgetInput(agentId: string): void
@@ -34,14 +41,32 @@ export interface RetainExitedSessionDeps {
   warn(message: string): void
 }
 
+export interface RetainExit {
+  /** Discovery saw the engine leave a pane it watched (onDormant): the one caller a stop mid-turn is told from (#5545). */
+  dormant?: true
+}
+
 export function createRetainExitedSession(deps: RetainExitedSessionDeps) {
   /** Retain the conversation's identity; a surviving shell gets its own live identity. */
-  return async (entry: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority = {}): Promise<LaunchPublication> => {
+  return async (entry: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority = {}, exit: RetainExit = {}): Promise<LaunchPublication> => {
     try {
       deps.stoppedAgents.save(entry)
       const saved = deps.stoppedAgents.get(entry.agentId)!
       const publication = await deps.registry.confirmEngineExit(entry.agentId, paneAlive ? 'successor' : 'remove', authority)
       if (publication.state !== 'confirmed' || (paneAlive && !publication.entry)) return publication
+      // AN ENGINE THAT LEFT ITS PANE MID-TURN names the shell that keeps the pane, for the devices to tell a person
+      // (#5545). The core states a fact it owns and decides nothing: its own turn record, not the devices' `began`,
+      // which every attach and relink sets again and only a `done` clears, held back for minutes after the turn's end.
+      // An end already read and held is the turn's end: the record stays open past it while a lead's background
+      // subagents run (R5), or up to 2 min for a Stop that was lost (R6), and a quit at the prompt then is no stop.
+      // Read once the exit is confirmed, so an interrupt the transcript watcher read meanwhile (a Ctrl-C twice) counts.
+      const stoppedIn = exit.dormant && paneAlive && publication.entry && entry.sessionId
+        && deps.turnOpen(entry.sessionId) && !deps.turnHeld(entry.sessionId) ? publication.entry.agentId : undefined
+      // Its engine is gone, so the core no longer follows its turn: read above, the record ends here, for every caller.
+      // Left open, it outlived the conversation's archive. Opened again, the same conversation resumes and its attach
+      // closes the old turn in its parser alone (core/transcripts/attach.ts), so a quit before a new prompt was read as
+      // a second stop mid-turn (#5545).
+      deps.endTurn(entry.sessionId)
       deps.invalidateTerminalControl(entry.agentId)
       deps.forgetInput(entry.agentId)
       deps.forgetRelaunch?.(entry.sessionId)
@@ -69,7 +94,7 @@ export function createRetainExitedSession(deps: RetainExitedSessionDeps) {
       const terminal = publication.entry
       deps.send({ type: 'agent_deleted', payload: { agentId: entry.agentId, retained: true, ...(terminal ? { successor: terminal.agentId } : {}) } })
       deps.syncRecapPool()
-      void deps.publishStoppedAgent(saved).catch((error) => deps.warn(`[resume] could not announce saved harness: archive announcement unavailable · ${errorKind(error)}`))
+      void deps.publishStoppedAgent(saved, stoppedIn).catch((error) => deps.warn(`[resume] could not announce saved harness: archive announcement unavailable · ${errorKind(error)}`))
       if (terminal) deps.announceSession(terminal)
       return publication
     } catch (error) {

@@ -582,7 +582,11 @@
     "evals/dial-skill/scenarios/week-end-blockers/repo/test/fares.test.js",
     "evals/dial-skill/scenarios/week-end-blockers/repo/test/links.test.js",
     "evals/dial-skill/scenarios/week-end-blockers/repo/test/timetable.test.js",
-    "evals/dial-skill/scenarios/week-end-blockers/scenario.json"
+    "evals/dial-skill/scenarios/week-end-blockers/scenario.json",
+    "evals/dial-skill/flow-relayed/v1/hooks.json",
+    "evals/dial-skill/flow-relayed/v1/harness-answers.json",
+    "evals/dial-skill/flow-relayed/v3/hooks.json",
+    "evals/dial-skill/flow-relayed/v3/harness-answers.json"
   ],
   "bases": {},
   "metrics": [
@@ -655,5 +659,6 @@
       "id": "rings",
       "label": "Rings"
     }
-  ]
+  ],
+  "harness_sha": "153c46e4bf971d6c15f376a232eb5d3a1a1f6cac88807577b7d55fe0fc366399"
 }

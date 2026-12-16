@@ -3764,6 +3764,20 @@ describe('the agents\' frames and the grid commands\' handshake', () => {
     await socket.stop()
   })
 
+  it('publishStoppedAgent names the shell on the devices\' agent_deleted only when given one (#5545)', async () => {
+    const socket = relaySocket('token')
+    const commander = vi.spyOn(socket, 'sendCommander')
+    const agent = { agentId: 'a-stop', sessionId: 's-stop', engine: 'claude', cwd: '/tmp', runtimes: [], registeredAt: 1, active: true } as unknown as RegisteredSession
+    await socket.publishStoppedAgent(agent, 'shell-1')
+    await socket.publishStoppedAgent(agent)
+    // Strict: a key present with no value is not "no field".
+    expect(commander.mock.calls.map(([frame]) => frame)).toStrictEqual([
+      { type: 'agent_deleted', payload: { agentId: 'a-stop', stoppedIn: 'shell-1' } },
+      { type: 'agent_deleted', payload: { agentId: 'a-stop' } },
+    ])
+    await socket.stop()
+  })
+
   // `harness show/ps/wait/watch` read agents_list, whose frames are built here: they say starting as pushed ones do.
   it('says an agent is starting in every frame it builds, from the core', async () => {
     const socket = relaySocket('token')

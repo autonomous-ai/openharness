@@ -80,8 +80,7 @@ void main() {
         'id': 'E8:F6',
         'attached': false,
         'board': 'pro',
-        'problem':
-            'Not answering — unplug and replug',
+        'problem': 'Not answering — unplug and replug',
       }),
     ]);
     expect(controller.devices, hasLength(1));
@@ -275,49 +274,52 @@ void main() {
     dial.dispose();
   });
 
-  test('a new device takes its model from its board; a saved model is kept', () async {
-    final storage = MemoryStore();
-    final dial = DialState();
-    final controller = DevicesController(
-      dial: dial,
-      accountId: 'a',
-      storage: storage,
-      sendSettings: (_, _) async => true,
-    );
-    await controller.load();
-    report(dial, [
-      deviceStatus('max', board: 'max', round: false),
-      deviceStatus('pro', board: 'pro', round: false),
-      deviceStatus('round'),
-    ]);
-    final [max, pro, round] = controller.devices;
-    expect(max.model, HarnessDeviceModel.max);
-    expect(max.model.label, 'Harness Max');
-    // A Max has its own bar picture (#5091): the board picks it, and it wins
-    // over the square one its `round: false` would otherwise choose.
-    expect(max.hasBarDisplay, isTrue);
-    expect(pro.hasBarDisplay, isFalse);
-    expect(round.hasBarDisplay, isFalse);
-    expect(pro.model.label, 'Harness Pro');
-    expect(round.model.label, 'Harness');
-    // Someone set this one up as a Harness: its next greeting as a Max does not change that.
-    controller.rename(round.key, round.name, HarnessDeviceModel.harness);
-    await controller.settled;
-    controller.dispose();
-    dial.apply(DialStatus.none);
-    final restored = DevicesController(
-      dial: dial,
-      accountId: 'a',
-      storage: storage,
-      sendSettings: (_, _) async => true,
-    );
-    await restored.load();
-    expect(restored.device(max.key)!.model, HarnessDeviceModel.max);
-    report(dial, [deviceStatus('round', board: 'max', round: false)]);
-    expect(restored.device(round.key)!.model, HarnessDeviceModel.harness);
-    restored.dispose();
-    dial.dispose();
-  });
+  test(
+    'a new device takes its model from its board; a saved model is kept',
+    () async {
+      final storage = MemoryStore();
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        storage: storage,
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      report(dial, [
+        deviceStatus('max', board: 'max', round: false),
+        deviceStatus('pro', board: 'pro', round: false),
+        deviceStatus('round'),
+      ]);
+      final [max, pro, round] = controller.devices;
+      expect(max.model, HarnessDeviceModel.max);
+      expect(max.model.label, 'Harness Max');
+      // A Max has its own bar picture (#5091): the board picks it, and it wins
+      // over the square one its `round: false` would otherwise choose.
+      expect(max.hasBarDisplay, isTrue);
+      expect(pro.hasBarDisplay, isFalse);
+      expect(round.hasBarDisplay, isFalse);
+      expect(pro.model.label, 'Harness Pro');
+      expect(round.model.label, 'Harness');
+      // Someone set this one up as a Harness: its next greeting as a Max does not change that.
+      controller.rename(round.key, round.name, HarnessDeviceModel.harness);
+      await controller.settled;
+      controller.dispose();
+      dial.apply(DialStatus.none);
+      final restored = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        storage: storage,
+        sendSettings: (_, _) async => true,
+      );
+      await restored.load();
+      expect(restored.device(max.key)!.model, HarnessDeviceModel.max);
+      report(dial, [deviceStatus('round', board: 'max', round: false)]);
+      expect(restored.device(round.key)!.model, HarnessDeviceModel.harness);
+      restored.dispose();
+      dial.dispose();
+    },
+  );
 
   test('patches address one device and values change only when that device acknowledges', () async {
     final dial = DialState();

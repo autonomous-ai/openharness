@@ -13,7 +13,7 @@ import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { claudeDisable, claudeHomeDisable, claudeHomeEnable, claudeSetUp, claudeUpdate, failureWords, type ClaudeDeps, type ClaudePluginFiles, type ClaudePluginSource, type ClaudeRun, type ClaudeSetup } from '../devices/claudePlugin.js'
 import { claudePluginState, claudePluginTurnedOff } from '../devices/dialSkill.js'
-import { listable, MAX_HOMES, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import { listable, MAX_HOMES, type DialSetupCount, type Read } from '../devices/dialSkillFiles.js'
 
 export interface DialPluginSetupDeps {
   platform: NodeJS.Platform
@@ -40,7 +40,7 @@ export interface DialPluginSetupDeps {
   recorded(): string | undefined
   record(version: string): boolean
   now(): number
-  count(kind: SetupCount, reason?: string): void
+  count(kind: DialSetupCount, reason?: string): void
 }
 
 /** One pass at a time; never rejects. true: this pass installed or updated the plugin. [attached]: a dial attached this
@@ -51,9 +51,10 @@ const RETRY_MS = 3_600_000
 /** A computer with a dial and no Claude Code looks for it at every scan: the login shell's PATH is read for it this often
  *  at most, and at once when a dial attaches, so a login shell that fails is not started, and logged, at each scan. */
 const SHELL_MS = 600_000
-/** What a pass that did its work counts: a plugin found as it should be counts nothing. */
-const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], SetupCount | undefined> =
-  { installed: 'set up', updated: 'updated', absent: 'left removed', current: undefined }
+/** What a pass counts of each outcome: a plugin an update found as it should be counts current, so the day's tally tells
+ *  a CLI release that moved the plugin from one that did not (#5562). */
+const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], DialSetupCount> =
+  { installed: 'set up', updated: 'updated', absent: 'left removed', current: 'current' }
 
 export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetup {
   let running = false
@@ -79,7 +80,7 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
   }
 
   /** This CLI's version saved as the one that set the plugin up; [kind] is counted once it is saved. */
-  const recordAs = (kind?: SetupCount): void => {
+  const recordAs = (kind?: DialSetupCount): void => {
     if (!deps.record(deps.version)) failed('save')
     else if (kind) deps.count(kind)
   }
@@ -106,7 +107,8 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
     const claude = { run: found, platform: deps.platform }
     if (!files) return undo(claude)
     const install = { ...claude, folder: deps.plugin.folder, files }
-    const done = deps.recorded() === undefined ? await claudeSetUp(install) : await claudeUpdate(install)
+    const first = deps.recorded() === undefined
+    const done = first ? await claudeSetUp(install) : await claudeUpdate(install)
     if (!done.ok) {
       // Any other call that was left puts nothing in.
       if (done.left && done.step === 'install') undoOwed = true
@@ -119,7 +121,8 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
     const still = deps.wanted()
     if (still === false) return undo(claude)
     if (still === undefined) return false
-    recordAs(COUNTED[done.outcome])
+    // The first setup leaves a plugin already on at whatever version it is: its current says nothing of a release.
+    recordAs(first && done.outcome === 'current' ? undefined : COUNTED[done.outcome])
     return done.outcome === 'installed' || done.outcome === 'updated'
   }
 

@@ -137,6 +137,9 @@ export interface HostSource {
    *  `claude-app`, `codex-app`). */
   readonly id: string
   list(): HostAgent[]
+  /** An agent it no longer lists, kept so a tap on its Needs you row still reaches its place (#5545). A source without
+   *  it keeps none. */
+  kept?(agentId: string): HostAgent | undefined
   /** Told whenever its list may have changed; returns the unsubscribe. A source without it tells nothing. */
   onChange?(listener: () => void): () => void
   capabilities(agent: HostAgent): Caps

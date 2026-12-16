@@ -1,12 +1,22 @@
-// pod_wake.h: the glass's sleep and its timed wakes (#5465).
+// pod_wake.h: the lit glass's rest screen and its locked minute (#5465, #5553).
 #include "pod/pod_wake.h"
 
 #define HOUR_MS 3600000u
 
-pod_wake_do_t pod_wake_due(bool asleep, uint32_t now_ms, uint32_t last_activity_ms, uint32_t asleep_since_ms)
+// The time since a stamp. One after `now` (another task's, stamped between the caller's clock read and this call) is no
+// time passed, never a 49-day wrap. The activity stamp counts only while locked, and every way to be lit and locked
+// stamps it (a wake, the lock, an open voice or update); the rest screen re-stamps the change every 10 min. So a
+// negative difference that matters is only that.
+static uint32_t since(uint32_t now_ms, uint32_t stamp_ms)
 {
-    if (asleep) return now_ms - asleep_since_ms >= POD_WAKE_EVERY_MS ? POD_WAKE_TIMED : POD_WAKE_STAY;
-    return now_ms - last_activity_ms > POD_SLEEP_AFTER_MS ? POD_WAKE_SLEEP : POD_WAKE_STAY;
+    const int32_t d = (int32_t)(now_ms - stamp_ms);
+    return d < 0 ? 0 : (uint32_t)d;
+}
+
+pod_wake_do_t pod_wake_due(bool locked, uint32_t now_ms, uint32_t last_change_ms, uint32_t last_activity_ms)
+{
+    if (locked && since(now_ms, last_activity_ms) >= POD_LOCKED_AWAKE_MS) return POD_WAKE_SLEEP;
+    return since(now_ms, last_change_ms) >= POD_REST_AFTER_MS ? POD_WAKE_REST : POD_WAKE_STAY;
 }
 
 bool pod_wake_hour(pod_wake_hour_t *h, bool awake, uint32_t now_ms, unsigned *minutes)

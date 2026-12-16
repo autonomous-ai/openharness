@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 
 #include "app/pro_app.h"
+#include "cable/cable_link.h"
+#include "display/touch_health.h"
 #include "task_stacks.h"
 
 #include "esp_timer.h"
@@ -57,8 +59,10 @@ void pro_touch_feed(pro_touch_t *t, pro_touch_sample_t sample, int x, int y)
 static void touch_task(void *arg)
 {
     (void)arg;
+    cable_link_sender(CABLE_SENDER_TOUCH);   // its send calls are timed on the alive line (#5475)
     pro_touch_t t = {0};
     for (;;) {
+        touch_health_pass((uint32_t)(esp_timer_get_time() / 1000));
         int x = 0, y = 0;
         const pro_touch_sample_t s = pro_touch_poll(&x, &y);
         pro_touch_feed(&t, s, x, y);

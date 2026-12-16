@@ -38,10 +38,12 @@ Full key list, in the order the Pro sends it:
 | `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round |
 | `needs` | `"v1"` | capability |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
+| `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
+| `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello, with `board: "max"`: it has `clock` as the Pro does.
+A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -62,6 +64,8 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `appCards: "v1"` | `working` on each `apps` row; on the window's tab, a `harness` row first | `working`: integer **0..count**, the app's agents mid-turn. On the window's tab the rows start with `{id:"harness", name:"Harness", count, waiting, working}`: the window's agents, every tab's once each, any machine's, `waiting` and `working` by their last cards; no such row when the window lists no agent; the other apps after it, at most 15. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
+| `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
+| `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -72,10 +76,16 @@ dial with `turn.done` in place of `turn.error` and a `silent` summary in place o
 that turn told first, within 30 s, is taken off by `notif.seen`, and the row does not ring where it rang. A dial whose
 firmware is older than `needs` gets no row: it is told the stop as one `turn.error` whose `message` is the row's line,
 which rings under both Notifications settings and is its drawer's failed row; a card of that turn told first, within
-30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in), and
+30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in),
 each dialog an engine in a Harness pane waits on the person in (#5479: Harness's own line for it, such as `Choose a
 Claude account`, `kind: "pane"`, `act: ""`; no `question` frame goes to any dial for it, and a `question.read` of its
-agent answers that line as its `error`) is a row of its own in one frame, `needs`,
+agent answers that line as its `error`), and each turn of Claude Code or Codex whose engine died mid-turn with no end,
+in a Harness pane or outside one (#5545: `Stopped mid-turn`, `kind: "pane"`, `act: ""`, its `agentId` the shell its
+pane left or the outside agent, its `where` the app it ran in; it rings once within the notify limits and stays, its
+agent gone, until a tap on it opens that place, a ✕ clears it, or that place closes or runs an engine again; a
+`question.read` of its agent answers that line as its `error`; a dial whose firmware is older than `needs` gets no row:
+when the row rings it is told one `turn.error` whose `message` is that line, for the agent that stopped, and its tap on
+that agent opens the shell a pane's stop left) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
@@ -89,7 +99,7 @@ among them), depending on the host, under the 16 its firmware reads.
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
 | `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
-| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex |
+| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex; a stopped turn: `s` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
 | `.engine` | string | 11 B | |
@@ -99,7 +109,7 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
-| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card (D1), a wait, a pane question and a quota stop take it whoever is with their agent (#5489), a proceeding card never. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card (D1), a wait, a pane question, a pane dialog, a quota stop and a stopped turn take it whoever is with their agent (#5489), a proceeding card never. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
@@ -156,7 +166,8 @@ The person knows, and wants the row gone without sending the agent anything.
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
 has it. A wait, a pane question or a pane dialog is hidden from every dial's `needs` until its prompt is over; a new prompt shows
-again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again. The
+again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again; a stopped
+turn's row goes for good too. The
 prompt stays live in its app or pane, and so does its `question` frame: a round
 dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
 where it is shown. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
@@ -231,6 +242,40 @@ and the last clock stays. The info line names the first field that failed: `cloc
 A `clock` frame the guard or the parser refuses keeps the last clock too; the warning says
 `frame refused by the guard: <clock|other> · <reason> · <n> B` or `frame did not parse: <clock|other> · <n> B`, with no
 name, id or text. A link loss keeps the clock; a reboot clears it.
+
+**`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
+`{t:"sleep"}` only to a device whose hello says both `wake: "v1"` and `glass: "v1"`: `wake` when the person is back at
+the computer, `sleep` when it locks; a repeat of the last of the two within 5 s is dropped. At each session start (a
+greeting, or a session started again with its port open) the daemon sends that device the computer's last word, `sleep`
+or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome either is counted
+as an unknown frame. Neither beeps.
+
+- `wake`: a dark glass lights, to the Needs you card that is up, else the rest screen; a lit glass stays as it is, with
+  no count.
+- `sleep`: a lit glass goes dark, as the button's hold darkens it; a dark one stays dark. An update being written keeps
+  the glass lit. So does a voice under way (Talk or a card's Reply opening its recording, recording, or its send
+  awaiting the reply): dark with the mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as
+  deferred and the lock stands: the glass goes dark 1 min after the voice ends.
+
+The glass (Diego, 2026-12-16): a Pro that says `glass` goes dark only after the computer's `sleep`, the button's hold or
+the locked minute, never because nobody touched it.
+
+- Lit with nothing new for 10 min, it shows the rest screen (the clock). Something new is a new Needs you row, a card
+  taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
+  the rest screen. An activity line, a step or a verb inside a running turn is not.
+- A Needs you card that is up stays over the clock. A tap on the clock, or the button pressed on it, shows the first
+  Needs you card that waits, else the screen under the clock.
+- From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
+  button or an alert goes dark again after 1 min with no touch, press, alert or card taking the screen (the locked
+  minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
+  the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
+  when it has heard the computer lock since it started.
+- With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose
+  hello has no `glass` keeps its own idle sleep.
+
+The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
+the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`.
+The Max takes both frames and ignores them.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The

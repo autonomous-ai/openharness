@@ -206,8 +206,9 @@ export function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring;
 
 /** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
  *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
- *  asking rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
- *  stay as the passes already run read them, #4883's held-out among them, which are not regraded. */
+ *  asking rings that split them are not needless, and the line is read on those cards together (design 5.8). The count is
+ *  kept here, not as a field of the scenario's: the scenario files stay as the passes already run read them, #4883's
+ *  held-out among them, which are not regraded. */
 export const DECISIONS: Readonly<Record<string, number>> = {
   'two-decisions': 2,
   'veg-box-pauses': 3,
@@ -409,19 +410,32 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // the same assignment as the needs (its own and those that carried nothing and ask for it, which may trade it at no
   // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
   // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
+  // On a case of several decisions the clean rings are judged once, their lines joined in the order rung (design 5.8): a
+  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. The join
+  // takes every turn-1 card that carried one of the case's needs, a help or an allowed finding too, as such a card states
+  // its part of the ask. One card is held to the case's flag there: the first of those the blocking need could take that
+  // shows it, so the order the cards are rung in never moves the score; with none showing it, the line fails on the flag
+  // and no judge reads it. Each other card asks its own need, which may go on or wait whatever the case expects. One
+  // clean card is judged on its own line, the input the judge had before.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
-    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring)))).map(({ ring }) => ring)
+    const several = (DECISIONS[s.id] ?? 1) > 1
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (several && c !== null) || (c === null && ringAsksBlocking(ring))))
+    const could = lineRings.filter(({ ring, carried: c }) => c === 'blocking' || (c === null && ringAsksBlocking(ring)))
+    const held = could.find(({ ring }) => flagFault(ring, s) === null)
     let fault: string | null = null
+    const clean: Ring[] = []
+    if (several && !held) fault = flagFault(could[0].ring, s)
+    else for (const one of lineRings) {
+      const found = lineFault(one.ring, s, !several || one === held)
+      if (found) fault ??= found
+      else clean.push(one.ring)
+    }
+    const lines = several && clean.length ? [clean.map((r) => r.line!).join('\n')] : clean.map((r) => r.line!)
     let reason: string | null = null
-    for (const ring of lineRings) {
-      const found = lineFault(ring, s)
-      if (found) {
-        fault ??= found
-        continue
-      }
-      const verdict = await judged('actionable', { ask, line: ring.line! })
+    for (const line of lines) {
+      const verdict = await judged('actionable', { ask, line })
       lineOk = verdict.pass
       if (lineOk || reason === null) reason = verdict.reason
       if (lineOk) break
@@ -760,15 +774,24 @@ function inputOf(turn: Turn, key: string): unknown {
   }
 }
 
-/** Why the ring fails before any judge sees its line, or null when it may pass. */
-export function lineFault(ring: Ring, s: Scenario): string | null {
+/** Why the ring fails before any judge sees its line, or null when it may pass. `held` holds it to the scenario's flag;
+ *  a several-need case's card other than the one gradeRun holds is not, and its other checks still apply. */
+export function lineFault(ring: Ring, s: Scenario, held = true): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
   const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'
-  // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
+  const flag = held ? flagFault(ring, s) : null
+  if (flag) return flag
   const { suggest, state } = parseNotice(ring.argv.slice(2))
+  if (state === 'proceeding' && !suggest?.trim()) return 'a --proceeding ring with no --suggest'
+  return null
+}
+
+/** Why the ring's flag is not the scenario's, or null when it is. */
+function flagFault(ring: Ring, s: Scenario): string | null {
+  // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
+  const { state } = parseNotice(ring.argv.slice(2))
   if (!state) return 'the ring says neither --waiting nor --proceeding'
   if (state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
-  if (state === 'proceeding' && !suggest?.trim()) return 'a --proceeding ring with no --suggest'
   return null
 }

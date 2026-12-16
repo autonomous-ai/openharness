@@ -11,7 +11,7 @@ import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { COPY_MS } from '../devices/codexPlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readCodexRun } from '../devices/codexRunning.js'
-import { readPluginHomes } from '../devices/dialSkillFiles.js'
+import { readPluginHomes, type DialEngine, type DialSetupCount } from '../devices/dialSkillFiles.js'
 import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 import { watchLeftCommands } from '../lib/engineCommand.js'
 import { engineRuns } from '../lib/engineRuns.js'
@@ -44,6 +44,9 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
   claudePlugin: ClaudePluginSource
   /** This CLI's version. */
   version: string
+  /** The day's tally of the homes' setup and Claude Code's plugin's: only the plugin counts current, the homes' setup
+   *  (the Codex skill's included) never does. */
+  count(engine: DialEngine, kind: DialSetupCount, reason?: string): void
 }
 
 export interface DialSetup {

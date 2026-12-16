@@ -151,6 +151,10 @@ export interface CableHostWiring {
    *  screen that came up by itself, nor a Pro's swipe (`swipe`), which opens a Harness agent as a tap does and is no
    *  tap. */
   tapped?: (agentId: string, rowId?: string) => void
+  /** The agent a person's tap on [agentId] opens in its place, if another: the shell an engine left mid-turn in its
+   *  Harness pane, while that stop's Needs you row is open (#5545). A dial older than `needs` knows that stop only by the
+   *  agent that died. */
+  tapOpens?: (agentId: string) => string | undefined
   /** Who sent a notice, for an agent no list holds: `describe` asks it last, after the outside agents and the fleet. */
   noticeFrom?: (agentId: string) => { name: string; engine: string; machine: string } | undefined
   /** A person's tap on an agent no list holds, which nothing here opens: the notice desk ends its card when its notice
@@ -1343,7 +1347,8 @@ export class DaemonCableHost implements CableHost {
    * registry, never in the router, and it runs on this computer.
    */
   describe(agentId: string): { name: string; engine: string; machine: string } | undefined {
-    const outside = this.outside(agentId)
+    // A kept agent's Needs you row still names it on the dial (#5545).
+    const outside = this.outside(agentId) ?? this.registry?.kept(agentId)?.agent
     if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName() }
     return this.viaFleet((r) => r.describe(agentId)) ?? this.wiring.noticeFrom?.(agentId)
   }
@@ -1400,6 +1405,7 @@ export class DaemonCableHost implements CableHost {
     // that came up by itself is no tap. A Pro's swipe opens a Harness agent as a tap does, but swiping past an agent is
     // neither using the dial again nor answering it there: it is told and counted as none.
     const counted = !reason && !swipe
+    if (counted) agentId = this.wiring.tapOpens?.(agentId) ?? agentId
     if (!reason) {
       this.taps++
       this.brings++
@@ -1416,7 +1422,10 @@ export class DaemonCableHost implements CableHost {
       this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
       if (counted) this.wiring.tapped?.(agentId, rowId)
     }
+    // A Needs you row outlives its outside agent's listing (an engine stopped mid-turn, #5545): a person's tap on that row
+    // still opens it, through the source that keeps its place. A swipe, a question screen or a tap with no row never does.
     const outside = this.outsideEntry(agentId)
+      ?? (counted && rowId !== undefined ? this.registry?.kept(agentId) : undefined)
     if (outside) {
       // Only a person's tap switches the other app: a question screen that came up by itself never does, nor a Pro's
       // swipe, which rests on the agent as the round dial's does (CableSession). One still comes here from the window's

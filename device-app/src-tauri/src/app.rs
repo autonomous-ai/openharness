@@ -8,6 +8,8 @@ use crate::types::{
     Action, AppState, AppUpdate, CliState, Daemon, Effect, Event, LoginEvent, LogsExport, MenuAction, MenuItem,
     NotifyMode, Phase, Saved, Screen, UpdateFailure, View,
 };
+use crate::update::{newer, plain_version};
+use std::ffi::OsString;
 
 /// The menu reads the account and the CLI's version again at most this often.
 const READ_EVERY_SECS: u64 = 60;
@@ -21,6 +23,9 @@ const CHECK_EVERY_SECS: u64 = 60;
 
 /// The longest a version whose download, signature or install failed waits to be tried again.
 const RETRY_MAX_SECS: u64 = 3_600;
+
+/// The one launch argument the app reads, from its Windows installer (installer-hooks.nsh).
+const HELD_ARGUMENT: &str = "--update-held=";
 
 /// Where a person whose app cannot replace itself gets the new one. Fixed: nothing of the manifest reaches `open`.
 const DEVICE_PAGE: &str = "https://harness.autonomous.ai/device";
@@ -142,6 +147,31 @@ impl App {
         self.apply(event, &mut effects);
         self.send_menu(&mut effects);
         effects
+    }
+
+    /// The launch's arguments, after the program's own path. The app reads one, which only its Windows installer
+    /// passes: `--update-held=<version>,<tries>` when an update found harness-device.exe held or could not move it
+    /// aside, or failed and put it back, installed nothing and started this app again (installer-hooks.nsh). That
+    /// version then waits as one whose install failed `tries` times, from this start, so a file held for good costs a
+    /// growing wait, not a download every half minute; a newer version is tried at once. An installer that did install passes the same argument on
+    /// to the version it installed, which is then told to wait for itself, and the updater passes the app's arguments
+    /// on to every later relaunch: so a held version that is not newer than this app's `own` version is dropped,
+    /// unsaid. Anything else is ignored and said once, without its text.
+    pub fn launched(&mut self, args: &[OsString], own: &str) -> Vec<Effect> {
+        let held = match args {
+            [arg] => arg.to_str().and_then(held_argument),
+            _ => None,
+        };
+        match held {
+            Some((version, _)) if !newer(&version, own) => Vec::new(),
+            Some((version, tries)) => {
+                let line = format!("update: held {version} (try {tries}), retry after {} s", retry_wait(tries));
+                self.failed = Some(Failed { version, tries, at: self.now });
+                vec![Effect::Log(line)]
+            }
+            None if args.is_empty() => Vec::new(),
+            None => vec![Effect::Log("update: ignored launch argument".into())],
+        }
     }
 
     /// The binary keeps the view each Show hands it; only the tests ask the rules.
@@ -354,8 +384,7 @@ impl App {
                 // two checks, then four, eight, up to an hour, as the CLI's updater waits on a build it refused. A
                 // newer version is tried at once.
                 if let Some(failed) = self.failed.as_ref().filter(|failed| failed.version == version) {
-                    let wait = (CHECK_EVERY_SECS << failed.tries.min(6)).min(RETRY_MAX_SECS);
-                    if self.now.abs_diff(failed.at) < wait {
+                    if self.now.abs_diff(failed.at) < retry_wait(failed.tries) {
                         self.updating = false;
                         return;
                     }
@@ -673,6 +702,23 @@ struct Failed {
     at: u64,
 }
 
+/// How long a version that failed `tries` times waits: two checks, then four, eight, up to an hour.
+fn retry_wait(tries: u32) -> u64 {
+    (CHECK_EVERY_SECS << tries.min(6)).min(RETRY_MAX_SECS)
+}
+
+/// `--update-held=<version>,<tries>` and nothing else: a version as the manifest's (X.Y.Z, `plain_version`), and tries
+/// from 1 to 99 written plain, as the installer writes them. None for any other text.
+fn held_argument(arg: &str) -> Option<(String, u32)> {
+    let (version, tries) = arg.strip_prefix(HELD_ARGUMENT)?.split_once(',')?;
+    let plain =
+        matches!(tries.len(), 1 | 2) && !tries.starts_with('0') && tries.bytes().all(|byte| byte.is_ascii_digit());
+    if !plain {
+        return None;
+    }
+    Some((plain_version(version)?, tries.parse().ok()?))
+}
+
 fn screen_at(screen: Screen, phase: Phase, lines: Vec<String>) -> View {
     View { screen, phase, lines }
 }
@@ -686,6 +732,7 @@ mod tests {
         Action, DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode,
         Phase, Saved, Screen, UpdateFailure, View, VoiceLang,
     };
+    use std::ffi::OsString;
     use std::path::PathBuf;
 
     /// Second 0 of a minute.
@@ -1983,6 +2030,127 @@ mod tests {
             assert!(has(&effects, &Effect::DownloadUpdate), "{kind:?}");
             assert_eq!(logs(&effects), ["update: found 0.1.4"]);
         }
+    }
+
+    /// The app's own version in the launch tests: older than the 0.1.3 they offer.
+    const OWN: &str = "0.1.2";
+
+    /// The app started with these arguments after its own path, as version OWN.
+    fn launched_with(app: &mut App, args: &[&str]) -> Vec<Effect> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        app.launched(&args, OWN)
+    }
+
+    #[test]
+    fn the_installers_held_argument_is_read_strictly() {
+        assert_eq!(held_argument("--update-held=0.1.3,1"), Some(("0.1.3".into(), 1)));
+        assert_eq!(held_argument("--update-held=10.200.30000,99"), Some(("10.200.30000".into(), 99)));
+        for arg in [
+            "",
+            "--update-held=",
+            "--update-held=0.1.3",
+            "--update-held=0.1.3,",
+            "--update-held=,1",
+            // Tries from 1 to 99, written plain.
+            "--update-held=0.1.3,0",
+            "--update-held=0.1.3,100",
+            "--update-held=0.1.3,-1",
+            "--update-held=0.1.3,+1",
+            "--update-held=0.1.3,01",
+            "--update-held=0.1.3,1a",
+            // A version as the manifest's: X.Y.Z, digits only.
+            "--update-held=0.1,1",
+            "--update-held=0.1.3.4,1",
+            "--update-held=v0.1.3,1",
+            "--update-held=0.1.3-rc,1",
+            "--update-held=0..3,1",
+            "--update-held=0.1.123456,1",
+            // Its shape.
+            "--update-held=0.1.3,1,2",
+            "--update-held=0.1.3, 1",
+            "--update-held=0.1.3,1 ",
+            "--update-held=0.1.3;1",
+            "--update-held 0.1.3,1",
+            "--Update-Held=0.1.3,1",
+            "update-held=0.1.3,1",
+            "-psn_0_12345",
+        ] {
+            assert_eq!(held_argument(arg), None, "{arg:?}");
+        }
+    }
+
+    #[test]
+    fn a_launch_by_an_installer_that_found_the_app_held_waits_as_a_failed_install() {
+        // Try 1: two checks pass before the same version is fetched again.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,1"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 1), retry after 120 s"]);
+        for now in [B + 5, B + 5 + M1] {
+            assert!(has(&app.handle(tick(now)), &Effect::CheckUpdate), "{now}");
+            assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty(), "{now}");
+        }
+        assert!(has(&app.handle(tick(B + 5 + 2 * M1)), &Effect::CheckUpdate));
+        let effects = app.handle(Event::UpdateChecked(Some("0.1.3".into())));
+        assert!(has(&effects, &Effect::DownloadUpdate));
+        assert_eq!(logs(&effects), ["update: found 0.1.3"]);
+        assert!(app.handle(Event::UpdateDownloaded).is_empty());
+        starts_the_held_install(&app.handle(tick(B + 10 + 2 * M1)));
+
+        // Try 2: four checks.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,2"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 2), retry after 240 s"]);
+        for now in [B + 5, B + 5 + M1, B + 5 + 2 * M1, B + 5 + 3 * M1] {
+            assert!(has(&app.handle(tick(now)), &Effect::CheckUpdate), "{now}");
+            assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty(), "{now}");
+        }
+        assert!(has(&app.handle(tick(B + 5 + 4 * M1)), &Effect::CheckUpdate));
+        assert!(has(&app.handle(Event::UpdateChecked(Some("0.1.3".into()))), &Effect::DownloadUpdate));
+
+        // Up to an hour, as the app's own failures.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,99"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 99), retry after 3600 s"]);
+
+        // A newer version is tried at once.
+        let mut app = found_where(true);
+        launched_with(&mut app, &["--update-held=0.1.3,5"]);
+        assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
+        let effects = app.handle(Event::UpdateChecked(Some("0.1.4".into())));
+        assert!(has(&effects, &Effect::DownloadUpdate));
+        assert_eq!(logs(&effects), ["update: found 0.1.4"]);
+    }
+
+    #[test]
+    fn a_held_version_no_newer_than_the_app_is_dropped_unsaid() {
+        // The installer that installed 0.1.3 passes its argument on to 0.1.3, and the updater to every later relaunch.
+        for own in ["0.1.3", "0.1.4", "0.2.0"] {
+            let mut app = found_where(true);
+            let args = [OsString::from("--update-held=0.1.3,4")];
+            assert!(app.launched(&args, own).is_empty(), "{own}");
+            assert!(app.failed.is_none(), "{own}");
+            // A newer version is tried at once.
+            assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate), "{own}");
+            assert!(has(&app.handle(Event::UpdateChecked(Some("0.2.1".into()))), &Effect::DownloadUpdate), "{own}");
+        }
+    }
+
+    #[test]
+    fn any_other_launch_argument_is_ignored_and_said_once_without_its_text() {
+        let other: [&[&str]; 4] = [
+            &["--flag"],
+            &["--update-held=0.1.3,0"],
+            &["--update-held=0.1.3,1", "--update-held=0.1.3,1"],
+            &[r"C:\Users\a@b.c\x", "--y"],
+        ];
+        for args in other {
+            let mut app = found_where(true);
+            assert_eq!(logs(&launched_with(&mut app, args)), ["update: ignored launch argument"], "{args:?}");
+            assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate), "{args:?}");
+            assert!(has(&app.handle(Event::UpdateChecked(Some("0.1.3".into()))), &Effect::DownloadUpdate), "{args:?}");
+        }
+        // No argument, as every launch but the installer's: nothing is said.
+        assert!(launched_with(&mut found_where(true), &[]).is_empty());
     }
 
     #[test]

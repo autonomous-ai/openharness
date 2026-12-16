@@ -32,6 +32,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
 #include "max_beat.h"
 #include "max_display.h"
 #include "max_feed.h"
@@ -254,6 +255,10 @@ void pro_app_notif_seen(const char *id, const char *token) { (void)id; (void)tok
 void pro_app_focus(const char *id) { (void)id; }
 // The shared hello asks for the clock, which the Pro's Pets reads for its holiday look; the Max shows no date, so drops it.
 void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
+// The Max says `wake` and `glass` in the hello it shares with the Pro (#5553) and ignores their frames, as it does
+// `clock`.
+void pro_app_host_wake(void) {}
+void pro_app_host_sleep(void) {}
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     (void)rows; (void)count; (void)selected;
@@ -333,6 +338,15 @@ void pro_app_toast(const char *text)
     unlock_redraw(revision);
 }
 
+// A person's action the link stayed too busy to take (cable_link_send's 200 ms, #5475): the Pro's "Not sent", in the
+// notice's pill at once, over the card too, never lost quietly. No lock held.
+static void not_sent(void)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_notice(&s_feed, "Not sent", now_ms());
+    unlock_redraw(revision);
+}
+
 // ---- the Pro's other hooks -------------------------------------------------------------------------------------
 
 // The hello's hw (pro_cable.c reads only the name).
@@ -390,6 +404,10 @@ static void present(const ht_scene_t *prev, const ht_scene_t *next, max_beat_t *
 static void heartbeat(max_beat_t *beat)
 {
     const cable_link_stats_t link = cable_link_stats();
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
+    uint32_t send_max_us[CABLE_SENDERS];
+    cable_link_sender_max_take(send_max_us);
     max_vitals_t vitals = {
         .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
         .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -397,6 +415,9 @@ static void heartbeat(max_beat_t *beat)
         .psram_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
         .psram_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
         .touch_addr = max_display_touch_addr(),
+        .touch_reads = reads.reads,
+        .touch_read_timeouts = reads.timeouts,
+        .touch_read_max_ms = reads.read_max_ms,
         .session = pro_cable_connected(),
         .seq_gaps = pro_cable_seq_gaps(),
         .corrupt = link.corrupt_frames,
@@ -405,6 +426,11 @@ static void heartbeat(max_beat_t *beat)
         .ring_drop = link.ring_drop,
         .ppa = max_display_ppa(),
         .ppa_cpu = max_display_ppa_cpu(),
+        .dropped_logs = link.dropped_logs,
+        .touch_send_max_us = send_max_us[CABLE_SENDER_TOUCH],
+        .render_send_max_us = send_max_us[CABLE_SENDER_RENDER],
+        .voice_send_max_us = send_max_us[CABLE_SENDER_VOICE],
+        .tx_send_max_us = send_max_us[CABLE_SENDER_TX],
     };
     vitals.die_ok = ram_telemetry_die_tenths(&vitals.die_tenths);   // #5473
     lock();   // Talk's counters move on the touch and cable_link tasks too
@@ -417,6 +443,10 @@ static void heartbeat(max_beat_t *beat)
     char line[MAX_BEAT_LINE];   // the longest line, every number at UINT32_MAX, fits (max_beat.h)
     max_beat_line(beat, &vitals, line, sizeof line);
     ESP_LOGI(TAG, "%s", line);
+    max_beat_sends(&vitals, line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
+    max_beat_reads(&vitals, line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
 }
 
 static void render_task(void *arg)
@@ -424,6 +454,7 @@ static void render_task(void *arg)
     (void)arg;
     // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_RENDER);   // its send calls are timed on the alive line (#5475)
     max_beat_t beat = {0};
     int front = 0;
     bool painted = false;
@@ -554,6 +585,7 @@ static void send_open(const char *id, const char *row)
 {
     if (!pro_cable_send_open(id, row, false)) {
         ESP_LOGW(TAG, "open not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "open sent");
@@ -582,6 +614,7 @@ static void open_swiped(const char *id)
 {
     if (!pro_cable_send_open(id, NULL, true)) {
         ESP_LOGW(TAG, "swipe not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "swipe sent");
@@ -671,6 +704,7 @@ static void clarify(const char *agent, const char *row)
     max_feed_clarify_unsent(&s_feed, row, request);
     unlock();
     xTaskNotifyGive(s_render);
+    not_sent();   // the buttons are back; the pill says why (#5475)
 }
 
 // The card's letter, ✕ and Clarify. Their effect goes after the unlock: the letter opens the row's agent on the
@@ -730,6 +764,7 @@ static void app_pick(const char *id)
     xTaskNotifyGive(s_render);
     if (!pro_cable_send_app_pick(id)) {
         ESP_LOGW(TAG, "app pick not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "app pick sent");
@@ -818,6 +853,7 @@ static void touch_task(void *arg)
 {
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_TOUCH);
     max_gesture_state_t contact = {0};
     touch_t touch = {0};
     for (;;) {

@@ -28,9 +28,12 @@ idf_component_register(
         "cable/cable_scroll.c"
         "cable/hello_pace.c"
         "cable/pro_cable.c"
+        "display/gt911.c"
         "display/pro_display.c"
         "display/pro_panel_bus.c"
         "display/touch_gt911.c"
+        "display/touch_health.c"
+        "display/touch_edge.c"
         "display/pro_frame.c"
         "display/pro_canvas.c"
         "display/terminal.c"
@@ -93,7 +96,6 @@ idf_component_register(
         esp_driver_tsens
         esp_driver_usb_serial_jtag
         esp_lcd
-        esp_lcd_touch
         esp_hw_support
         esp_timer
         esp_psram

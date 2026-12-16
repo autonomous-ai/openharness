@@ -45,7 +45,7 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -170,6 +170,8 @@ void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
 }
+void pro_app_host_wake(void) { add(EV_WAKE, NULL); }
+void pro_app_host_sleep(void) { add(EV_SLEEP, NULL); }
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
@@ -212,6 +214,12 @@ static int nowait_sent;
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len)
 {
     nowait_sent++;
+    return cable_link_send(type, payload, len);
+}
+static int voice_sent;   // the voice sender's own path: its JSON and PCM in its order (#5475)
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t len)
+{
+    voice_sent++;
     return cable_link_send(type, payload, len);
 }
 bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)cb; (void)tick; (void)ctx; return true; }
@@ -800,8 +808,10 @@ static void test_session_machines_library_voice(void)
     CHECK(!pro_cable_send_open("", NULL, false));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
-    CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
-          && pro_cable_voice_cancel("up1"));
+    voice_sent = 0;
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
+          pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+    CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
     reset();
@@ -1053,7 +1063,9 @@ static void test_notifications(void)
 
     // notif.read goes out with the token, and never without a valid one.
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_send_notif_read("a", "tok_1-x"));
+    CHECK(updates_sent == 1);   // a read receipt never waits: a full queue drops it (tx_shed), it is no person's action (#5475)
     CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"notif.read\"") && strstr(sent[0], "\"agentId\":\"a\"") && strstr(sent[0], "\"readToken\":\"tok_1-x\""));
     reset();
     CHECK(!pro_cable_send_notif_read("a", "") && !pro_cable_send_notif_read("a", NULL) && !pro_cable_send_notif_read("", "t") &&
@@ -2651,6 +2663,69 @@ static void clock_drop_names_the_field(void)
     CHECK(log_count == 0);
 }
 
+// The computer unlocked (#5553): the hello offers `wake`, and the daemon's `wake` reaches pro_app once a session is up,
+// with no reply. Before the welcome, or after the session ended, it is counted as unknown, as any frame.
+static void hello_says_wake(void)
+{
+    cJSON *hello = a_hello();
+    const cJSON *wake = cJSON_GetObjectItemCaseSensitive(hello, "wake");
+    CHECK(cJSON_IsString(wake) && !strcmp(wake->valuestring, "v1"));
+    cJSON_Delete(hello);
+}
+
+static void wake_in(void)
+{
+    if (pro_cable_connected()) end_session();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && unknown1 == unknown0 + 1 && bad1 == bad0);
+    welcome();
+    reset();
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 1 && evs[0].kind == EV_WAKE && nsent == 0 && unknown1 == unknown0 && bad1 == bad0);
+    end_session();
+    reset();
+    feed("{\"t\":\"wake\"}");
+    CHECK(nev == 0 && nsent == 0);
+}
+
+// The computer locked (#5553): the hello says `glass` (the Pro takes `sleep` and never darkens on its own), and the
+// daemon's `sleep` reaches pro_app once a session is up, with no reply. Before the welcome, or after the session ended,
+// it is counted as unknown, as any frame.
+static void hello_says_glass(void)
+{
+    cJSON *hello = a_hello();
+    const cJSON *glass = cJSON_GetObjectItemCaseSensitive(hello, "glass");
+    CHECK(cJSON_IsString(glass) && !strcmp(glass->valuestring, "v1"));
+    cJSON_Delete(hello);
+}
+
+static void sleep_in(void)
+{
+    if (pro_cable_connected()) end_session();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"sleep\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && unknown1 == unknown0 + 1 && bad1 == bad0);
+    welcome();
+    reset();
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"sleep\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 1 && evs[0].kind == EV_SLEEP && nsent == 0 && unknown1 == unknown0 && bad1 == bad0);
+    end_session();
+    reset();
+    feed("{\"t\":\"sleep\"}");
+    CHECK(nev == 0 && nsent == 0);
+}
+
 // Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
 static void hello_names_its_board(void)
 {
@@ -2774,7 +2849,9 @@ static void sends_needs(void)
     CHECK(pro_cable_clarify("0123456789abcde", "0123456789abcdefghijklm") && nsent == 2);
 
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_needs_text("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.text\",\"id\":\"c1\"}"));
+    CHECK(updates_sent == 1);   // a re-ask with its own retry: never waits, a full queue drops it (#5475)
     CHECK(!pro_cable_needs_text(NULL) && !pro_cable_needs_text("") && !pro_cable_needs_text("0123456789abcdef"));
     CHECK(pro_cable_needs_text("0123456789abcde") && nsent == 2);
     // Only of a daemon that answers it: both names in its welcome.
@@ -2971,6 +3048,10 @@ int main(void)
     clock_frame_reaches_the_model();
     clock_drop_names_the_field();
     hello_names_its_board();
+    hello_says_wake();
+    wake_in();
+    hello_says_glass();
+    sleep_in();
     needs_text_in();
     clarify_result_in();
     toast_in();

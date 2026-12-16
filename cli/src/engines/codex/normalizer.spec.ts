@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CodexNormalizer, codexMessagesToEvents, codexTaskError, lastCodexTurnText, windowCodexLines } from './normalizer.js'
+import { CodexNormalizer, codexMessagesToEvents, codexTaskError, codexTurnMark, lastCodexTurnText, windowCodexLines } from './normalizer.js'
 import type { CodexSubagentResolver } from './subagent.js'
 
 const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload })
@@ -897,5 +897,25 @@ describe('Codex: a turn the person stopped', () => {
     const replay = new CodexNormalizer('replay')
     say(replay, { type: 'user_message', message: 'go' })
     expect(say(replay, { type: 'turn_aborted' }).filter((event) => event.type === 'turn_ended')).toEqual([])
+  })
+})
+
+// The devices read a rollout newest first when Codex died, to tell a turn it left open from one it ended (#5545): the
+// newest record with a word is the task's state (lastAnswer.spec.ts readTurnOpen).
+describe('codexTurnMark', () => {
+  it('task_started opens a task', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_started', turn_id: 'turn-1' }))).toBe(true)
+  })
+
+  it('task_complete and turn_aborted end it', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_complete', turn_id: 'turn-1' }))).toBe(false)
+    expect(codexTurnMark(line('event_msg', { type: 'turn_aborted', reason: 'interrupted' }))).toBe(false)
+  })
+
+  it('a message whose text names task_complete, a response item of that type, or a line that is not JSON: nothing', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: '{"type":"task_complete"}' }))).toBeNull()
+    expect(codexTurnMark(line('response_item', { type: 'task_complete' }))).toBeNull()
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: 'working' }))).toBeNull()
+    expect(codexTurnMark('not json')).toBeNull()
   })
 })
