@@ -96,7 +96,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, type NeedRow } from '../cable/needs.js'
+import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -2677,8 +2677,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
    *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
-   *  of another agent, or one that went, is no answer, nor is a quota stop's row (#5343): no wait (docs/product-measurement.md),
-   *  and never its agent's question. */
+   *  of another agent, or one that went, is no answer, nor is a quota stop's row (#5343) or a stopped turn's (#5545): no wait
+   *  (docs/product-measurement.md), and never its agent's question. */
   const rowTapped = (usage: DialUsage, agentId: string, rowId: string): void => {
     const card = notices.card(rowId)
     if (card) {
@@ -2688,8 +2688,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       usage.waitEnded(key, 'answered')
       return
     }
+    if (QUOTA_ROW_ID.test(rowId) || STOPPED_ROW_ID.test(rowId)) return
     const row = needRows().find(({ id }) => id === rowId)
-    if (row?.agentId !== agentId || QUOTA_ROW_ID.test(rowId)) return
+    if (row?.agentId !== agentId) return
     usage.answeredOnDial(row.kind === 'wait' ? `outside:${agentId}` : questionWait(agentId, questionsOpen.get(agentId)!))
   }
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its

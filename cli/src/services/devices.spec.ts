@@ -13109,7 +13109,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       } })
       /** The core's agent_deleted of h1, whose engine left t1 mid-turn. */
       const stoppedIn = (shellId: unknown = 't1') =>
-        ({ type: 'agent_deleted', payload: { agentId: 'h1', retained: true, successor: 't1', stoppedIn: shellId } })
+        ({ type: 'agent_deleted', payload: { agentId: 'h1', stoppedIn: shellId } })
       const stoppedLines = () => logs.filter((line) => line.startsWith('[device] stopped'))
       const stops = (counts: Record<string, number>) =>
         Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_stopped_')))
@@ -13195,7 +13195,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       it.each<[string, () => CoreApi, Record<string, unknown>]>([
         ['another engine\'s', () => exited('opencode'), stoppedIn()],
-        ['a pane closed, a Stop or a delete: no stoppedIn', () => exited('claude'), { type: 'agent_deleted', payload: { agentId: 'h1', retained: false } }],
+        ['a pane closed, a Stop or a delete: no stoppedIn', () => exited('claude'), { type: 'agent_deleted', payload: { agentId: 'h1' } }],
         ['a stoppedIn that names no shell', () => exited('claude'), stoppedIn(7)],
       ])('%s agent_deleted is no row and no count', (_, core, frame) => {
         const { port } = devices({ core: core() })
@@ -13326,7 +13326,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
 
       it.each<[string, (port: DevicesPort) => void | Promise<unknown>]>([
-        ['the shell\'s agent_deleted', (port) => port.card({ type: 'agent_deleted', payload: { agentId: 't1', retained: false } })],
+        ['the shell\'s agent_deleted', (port) => port.card({ type: 'agent_deleted', payload: { agentId: 't1' } })],
         ['the shell\'s first processing card', (port) => port.card({ type: 'commander_event', agentId: 't1', payload: { kind: 'processing', text: 'Working' } })],
         ['the shell\'s first listing as an agent', () => {
           shell = 'claude'
