@@ -93,6 +93,7 @@ describe('enginePlace', () => {
     ['a script run by bash', 'bash', 'bash /work/run.sh'],
     ['zsh -c', 'zsh', 'zsh -c claude --resume 0199a1b2'],
     ['a login shell\'s -lc', '/bin/zsh', '/bin/zsh -lc claude -p go'],
+    ['fish --command=', '/opt/homebrew/bin/fish', '/opt/homebrew/bin/fish --command=claude'],
     ['a cmd.exe whose /c runs another command', String.raw`C:\WINDOWS\system32\cmd.exe`, String.raw`C:\WINDOWS\system32\cmd.exe /c C:\work\start.bat`],
     ['pwsh -File', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`, String.raw`pwsh.exe -NoProfile -File C:\work\run.ps1`],
     ['pwsh -Command', 'pwsh', 'pwsh -c claude -p go'],
