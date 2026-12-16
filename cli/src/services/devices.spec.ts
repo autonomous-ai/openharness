@@ -13236,6 +13236,25 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 1 })
       })
 
+      // A dialog its engine waited on goes with its agent (#5479): the stop's row on the shell is the need left, and rings.
+      it('an agent at a dialog that stops mid-turn: the dialog\'s row goes, the shell\'s row rings once, each counted once', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+          await vi.advanceTimersByTimeAsync(0)
+          const [dialog] = rows()
+          expect(dialog).toMatchObject({ id: expect.stringMatching(DIALOG_ROW_ID), agentId: 'h1' })
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: 't1', text: STOPPED_LINE })])
+          await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([dialog.id, rows()[0].id]))
+        })
+        const counts = await counted(port)
+        expect([stops(counts), counts.dial_needs_dialog_account]).toEqual([{ dial_stopped_claude_pane: 1 }, 1])
+      })
+
       it('past the notify limits it is shown quiet and counted, and the older dial is told nothing', async () => {
         const { port } = devices({ core: exited('claude') })
         port.swarms(null)
