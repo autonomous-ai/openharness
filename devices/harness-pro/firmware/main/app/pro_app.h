@@ -33,11 +33,6 @@ typedef enum {
     PRO_WAKE_TOUCH, PRO_WAKE_BUTTON, PRO_WAKE_ALERT, PRO_WAKE_UPDATE, PRO_WAKE_TIMED, PRO_WAKE_UNLOCK, PRO_WAKE_KINDS
 } pro_wake_t;
 void pro_app_wake(pro_wake_t why);
-// The glass lighting by itself, with no beep: the timer's wake and the unlock's share this one way, so they look and
-// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen; awake, the
-// rest screen included, it does nothing and counts nothing. Asleep or not is decided under the lock with the wake, so
-// a touch that lit the glass first is never covered by a rest screen.
-void pro_app_wake_quiet(pro_wake_t why);
 // The one wake timer (#5465), a step of the render loop (at least once a second, asleep too): no touch for 5 min and
 // the glass sleeps; asleep 10 min and it wakes by itself, with no beep, to the card that is up or the rest screen.
 void pro_app_glass_tick(void);

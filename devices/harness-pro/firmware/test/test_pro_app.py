@@ -2995,22 +2995,22 @@ static void rows_resent_after_relink_are_quiet(void) {
     CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
 }
 
-// The computer unlocked (#5553): the daemon's `wake` lights a resting glass with no beep, to the rest screen or the card
+// The computer unlocked (#5553): the daemon's `wake` lights a dark glass with no beep, to the rest screen or the card
 // that is up, counted as an unlock; an awake glass, on the rest screen too, takes nothing from it and counts nothing.
 static void unlock_wakes_quietly(void) {
     needs_setup();
     field_measures_t m;
     pro_app_sleep();
-    pro_app_unlock_wake();
+    pro_app_host_wake();
     pro_app_field_measures(&m);
     CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);
     CHECK(m.wakes_unlock == 1 && m.wakes_timed == 0 && m.wakes_touch == 0 && m.wakes_alert == 0);
-    pro_app_unlock_wake();   // lit, on the rest screen: nothing
+    pro_app_host_wake();   // lit, on the rest screen: nothing
     pro_app_field_measures(&m);
     CHECK(pod_ui_resting(&U) && m.wakes_unlock == 1 && BEEPS == 0);
     pro_app_button_press();   // a press ends the rest screen
     CHECK(!pod_ui_resting(&U));
-    pro_app_unlock_wake();   // lit, nothing resting: nothing
+    pro_app_host_wake();   // lit, no rest screen: nothing
     pro_app_field_measures(&m);
     CHECK(!pro_app_asleep() && !pod_ui_resting(&U) && m.wakes_unlock == 1);
     // It sleeps again on the usual rule: 5 min with no touch.
@@ -3023,7 +3023,7 @@ static void unlock_wakes_quietly(void) {
     pro_app_needs(&c1, 1, 1);
     CHECK(pod_ui_card_up(&U));
     pro_app_sleep();
-    pro_app_unlock_wake();
+    pro_app_host_wake();
     pro_app_field_measures(&m);
     CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && BEEPS == 0);
     CHECK(m.wakes_unlock == 2);
@@ -3033,7 +3033,7 @@ static void unlock_wakes_quietly(void) {
 // over it and no quiet wake counted, for the timer's wake and the unlock's alike.
 static void touch_wakes(void) { pro_app_wake(PRO_WAKE_TOUCH); }
 static void touch_wins_over_a_quiet_wake(void) {
-    static void (*const quiet[])(void) = {pro_app_glass_tick, pro_app_unlock_wake};
+    static void (*const quiet[])(void) = {pro_app_glass_tick, pro_app_host_wake};
     for (unsigned i = 0; i < sizeof quiet / sizeof quiet[0]; i++) {
         needs_setup();
         field_measures_t m;

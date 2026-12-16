@@ -255,7 +255,7 @@ void pro_app_focus(const char *id) { (void)id; }
 // The shared hello asks for the clock, which the Pro's Pets reads for its holiday look; the Max shows no date, so drops it.
 void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
 // The Max says `wake` in the hello it shares with the Pro (#5553) and ignores the frame, as it does `clock`.
-void pro_app_unlock_wake(void) {}
+void pro_app_host_wake(void) {}
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     (void)rows; (void)count; (void)selected;

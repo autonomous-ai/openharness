@@ -1200,7 +1200,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
-    if (!strcmp(t, "wake")) { pro_app_unlock_wake(); return; }
+    if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
     if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {

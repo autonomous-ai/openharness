@@ -1090,7 +1090,11 @@ void pro_app_field_measures(field_measures_t *out)
     };
 }
 
-void pro_app_wake_quiet(pro_wake_t why)
+// The glass lighting by itself, with no beep: the timer's wake and the unlock's share this one way, so they look and
+// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen; awake, the
+// rest screen included, it does nothing and counts nothing. Asleep or not is decided under the lock with the wake, so
+// a touch that lit the glass first is never covered by a rest screen.
+static void pro_app_wake_quiet(pro_wake_t why)
 {
     pro_app_lock();
     if (!pro_app_asleep()) {
@@ -1106,7 +1110,7 @@ void pro_app_wake_quiet(pro_wake_t why)
 }
 
 // The computer unlocked (pro_app_api.h, #5553).
-void pro_app_unlock_wake(void) { pro_app_wake_quiet(PRO_WAKE_UNLOCK); }
+void pro_app_host_wake(void) { pro_app_wake_quiet(PRO_WAKE_UNLOCK); }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once, as the round dial's ui_boot_pressed did for Pod: it wakes a sleeping screen (and does nothing

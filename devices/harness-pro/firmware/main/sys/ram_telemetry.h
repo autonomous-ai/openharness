@@ -60,7 +60,7 @@ static inline uint32_t field_cap(uint32_t v, uint32_t cap) { return v < cap ? v 
 static inline uint64_t field_cap_bytes(uint64_t v) { return v < FIELD_BYTES_CAP ? v : FIELD_BYTES_CAP; }
 
 // The line, with the measures after it when `m` is given. Returns snprintf's count. The wakes by kind share one field,
-// each named: five keys of their own would take the longest line past its bound.
+// each named: six keys of their own would take the longest line past its bound.
 static inline int ram_line(char *out, size_t cap, const char *tag, const ram_values_t *v, const field_measures_t *m)
 {
     int n = snprintf(out, cap,

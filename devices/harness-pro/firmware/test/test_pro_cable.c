@@ -170,7 +170,7 @@ void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
 }
-void pro_app_unlock_wake(void) { add(EV_WAKE, NULL); }
+void pro_app_host_wake(void) { add(EV_WAKE, NULL); }
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
