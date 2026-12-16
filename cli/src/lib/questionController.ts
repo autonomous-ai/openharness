@@ -555,7 +555,10 @@ export class AskQuestionController {
   /** Other engines keep their existing navigation until their migration batch. */
   private async applyLegacyStep(target: string, engine: AgentEngine, step: QuestionStep, wait: (ms: number) => Promise<void>): Promise<boolean> {
     if (step.kind === 'review') return this.deps.sendKey(target, step.key)
-    if (step.kind === 'select') {
+    // A press (#5520) comes only from an engine with a worker control; this branch keeps the union total.
+    if (step.kind === 'press') {
+      if (!await this.deps.sendKey(target, step.key)) return false
+    } else if (step.kind === 'select') {
       for (const key of rowKeys(engine, step.row)) {
         if (!await this.deps.sendKey(target, key)) return false
         await wait(TEXT_MS)
