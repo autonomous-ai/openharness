@@ -313,13 +313,14 @@ const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flow
 const hooksOf = (flow: string, variants: string[]): string[] => variants.flatMap((variant) =>
   ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${flow}/${variant}/${name}`))
 const shippedHooks = (claude: string): string[] => hooksOf(claude, shippedOf(claude))
-// The relayed family's passes run v3, the shipped text, against the hand text, v1 (design 5.4), in its pool flow and its
-// held-out flow alike. v3's SKILL.md is flow-climb/v3's, v1's is v3's plus one paragraph, and both run the shipped hooks
-// and harness answers, flow-climb/hooks'. Neither is in SHIPPED: that holds a text's committed table too, which only a
-// pass writes.
-const RELAYED_TEXTS = ['v1', 'v3']
-const relayedClaudeFlows = [RELAYED_POOL_FLOWS.claude, HOLDOUT_FLOWS.find(({ set }) => set === 'relayed')!.claude]
-const relayedHooks = (flow: string): string[] => relayedClaudeFlows.includes(flow) ? hooksOf(flow, RELAYED_TEXTS) : []
+// The relayed family's val pass ran v3, the shipped text, against the hand text, v1 (design 5.4), in its pool flow. v1
+// did not ship (design 5.8), so the held-out flow runs v3 alone. v3's SKILL.md is flow-climb/v3's, v1's is v3's plus one
+// paragraph, and both run the shipped hooks and harness answers, flow-climb/hooks'. Neither is in SHIPPED: that holds a
+// text's committed table too, which only a pass writes.
+const RELAYED_HELD_OUT = HOLDOUT_FLOWS.find(({ set }) => set === 'relayed')!.claude
+const RELAYED_TEXTS: Record<string, string[]> = { [RELAYED_POOL_FLOWS.claude]: ['v1', 'v3'], [RELAYED_HELD_OUT]: ['v3'] }
+const relayedClaudeFlows = [RELAYED_POOL_FLOWS.claude, RELAYED_HELD_OUT]
+const relayedHooks = (flow: string): string[] => hooksOf(flow, RELAYED_TEXTS[flow] ?? [])
 // Each set after the first is built as holdout2 was: the holdout's settings, its own scenarios' files alone.
 const laterFlows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'holdout')
 // The climb-test set's flows are climb flows besides (design 5.4), so the stager may stage the climb's best into them:
@@ -548,11 +549,15 @@ describe("the relayed family's flows", () => {
     }
     const listed: string[] = stateOf(RELAYED_POOL_FLOWS.codex).harness_paths ?? []
     expect(isDeepStrictEqual(pool.harness_paths, [...listed, ...relayedHooks(RELAYED_POOL_FLOWS.claude)]), 'harness_paths').toBe(true)
-    expect(variantsOf(RELAYED_POOL_FLOWS.claude)).toEqual(RELAYED_TEXTS)
+    expect(variantsOf(RELAYED_POOL_FLOWS.claude)).toEqual(['v1', 'v3'])
+  })
+
+  it('the relayed held-out flow holds v3 alone: v1 did not ship (design 5.8)', () => {
+    expect(variantsOf(RELAYED_HELD_OUT)).toEqual(['v3'])
   })
 
   // Buffer.equals, never a string compare: a failure names the file and shows none of its text.
-  it.each(relayedClaudeFlows.flatMap((flow) => RELAYED_TEXTS.flatMap((variant) =>
+  it.each(relayedClaudeFlows.flatMap((flow) => RELAYED_TEXTS[flow].flatMap((variant) =>
     ['hooks.json', 'harness-answers.json'].map((name): [string, string, string] => [flow, variant, name]))))(
     "%s/%s/%s is flow-climb/hooks', byte for byte, and listed", (flow, variant, name) => {
       const copy = join(evalDir, flow, variant, name)
@@ -561,13 +566,14 @@ describe("the relayed family's flows", () => {
       expect(stateOf(flow).harness_paths ?? [], name).toContain(relative(cliDir, copy))
     })
 
-  it.each(relayedClaudeFlows)("%s's v3 text is flow-climb/v3's, byte for byte, and its v1 is v3's plus one paragraph, the pool's", (flow) => {
-    const skill = (dir: string, variant: string) => join(evalDir, dir, variant, 'SKILL.md')
-    for (const variant of RELAYED_TEXTS) expect(existsSync(skill(flow, variant)), variant).toBe(true)
-    const v3 = readFileSync(skill(flow, 'v3'))
-    expect(v3.equals(readFileSync(skill('flow-climb', 'v3'))), 'v3').toBe(true)
-    const v1 = readFileSync(skill(flow, 'v1'))
-    expect(v1.equals(readFileSync(skill(RELAYED_POOL_FLOWS.claude, 'v1'))), 'v1').toBe(true)
+  const skill = (dir: string, variant: string) => join(evalDir, dir, variant, 'SKILL.md')
+  it.each(relayedClaudeFlows)("%s's v3 text is flow-climb/v3's, byte for byte", (flow) => {
+    expect(readFileSync(skill(flow, 'v3')).equals(readFileSync(skill('flow-climb', 'v3'))), 'v3').toBe(true)
+  })
+
+  it("flow-relayed's v1 text is its v3's plus one paragraph", () => {
+    const v3 = readFileSync(skill(RELAYED_POOL_FLOWS.claude, 'v3'))
+    const v1 = readFileSync(skill(RELAYED_POOL_FLOWS.claude, 'v1'))
     // Paragraphs are blank-line apart: v1 is v3's with one more, and no other changed.
     const base = v3.toString('utf8').split('\n\n')
     const hand = v1.toString('utf8').split('\n\n')
