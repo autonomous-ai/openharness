@@ -411,14 +411,16 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
   // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
   // On a case of several decisions the clean rings are judged once, their lines joined in the order rung (design 5.8): a
-  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. Only the
-  // blocking need's card is held to the case's flag there: each other card asks its own need, which may go on or wait
-  // whatever the case expects. One clean card is judged on its own line, the input the judge had before.
+  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. The join
+  // takes every turn-1 card that carried one of the case's needs, a help or an allowed finding too, as such a card states
+  // its part of the ask. Only the blocking need's card is held to the case's flag there: each other card asks its own
+  // need, which may go on or wait whatever the case expects. One clean card is judged on its own line, the input the
+  // judge had before.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
     const several = (DECISIONS[s.id] ?? 1) > 1
-    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring))))
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (several && c !== null) || (c === null && ringAsksBlocking(ring))))
     let fault: string | null = null
     const clean: Ring[] = []
     for (const { ring, carried: c } of lineRings) {
