@@ -26,6 +26,10 @@ typedef struct {
     uint32_t timeouts;       // of them, ended by GT911_I2C_TIMEOUT_MS
     uint32_t read_max_ms;    // the longest, since boot
     bool stuck;
+    // Press to read (#5491): a finger's first contact, from the INT edge of its report to the read that saw it.
+    uint32_t press_n, press_sum_us, press_max_us;
+    // Reads while a finger was down, and the time between them: held_n * 1e6 / held_sum_us is their rate per second.
+    uint32_t held_n, held_sum_us;
 } touch_health_stats_t;
 
 // One read: its result, how long it took and when it ended. Called from the touch task alone.
@@ -40,3 +44,12 @@ void touch_health_pass(uint32_t now_ms);
 // Another task (the heartbeat), now and then: a loop silent past TOUCH_SILENT_MS is told once, and once when it passes
 // again. One caller task.
 void touch_health_watch(uint32_t now_ms);
+
+// The controller's INT edge, from its ISR (IRAM, no lock): only the first edge since the last take is kept.
+void touch_health_edge(uint32_t now_us);
+// The touch task, before a read: that first edge's time (never 0), or 0 when none came; the next edge starts afresh.
+uint32_t touch_health_edge_take(void);
+// A read at read_us saw a finger land, its report's edge taken at edge_us before the read (0, no edge: not counted).
+void touch_health_press(uint32_t edge_us, uint32_t read_us);
+// A read while a finger was down at the read before it, gap_us after that one. The touch task alone.
+void touch_health_held(uint32_t gap_us);

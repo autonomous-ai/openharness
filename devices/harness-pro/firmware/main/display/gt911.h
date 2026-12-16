@@ -10,8 +10,8 @@
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 
-// Each transfer's bound: well under the touch task's 20 ms idle poll, and a read stops at its first failed transfer,
-// so a stuck bus costs one poll at most this long. A report is a few hundred microseconds at 400 kHz.
+// Each transfer's bound: well under the touch task's 20 ms held poll (TOUCH_HELD_MS), and a read stops at its first
+// failed transfer, so a stuck bus costs one read at most this long. A report is a few hundred microseconds at 400 kHz.
 #define GT911_I2C_TIMEOUT_MS 5
 // The most contacts a GT911 reports; a report of more is dropped as the vendor driver dropped it.
 #define GT911_POINTS_MAX 5

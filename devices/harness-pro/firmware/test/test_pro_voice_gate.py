@@ -108,6 +108,7 @@ void pro_display_power(bool on) { (void)on; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 bool audio_capture_init(void) { return true; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 // The cable: what pro_app and pro_voice send. `wire` is what the daemon hears about clips, in order.
 static struct { int opens, cancels; char cancel_id[24]; bool dead; char wire[256]; } CAB;
