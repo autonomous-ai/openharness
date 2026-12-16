@@ -1,7 +1,7 @@
 /**
  * Claude Code's marketplace as the CLI builds carry it inside cli.js (scripts/lib/claudePluginBundle.mjs): the
  * repository's marketplace and the files Claude Code installs of its two plugins, each `plugin.json` at 0.0.0 and the
- * hash of its plugin's files.
+ * hash of its plugin's files but the README.
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
