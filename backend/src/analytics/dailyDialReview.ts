@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { DIAL_CODEX_PLUGIN_STATES, DIAL_CODEX_VERSIONS, DIAL_FIRST_AGENT_BUCKETS, DIAL_NO_NUDGE_REASONS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
-  DIAL_RECOGNITION, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialNoNudge, type DialValueCount,
+  DIAL_RECOGNITION, DIAL_RING_FAILED_KINDS, DIAL_RING_FAILED_SOURCES, DIAL_RING_WAIT_SOURCES, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialNoNudge, type DialRingFailedKind, type DialRingFailedSource, type DialValueCount,
   type DialWaitingTime } from '../types/dialUsage.js'
 import { VOICE_USAGE_METRICS } from '../lib/voiceUsage.js'
 
@@ -37,6 +37,11 @@ const WAITING_TIME_LABELS = { under_30s: 'under 30 s', '30s_to_2m': '30 s to 2 m
   over_1h: 'over 1 h' } as const satisfies Record<DialWaitingTime, string>
 const NO_NUDGE_LABELS = { no_dial: 'no dial attached', rang: 'rang in that turn', clarify: 'a Clarify turn',
   cooldown: 'a yes within the once rule' } as const satisfies Record<DialNoNudge, string>
+// docs/plans/2026-12-16-passing-states-capacity-design.md: where a ring came from, and what failed a turn.
+const RING_SOURCE_LABELS = { harness: 'a Harness pane', hook: "an outside agent's hook", herdr_core: "Herdr Core's list",
+  listing: "another app's list", remote: 'another computer or the cloud' } as const satisfies Record<DialRingFailedSource, string>
+const RING_KIND_LABELS = { quota: 'a usage limit', capacity: 'model at capacity', other: 'any other failure' } as const satisfies
+  Record<DialRingFailedKind, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
 // 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3).
 const COHORT_NAMES = new Set<string>(['dial_used_installation_days', 'dial_used_outside_app_installation_days'])
@@ -116,6 +121,9 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       line(s.replaceAll('_', ' '), computerDays(`dial_codex_plugin_${s}_installation_days`)))
     const codexVersions = DIAL_CODEX_VERSIONS.flatMap(v =>
       line(v.replaceAll('_', ' '), computerDays(`dial_codex_version_${v}_installation_days`)))
+    // Every ring row shares the computers that rang, so [line] alone would show a source with no ring.
+    const rang = computerDays('dial_ring_installation_days')
+    const rings = (name: string, metric: string) => COLUMNS.some(k => sum(metric)(k) > 0) ? line(name, rang, sum(metric)) : []
     const codexSkill = () => line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days'))
     return [
       { name: 'Who uses a dial', rows: [
@@ -133,6 +141,13 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       ] },
       { name: 'Value from the dial (counts, not proof: glancing at the dial is not measured)', rows: DIAL_VALUE_COUNTS.flatMap(v =>
         line(VALUE_LABELS[v], computerDays(`dial_value_${v}_installation_days`), sum(`dial_value_${v}`))) },
+      { name: 'Rings and passing states (computer-days that rang; rings)', rows: [
+        ...DIAL_RING_WAIT_SOURCES.flatMap(s => [...rings(`Waits rang, from ${RING_SOURCE_LABELS[s]}`, `dial_ring_wait_${s}`),
+          ...rings(`Waits from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_wait_${s}_cleared_5s`)]),
+        ...DIAL_RING_FAILED_SOURCES.flatMap(s => [...rings(`Failed turns rang, from ${RING_SOURCE_LABELS[s]}`, `dial_ring_failed_${s}`),
+          ...rings(`Failed turns from ${RING_SOURCE_LABELS[s]}, cleared on their own within 5 s`, `dial_ring_failed_${s}_cleared_5s`)]),
+        ...DIAL_RING_FAILED_KINDS.flatMap(k => rings(`Failed turns: ${RING_KIND_LABELS[k]}`, `dial_ring_failed_kind_${k}`)),
+      ] },
       // docs/plans/2026-11-26-dial-skill-usage-design.md, "The review": each engine's installed row beside its rang row so
       // the share reads off them; `other` names no skill folder, so it rang without a denominator.
       { name: 'Dial skill', rows: [
@@ -292,6 +307,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       'day is the last complete UTC day; d7 and d28 the 7 and 28 complete days before today.',
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
+      "Rings and passing states: each wait and failed turn counts once it settles, up to 30 s after it rang, on that day. Cleared within 5 s means its state ended with nothing of the person between: no answer, tap, voice or Reply from the dial, no prompt of theirs, no window over it, the person not with the agent. A permission prompt answered in the agent's own terminal cannot be told and reads as cleared. A failed turn told twice is one ring.",
       'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with no dial attached.',
       "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
       "Codex versions: below min, known and newer are against the oldest Codex the plugin is set up for and the newest whose hooks Harness checked, as the computer's CLI has them, so a CLI release can move a computer from one to another. Each pass sets the flag of the version its devices last read, asked once a binary, so a computer whose Codex changed that day counts in two versions, and one whose served homes all have the person's own marketplace counts in none; unknown is a codex not found, or a --version that failed or hung, asked again after an hour.",
