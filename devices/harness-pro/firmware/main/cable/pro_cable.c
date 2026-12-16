@@ -285,6 +285,7 @@ static void send_hello(void)
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
     msg_string(&root, "clock", "v1");
+    msg_string(&root, "wake", "v1");
     send_json(root);
 }
 
@@ -1199,6 +1200,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
+    if (!strcmp(t, "wake")) { pro_app_unlock_wake(); return; }
     if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {

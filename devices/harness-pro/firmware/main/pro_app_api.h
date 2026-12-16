@@ -134,6 +134,11 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min);
 
+// ---- the computer unlocked (`wake` in the hello, #5553) ----
+// A `wake` frame: the person is back at the computer, so a resting glass lights, with no beep, to the card that is up or
+// the rest screen, ready to be glanced at; an awake one stays as it is. Only inside a session.
+void pro_app_unlock_wake(void);
+
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
 // The reply to the recording pro_cable_voice_begin started (a reply for another upload id is dropped).

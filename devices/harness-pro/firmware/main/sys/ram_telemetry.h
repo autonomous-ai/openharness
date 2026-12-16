@@ -29,10 +29,15 @@ void ram_telemetry_checkpoint(const char *tag);
 // The RAM line (ram_telemetry.c) as text, and the field measures the alive tag adds to it (#5478): counts and times only,
 // no content or ids. Pure, header-only: the firmware and the host tests format the same line, and test_ram_line.c holds
 // its longest form under the cable's log line bound (CABLE_LOG_LINE_MAX). Each measure saturates, so the line is bounded
-// whatever the device has run: a time at FIELD_US_CAP, a total or a count at FIELD_COUNT_CAP.
+// whatever the device has run: a time at FIELD_US_CAP, a total or a count at FIELD_COUNT_CAP, a byte total at
+// FIELD_BYTES_CAP. The line is full (#5553): its longest form is within a few bytes of the bound, so a later measure
+// goes on a line of its own.
 
 #define FIELD_US_CAP 9999999u      // ~10 s: a lock held longer than that is the task watchdog's
 #define FIELD_COUNT_CAP 99999999u  // ~3 years of seconds, and more wakes than any device makes
+// ~100 GB: far more than a device's cJSON fallbacks or failed PSRAM asks add up to. Eleven digits, not a u64's twenty:
+// the room it frees carries the unlock's wake count (#5553).
+#define FIELD_BYTES_CAP 99999999999ull
 
 typedef struct {
     uint32_t int_free, int_min, int_largest, psram_free, psram_largest;
@@ -46,12 +51,13 @@ typedef struct {
 // with no one there about 5 minutes in 15, told apart by wakes' timed count.
 typedef struct {
     uint32_t lock_wait_max_us, lock_hold_max_us, scene_max_us, send_max_us;
-    uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_timed;
+    uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_timed, wakes_unlock;
     bool die_ok;          // the die temperature read (#5473): die= on the line, else none
     int32_t die_tenths;   // tenths of a degree; ram_telemetry_periodic fills both
 } field_measures_t;
 
 static inline uint32_t field_cap(uint32_t v, uint32_t cap) { return v < cap ? v : cap; }
+static inline uint64_t field_cap_bytes(uint64_t v) { return v < FIELD_BYTES_CAP ? v : FIELD_BYTES_CAP; }
 
 // The line, with the measures after it when `m` is given. Returns snprintf's count. The wakes by kind share one field,
 // each named: five keys of their own would take the longest line past its bound.
@@ -62,12 +68,13 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
                      "json_fb=%u/%lluB psram_fail=%u/%lluB task=%s stack_free_min=%uB",
                      tag ? tag : "unknown", (unsigned)v->int_free, (unsigned)v->int_min, (unsigned)v->int_largest,
                      (unsigned)v->psram_free, (unsigned)v->psram_largest, (unsigned)v->json_fallbacks,
-                     (unsigned long long)v->json_fallback_bytes, (unsigned)v->psram_failures,
-                     (unsigned long long)v->psram_failure_bytes, v->task ? v->task : "?", (unsigned)v->stack_free_min);
+                     (unsigned long long)field_cap_bytes(v->json_fallback_bytes), (unsigned)v->psram_failures,
+                     (unsigned long long)field_cap_bytes(v->psram_failure_bytes), v->task ? v->task : "?",
+                     (unsigned)v->stack_free_min);
     if (!m || n < 0 || (size_t)n >= cap) return n;
     const int more = snprintf(out + n, cap - (size_t)n,
                               " lock_wait_max_us=%u lock_hold_max_us=%u scene_max_us=%u send_max_us=%u awake_s=%u "
-                              "asleep_s=%u wakes=touch:%u,button:%u,alert:%u,update:%u,timed:%u",
+                              "asleep_s=%u wakes=touch:%u,button:%u,alert:%u,update:%u,timed:%u,unlock:%u",
                               (unsigned)field_cap(m->lock_wait_max_us, FIELD_US_CAP),
                               (unsigned)field_cap(m->lock_hold_max_us, FIELD_US_CAP),
                               (unsigned)field_cap(m->scene_max_us, FIELD_US_CAP),
@@ -78,7 +85,8 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
                               (unsigned)field_cap(m->wakes_button, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_alert, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_update, FIELD_COUNT_CAP),
-                              (unsigned)field_cap(m->wakes_timed, FIELD_COUNT_CAP));
+                              (unsigned)field_cap(m->wakes_timed, FIELD_COUNT_CAP),
+                              (unsigned)field_cap(m->wakes_unlock, FIELD_COUNT_CAP));
     if (more < 0 || !m->die_ok || (size_t)(n + more) >= cap) return more < 0 ? more : n + more;
     char die[8];
     die_text(die, sizeof die, m->die_tenths);
