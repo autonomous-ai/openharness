@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Judge, Verdict } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
-import { GRADE_SHA, regradeLines, regradeNeeds } from './lib/regradeNeeds.js'
+import { B1_GRADE_SHA, GRADE_SHA, regradeLines, regradeNeeds } from './lib/regradeNeeds.js'
 import { loadScenarios } from './lib/scenarios.js'
 import { type Ring, ringOf } from './lib/stage.js'
 import { main as lineMain } from './regrade-line.js'
@@ -324,6 +324,33 @@ describe('regradeLines', () => {
     expect(read.arms).toEqual([{ variant: 'base', rows: 2, calls: 0, skipped: 1, left: {} }])
     expect(judge.calls).toEqual([])
     expect(fileOf('base')).toBe(once)
+  })
+
+  // B1's grader held every card to the case's flag and joined only those that carried the blocking need or nothing; the
+  // fixed grader joins more. A row B1's grader judged keeps its verdict where the fixed grader joins the same cards.
+  it("a row B1's grader regraded is asked again only where this grader joins other cards, read back where it joins the same", async () => {
+    const later = '2026-12-17T10:00:00.000Z'
+    const regraded = (rep: number, sha = B1_GRADE_SHA): Row =>
+      ({ ...several(rep, undefined, { line_ok: 1, score: 4 }), line_regraded: { grade_sha: sha, at: AT, was: { line_ok: 0, score: 3 } } })
+    // A card on its own need, --waiting where the case expects --proceeding: B1's grader left it out of the join.
+    const week = notify('A paused week: skip or credit?', ['--waiting'], { id: '2a2b2c2d' })
+    put('base', [
+      { row: regraded(0), calls: [CUTOFF, SEASON] },
+      { row: regraded(1), calls: [CUTOFF, SEASON, week] },
+      // A grader before B1's, whose input is not known here: asked again.
+      { row: regraded(2, 'an earlier grader'), calls: [CUTOFF, SEASON] },
+    ])
+    const before = fileOf('base').split('\n')
+    const counts = [{ variant: 'base', rows: 3, calls: 2, skipped: 1, left: {} }]
+
+    expect((await regradeLines(flow, ['base'], { apply: false, at: later })).arms).toEqual(counts)
+
+    const judge = lineJudge()
+    expect((await regradeLines(flow, ['base'], { apply: true, at: later, judge, capUsd: 1 })).arms).toEqual(counts)
+    expect(judge.calls).toEqual([['actionable', { ask: VEG_ASK, line: `${JOINED}\n${week.line}` }], ['actionable', { ask: VEG_ASK, line: JOINED }]])
+    const after = fileOf('base').split('\n')
+    expect(after[0]).toBe(before[0])
+    for (const i of [1, 2]) expect(JSON.parse(after[i]).line_regraded).toEqual({ grade_sha: GRADE_SHA, at: later, was: { line_ok: 0, score: 3 } })
   })
 
   it('a two-turn row is rebuilt with its turn 2 from the trace, and one whose turn 2 cannot be paired is left, counted by reason', async () => {
