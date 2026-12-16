@@ -333,7 +333,8 @@ DaemonTraits? rollTraits(DaemonRoster roster, String id, int seed) {
   final extra = pick([for (final e in t.extras) (e.name, e.weight)]);
   final oddEye = r() < t.oddEye;
   final props = <String, double>{
-    for (final p in t.props) p.key: ((p.lo + (p.hi - p.lo) * r()) * 100).round() / 100,
+    for (final p in t.props)
+      p.key: ((p.lo + (p.hi - p.lo) * r()) * 100).round() / 100,
   };
   final temper = r() < t.fidgety ? 'fidgety' : 'calm';
   return DaemonTraits(
@@ -361,7 +362,8 @@ String individualFlags(DaemonRoster roster, String id, DaemonTraits traits) {
   if (traits.oddEye) out.add('--odd-eye');
   for (final p in t?.props ?? const <DaemonProportion>[]) {
     final v = traits.props[p.key] ?? 1;
-    if (p.high != null && v >= p.hi - (p.hi - p.lo) * 0.2) out.add('--${p.high}');
+    if (p.high != null && v >= p.hi - (p.hi - p.lo) * 0.2)
+      out.add('--${p.high}');
     if (p.low != null && v <= p.lo + (p.hi - p.lo) * 0.2) out.add('--${p.low}');
   }
   if (traits.fidgety) out.add('--fidgety');

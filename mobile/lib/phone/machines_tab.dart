@@ -720,9 +720,8 @@ class _StartButtonState extends State<_StartButton> {
 
   AppNotifier get _app => widget.notifier;
 
-  Agent? _harness() => startOpens(
-    _app.machineStates[widget.machineId]?.agents ?? const [],
-  );
+  Agent? _harness() =>
+      startOpens(_app.machineStates[widget.machineId]?.agents ?? const []);
 
   Future<void> _start() async {
     final messenger = ScaffoldMessenger.maybeOf(context);

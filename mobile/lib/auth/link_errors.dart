@@ -33,10 +33,8 @@ String humanizeLinkError(String code, String machineId, {DateTime? retryAt}) {
     'TIMEOUT' =>
       "$machineId didn't respond in time. Make sure Tim is running there (or "
           '`harness start` on a server) and it is online, then try again.',
-    'SEND_FAILED' =>
-      'Could not reach the relay to start linking. Check your network connection and try again.',
-    'DERIVE_FAILED' =>
-      'Could not process the password locally. Try again; if it persists, restart the app and retry.',
+    'SEND_FAILED' => 'Could not reach the relay to start linking. Check your network connection and try again.',
+    'DERIVE_FAILED' => 'Could not process the password locally. Try again; if it persists, restart the app and retry.',
     'SELECT_FAILED' =>
       "Could not find $machineId, or it isn't reachable right now. Check that Tim is "
           'running there (or `harness start` on a server).',

@@ -345,9 +345,7 @@ class ChatConversations {
     // A failed read is asked again from its Retry, never by a rebuild.
     final held =
         _open.remove(key) ??
-        (sessionId == null
-            ? null
-            : _open.remove(_key(machineId, agentId, '')));
+        (sessionId == null ? null : _open.remove(_key(machineId, agentId, '')));
     final conversation =
         held ??
         ChatConversation(

@@ -130,8 +130,12 @@ Future<Uint8List?> _encodePngAtMaxEdge({
   // and no detail. The ratio is applied to BOTH edges so the aspect is kept; passing only one lets
   // the engine pick the other, and it rounds independently.
   final scale = longest <= maxEdge ? 1.0 : maxEdge / longest;
-  final targetWidth = scale == 1.0 ? width : (width * scale).round().clamp(1, width);
-  final targetHeight = scale == 1.0 ? height : (height * scale).round().clamp(1, height);
+  final targetWidth = scale == 1.0
+      ? width
+      : (width * scale).round().clamp(1, width);
+  final targetHeight = scale == 1.0
+      ? height
+      : (height * scale).round().clamp(1, height);
 
   ui.Codec? codec;
   ui.FrameInfo? frame;
@@ -145,10 +149,7 @@ Future<Uint8List?> _encodePngAtMaxEdge({
     if (data == null) return null;
     // `.buffer.asUint8List()` would hand back the whole backing store, which for a view into a
     // larger buffer is more bytes than the image — and those bytes are what gets uploaded.
-    return data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   } catch (_) {
     return null;
   } finally {

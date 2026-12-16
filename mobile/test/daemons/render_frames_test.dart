@@ -655,7 +655,8 @@ void main() {
     final cases = (frames['eggLines'] as List).cast<Map>();
     expect(cases, hasLength(greaterThan(100)));
     final unsafe = [
-      for (final p in (jsonDecode(
+      for (final p
+          in (jsonDecode(
                 File('../daemons/roster.json').readAsStringSync(),
               )['rules']['ligatureUnsafe']
               as List))
@@ -792,11 +793,10 @@ void main() {
     // node -e "import('./daemons/tools/plate.mjs').then(m => {
     //   const r = m.rng(1); console.log(r(), r(), r()) })"
     final r = plateRng(1);
-    expect([r(), r(), r()], [
-      0.6270739405881613,
-      0.002735721180215478,
-      0.5274470399599522,
-    ]);
+    expect(
+      [r(), r(), r()],
+      [0.6270739405881613, 0.002735721180215478, 0.5274470399599522],
+    );
     // The top of the range wraps as JavaScript's unsigned 32 bits do.
     final top = plateRng(4294967295);
     expect([top(), top()], [0.8964226141106337, 0.189478256739676]);
@@ -843,11 +843,15 @@ void main() {
         t: c['t'] as int,
         lid: c['lid'] as String?,
       );
-      final why = '$id $seed ${c['v']} ${c['mood']} t=${c['t']} lid=${c['lid']}';
+      final why =
+          '$id $seed ${c['v']} ${c['mood']} t=${c['t']} lid=${c['lid']}';
       expect(out, c['out'], reason: why);
       final d = individualDaemon(roster, id, traits);
-      expect(statusCell(roster, out, baseWidth(roster, d, vi)), c['cell'],
-          reason: why);
+      expect(
+        statusCell(roster, out, baseWidth(roster, d, vi)),
+        c['cell'],
+        reason: why,
+      );
     }
     // No extra and calm: the species itself.
     final plain = rollTraits(roster, 'tim', 0);

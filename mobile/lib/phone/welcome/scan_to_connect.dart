@@ -319,7 +319,8 @@ class _ScanToConnectPageState extends State<ScanToConnectPage>
                                 ),
                               ],
                               if (widget.steps case final steps?) ...[
-                                if (_heading != null) const SizedBox(height: 24),
+                                if (_heading != null)
+                                  const SizedBox(height: 24),
                                 steps,
                               ],
                             ],
@@ -484,7 +485,11 @@ Future<ConnectCode?> scanForCode(
 /// [onTypeCode], when given, takes the button under the camera: "Type a code instead", for a device
 /// with no screen that says its code aloud (`harness login --code`). It is called once the page is
 /// gone; back still leaves.
-Future<SignInCode?> scanForSignIn(BuildContext context, {Widget? camera, VoidCallback? onTypeCode}) async {
+Future<SignInCode?> scanForSignIn(
+  BuildContext context, {
+  Widget? camera,
+  VoidCallback? onTypeCode,
+}) async {
   SignInCode? scanned;
   await Navigator.of(context).push(
     phoneRoute(
@@ -495,7 +500,9 @@ Future<SignInCode?> scanForSignIn(BuildContext context, {Widget? camera, VoidCal
             camera: camera,
             title: 'Scan the code in the terminal',
             step: 'On a server, run harness login --qr',
-            fallbackLabel: onTypeCode == null ? 'Not now' : 'Type a code instead',
+            fallbackLabel: onTypeCode == null
+                ? 'Not now'
+                : 'Type a code instead',
             acceptConnectCodes: false,
             onCode: (_) {},
             onSignInCode: (code) {

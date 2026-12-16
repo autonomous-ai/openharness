@@ -9267,7 +9267,10 @@ class AppNotifier extends ChangeNotifier {
     final mode = modes.any((m) => m.id == source.permissionMode)
         ? source.permissionMode!
         : 'ask';
-    _logChange(change, 'resuming the converted conversation in ${change.engine}');
+    _logChange(
+      change,
+      'resuming the converted conversation in ${change.engine}',
+    );
     final error = await _create(machineId, {
       'engine': change.engine,
       'cwd': folder,
@@ -9332,7 +9335,9 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 60),
       );
       final sessionId = result['sessionId'];
-      if (result['error'] == null && sessionId is String && sessionId.isNotEmpty) {
+      if (result['error'] == null &&
+          sessionId is String &&
+          sessionId.isNotEmpty) {
         change.migratedSessionId = sessionId;
         return null;
       }
@@ -9348,13 +9353,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// What Change agent says when the machine will not convert the conversation, by its code
   /// (cli services/sessionMigrate). Nothing has been stopped or deleted by then.
-  static String migrateRefusalMessage(Object? code, String to) => switch (code) {
-    'NO_SESSION' => 'This harness has no conversation to move yet. Send a message first.',
-    'TARGET_UNAVAILABLE' => '$to is not installed or signed in on this machine.',
+  static String migrateRefusalMessage(
+    Object? code,
+    String to,
+  ) => switch (code) {
+    'NO_SESSION' =>
+      'This harness has no conversation to move yet. Send a message first.',
+    'TARGET_UNAVAILABLE' =>
+      '$to is not installed or signed in on this machine.',
     'UNSUPPORTED' || 'UNKNOWN_TYPE' || 'UNKNOWN_REQUEST' =>
       'Update the Harness CLI on this machine to change agents.',
-    'TIMEOUT' => 'The machine did not finish converting the conversation. Try again.',
-    _ => 'Could not convert the conversation for $to${code is String ? ' ($code)' : ''}.',
+    'TIMEOUT' =>
+      'The machine did not finish converting the conversation. Try again.',
+    _ =>
+      'Could not convert the conversation for $to${code is String ? ' ($code)' : ''}.',
   };
 
   /// One line of a switch's progress in the app log: which harness, and what just happened. Never

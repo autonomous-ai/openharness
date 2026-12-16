@@ -260,9 +260,7 @@ void main() {
     expect(find.text('Shell'), findsNothing);
   });
 
-  testWidgets('a running terminal is refused: Stop it instead', (
-    tester,
-  ) async {
+  testWidgets('a running terminal is refused: Stop it instead', (tester) async {
     final conn = _Conn();
     final app = _app(conn, withTerminal: true);
     addTearDown(app.dispose);

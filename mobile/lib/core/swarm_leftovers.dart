@@ -99,7 +99,8 @@ Future<void> forgetSwarmLeftovers({
   if (Platform.isIOS) {
     // The app icon's count the Swarm set, which no one else sets or takes off.
     await step(
-      () => const MethodChannel('harness/app_badge').invokeMethod<void>('set', 0),
+      () =>
+          const MethodChannel('harness/app_badge').invokeMethod<void>('set', 0),
     );
   }
   if (Platform.isAndroid) {
