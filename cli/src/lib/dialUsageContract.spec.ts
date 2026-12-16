@@ -199,6 +199,20 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-16-turn-without-end-design.md: written out from it, not from the contract's lists.
+  it('names each stop told by its engine and place: dial_stopped_<claude|codex>_<pane|outside>', () => {
+    const four = ['dial_stopped_claude_pane', 'dial_stopped_claude_outside', 'dial_stopped_codex_pane',
+      'dial_stopped_codex_outside']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_stopped_/.test(m)).sort()).toEqual([...four].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of four) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
   // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
   it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
     const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }
