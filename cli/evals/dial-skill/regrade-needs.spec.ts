@@ -354,6 +354,23 @@ describe('regradeLines', () => {
     for (const i of [1, 2]) expect(JSON.parse(after[i]).line_regraded).toEqual({ grade_sha: GRADE_SHA, at: later, was: { line_ok: 0, score: 3 } })
   })
 
+  // The earlier grader held every card to the case's flag, so it judged no card of this run; the fixed grader holds the
+  // --proceeding one and joins the --waiting one alone. That line is a new input, so the judge reads it.
+  it('a one-card line no earlier grader judged is asked and counted, as a joined line is', async () => {
+    const waiting = notify('Pause cutoff: 48 or 72 h?', ['--waiting'], { id: ID_1 })
+    const faulted = { ...several(0), explanation: { line_ok: 'the ring says --waiting, expected --proceeding', ask_ok: 'It asks for the pick.' } }
+    put('base', [{ row: faulted, calls: [waiting, notify('Pauses a season?', ['--proceeding'], { id: ID_2 })] }])
+    const counts = [{ variant: 'base', rows: 1, calls: 1, skipped: 0, left: {} }]
+
+    expect((await regradeLines(flow, ['base'], { apply: false, at: AT })).arms).toEqual(counts)
+
+    const judge = lineJudge()
+    expect((await regradeLines(flow, ['base'], { apply: true, at: AT, judge, capUsd: 1 })).arms).toEqual(counts)
+    expect(judge.calls).toEqual([['actionable', { ask: VEG_ASK, line: waiting.line }]])
+    expect(rowsOf('base')[0]).toMatchObject({ grade: { line_ok: 1, score: 4 }, explanation: { line_ok: 'Both cards ask.' },
+      line_regraded: { grade_sha: GRADE_SHA, at: AT, was: { line_ok: 0, score: 3 } } })
+  })
+
   it('a two-turn row is rebuilt with its turn 2 from the trace, and one whose turn 2 cannot be paired is left, counted by reason', async () => {
     put('base', [
       { row: several(0, 'answer-one'), calls: [CUTOFF, SEASON], trace: trace([['harness device notify "Pauses set: 72 h, 4 a season, skip."', `shown ${'3a3b3c3d'}`]]) },
