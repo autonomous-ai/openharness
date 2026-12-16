@@ -110,7 +110,9 @@ export function createQuestions({
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)
-      if (!detail?.permission) pending.set(sessionId, { openedAt: Date.now(), text: shaped[0]?.q ?? '' })
+      // A queued question (#5520) is asked while the turn goes on: it does not stop the agent, so no message of the
+      // person's waits behind it.
+      if (!detail?.permission && !detail?.queued) pending.set(sessionId, { openedAt: Date.now(), text: shaped[0]?.q ?? '' })
       showAwaitingAnswer(sessionId)
       const asked = {
         type: 'commander_question',
@@ -121,6 +123,8 @@ export function createQuestions({
         payload: { requestId, questions: shaped, notification: { id: requestId, kind: 'needsYou' },
           // Robot clients need to distinguish a permission notice from an answerable question.
           ...(detail?.permission ? { permission: { dialog: detail.dialog, resolution: 'desktop' } } : {}),
+          // Clients answer it as any question; the dial rings once for the agent's row, not for each next one (#5520).
+          ...(detail?.queued ? { queued: true } : {}),
         },
       }
       heard?.('asked', sessionId, requestId)
@@ -138,7 +142,7 @@ export function createQuestions({
       clients.sendRemote(asked)
       openQuestions.set(sessionId, asked)
       askedRemotely.set(sessionId, asked)
-      console.log(`[question] ${sid(sessionId)} asking the user · question ${(shaped[0]?.q ?? '').length} chars · req=${requestId}`)
+      console.log(`[question] ${sid(sessionId)} asking the user · ${detail?.queued ? 'queued question' : 'question'} ${(shaped[0]?.q ?? '').length} chars · req=${requestId}`)
     },
     // A dialog only the person answers, in the terminal (#5479): said as a question with none to answer, by its kind,
     // a code each client words itself, never the screen's words, which can name the person's accounts. Nothing is

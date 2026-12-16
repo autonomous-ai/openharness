@@ -602,8 +602,9 @@ export interface QuestionWatcherDeps {
   capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
   /** Skip the capture entirely when nobody is listening for [sessionId]'s question — nothing would consume it. */
   hasDevice: (sessionId: string) => boolean
-  /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). */
-  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string }) => void
+  /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
+   *  the turn goes on, which holds no message behind it (#5520). */
+  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true }) => void
   /** A dialog only the person can answer, in the terminal, is on screen (#5479): said once while it stays, by its kind,
    *  and closed as a question is (`onQuestionGone`). */
   onDialog?: (sessionId: string, requestId: string, dialog: PersonDialog) => void
