@@ -181,7 +181,7 @@ describe('dailyDialReview', () => {
   })
 
   it('states the rings\' limit', () => {
-    expect(dailyDialReview([], [], now).limits).toContain('Rings and passing states: each wait and failed turn counts once it settles, up to 30 s after it rang, on that day. Cleared within 5 s means its state ended with nothing of the person between: no answer, tap, voice or Reply from the dial, no prompt of theirs, no window over it, the person not with the agent. A permission prompt answered in the agent\'s own terminal cannot be told and reads as cleared. A failed turn told twice is one ring.')
+    expect(dailyDialReview([], [], now).limits).toContain('Rings and passing states: each wait and failed turn counts once it settles, up to 30 s after it rang, on that day. Cleared within 5 s means its state ended with nothing of the person between: no answer, tap, voice or Reply from the dial, no prompt of theirs, no window over it, the person not with the agent. A permission prompt answered in the agent\'s own terminal, and a prompt typed to an agent no hook of Harness\'s follows (another app\'s list), cannot be told and read as cleared. A failed turn told twice is one ring.')
   })
 
   it('reads the twenty ring names, the team\'s too', () => {
