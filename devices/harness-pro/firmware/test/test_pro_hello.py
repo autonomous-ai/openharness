@@ -103,9 +103,10 @@ assert pairs == [
     ("needs", "v1"),
     ("clock", "v1"),
     ("wake", "v1"),
+    ("glass", "v1"),
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
-# the clock and the wake included, as the Pro's (the Max takes `wake` and ignores it, as `clock`).
+# the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).
 max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
 assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs], max_pairs
 keys = {k for k, _ in pairs}
@@ -113,4 +114,4 @@ for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "se
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock wake, and no round-dial keys; Max hello: the same with board=max")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock wake glass, and no round-dial keys; Max hello: the same with board=max")
