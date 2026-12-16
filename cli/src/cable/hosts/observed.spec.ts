@@ -618,6 +618,17 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, engine: 'codex' })]])
   })
 
+  it('a Codex its daemon serves, the daemon gone mid-turn: nothing, and no read', async () => {
+    const s = midTurn({ engine: 'codex', deps: { served: async (asks) => asks.map((): Served => ({})) } })
+    // Every hook comes from the daemon (100), which the first TUI (90) started in its shell: that shell is any of its
+    // sessions' place, or none once the TUI exits and the daemon is re-parented.
+    s.rows.set(90, row(90, 60, 'codex'))
+    s.rows.set(100, row(100, 90, 'codex', 'codex app-server --listen unix:///tmp/codex.sock --managed-daemon'))
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
   it.each([
     ['its place gone in the same table', (s: MidTurn) => killed(s, 100, 60)],
     ['its place another process by the same pid', async (s: MidTurn) => {
