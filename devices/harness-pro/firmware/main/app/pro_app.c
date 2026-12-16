@@ -111,10 +111,10 @@ static atomic_bool s_asleep, s_force_frame;
 static atomic_bool s_updating, s_painted;   // a firmware image is being written (mirrors pod_ui_updating, readable without the lock); the first frame is out
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
-// The glass's two clocks (pod_wake.h). s_last_activity: the last touch, press or lighting, or a recording or the update
-// under way; the locked minute counts from it. s_change_ms: the last change (noticed()); the 10 minutes to the rest
-// screen count from it. s_locked: the computer locked, its `sleep` come and no `wake`, session end or new session since
-// (#5553).
+// The glass's two clocks (pod_wake.h). s_last_activity: the last touch, press or wake (pro_app_wake, the glass lit or
+// not), or a recording or the update under way; the locked minute counts from it. s_change_ms: the last change
+// (noticed()); the 10 minutes to the rest screen count from it. s_locked: the computer locked, its `sleep` come and no
+// `wake`, session end or new session since (#5553).
 static atomic_uint s_last_activity, s_change_ms;
 static atomic_bool s_locked;
 // The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
@@ -1010,12 +1010,13 @@ void pro_app_wake(pro_wake_t why)
 {
     pro_app_lock();
     noticed();   // a wake by a person, an alert, the update or the unlock, the glass already lit or not
+    // The locked minute counts from here, the glass already lit or not: an alert's banner gets its minute to be seen.
+    // Under the lock that lights it, never from the touch before it went dark.
+    pro_app_bump_activity();
     const bool was = atomic_exchange(&s_asleep, false);
     if (was) {
         span_end(true);
         if (why < PRO_WAKE_KINDS) s_wakes[why]++;
-        // Under the lock that lights it: the locked minute counts from here, never from the touch before it went dark.
-        pro_app_bump_activity();
     }
     pro_app_unlock();
     if (!was) return;
