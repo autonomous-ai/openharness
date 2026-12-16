@@ -167,15 +167,17 @@ authenticated `gcloud`. The hello offers updates (`CABLE_HELLO_OTA=1` in `main/C
 to it: `--dry-run` and the upload refuse while that file does not define `CABLE_HELLO_OTA=1`, as a Max running an image
 whose hello carries no `ota` is never offered a later one and needs a USB reflash. From the repository root:
 
-1. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
+1. Preview: `make upload-max ARGS=--dry-run`, from a clean tree. It reads the `harness-max` key of the shared manifest
    (`harness/esp32/ota/metadata.json`), picks one patch above the higher of it and the highest image in
    `harness/esp32-max/bin/` (`0.1.0` the first time, when there is neither), builds
-   into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
-2. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
+   into this folder's `build-release/` with a throwaway sdkconfig, checks the image, prints the gcloud commands, and
+   records the build for the publish, as the Pro's runbook says (#5524).
+2. Publish: `make upload-max`, from a clean tree. It rebuilds and refuses unless that is the dry run's build, as the
+   Pro's runbook says. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
    merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
    keys are untouched. It aborts if the manifest cannot be read, is not an object, or any other key would change, and
    uploads with a generation precondition (a concurrent publish aborts). An existing .bin with the same size and
-   sha256 is accepted; different bytes abort. Every build embeds its build time, so after an abort that leaves the
+   sha256 is accepted; different bytes abort. After an abort that leaves the
    image uploaded, re-run with `make upload-max ARGS=--no-build`: it publishes `build-release/`'s image as it is, once
    it is the next version. Build nothing in between: a plain `--dry-run` rebuilds `build-release/` as the version above
    the uploaded image, which then stays in `bin/` unpublished. Preview the re-run with `ARGS="--dry-run --no-build"`.

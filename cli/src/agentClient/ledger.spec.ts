@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Ledger, LedgerBusyError, ledgerPath, parseHanded, parsePending, parseStarted, PENDING_WITHIN_MS, ROTATE_BYTES, type Closed, type Pending, type Started, type Told } from './ledger.js'
+import { Ledger, LedgerBusyError, ledgerPath, parsePending, parseStarted, PENDING_WITHIN_MS, ROTATE_BYTES, type Closed, type Pending, type Started, type Told } from './ledger.js'
 
 // Every file opened for writing and every rename, in order; each call passes through (lib/secureState.ts imports
 // node:fs too).
@@ -300,31 +300,22 @@ new Ledger(path, 20000).append(JSON.parse(row))`
   })
 })
 
-describe('a harness handed to the person', () => {
-  it('has no starter from its hand-over on: not its starter\'s child, no depth, until a start newer than the hand-over', () => {
+// Hachi left the product (#5466), and with it its hand-over: what older CLIs wrote for it is read as ordinary lines.
+describe('lines an older CLI wrote for Hachi', () => {
+  it('reads a Handed line as nothing: the harness is still its starter\'s', () => {
     const ledger = fresh()
-    const hachi = { machineId: 'm', agentId: 'hachi' }, kid = { machineId: 'm', agentId: 'kid' }, other = { machineId: 'm2', agentId: 'other' }
-    ledger.append({ ...row('hachi', 'kid', 1, 1), by: { ...row('hachi', 'kid').by, hachi: true } })
-    ledger.append({ ...row('hachi', 'other', 1, 2), child: { ...other, name: 'other' } })
-    expect(ledger.handedAt(kid)).toBeNull()
-    ledger.append({ at: 5, from: hachi, handed: kid })
-    expect(ledger.parentOf(kid)).toBeNull()
-    expect(ledger.depthOf(kid)).toBe(0)
-    expect(ledger.handedAt(kid)).toBe(5)
-    expect(ledger.childrenOf(hachi).map((r) => r.child.agentId)).toEqual(['other'])
-    // Started again by an agent after it was handed over (a new start of the same id): that start counts.
-    ledger.append(row('lead', 'kid', 1, 9))
-    expect(ledger.parentOf(kid)?.by.agentId).toBe('lead')
-    expect(ledger.handedAt(kid)).toBeNull()
+    const lead = { machineId: 'm', agentId: 'lead' }, kid = { machineId: 'm', agentId: 'kid' }
+    ledger.append(row('lead', 'kid', 1, 1))
+    writeFileSync(ledger.path, `${readFileSync(ledger.path, 'utf8')}${JSON.stringify({ at: 2, from: lead, handed: kid })}\n`)
+    expect(ledger.parentOf(kid)?.by).toMatchObject({ agentId: 'lead' })
+    expect(ledger.depthOf(kid)).toBe(1)
+    expect(ledger.childrenOf(lead).map((r) => r.child.agentId)).toEqual(['kid'])
+    expect(ledger.all()).toEqual([row('lead', 'kid', 1, 1)])
   })
 
-  it('reads a starter\'s Hachi mark, and checks every hand-over line it reads', () => {
-    expect(parseStarted(JSON.stringify({ ...row('hachi', 'kid'), by: { ...row('hachi', 'kid').by, hachi: true } }))?.by.hachi).toBe(true)
-    expect(parseStarted(JSON.stringify({ ...row('hachi', 'kid'), by: { ...row('hachi', 'kid').by, hachi: 'yes' } }))?.by).not.toHaveProperty('hachi')
-    for (const bad of [{ at: 'x', from: { machineId: 'm', agentId: 'a' }, handed: { machineId: 'm', agentId: 'b' } }, { at: 1, from: {}, handed: { machineId: 'm', agentId: 'b' } },
-      { at: 1, from: { machineId: 'm', agentId: 'a' } }, null, 'nope']) {
-      expect(parseHanded(JSON.stringify(bad))).toBeNull()
-    }
-    expect(parseHanded('{')).toBeNull()
+  it('reads a starter marked hachi as an ordinary starter, in a started line and a pending one', () => {
+    const by = { machineId: 'm', agentId: 'h', name: 'Hachi', engine: 'claude' }
+    expect(parseStarted(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, child: { machineId: 'm', agentId: 'k', name: 'k' } }))?.by).toEqual(by)
+    expect(parsePending(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, creation: { machineId: 'm', creationId: 'c' } }))?.by).toEqual(by)
   })
 })

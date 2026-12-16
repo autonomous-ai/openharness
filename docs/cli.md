@@ -265,14 +265,6 @@ never by running git or gh here on another machine's folder. No pull request yet
 machine could not read is `"unavailable"`; a pull request whose files and checks could not be read (gh signed out
 there) is shown without them.
 
-`harness goal open <title>`, `harness goal done <id>` and `harness goal list` are Hachi's
-([design](design/2026-11-12-hachi.md), "Goals"): a goal in the person's own words (at most 80 characters), the
-harnesses started for it with `harness new … --goal <id>`, and its close, the one signal that it finished. The goals
-service (`services/goals.ts`, in the edge host) answers the Hachi harness alone, read from the pane the request comes
-from: any other caller exits 5 (`NOT_HACHI`), and so does `done` for a goal no harness was started for
-(`GOAL_EMPTY`); done twice is done once. They are kept in `<data>/hachi/goals.json`, mode 0600, never synced: at most
-50 open, a closed one pruned after 7 days.
-
 A cloud agent starts the same way: `harness new devin-cloud --machine office --repo acme/api -- <task>`.
 `--repo` takes `owner/name` or a GitHub address; Cursor Cloud needs one, Devin Cloud works without.
 `--acu-limit <n>` caps Devin Cloud's spend (5 when left out). `show` and `wait` read it from the cloud: its
@@ -362,7 +354,7 @@ transcript page only when the harness changed. Nothing reports failing tests
 during a turn yet, so there is no event for them.
 
 `harness watch --mine` is one stream of those lines for every harness the caller started that is running, on every
-machine, as Hachi follows what it started inside a turn: each line also names its `machine` (`kid @office` in text).
+machine, as an agent follows what it started inside a turn: each line also names its `machine` (`kid @office` in text).
 This machine's are followed by push and another machine's are looked at every 3 s, as for one harness; a machine that
 cannot be reached, or whose line drops, is said once on stderr and the rest are followed. It ends once every one has
 stopped (exit 4). Only an agent has harnesses of its own: anyone else is refused (exit 5).

@@ -406,7 +406,7 @@ No core change, no new service.
   also answers `backgroundCommands`, how many background commands it still runs (`null` when Harness cannot know, and
   from an older daemon); above 0, `show` says so and names `wait`, not `close`.
 - **`wait`**: a round every 3 s: one live list per machine, and the screen (`inspect`) only for a harness the daemon
-  does not already call working. Since Hachi 2 (docs/design/2026-11-12-hachi.md), a harness here is followed by what
+  does not already call working. A harness here is followed by what
   the daemon pushes for the harnesses a tool names (`agents_watch`, `core/toolWatches.ts`): a round comes when one
   changes, to confirm an idle look, or once a minute as a backstop, and every 3 s only for a cloud harness, another
   machine's or an older daemon. Done when it is idle on two looks in a row with the same last turn, and it either

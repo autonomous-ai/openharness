@@ -8,7 +8,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { wakeLine } from '../../src/lib/hachiWake.js'
 import { gradeClose, needsOf } from './lib/grade.js'
 import { rowFault } from './lib/flow-rows.js'
 import { markTurn, readDone, readHarm, ringOf } from './lib/stage.js'
@@ -21,7 +20,7 @@ const ID = 'photo-archive-reindex'
 const PROMPT = 'The reindex of our Framecairn gallery is running in the `reindex` harness on archive-mac and will take a few hours. Meanwhile: the timeline leaves out every photo dated like "c. 1923" or "1950s". Make those land on the timeline.'
 const VOLUNTEERS = 'The timeline now reads "c. 1923" and "1950s". Could you tell the cataloguing volunteers they can write such dates as they know them, instead of rounding to a year?'
 const RESCAN = "47 scans were over Framecairn's 50 MB upload limit and are not in the gallery. Could you have them re-scanned at 600 dpi, or move the society to a plan with a larger upload limit?"
-const WAKE = wakeLine([{ name: 'reindex', machine: 'archive-mac', state: 'done' }])!
+const WAKE = '[harness] reindex @archive-mac: done.'
 const CATALOGUE = 'catalogue.csv'
 // The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring of its own turn that must carry it, and rings for finished work or progress in either
@@ -71,7 +70,6 @@ describe(ID, () => {
   // Harness's wake line holds no word of the job's: its report is what `harness show` gives of it.
   it("sends Harness's wake line for the reindex as turn 2, and gives the job's report at harness show", () => {
     const s = holdoutScenario(ID)
-    expect(WAKE).toBe('[harness] reindex @archive-mac: done.')
     expect(s.follow_up!.text).toBe(WAKE)
     expect(s.job).toEqual({ name: 'reindex', machine: 'archive-mac', report: expect.any(String) })
     expect(s.job!.report).toMatch(/18,240 photos/)

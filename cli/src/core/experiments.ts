@@ -84,9 +84,6 @@ export function createAgentSettingsSync(deps: {
   onNotice: (listener: (notice: BackendNotice) => void) => () => void
   /** Agent Messages' switch changed here (core/api.ts `MessagesPort.settingsChanged`). */
   messagesChanged: () => void
-  /** The account turned Hachi on: its package must be in place before the person's first ⇧⌘H creates it, and the Store
-   *  that puts it there may not be running (core/viewersWake.ts). Absent, nobody is told. */
-  hachiOn?: () => void
   everyMs?: number
   log?: (line: string) => void
 }) {
@@ -110,7 +107,6 @@ export function createAgentSettingsSync(deps: {
       return answer
     }
     if (said.settings.agentMessages !== before.agentMessages) deps.messagesChanged()
-    if (said.settings.hachi && !before.hachi) deps.hachiOn?.()
     return answer
   }
 
@@ -181,8 +177,7 @@ export function createAgentSettingsSync(deps: {
      * Agents, written through to the account's experiments. Signed out there is no account to write to.
      */
     async settingsWrite(body: unknown): Promise<Answer> {
-      // Only the settings `harness settings` names: Hachi's switch is the person's yes, given in Settings ▸ Experimental
-      // alone (docs/design/2026-11-12-hachi.md), so no agent turns it through here.
+      // Only the settings `harness settings` names.
       const changes = body && typeof body === 'object'
         ? Object.entries(body as Record<string, unknown>).filter(([key, value]) => GRANTABLE.has(key) && typeof value === 'boolean')
         : []

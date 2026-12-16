@@ -20,6 +20,14 @@ static int s_writes;          // blocks written since the log was cleared
 static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
 static int s_record_at;       // the block during whose write a recording opens (1-based; 0: none)
 static bool s_fail_open;
+// The codec calls that put the ES8311 on the I2C bus, and how many of them saw audio_beep_active() false (#5474).
+static int s_codec_calls, s_codec_calls_idle;
+
+static void codec_call(void)
+{
+    s_codec_calls++;
+    if (!audio_beep_active()) s_codec_calls_idle++;
+}
 static es8311_codec_cfg_t s_es8311_cfg;
 static TaskFunction_t s_task_fn;
 
@@ -41,6 +49,7 @@ static void clear(void)
     s_writes = s_fail_write_at = s_record_at = 0;
     s_fail_open = false;
     s_open = false;
+    s_codec_calls = s_codec_calls_idle = 0;
 }
 
 // ---- the stubs ----
@@ -111,12 +120,14 @@ int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *
     (void)fs;
     CHECK(dev == &s_spk_tok);
     note("open");
+    codec_call();
     return s_fail_open ? -1 : ESP_CODEC_DEV_OK;
 }
 int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t dev, int volume)
 {
     CHECK(dev == &s_spk_tok && volume == BEEP_VOLUME);
     note("vol");
+    codec_call();
     return ESP_CODEC_DEV_OK;
 }
 int esp_codec_dev_set_in_gain(esp_codec_dev_handle_t dev, float db_value) { (void)dev; (void)db_value; return 0; }
@@ -125,6 +136,7 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     CHECK(dev == &s_spk_tok && data == s_tone && len > 0 && len <= (int)sizeof s_tone);
     if (!log_ends_with("write")) note("write");
     s_writes++;
+    codec_call();
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;
 }
@@ -133,6 +145,7 @@ int esp_codec_dev_close(esp_codec_dev_handle_t dev)
 {
     CHECK(dev == &s_spk_tok);
     note("close");
+    codec_call();
     return ESP_CODEC_DEV_OK;
 }
 void esp_codec_dev_delete(esp_codec_dev_handle_t dev) { (void)dev; }
@@ -177,34 +190,40 @@ int main(void)
     audio_beep_init();   // once only: a second call leaves the pin alone
     CHECK(!s_log[0]);
 
-    // An ordinary beep: every block written.
+    // An ordinary beep: every block written. audio_beep_active() holds from the open to the close, so the supply's
+    // minute read keeps off the bus, and is false again after (#5474).
     clear();
+    CHECK(!audio_beep_active());
     play_beep();
     CHECK(!strcmp(s_log, BEEP) && s_writes == blocks);
+    CHECK(s_codec_calls == blocks + 3 && s_codec_calls_idle == 0 && !audio_beep_active());
 
     // The open fails: the amplifier is never raised, and the crumb says the beep is over.
     clear();
     s_fail_open = true;
     play_beep();
     CHECK(!strcmp(s_log, "crumb:beep.open open crumb:beep.done"));
+    CHECK(s_codec_calls == 1 && s_codec_calls_idle == 0 && !audio_beep_active());
 
     // A write fails: the amplifier goes off and the codec closes, as after a whole beep.
     clear();
     s_fail_write_at = 3;
     play_beep();
     CHECK(!strcmp(s_log, BEEP) && s_writes == 3);
+    CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
     // A recording opens during the second block: the beep stops at the next block, the amplifier off, the codec closed.
     clear();
     s_record_at = 2;
     play_beep();
     CHECK(!strcmp(s_log, BEEP) && s_writes == 2);
+    CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
     // A recording already open: nothing at all, not even a crumb.
     clear();
     s_open = true;
     play_beep();
-    CHECK(!s_log[0] && s_writes == 0);
+    CHECK(!s_log[0] && s_writes == 0 && !audio_beep_active());
 
     printf("test_audio_beep: %d checks ok\n", checks);
     return 0;
