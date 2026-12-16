@@ -45,7 +45,7 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -170,6 +170,7 @@ void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
 }
+void pro_app_unlock_wake(void) { add(EV_WAKE, NULL); }
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
@@ -2651,6 +2652,37 @@ static void clock_drop_names_the_field(void)
     CHECK(log_count == 0);
 }
 
+// The computer unlocked (#5553): the hello offers `wake`, and the daemon's `wake` reaches pro_app once a session is up,
+// with no reply. Before the welcome, or after the session ended, it is counted as unknown, as any frame.
+static void hello_says_wake(void)
+{
+    cJSON *hello = a_hello();
+    const cJSON *wake = cJSON_GetObjectItemCaseSensitive(hello, "wake");
+    CHECK(cJSON_IsString(wake) && !strcmp(wake->valuestring, "v1"));
+    cJSON_Delete(hello);
+}
+
+static void wake_in(void)
+{
+    if (pro_cable_connected()) end_session();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && unknown1 == unknown0 + 1 && bad1 == bad0);
+    welcome();
+    reset();
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 1 && evs[0].kind == EV_WAKE && nsent == 0 && unknown1 == unknown0 && bad1 == bad0);
+    end_session();
+    reset();
+    feed("{\"t\":\"wake\"}");
+    CHECK(nev == 0 && nsent == 0);
+}
+
 // Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
 static void hello_names_its_board(void)
 {
@@ -2971,6 +3003,8 @@ int main(void)
     clock_frame_reaches_the_model();
     clock_drop_names_the_field();
     hello_names_its_board();
+    hello_says_wake();
+    wake_in();
     needs_text_in();
     clarify_result_in();
     toast_in();
