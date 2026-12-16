@@ -223,6 +223,26 @@ describe('the computer unlocked (#5553)', () => {
       expect(said()).toEqual(['cable: unlock wake · pros=1', 'cable: unlock wake · pros=1'])
     } finally { vi.useRealTimers(); await f.fleet.stop() }
   })
+
+  it('wakes again at once after the clock is set back', async () => {
+    const f = fixture()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, old] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      const wakes = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)
+      const at = Date.now()
+      await f.fleet.wake()
+      // A minute back, as a time sync or a person setting the clock does: the last wake is "in the future", not recent.
+      vi.setSystemTime(at - 60_000)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([2, 0])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
 })
 
 describe('USB dial fleet', () => {
