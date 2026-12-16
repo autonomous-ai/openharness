@@ -1,3 +1,4 @@
+import { win32 } from 'node:path'
 import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { argvTokens, commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
@@ -42,11 +43,18 @@ const PWSH_RUNS = ['command', 'file', 'encodedcommand', 'commandwithargs', 'ec',
 const PWSH_VALUES = new Set(['executionpolicy', 'ep', 'ex', 'exec', 'workingdirectory', 'wd', 'windowstyle', 'w',
   'configurationname', 'settingsfile'])
 
-/** A command line's words after its program, which Windows may name unquoted with a space in it (`C:\Program Files\…`). */
+/** A command line's words after its program, which Windows may name unquoted with a space in it (`C:\Program Files\…`)
+ *  and its table by its image alone (`pwsh.exe`): the line is read past the first word that ends in that file name. */
 function wordsAfterProgram(row: PlaceRow): string[] {
-  const line = row.args.trim(), program = commandOf(row)
+  const line = row.args.trim(), name = win32.basename(commandOf(row)).toLowerCase(), lower = line.toLowerCase()
+  let end = -1
+  // An empty name would be found at every index, the line's end again and again.
+  for (let at = name ? lower.indexOf(name) : -1; at >= 0 && end < 0; at = lower.indexOf(name, at + 1)) {
+    const after = at + name.length
+    if ((at === 0 || /[\\/-]/.test(line[at - 1]!)) && (after === line.length || /\s/.test(line[after]!))) end = after
+  }
   const rest = line.startsWith('"') ? line.slice(line.indexOf('"', 1) + 1)
-    : line.toLowerCase().startsWith(program.toLowerCase()) ? line.slice(program.length) : line.replace(/^\S+/, '')
+    : end >= 0 ? line.slice(end) : line.replace(/^\S+/, '')
   return argvTokens(rest)
 }
 

@@ -106,6 +106,7 @@ describe('enginePlace', () => {
     // A process may be named anything: a name an object holds by its prototype is no shell.
     ['a program named constructor', '/usr/local/bin/constructor', '/usr/local/bin/constructor'],
     ['a program named __proto__', '/usr/local/bin/__proto__', '/usr/local/bin/__proto__'],
+    ['a process with no name', '', 'run'],
   ])('%s: none', (_, executable, args) => {
     const parent = row(200, 100, executable, args)
     expect(enginePlace(300, table(terminal, parent, row(300, 200, 'claude')), 'claude')).toBeUndefined()
