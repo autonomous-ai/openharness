@@ -268,19 +268,29 @@ describe('readCodexFailure', () => {
     return f
   }
   const failureOpts = (extra: object = {}) => opts({ maxBytes: TURN_OPEN_MAX_BYTES, ...extra })
+  /** Where the record after [lines] starts in the file write() makes. */
+  const offsetAfter = (lines: string[]) => Buffer.byteLength(lines.map((line) => `${line}\n`).join(''))
 
   it.each([
     ['capacity', CAPACITY, 'server_overloaded'],
     ['a usage limit', USAGE, 'usage_limit_exceeded'],
-  ])('a turn that ended on %s: its message', async (_name, message, kind) => {
+  ])('a turn that ended on %s: its message, its turn its record\'s offset when it names none', async (_name, message, kind) => {
     const f = write('r.jsonl', [event('task_started'), failed(message, kind), event('token_count')])
-    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message })
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message, turn: offsetAfter([event('task_started')]) })
+  })
+
+  // Codex 0.145 and later name the turn on its task_complete (normalizer.ts codexTaskError): the observed source tells
+  // each failed turn once by it (#5547).
+  it('a failed end that names its turn: that turn id', async () => {
+    const named = event('task_complete', { turn_id: 'turn-7', last_agent_message: null, error: { message: CAPACITY } })
+    const f = write('r.jsonl', [event('task_started'), named])
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: CAPACITY, turn: 'turn-7' })
   })
 
   // Its words come tagged, so a failure whose words are a doubt's word is still that failure.
   it.each(['outside', 'unread', 'late'])('a turn that ended on the words %s: those words', async (message) => {
     const f = write('r.jsonl', [event('task_started'), failed(message, 'other')])
-    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message })
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message, turn: offsetAfter([event('task_started')]) })
   })
 
   it('a clean end, an abort, and a new turn\'s start after a failure: null', async () => {
