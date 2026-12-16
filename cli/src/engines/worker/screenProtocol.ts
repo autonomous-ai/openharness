@@ -45,9 +45,10 @@ function questionView(value: unknown): value is PaneView {
 }
 
 // A queued question's words go to every device and its key is pressed in the pane (#5520): short, one line of
-// printable text, and only the closed list's keys.
-const QUEUED_TEXT = 4_096, QUEUED_OPTIONS = 9, QUEUED_SUBMITTED = 16, QUEUED_OF = 99
-const queuedText = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= QUEUED_TEXT
+// printable text, and only the closed list's keys. An engine's reader takes these bounds too, so one past them reads
+// as no block rather than refusing the whole screen.
+export const QUEUED_TEXT = 4_096, QUEUED_OPTIONS = 9, QUEUED_SUBMITTED = 16, QUEUED_OF = 99
+export const queuedText = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= QUEUED_TEXT
   && !/[\x00-\x1f\x7f-\x9f]/.test(value)
 const queuedTexts = (value: unknown, max: number) => Array.isArray(value) && value.length <= max && value.every(queuedText)
 const queuedKey = (value: unknown) => value === null || QUEUED_KEYS.includes(value as QueuedKey)

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QueuedReading } from '../facets/screen.js'
 import { stripAnsi } from '../kit/questionPane.js'
+import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SUBMITTED, QUEUED_TEXT } from '../worker/screenProtocol.js'
 import { isQueuedView, readQueued } from './asyncQuestions.js'
 import { composerState } from './composer.js'
 import { paneModal, questionPane, screen } from './screen.js'
@@ -244,8 +245,34 @@ describe('a question queued while Codex works (#5520)', () => {
     expect(readQueued(capture)?.view).toMatchObject({ title: 'Use [secret]?', options: ['Postgres', '[secret]', 'MySQL', 'Other'] })
   })
 
-  it('reads nothing past the bounds the core takes: 17 submitted titles', () => {
-    const capture = plain('answered-0.175.0-100x30').replace(`  ↳ > ${DB}`, Array(17).fill(`  ↳ > ${DB}`).join('\n'))
-    expect(readQueued(capture)).toBeUndefined()
+  describe('the bounds the core takes (engines/worker/screenProtocol.ts)', () => {
+    const titles = (count: number) => bare('answered-0.175.0-100x30').replace(`  ↳ > ${DB}`, Array(count).fill(`  ↳ > ${DB}`).join('\n'))
+    const options = (count: number) => bare('opened-0.175.0-100x30').replace(/ {2}› 1\. Postgres\n(?: {4}\d\. .*\n)+/,
+      Array.from({ length: count }, (_, i) => `  ${i ? ' ' : '›'} ${i + 1}. Option ${i + 1}\n`).join(''))
+    const titled = (title: string) => bare('opened-0.175.0-100x30').replace(`  ${DB}\n`, `  ${title}\n`)
+    const counted = (k: number, n: number) => bare('opened-1-of-2-0.175.0-100x30').replace('  1 of 2\n', `  ${k} of ${n}\n`)
+
+    it('reads them up to the bounds', () => {
+      expect(readQueued(titles(QUEUED_SUBMITTED))).toEqual(submitted(...Array<string>(QUEUED_SUBMITTED).fill(DB)))
+      expect(readQueued(options(QUEUED_OPTIONS))?.view?.options).toHaveLength(QUEUED_OPTIONS)
+      expect(readQueued(titled('x'.repeat(QUEUED_TEXT)))?.view?.title).toHaveLength(QUEUED_TEXT)
+      expect(readQueued(counted(QUEUED_OF, QUEUED_OF))?.view?.of).toEqual({ k: QUEUED_OF, n: QUEUED_OF })
+    })
+
+    it.each([
+      ['submitted titles', () => titles(QUEUED_SUBMITTED + 1)],
+      ['options', () => options(QUEUED_OPTIONS + 1)],
+      ['a title\'s characters', () => titled('x'.repeat(QUEUED_TEXT + 1))],
+      ['an option\'s characters', () => bare('opened-0.175.0-100x30').replace('2. SQLite', `2. ${'x'.repeat(QUEUED_TEXT + 1)}`)],
+      ['the questions counted', () => counted(1, QUEUED_OF + 1)],
+      ['the place counted', () => counted(3, 2)],
+      ['a place before the first', () => counted(0, 2)],
+    ])('reads nothing one past them: %s', (_name, capture) => {
+      expect(readQueued(capture())).toBeUndefined()
+    })
+
+    it('reads nothing with a control character in a title', () => {
+      expect(readQueued(titled('Ship\u0007 it?'))).toBeUndefined()
+    })
   })
 })

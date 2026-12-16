@@ -3,6 +3,7 @@ import type { QueuedKey } from '../facets/questionControl.js'
 import { locateQuestionPane, parseRow, stripAnsi } from '../kit/questionPane.js'
 import { QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 import { maskSecrets } from '../../lib/secretMask.js'
+import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SUBMITTED, queuedText } from '../worker/screenProtocol.js'
 
 /**
  * A question Codex queues under its working line while the turn goes on (`request_user_input_async`, #5520), as its
@@ -43,10 +44,6 @@ const VIEW_SEGMENTS = /\b(?:skip|main prompt|next question|prev question)\b/
 /** Codex draws a key as `⇧←` on macOS and `shift+←` or `shift + ←` elsewhere; a remapped key reads as none. */
 const SHIFT_LEFT = /^(?:⇧|shift ?\+ ?)←$/
 const SHIFT_RIGHT = /^(?:⇧|shift ?\+ ?)→$/
-
-// What the core takes of a reading (engines/worker/screenProtocol.ts): one past it would refuse the whole screen, so
-// the reader reads no block instead.
-const TEXT_MAX = 4_096, OPTIONS_MAX = 9, SUBMITTED_MAX = 16, OF_MAX = 99
 
 /** The labels Codex draws its options with: a description after two spaces is not the label. */
 export function withCodexLabels(view: PaneView): PaneView {
@@ -101,8 +98,8 @@ export function readQueued(capture: string): QueuedReading | undefined {
     } else return undefined
   }
   const texts = [...reading.view ? [reading.view.title, ...reading.view.options] : [], ...reading.submitted]
-  if (!texts.every((text) => text.length >= 1 && text.length <= TEXT_MAX && !/[\x00-\x1f\x7f-\x9f]/.test(text))
-    || reading.submitted.length > SUBMITTED_MAX || (reading.line && reading.view)) return undefined
+  // What the core takes of a reading: one past it would refuse the whole screen, so the reader reads no block instead.
+  if (!texts.every(queuedText) || reading.submitted.length > QUEUED_SUBMITTED || (reading.line && reading.view)) return undefined
   return reading.line || reading.message || reading.view || reading.submitted.length ? reading : undefined
 }
 
@@ -128,9 +125,9 @@ function openedView(capture: string, lines: string[], top: number, footer: numbe
   const found = locateQuestionPane(capture)
   const view = withCodexLabels(found?.view ?? null)
   if (i !== footer || !found || found.at !== footer || view?.kind !== 'question' || view.partial
-    || view.rows.length !== rows || rows > OPTIONS_MAX) return undefined
+    || view.rows.length !== rows || rows > QUEUED_OPTIONS) return undefined
   const counted = of && { k: Number(of[1]), n: Number(of[2]) }
-  if (counted && (counted.k < 1 || counted.k > counted.n || counted.n > OF_MAX)) return undefined
+  if (counted && (counted.k < 1 || counted.k > counted.n || counted.n > QUEUED_OF)) return undefined
   const prompt = lines[footer].trim().split(/\s{2,}/).map((part) => /^(\S.*?) main prompt$/.exec(part)).find(Boolean)
   return {
     title: shaped(title.join(' ')),
