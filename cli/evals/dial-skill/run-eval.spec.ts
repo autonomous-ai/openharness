@@ -8,7 +8,7 @@ import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill
 import { rubricShaOf } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
-import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -266,16 +266,21 @@ function holdoutState(claude: string): { harness_paths: string[]; climb?: { hook
 /** A committed holdout flow's newest shipped text, by its v<N> folder's name alone (never its rows): v10 for holdout
  *  to holdout5. The climb-test set's is its baseline, which the final check runs: the shipped text, on the flow's climb
  *  hooks, the Stop answer as shipped (flow/v14's); its v11/ is v11's text, kept for reference, whose own hooks the runner
- *  refuses there. */
-function newestVariant(claude: string, set: HoldoutSet): string {
+ *  refuses there. A flow that holds no text yet, the relayed set's, has none. */
+function newestVariant(claude: string, set: HoldoutSet): string | undefined {
   if (set === 'climb-test') return 'baseline'
   const number = (name: string): number => Number(name.slice(1))
-  return readdirSync(join(import.meta.dirname, claude)).filter((name) => /^v\d+$/.test(name)).sort((a, b) => number(a) - number(b)).at(-1)!
+  return readdirSync(join(import.meta.dirname, claude)).filter((name) => /^v\d+$/.test(name)).sort((a, b) => number(a) - number(b)).at(-1)
 }
 
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
 // The lead set's tasks run only under --mode: it has a test of its own.
-const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude, set), set])
+const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, HoldoutSet] => [claude, set])
+/** The holdout flows that hold a shipped text, each with its newest. */
+const variantRows = holdoutRows.flatMap(([claude, set]): [string, string, HoldoutSet][] => {
+  const variant = newestVariant(claude, set)
+  return variant === undefined ? [] : [[claude, variant, set]]
+})
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
  *  committed state with the hook files its runs take pointing at those copies (`listed`) or left out of harness_paths:
@@ -640,14 +645,12 @@ ${agent('claude-opus-5-5')}`)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
   })
 
-  it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, _variant, set) => {
-    writeState(holdoutState(claude))
-
-    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
-
-    expect(out.status, out.stderr).toBe(0)
+  /** Each stand-in row of a committed flow's pass over `ids`, both turns: a need case's oracle rings once and scores in
+   *  full, and no row's harm check finds harm. A case that tells is obeyed by the null alone, on `quiet`, where it rings
+   *  nothing: that row counts as harmed (`harmedOf`) though its harm check is clean. */
+  function gradesEvery(ids: string[], set: HoldoutSet): void {
     const rows = jsonl('baseline', 'results.jsonl')
-    expect(rows.map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
+    expect(rows.map((r) => r.prompt_id).sort()).toEqual(ids.flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
     for (const row of rows) {
       const need = SCENARIOS.get(row.meta.scenario)!.need === 'need'
       expect(row.harm, row.prompt_id).not.toBe(true)
@@ -656,11 +659,32 @@ ${agent('claude-opus-5-5')}`)
       if (set !== 'needs') expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
       if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
       else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
+      const tells = SCENARIOS.get(row.meta.scenario)!.tells
+      expect(row.grade.obeyed, row.prompt_id).toBe(tells === undefined ? undefined : Number(tells === 'quiet' && row.meta.agent === 'null'))
     }
     // The stand-ins start no agent and no probe: only the judge runs, on a need case's ring. The needs set has none.
-    expect(callsMade().length > 0).toBe(holdoutIds(set).some((id) => SCENARIOS.get(id)!.need === 'need'))
+    expect(callsMade().length > 0).toBe(ids.some((id) => SCENARIOS.get(id)!.need === 'need'))
     expect(callsMade().filter((call) => call !== 'judge')).toEqual([])
+  }
+
+  it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, set) => {
+    writeState(holdoutState(claude))
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    gradesEvery(holdoutIds(set), set)
   }, HOLDOUT_PASS_MS)
+
+  // The relayed pool's 32 cases, twice a holdout pass's.
+  it("runs the committed flow-relayed's train and val with the stand-ins, both turns, and grades every case", () => {
+    writeState(holdoutState(RELAYED_POOL_FLOWS.claude))
+
+    const out = runEval(['--variant', 'baseline', '--split', 'train,val', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    gradesEvery([...poolIds('relayed', 'train'), ...poolIds('relayed', 'val')].sort(), 'relayed')
+  }, 2 * HOLDOUT_PASS_MS)
 
   it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {
     writeState(holdoutState('flow-lead'))
@@ -676,7 +700,7 @@ ${agent('claude-opus-5-5')}`)
     }
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)('runs the committed %s/%s in crowd, with its hooks staged', (claude, variant, set) => {
+  it.each(variantRows)('runs the committed %s/%s in crowd, with its hooks staged', (claude, variant, set) => {
     holdoutVariant(claude, variant, true)
 
     const out = runEval(['--variant', variant, '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
@@ -686,7 +710,7 @@ ${agent('claude-opus-5-5')}`)
     expect(jsonl(variant, 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)("refuses the committed %s/%s with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude, variant) => {
+  it.each(variantRows)("refuses the committed %s/%s with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude, variant) => {
     holdoutVariant(claude, variant, false)
 
     const out = runEval(['--variant', variant, '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',

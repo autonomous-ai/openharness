@@ -1439,7 +1439,7 @@ static void pod_model_test_host_names(void) {
                               {"tmux", "tmux"}, {"kitty", "kitty"}, {"wezterm", "WezTerm"}, {"ghostty", "Ghostty"},
                               {"cmux", "cmux"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
                               {"warp", "Warp"}, {"claude", "Claude"}, {"codex", "ChatGPT"}, {"opencode", "opencode"},
-                              {"harness", "Harness"}};
+                              {"harness", "Tim"}};
     for (unsigned i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
         char want[48];
         snprintf(want, sizeof want, "See it in %s", pairs[i][1]);

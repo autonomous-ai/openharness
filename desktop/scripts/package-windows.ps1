@@ -3,9 +3,11 @@
   Package a stamped Flutter Windows Release bundle in the per-user install shape.
 
 .DESCRIPTION
-  The zip contains Harness.exe, Harness.ico, current, and the complete
-  app\<version>\ bundle. Only the first-frame .started marker is omitted from
-  the owned staging copy; the source bundle is never changed.
+  The zip contains Tim.exe (the launcher), Tim.ico, current, and the complete
+  app\<version>\ bundle: Tim's shape, the only one Tim's updater takes. The bridge
+  release's Harness-shaped copy for the old keys is made at upload, from the signed
+  zip (upload-desktop-windows.sh --bridge). Only the first-frame .started marker is
+  omitted from the owned staging copy; the source bundle is never changed.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Version,
@@ -49,8 +51,8 @@ try {
       throw "staged app is missing $required"
     }
   }
-  Copy-Item -LiteralPath $Launcher -Destination (Join-Path $stage 'Harness.exe')
-  Copy-Item -LiteralPath $icon -Destination (Join-Path $stage 'Harness.ico')
+  Copy-Item -LiteralPath $Launcher -Destination (Join-Path $stage 'Tim.exe')
+  Copy-Item -LiteralPath $icon -Destination (Join-Path $stage 'Tim.ico')
   [System.IO.File]::WriteAllText((Join-Path $stage 'current'), "$Version`r`n", (New-Object System.Text.UTF8Encoding($false)))
 
   Add-Type -AssemblyName System.IO.Compression

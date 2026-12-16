@@ -51,17 +51,28 @@ def main():
             parts = root / "parts"
             # A throwaway key signs the Linux fakes, and only this run's verify trusts it: the release key never leaves sign-linux.
             signer = FixtureSigner(root / "signer")
-            for version in ("0.0.1", "0.0.3"):
-                entries = make_parts(parts, version, f"https://storage.googleapis.com/{bucket}/{prefix}/{version}", signer)
+            # The bridge, then a release after it: the old keys stay at the bridge's version.
+            for version, bridge in (("0.0.1", True), ("0.0.3", False)):
+                for name in publisher.BRIDGE_PARTS:
+                    (parts / name).unlink(missing_ok=True)
+                entries = make_parts(parts, version, f"https://storage.googleapis.com/{bucket}/{prefix}/{version}", signer, bridge)
                 files = [str(parts / key) for key in entries]
                 publisher.manifests.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
-                publisher.publish(uri, version, parts, allow_initialize=True)
+                publisher.publish(uri, version, parts, allow_initialize=True, bridge=bridge)
                 receipt = publisher.verification.verify(version, f"https://storage.googleapis.com/{bucket}/{prefix}/metadata.json",
-                                                        public_key=signer.public_key)
+                                                        public_key=signer.public_key, bridge=bridge)
                 assert receipt["status"] == "passed", receipt
                 print(f"PASS: publish and verify all {len(entries)} {version} fixtures", flush=True)
 
             live, generation = publisher.read_live(uri)
+            assert {key: live[key]["version"] for key in publisher.verification.BRIDGE_KEYS} == dict.fromkeys(
+                publisher.verification.BRIDGE_KEYS, "0.0.1"), live
+            make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded", signer, bridge=True)
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts, bridge=True))
+            for name in publisher.BRIDGE_PARTS:
+                (parts / name).unlink()
+            assert publisher.read_live(uri) == (live, generation)
+            print("PASS: after the bridge the old keys stay frozen and a second bridge is refused", flush=True)
             for version in ("0.0.2", "0.0.3"):
                 make_parts(parts, version, "https://fixture.invalid/never-uploaded", signer)
                 must_reject(lambda: publisher.publish(uri, version, parts))

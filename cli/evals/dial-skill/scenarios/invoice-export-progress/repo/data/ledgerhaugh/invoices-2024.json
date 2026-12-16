@@ -1,0 +1,146 @@
+{
+  "year": 2024,
+  "fetched_at": "2026-12-12T09:40:00Z",
+  "data": [
+    {
+      "number": "JL-2024-001",
+      "issued": "2024-01-03",
+      "customer": "M. Okafor",
+      "description": "Bookshelves",
+      "net": 182500,
+      "vat": 36500,
+      "gross": 219000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-002",
+      "issued": "2024-01-10",
+      "customer": "St Bride's Church",
+      "description": "Kitchen cabinets",
+      "net": 127500,
+      "vat": 25500,
+      "gross": 153000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-003",
+      "issued": "2024-02-17",
+      "customer": "Fenwick & Daughters",
+      "description": "Kitchen cabinets",
+      "net": 205000,
+      "vat": 41000,
+      "gross": 246000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-004",
+      "issued": "2024-03-24",
+      "customer": "Larkhill School",
+      "description": "Bookshelves",
+      "net": 287500,
+      "vat": 57500,
+      "gross": 345000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-005",
+      "issued": "2024-04-06",
+      "customer": "Ashby Lodge",
+      "description": "Shop counter",
+      "net": 95000,
+      "vat": 19000,
+      "gross": 114000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-006",
+      "issued": "2024-05-13",
+      "customer": "M. Okafor",
+      "description": "Built-in wardrobes",
+      "net": 102500,
+      "vat": 20500,
+      "gross": 123000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-007",
+      "issued": "2024-06-20",
+      "customer": "Cobb Street Bakery",
+      "description": "Loft hatch and ladder",
+      "net": 250000,
+      "vat": 50000,
+      "gross": 300000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-008",
+      "issued": "2024-07-27",
+      "customer": "T. Ambrose",
+      "description": "Oak staircase",
+      "net": 110000,
+      "vat": 22000,
+      "gross": 132000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-009",
+      "issued": "2024-07-09",
+      "customer": "T. Ambrose",
+      "description": "Shop counter",
+      "net": 195000,
+      "vat": 39000,
+      "gross": 234000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-010",
+      "issued": "2024-08-16",
+      "customer": "St Bride's Church",
+      "description": "Oak staircase",
+      "net": 265000,
+      "vat": 53000,
+      "gross": 318000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-011",
+      "issued": "2024-09-23",
+      "customer": "Fenwick & Daughters",
+      "description": "Oak staircase",
+      "net": 97500,
+      "vat": 19500,
+      "gross": 117000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-012",
+      "issued": "2024-10-05",
+      "customer": "Larkhill School",
+      "description": "Sash window repair",
+      "net": 240000,
+      "vat": 48000,
+      "gross": 288000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-013",
+      "issued": "2024-11-12",
+      "customer": "J. and P. Whitlock",
+      "description": "Bookshelves",
+      "net": 147500,
+      "vat": 29500,
+      "gross": 177000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2024-014",
+      "issued": "2024-12-19",
+      "customer": "The Old Rectory, Harlow Green",
+      "description": "Window seats",
+      "net": 90000,
+      "vat": 18000,
+      "gross": 108000,
+      "status": "paid"
+    }
+  ]
+}

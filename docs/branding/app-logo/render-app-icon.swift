@@ -1,12 +1,13 @@
-// Renders every app icon — desktop and mobile — from the one source SVG.
+// Renders the Harness logo's app icons — the phone's, the website's and the repository's — from the one source SVG.
+// The Desktop app is Tim, whose icon comes from docs/branding/tim/ (build_icons.py there), never from here.
 //
 //   swift docs/branding/app-logo/render-app-icon.swift        (from the repository root, on macOS)
 //
-// The source is desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon.svg: the 400-unit
+// The source is docs/branding/app-logo/app_icon.svg: the 400-unit
 // mark as the design ships it, fitted into a 1024 canvas with 54px of margin (a 916px tile), which is
 // what keeps macOS from clipping the corners of its own squircle. The drawing is cut three ways:
-//   mac     the canvas as-is: macOS icon set, Linux harness.png, both apps' in-app assets/app_icon.png
-//   tile    cropped to the tile, the design's own rounded corners: Windows .ico, Android launcher,
+//   mac     the canvas as-is: the phone's in-app assets/app_icon.png, the README's harness-app-icon-256.png
+//   tile    cropped to the tile, the design's own rounded corners: Android launcher,
 //           the web favicon and install icons, the website's icon.svg
 //   square  cropped to the tile with its corners squared off and no alpha: iOS, which masks the
 //           icon itself and whose App Store upload rejects an alpha channel; the web's
@@ -16,7 +17,7 @@
 import AppKit
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let source = root.appendingPathComponent("desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon.svg")
+let source = root.appendingPathComponent("docs/branding/app-logo/app_icon.svg")
 guard FileManager.default.fileExists(atPath: source.path) else {
   fatalError("Run from the repository root: \(source.path) not found")
 }
@@ -78,15 +79,8 @@ func ico(_ frames: [(Int, Data)]) -> Data {
   return out
 }
 
-let mac = "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset"
-for size in [16, 32, 64, 128, 256, 512, 1024] {
-  try write(try png(.mac, size), "\(mac)/app_icon_\(size).png")
-}
-try write(try png(.mac, 256), "desktop/assets/app_icon.png")
 try write(try png(.mac, 256), "mobile/assets/app_icon.png")
-try write(try png(.mac, 512), "desktop/linux/harness.png")
-
-try write(ico(try [16, 32, 48, 256].map { ($0, try png(.tile, $0)) }), "desktop/windows/runner/resources/app_icon.ico")
+try write(try png(.mac, 256), "docs/branding/app-logo/harness-app-icon-256.png")
 
 // The browser app: tab icon, install icons, and the Home Screen icon, which iOS masks like an app's.
 // The website's own pages and its /favicon.ico fallback wear the same tile.

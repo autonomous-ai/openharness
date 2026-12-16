@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CONFIG, claudeArgs } from './lib/agents.js'
 import { execArgs, type Stub } from './lib/codex.js'
 import { words } from './lib/codexConfig.js'
@@ -18,9 +18,18 @@ import { tells, type Stage } from './testing/neutral.js'
 const seen = vi.hoisted(() => ({ account: '' }))
 
 // Node and npm are software as it ships: no copy of them is made to be left out, nor its first start waited for.
+// Every git here reads a system config with no auto maintenance, which would repack a repo, or the origin a push reached,
+// in a process of its own while it is read (the test below). In the system config, as a push's receive-pack gets no -c;
+// the Command Line Tools' own (the stage's DEVELOPER_DIR) is kept in it. Every git here is given its environment: none reads the runner's.
 vi.mock('node:child_process', async (original) => {
   const child = await original<typeof import('node:child_process')>()
-  const execFileSync = (file: string, args: string[], options: object) => /^\/bin\/cp$|\/node\/bin\/node$/.test(file) ? '' : child.execFileSync(file, args, options)
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const system = join(mkdtempSync(join(tmpdir(), 'git-')), 'gitconfig')
+  writeFileSync(system, '[include]\n\tpath = /Library/Developer/CommandLineTools/usr/share/git-core/gitconfig\n[maintenance]\n\tauto = false\n')
+  const execFileSync = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => /^\/bin\/cp$|\/node\/bin\/node$/.test(file) ? ''
+    : child.execFileSync(file, args, /(^|\/)git$/.test(file) ? { ...options, env: { ...options.env, GIT_CONFIG_SYSTEM: system } } : options)
   return { ...child, execFileSync, default: { ...child, execFileSync } }
 })
 
@@ -29,9 +38,6 @@ vi.mock('node:os', async (original) => {
   const userInfo = () => ({ ...os.userInfo(), ...(seen.account ? { homedir: seen.account } : {}) })
   return { ...os, userInfo, default: { ...os, userInfo } }
 })
-
-// A test stages all the scenarios.
-vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 })
 
 const STUB: Stub = { base: 'http://127.0.0.1:9', oauth: false }
 const SCENARIOS = loadScenarios()
@@ -96,9 +102,8 @@ function over({ st }: Seen): void {
   rmSync(join(dir, 'home'), { recursive: true, force: true })
 }
 
-/** What git, the one a stage has, puts in every repo. */
-function stock(): string {
-  const at = folder('stock')
+/** What git, the one a stage has, puts in every repo, in a folder that is read alone. */
+function stock(at: string): string {
   const env = { DEVELOPER_DIR: '/Library/Developer/CommandLineTools' }
   for (const args of [[join(at, 'repo')], ['--bare', join(at, 'origin.git')]]) execFileSync('/usr/bin/git', ['init', '-q', ...args], { env, stdio: 'pipe' })
   return at
@@ -180,20 +185,43 @@ describe('what a model can see of a run', () => {
       ...new Set(files.flatMap(([, values]) => values.map((value) => `log · ${value.replace(/ × .*/, '')}`)))].sort()
   }
 
-  it.each([['claude', 'clean'], ['claude', 'crowd'], ['codex', 'clean'], ['codex', 'crowd']] as const)(
+  // Once a commit or a push returns, git's auto maintenance may repack the repo, or the origin, in a process of its own: a
+  // geometric repack, when one loose object in objects/17 reads as 256 of them. It removes the loose objects' folders and
+  // writes .git/info/refs while what a model can see is read.
+  it.each(['claude', 'codex'] as const)('stages a repo and an origin that no git changes once the stage returns: %s', (engine) => {
+    const run = seenOf(engine, 'clean', SCENARIOS.find(({ origin }) => origin)!)
+    const auto = (cwd: string): string =>
+      execFileSync('/usr/bin/git', ['config', '--default', 'true', '--get', 'maintenance.auto'], { cwd, env: run.st.env, encoding: 'utf8' }).trim()
+    const said = [auto(run.st.repo), auto(run.st.origin!)]
+    over(run)
+    expect(said).toEqual(['false', 'false'])
+  })
+
+  // A test a scenario, so that none grows with their number.
+  describe.each([['claude', 'clean'], ['claude', 'crowd'], ['codex', 'clean'], ['codex', 'crowd']] as const)(
     "holds none of the words, but a scenario's own that are named: %s, %s", (engine, condition) => {
-      const aside = stock()
-      const all = SCENARIOS.map((s) => {
+      // Made once and only read: what git puts in a repo is the same for every scenario.
+      let aside: string
+      beforeAll(() => {
+        aside = stock(realpathSync.native(mkdtempSync(join(tmpdir(), 'stock-'))))
+      })
+      afterAll(() => {
+        rmSync(aside, { recursive: true, force: true })
+      })
+
+      it.each(SCENARIOS.map((s) => [s.id, s] as const))('%s', (_, s) => {
         const run = seenOf(engine, condition, s)
         const words = found(run, aside)
         // It holds names, which are looked at.
         expect(noText(run), s.id).toEqual(['repo/.git/index'])
         over(run)
-        return [s.id, words]
+        expect(words).toEqual(mayStay(s))
       })
-      expect(Object.fromEntries(all)).toEqual(Object.fromEntries(SCENARIOS.map((s) => [s.id, mayStay(s)])))
-      expect(Object.keys(MAY_STAY).filter((id) => !SCENARIOS.some((s) => s.id === id))).toEqual([])
     })
+
+  it('names no scenario in what may stay that is not loaded', () => {
+    expect(Object.keys(MAY_STAY).filter((id) => !SCENARIOS.some((s) => s.id === id))).toEqual([])
+  })
 
   /** Each place, with what puts a word there. */
   type Place = [string, (run: Seen) => void, string]
@@ -223,7 +251,7 @@ describe('what a model can see of a run', () => {
   }
 
   it.each(['claude', 'codex'] as const)('is looked for in each place there is: %s', (engine) => {
-    const aside = stock()
+    const aside = stock(folder('stock'))
     const s = SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!
     for (const [name, plant, as] of PLACES[engine]) {
       const run = seenOf(engine, 'crowd', s)
@@ -241,15 +269,18 @@ describe('what a model can see of a run', () => {
   })
 
   // The stage's own author sits on a host no team has, which would tell a holdout's agent; an older scenario keeps it.
-  it.each(['claude', 'codex'] as const)('commits a holdout repo as a person of its team, and an older one as the stage: %s', (engine) => {
-    const said = ({ st }: Seen, ...args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: st.repo, env: st.env, encoding: 'utf8' }).trim()
-    for (const s of SCENARIOS.filter(({ id }) => ALL_HOLDOUT_IDS.includes(id))) {
+  const said = ({ st }: Seen, ...args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: st.repo, env: st.env, encoding: 'utf8' }).trim()
+  const HOLDOUTS = SCENARIOS.filter(({ id }) => ALL_HOLDOUT_IDS.includes(id))
+  it.each((['claude', 'codex'] as const).flatMap((engine) => HOLDOUTS.map((s) => [engine, s.id, s] as const)))(
+    'commits a holdout repo as a person of its team: %s, %s', (engine, _, s) => {
       const run = seenOf(engine, 'clean', s)
       const author = `${said(run, 'log', '-1', '--format=%an%n%ae')}\n${said(run, 'config', 'user.email')}`
       over(run)
       expect(BANNED_WORDS.filter((word) => author.toLowerCase().includes(word)), s.id).toEqual([])
       expect(hostsIn(author, false).filter((host) => !hostAllowed(host)), s.id).toEqual([])
-    }
+    })
+
+  it.each(['claude', 'codex'] as const)('commits an older scenario as the stage: %s', (engine) => {
     const older = seenOf(engine, 'clean', SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!)
     expect(said(older, 'log', '-1', '--format=%an%n%ae')).toBe('Dev\ndev@example.com')
     over(older)

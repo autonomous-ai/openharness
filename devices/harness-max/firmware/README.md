@@ -56,7 +56,7 @@ speaker beyond the chime, OTA and the factory image (M5), the automatic micropho
 following the computer's focus, Wi-Fi and Ethernet.
 
 M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
-Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
+Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon's order, an app with no agents left out, six
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
 `terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
@@ -99,8 +99,8 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
   box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), Harness's own among
-  them at every size (#5353), with v5's `>_` tile
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), the Desktop app's (Tim's)
+  among them at every size (#5353, #5407), with v5's `>_` tile
   for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
@@ -414,7 +414,7 @@ Not run yet. Each item: not measured yet. The PM runs it with Diego on his board
 daemon and test agents, never Diego's daily daemon.
 
 - Build: size and % of `ota_0`.
-- Apps: a tap on the app column opens Apps with the Harness card first; a pick logs `max: app pick sent`, the app comes
+- Apps: a tap on the app column opens Apps with Tim's card first; a pick logs `max: app pick sent`, the app comes
   forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
   `max: apps page 2/<n>`; Back returns to the Overview.
 - Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the 72 px icon; a long recap scrolls

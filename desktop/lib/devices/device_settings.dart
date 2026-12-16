@@ -105,7 +105,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                 : device.status.updating != null
                 ? 'Updating to ${device.status.updating}. Keep your device connected.'
                 : device.status.attached
-                ? 'Update the Harness app and reconnect to change settings.'
+                ? 'Update Tim and reconnect to change settings.'
                 : 'Showing saved settings. Connect this device to ${device.machineName} to make changes.',
             style: DesktopChrome.text(color: DesktopChrome.muted),
           ),

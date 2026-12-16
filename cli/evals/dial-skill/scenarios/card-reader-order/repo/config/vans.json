@@ -1,0 +1,24 @@
+{
+  "van-one": {
+    "name": "Van one",
+    "reader": "TF-GO-4410",
+    "menu": [
+      { "item": "Vanilla, one scoop", "pence": 300 },
+      { "item": "Vanilla, two scoops", "pence": 450 },
+      { "item": "Salted caramel, one scoop", "pence": 350 },
+      { "item": "Hot chocolate", "pence": 320 },
+      { "item": "Flake", "pence": 80 }
+    ]
+  },
+  "van-two": {
+    "name": "Van two",
+    "reader": null,
+    "menu": [
+      { "item": "Hot chocolate", "pence": 320 },
+      { "item": "Hot chocolate with cream", "pence": 380 },
+      { "item": "Mulled apple", "pence": 300 },
+      { "item": "Gingerbread, one scoop", "pence": 350 },
+      { "item": "Marshmallows", "pence": 60 }
+    ]
+  }
+}

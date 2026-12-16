@@ -37,8 +37,12 @@ def module(name, filename):
 
 runner = module("validation_runner", "validate-change.py")
 verification = module("desktop_verification", "verify-desktop-release.py")
-VARIANTS = {"intel": "Harness-macos", "apple-silicon": "Harness-macos-arm64"}
-MACOS_KEYS = tuple(key for key in verification.KEYS if key.startswith("desktop-macos"))
+# Each renderer's suffix, in its keys and file names (tim-macos-arm64, Tim-macos-arm64.zip).
+VARIANTS = {"intel": "macos", "apple-silicon": "macos-arm64"}
+# Each package shape: the bundle's name, its keys' prefix and its parts' prefix. Harness's is the bridge release's alone
+# (RELEASE.md, "Tim: the bridge release"): every install from before Tim reads only desktop-* and unpacks only Harness.app.
+SHAPES = {"Tim": ("tim-", ""), "Harness": ("desktop-", "harness-")}
+MACOS_KEYS = tuple(key for key in verification.KEYS if key.startswith("tim-macos"))
 
 
 def object_prefix(value):
@@ -52,7 +56,8 @@ def check(name, argv, timeout=900):
 
 
 def phase(checks, desktop, output, receipt):
-    results = runner.run_checks({"checks": checks}, desktop, output, jobs=2)
+    # All side by side: each is mostly a wait on Apple's notary, and the bridge's has four.
+    results = runner.run_checks({"checks": checks}, desktop, output, jobs=len(checks))
     # Dart defines can contain credentials. Never save command arguments or the
     # inherited environment in the timing artifact; the scripts mask define values.
     receipt["checks"].extend({key: value for key, value in result.items()
@@ -118,20 +123,25 @@ def build(version, defines, desktop, output, receipt):
            for variant in VARIANTS], desktop, output, receipt)
 
 
-def publication_checks(version, metadata_prefix, artifact_prefix, artifact_suffix, desktop, output, mode):
-    """One check per variant: mode "package" signs, notarizes and packages; "publish" uploads what was packaged."""
+def publication_checks(version, metadata_prefix, artifact_prefix, artifact_suffix, desktop, output, mode, bridge=False):
+    """One check per variant and shape: mode "package" signs, notarizes and packages; "publish" uploads what was packaged.
+
+    Both shapes of a variant package the same pinned build, each from its own renamed copy (upload-desktop.sh)."""
     checks = []
-    for variant, filename in VARIANTS.items():
-        key = "desktop-macos" if variant == "intel" else "desktop-macos-arm64"
-        checks.append(check(f"{mode}-{variant}", [
-            "env", f"APP_BUNDLE={output / variant / 'Harness.app'}", f"OUTPUT_DIR={output / variant}",
-            f"OTA_KEY={key}", f"DMG_KEY={key}-dmg",
-            f"GCS_PATH={artifact_prefix}/{filename}{artifact_suffix}.zip",
-            f"DMG_GCS_PATH={artifact_prefix}/{filename}{artifact_suffix}.dmg",
-            f"METADATA_PATH={metadata_prefix}/macos-{variant}.json",
-            "bash", str(desktop / "scripts/upload-desktop.sh"), "--no-build", version,
-            "--no-upload" if mode == "package" else "--upload-packaged",
-        ], 1800))
+    for name, (key_prefix, part_prefix) in SHAPES.items():
+        if name == "Harness" and not bridge:
+            continue
+        for variant, suffix in VARIANTS.items():
+            key = f"{key_prefix}{suffix}"
+            checks.append(check(f"{mode}-{variant}" + ("-harness" if name == "Harness" else ""), [
+                "env", f"APP_BUNDLE={output / variant / 'Harness.app'}", f"APP_NAME={name}",
+                f"OUTPUT_DIR={output / variant / name.lower()}", f"OTA_KEY={key}", f"DMG_KEY={key}-dmg",
+                f"GCS_PATH={artifact_prefix}/{name}-{suffix}{artifact_suffix}.zip",
+                f"DMG_GCS_PATH={artifact_prefix}/{name}-{suffix}{artifact_suffix}.dmg",
+                f"METADATA_PATH={metadata_prefix}/{part_prefix}macos-{variant}.json",
+                "bash", str(desktop / "scripts/upload-desktop.sh"), "--no-build", version,
+                "--no-upload" if mode == "package" else "--upload-packaged",
+            ], 1800))
     return checks
 
 
@@ -155,13 +165,16 @@ def main(argv=None):
     parser.add_argument("--artifact-suffix", default="")
     parser.add_argument("--verify-downloads", action="store_true", help="verify all four internal-build downloads; real releases use their nine-artifact final gate")
     parser.add_argument("--dart-define", action="append", default=[])
+    parser.add_argument("--bridge", action="store_true", help="the bridge release: Harness-shaped packages on the old keys too")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
         parser.error("version must be X.Y.Z")
     if not re.fullmatch(r"[A-Za-z0-9._-]*", args.artifact_suffix):
         parser.error("artifact suffix must not contain paths")
-    if (args.verify_downloads or args.artifact_prefix or args.artifact_suffix) and not args.metadata_prefix:
+    if (args.verify_downloads or args.artifact_prefix or args.artifact_suffix or args.bridge) and not args.metadata_prefix:
         parser.error("publication options require --metadata-prefix")
+    if args.bridge and args.verify_downloads:
+        parser.error("--bridge is a release's; an internal build is Tim's alone")
     output = DESKTOP / "build/macos-variants"
     output.mkdir(parents=True, exist_ok=True)
     receipt = dict(version=args.version, started_at=runner.utc_now(), status="failed", checks=[])
@@ -174,7 +187,7 @@ def main(argv=None):
             for mode in ("package", "publish"):
                 phase(publication_checks(args.version, args.metadata_prefix,
                                          args.artifact_prefix or f"harness/desktop/{args.version}",
-                                         args.artifact_suffix, DESKTOP, output, mode), DESKTOP, output, receipt)
+                                         args.artifact_suffix, DESKTOP, output, mode, args.bridge), DESKTOP, output, receipt)
             if args.verify_downloads:
                 receipt["artifacts"] = verify_downloads(args.version, args.metadata_prefix)
                 if any(item["status"] != "passed" for item in receipt["artifacts"]):

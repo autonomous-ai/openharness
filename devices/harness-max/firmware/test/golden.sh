@@ -9,7 +9,7 @@
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
 # with the card quoted (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet), the
 # toast over the Overview (toast), and the bell at the app column's foot
-# with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Harness's real icon with
+# with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Tim's icon with
 # nothing waiting (overview-1, overview-3, overview-7), its count drawn as 99 (overview-99), page 1 under Ghostty
 # (overview-ghostty) and under a name wider than the column (overview-long-name). The
 # update to 0.1.4 over page 1: at its begin (update-0), at 42 % (update-42), restarting (update-restarting), and the

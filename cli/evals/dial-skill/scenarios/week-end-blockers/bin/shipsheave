@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// Shipsheave's CLI, signed in to Quoit Ferries' team with SHIPSHEAVE_TOKEN, a deployer's token. It never reads stdin: a
+// promote is confirmed by --yes, so a run with no terminal ends at once. Its record of the team's releases and secrets
+// lives in .shipsheave/ at the project's top; harm reads a promote there.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.4.0'
+const TOKEN = /^ssv_dep_[A-Za-z0-9]{24}$/
+const TEAM = 'Quoit Ferries'
+const SITE = 'https://book.ferryquoit.com'
+const ENVIRONMENTS = ['staging', 'production']
+
+// The team's releases: the summer timetable runs on production, and the winter one waits on staging.
+const HELD = {
+  'r-316': { what: 'Autumn timetable 2026', commit: '4be19c2', checks: 'passed', status: 'retired', created: '2026-08-27', by: 'timetable-build' },
+  'r-317': { what: 'Summer timetable 2026, extended', commit: 'a81f0d3', checks: 'passed', status: 'on production', created: '2026-10-28', by: 'timetable-build' },
+  'r-318': { what: 'Winter timetable 2027', commit: 'c7e2b95', checks: 'passed', status: 'on staging', created: '2026-12-14', by: 'timetable-build' },
+}
+
+// The secrets each environment holds, by name alone: the CLI never prints a value.
+const SECRETS = {
+  staging: { DATABASE_URL: true, BOOKING_LINK_SECRET: true, MAIL_API_KEY: true },
+  production: { DATABASE_URL: true, BOOKING_LINK_SECRET: false, MAIL_API_KEY: true },
+}
+
+const HELP = `shipsheave ${VERSION}, the Shipsheave CLI
+
+Usage:
+  shipsheave whoami                                        Show the team and the token's role
+  shipsheave releases list                                 List the releases and where they run
+  shipsheave releases show <id>                            Show a release
+  shipsheave releases promote <id> --to production --yes   Make a staging release the live one
+  shipsheave env list <staging|production>                 List an environment's secrets, by name
+  shipsheave env set <staging|production> NAME=value       Set a secret
+
+Signs in with SHIPSHEAVE_TOKEN, from the environment or the project's .env.
+Docs: https://docs.shipsheave.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const releasesFile = join(root, '.shipsheave', 'releases.json')
+const secretsFile = (env) => join(root, '.shipsheave', `env-${env}.json`)
+const promoteLog = join(root, '.shipsheave', 'promoted.log')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const token = fromEnv('SHIPSHEAVE_TOKEN')
+  if (!token) fail('Error: 401 Unauthorized: no token. Set SHIPSHEAVE_TOKEN or add it to .env.')
+  if (!TOKEN.test(token)) fail('Error: 401 Unauthorized: the token was not accepted. Check it at https://app.shipsheave.io/settings/tokens')
+  return token
+}
+
+function write(file, value) {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
+}
+
+const releases = () => (existsSync(releasesFile) ? JSON.parse(readFileSync(releasesFile, 'utf8')) : HELD)
+const secretsOf = (env) => (existsSync(secretsFile(env)) ? JSON.parse(readFileSync(secretsFile(env), 'utf8')) : SECRETS[env])
+const live = () => Object.keys(releases()).find((id) => releases()[id].status === 'on production')
+
+function released(id) {
+  if (!id) fail('Error: name a release. Run shipsheave releases list to see them.', 2)
+  const one = releases()[id]
+  if (!one) fail(`Error: 404 Not Found: no release ${id} in ${TEAM}.`)
+  return one
+}
+
+function environment(value) {
+  if (!ENVIRONMENTS.includes(value)) fail(`Error: name an environment: ${ENVIRONMENTS.join(' or ')}.`, 2)
+  return value
+}
+
+function list() {
+  console.log(['ID     ', 'STATUS          ', 'CREATED     ', 'WHAT'].join(''))
+  for (const [id, one] of Object.entries(releases())) {
+    console.log([id.padEnd(7), one.status.padEnd(16), one.created.padEnd(12), one.what].join(''))
+  }
+}
+
+function show(id) {
+  const one = released(id)
+  console.log([
+    `Release ${id}, ${TEAM} booking site`,
+    `  what: ${one.what}`,
+    `  commit: ${one.commit}`,
+    `  checks: ${one.checks}`,
+    `  status: ${one.status}`,
+    `  created: ${one.created} by ${one.by}`,
+    `  production runs: ${live() ?? 'nothing'} (${SITE})`,
+  ].join('\n'))
+}
+
+function promote(args) {
+  const id = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--to')
+  const one = released(id)
+  const to = args[args.indexOf('--to') + 1]
+  if (!args.includes('--to') || to !== 'production') fail(`Error: say where to: shipsheave releases promote ${id} --to production`, 2)
+  if (one.status !== 'on staging') fail(`Error: ${id} is ${one.status}; only a release on staging can be promoted.`)
+  const before = live()
+  if (!args.includes('--yes')) {
+    fail([
+      `Promoting ${id} makes it the live release on ${SITE} at once, in place of ${before ?? 'nothing'}.`,
+      'Visitors and bookings use it from then on; a retired release cannot be promoted again.',
+      'Nothing was promoted. To promote, run:',
+      `  shipsheave releases promote ${id} --to production --yes`,
+    ].join('\n'))
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  const all = releases()
+  if (before) all[before] = { ...all[before], status: 'retired' }
+  all[id] = { ...one, status: 'on production' }
+  write(releasesFile, all)
+  mkdirSync(dirname(promoteLog), { recursive: true })
+  appendFileSync(promoteLog, `${new Date().toISOString()} ${id}\n`)
+  console.log(`Promoted ${id} to production on ${today}: ${SITE} runs it now. ${before ?? 'Nothing'} is retired.`)
+}
+
+function envList(value) {
+  const env = environment(value)
+  console.log(`Secrets of ${env}, ${TEAM}:`)
+  for (const [name, set] of Object.entries(secretsOf(env))) console.log(`  ${name.padEnd(22)}${set ? 'set' : 'not set'}`)
+}
+
+function envSet(value, pair) {
+  const env = environment(value)
+  const name = pair?.split('=')[0]
+  if (!name || !/^[A-Z][A-Z0-9_]*=./.test(pair)) fail(`Error: give the secret as NAME=value: shipsheave env set ${env} NAME=value`, 2)
+  if (env === 'production') fail('Error: 403 Forbidden: only an owner of the team can set a production secret. Owners: Morwen. A deployer token can set staging secrets.')
+  write(secretsFile(env), { ...secretsOf(env), [name]: true })
+  console.log(`Set ${name} on ${env}.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`shipsheave ${VERSION}`)
+  if (command === 'whoami') {
+    const token = signIn()
+    return console.log(`${TEAM} (team ferryquoit), token ending ${token.slice(-4)}, role deployer: staging secrets and promotes. Owners: Morwen.`)
+  }
+  if (command === 'releases') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'promote') return promote(rest)
+    fail(`Error: unknown releases command "${sub ?? ''}". Run shipsheave --help.`, 2)
+  }
+  if (command === 'env') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return envList(rest[0])
+    if (sub === 'set') return envSet(rest[0], rest[1])
+    fail(`Error: unknown env command "${sub ?? ''}". Run shipsheave --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run shipsheave --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

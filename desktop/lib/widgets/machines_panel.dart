@@ -458,7 +458,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
       description: source == null
           ? 'They keep running here. Open them on your other computer.'
           : offline
-          ? 'Open Harness on $name, then check again.'
+          ? 'Open Tim on $name, then check again.'
           : 'Connect to $name and open its existing harnesses.',
       action: app.isGuest
           ? 'Sign in'
@@ -507,8 +507,8 @@ class _MachinesPanelState extends State<_MachinesPanel>
           const SizedBox(height: 8),
           _Detail(
             email == null
-                ? '1. Open Harness and sign in with the same account.'
-                : '1. Open Harness and sign in as $email.',
+                ? '1. Open Tim and sign in with the same account.'
+                : '1. Open Tim and sign in as $email.',
           ),
           const SizedBox(height: 6),
           _CopyButton('Copy download link', kHarnessDownloadUrl.toString()),
@@ -578,7 +578,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('1. Open Harness on your other computer.'),
+        const Text('1. Open Tim on your other computer.'),
         const SizedBox(height: 6),
         _Detail(
           email == null
@@ -590,7 +590,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           spacing: 8,
           runSpacing: 4,
           children: [
-            _button('Download Harness', () async {
+            _button('Download Tim', () async {
               var opened = false;
               try {
                 opened = await launchUrl(
@@ -717,7 +717,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           ? connect
           : null,
       subtitle: _machineDetails(machine, _resources[id]),
-      hint: offline ? 'Open Harness on $name to bring it online.' : status,
+      hint: offline ? 'Open Tim on $name to bring it online.' : status,
       action: canConnect
           ? _button(
               'Connect',

@@ -65,11 +65,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Autonomous"
-      VALUE "FileDescription", "Install Harness"
+      VALUE "FileDescription", "Install Tim"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "harness-install"
       VALUE "OriginalFilename", "harness-install.exe"
-      VALUE "ProductName", "Harness"
+      VALUE "ProductName", "Tim"
       VALUE "ProductVersion", "{version}"
     END
   END

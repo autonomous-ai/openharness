@@ -218,7 +218,17 @@ describe('the Windows release workflows', () => {
     expect(desktop).toContain('HARNESS_INSTALL_BIN: ${{ github.workspace }}\\installer\\target\\debug\\harness-install.exe')
     expect(desktop).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/staging/')
     expect(desktop).toContain('windows-arm64.zip" .zips/harness-install.exe')
-    expect(desktop).toContain("'desktop-windows-installer': 'harness-install.exe'")
+    expect(desktop).toContain("'tim-windows-installer': 'harness-install.exe'")
+    expect(desktop).not.toContain("'desktop-windows-")
+  })
+
+  // A staging build's updater reads tim-windows-* and installs only Tim.exe and Tim.ico at the zip's root.
+  it('checks the staging package has Tim\'s launcher and icon at its root', () => {
+    const desktop = read('windows-desktop.yml')
+    expect(desktop).toContain("foreach ($name in @('Tim.exe','Tim.ico','current',")
+    expect(desktop).toContain("@{ from = $launcher; to = 'Tim.exe' }")
+    expect(desktop).toContain("@{ from = $icon; to = 'Tim.ico' }")
+    expect(desktop).not.toMatch(/'Harness\.(exe|ico)'/)
   })
 
   // Installer spec §2.2: every desktop release ships Windows from the same manifest write.
@@ -234,12 +244,12 @@ describe('the Windows release workflows', () => {
     expect(build).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n')
     expect(build).toContain("if: matrix.arch == 'x64'")
     expect(build).not.toContain('gcloud')
-    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release')
+    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release ${DESKTOP_BRIDGE:-}')
     expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows\]/)
     expect(release).toContain("needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success'")
     expect(release).toMatch(/candidate:\n\s+needs: \[version, build-macos, upload-linux, upload-windows\]/)
     expect(release).toMatch(/cleanup:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows, candidate, publish\]/)
-    expect(release).toContain('[harness-install.exe](${base}/harness-install.exe)')
+    expect(release).toContain('[Tim-install.exe](${base}/Tim-install.exe)')
   })
 
   // docs/windows-code-signing.md: one x64 signing job per release (Artifact Signing does not run on Windows Arm), off

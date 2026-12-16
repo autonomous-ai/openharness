@@ -3133,7 +3133,7 @@ describe('the dial that shows one app at a time', () => {
     onTab(host, ['h2'])
     const tab = (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps
     expect(tab).toStrictEqual({ shown: 'harness', apps: [
-      { id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 },
+      { id: 'harness', name: 'Tim', count: 1, waiting: 0, working: 0 },
       { id: 'ghostty', name: 'Ghostty', count: 3, waiting: 0, working: 0 },
       { id: 'vscode', name: 'VS Code', count: 2, waiting: 0, working: 0 },
     ] })
@@ -3148,7 +3148,7 @@ describe('the dial that shows one app at a time', () => {
     const harness = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.find((a) => a.id === 'harness')
     // A window of another machine's agent alone: the row is there, for Tabs, which it opens, lists it.
     onTab(host, ['r1'])
-    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 })
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Tim', count: 1, waiting: 0, working: 0 })
     // Two tabs sharing an agent, and a tile no machine lists: each listed agent once, as the Pets card counts them.
     host.setSwarms({ active: 't1', swarms: [
       { id: 't1', name: 'A', agentIds: ['h2', 'r1'], panes: 2 },
@@ -3156,7 +3156,7 @@ describe('the dial that shows one app at a time', () => {
     ], tiles: [] })
     host.harness.noteCard('r1', 'question')
     host.harness.noteCard('h2', 'processing')
-    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 1, working: 1 })
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Tim', count: 2, waiting: 1, working: 1 })
   })
 
   it('on the tab, a window that lists no agent gives the Pro no Harness row, as no app with none is listed', async () => {

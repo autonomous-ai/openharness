@@ -367,6 +367,31 @@ static void confirm_timing(void)
     assert(fw_confirm_tick(180000) && c_cancel == 1 && !fw_confirm_tick(181000));
 }
 
+// #5470: boot.fallback. last_words counts the abnormal boots in a row; the guard acts on the count first thing.
+static uint32_t lw_boots;
+static int lw_good, c_restart;
+uint32_t last_words_boots_in_a_row(void) { return lw_boots; }
+void last_words_good(void) { lw_good++; }
+void esp_restart(void) { c_restart++; }
+
+static void boot_guard(void)
+{
+    reset(); c_restart = 0; lw_boots = 2;
+    assert(fw_boot_guard() == BG_STAY && c_set_boot == 0 && c_restart == 0);
+    reset(); c_restart = 0; lw_boots = 3; img_state = ESP_OTA_IMG_VALID;   // the other slot holds a valid image
+    assert(fw_boot_guard() == BG_FALLBACK && c_set_boot == 1 && c_restart == 1);
+    reset(); c_restart = 0; lw_boots = 3; img_state = ESP_OTA_IMG_UNDEFINED;   // an esptool flash: no other image
+    assert(fw_boot_guard() == BG_HOLD && c_set_boot == 0 && c_restart == 0);
+    reset(); c_restart = 0; lw_boots = 4; img_state = ESP_OTA_IMG_ABORTED;     // one the bootloader gave up on
+    assert(fw_boot_guard() == BG_HOLD && c_set_boot == 0);
+    // The boot becomes good when the confirm rule first holds, once per boot, on an image confirmed long ago too.
+    reset(); fw_confirm_test_reset(); lw_good = 0; img_state = ESP_OTA_IMG_VALID;
+    fw_confirm_frame_painted(); fw_confirm_session_up(2000);
+    assert(!fw_confirm_tick(59999) && lw_good == 0);
+    assert(fw_confirm_tick(60000) && lw_good == 1);
+    assert(!fw_confirm_tick(61000) && lw_good == 1);
+}
+
 // M6: no first frame on a trial image reverts it; on a confirmed image nothing happens.
 static void no_frame_rolls_back(void)
 {
@@ -396,7 +421,7 @@ int main(void)
     make_image();
     offer_validation(); busy_declined(); second_offer_declined(); slice_without_offer_is_ignored();
     slice_past_size_aborts(); stall_aborts_after_10s(); offsets_and_resend(); silence_asks_for_resend(); short_payload_ignored(); end_checks(); products_apart(); happy_path(); mark_valid_only_when_pending();
-    confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed();
+    confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed(); boot_guard();
     puts("test_fw_update: ok");
     return 0;
 }

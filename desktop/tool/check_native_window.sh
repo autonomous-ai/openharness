@@ -12,7 +12,8 @@ set -euo pipefail
 #   check_native_window.sh <flutter-sdk> <mode>
 #       One of them: --window-layout (the title bar and the native window's layout), --window-zoom, --history,
 #       --history-performance and --tab-performance (JSON), --status-preview (HARNESS_NATIVE_STATUS_CAPTURE_DIR from
-#       test/workspace_status_test.dart) or --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR).
+#       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR) or
+#       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by).
 #
 # The SDK is the argument, else this checkout's Flutter-Generated.xcconfig, else the flutter on PATH.
 desktop_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,7 +47,7 @@ if [[ -z "$mode" ]]; then
     pids+=("$!") names+=("$name")
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
-  for check in --window-zoom --history --history-performance --tab-performance; do
+  for check in --window-zoom --history --history-performance --tab-performance --move-to-applications; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -86,13 +87,20 @@ case "$mode" in
   --tab-performance) check_source="$desktop_dir/tool/tab_activity_benchmark.swift"; optimization=(-O) ;;
   --status-preview) check_source="$desktop_dir/tool/status_theme_preview.swift" ;;
   --agent-messages-preview) check_source="$desktop_dir/tool/agent_messages_preview.swift" ;;
+  --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
-cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
-# The title bar shares menu ordering with the window. Include that production
-# helper without booting the Flutter window or its account/runtime services.
-sed -n '/^enum HarnessAppMenu {/,$p' "$desktop_dir/macos/Runner/MainFlutterWindow.swift" >> "$check_dir/main.swift"
-cat "$desktop_dir/macos/Runner/SwarmTitlebar.swift" "$check_source" >> "$check_dir/main.swift"
+if [[ "$mode" == --move-to-applications ]]; then
+  # It stands alone: no window, title bar or keymap.
+  cat "$desktop_dir/macos/Runner/MoveToApplications.swift" > "$check_dir/main.swift"
+else
+  cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
+  # The title bar shares menu ordering with the window. Include that production
+  # helper without booting the Flutter window or its account/runtime services.
+  sed -n '/^enum HarnessAppMenu {/,$p' "$desktop_dir/macos/Runner/MainFlutterWindow.swift" >> "$check_dir/main.swift"
+  cat "$desktop_dir/macos/Runner/SwarmTitlebar.swift" >> "$check_dir/main.swift"
+fi
+cat "$check_source" >> "$check_dir/main.swift"
 xcrun swiftc -swift-version 5 "${optimization[@]}" -module-cache-path "$check_dir/module-cache" \
   -F "$framework_dir" -framework FlutterMacOS \
   -Xlinker -rpath -Xlinker "$framework_dir" \
