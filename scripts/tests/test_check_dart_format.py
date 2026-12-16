@@ -40,7 +40,7 @@ FAKE_DART = textwrap.dedent("""\
 # What decides how desktop/'s Dart files format: a change to any of them checks every Dart file of the app.
 FORMATTER_INPUTS = (".github/workflows/release-desktop.yml", "scripts/check-dart-format.py", "desktop/pubspec.yaml",
                     "desktop/analysis_options.yaml", "desktop/third_party/xterm/pubspec.yaml",
-                    "desktop/lib/sub/analysis_options.yaml")
+                    "desktop/packages/other/pubspec.yaml", "desktop/lib/sub/analysis_options.yaml")
 
 
 class Repository:

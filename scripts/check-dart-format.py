@@ -24,8 +24,7 @@ SKIPPED = ("desktop/lib/web/", "desktop/test/web/")
 # (analysis_options.yaml) and this check. A change to one can reformat lines no pull request touched, and the next pull
 # request to change those files would fail on them; so it checks every Dart file of the app. fnmatch's * crosses folders.
 FORMATTER_INPUTS = (".github/workflows/release-desktop.yml", "scripts/check-dart-format.py", "{app}/pubspec.yaml",
-                    "{app}/third_party/xterm/pubspec.yaml", "{app}/analysis_options.yaml",
-                    "{app}/*/analysis_options.yaml")
+                    "{app}/*/pubspec.yaml", "{app}/analysis_options.yaml", "{app}/*/analysis_options.yaml")
 # The whole of desktop/ formats in about 8 s on a Mac Studio.
 TIMEOUT = 300
 # Files per dart format call: no argument list comes near the OS's limit.
