@@ -65,7 +65,7 @@ import { createHerdrNested, createHerdrOuter, procSockets, ttyAtime, type HerdrW
 import { HerdrSource } from '../cable/hosts/herdrSource.js'
 import { createKittyAdapter, createKittyTabAdapter, kittyFinder } from '../cable/hosts/kitty.js'
 import { Inbox } from '../cable/hosts/inbox.js'
-import { LAST_ANSWER_DEADLINE_MS, LAST_ANSWER_MAX_BYTES, readLastAnswer, type AnswerEngine } from '../cable/hosts/lastAnswer.js'
+import { LAST_ANSWER_DEADLINE_MS, LAST_ANSWER_MAX_BYTES, readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES, type AnswerEngine } from '../cable/hosts/lastAnswer.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import { systemLinuxRaise, type LinuxRaise } from '../cable/hosts/linuxRaise.js'
 import { createWindowsRaise, harnessDesktopLauncher, type WindowsRaise } from '../cable/hosts/windowsRaise.js'
@@ -395,6 +395,7 @@ function observedSource(
   dataDir: string, platform: NodeJS.Platform, log: (line: string) => void, orcaHomes: Pick<OrcaHomesCache, 'get'>,
   actions: ObservedActions, tty: ObservedDeps['tty'], scanned: ObservedDeps['scanned'], herdrTerminal: ObservedDeps['herdrTerminal'],
   outer: ObservedDeps['outer'], ptyOwnerOf: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'>,
+  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>,
 ): ObservedSource {
   // Worked out at each read: a home the person moved is adopted while the daemon runs, and Orca's follow its last read.
   const places = observedPlaces({
@@ -422,6 +423,12 @@ function observedSource(
     lastAnswer: (engine, path) => readLastAnswer(engine, path, {
       roots: answerRoots[engine](), maxBytes: LAST_ANSWER_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS,
     }),
+    // The last read of a transcript whose process died mid-turn (#5545), in the same folders alone: up to Codex's own
+    // busy window, as a turn's start may lie that far back.
+    turnOpen: (engine, path) => readTurnOpen(engine, path, {
+      roots: answerRoots[engine](), maxBytes: TURN_OPEN_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS,
+    }),
+    ...stops,
     fileStamp,
     log,
     actions,
@@ -1165,7 +1172,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Windows has no `ps` and no ttys: the PTY host's process table, which the open scan reads too, gives the maker as the
   // first parent past the shells; its read that failed gives no rows, which readWindowsPtyOwner turns into a rejection.
   apps.platform === 'win32' ? (pid) => readWindowsPtyOwner(pid, listProcesses)
-    : async (pid) => readPtyOwner(pid, await readProcessNames(), readTtyName), nesting()) : null
+    : async (pid) => readPtyOwner(pid, await readProcessNames(), readTtyName), nesting(), {
+    // Only Claude Code and Codex are told (observed.ts tick): its row where it ran, until its place goes (#5545).
+    stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
+    stopClosed: (agentId) => { stoppedGone(agentId, 'place') },
+  }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -4660,6 +4671,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
           })
         }
+        // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,
+        // not at the 30 s one (#5545).
+        if (event.event === 'session-start' && observed.holdsStops()) lookLater(leavings, GONE_MS, observed, hooked)
         if (event.event === 'session-end') {
           // Gone, not cleared: the wait its end closed rang (decided question 2).
           rung((rings) => rings.left(hooked))
