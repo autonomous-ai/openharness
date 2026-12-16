@@ -23,7 +23,7 @@ import 'scan_to_connect.dart';
 /// [          Scan its code           ]
 ///
 /// or enter its Harness phone password
-/// For a server, or a computer without the Harness app open.
+/// For a server, or a computer without the Tim app open.
 /// [ ••••••••                          Show ]
 ///                                   Unlock
 ///
@@ -187,8 +187,8 @@ class _UnlockComputerState extends State<UnlockComputer> {
         Text(
           // Where Add Phone is, not only its name: the Harness menu is the Mac's; on Linux it is
           // the command palette's, which the scan page's own hint says.
-          'In Harness on $name, open Add Phone…, then scan the QR code. On a '
-          'Mac, it’s in the Harness menu.',
+          'In Tim on $name, open Add Phone…, then scan the QR code. On a '
+          'Mac, it’s in the Tim menu.',
           style: tty.style(size: TtySize.row, color: tty.faint),
         ),
         // This phone's copy of the device list is frozen, so it pins no computer from it — or the
@@ -251,7 +251,7 @@ class _UnlockComputerState extends State<UnlockComputer> {
         // Who the password is for: a server has no Add Phone to scan, and with the scan as the one
         // filled button, somebody unlocking one had no word telling them this was their way.
         Text(
-          'For a server, or a computer without the Harness app open.',
+          'For a server, or a computer without the Tim app open.',
           style: tty.style(size: TtySize.meta, color: tty.faint),
         ),
         const SizedBox(height: 8),
@@ -284,7 +284,7 @@ class _UnlockComputerState extends State<UnlockComputer> {
         // ⚠️ Where the desktop app keeps it now: Open Machines (⌘M) lists the computers, and this
         // one's row has Password. "Machines ▸ … ▸ Set password" named the old Machines panel.
         Text(
-          'Forgot it, or never set one? In Harness on $name, open Machines '
+          'Forgot it, or never set one? In Tim on $name, open Machines '
           '(⌘M on a Mac), choose $name, then Password.',
           style: tty.style(size: TtySize.meta, color: tty.faint),
         ),

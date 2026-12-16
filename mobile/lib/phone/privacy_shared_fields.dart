@@ -84,7 +84,7 @@ const List<_Field> _kept = [
   (
     label: 'Expiry',
     text:
-        'Queued local counters older than 35 days are discarded when Harness next runs. '
+        'Queued local counters older than 35 days are discarded when Tim next runs. '
         'Server retry receipts are scheduled to expire after 36 days; combined totals after 13 months. '
         'Background cleanup may lag. Previously collected activity records expire after 35 days.',
   ),

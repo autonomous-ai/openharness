@@ -675,6 +675,7 @@ lib/osClipboard.spec.ts
 lib/ownerCommands.spec.ts
 lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
+lib/paneQuestionMask.spec.ts
 lib/pasteOnScreen.spec.ts
 lib/pasteText.spec.ts
 lib/pathContainment.spec.ts
