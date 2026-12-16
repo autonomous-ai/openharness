@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 /// The directory events code under test hears, handed in by the test through
 /// [IOOverrides]: a watch is live the moment the code subscribes, and an event
@@ -34,16 +35,23 @@ class FedWatches {
 
   /// [event] to whoever watches [directory], if anyone does.
   void emit(String directory, FileSystemEvent event) {
-    for (final stream in streams[directory] ?? []) {
+    for (final stream in _watching(directory)) {
       if (stream.hasListener) stream.add(event);
     }
   }
+
+  /// The watches on [directory], however its separators are spelled: code
+  /// watches `C:\x\y` on Windows where a test writes `C:\x/y`.
+  Iterable<StreamController<FileSystemEvent>> _watching(String directory) => [
+    for (final entry in streams.entries)
+      if (p.equals(entry.key, directory)) ...entry.value,
+  ];
 
   /// [event] to the live watch on [directory]: none there means the code
   /// would never have heard it, and the test fails.
   void send(String directory, FileSystemEvent event) {
     expect(
-      streams[directory]?.any((stream) => stream.hasListener),
+      _watching(directory).any((stream) => stream.hasListener),
       isTrue,
       reason: 'Nothing watches $directory',
     );
