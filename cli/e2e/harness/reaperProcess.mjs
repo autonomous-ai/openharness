@@ -442,10 +442,18 @@ function panePids(socket) {
   } catch { return [] }
 }
 
+/** Those of [panes] still running: existing by kill -0 and not a zombie, which has exited and writes nothing more, yet
+ *  exists until its parent reaps it: in a container with no init (vitest as pid 1) nobody does (#5584). */
+function running(panes) {
+  const live = panes.filter(exists)
+  const states = psOf(live, 'stat')
+  return live.filter((pid) => !states.get(pid)?.startsWith('Z'))
+}
+
 async function panesEnded(panes, root) {
   const deadline = Date.now() + 5_000
-  while (panes.some(exists) && Date.now() < deadline) await sleep(50)
-  const left = panes.filter(exists)
+  while (running(panes).length && Date.now() < deadline) await sleep(50)
+  const left = running(panes)
   if (left.length) console.error(`[e2e reaper] tmux panes ${left.join(', ')} of ${root} still running 5000 ms after kill-server`)
 }
 

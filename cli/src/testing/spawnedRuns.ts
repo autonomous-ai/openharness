@@ -80,7 +80,7 @@ function psLines(pids: readonly number[], columns: string): string[] {
 }
 
 /** [field] of each of [pids] still running, by pid, as `ps -p` prints it. */
-function psOf(pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'tpgid'): Map<number, string> {
+function psOf(pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'stat' | 'tpgid'): Map<number, string> {
   return new Map(psLines(pids, `pid=,${field}=`).flatMap((line) => {
     const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
     return match ? [[Number(match[1]), match[2]!] as const] : []
@@ -149,15 +149,25 @@ const described = (pids: readonly number[]): string[] => {
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
 
+/** Those of [pids] still running: alive by kill -0 and not a zombie. A zombie has exited and writes nothing more, yet
+ *  answers kill -0 until its parent reaps it, and in a container with no init (the Codex hook trust workflow's, where
+ *  vitest is pid 1 and never reaps an orphan) nobody ever does (#5584). One `ps` a call, for the pids kill -0 keeps. */
+function running(pids: readonly number[]): number[] {
+  const live = pids.filter(alive)
+  const states = psOf(live, 'stat')
+  return live.filter((pid) => !states.get(pid)?.startsWith('Z'))
+}
+
 /**
- * Returns once every one of [pids] has ended, and fails naming those still alive after PANES_END_MS. kill-server returns
- * before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a removal
- * of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028).
+ * Returns once every one of [pids] has ended, and fails naming those still running after PANES_END_MS. kill-server
+ * returns before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a
+ * removal of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028). A zombie counts as
+ * ended: it has exited, so it writes nothing more (#5584).
  */
 export async function panesEnded(pids: readonly number[]): Promise<void> {
   const deadline = Date.now() + PANES_END_MS
-  while (pids.some(alive) && Date.now() < deadline) await sleep(50)
-  const left = pids.filter(alive)
+  while (running(pids).length && Date.now() < deadline) await sleep(50)
+  const left = running(pids)
   if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${described(left).join('; ')}`)
 }
 
