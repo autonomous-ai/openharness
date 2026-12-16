@@ -2300,7 +2300,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'processing' && !remoteTurns.has(event.agentId)) {
       remoteTurns.add(event.agentId)
       count((usage) => usage.turnStarted(event.agentId))
-      rung((rings) => rings.turnStarted(event.agentId, false))
+      // Whose start it is only its own machine knows: the person's while its tile is on the window in front, as a Harness
+      // agent's here (decided question 1).
+      rung((rings) => rings.turnStarted(event.agentId, alreadyOnScreen(event.agentId)))
     } else if (event.kind === 'done' || event.kind === 'error') remoteTurns.delete(event.agentId)
     toDial({ ...event, subagent: event.subagent === true })
   }))

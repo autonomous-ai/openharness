@@ -296,7 +296,7 @@ Wiring, each a `rung(...)` line where the decision already is (`services/devices
   before `questionsEnded`: `turnStarted(agentId, alreadyOnScreen(agentId))` (Question 1). `port.observed` `turn-start`:
   `turnStarted(hooked, source === 'person' || source === 'dial' || source === 'clarify')`. `outsideTurn`, beside the
   existing non-observed `usage.turnStarted`: `turnStarted(agent.id, false)`. The fleet's first `processing`:
-  `turnStarted(agentId, false)`.
+  `turnStarted(agentId, alreadyOnScreen(agentId))`, as a Harness agent's here.
 - **Acts**: `answered`, `tapped` (`acted(agentId)`); `voiceEnded` when `outcome` is `sent` or `draft_sent`; `paneSend`
   and the wiring's `sendTurn`; ReplySends' `send` dep (Reply and Clarify); `port.routeSend` (⌘K).
 - **Leaving**: `outsideTurn`'s loop over ids no longer listed, and `agent_deleted` in `toCable`: `left(id)`.
