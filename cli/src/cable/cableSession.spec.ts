@@ -9116,10 +9116,13 @@ describe('hello capabilities', () => {
         expect(second).toBeGreaterThan(0)
         expect(third).toBeGreaterThan(0)
         port.logLine(ALIVE)
+        // Read at the line, before the flush: a tick's ping during it would be written after the line.
+        const tx = bytes(port.frames)
+        const frames = port.frames.length
         await log.flush()
         const lines = readFileSync(log.currentPath, 'utf8').split('\n')
         const at = lines.findIndex((l) => l.includes('alive up=60s'))
-        expect(lines[at + 1]).toMatch(new RegExp(`\\[daemon\\] tx at alive · ${bytes(port.frames)} B in ${port.frames.length} frames · 3 bursts, largest ${Math.max(first, second, third)} B$`))
+        expect(lines[at + 1]).toMatch(new RegExp(`\\[daemon\\] tx at alive · ${tx} B in ${frames} frames · 3 bursts, largest ${Math.max(first, second, third)} B$`))
       } finally { await session.stop() }
     })
 
@@ -9162,20 +9165,25 @@ describe('hello capabilities', () => {
       expect(said.filter((line) => line.includes('tx at alive'))).toEqual([])
     })
 
-    it('writes one line however many alive lines come within a minute', async () => {
+    it('writes one line however many alive lines come within 50 seconds, and the next one at 50', async () => {
       stillClock()
       const log = tmpLog()
       const { session, port } = await connect(makeHost(), log)
       try {
         port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        const from = Date.now()
         for (let i = 0; i < 10; i++) {
           port.logLine(ALIVE)
           vi.setSystemTime(Date.now() + 4_000)
         }
         await log.flush()
+        expect(txLines(log)).toHaveLength(1)
+        vi.setSystemTime(from + 50_000)
+        port.logLine(ALIVE)
+        await log.flush()
       } finally { await session.stop() }
-      expect(txLines(log)).toHaveLength(1)
+      expect(txLines(log)).toHaveLength(2)
     })
 
     it('stays under 160 characters with large counters, so a day of them is far below the log\'s cap', async () => {
