@@ -78,6 +78,12 @@ const ENDS_KEPT = 64
 const SILENCE_MS = 20_000
 /** How often a connected port's traffic counters go to the dial's log. */
 const LINK_LOG_MS = 60_000
+/** Writes starting closer than this to the one before are one burst: a greeting's answer or a list goes out as a run
+ *  of frames, and a run is what can overrun the dial's receive buffer where single frames do not (#5191). */
+const BURST_GAP_MS = 20
+/** At most one `tx at alive` line this often: the dial's heartbeat comes once a minute, and a dial sending it faster
+ *  must not turn the line into a flood of the dial's log. */
+const TX_AT_ALIVE_MIN_MS = 50_000
 /** The shortest printable run of non-frame bytes counted as text. */
 const NOISE_RUN_MIN = 4
 const REOPEN_EVERY_MS = 2_000
@@ -890,11 +896,17 @@ const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.f
 /** Numbers each session, for a key of its own that its port and greeting cannot change. */
 let sessions = 0
 
+/** The bursts of writes since the last `tx at alive` line: how many, the largest's bytes, the current one's bytes, and
+ *  when the last write started. */
+const NO_BURSTS = { bursts: 0, largest: 0, burst: 0, wroteAt: -Infinity }
+
 export class CableSession {
   private link: CablePort | null = null
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
-  private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0 }
+  private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0, ...NO_BURSTS }
+  /** When the last `tx at alive` line was written (see logTxAtAlive). */
+  private txAtAliveAt = -Infinity
   /** The device's own lines among the bytes the decoder steps over, for its log (#5469); made at the first byte, as
    *  the dial's log names its cap. */
   private plainText: DialPlainText | null = null
@@ -1519,7 +1531,7 @@ export class CableSession {
     this.framesSinceOpen = 0
     this.traffic = {
       at: Date.now(), tx: 0, txFrames: 0, rx: 0, rxFrames: 0,
-      corrupt: this.decoder.corruptFrames, discarded: this.decoder.discardedBytes, run: 0, noise: 0,
+      corrupt: this.decoder.corruptFrames, discarded: this.decoder.discardedBytes, run: 0, noise: 0, ...NO_BURSTS,
     }
     this.link = opened
     let settle!: (open: boolean) => void
@@ -1686,11 +1698,33 @@ export class CableSession {
     }
   }
 
+  /**
+   * The write count beside the dial's own `alive` line, to read against the Pro's `isr_rx`/`link_rx` at the same
+   * moment (#5191): numbers only, nothing of the dial's line.
+   */
+  private logTxAtAlive(): void {
+    const now = Date.now()
+    if (now - this.txAtAliveAt < TX_AT_ALIVE_MIN_MS) return
+    this.txAtAliveAt = now
+    const t = this.traffic
+    this.log(`cable: tx at alive · ${t.tx} B in ${t.txFrames} frames · ${t.bursts} bursts, largest ${t.largest} B`)
+    Object.assign(t, NO_BURSTS)
+  }
+
   /** One frame to the dial, counted. */
   private async put(link: CablePort, bytes: Uint8Array): Promise<void> {
+    const at = Date.now()
     await link.write(bytes)
-    this.traffic.tx += bytes.length
-    this.traffic.txFrames++
+    const t = this.traffic
+    t.tx += bytes.length
+    t.txFrames++
+    if (at - t.wroteAt >= BURST_GAP_MS) {
+      t.bursts++
+      t.burst = 0
+    }
+    t.burst += bytes.length
+    t.largest = Math.max(t.largest, t.burst)
+    t.wroteAt = at
   }
 
   private onBytes(chunk: Buffer): void {
@@ -1742,7 +1776,7 @@ export class CableSession {
       if (frame.type === CableType.Log) {
         // The dial's console. It shares its one USB port with this protocol, so these frames are the only
         // way its log survives at all while the daemon holds the port.
-        this.dialLog.device(Buffer.from(frame.payload).toString('utf8'))
+        if (this.dialLog.device(Buffer.from(frame.payload).toString('utf8'))) this.logTxAtAlive()
         return
       }
       if (frame.type === CableType.Pcm) {
