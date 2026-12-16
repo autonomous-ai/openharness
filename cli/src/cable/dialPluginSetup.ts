@@ -51,9 +51,10 @@ const RETRY_MS = 3_600_000
 /** A computer with a dial and no Claude Code looks for it at every scan: the login shell's PATH is read for it this often
  *  at most, and at once when a dial attaches, so a login shell that fails is not started, and logged, at each scan. */
 const SHELL_MS = 600_000
-/** What a pass that did its work counts: a plugin found as it should be counts nothing. */
-const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], SetupCount | undefined> =
-  { installed: 'set up', updated: 'updated', absent: 'left removed', current: undefined }
+/** What a pass counts of each outcome: a plugin found as it should be counts current, so the day's tally tells a CLI
+ *  release that moved the plugin from one that did not (#5562). */
+const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], SetupCount> =
+  { installed: 'set up', updated: 'updated', absent: 'left removed', current: 'current' }
 
 export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetup {
   let running = false
@@ -79,9 +80,9 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
   }
 
   /** This CLI's version saved as the one that set the plugin up; [kind] is counted once it is saved. */
-  const recordAs = (kind?: SetupCount): void => {
+  const recordAs = (kind: SetupCount): void => {
     if (!deps.record(deps.version)) failed('save')
-    else if (kind) deps.count(kind)
+    else deps.count(kind)
   }
 
   /** What this setup put in taken out again, owed until it is done. */

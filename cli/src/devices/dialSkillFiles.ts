@@ -23,7 +23,7 @@ export const DIAL_SETUP_FILE = 'dial-setup.json'
 /** Folders an engine's list holds at most: a few homes today, so ten times that still fits. */
 export const MAX_HOMES = 64
 /** What a day's tally counts of each engine's setup, in the order its line says them. */
-export const SETUP_COUNTS = ['set up', 'updated', 'failed', 'left removed'] as const
+export const SETUP_COUNTS = ['set up', 'updated', 'current', 'failed', 'left removed'] as const
 export type SetupCount = typeof SETUP_COUNTS[number]
 
 /** dial-skill.json's bound: three full lists of the longest paths, with room for JSON's quotes. Paths whose characters
