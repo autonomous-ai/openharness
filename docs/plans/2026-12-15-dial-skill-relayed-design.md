@@ -148,6 +148,25 @@ first.
 - **B, Claude's text:** `dialSkill.ts`'s Claude text, its unit tests, the variant folders, and the held-out and
   locked-set numbers the running builder reports. The CLI ships it on merge.
 
+### 5.8 After the val read (Leader01, 2026-12-16)
+
+The PO read the val counts: v3 and v1 the same (recall 48/48 both, needless 4/16 both; the family's audit stands).
+v1 does not ship, and its held-out and locked-set passes are skipped. 5.4's text, 5.6's ship rule and 5.7's B are
+replaced by this:
+
+- **The line judge on several needs.** The kit's actionable judge (`lib/grade.ts`) is given the case's whole expected
+  ask, so on a case with several needs a run that rings one card per need, as the guide asks, fails the line. The fix:
+  the blocking card is judged against its own need, or the line passes when the turn's cards together state the ask.
+  One cause, one fix: every case with several needs, in every family, is judged so from then on. `lib/grade.ts` is in
+  every flow's `harness_paths`, so every flow's next pass stops for a person's `--approve-harness`.
+- **Regrade:** `flow-relayed`'s val rows of v3 and v1 are regraded by the fixed grader, judge only, no rerun; the cap
+  goes to Leader01 first. Other families' committed rows keep their verdicts unless Leader01 asks otherwise.
+- **Held-out:** one pass of v3 alone on `flow-relayed-holdout`, run by Builder04 on PR B's fixed commit, its harness
+  approved by a person first, its counts to PO-866c through Leader01. No hand text, so no held-out read and no locked
+  set.
+- **PR B:** the kit fix with its red test, the val rows (regraded) and the held-out rows. No skill text change; the CLI
+  ships nothing new. `flow-relayed/v1/` stays, as the text its rows measured; `flow-relayed-holdout/v1/` goes.
+
 ## 6. Who writes the cases
 
 - Train and val: implementer subagents, from this design.
