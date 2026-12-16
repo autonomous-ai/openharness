@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
+import { claudeTurnOpenFromRawLines, foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
 
 const userPrompt = (text: string): string =>
   JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })
@@ -131,6 +131,36 @@ describe('an interrupted turn', () => {
     const events = lineToEvents(userPrompt('why do I keep seeing [Request interrupted by user]?'), state)
     expect(events[0]).toMatchObject({ type: 'turn_started' })
     expect(state.turnOpen).toBe(true)
+  })
+})
+
+// The devices read a transcript once when its engine died, to tell a turn it left open from one it ended (#5545).
+describe('claudeTurnOpenFromRawLines', () => {
+  it('a prompt with nothing after it is open', () => {
+    expect(claudeTurnOpenFromRawLines([userPrompt('do a long thing'), assistantText('starting')])).toBe(true)
+  })
+
+  it('the interrupt line after it, and its "for tool use" form, end it', () => {
+    for (const marker of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+      expect(claudeTurnOpenFromRawLines([userPrompt('do a long thing'), assistantText('starting'), userPrompt(marker)])).toBe(false)
+    }
+  })
+
+  it('a prompt after an interrupt is open again', () => {
+    expect(claudeTurnOpenFromRawLines([
+      userPrompt('first'), userPrompt('[Request interrupted by user]'), userPrompt('second'),
+    ])).toBe(true)
+  })
+
+  it('neither in the lines: null', () => {
+    expect(claudeTurnOpenFromRawLines([])).toBeNull()
+    expect(claudeTurnOpenFromRawLines([assistantText('an answer', 'end_turn'), 'not json'])).toBeNull()
+  })
+
+  it('a /compact line or a !command is no prompt', () => {
+    const bash = userPrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>')
+    expect(claudeTurnOpenFromRawLines([userPrompt('/compact'), bash])).toBeNull()
+    expect(claudeTurnOpenFromRawLines([userPrompt('go'), userPrompt('[Request interrupted by user]'), userPrompt('/compact'), bash])).toBe(false)
   })
 })
 

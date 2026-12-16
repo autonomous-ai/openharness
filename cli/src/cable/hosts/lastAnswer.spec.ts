@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inChild } from '../../testing/inChild.js'
 import { notAFile } from '../../testing/notAFile.js'
-import { readLastAnswer } from './lastAnswer.js'
+import { readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES } from './lastAnswer.js'
 
 let dir: string
 let root: string
@@ -117,5 +117,73 @@ describe('readLastAnswer', () => {
     }
     expect(await readLastAnswer('claude', f, opts({ tail: spy }))).toBeUndefined()
     expect(seen).toEqual([262144])
+  })
+})
+
+// The devices' final read of a transcript whose engine died: did its last turn end (#5545)?
+describe('readTurnOpen', () => {
+  const claudePrompt = (text: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: text } })
+  const codexEvent = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } })
+  const write = (name: string, lines: string[]) => {
+    const f = join(root, name)
+    writeFileSync(f, lines.join('\n') + '\n')
+    return f
+  }
+  const turnOpts = (extra: object = {}) => opts({ maxBytes: TURN_OPEN_MAX_BYTES, ...extra })
+  // Records each read, so a refused path shows it was never opened.
+  const recording = () => {
+    const reads: string[] = []
+    const tail = async (p: string) => {
+      reads.push(p)
+      return { lines: [claudePrompt('go')] }
+    }
+    return { reads, tail }
+  }
+
+  it('reads at most 4 MiB, Codex\'s own busy window', () => {
+    expect(TURN_OPEN_MAX_BYTES).toBe(4 * 1024 * 1024)
+  })
+
+  it('an open Claude Code turn inside the root: true', async () => {
+    expect(await readTurnOpen('claude', write('s.jsonl', [claudePrompt('do a long thing')]), turnOpts())).toBe(true)
+  })
+
+  it('an interrupted one: false', async () => {
+    const f = write('s.jsonl', [claudePrompt('do a long thing'), claudePrompt('[Request interrupted by user]')])
+    expect(await readTurnOpen('claude', f, turnOpts())).toBe(false)
+  })
+
+  it('an open and an aborted Codex turn: true and false', async () => {
+    expect(await readTurnOpen('codex', write('open.jsonl', [codexEvent('task_started')]), turnOpts())).toBe(true)
+    const aborted = write('aborted.jsonl', [codexEvent('task_started'), codexEvent('turn_aborted')])
+    expect(await readTurnOpen('codex', aborted, turnOpts())).toBe(false)
+  })
+
+  it('a tail with no mark: true', async () => {
+    const f = write('s.jsonl', [JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'mid-way' }] } })])
+    expect(await readTurnOpen('claude', f, turnOpts())).toBe(true)
+    expect(await readTurnOpen('codex', write('r.jsonl', [codexEvent('agent_message')]), turnOpts())).toBe(true)
+  })
+
+  it('a path outside the roots, and a link out of them: false, nothing read', async () => {
+    const f = join(outside, 's.jsonl')
+    writeFileSync(f, claudePrompt('go') + '\n')
+    symlinkSync(f, join(root, 'link.jsonl'))
+    const { reads, tail } = recording()
+    expect(await readTurnOpen('claude', f, turnOpts({ tail }))).toBe(false)
+    expect(await readTurnOpen('claude', join(root, 'link.jsonl'), turnOpts({ tail }))).toBe(false)
+    expect(reads).toEqual([])
+  })
+
+  it('a read that stalls past the deadline: false', async () => {
+    const f = write('s.jsonl', [claudePrompt('go')])
+    const never = () => new Promise<{ lines: string[] }>(() => {})
+    const t0 = Date.now()
+    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, tail: never }))).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(500)
+  })
+
+  it('a missing file: false', async () => {
+    expect(await readTurnOpen('claude', join(root, 'none.jsonl'), turnOpts())).toBe(false)
   })
 })

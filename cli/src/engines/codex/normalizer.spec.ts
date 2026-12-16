@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CodexNormalizer, codexMessagesToEvents, codexTaskError, lastCodexTurnText, windowCodexLines } from './normalizer.js'
+import { CodexNormalizer, codexMessagesToEvents, codexTaskError, codexTurnOpenFromLines, lastCodexTurnText, windowCodexLines } from './normalizer.js'
 import type { CodexSubagentResolver } from './subagent.js'
 
 const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload })
@@ -897,5 +897,31 @@ describe('Codex: a turn the person stopped', () => {
     const replay = new CodexNormalizer('replay')
     say(replay, { type: 'user_message', message: 'go' })
     expect(say(replay, { type: 'turn_aborted' }).filter((event) => event.type === 'turn_ended')).toEqual([])
+  })
+})
+
+// The devices read a rollout once when Codex died, to tell a turn it left open from one it ended (#5545).
+describe('codexTurnOpenFromLines', () => {
+  const started = line('event_msg', { type: 'task_started', turn_id: 'turn-1' })
+  const message = line('event_msg', { type: 'agent_message', message: 'working' })
+
+  it('task_started latest: open', () => {
+    expect(codexTurnOpenFromLines([started, message])).toBe(true)
+    expect(codexTurnOpenFromLines([started, line('event_msg', { type: 'task_complete' }), started])).toBe(true)
+  })
+
+  it('task_complete or turn_aborted latest: over', () => {
+    expect(codexTurnOpenFromLines([started, message, line('event_msg', { type: 'task_complete', turn_id: 'turn-1' })])).toBe(false)
+    expect(codexTurnOpenFromLines([started, line('event_msg', { type: 'turn_aborted', reason: 'interrupted' }), message])).toBe(false)
+  })
+
+  it('a message whose text names task_complete counts for nothing', () => {
+    expect(codexTurnOpenFromLines([started, line('event_msg', { type: 'agent_message', message: '{"type":"task_complete"}' })])).toBe(true)
+    expect(codexTurnOpenFromLines([line('response_item', { type: 'task_complete' })])).toBeNull()
+  })
+
+  it('none: null', () => {
+    expect(codexTurnOpenFromLines([])).toBeNull()
+    expect(codexTurnOpenFromLines([message, 'not json'])).toBeNull()
   })
 })
