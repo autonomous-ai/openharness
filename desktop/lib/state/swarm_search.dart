@@ -1110,7 +1110,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// first line, and Add machine's first line of [createDescription] is only "On the other
   /// computer:". The steps stay in the preview beside it.
   String get createDetail => isMachineMode
-      ? 'Install Harness there and sign in to the same account'
+      ? 'Install Tim there and sign in to the same account'
       : createDescription;
   SwarmGroupScope? _groupScope;
   bool get canGoBack => _groupScope != null;

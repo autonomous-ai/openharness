@@ -246,7 +246,7 @@ static void my_application_activate(GApplication* application) {
   g_setenv("HARNESS_LINUX_TITLE_BAR", title_bar, TRUE);
   // Keep the native window metadata correct even when a custom header is
   // drawn. Window managers use it for non-GNOME captions and accessibility.
-  gtk_window_set_title(window, "Harness");
+  gtk_window_set_title(window, "Tim");
 
   gtk_window_set_default_size(window, 1280, 720);
 

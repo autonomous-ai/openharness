@@ -221,6 +221,42 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('if ($App -or $HarnessInstallApp) {')
   })
 
+  // The desktop app is Tim; the CLI the rest of the script installs stays Harness. harness-install.exe says the
+  // same lines (installer/src/flow.rs).
+  it('names the desktop app Tim in -App, and only there', () => {
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    for (const line of [
+      'Write-Host "Installing Tim $version for $platform"',
+      "$step = 'Downloading Tim'",
+      "$step = 'Unpacking Tim'",
+      "$step = 'Installing Tim'",
+      'Write-Host "Tim could not be installed. The step that failed: $step."',
+      "Write-Host '  Tim was installed and can be used.'",
+      'Write-Host "Tim $version is installed, and it is opening now."',
+    ]) {
+      expect(app).toContain(line)
+    }
+    expect(app).not.toMatch(/Harness desktop app/)
+    expect(source).toContain('Write-Host "Harness could not be installed. The step that failed: $step."')
+  })
+
+  // Tim's zips are on tim-*, their launcher Tim.exe. A manifest with none of them for this PC is one from before the
+  // bridge release (desktop/RELEASE.md): its old desktop-windows-* keys hold Harness's package, whose Harness.exe
+  // installs an app that moves itself to Tim. So a CLI released before the bridge still installs the app.
+  // harness-install.exe chooses the same (installer/src/model.rs, the shared entry vectors).
+  it('-App reads the tim-* keys, and the old keys with their Harness.exe only when there is none of Tim\'s', () => {
+    const select = source.match(/^function Select-HarnessAppEntry[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(select).toContain("@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain("@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain('launcher = $launcher')
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(app).toContain('$launcher = Join-Path $folder $entry.launcher')
+    expect(app).toContain('throw "The download has no $($entry.launcher), so it is not the Tim app."')
+    // In the folder its launcher installs: Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+    expect(app).toContain("$installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)")
+    expect(app).toContain('Its log is launch.log, in Programs\\$installs under $env:LOCALAPPDATA.')
+  })
+
   it('waits for the extracted launcher only, not the installed app it starts', () => {
     const start = source.match(/^function Start-HarnessAppInstall[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(start).toContain('$process.WaitForExit()')

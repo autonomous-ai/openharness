@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/build_identity.dart';
 import '../core/runtime_platform.dart';
 import '../shortcuts/app_keymap.dart' show KeymapComposer;
 import '../shared/theme/app_pane_icon.dart';
@@ -240,7 +241,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
   }
 
   /// The compact panel's open tab.
-  String _compactTab = 'Harness';
+  String _compactTab = desktopAppName;
 
   /// What a compact row is when it has nothing to offer: no disabled rows and
   /// no "nothing here" lines in a menu someone opens to act.
@@ -288,7 +289,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           children: [
-            _menu('Harness', _buildHarnessMenu()),
+            _menu(desktopAppName, _buildHarnessMenu()),
             _menu('File', _buildFileMenu()),
             _menu('Edit', _buildEditMenu()),
             _menu('View', _buildViewMenu(), onOpen: _readFullScreen),
@@ -373,7 +374,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
     final controller = _controllers.putIfAbsent('app-menu', MenuController.new);
     final isOpen = identical(_openMenu, controller);
     final sections = <(String, List<Widget>)>[
-      ('Harness', _buildHarnessMenu()),
+      (desktopAppName, _buildHarnessMenu()),
       ('File', _buildFileMenu()),
       ('Edit', _buildEditMenu()),
       // View reads the window's full-screen state as it opens, as the strip does.
@@ -473,7 +474,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
       _appRow(
         key: 'menu-bar-about',
         icon: AppIcons.info,
-        label: 'About Harness',
+        label: 'About $desktopAppName',
         action: 'showAbout',
       ),
       const AppMenuDivider(),
@@ -517,7 +518,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
       // there is no tray to hide into (#5341).
       _plainRow(
         key: 'menu-bar-quit',
-        label: 'Quit Harness',
+        label: 'Quit $desktopAppName',
         onTap: widget.onQuit ?? windowManager.close,
       ),
     ];

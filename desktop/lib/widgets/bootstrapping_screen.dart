@@ -14,7 +14,7 @@ class BootstrappingScreen extends StatefulWidget {
   final String? statusMessage;
 
   static const double _contentWidth = 470;
-  static const String _fallbackStatus = 'Opening Harness…';
+  static const String _fallbackStatus = 'Opening Tim…';
 
   @override
   State<BootstrappingScreen> createState() => _BootstrappingScreenState();
@@ -88,7 +88,7 @@ class _BootstrappingScreenState extends State<BootstrappingScreen> {
                     key: const Key('boot-status'),
                     container: true,
                     liveRegion: true,
-                    label: 'Harness startup status',
+                    label: 'Tim startup status',
                     value: status,
                     child: ExcludeSemantics(
                       child: Row(

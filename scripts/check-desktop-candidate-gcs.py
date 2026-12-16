@@ -54,24 +54,25 @@ def main():
                     entries[key]['signature'] = signer.sign(data, desktop_comment(candidate.verification.SIGNED[key], version))
             gcloud('storage', 'cp', *[str(root / file) for file in candidate.FILES.values()],
                    f'gs://{bucket}/{prefix}/', '--if-generation-match=0')
-            for name, keys in candidate.publisher.PARTS.items():
+            # The bridge's shape, which holds every file a candidate can: Tim's packages and Harness's.
+            for name, keys in candidate.publisher.parts_for(True).items():
                 (root / name).write_text(json.dumps({key: entries[key] for key in keys}))
-            receipt = candidate.seal(version, bucket, prefix, root, identity, public_key=signer.public_key)
+            receipt = candidate.seal(version, bucket, prefix, root, identity, public_key=signer.public_key, bridge=True)
             candidate.check_sources(receipt)
-            candidate.promote(receipt, destination, scratch)
+            candidate.promote(receipt, destination, scratch, bridge=True)
             print(f'PASS: seal {len(candidate.FILES)} source generations and promote their exact bytes', flush=True)
             promoted = root / 'promoted'
             promoted.mkdir()
             gcloud('storage', 'cp', f'gs://{bucket}/{scratch}/*.json', str(promoted) + '/')
-            candidate.publisher.publish(uri, version, promoted, allow_initialize=True)
+            candidate.publisher.publish(uri, version, promoted, allow_initialize=True, bridge=True)
             checked = candidate.verification.verify(version, uri.replace('gs://', 'https://storage.googleapis.com/'),
-                                                    public_key=signer.public_key)
+                                                    public_key=signer.public_key, bridge=True)
             assert checked['status'] == 'passed', checked
             print(f'PASS: publish and verify all {len(candidate.FILES)} promoted fixture downloads', flush=True)
             destination_uris = [f'gs://{bucket}/{destination}/{filename}' for filename in candidate.FILES.values()]
             before = [candidate.describe(path)['generation'] for path in destination_uris]
             try:
-                candidate.promote(receipt, destination, scratch)
+                candidate.promote(receipt, destination, scratch, bridge=True)
             except RuntimeError as error:
                 assert '412' in str(error) or 'GcsPreconditionFailedError' in str(error), error
             else:

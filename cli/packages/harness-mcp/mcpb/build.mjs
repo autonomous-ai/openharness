@@ -36,7 +36,8 @@ export const RELEASES = 'https://github.com/autonomous-ai/openharness/releases/d
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..', '..', '..')
 const wrapper = join(here, '..')
-const icon = join(repo, 'desktop', 'macos', 'Runner', 'Assets.xcassets', 'AppIcon.appiconset', 'app_icon_512.png')
+// The MCP server is the CLI's, which keeps the Harness name and mark; the Desktop app's icon is Tim's (#5407).
+const icon = join(repo, 'docs', 'branding', 'app-logo', 'harness-app-icon-512.png')
 
 /** The server.json to publish for one release, from the repository's (which holds placeholders). */
 export function releasedServerJson(template, { version, tag, sha256, npmVersion }) {

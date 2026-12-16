@@ -538,16 +538,16 @@ class _WifiPairDialogState extends State<WifiPairDialog> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Allow Harness on your local network',
+                              'Allow Tim on your local network',
                               style: DesktopChrome.control(medium: true),
                             ),
                             const SizedBox(height: 6),
                             Text(
                               _onWindows
-                                  ? 'Windows Firewall is blocking Harness, so it can’t find Autonomous robots. '
-                                        'Allow Harness through the firewall, then refresh.'
-                                  : 'macOS is blocking Harness from your local network, so it can’t find Autonomous robots. '
-                                        'Turn on Harness in Privacy & Security › Local Network, then refresh.',
+                                  ? 'Windows Firewall is blocking Tim, so it can’t find Autonomous robots. '
+                                        'Allow Tim through the firewall, then refresh.'
+                                  : 'macOS is blocking Tim from your local network, so it can’t find Autonomous robots. '
+                                        'Turn on Tim in Privacy & Security › Local Network, then refresh.',
                               style: DesktopChrome.text(
                                 color: DesktopChrome.muted,
                               ),
@@ -624,7 +624,7 @@ class _WifiPairDialogState extends State<WifiPairDialog> {
                             // Windows Firewall drops the answers without an error, so a
                             // blocked network looks like an empty one there.
                             ? _onWindows
-                                  ? 'No Autonomous robots found. Keep your device on the same network, then refresh. If it still isn’t found, Windows Firewall may be blocking Harness.'
+                                  ? 'No Autonomous robots found. Keep your device on the same network, then refresh. If it still isn’t found, Windows Firewall may be blocking Tim.'
                                   : 'No Autonomous robots found. Keep your device on the same network, then refresh.'
                             : 'Select your device and enter its six-character code. Separators are allowed, for example ABC-123.',
                         style: DesktopChrome.metadata(),

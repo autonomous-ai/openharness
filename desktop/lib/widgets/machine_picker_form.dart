@@ -725,7 +725,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
             line('On the other computer:'),
             gap,
             if (widget.kind == MachinePickerFormKind.app) ...[
-              line('1. Install Harness for macOS, Windows or Linux.'),
+              line('1. Install Tim for macOS, Windows or Linux.'),
               line(kHarnessDownloadUrl.toString(), selectable: true),
               gap,
               line(

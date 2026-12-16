@@ -53,13 +53,37 @@ GCS_PUBLIC_BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS
 # existing version — see RELEASE.md), so CDN caching them is pure upside. Only URL/DMG_URL below use this.
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 METADATA_PATH="${METADATA_PATH:-harness/desktop/metadata.json}"
-OTA_KEY="${OTA_KEY:-desktop-macos}"   # must match _otaKey in lib/update/desktop_updater.dart
+OTA_KEY="${OTA_KEY:-tim-macos}"   # must match _otaKey in lib/update/desktop_updater.dart
 # The .dmg is the FIRST-INSTALL artifact (download, drag to Applications) and rides a SEPARATE key on
 # purpose. DesktopUpdater only ever reads OTA_KEY, and it unpacks with `ditto -x -k` — it has no code
 # path for a disk image, and it `mv`s the running bundle in place, which a read-only DMG volume cannot
 # host. Keeping the two apart means publishing a DMG can never disturb self-update.
-DMG_KEY="${DMG_KEY:-desktop-macos-dmg}"
+DMG_KEY="${DMG_KEY:-tim-macos-dmg}"
+# The package's shape: the bundle's name at the top of the zip and in the dmg. Xcode builds Harness.app; Tim's updater
+# unpacks Tim.app, while every install from before Tim unpacks only Harness.app from the old desktop-* keys, which the
+# bridge release publishes once (RELEASE.md, "Tim: the bridge release"). The executable inside stays Contents/MacOS/Harness.
+APP_NAME="${APP_NAME:-Tim}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
+
+# A shape on the other shape's keys would reach installs that cannot unpack it.
+case "$APP_NAME:$OTA_KEY:$DMG_KEY" in
+  Tim:tim-macos:tim-macos-dmg|Tim:tim-macos-arm64:tim-macos-arm64-dmg) ;;
+  Harness:desktop-macos:desktop-macos-dmg|Harness:desktop-macos-arm64:desktop-macos-arm64-dmg) ;;
+  *)
+    echo "error: $APP_NAME.app cannot go on $OTA_KEY and $DMG_KEY: Tim.app takes the tim-macos keys, Harness.app the desktop-macos ones; nothing was packaged" >&2
+    exit 1 ;;
+esac
+# Harness.app only into the bridge's own part (build-macos-variants.py --bridge), which publish-desktop-manifest.py
+# --bridge publishes behind its update pair: on the live manifest before the bridge it would move every Mac onto a
+# build nothing vouched for, and strand it on tim-macos.
+if [ "$APP_NAME" = Harness ]; then
+  case "$METADATA_PATH" in
+    */harness-macos-intel.json|*/harness-macos-apple-silicon.json) ;;
+    *)
+      echo "error: Harness.app goes only into the bridge's own part (harness-macos-<variant>.json), not $METADATA_PATH: only publish-desktop-manifest.py --bridge writes the desktop-* keys; nothing was packaged" >&2
+      exit 1 ;;
+  esac
+fi
 
 next_desktop_version() {
   local current="$1" major minor patch
@@ -200,22 +224,22 @@ fi
 BUILD_NUM="$(build_number_for "$VER")"
 echo ">> releasing version: $VER (build $BUILD_NUM)"
 
-ZIP="$OUTPUT_DIR/Harness-macos-$VER.zip"
-DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
+ZIP="$OUTPUT_DIR/$APP_NAME-macos-$VER.zip"
+DMG="$OUTPUT_DIR/$APP_NAME-macos-$VER.dmg"
 # Written last by packaging, once both files passed every check: their sha-256s and whether they were notarized,
 # which --upload-packaged holds the files to. Any packaging run removes it first, so a run that fails leaves none.
-PACKAGED="$OUTPUT_DIR/Harness-macos-$VER.packaged"
+PACKAGED="$OUTPUT_DIR/$APP_NAME-macos-$VER.packaged"
 NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
 [ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
 
 # --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
 publish() {
-  GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/Harness-macos.zip}"
+  GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/${APP_NAME}-macos.zip}"
   URL="${CDN_ASSET_BASE_URL%/}/${GCS_PATH#/}"
   SHA="$(sha256_of "$ZIP")"
   SIZE="$(wc -c < "$ZIP" | tr -d ' ')"
 
-  DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/Harness-macos.dmg}"
+  DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/${APP_NAME}-macos.dmg}"
   DMG_URL="${CDN_ASSET_BASE_URL%/}/${DMG_GCS_PATH#/}"
   DMG_SHA="$(sha256_of "$DMG")"
   DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
@@ -235,8 +259,12 @@ with open(dst, "w") as f:
     json.dump(entries, f)
 PY
   # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): one that cannot be read or merged
-  # stops here, before the ZIP and the DMG go up.
-  python3 -I "$MANIFEST_PY" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES"
+  # stops here, before the ZIP and the DMG go up. --desktop-shape: publish-desktop-manifest.py's bridge rule, which a
+  # write straight to the manifest would otherwise pass by (desktop/RELEASE.md, "Tim: the bridge release"): no tim-* key
+  # onto a manifest the bridge has not reached, no desktop-* key once tim-* keys are there. Held here, so a refusal
+  # uploads nothing, and again on the manifest as read at the write, a race's re-read included.
+  python3 -I "$MANIFEST_PY" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES" --desktop-shape \
+    || { echo "error: $OTA_KEY and $DMG_KEY cannot go on gs://${GCS_BUCKET}/${METADATA_PATH}; nothing was uploaded" >&2; exit 1; }
 
   echo ">> uploading release $VER"
   # Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
@@ -251,8 +279,8 @@ PY
   echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
   # Written over the generation it was read at, and read and merged again when another publish got there first: the
   # release workflow's publish-desktop-manifest.py writes this manifest too (#5421). A manifest that is there but does
-  # not read as an object stops it, and every other key stays as read.
-  python3 -I "$MANIFEST_PY" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES"
+  # not read as an object stops it, and every other key stays as read; --desktop-shape holds on every read.
+  python3 -I "$MANIFEST_PY" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES" --desktop-shape
 
   echo
   echo ">> published desktop app $VER"
@@ -307,6 +335,13 @@ STAMPED="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/
 
 # --- Step 3: package ---
 mkdir -p "$OUTPUT_DIR"
+# The shape's own copy of the build, renamed: the bundle's folder name is outside its signature, and stapling below
+# changes only this copy, so both shapes of one build can package side by side.
+SHAPED="$OUTPUT_DIR/$APP_NAME.app"
+[ "$SHAPED" != "$APP_BUNDLE" ] || { echo "error: APP_BUNDLE must not be $SHAPED, the copy this run makes" >&2; exit 1; }
+rm -rf "$SHAPED"
+ditto --clone "$APP_BUNDLE" "$SHAPED"
+APP_BUNDLE="$SHAPED"
 rm -f "$ZIP"
 echo ">> packaging $ZIP"
 package_zip() {
@@ -410,7 +445,7 @@ dmg_create() {
   local attempt output status=1
   for attempt in 1 2 3; do
     rm -f "$DMG"
-    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
+    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Tim" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
       echo ">> dmg-create: try $attempt of 3 passed" >&2
       return 0
     else
