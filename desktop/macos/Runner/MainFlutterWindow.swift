@@ -51,6 +51,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     RegisterGeneratedPlugins(registry: flutterViewController)
     AppDelegate.installCommunityLinks(messenger: flutterViewController.engine.binaryMessenger)
     HarnessDeviceApp.install(messenger: flutterViewController.engine.binaryMessenger)
+    MoveToApplications.installChannel(messenger: flutterViewController.engine.binaryMessenger)
 
     menuChannel = FlutterMethodChannel(
       name: kMenuChannel,
@@ -463,9 +464,9 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 }
 
-/// The Harness menu, in the order people act on it: what they came to do first,
-/// then keeping it current, and About — which holds nothing to act on — last of
-/// those; then the system's own rows.
+/// The app menu, named Tim, in the order people act on it: what they came to do
+/// first, then keeping it current, and About — which holds nothing to act on —
+/// last of those; then the system's own rows.
 ///
 /// ```
 /// Add Phone…
@@ -473,15 +474,15 @@ class MainFlutterWindow: NSWindow, InstantResizing {
 /// Settings…            ⌘,
 /// ──────────
 /// Check for Updates…
-/// About Harness
+/// About Tim
 /// ──────────
 /// Services ›
 /// ──────────
-/// Hide Harness         ⌘H
+/// Hide Tim             ⌘H
 /// Hide Others         ⌥⌘H
 /// Show All
 /// ──────────
-/// Quit Harness         ⌘Q
+/// Quit Tim             ⌘Q
 /// ```
 ///
 /// Two places add to this menu — this window (Check for Updates) and the title

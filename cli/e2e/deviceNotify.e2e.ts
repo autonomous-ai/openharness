@@ -393,7 +393,7 @@ describe('harness device notify', () => {
     writeFileSync(join(d.engineConfig.root, 'in-harness.release'), '')
     const summary = await dial.next((m) => m.t === 'summary' && m.agentId === harness.id, 60_000, 'its answer', started)
     expect(summary).toMatchObject({ tier: 'silent', silent: true })
-    expect(await opened(dial, harness.id)).toMatchObject({ ok: true, id: question.id, questions: card('Harness', WAIT_COMPOSED) })
+    expect(await opened(dial, harness.id)).toMatchObject({ ok: true, id: question.id, questions: card('Tim', WAIT_COMPOSED) })
     expect([...new Set(questions(dial, harness.id).map((m) => m.id))]).toEqual([question.id])
 
     // The person answers in the app: the message reaches the agent's pane as a turn, which closes no waiting card; the
@@ -539,7 +539,7 @@ describe('harness device notify', () => {
     expect(shown).toMatchObject({ code: 0, out: SHOWN })
     const question = await dial.next((m) => m.t === 'question' && m.agentId === harness.id, 45_000, 'the notice')
     expect(question).toMatchObject({ id: expect.stringMatching(/^shown:/), questions: rung() })
-    expect(await opened(dial, harness.id)).toMatchObject({ ok: true, questions: card('Harness') })
+    expect(await opened(dial, harness.id)).toMatchObject({ ok: true, questions: card('Tim') })
     expect(questions(dial, observedAgentId('claude', harness.sessionId))).toEqual([])
 
     // Its next turn closes no plain card: it is a need still open, which its agent closes

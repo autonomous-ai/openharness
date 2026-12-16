@@ -416,7 +416,7 @@ void main() {
     await _until(
       tester,
       () => tester.widget<Text>(line).data == setupTourReadyLine,
-      reason: 'the tour says Harness is ready',
+      reason: 'the tour says Tim is ready',
     );
     await _shot(tester, '1-tour-ready');
 

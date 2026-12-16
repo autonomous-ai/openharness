@@ -25,8 +25,8 @@ class AutonomousDeviceCliException implements Exception {
     'EXPIRED' => 'The pairing code expired. Generate a new code on your Autonomous robot, then try again.',
     'LOCAL_NETWORK_BLOCKED' =>
       defaultTargetPlatform == TargetPlatform.windows
-          ? 'Harness can’t see your local network, so it can’t find Autonomous robots. Allow Harness through Windows Firewall, then refresh.'
-          : 'Harness can’t see your local network, so it can’t find Autonomous robots. Allow Harness in System Settings › Privacy & Security › Local Network, then refresh.',
+          ? 'Tim can’t see your local network, so it can’t find Autonomous robots. Allow Tim through Windows Firewall, then refresh.'
+          : 'Tim can’t see your local network, so it can’t find Autonomous robots. Allow Tim in System Settings › Privacy & Security › Local Network, then refresh.',
     _ => message,
   };
 

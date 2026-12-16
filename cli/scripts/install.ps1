@@ -849,27 +849,40 @@ function ConvertTo-HarnessVersionKey([string]$Version) {
 }
 
 function Select-HarnessAppEntry {
-  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie.
+  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie. Tim's keys, with
+  # Tim.exe at the zip's root; a manifest with none of them for this PC is from before the bridge release
+  # (desktop/RELEASE.md), whose old keys hold Harness's package: its Harness.exe installs an app that moves itself
+  # to Tim. The entry names its launcher. harness-install.exe chooses the same (installer/src/model.rs).
   param($Document, [string]$Platform)
-  $keys = if ($Platform -eq 'win32-arm64') { @('desktop-windows-arm64', 'desktop-windows-x64') } else { @('desktop-windows-x64') }
-  $best = $null
-  foreach ($key in $keys) {
-    $entry = Get-HarnessProperty $Document $key
-    $value = Get-HarnessProperty $entry 'version'
-    $url = Get-HarnessProperty $entry 'url'
-    $sha256 = Get-HarnessProperty $entry 'sha256'
-    $size = Get-HarnessProperty $entry 'size'
-    if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
-        ($size -isnot [int] -and $size -isnot [long])) { continue }
-    $version = ConvertTo-HarnessVersionKey $value
-    if ($version -and (-not $best -or $version -gt $best.version)) { $best = @{ entry = $entry; version = $version } }
+  $shapes = if ($Platform -eq 'win32-arm64') {
+    @(@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe'))
+  } else {
+    @(@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe'))
   }
-  if (-not $best) { throw "The desktop manifest has no Harness desktop app for this computer ($Platform) yet." }
-  return $best.entry
+  foreach ($shape in $shapes) {
+    $keys, $launcher = $shape
+    $best = $null
+    foreach ($key in $keys) {
+      $entry = Get-HarnessProperty $Document $key
+      $value = Get-HarnessProperty $entry 'version'
+      $url = Get-HarnessProperty $entry 'url'
+      $sha256 = Get-HarnessProperty $entry 'sha256'
+      $size = Get-HarnessProperty $entry 'size'
+      if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
+          ($size -isnot [int] -and $size -isnot [long])) { continue }
+      $version = ConvertTo-HarnessVersionKey $value
+      if ($version -and (-not $best -or $version -gt $best.version)) {
+        $best = @{ version = $version; entry = [pscustomobject]@{
+          version = $value; url = $url; sha256 = $sha256; size = $size; launcher = $launcher } }
+      }
+    }
+    if ($best) { return $best.entry }
+  }
+  throw "The desktop manifest has no Tim app for this computer ($Platform) yet."
 }
 
 function Start-HarnessAppInstall {
-  # Wait for the extracted Harness.exe --install alone. The installed app it opens keeps running.
+  # Wait for the extracted Tim.exe --install alone. The installed app it opens keeps running.
   param([string]$Launcher)
   $info = [Diagnostics.ProcessStartInfo]::new($Launcher, '--install')
   $info.UseShellExecute = $false
@@ -905,26 +918,28 @@ function Install-HarnessApp {
     }
     $entry = Select-HarnessAppEntry -Document (Get-HarnessJson $source) -Platform $platform
     $version = [string]$entry.version
-    Write-Host "Installing the Harness desktop app $version for $platform"
+    Write-Host "Installing Tim $version for $platform"
 
-    $step = 'Downloading Harness'
+    $step = 'Downloading Tim'
     $staging = New-HarnessStaging -Parent ([IO.Path]::GetTempPath()) -Name 'harness-desktop'
     $zip = Join-Path $staging 'harness-desktop.zip'
     Save-HarnessVerified -Source (Resolve-HarnessRef -Ref ([string]$entry.url) -ManifestSource $source) -Destination $zip -Sha256 ([string]$entry.sha256) -Size $entry.size
 
-    $step = 'Unpacking Harness'
+    $step = 'Unpacking Tim'
     $folder = Join-Path $staging 'zip'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $folder
-    $launcher = Join-Path $folder 'Harness.exe'
-    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Harness.exe, so it is not a Harness desktop app.' }
+    $launcher = Join-Path $folder $entry.launcher
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "The download has no $($entry.launcher), so it is not the Tim app." }
 
-    $step = 'Installing Harness'
+    $step = 'Installing Tim'
     $code = Start-HarnessAppInstall -Launcher $launcher
-    if ($code -ne 0) { throw "Harness's installer stopped (exit code $code). Its log is launch.log, in Programs\Harness under $env:LOCALAPPDATA." }
+    # The folder its launcher installs: Tim's, or Harness's for the old keys' Harness.exe.
+    $installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)
+    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\$installs under $env:LOCALAPPDATA." }
     $installed = $true
   } catch {
     Write-Host ''
-    Write-Host "Harness could not be installed. The step that failed: $step." -ForegroundColor Red
+    Write-Host "Tim could not be installed. The step that failed: $step." -ForegroundColor Red
     Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
     Write-Host '  Run the installer again, or send this message to Harness support.'
     return 1
@@ -933,14 +948,14 @@ function Install-HarnessApp {
       try { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
       catch {
         Write-Host "Warning: Temporary files remain at $staging." -ForegroundColor Yellow
-        if ($installed) { Write-Host '  Harness was installed and can be used.' }
+        if ($installed) { Write-Host '  Tim was installed and can be used.' }
         else { Write-Host '  The install failed for the reason above.' }
         Write-Host "  Close anything using that folder, then remove it. $($_.Exception.Message)"
       }
     }
   }
   Write-Host ''
-  Write-Host "Harness $version is installed, and it is opening now."
+  Write-Host "Tim $version is installed, and it is opening now."
   Write-Host 'Next time, open it from the Start menu. On its first start it sets up the Harness command line.'
   Write-HarnessGitNote
   return 0

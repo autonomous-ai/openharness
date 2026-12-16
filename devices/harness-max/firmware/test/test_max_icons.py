@@ -41,6 +41,15 @@ class MaxIconTests(unittest.TestCase):
         for n in (104, 44, 72):
             self.assertIn(f"m_harness_{n}_px[{n * n}]", c)
 
+    def test_committed_files_hold_the_harness_mark_at_104_alone(self):
+        # Not connected draws the Harness mark, not the "harness" app's icon, which is Tim's T (#5407).
+        c = (APP / "max_app_icons.c").read_text()
+        self.assertIn("max_harness_mark(void)", (APP / "max_app_icons.h").read_text())
+        self.assertIn("m_mark_104_px[10816]", c)
+        self.assertNotIn("m_mark_72_", c)
+        self.assertNotIn("m_mark_44_", c)
+        self.assertNotIn("mark", (PRO / "main" / "pod" / "app_icons.c").read_text())
+
     def test_committed_files_hold_the_72_px_set(self):
         self.assertIn("max_app_icon_72(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_72_px[5184]", (APP / "max_app_icons.c").read_text())

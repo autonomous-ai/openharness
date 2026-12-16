@@ -1090,7 +1090,7 @@ export class CableSession {
     const entry = this.lastRing.find((a) => a.id === this.focusRecord)
     // A host is outside text: only the table's own ids name an app, never a key every object has (`constructor`).
     const shown = entry
-      ? { name: entry.name, app: entry.host !== undefined && APP_IDS.includes(entry.host) ? appDisplayName(entry.host) : 'Harness' }
+      ? { name: entry.name, app: entry.host !== undefined && APP_IDS.includes(entry.host) ? appDisplayName(entry.host) : appDisplayName('harness') }
       : null
     // The id too: a move between two agents of one name and app changes where the dial's scroll goes.
     const shownId = entry ? entry.id : null

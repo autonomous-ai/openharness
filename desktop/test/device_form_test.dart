@@ -275,7 +275,11 @@ void main() {
       'revision': 1,
       'expiresAt': 0,
     };
-    expect((await app.formFromDevice('m', frame))!['ok'], isFalse);
+    final refused = (await app.formFromDevice('m', frame))!;
+    expect(refused['ok'], isFalse);
+    // Word for word: the CLI names its log reason by this line, and takes the
+    // old Harness wording too (cli/src/cable/windowForm.ts).
+    expect(refused['error'], 'Return to the Tim window first.');
     expect(await app.formFromDevice('m', {...frame, 'delta': 'bad'}), isNull);
     expect(await app.formFromDevice('m', {...frame, 'op': 'run'}), isNull);
     expect(calls, 0);

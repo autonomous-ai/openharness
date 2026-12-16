@@ -214,7 +214,7 @@ static void cover_tabs(bool seven)
 //   agent:chatgpt:seeit    a ChatGPT thread without v, followed into ChatGPT's ring; main() adds the "See it in ChatGPT" notice
 static void apps_fixture(const char *screen)
 {
-    pod_app_t rows[3] = {{"harness", "Harness", 10, 1, 4}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
+    pod_app_t rows[3] = {{"harness", "Tim", 10, 1, 4}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};   // as the daemon names them
     const bool noicon = !strcmp(screen, "apps:noicon"), ring = !noicon && strncmp(screen, "tabs:", 5);
     if (noicon) rows[1] = (pod_app_t){"terminal", "Terminal", 1, 0, 0};
     pod_model_apps_switch(&M, true);

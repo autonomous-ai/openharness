@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify all nine public Desktop downloads concurrently, without storing the binaries.
+"""Verify all nine public Desktop downloads concurrently (eighteen for the bridge release), without storing the binaries.
 
 Uses the updater's Dart user agent, full SHA-256/size checks, each Linux AppImage's
 Tauri signature against the key Harness Device pins, and curl's total transfer
@@ -24,11 +24,25 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+# What every release publishes: Tim's packages, which Tim's updater, installers and website read.
 KEYS = (
+    "tim-macos", "tim-macos-dmg", "tim-macos-arm64",
+    "tim-macos-arm64-dmg", "tim-linux-x64", "tim-linux-arm64",
+    "tim-windows-x64", "tim-windows-arm64", "tim-windows-installer",
+)
+# What every install from before Tim reads, and can install only in Harness's shape. The bridge release (RELEASE.md,
+# "Tim: the bridge release") publishes them beside KEYS, once; after it they stay frozen at its version.
+BRIDGE_KEYS = (
     "desktop-macos", "desktop-macos-dmg", "desktop-macos-arm64",
     "desktop-macos-arm64-dmg", "desktop-linux-x64", "desktop-linux-arm64",
     "desktop-windows-x64", "desktop-windows-arm64", "desktop-windows-installer",
 )
+
+
+def keys_for(bridge):
+    return KEYS + BRIDGE_KEYS if bridge else KEYS
+
+
 MANIFEST = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/metadata.json"
 USER_AGENT = "Dart/3.13 (dart:io)"
 # curl's exit codes for a connection lost, not an answer: could not connect, partial file, TLS or
@@ -39,7 +53,8 @@ DOWNLOAD_TRIES = 3
 RETRY_PAUSE_SECONDS = 2
 ROOT = Path(__file__).resolve().parents[1]
 # Fixed per architecture, never taken from a URL: a signature's file: field must name exactly this.
-SIGNED = {"desktop-linux-x64": "Harness-linux-x64.AppImage", "desktop-linux-arm64": "Harness-linux-arm64.AppImage"}
+SIGNED = {"tim-linux-x64": "Tim-linux-x64.AppImage", "tim-linux-arm64": "Tim-linux-arm64.AppImage",
+          "desktop-linux-x64": "Harness-linux-x64.AppImage", "desktop-linux-arm64": "Harness-linux-arm64.AppImage"}
 # A real signature is about 450 characters; Desktop refuses a longer text before decoding it, and so does the release.
 SIGNATURE_LIMIT = 4096
 ED25519_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -273,14 +288,14 @@ def check_signed(version, paths):
     return 1 if failed else 0
 
 
-def verify(version, manifest_url=MANIFEST, jobs=3, timeout=90, public_key=None):
+def verify(version, manifest_url=MANIFEST, jobs=3, timeout=90, public_key=None, bridge=False):
     started = time.monotonic()
     receipt = dict(version=version, manifest_url=manifest_url, started_at=utc_now(),
                    source_sha=os.environ.get("GITHUB_SHA"), run_id=os.environ.get("GITHUB_RUN_ID"),
                    status="failed", artifacts=[])
     try:
         manifest, receipt["manifest_sha256"] = read_manifest(manifest_url, min(20, timeout))
-        entries = entries_for_version(manifest, version)
+        entries = entries_for_version(manifest, version, keys_for(bridge))
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             receipt["artifacts"] = list(pool.map(lambda item: verify_artifact(item, timeout, public_key), entries))
         if all(item["status"] == "passed" for item in receipt["artifacts"]):
@@ -296,15 +311,16 @@ def main(argv=None):
     parser.add_argument("version")
     parser.add_argument("--manifest-url", default=MANIFEST)
     parser.add_argument("--receipt", type=Path, default=Path(".harness/desktop-release-verification.json"))
-    parser.add_argument("--jobs", type=int, choices=range(1, len(KEYS) + 1), default=3)
+    parser.add_argument("--jobs", type=int, choices=range(1, len(keys_for(True)) + 1), default=3)
     parser.add_argument("--timeout", type=int, choices=range(1, 301), default=90, metavar="SECONDS")
     parser.add_argument("--signed", nargs="+", type=Path, metavar="PATH")
+    parser.add_argument("--bridge", action="store_true", help="the bridge release: check the old keys too")
     args = parser.parse_args(argv)
     if args.signed:
         if any(path.name not in SIGNED.values() for path in args.signed):
-            parser.error(f"--signed takes {' and '.join(SIGNED.values())}")
+            parser.error(f"--signed takes {', '.join(SIGNED.values())}")
         return check_signed(args.version, args.signed)
-    receipt = verify(args.version, args.manifest_url, args.jobs, args.timeout)
+    receipt = verify(args.version, args.manifest_url, args.jobs, args.timeout, bridge=args.bridge)
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     message = f"Desktop {args.version}: {receipt['status']} in {receipt['duration_seconds']}s"

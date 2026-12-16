@@ -180,6 +180,92 @@ void main() {
     },
   );
 
+  /// The install as `--install` writes it since #5407: `Tim.exe` and `Tim.ico`.
+  void timInstall() {
+    for (final (from, to) in [
+      ('Harness.exe', 'Tim.exe'),
+      ('Harness.ico', 'Tim.ico'),
+    ]) {
+      File(p.join(root, from)).renameSync(p.join(root, to));
+    }
+  }
+
+  Uint8List timZip(String version) => updateZip(
+    version,
+    leave: {'Harness.exe', 'Harness.ico'},
+    files: {
+      'Tim.exe': utf8.encode('launcher $version'),
+      'Tim.ico': utf8.encode('icon $version'),
+    },
+  );
+
+  for (final (install, package) in [
+    ('Tim', 'Tim'),
+    ('Tim', 'Harness'),
+    ('Harness', 'Tim'),
+  ]) {
+    test(
+      'a $install install takes a $package-shaped update under its own names',
+      () async {
+        if (install == 'Tim') timInstall();
+        final started = <(String, List<String>)>[];
+        final swap = WindowsUpdateSwap(
+          installRoot: root,
+          start: (exe, args) async => started.add((exe, args)),
+        );
+        expect(swap.launcherExe, '$install.exe');
+        final bytes = package == 'Tim' ? timZip('1.3.0') : updateZip('1.3.0');
+        expect(await stage(swap, bytes), isNull);
+        expect(swap.commit(version: '1.3.0'), isNull);
+        await swap.relaunch(4242);
+        expect(read('$install.exe'), 'launcher 1.3.0');
+        expect(read('$install.ico'), 'icon 1.3.0');
+        final other = install == 'Tim' ? 'Harness' : 'Tim';
+        expect(exists('$other.exe') || exists('$other.ico'), isFalse);
+        expect(started.single.$1, p.join(root, '$install.exe'));
+        expect(
+          windowsInstallRootOf(
+            p.join(root, 'app', '1.3.0', 'harness-desktop.exe'),
+          ),
+          root,
+        );
+      },
+    );
+  }
+
+  test('an update with two launchers or none is refused', () async {
+    final both = updateZip(
+      '1.3.0',
+      files: {
+        'Tim.exe': utf8.encode('launcher'),
+        'Tim.ico': utf8.encode('icon'),
+      },
+    );
+    expect(
+      await stage(WindowsUpdateSwap(installRoot: root), both),
+      contains('more than one launcher'),
+    );
+    expect(
+      await stage(
+        WindowsUpdateSwap(installRoot: root),
+        updateZip('1.3.0', leave: {'Harness.exe'}),
+      ),
+      contains('no Harness.exe'),
+    );
+    expect(attempts(), isEmpty);
+    oldInstallIntact();
+  });
+
+  test('cleanup clears either name\'s leftovers in a Tim install', () async {
+    timInstall();
+    File(p.join(root, 'Tim.exe.old')).writeAsStringSync('old');
+    File(p.join(root, 'Harness.exe.new')).writeAsStringSync('stray');
+    await WindowsUpdateSwap(installRoot: root).cleanUp();
+    expect(exists('Tim.exe.old'), isFalse);
+    expect(exists('Harness.exe.new'), isFalse);
+    expect(read('Tim.exe'), 'launcher 1.2.0');
+  });
+
   test('a fresh swap cannot publish another attempt', () async {
     final staged = WindowsUpdateSwap(installRoot: root);
     expect(await stage(staged, updateZip('1.3.0')), isNull);

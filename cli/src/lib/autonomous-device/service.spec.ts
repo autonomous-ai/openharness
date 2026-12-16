@@ -201,7 +201,8 @@ describe('Autonomous device local-agent service', () => {
         agents: () => [{ agentId: 'a', name: 'A', engine: 'claude', state: 'idle' }],
         submit: vi.fn(), stop: async () => true, answer: async () => true, cancelDelivery: () => true, recent: () => [] })
       const base = { type: 'focus.step', idempotencyKey: 'k', direction: 'next', focusRevision: noApp.focusSnapshot().focusRevision }
-      expect((await noApp.request('device', { ...base, requestId: randomUUID() })).error).toMatchObject({ code: 'FOCUS_UNAVAILABLE' })
+      expect((await noApp.request('device', { ...base, requestId: randomUUID() })).error)
+        .toMatchObject({ code: 'FOCUS_UNAVAILABLE', message: 'Open Tim to select an agent' })
       const f = stepFixture()
       expect((await f.step('next', { direction: 'sideways' })).error).toMatchObject({ code: 'INVALID_REQUEST' })
       expect((await f.step('next', { focusRevision: undefined })).error).toMatchObject({ code: 'INVALID_REQUEST' })

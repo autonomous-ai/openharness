@@ -292,7 +292,7 @@ void main() {
   testWidgets(
     'Add machine says what to do in its one line; the preview keeps the steps',
     (tester) async {
-      const line = 'Install Harness there and sign in to the same account';
+      const line = 'Install Tim there and sign in to the same account';
       await mount(tester);
       await openPicker(tester);
       final add = resourceSearch(tester).rows

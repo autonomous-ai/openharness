@@ -946,7 +946,7 @@ class EnvironmentProvisioner {
             emit(step: step, status: EnvironmentStepStatus.needsTerminal);
           }
           emit(
-            message: 'Complete the visible Linux package prompts in Terminal. Harness never sees your password.',
+            message: 'Complete the visible Linux package prompts in Terminal. Tim never sees your password.',
             output: backgroundInstall == null
                 ? 'Terminal opened to install Linux host dependencies.'
                 : 'Background install was incomplete; Terminal opened to finish Linux host dependencies.',
