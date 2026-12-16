@@ -3381,6 +3381,49 @@ static void alert_on_a_lit_glass_restarts_the_locked_minute(void) {
     CHECK(LOCK_DEPTH == 0 && pro_app_asleep());
 }
 
+// A recording keeps the glass lit through the computer's lock (#5553): dark with the mic on, the next tap would be
+// swallowed as the wake tap. The `sleep` counts as deferred and the lock stands: the glass goes dark a minute after the
+// voice ends. A Talk still opening its recording (the computer locks between the lift that puts Talk up and the
+// recorder's start) is the same.
+static void lock_waits_for_the_recording(void) {
+    field_measures_t m;
+    to_talk();   // a1's Talk, recording
+    CHECK(V.open && pod_ui_talking(&U));
+    pro_app_host_sleep();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_talking(&U) && m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+    for (int i = 0; i < 3; i++) {   // recording past the minute: its ticks keep the glass lit
+        now += 30000;
+        pro_app_tick();
+        pro_app_glass_tick();
+        CHECK(!pro_app_asleep());
+    }
+    const uint32_t ended = now;
+    V.open = V.pending = V.waiting = false;   // the voice closes by itself (the cap's send answered, say)
+    pro_app_tick();                           // and Talk with it
+    CHECK(!pod_ui_talking(&U));
+    now = ended + POD_LOCKED_AWAKE_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = ended + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && m.sleeps_locked == 1 && m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+}
+static void lock_waits_for_a_recording_opening(void) {
+    field_measures_t m;
+    setup();
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    bool c;
+    contact(true, 360, 400, &c);
+    AFTER_GIVE = pro_app_host_sleep;                   // the computer locks the moment the lift's lock is free
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 360, 400);   // the lift that puts Talk up, straight to the finger task
+    pro_app_field_measures(&m);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && V.open && pod_ui_talking(&U) && !pro_app_asleep());
+    CHECK(m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+}
+
 // The locked minute decides under the lock: a touch that takes the lock first keeps the glass lit. And a wake starts the
 // minute under the lock that lights the glass: a tick that runs the moment it is free never darkens the glass just lit
 // by the touch of before it went dark.
@@ -4214,6 +4257,8 @@ int main(int argc, char **argv) {
         {"alert_ends_the_rest_screen_under_its_lock", alert_ends_the_rest_screen_under_its_lock},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
+        {"lock_waits_for_the_recording", lock_waits_for_the_recording},
+        {"lock_waits_for_a_recording_opening", lock_waits_for_a_recording_opening},
         {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
