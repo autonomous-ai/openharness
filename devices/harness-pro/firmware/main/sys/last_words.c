@@ -164,6 +164,7 @@ void last_words_phase(lw_task_t task, const char *phase)
 void last_words_rx(uint32_t ms) { s_rec.rx_ms = ms; }
 
 uint32_t last_words_boots_in_a_row(void) { return s_boots; }
+uint32_t last_words_usj_streak(void) { return s_usj; }
 
 void last_words_good(void)
 {

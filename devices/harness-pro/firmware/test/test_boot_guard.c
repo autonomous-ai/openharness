@@ -58,6 +58,13 @@ int main(void)
     CHECK(bg_usj_next(true, 4, BG_END_CLEAN) == 0 && bg_usj_next(true, 4, BG_END_ABNORMAL) == 0);
     CHECK(bg_usj_next(false, 4, BG_END_USJ) == 1);   // a power-on's garbage, then a usj.reset: the first of a streak
 
+    // The cable's hold after usj.reset (#4851's wedge): none without a streak, then 1 s doubling per usj.reset in a row, at
+    // most 30 s, so a fault that each reopen's burst sets off again comes back slower and slower, never in a storm of
+    // re-enumerations a Mac stops serving.
+    CHECK(bg_usj_hold_ms(0) == 0);
+    CHECK(bg_usj_hold_ms(1) == 1000 && bg_usj_hold_ms(2) == 2000 && bg_usj_hold_ms(3) == 4000 && bg_usj_hold_ms(5) == 16000);
+    CHECK(bg_usj_hold_ms(6) == 30000 && bg_usj_hold_ms(40) == 30000 && bg_usj_hold_ms(UINT32_MAX) == 30000);
+
     // The fallback's restart is a clean end: the other image starts from zero.
     CHECK(bg_next(true, count, BG_END_CLEAN) == 0);
 

@@ -29,4 +29,5 @@ void last_words_rx(uint32_t ms);   // uptime of the latest byte from the cable
 // The boot-loop guard's count (#5470, fw_update.h): abnormal boots in a row before this one, in RTC memory; the boot
 // that becomes good clears it (fw_confirm_tick).
 uint32_t last_words_boots_in_a_row(void);
+uint32_t last_words_usj_streak(void);   // usj.resets in a row before this boot (#4851)
 void last_words_good(void);

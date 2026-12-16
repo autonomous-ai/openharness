@@ -51,6 +51,18 @@ typedef enum { BG_STAY, BG_FALLBACK, BG_HOLD } bg_act_t;
 #define BG_USJ_STREAK 3u
 static inline bool bg_usj_streak(uint32_t streak) { return streak >= BG_USJ_STREAK; }
 
+// The cable's hold after usj.reset (#4851's wedge): a fault that each reopen's burst sets off again must not come back
+// in a storm of re-enumerations, which a Mac stops serving until the Pro is unplugged ("Check the USB cable"). The boot
+// after one waits before its cable starts: 1 s, doubling per usj.reset in a row, at most 30 s; none without a streak.
+#define BG_USJ_HOLD_MAX_MS 30000u
+static inline uint32_t bg_usj_hold_ms(uint32_t streak)
+{
+    if (streak == 0) return 0;
+    if (streak > 5) return BG_USJ_HOLD_MAX_MS;
+    const uint32_t ms = 1000u << (streak - 1);
+    return ms < BG_USJ_HOLD_MAX_MS ? ms : BG_USJ_HOLD_MAX_MS;
+}
+
 // The count for this boot: from the stored one (valid: its magic held) and how the boot before it ended.
 static inline uint32_t bg_next(bool valid, uint32_t count, bg_end_t prev)
 {
