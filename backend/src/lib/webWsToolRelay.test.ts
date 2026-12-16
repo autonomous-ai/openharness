@@ -1,10 +1,9 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Hachi, plan item 3 (docs/design/2026-11-12-hachi.md, "Across machines"): the home daemon subscribes to a harness on
-// another of the person's machines with a sealed `harness_watch`, and that machine answers with `harness_event`s sealed
-// to the one connection that asked (`targetConnId`). The design rests on two facts about the real backend, checked here
-// end to end through web-ws, the hub and the registry, with only Redis, the database and auth faked:
+// The tool connection rule: a daemon's background relay to another of the person's machines (`harness … --machine`, a
+// tool or pane poller) reads only the replies sealed to its own connection (`targetConnId`). Checked end to end through
+// web-ws, the hub and the registry, with only Redis, the database and auth faked:
 //   - a targeted frame reaches that connection, and
 //   - that connection is not counted as an app, so the machine keeps its live events (transcript text) off the relay.
 // The connection is the daemon's tool relay: `?client=relay`, then the `machine_select { tool: true }` an agent client sends
@@ -73,20 +72,20 @@ afterEach(() => {
   for (const client of registry.clientsFor(machineId)) registry.removeClient(machineId, client.connId)
 })
 
-describe('a harness_watch subscriber on another machine', () => {
+describe('a daemon\'s tool relay to another machine', () => {
   it('gets the frames targeted at its connection, is not counted as an app, and hears no broadcast', async () => {
     const ws = await toolRelay()
     const [conn] = registry.clientsFor(machineId)
     expect(conn).toBeDefined()
     const before = ws.send.mock.calls.length
 
-    deliverUpLocal(machineId, { targetConnId: conn.connId, webEligible: false, commanderEligible: false, frame: { type: 'harness_event', payload: { sealed: true } } })
-    expect(ws.sent().slice(before).map((f) => f.type)).toEqual(['harness_event'])
+    deliverUpLocal(machineId, { targetConnId: conn.connId, webEligible: false, commanderEligible: false, frame: { type: 'terminal_info_result', payload: { sealed: true } } })
+    expect(ws.sent().slice(before).map((f) => f.type)).toEqual(['terminal_info_result'])
 
-    // While a subscription is open the machine's daemon must still hold its live events: the subscriber is no app.
+    // While the relay is attached the machine's daemon must still hold its live events: the relay is no app.
     expect(registry.clientCounts(machineId).ui).toBe(0)
     deliverUpLocal(machineId, { webEligible: true, commanderEligible: false, frame: { type: 'text_delta', payload: { sealed: true } } })
-    expect(ws.sent().slice(before).map((f) => f.type)).toEqual(['harness_event'])
+    expect(ws.sent().slice(before).map((f) => f.type)).toEqual(['terminal_info_result'])
   })
 
   it('an older daemon\'s tool select, shared with the desktop window, is still attached as an app that hears broadcasts', async () => {
