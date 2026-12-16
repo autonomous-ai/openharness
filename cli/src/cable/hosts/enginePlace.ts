@@ -30,12 +30,13 @@ const launches = (row: PlaceRow, engine: Engine, ownership: AgentCommandOwnershi
   engineProcessMatch(row, engine, ownership).score > 0 || cmdLaunches(row, engine, ownership)
 
 /** The shells a person types an engine into, each with its options that take a value: that value is no script. An
- *  option this does not know reads its value as a script, which gives no place. */
-const SHELL_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
-  sh: new Set(['-o', '+o']), dash: new Set(['-o', '+o']), ksh: new Set(['-o', '+o']), mksh: new Set(['-o', '+o']),
-  zsh: new Set(['-o', '+o']), bash: new Set(['-o', '+o', '-O', '+O', '--init-file', '--rcfile']), csh: new Set(),
-  tcsh: new Set(), fish: new Set(['-C', '--init-command']), nu: new Set(['-e', '--execute', '--config', '--env-config']),
-}
+ *  option this does not know reads its value as a script, which gives no place. A map, not an object: a process may be
+ *  named `constructor`. */
+const SHELL_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['sh', new Set(['-o', '+o'])], ['dash', new Set(['-o', '+o'])], ['ksh', new Set(['-o', '+o'])], ['mksh', new Set(['-o', '+o'])],
+  ['zsh', new Set(['-o', '+o'])], ['bash', new Set(['-o', '+o', '-O', '+O', '--init-file', '--rcfile'])], ['csh', new Set()],
+  ['tcsh', new Set()], ['fish', new Set(['-C', '--init-command'])], ['nu', new Set(['-e', '--execute', '--config', '--env-config'])],
+])
 /** PowerShell's parameters that run a command or a script, by any prefix of their names, as PowerShell takes them. */
 const PWSH_RUNS = ['command', 'file', 'encodedcommand', 'commandwithargs', 'ec', 'cwa']
 const PWSH_VALUES = new Set(['executionpolicy', 'ep', 'ex', 'exec', 'workingdirectory', 'wd', 'windowstyle', 'w',
@@ -71,7 +72,7 @@ function interactiveShell(row: PlaceRow): boolean {
     }
     return true
   }
-  const values = SHELL_VALUES[name]
+  const values = SHELL_VALUES.get(name)
   if (!values) return false
   let stays = false, runs = false
   for (let i = 0; i < words.length; i++) {
