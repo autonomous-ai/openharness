@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "boot_guard.h"
+#include "fw_update.h"   // the guard's pure half
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } checks++; } while (0)

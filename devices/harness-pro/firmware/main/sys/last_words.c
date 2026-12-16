@@ -2,8 +2,8 @@
 
 #include <string.h>
 
-#include "boot_guard.h"
 #include "crash_record.h"
+#include "fw_update.h"   // the boot-loop guard's count (#5470)
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -51,7 +51,7 @@ static cr_hw_t s_hw;
 static bool s_have_hw;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// The boot-loop guard's count and the usj.reset streak (#5470, boot_guard.h), behind a magic: a power-on leaves RTC
+// The boot-loop guard's count and the usj.reset streak (#5470, fw_update.h), behind a magic: a power-on leaves RTC
 // memory as garbage, so the count starts at zero there.
 #define BG_MAGIC 0x42475431u   // "BGT1"
 static RTC_NOINIT_ATTR struct { uint32_t magic, count, usj; } s_guard;

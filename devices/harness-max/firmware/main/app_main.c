@@ -18,7 +18,8 @@
 #include "pro_display.h"
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
-#include "pro_hold.h"
+#include "pro_canvas.h"   // ht_pro_24, the hold line's face
+#include "pro_frame.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
 
@@ -72,7 +73,7 @@ void app_main(void)
 
     pro_display_init();
     if (hold) {   // no image to fall back to: one plain line, no app, until a power-on clears the count
-        pro_hold_line("Restart failed. Unplug and plug in.");
+        pro_frame_hold_line("Restart failed. Unplug and plug in.", &ht_pro_24);
         for (;;) vTaskDelay(portMAX_DELAY);
     }
     // The recorder's ring, tasks and mic while the heap is whole and no task can reach it, where the Pro starts them.
