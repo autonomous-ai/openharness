@@ -259,9 +259,10 @@ the locked minute, never because nobody touched it.
 - A Needs you card that is up stays over the clock. A tap on the clock, or the button pressed on it, shows the first
   Needs you card that waits, else the screen under the clock.
 - From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
-  button or an alert goes dark again after 1 min with no touch (the locked minute); an alert on a glass already lit
-  starts that minute again. The welcome that starts a session (after an unplug or a daemon restart, or from another
-  computer) forgets the lock; the daemon's replay of its last word says `sleep` again if the computer is still locked.
+  button or an alert goes dark again after 1 min with no touch, press, alert or card taking the screen (the locked
+  minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
+  the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
+  when it has heard the computer lock since it started.
 - With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose
   hello has no `glass` keeps its own idle sleep.
 

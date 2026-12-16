@@ -4,8 +4,9 @@
 #define HOUR_MS 3600000u
 
 // The time since a stamp. One after `now` (another task's, stamped between the caller's clock read and this call) is no
-// time passed, never a 49-day wrap. A lit glass's stamps are never 24 days old (a wake stamps both, the rest screen the
-// change), so a negative difference is only that.
+// time passed, never a 49-day wrap. The activity stamp counts only while locked, and every way to be lit and locked
+// stamps it (a wake, the lock, an open voice or update); the rest screen re-stamps the change every 10 min. So a
+// negative difference that matters is only that.
 static uint32_t since(uint32_t now_ms, uint32_t stamp_ms)
 {
     const int32_t d = (int32_t)(now_ms - stamp_ms);
