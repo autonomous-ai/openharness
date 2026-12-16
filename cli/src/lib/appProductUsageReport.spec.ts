@@ -149,6 +149,16 @@ it('forwards the window\'s Hachi counters from a Desktop in vocabulary 10, and n
   }
 })
 
+it('forwards an older Desktop\'s report without its Hachi names, and says so once', () => {
+  // Gone with Hachi (#5466): a Desktop from before still counts its window's, and its report is not refused for it.
+  expect(appProductUsageReport({ ...native, counters: { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 } }))
+    .toEqual({ ...native, counters: { ui_desktop_sign_in_ok: 1, health_desktop_report_unknown_metric: 1 } })
+  expect(appProductUsageReport({ ...native, counters: { hachi_open_failed_home_asleep: 1, ui_desktop_layout_chosen_list: 1 } }))
+    .toEqual({ ...native, counters: { ui_desktop_layout_chosen_list: 1, health_desktop_report_unknown_metric: 1 } })
+  // Hachi's names alone are refused as any report of unknown names alone is, as at the backend.
+  expect(appProductUsageReport({ ...native, counters: { ui_desktop_hachi_open_tab: 1 } })).toBeUndefined()
+})
+
 it('forwards the Layout palette\'s choice from a Desktop in vocabulary 11, and never from an older report', () => {
   expect(APP_USAGE_VOCABULARY).toBe(11)
   const report = { ...native, counters: { ui_desktop_layout_chosen_list: 1, ui_desktop_layout_chosen_grid: 1 } }
