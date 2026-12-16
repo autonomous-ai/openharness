@@ -25780,6 +25780,39 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await rings(port)).toEqual({})
     })
 
+    // A question Codex queued while it works (#5520): its next in the same turn takes its place and never rings; the
+    // first was answered then, its close never to come, so its ring ends there (Decision 3).
+    describe('a queued question\'s next in its place (#5520)', () => {
+      const queued = (requestId: string) =>
+        ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [], queued: true } })
+      const far = (requestId: string) =>
+        ({ machineId: 'mac-mini', kind: 'question' as const, agentId: 'far', requestId, questions: [], queued: true as const })
+
+      it.each<[number, Record<string, number>]>([
+        [2_000, { dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1 }],
+        [6_000, { dial_ring_wait_harness: 1 }],
+      ])('of a Harness pane, its tile not in front, %i ms on, is the first\'s one ring', async (after, counts) => {
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(port)
+        port.card(queued('q1'))
+        await vi.advanceTimersByTimeAsync(after)
+        port.card(queued('q2'))
+        expect(await rings(port)).toEqual({ ...counts, ...F })
+      })
+
+      it.each<[number, Record<string, number>]>([
+        [2_000, { dial_ring_wait_remote: 1, dial_ring_wait_remote_cleared_5s: 1 }],
+        [6_000, { dial_ring_wait_remote: 1 }],
+      ])('of another computer\'s agent, %i ms on, is the first\'s one ring', async (after, counts) => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        seen.fleet!.events!(far('r1'))
+        await vi.advanceTimersByTimeAsync(after)
+        seen.fleet!.events!(far('r2'))
+        expect(await rings(port)).toEqual({ ...counts, ...F })
+      })
+    })
+
     it('⌘K words that reached another computer\'s agent before its question closed: no clear', async () => {
       const { port } = start({ now: () => Date.now() })
       seen.host.watching!(true)
