@@ -113,7 +113,7 @@ describe('safe session close RPC', () => {
       ;(await removeRegistryAgent(registry, row.agentId))
     })
     socket.closeAgentService = new CloseAgentService({
-      registry, activity: async () => activity, checkpoint, stop, changed: () => {},
+      registry, activity: async () => ({ activity, dialog: null }), checkpoint, stop, changed: () => {},
     })
     bindCloseRequests(socket)
     const terminals = new TerminalStreamManager({

@@ -97,3 +97,26 @@ describe('the menu after a turn that ended on a usage limit', () => {
       .toEqual(['Stop and wait for limit to reset', 'Wait here, then continue at Dec 17 at', 'Upgrade your plan'])
   })
 })
+
+/**
+ * Claude Code's own dialogs at its launch, that wait on the person (#5479): the folder's trust in a folder it has not
+ * seen, and its login method in a home with no sign-in. Real captures of 2.1.347 in a throwaway home (__fixtures__/README.md).
+ * Each holds every message and names its kind, and is no question: its rows are the person's, never offered as a Reply.
+ */
+describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
+  const LAUNCH_DIALOGS: ReadonlyArray<readonly [string, 'trust' | 'sign_in', 'trust_open' | 'sign_in_open']> = [
+    ...['100x30', '80x24', '60x20'].map(size => [`trust-2.1.347-${size}.txt`, 'trust', 'trust_open'] as const),
+    ...['100x30', '80x24', '60x20'].map(size => [`sign-in-2.1.347-${size}.txt`, 'sign_in', 'sign_in_open'] as const),
+  ]
+
+  it('reads every launch dialog capture here', () => {
+    expect(LAUNCH_DIALOGS.map(([name]) => name).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in)-/.test(name)).sort())
+  })
+
+  it.each(LAUNCH_DIALOGS)('reads %s as the %s dialog, held, and no question', (name, dialog, messageHold) => {
+    const read = screen.inspect(own(name))
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: read.question })
+      .toEqual({ dialog, messageHold, teamHold: 'team_waiting_user', question: null })
+  })
+})

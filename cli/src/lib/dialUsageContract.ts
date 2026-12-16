@@ -68,10 +68,14 @@ export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'clarify', 'cooldown'] 
 /** The rows of a dial's Needs you list (NeedRow of cable/needs.ts): `card` an agent's notice, `wait` an outside agent's
  *  prompt waiting on the person, `pane` a question in a Harness pane (docs/plans/2026-12-11-pro-needs-ignore-design.md). */
 export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
+/** The dialogs an engine waits on the person in (PersonDialog of engines/facets/screen.ts), counted when a dial row
+ *  rings for one, by its kind alone (#5479, docs/plans/2026-12-15-dialog-needs-you-design.md). */
+export const DIAL_NEEDS_DIALOG_KINDS = ['account', 'trust', 'sign_in', 'update', 'model'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
 export type DialNeedsRowKind = typeof DIAL_NEEDS_ROW_KINDS[number]
+export type DialNeedsDialogKind = typeof DIAL_NEEDS_DIALOG_KINDS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -141,6 +145,9 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_WAITING_CLARIFIED.map(a => `dial_notice_waiting_${a}_clarified` as const),
   // Each Needs you row a dial's ✕ cleared, by its kind alone (docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures").
   ...DIAL_NEEDS_ROW_KINDS.map(k => `dial_needs_ignored_${k}` as const),
+  // Each Needs you row for a dialog that rang a dial, by the dialog's kind alone
+  // (docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure").
+  ...DIAL_NEEDS_DIALOG_KINDS.map(k => `dial_needs_dialog_${k}` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

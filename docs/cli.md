@@ -399,7 +399,12 @@ commands, and the person for one that needs the person; `close` says how many of
 agent's `ps` ends with its idle one to read, its busy ones to wait for, or a start, and shows its own first and at
 most 15 rows (`--all` shows every one).
 A harness waiting on a question or a permission is shown as `needs the person` (JSON keeps `needs-input` and adds
-`needsPerson: true`). An agent Harness cannot follow until the person acts is shown as `held`, with what to do
+`needsPerson: true`). One waiting on a dialog its engine draws for the person (Claude Code's account, a folder's trust,
+a sign-in, Codex's update or model prompt) is shown as `needs you · <line>`, in Harness's own line (`Choose a Claude
+account`, `Trust this folder?`, `Sign in`, `Update Codex?`, `Switch model?`), never the dialog's words; JSON adds
+`needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own first, and lists each in
+`show`'s state; the rest keep their list's state.
+An agent Harness cannot follow until the person acts is shown as `held`, with what to do
 (`namedState`; JSON adds `needsPerson: true`): `wait` ends on it with exit 3. A harness is `starting` until it has
 taken its first task. One whose launch failed is `failed`, with why (`failure`): `wait` ends on it with exit 1; one
 its machine refused ends it with exit 4. A named state Harness recovers from by itself does not end `wait`: `show`

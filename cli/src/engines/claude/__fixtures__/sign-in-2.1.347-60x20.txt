@@ -1,0 +1,23 @@
+[38;5;174mWelcome[39m [38;5;174mto[39m [38;5;174mClaude[39m [38;5;174mCode[39m [38;5;246mv2.1.347
+
+[39m Let's get started.
+[38;5;174mWelcome[39m [38;5;174mto[39m [38;5;174mClaude[39m [38;5;174mCode[39m [38;5;246mv2.1.347
+
+[39m [1mClaude[0m [1mCode[0m [1mcan[0m [1mbe[0m [1mused[0m [1mwith[0m [1myour[0m [1mClaude[0m [1msubscription[0m [1mor
+[0m [1mbilled[0m [1mbased[0m [1mon[0m [1mAPI[0m [1musage[0m [1mthrough[0m [1myour[0m [1mConsole[0m [1maccount.
+
+[0m Select login method:
+
+ [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mClaude[39m [38;5;153maccount[39m [38;5;153mwith[39m [38;5;153msubscription[39m [38;5;153m·[39m [38;5;246mIndividual,[39m [38;5;246mTeam,
+[39m      [38;5;246mor[39m [38;5;246mEnterprise
+[39m   [38;5;246m2.[39m Anthropic Console account · [38;5;246mAPI[39m [38;5;246musage[39m [38;5;246mbilling
+[39m   [38;5;246m3.[39m 3rd-party platform · [38;5;246mBedrock,[39m [38;5;246mMicrosoft[39m [38;5;246mFoundry,
+[39m      [38;5;246mGoogle[39m [38;5;246mVertex[39m [38;5;246mAI
+
+
+
+
+
+
+
+
