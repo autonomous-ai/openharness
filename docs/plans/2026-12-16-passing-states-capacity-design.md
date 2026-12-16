@@ -92,7 +92,8 @@ on another computer, which the devices hear no prompt or window answer of, a tur
 start after the dial or a window sent it words since the ring), the window coming to cover the question (`heldOnTab`), and any ring while the person is
 with the agent (`outsidePresent`, a Harness agent's tile on the window in front). A wait whose line changed and is asked
 again (`showWaits` closes and asks with a new id) is the same ring, neither cleared nor counted twice. An agent that
-leaves within 5 s is dropped, not cleared.
+leaves before its state cleared counts that ring, never cleared, a wait its leaving closed too; a failed turn whose listed
+state left `error` within 5 s, before the agent left, keeps that clear.
 
 The 5 s are the issue's "within a few seconds". Each ring's
 record (its source, its kind so far, its time, whether the person acted) is kept in memory per agent until its turn
