@@ -46,7 +46,9 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
       dial_skill_codex_installation_days: 1,
       ...Object.fromEntries(DIAL_CODEX_PLUGIN_STATES.map(s => [`dial_codex_plugin_${s}_installation_days`, 1])),
       ...Object.fromEntries(DIAL_CODEX_VERSIONS.map(v => [`dial_codex_version_${v}_installation_days`, 1])),
-      ...Object.fromEntries(DIAL_SKILL_ENGINES.flatMap(e => DIAL_NO_NUDGE_REASONS.map(w => [`dial_stop_${e}_no_nudge_${w}`, 1]))) } })
+      ...Object.fromEntries(DIAL_SKILL_ENGINES.flatMap(e => DIAL_NO_NUDGE_REASONS.map(w => [`dial_stop_${e}_no_nudge_${w}`, 1]))),
+      // As an older CLI sends them: retired (#5489), taken and read by no line.
+      dial_stop_claude_no_nudge_present: 1, dial_stop_codex_no_nudge_present: 1 } })
   // Five computers outside the team, one of the team's, and a development build's report that is kept nowhere.
   for (const n of [1, 2, 3, 4, 5]) expect(await usage.ingestProductUsage(outside, report(`dial-outside-${n}`), now)).toMatchObject({ accepted: true })
   expect(await usage.ingestProductUsage(staff, report('dial-staff-1'), now)).toMatchObject({ accepted: true })
@@ -101,11 +103,12 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
     expect(skill(section.outsideTeam, `${name} (computer-days; stops)`)).toMatchObject({ computers: { day: 5 }, events: { day: stops } })
     expect(skill(section.team, `${name} (computer-days; stops)`)).toMatchObject({ computers: { day: '<5' }, events: { day: '<5' } })
   }
-  const labels = ['no dial attached', 'rang in that turn', 'the person with the agent', 'a Clarify turn', 'a yes within the once rule']
+  const labels = ['no dial attached', 'rang in that turn', 'a Clarify turn', 'a yes within the once rule']
   for (const name of DIAL_SKILL_ENGINES.flatMap(e => labels.map(label => `${e}: stops that ask, no nudge, ${label} (computer-days; stops)`))) {
     expect(skill(section.outsideTeam, name)).toMatchObject({ computers: { day: 5 }, events: { day: 5 } })
     expect(skill(section.team, name)).toMatchObject({ computers: { day: '<5' }, events: { day: '<5' } })
   }
+  expect(section.outsideTeam.flatMap(s => s.rows.map(r => r.name)).filter(n => n.includes('the person with the agent'))).toEqual([])
   const plugin = (sections: typeof section.outsideTeam) => sections.find(s => s.name === 'Codex plugin (computer-days)')?.rows
     .map(r => [r.name, r.computers.day])
   const states = ['on trusted', 'too old', 'no codex', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed']

@@ -15,7 +15,8 @@ priority. The aim is to improve what works, not to replace it.
 
 1. **Need.** The agent cannot, or should not, go on without the person: a decision, a fact, an approval, an action
    outside its reach.
-2. **Absence.** The person is not already with that agent.
+2. **Absence.** The person is not already with that agent. Dropped on 2026-12-15 (Ken, #5489): presence quiets no
+   need (Part 2).
 3. **Once.** One ring per need, gone when the person answers.
 
 Three kinds of signal feed this:
@@ -64,7 +65,8 @@ Done when, on a computer with a dial:
 
 - Goal: the agent says it needs the person every time its turn ends on an ask, on Claude Code and Codex, in sessions
   that hold many other skills.
-- Goal: the dial sounds for that only when the person is not already there.
+- Goal: the dial sounds for that only when the person is not already there. Dropped on 2026-12-15 (Ken, #5489): it
+  sounds whoever is there (Part 2).
 - Goal: both are measured before and after: Claude Code by an eval that resembles real sessions, both engines by
   the field counts.
 - Non-goal: questions, permission asks and failed turns. They ring each time, as today (a question that came through
@@ -77,7 +79,8 @@ Done when, on a computer with a dial:
 - Anti-goal: a model of Harness's, or a watcher, reading turns (decided 2026-11-02 and 2026-11-25).
 - Anti-goal: Harness ringing from the words of an answer. Words may at most make Harness ask the agent to decide
   (Part 5).
-- Anti-goal: a beep at a person who is reading the question on screen.
+- Anti-goal: a beep at a person who is reading the question on screen. Accepted on 2026-12-15 (Ken, #5489) for a
+  need: while the person chats with an agent and it asks back, the dial rings (Part 2).
 - Anti-goal: writing into the person's `CLAUDE.md`, `AGENTS.md` or `config.toml`; a reminder at every prompt; a
   blocked stop at every turn.
 - Anti-goal: an agent that rings for done, for progress, or to offer more work.
@@ -219,6 +222,10 @@ reports.
 
 ## Part 2. The dial knows the person is there
 
+> **2026-12-15 (Ken, #5489): presence quiets no need.** A notice, a Needs you row and the Stop hook's second look ring
+> whoever is with their agent. Presence is read for one thing: an outside agent's ordinary turn end, with no need in it,
+> ends silent under `rule:present`. Why: [the design](2026-12-15-presence-never-quiets-a-need-design.md).
+
 One rule in the devices service (`cli/src/services/devices.ts`), `present(agentId)`. The person is with an agent when
 both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VALUE_SHORT_MS`).
 
@@ -238,29 +245,15 @@ both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VAL
   so an ask from it within 120 s is quiet though the person may have moved to another agent there. A Harness agent's
   turn started by another agent's message, or first seen by a dial plugged in mid-turn, reads as recent; it is quiet
   only with its tile on screen in front.
-- **The dial's own rule, stated.** The firmware rings nothing for the agent on its face while its display is awake
-  (`ui_habitat.c` `on_face`: a question, a turn end and a failed turn alike), and the display stays awake for 5 minutes
-  after a touch, a voice press or a ring; following an agent does not wake it. With the display asleep everything
-  rings. So an ask the devices mean to ring can stay silent in the minutes after the person last touched the dial, or
-  after another agent's ring. Two places decide today; the firmware's owners are taking the face rule out (Open
-  points, 3), and from their release the devices alone decide.
+- **The dial's own rule, stated.** The round dial's face rule is gone from its released firmware, `commander` 0.1.16
+  (#4654, every alert rings, even for the agent on the face). The Harness Pro still has `looking` (`harness-pro` 0.1.38,
+  `pod_glue.c`): while its awake glass shows an agent, that agent's `turn.error` and a question with no `needs` make no
+  sound. Found, not done: the Pro is not ours to change (#5489).
 
 **Where it applies.**
 
-1. **A notice.** `Notices.notify` (`cable/notices.ts`) takes `present` as a dependency. A notice from a present
-   agent is a quiet card: held, never asked. That is the path a card restored after a restart already takes
-   (`deps.hold`, then a drawer redraw): a row in the dial's drawer that opens to its line, with no beep and no wake.
-   - The command still prints `shown`. The agent needs no word of it.
-   - A quiet card ends as a live one does: its agent's next turn starts, or its agent leaves. It needs a flag of its
-     own, apart from `restored`, since `working()` ends a restored card and must not end this one.
-   - It stays quiet. If the person then leaves without answering, nothing rings later; the counts below say whether
-     that costs answers. Part 2b adds one later look, when the turn ends.
-   - `--waiting`, `--proceeding` and a plain notice alike.
-   - **Limits.** A quiet card counts for its agent's own limits (one a minute, the same line within 10 minutes), which
-     bound a loop. It does not count toward the computer's 20 an hour (`NOTICE_HOUR_MAX`), which bounds beeps: with
-     agents ringing at every ask, quiet cards would otherwise use it up and a later ask with the person away would
-     come back `limited`. So presence is read before the limits are taken.
-   - Nothing new is stored: after a restart every restored card is quiet already.
+1. **A notice.** No presence is read: every notice rings as it comes, whoever is with its agent (2026-12-07; Ken,
+   2026-12-15, #5489).
 2. **An outside agent's ordinary turn end.** In `dispatch`'s summary path, an outside agent that is present ends
    `silent` under the rule name `present`: its tile updates, nothing sounds. A failed turn still rings. A Harness
    agent's rule (`onScreen`) is unchanged. This changes All only, since Needs you already ends an ordinary turn
@@ -285,12 +278,17 @@ both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VAL
 | Situation | Today | After |
 |---|---|---|
 | An agent ends a 20-minute turn on a question while the person is in another app | usually nothing (the agent did not ring) | the dial rings and pins the ask |
-| The person chats with an agent, and it asks back within a minute | nothing, or a beep if the agent rang | a row in the drawer, no sound |
+| The person chats with an agent, and it asks back within a minute | nothing, or a beep if the agent rang | the dial rings when the agent rings (its notice), or when the Stop nudge makes it ring (dial skill on); with no notice, the turn end keeps its tier (`onScreen` for a Harness agent, `rule:present` for an outside one), as a turn end's tier has no notion of a question (`lib/notifyTier.ts`) |
 | An agent in Orca finishes an ordinary turn the person is watching (All) | a beep | its tile alone |
 | A permission ask, a question tool, a failed turn | rings | rings |
 | An agent finishes and offers more work | nothing | nothing |
 
 ## Part 2b. A quiet card is looked at again when its turn ends
+
+> **2026-12-15 (Ken, #5489): presence quiets no need.** A notice, a Needs you row and the Stop hook's second look ring
+> whoever is with their agent. Presence is read for one thing: an outside agent's ordinary turn end, with no need in it,
+> ends silent under `rule:present`. Why: [the design](2026-12-15-presence-never-quiets-a-need-design.md).
+> No card is held quiet, so nothing is left for a turn's end to look at again.
 
 Status: decided (the PM, 2026-11-26; the maintainer left it to the PM). A small change in the devices, built on
 Part 2's code and released before Part 3 or with it.
@@ -542,18 +540,16 @@ real Codex CLI against the local stub, as Part 7's spike was. On a stop it:
 3. Tells the devices' listener at every such stop, with a new message `nudge`: the engine, the session id and one bit,
    `ask`, whether it found a question (the one bit the nudge already gave away). With `ask` false the devices only
    take the report (below) and the stop goes on. With `ask` true they answer yes or no within 300 ms (no answer is
-   no). Yes only when a dial is attached, the skill is on, that agent rang no notice in
-   this turn (a card left from an earlier turn does not count: it may be stale), and the person is not present (Part
-   2's rule). A turn started by another session's message (a relayed prompt) is no prompt of the person's, for this
-   and for the once rule.
-4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something and
-   they are not at this session; if the task cannot go on without them, run `harness device notify` now and end; if
-   nothing is needed from them, end.
+   no). Yes only when a dial is attached, the skill is on, and that agent rang no notice in this turn (a card left
+   from an earlier turn does not count: it may be stale), whoever is with it (Ken, 2026-12-15, #5489). A turn started
+   by another session's message (a relayed prompt) is no prompt of the person's, for this and for the once rule.
+4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something; if
+   the task cannot go on without them, run `harness device notify` now and end; if nothing is needed from them, end.
 
 The agent still judges and still writes the line. Harness only makes it look again.
 
-- **Cost:** one more model round, only for a turn that ends on a question with a dial attached, the person away and
-  no notice rung.
+- **Cost:** one more model round, only for a turn that ends on a question with a dial attached and no notice rung;
+  with the person there too: one more model round and a held turn end while they chat (#5489).
 - **Turn ends:** in Claude Code a blocked stop continues the same turn. Harness's reader knows such continuations
   (`stopHookContinuation` in `engines/claude/normalize.ts`, built for `/goal`), and a Harness agent's turn end is
   announced only after `DONE_QUIET_MS`. In Codex 0.172 a blocked stop also goes on in the same turn, with no new turn
