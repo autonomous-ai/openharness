@@ -29,6 +29,7 @@ import type { HerdrPrompt } from './herdrClient.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { type Delivery, Inbox } from './inbox.js'
 import { enginePlace, type PlaceRow } from './enginePlace.js'
+import type { TurnUnread } from './lastAnswer.js'
 import { askedLine, CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, countWord, cutAnswer, observedAgentId, type ObservedActions, ObservedSource, type ObservedDeps, OUTER_FRESH_WAIT_MS, type PromptSource, REPORT_WAIT_MS, STOPS_KEPT } from './observed.js'
 import type { OpenTarget } from './open.js'
 import { createOrcaAdapter, MAX_TEXT, type OrcaDeps } from './orca.js'
@@ -537,7 +538,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
       [100, row(100, 60, engine)],
     ])
     const processes = vi.fn(async (): Promise<PlaceRow[]> => [...rows.values()])
-    const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean> => true)
+    const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean | TurnUnread> => true)
     const stopped = vi.fn((_agent: HostAgent) => {})
     const stopClosed = vi.fn((_agentId: string) => {})
     const t = setup({ processes, turnOpen, stopped, stopClosed, ...deps })
@@ -559,7 +560,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
 
   /** The next transcript read, held: `asked` once it is asked, answered by `read`. */
   function heldRead(s: MidTurn): { asked: Promise<void>; read: (open: boolean) => void } {
-    let read!: (open: boolean) => void
+    let read!: (open: boolean | TurnUnread) => void
     const asked = new Promise<void>((called) => {
       s.turnOpen.mockImplementationOnce(() => {
         called()
@@ -722,17 +723,29 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     silent(s)
   })
 
+  it('the final read says the turn is over: nothing, and nothing logged', async () => {
+    const s = midTurn()
+    s.turnOpen.mockResolvedValue(false)
+    await killed(s)
+    expect(s.turnOpen).toHaveBeenCalledTimes(1)
+    expect(s.src.list()).toEqual([])
+    silent(s)
+    expect(s.logs).toEqual([])
+  })
+
   it.each([
-    ['says the turn is over', async () => false],
-    ['fails', async (): Promise<boolean> => { throw new Error('EACCES /Users/someone/.claude/projects/x.jsonl') }],
-  ])('the final read %s: nothing, and nothing logged', async (_, answer) => {
+    ['of a transcript outside the engine\'s folders', async (): Promise<TurnUnread> => 'outside', 'outside'],
+    ['that could not read the transcript', async (): Promise<TurnUnread> => 'unread', 'unread'],
+    ['past its deadline', async (): Promise<TurnUnread> => 'late', 'late'],
+    ['that fails', async (): Promise<boolean> => { throw new Error('EACCES /Users/someone/.claude/projects/x.jsonl') }, 'unread'],
+  ])('a final read %s: nothing told, and why logged in fixed words', async (_, answer, why) => {
     const s = midTurn()
     s.turnOpen.mockImplementation(answer)
     await killed(s)
     expect(s.turnOpen).toHaveBeenCalledTimes(1)
     expect(s.src.list()).toEqual([])
     silent(s)
-    expect(s.logs).toEqual([])
+    expect(s.logs).toEqual([`[observed] stop · not told · ${why}`])
   })
 
   it.each([

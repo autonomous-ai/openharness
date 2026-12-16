@@ -165,25 +165,28 @@ describe('readTurnOpen', () => {
     expect(await readTurnOpen('codex', write('r.jsonl', [codexEvent('agent_message')]), turnOpts())).toBe(true)
   })
 
-  it('a path outside the roots, and a link out of them: false, nothing read', async () => {
+  // Each doubt says why it could not tell, so the source can say it in fixed words; none is a stop.
+  it('a path outside the roots, and a link out of them: outside, nothing read', async () => {
     const f = join(outside, 's.jsonl')
     writeFileSync(f, claudePrompt('go') + '\n')
     symlinkSync(f, join(root, 'link.jsonl'))
     const { reads, tail } = recording()
-    expect(await readTurnOpen('claude', f, turnOpts({ tail }))).toBe(false)
-    expect(await readTurnOpen('claude', join(root, 'link.jsonl'), turnOpts({ tail }))).toBe(false)
+    expect(await readTurnOpen('claude', f, turnOpts({ tail }))).toBe('outside')
+    expect(await readTurnOpen('claude', join(root, 'link.jsonl'), turnOpts({ tail }))).toBe('outside')
     expect(reads).toEqual([])
   })
 
-  it('a read that stalls past the deadline: false', async () => {
+  it('a read that stalls past the deadline: late', async () => {
     const f = write('s.jsonl', [claudePrompt('go')])
     const never = () => new Promise<{ lines: string[] }>(() => {})
     const t0 = Date.now()
-    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, tail: never }))).toBe(false)
+    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, tail: never }))).toBe('late')
     expect(Date.now() - t0).toBeLessThan(500)
   })
 
-  it('a missing file: false', async () => {
-    expect(await readTurnOpen('claude', join(root, 'none.jsonl'), turnOpts())).toBe(false)
+  it('a missing file, and a read that fails: unread', async () => {
+    expect(await readTurnOpen('claude', join(root, 'none.jsonl'), turnOpts())).toBe('unread')
+    const failing = async (): Promise<{ lines: string[] }> => { throw new Error('EIO') }
+    expect(await readTurnOpen('claude', write('s.jsonl', [claudePrompt('go')]), turnOpts({ tail: failing }))).toBe('unread')
   })
 })
