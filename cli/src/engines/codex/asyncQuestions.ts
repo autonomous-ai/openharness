@@ -6,14 +6,15 @@ import { maskSecrets } from '../../lib/secretMask.js'
 
 /**
  * A question Codex queues under its working line while the turn goes on (`request_user_input_async`, #5520), as its
- * pane draws it on 0.174.0 and 0.175.0 (__fixtures__/async-question-*). Only the block between the last working line
+ * pane draws it on 0.174.0 and 0.175.0, on macOS and Windows (__fixtures__/async-question-*). Only the block between the last working line
  * and the composer is read, and every line of it must be one the captures show: anything else reads as no block, so
  * a Codex that draws it another way gets no row and nothing typed.
  */
 
 /** Codex's working line, as activity.ts reads it: its spinner and colours animate, so only the words count. The
- *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. */
-const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)\s*$/i
+ *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. While
+ *  the hook still runs, Codex adds `· Running hook` (the Windows captures, where it runs slower). */
+const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: · Running hook)?\s*$/i
 /** The composer under the block: `›` at the left edge, never the opened view's own row `  › 1. …`. */
 const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
