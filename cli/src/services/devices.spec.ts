@@ -20854,7 +20854,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     await eventually(() => expect(claude.calls).toContain('plugin install harness-device@openharness --scope user'))
     expect(claude.looked).toEqual([claudeHome()])
     expect(logs).toContain('[device] dial setup · codex · set up')
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] dial setup · day \d{4}-\d\d-\d\d · claude set up 0 updated 0 failed 0 left removed 0 · codex set up 1 updated 0 failed 0 left removed 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] dial setup · day \d{4}-\d\d-\d\d · claude set up 0 updated 0 current 0 failed 0 left removed 0 · codex set up 1 updated 0 current 0 failed 0 left removed 0$/))
   })
 
   it('the dial setup is given Orca\'s Claude Code homes and whether the read answered', async () => {
@@ -21296,7 +21296,7 @@ describe('Harness\'s VS Code extension, set up once a computer in VS Code and in
     await eventually(() => expect(readSetup(dataDir).vscode).toBe('9.9.9'))
     expect(flags(vscode)).toEqual(['--install-extension'])
     expect(logs.filter(counted('vscode'))).toEqual(['[device] vscode extension · vscode · set up'])
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] vscode extension · day \d{4}-\d\d-\d\d · vscode set up 1 updated 0 failed 0 left removed 0 · cursor set up 0 updated 0 failed 0 left removed 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] vscode extension · day \d{4}-\d\d-\d\d · vscode set up 1 updated 0 current 0 failed 0 left removed 0 · cursor set up 0 updated 0 current 0 failed 0 left removed 0$/))
     // A replug installs nothing more.
     seen.host.watching!(false)
     seen.host.watching!(true)
@@ -21361,7 +21361,7 @@ describe('Harness\'s VS Code extension, set up once a computer in VS Code and in
     // No VS Code on this computer: nothing is recorded for it.
     expect(readSetup(dataDir).vscode).toBeUndefined()
     expect(logs.filter(counted('cursor'))).toEqual(['[device] vscode extension · cursor · set up'])
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] vscode extension · day \d{4}-\d\d-\d\d · vscode set up 0 updated 0 failed 0 left removed 0 · cursor set up 1 updated 0 failed 0 left removed 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] vscode extension · day \d{4}-\d\d-\d\d · vscode set up 0 updated 0 current 0 failed 0 left removed 0 · cursor set up 1 updated 0 current 0 failed 0 left removed 0$/))
   })
 
   it('Cursor\'s install failing leaves VS Code\'s alone: VS Code\'s is set up and recorded, Cursor\'s counted failed', async () => {
@@ -21450,7 +21450,7 @@ describe('Harness Device\'s plugin for Orca, set up from the devices\' own proce
     const { folder } = orca.deps
     expect(orca.runs.slice(-2)).toEqual([`plugin install ${folder} --json`, `plugin install ${folder} --approve ${ORCA_FP} --json`])
     expect(logs.filter(counted)).toEqual(['[device] orca plugin · orca · set up'])
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] orca plugin · day \d{4}-\d\d-\d\d · orca set up 1 updated 0 failed 0 left removed 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] orca plugin · day \d{4}-\d\d-\d\d · orca set up 1 updated 0 current 0 failed 0 left removed 0$/))
     // A replug asks Orca nothing more.
     const before = orca.runs.length
     seen.host.watching!(false)

@@ -303,7 +303,7 @@ const settled = (): Promise<unknown> => new Promise((resolve) => setImmediate(re
 
 describe('createDialCodexPluginSetup', () => {
   it('counts what the plugin setup counts, then untrusted and skipped', () => {
-    expect(CODEX_SETUP_COUNTS).toEqual(['set up', 'updated', 'failed', 'left removed', 'untrusted', 'skipped'])
+    expect(CODEX_SETUP_COUNTS).toEqual(['set up', 'updated', 'current', 'failed', 'left removed', 'untrusted', 'skipped'])
   })
 
   it('installs once into each home it serves, by real path, and records this version for each', async () => {
