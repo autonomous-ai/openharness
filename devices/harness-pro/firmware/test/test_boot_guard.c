@@ -62,8 +62,14 @@ int main(void)
     // most 30 s, so a fault that each reopen's burst sets off again comes back slower and slower, never in a storm of
     // re-enumerations a Mac stops serving.
     CHECK(bg_usj_hold_ms(0) == 0);
-    CHECK(bg_usj_hold_ms(1) == 1000 && bg_usj_hold_ms(2) == 2000 && bg_usj_hold_ms(3) == 4000 && bg_usj_hold_ms(5) == 16000);
-    CHECK(bg_usj_hold_ms(6) == 30000 && bg_usj_hold_ms(40) == 30000 && bg_usj_hold_ms(UINT32_MAX) == 30000);
+    CHECK(bg_usj_hold_ms(1) == 1000 && bg_usj_hold_ms(2) == 2000 && bg_usj_hold_ms(3) == 4000);
+    CHECK(bg_usj_hold_ms(4) == 6000 && bg_usj_hold_ms(40) == 6000 && bg_usj_hold_ms(UINT32_MAX) == 6000);
+    // Never near the daemon's silent-Pro rule (cli cableSession.ts: a new session that hears nothing from a known Pro for
+    // 20 s resets it; silent again in the next, it asks for a replug and never reopens the port): the longest hold plus
+    // the boot to the cable's start stays within BG_USJ_QUIET_BUDGET_MS, half the daemon's 20 s.
+    for (uint32_t streak = 0; streak < 64; streak++)
+        CHECK(bg_usj_hold_ms(streak) + PRO_BOOT_TO_CABLE_MAX_MS <= BG_USJ_QUIET_BUDGET_MS);
+    CHECK(BG_USJ_QUIET_BUDGET_MS * 2 <= DAEMON_SILENT_PRO_MS);
 
     // The fallback's restart is a clean end: the other image starts from zero.
     CHECK(bg_next(true, count, BG_END_CLEAN) == 0);
