@@ -57,7 +57,7 @@ for f in "$pod"/*.c; do
 done
 build_obj 1024 "${cable_task[@]}"
 build_obj 4096 "${render_task[@]}"
-build_obj 100000 "${other[@]}" "$disp/scroll.c" "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
+build_obj 100000 "${other[@]}" "$disp/scroll.c" "$disp/touch_edge.c" "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
 shopt -s nullglob
 for t in "$here"/test_pod_*.c; do
@@ -79,6 +79,9 @@ cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
 cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"
 "$out/test_ph_need"
+# touch_edge.c (#5567): the GT911's edge stretch on the Pro's module undone, for its measured config alone.
+cc "${cflags[@]}" -o "$out/test_touch_edge" "$here/test_touch_edge.c" "${objs[@]}"
+"$out/test_touch_edge"
 
 # Pets Home paints the whole canvas PH_HOME_BG (#151413); pod_render is the entry the golden uses.
 cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"

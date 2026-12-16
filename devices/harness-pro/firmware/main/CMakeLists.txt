@@ -33,6 +33,7 @@ idf_component_register(
         "display/pro_panel_bus.c"
         "display/touch_gt911.c"
         "display/touch_health.c"
+        "display/touch_edge.c"
         "display/pro_frame.c"
         "display/pro_canvas.c"
         "display/terminal.c"

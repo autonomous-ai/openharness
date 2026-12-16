@@ -8,6 +8,7 @@
 #include "gt911.h"
 #include "pro_panel_bus.h"
 #include "touch.h"
+#include "touch_edge.h"
 #include "touch_health.h"
 
 #include "esp_attr.h"
@@ -37,6 +38,7 @@ static bool                   s_in_flight;
 
 static i2c_master_dev_handle_t s_touch;
 static gt911_points_t          s_touch_points;
+static uint8_t                 s_touch_config;   // the GT911's config version, read at each open (touch_edge.h)
 static int64_t                 s_touch_retry_at;
 // Closed for failed reads: the next open clears the bus first (#5471).
 static bool                    s_touch_failed;
@@ -67,7 +69,7 @@ void pro_display_init(void)
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, NULL));
     pro_backlight_set(255);
 
-    if (!touch_ctrl_open(&s_touch, false)) {
+    if (!touch_ctrl_open(&s_touch, &s_touch_config, false)) {
         s_touch = NULL;
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
         ESP_LOGW(TAG, "touch not up; pro_touch_read() will retry");
@@ -111,7 +113,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
         touch_health_stats_t health;
         touch_health_stats(&health);
         if (s_touch_failed) i2c_master_bus_reset(board_i2c_get());
-        if (!touch_ctrl_open(&s_touch, health.stuck)) {
+        if (!touch_ctrl_open(&s_touch, &s_touch_config, health.stuck)) {
             s_touch = NULL;
             return PRO_TOUCH_NONE;
         }
@@ -141,6 +143,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     if (count != 1) return PRO_TOUCH_BAD;
     int tx = s_touch_points.x[0], ty = s_touch_points.y[0];
     if (tx < 0 || ty < 0 || tx >= PRO_DISPLAY_PX || ty >= PRO_DISPLAY_PX) return PRO_TOUCH_BAD;
+    touch_edge_correct(s_touch_config, &tx, &ty);   // the module's edge stretch undone (#5567)
     if (x) *x = tx;
     if (y) *y = ty;
     return PRO_TOUCH_ONE;

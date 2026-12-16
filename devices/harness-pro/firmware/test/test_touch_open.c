@@ -1,7 +1,8 @@
 // touch_gt911.c (#5471): every open, the first and each reopen after a stuck bus, runs the whole INT-strap sequence
 // before it probes, so the GT911 comes back at 0x5D and never at its backup address. The chip here is a model of the
 // real one: it takes its address from INT's level at RESET's rising edge (low: 0x5D; high or floating: 0x14), and
-// answers a probe only there.
+// answers a probe only there. The open then reads the chip's config version, which decides the edge correction (#5567):
+// a chip that does not answer that read is not up, and nothing is left added.
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -19,7 +20,9 @@ static int s_chip_addr;           // 0 until a reset latches one
 static int s_delay_since_edge;    // ms waited since RESET rose: the chip answers once it has read its straps
 static i2c_master_bus_handle_t const BUS = (i2c_master_bus_handle_t)0xB05;
 static uint16_t s_added;           // the device the driver added, by address
-static int s_adds;
+static int s_adds, s_removed;
+static uint8_t s_config = 0x43;    // the config version register (0x8047), as the Pro's module reports it
+static bool s_config_fails;
 
 esp_err_t gpio_config(const gpio_config_t *cfg)
 {
@@ -63,6 +66,23 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_devic
     return ESP_OK;
 }
 
+esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev, const uint8_t *write, size_t write_size,
+                                      uint8_t *read, size_t read_size, int timeout_ms)
+{
+    assert((uintptr_t)dev == s_added && write_size == 2 && write[0] == 0x80 && write[1] == 0x47 && read_size == 1);
+    assert(timeout_ms > 0);
+    if (s_config_fails) return ESP_ERR_TIMEOUT;
+    read[0] = s_config;
+    return ESP_OK;
+}
+
+esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t dev)
+{
+    assert((uintptr_t)dev == s_added);
+    s_removed++;
+    return ESP_OK;
+}
+
 // A stuck bus: the controller is closed, the line held, and its address is whatever the chip latched last. A chip that
 // browned out with INT high, as an input left floating, comes back on the backup address unless the strap is redone.
 static void brown_out_with_int_floating(void)
@@ -77,15 +97,29 @@ static void brown_out_with_int_floating(void)
 int main(void)
 {
     i2c_master_dev_handle_t dev = NULL;
-    assert(touch_ctrl_open(&dev, false));
-    assert(s_adds == 1 && s_added == 0x5D && dev);
+    uint8_t config = 0;
+    assert(touch_ctrl_open(&dev, &config, false));
+    assert(s_adds == 1 && s_added == 0x5D && dev && config == 0x43);
     assert(!s_int_driven);   // INT is released to an input once the address is latched
 
     // Recovery: closed after a stuck bus, then reopened. The open redoes the strap, so the chip is at 0x5D again.
     brown_out_with_int_floating();
     dev = NULL;
-    assert(touch_ctrl_open(&dev, true));
-    assert(s_adds == 2 && s_added == 0x5D && dev);
+    config = 0;
+    assert(touch_ctrl_open(&dev, &config, true));
+    assert(s_adds == 2 && s_added == 0x5D && dev && config == 0x43);
+
+    // Another module's config is read as it is: touch_edge leaves its reports alone.
+    s_config = 0x44;
+    dev = NULL;
+    assert(touch_ctrl_open(&dev, &config, false));
+    assert(dev && config == 0x44 && s_removed == 0);
+
+    // The config unread: the open fails with the device taken off the bus again, and the caller retries.
+    s_config_fails = true;
+    dev = NULL;
+    assert(!touch_ctrl_open(&dev, &config, false));
+    assert(!dev && s_removed == 1);
     printf("test_touch_open: ok\n");
     return 0;
 }
