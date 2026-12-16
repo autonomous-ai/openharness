@@ -13145,12 +13145,44 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex' })])
       })
 
+      // With no dial the core's view is read only as a window builds a list, and holds live agents alone: the engine is
+      // the one the view gave at the agent's turn start, one read asked then for an agent it did not list.
+      it('with no dial and no list built, the engine is the one the core\'s view gave at its turn start: one quiet row and one count', async () => {
+        let view: AgentView[] = []
+        const core = fakeCore({ dataDir, agents: {
+          all: vi.fn(() => view),
+          advertised: vi.fn(() => view as unknown as RegisteredSession[]),
+          byAgent: vi.fn((agentId: string) => view.find((agent) => agent.agentId === agentId)),
+        } })
+        const refresh = vi.fn(async () => {
+          view = live ? [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 's-h1', active: true, runtimes: [] }] as unknown as AgentView[] : []
+        })
+        const { port } = devices({ core, refresh })
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        await vi.advanceTimersByTimeAsync(0)
+        // Its next turn reads the view it is in now.
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        expect(refresh).toHaveBeenCalledTimes(1)
+        // Its engine exits; the view read after lists it no more.
+        live = false
+        await refresh()
+        port.card(stoppedIn())
+        expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex', text: STOPPED_LINE })])
+        expect(stoppedLines()).toEqual(['[device] stopped · codex · pane · quiet'])
+        expect(stops(await counted(port))).toEqual({ dial_stopped_codex_pane: 1 })
+      })
+
+      it('an engine nothing gave is said in fixed words, with no row and no count', () => {
+        live = false
+        const { port } = devices({ core: exited('claude', false) })
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        port.card(stoppedIn())
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · pane · engine unknown'])
+      })
+
       it.each<[string, () => CoreApi, Record<string, unknown>]>([
         ['another engine\'s', () => exited('opencode'), stoppedIn()],
-        ['an agent no list holds', () => {
-          live = false
-          return exited('claude', false)
-        }, stoppedIn()],
         ['a pane closed, a Stop or a delete: no stoppedIn', () => exited('claude'), { type: 'agent_deleted', payload: { agentId: 'h1', retained: false } }],
         ['a stoppedIn that names no shell', () => exited('claude'), stoppedIn(7)],
       ])('%s agent_deleted is no row and no count', (_, core, frame) => {
