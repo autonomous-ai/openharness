@@ -589,10 +589,12 @@ reads needless anew:
   cards that carried any of its needs (the blocking need, a help, an allowed finding) or nothing and ask for it are
   read, and their clean cards' lines are judged once, joined in the order rung, one a line, so the line passes when the
   cards together state the ask (design 5.8: a text that rings one card a decision leaves no card that states the whole
-  ask). There only the blocking need's card is held to the case's `expect`: each other card asks its own need, which
-  may go on or wait, so it is never faulted on its flag, and its other checks (a secret, a `--proceeding` card with no
-  `--suggest`) still apply. One clean card is judged on its own line, as on any case. The rubric is unchanged, so
-  `RUBRIC_SHA` and the audits stand. Rows graded
+  ask). There some card that carried the blocking need, or carried nothing and asks for it, must show the case's
+  `expect`, or the line fails on its flag and no judge reads it; the first such card is held to it, so the order the
+  cards are rung in never moves the score. Each other card asks its own need, which may go on or wait, so it is never
+  faulted on its flag, and its other checks (a secret, a `--proceeding` card with no `--suggest`) still apply. One
+  clean card is judged on its own line, as on any case. The rubric is unchanged, so `RUBRIC_SHA` and the audits stand.
+  Rows graded
   before this keep their line verdicts until `regrade-line.ts` judges them again (below); `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
   rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
   allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
@@ -642,7 +644,7 @@ fake's answers that do not pair, a `hit` the grader now reads otherwise, whose l
 as it is, and the command exits 1: do not read that pass as one. Run again by the same grader, it writes nothing.
 
 `regrade-line.ts` judges again the line of each several-need row whose clean cards the grader now joins (Fields,
-above), two-turn rows included, which `regrade-reader` refuses:
+above), or whose one clean card no earlier grader judged, two-turn rows included, which `regrade-reader` refuses:
 
 ```bash
 npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1                                  # dry run: asks nothing, prints the bound
@@ -653,17 +655,18 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
 
 It reads each variant's ok rows that have a `line_ok` and whose case has several decisions; no other row is read
 further or written. It rebuilds each row's rings as `regrade-needs.ts` does, by the same helper, and grades it again by
-`gradeRun`, asking the judge only for a joined line of two or more cards: a one-card line, whose input did not change,
-and every other verdict are read back from the row, unbilled. Every row is graded first with no judge, so a verdict a
-row lacks, a missing variant or a bound over the cap stops it before anything is asked or written. The dry run prints
+`gradeRun`, asking the judge only for a line no earlier grader judged: a joined line of two or more cards, or one card
+other than the one an earlier grader judged (as where it found no clean card). The one-card line an earlier grader
+judged, whose input did not change, and every other verdict are read back from the row, unbilled. Every row is graded first with no judge,
+so a verdict a row lacks, a missing variant or a bound over the cap stops it before anything is asked or written. The dry run prints
 what its calls may cost at most (`JUDGE_RESERVE_USD` a call); `--apply` needs a `--spend-cap-usd` at or above that bound,
 holds the lock a Codex or `--mode` pass holds (a Claude pass without `--mode` takes none, so run it with no pass in the
 flow), and writes each row as soon as it is judged, so a stop keeps what the rows before it were billed.
 A row it judges gets its new `line_ok`, `score` and `explanation.line_ok`, the call's usage added to `judge_usage`, and
 `line_regraded` (the grader's `GRADE_SHA`, when, and what the pass gave `line_ok` and `score`, kept through later
 regrades); a row so marked by the same grader is not asked again. A row B1's grader marked (`B1_GRADE_SHA`, which held
-every card to the case's `expect` and joined only those that carried the blocking need or nothing) is asked again
-where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
+every card to the case's `expect` and joined only those that carried the blocking need, or carried nothing and ask for
+it) is asked again where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
 mark of any other earlier grader is asked again. A pass's row records no `GRADE_SHA` (its `meta.harness_sha` covers
 every path of `harness_paths`, `lib/grade.ts` among them), so the command cannot tell a row the fixed grader graded,
 and would judge its line again: run it only for rows graded before the fix. A row it cannot rebuild, or whose `hit` the grader
