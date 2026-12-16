@@ -25013,13 +25013,14 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
 
       it('a hook\'s failed turn while the person is with its agent did not clear', async () => {
         const { port } = withNotices({ now: () => Date.now() })
-        port.observed(hook('session-start'))
+        const inGhostty = { hostHints: { TERM_PROGRAM: 'ghostty' } }
+        port.observed(hook('session-start', inGhostty))
         await attach(port)
-        // Their prompt to it in Orca, Orca in front, and the dial on it.
-        host().front('orca')
-        host().dialShows({}, { name: 'api', app: 'Orca' }, ID)
-        port.observed(hook('turn-start'))
-        port.observed(hook('turn-error'))
+        // Their prompt to it in Ghostty, Ghostty in front, and the dial on it.
+        host().front('ghostty')
+        host().dialShows({}, { name: 'api', app: 'Ghostty' }, ID)
+        port.observed(hook('turn-start', inGhostty))
+        port.observed(hook('turn-error', inGhostty))
         await vi.advanceTimersByTimeAsync(2_000)
         relayed(port)
         expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, ...OTHER })
