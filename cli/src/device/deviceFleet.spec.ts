@@ -363,6 +363,17 @@ describe('DeviceFleet', () => {
     expect(seen.map((e) => e.kind)).toEqual(['question', 'state'])
   })
 
+  // A question its agent queued while it works (#5520): this computer's dials ring that agent's next one in place.
+  it('carries a question\'s queued flag, and only a true one', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    for (const queued of [true, 'yes', 1, undefined]) {
+      say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'qu_1', questions: [{ key: 'k' }], queued } })
+    }
+    expect(seen.map((e) => 'queued' in e ? e.queued : 'none')).toEqual([true, 'none', 'none', 'none'])
+  })
+
   // Another machine's dialog (#5479) is answered on that machine alone, and its own devices give it a row: no question here.
   it('surfaces no question for a dialog the far engine waits on', () => {
     const { fleet, say } = make()
