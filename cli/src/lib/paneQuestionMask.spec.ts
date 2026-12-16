@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
 import { maskPaneView } from './paneQuestionMask.js'
+import { stripAnsi } from '../engines/kit/questionPane.js'
 
 const fake = (...parts: string[]) => parts.join('')
 const KEY = fake('sk-', 'F4keKey0'.repeat(4))
@@ -141,6 +142,17 @@ describe('maskPaneView on an option read over lines the pane wrapped', () => {
     const view = maskPaneView(joined, pane(42, rowLine, `     ${SHORT_KEY.slice(5)}`), null)
     expect(leaks(JSON.stringify(view), SHORT_KEY)).toBe(false)
     expect(labels(view)).toEqual(['Use the old key in the vault,…', 'Keep it'])
+  })
+
+  // Claude Code 2.1.339's fullscreen dialog, which draws no rule: its widest line is a wrap that ends at its 58th column
+  // (`get slower under load and the table needs a nightly`), here made row 2's first line.
+  it('keeps the whole label of an option whose first line ends at the widest line on screen', () => {
+    const words = '\u001b[38;5;246mget slower under load and the table needs a nightly'
+    const capture = readFileSync(new URL('../engines/claude/__fixtures__/question-4opt-2.1.339-60x24.txt', import.meta.url), 'utf8')
+      .replace(`       ${words}`, `    2. ${words}`)
+    expect(Math.max(...stripAnsi(capture).split('\n').map((line) => line.trimEnd().length))).toBe(stripAnsi(`    2. ${words}`).length)
+    const label = 'get slower under load and the table needs a nightly vacuum to keep its size down.'
+    expect(labels(maskPaneView(question([row('2', label)]), capture, null))).toEqual([label])
   })
 
   it('leaves an option whole that holds the words of a question the pane wrapped', () => {

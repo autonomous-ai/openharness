@@ -108,15 +108,16 @@ const ROW_START = /^\s*(?:[❯›>↑↓]\s*)?\d+\.\s/
 
 /**
  * Where a label read over [own], its lines, is to be cut: after the words of the first line the pane may have broken a
- * key at. That is a line that fills the pane, whatever its last run (a key's first piece may be a few characters); a
- * line `brokenAtEnd` takes for one; and a line whose last run and the next line's first make a key whole, as one an
- * engine broke at its right margin, short of the pane's edge. Null when it is cut nowhere.
+ * key at. That is a line `brokenAtEnd` takes for one, or a line whose last run and the next line's first make a key
+ * whole, however short its first piece and wherever the engine wrapped it. A line that merely fills the pane is not
+ * one: a wrap at a word ends there as often (Claude Code 2.1.339's fullscreen dialog, whose widest line is such a wrap).
+ * Null when it is cut nowhere.
  */
 function cutAtBreak(own: string[], width: number): string | null {
   for (let k = 0; k + 1 < own.length; k++) {
     const run = lastRun(own[k])
     const next = /\S+/.exec(own[k + 1])![0]
-    if (own[k].length >= width || brokenAtEnd(own[k], width) || maskSecrets(`${run}${next}`).count > 0) {
+    if (brokenAtEnd(own[k], width) || maskSecrets(`${run}${next}`).count > 0) {
       return [parseRow(own[0])!.label, ...own.slice(1, k + 1).map((line) => line.trim())].join(' ')
     }
   }
