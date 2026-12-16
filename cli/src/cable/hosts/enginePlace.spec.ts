@@ -40,7 +40,6 @@ describe('enginePlace', () => {
   it.each([
     ['an interactive cmd.exe', `"${cmdExe}" `],
     ['a cmd.exe that keeps running (/k)', String.raw`${cmdExe} /k "${npm}\codex.cmd"`],
-    ['a cmd.exe whose /c runs another command', String.raw`${cmdExe} /c C:\work\start.bat`],
   ])('%s is a place', (_, args) => {
     const claude = row(500, 490, String.raw`C:\Users\u\.local\bin\claude.exe`)
     const cmd = row(490, 360, cmdExe, args)
@@ -57,9 +56,55 @@ describe('enginePlace', () => {
     expect(enginePlace(300, table(terminal, sh, row(300, 200, 'codex')), 'codex')).toEqual({ pid: 200, generation: 'g200' })
   })
 
-  it('a shell running the engine with zsh -c is the place', () => {
-    const shell = row(200, 100, 'zsh', 'zsh -c claude --resume 0199a1b2')
+  // The place must be a shell that outlives the engine at its prompt: what a person typed the engine into (#5545).
+  it.each([
+    ['a login zsh', '-zsh', '-zsh'],
+    ['zsh -il', '/bin/zsh', '/bin/zsh -il'],
+    ['bash with VS Code\'s shell integration', '/bin/bash', '/bin/bash --init-file /Applications/Code.app/out/shellIntegration-bash.sh'],
+    ['Git Bash', String.raw`C:\Program Files\Git\usr\bin\bash.exe`, '/usr/bin/bash --login -i'],
+    ['fish, its path cut by ps', '/opt/homebrew/bi', '/opt/homebrew/bin/fish -l', { commandPath: '/opt/homebrew/bin/fish' }],
+    ['nu', 'nu', 'nu'],
+    ['pwsh -NoLogo', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`, String.raw`"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo`],
+    ['pwsh that runs VS Code\'s shell integration and stays (-NoExit)', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`,
+      String.raw`C:\Program Files\PowerShell\7\pwsh.exe -noexit -command try { . "c:\vscode\shellIntegration.ps1" } catch {}`],
+    ['Windows PowerShell', String.raw`C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`, 'powershell.exe -ExecutionPolicy Bypass'],
+  ])('an interactive shell is the place: %s', (_, executable, args, more?: Partial<PlaceRow>) => {
+    const shell = row(200, 100, executable, args, more)
     expect(enginePlace(300, table(terminal, shell, row(300, 200, 'claude')), 'claude')).toEqual({ pid: 200, generation: 'g200' })
+  })
+
+  // Any other first parent past the launchers outlives a pane closed under it, or runs the engine for a program of its
+  // own: none, so no stop is told for a place that is gone or was never a person's.
+  it.each([
+    ['the tmux server (tmux new-window claude)', 'tmux', 'tmux new-session -d -s work'],
+    ['kitty', '/Applications/kitty.app/Contents/MacOS/kitty', '/Applications/kitty.app/Contents/MacOS/kitty'],
+    ['WezTerm', 'wezterm-gui', 'wezterm-gui'],
+    ['VS Code\'s extension host', '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)',
+      '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility'],
+    ['the Claude app', '/Applications/Claude.app/Contents/MacOS/Claude', '/Applications/Claude.app/Contents/MacOS/Claude'],
+    ['Windows Terminal', String.raw`C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe`, 'WindowsTerminal.exe'],
+    ['Explorer', String.raw`C:\WINDOWS\explorer.exe`, String.raw`C:\WINDOWS\Explorer.EXE`],
+    ['systemd --user, which a daemon is re-parented to on Linux', 'systemd', '/usr/lib/systemd/systemd --user'],
+    ['a node program of its own', 'node', 'node /work/orchestrator/run.js'],
+    ['a script run by bash', 'bash', 'bash /work/run.sh'],
+    ['zsh -c', 'zsh', 'zsh -c claude --resume 0199a1b2'],
+    ['a login shell\'s -lc', '/bin/zsh', '/bin/zsh -lc claude -p go'],
+    ['a cmd.exe whose /c runs another command', String.raw`C:\WINDOWS\system32\cmd.exe`, String.raw`C:\WINDOWS\system32\cmd.exe /c C:\work\start.bat`],
+    ['pwsh -File', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`, String.raw`pwsh.exe -NoProfile -File C:\work\run.ps1`],
+    ['pwsh -Command', 'pwsh', 'pwsh -c claude -p go'],
+    ['a script run by pwsh on Linux', '/usr/bin/pwsh', '/usr/bin/pwsh /home/u/run.ps1'],
+    ['a script run by Windows PowerShell', 'powershell.exe', String.raw`powershell.exe .\run.ps1`],
+  ])('%s: none', (_, executable, args) => {
+    const parent = row(200, 100, executable, args)
+    expect(enginePlace(300, table(terminal, parent, row(300, 200, 'claude')), 'claude')).toBeUndefined()
+  })
+
+  it('Codex run by a program of its own through its npm launcher: none', () => {
+    const codex = row(300, 250, 'codex',
+      '/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex')
+    const launcher = row(250, 240, 'node', 'node /opt/homebrew/bin/codex exec go')
+    const program = row(240, 200, 'node', 'node /work/orchestrator/run.js')
+    expect(enginePlace(300, table(terminal, zsh, program, launcher, codex), 'codex')).toBeUndefined()
   })
 
   it('a process launchd holds has none', () => {
