@@ -1,6 +1,8 @@
 /** Private, stateless screen reads. A worker receives text, never a terminal handle. */
-import type { PaneView, QuestionRow, ScreenReading } from '../facets/screen.js'
+import type { PaneView, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
+import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
+import { QUEUED_KEYS } from './questionControlProtocol.js'
 
 export const SCREEN_VERSION = 1
 export const SCREEN_READ = 'engine_screen_read'
@@ -42,9 +44,38 @@ function questionView(value: unknown): value is PaneView {
     && (value.dialog === undefined || text(value.dialog))
 }
 
+// A queued question's words go to every device and its key is pressed in the pane (#5520): short, one line of
+// printable text, and only the closed list's keys.
+const QUEUED_TEXT = 4_096, QUEUED_OPTIONS = 9, QUEUED_SUBMITTED = 16, QUEUED_OF = 99
+const queuedText = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= QUEUED_TEXT
+  && !/[\x00-\x1f\x7f-\x9f]/.test(value)
+const queuedTexts = (value: unknown, max: number) => Array.isArray(value) && value.length <= max && value.every(queuedText)
+const queuedKey = (value: unknown) => value === null || QUEUED_KEYS.includes(value as QueuedKey)
+const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= QUEUED_OF
+
+function queuedOf(value: unknown) {
+  return value === null || (record(value) && fields(value, ['k', 'n']) && count(value.k) && count(value.n)
+    && (value.k as number) <= (value.n as number))
+}
+
+function queuedView(value: unknown) {
+  return value === null || (record(value) && fields(value, ['title', 'options', 'of', 'mainPrompt'])
+    && queuedText(value.title) && queuedTexts(value.options, QUEUED_OPTIONS) && queuedOf(value.of) && queuedKey(value.mainPrompt))
+}
+
+/** A reader names only what it saw: the queued line and an opened view never show together, and an empty part is none. */
+function queuedReading(value: unknown): value is QueuedReading | undefined {
+  if (value === undefined) return true
+  return record(value) && fields(value, ['line', 'message', 'view', 'submitted'])
+    && (value.line === null || (record(value.line) && fields(value.line, ['key']) && queuedKey(value.line.key)))
+    && typeof value.message === 'boolean' && queuedView(value.view) && queuedTexts(value.submitted, QUEUED_SUBMITTED)
+    && !(value.line && value.view)
+    && Boolean(value.line || value.message || value.view || (value.submitted as string[]).length)
+}
+
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'queued']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -56,4 +87,5 @@ export function screenReading(value: unknown): value is ScreenReading {
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
+    && queuedReading(value.queued)
 }

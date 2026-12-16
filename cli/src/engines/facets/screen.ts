@@ -1,4 +1,5 @@
 /** A read-only interpretation of one captured terminal screen. */
+import type { QueuedKey } from './questionControl.js'
 /** Device-facing question shape — byte-for-byte the hosted runtime’s `commanderQuestions()` output. */
 export interface ShapedQuestion {
   key: string
@@ -76,6 +77,18 @@ export type PaneModal = PaneTakeover | 'permission' | 'menu' | null
 export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'rewind_picker_open' | 'transcript_open'
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
+/** A question queued under the working line while the turn goes on (#5520), as an engine's reader sees the pane. */
+export interface QueuedReading {
+  /** `? N question(s)` with its own `<key> to answer` hint; key null when Harness cannot name it. */
+  line: { key: QueuedKey | null } | null
+  /** A queued message's `edit last queued message` hint: the same key would edit the message. */
+  message: boolean
+  /** The opened question view: its title, its numbered rows (the engine's added row included), `k of N` when drawn,
+   *  and the footer's `main prompt` key (null when the footer has none, or one Harness cannot name). */
+  view: { title: string; options: string[]; of: { k: number; n: number } | null; mainPrompt: QueuedKey | null } | null
+  /** The question titles waiting under `Messages to be submitted…`, oldest first. */
+  submitted: string[]
+}
 export interface FoundDialog { view: QuestionView | ReviewView; at: number }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
@@ -87,9 +100,12 @@ export interface ScreenReading {
   teamHold: string | null
   /** The dialog on screen that waits on the person; null under a question, which is answered as one. */
   dialog: PersonDialog | null
+  /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
+  queued?: QueuedReading
 }
-/** What the question watcher reads of a pane: a question to answer, or a dialog the person answers in the terminal. */
-export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog'>
+/** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
+ *  a question queued while the turn goes on (#5520). */
+export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog' | 'queued'>
 export interface EngineScreen {
   inspect(capture: string): ScreenReading
 }
