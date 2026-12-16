@@ -667,9 +667,10 @@ where the grader now joins another card, and read back, counted already regraded
 mark of any other earlier grader is asked again. A row it cannot rebuild, or whose `hit` the grader
 now reads otherwise (its run needs a rerun: `regrade-needs.ts` leaves it too), is left as it is, counted by reason. It prints one line a variant,
 counts alone (rows read, judge calls, already regraded, left as they are), never an id or a verdict, so a builder runs
-it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error, a
-missing variant, a pass holding the flow or the cap refused, with nothing written, 3 when a judge call stopped it at
-the account limit, 4 on any other judge failure (run it again: the rows before the stop keep their new verdicts). It
+it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error (a
+variant named twice among them, which would be billed twice), a missing variant, a pass holding the flow or the cap
+refused, with nothing written, 3 when a judge call stopped it at the account limit, 4 on any other judge failure (run it
+again: the rows before the stop keep their new verdicts). It
 runs where the pass's traces are: they are git-ignored and stay on the machine that ran the pass. Then `scrub` takes the
 new reasons into `private.jsonl`, and `summarize.ts` writes the tables again.
 

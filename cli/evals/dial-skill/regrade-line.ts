@@ -2,9 +2,9 @@
 // each several-need row whose clean cards lib/grade.ts now joins (design 5.8, lib/regradeNeeds.ts regradeLines), reading
 // every other verdict back from the row. It prints counts alone, as a builder runs it and reads no result; a dry run asks
 // nothing and prints what its calls may cost at most, and --apply needs a --spend-cap-usd at or above that. Exit 0 when
-// no row was left as it is, 1 when one was, 2 on a usage error, a missing variant, a pass holding the flow or the cap
-// refused, with nothing written, 3 when a judge call stopped it at the account limit, 4 on any other judge failure (run
-// it again: the rows before the stop keep their new verdicts).
+// no row was left as it is, 1 when one was, 2 on a usage error (a variant named twice among them), a missing variant, a
+// pass holding the flow or the cap refused, with nothing written, 3 when a judge call stopped it at the account limit, 4
+// on any other judge failure (run it again: the rows before the stop keep their new verdicts).
 //
 // npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N>: asks the real judge four times whether it
 // reads two cards that together state a made-up several-need ask as one, and two that leave one need out as not (the
@@ -62,6 +62,12 @@ export async function main(args: string[], out: Say, err: Say, judgeOf: () => Ju
     return 2
   }
   const [flow, ...variants] = plain
+  // Named twice, a variant's rows would be planned twice: each billed twice, and the first write's spend lost to the second.
+  const twice = variants.find((variant, i) => variants.indexOf(variant) !== i)
+  if (twice !== undefined) {
+    err(`${twice} is named twice: each variant is regraded once`)
+    return 2
+  }
   let read: LineRegrade
   try {
     read = await regradeLines(flow, variants, { apply, at: new Date().toISOString(), judge: apply ? judgeOf() : undefined, capUsd: cap })
