@@ -245,98 +245,6 @@ static void copy_cut(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
-// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', and with `plus`
-// rewrites a trailing U+2026 to '+', as the `action` sentence under the pet wants (R3). A needs text keeps its "…": the
-// daemon cuts it whole-character with one, and the font draws it (#5498).
-static void recap_preview(char *dst, size_t cap, const char *src, bool plus)
-{
-    if (!cap) return;
-    size_t used = 0;
-    bool space = false;
-    const unsigned char *p = (const unsigned char *)(src ? src : "");
-    while (*p) {
-        if (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
-            space = used > 0;
-            p++;
-            continue;
-        }
-        size_t n = *p < 0x80 ? 1 : *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
-        for (size_t i = 1; i < n; i++) {
-            if ((p[i] & 0xc0) != 0x80) {
-                n = 0;
-                break;
-            }
-        }
-        size_t bytes = n ? n : 1;
-        if (used + space + bytes >= cap) break;   // keep whole UTF-8 characters, including at the buffer edge
-        if (space) dst[used++] = ' ';
-        if (n) memcpy(dst + used, p, n);
-        else dst[used] = '?';
-        used += bytes;
-        p += bytes;
-        space = false;
-    }
-    if (plus && used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
-        dst[used - 3] = '+';
-        used -= 2;
-    }
-    if (plus && used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
-        dst[used - 1] = ' ';
-        dst[used++] = '+';
-    }
-    dst[used] = 0;
-}
-
-// UH activity_text: the engine's word without the spinner dots (R2).
-static void activity_text(char *dst, size_t cap, const char *src)
-{
-    while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
-    copy_cut(dst, cap, src);
-    size_t n = strlen(dst);
-    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
-    if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
-        n -= 3;
-        dst[n] = 0;
-    }
-    while (n && dst[n - 1] == ' ') dst[--n] = 0;
-}
-
-// ---- tables keyed by agent id ---------------------------------------------------------------------------
-
-static bool held(const char *id) { return pod_model_find(&s_pod.model, id) != NULL; }
-
-static bool id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
-
-static int set_find(char (*set)[ID_MAX], const char *id)
-{
-    for (int i = 0; i < POD_AGENTS_MAX; i++)
-        if (set[i][0] && !strcmp(set[i], id)) return i;
-    return -1;
-}
-
-// Add `id`; a full table first drops entries for agents Pod no longer holds. False when it is still full.
-static bool set_add(char (*set)[ID_MAX], const char *id)
-{
-    if (set_find(set, id) >= 0) return true;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < POD_AGENTS_MAX; i++) {
-            if (!set[i][0]) {
-                copy_cut(set[i], ID_MAX, id);
-                return true;
-            }
-        }
-        for (int i = 0; i < POD_AGENTS_MAX; i++)
-            if (!held(set[i])) set[i][0] = 0;
-    }
-    return false;
-}
-
-static void set_remove(char (*set)[ID_MAX], const char *id)
-{
-    const int i = set_find(set, id);
-    if (i >= 0) set[i][0] = 0;
-}
-
 static void show_updated(void);
 
 // ---- the link -------------------------------------------------------------------------------------------
@@ -412,7 +320,7 @@ void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool 
     memset(s_info, 0, sizeof s_info);
     for (int i = 0; i < n && m < POD_AGENTS_MAX; i++) {
         const pro_agent_row_t *r = &rows[i];
-        if (!id_ok(r->id)) continue;
+        if (!pod_id_ok(r->id)) continue;
         bool dup = false;
         for (int k = 0; k < m; k++)
             if (!strcmp(s_rows[k].id, r->id)) dup = true;
@@ -504,8 +412,8 @@ void pro_app_library(const pro_library_row_t *rows, int count, int offset, int t
     // A row the model now holds as out of its turn ends the turn here too: its turn.done may have been lost while
     // unplugged inside the relink's hold, which keeps s_busy, and the next turn.started must start a new clock (R1).
     for (int i = 0; i < count; i++) {
-        const pod_agent_t *pa = id_ok(lib[i].id) ? pod_model_find(&s_pod.model, lib[i].id) : NULL;
-        if (pa && pa->state != POD_WORKING && pa->state != POD_ASKING) set_remove(s_busy, lib[i].id);
+        const pod_agent_t *pa = pod_id_ok(lib[i].id) ? pod_model_find(&s_pod.model, lib[i].id) : NULL;
+        if (pa && pa->state != POD_WORKING && pa->state != POD_ASKING) pod_id_set_remove(s_busy, lib[i].id);
     }
     settle(fx);
     leave();
@@ -527,11 +435,6 @@ void pro_app_machines(const cable_machine_t *rows, int count, const char *select
 
 // ---- turns, recaps, questions, focus --------------------------------------------------------------------
 
-static bool generic_label(const char *text)
-{
-    return !strcmp(text, "Processing") || !strcmp(text, "Summarizing...") || !strcmp(text, "Summarizing\xe2\x80\xa6");
-}
-
 static int model_elapsed(const char *id)
 {
     const pod_agent_t *pa = pod_model_find(&s_pod.model, id);
@@ -542,8 +445,8 @@ static int model_elapsed(const char *id)
 static void feed_verb(const char *id, const char *text, uint32_t now)
 {
     char word[PRO_VERB_BYTES];
-    if (!text || !text[0] || generic_label(text)) return;
-    activity_text(word, sizeof word, text);
+    if (!text || !text[0] || pod_generic_label(text)) return;
+    pod_activity_text(word, sizeof word, text);
     if (word[0]) settle(pod_ui_turn(&s_pod, id, "verb", word, model_elapsed(id), now));
 }
 
@@ -551,28 +454,28 @@ static void feed_verb(const char *id, const char *text, uint32_t now)
 static bool turn_locked(const char *id, const char *kind, const char *text, int elapsed_s)
 {
     const uint32_t now = ms();
-    if (!held(id)) return false;   // an agent Pod does not hold: ignored (owner decision 5)
+    if (!pod_model_holds(&s_pod.model, id)) return false;   // an agent Pod does not hold: ignored (owner decision 5)
     if (!strcmp(kind, "started")) {
         if (!s_linked) return false;
         // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
-        const bool new_turn = set_find(s_busy, id) < 0;
-        if (!set_add(s_busy, id)) return false;
+        const bool new_turn = pod_id_set_find(s_busy, id) < 0;
+        if (!pod_id_set_add(&s_pod.model, s_busy, id)) return false;
         // Without needs, only the daemon's close or a link drop ends a question. With needs on, a turn.started forgets
         // its request, as it always has (needs on keeps its rules, 2026-12-06).
-        if (s_pod.model.needs_on) set_remove(s_quest, id);
+        if (s_pod.model.needs_on) pod_id_set_remove(s_quest, id);
         if (new_turn) settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
         feed_verb(id, text, now);
         // A turn already running at the send, or one that began while recording, is not the words arriving.
         return new_turn && pro_voice_waiting() && !strcmp(s_voice_agent, id);
     } else if (!strcmp(kind, "verb")) {
-        if (set_find(s_busy, id) >= 0) feed_verb(id, text, now);   // a late read never revives an idle pane
+        if (pod_id_set_find(s_busy, id) >= 0) feed_verb(id, text, now);   // a late read never revives an idle pane
     } else if (!strcmp(kind, "activity")) {
-        if (set_find(s_busy, id) < 0) return false;
+        if (pod_id_set_find(s_busy, id) < 0) return false;
         const bool has_text = text && text[0];
         const bool has_elapsed = elapsed_s >= 0 && elapsed_s <= 2592000;
         if (!has_text && !has_elapsed) return false;
         char clean[PRO_ACTION_BYTES];
-        recap_preview(clean, sizeof clean, has_text ? text : "", true);
+        pod_recap_preview(clean, sizeof clean, has_text ? text : "", true);
         // The sentence only; an absent one blanks nothing and an absent elapsed keeps the model's (R3).
         settle(pod_ui_turn(&s_pod, id, "activity", clean, has_elapsed ? elapsed_s : model_elapsed(id), now));
     } else if (!strcmp(kind, "step")) {
@@ -581,7 +484,7 @@ static bool turn_locked(const char *id, const char *kind, const char *text, int 
         if (text && text[0] && pa && pa->state == POD_WORKING)
             settle(pod_ui_turn(&s_pod, id, "step", text, (int)pa->elapsed_s, now));
     } else if (!strcmp(kind, "done") || !strcmp(kind, "error")) {
-        set_remove(s_busy, id);
+        pod_id_set_remove(s_busy, id);
         settle(pod_ui_turn(&s_pod, id, kind, "", 0, now));
         if (!strcmp(kind, "error")) {   // a failure is always an alert, whatever the daemon's tiers say
             if (pod_ui_notify_text(&s_pod, id, POD_TIER_ALERT, text && text[0] ? text : "The turn failed", false, !pro_app_asleep(), now)) alert_locked();
@@ -593,7 +496,7 @@ static bool turn_locked(const char *id, const char *kind, const char *text, int 
 
 void pro_app_turn(const char *id, const char *kind, const char *text, int elapsed_s)
 {
-    if (!id_ok(id) || !kind) return;
+    if (!pod_id_ok(id) || !kind) return;
     pro_app_lock();
     const bool reached = turn_locked(id, kind, text, elapsed_s);
     leave();
@@ -602,7 +505,7 @@ void pro_app_turn(const char *id, const char *kind, const char *text, int elapse
 
 void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int commits, int tokens_in, int tokens_out)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     settle(pod_ui_turn_stats(&s_pod, id, tests_passed, tests_failed, commits, tokens_in, tokens_out));
     leave();
@@ -610,12 +513,12 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
-    if (held(id)) {
+    if (pod_model_holds(&s_pod.model, id)) {
         const uint32_t now = ms();
         if (!restore) {   // R5: a live summary ends the turn
-            set_remove(s_busy, id);
+            pod_id_set_remove(s_busy, id);
             settle(pod_ui_turn(&s_pod, id, "done", "", 0, now));
         }
         const bool has_text = text && text[0] && strcmp(text, "done");
@@ -635,7 +538,7 @@ void pro_app_notif_replace(const pro_notif_row_t *rows, int n)
     const uint32_t now = ms();
     pod_ui_notif_begin(&s_pod);
     for (int i = 0; i < n; i++)
-        if (id_ok(rows[i].agent_id)) pod_ui_notif_row(&s_pod, rows[i].agent_id, rows[i].name, rows[i].token, rows[i].summary, now);
+        if (pod_id_ok(rows[i].agent_id)) pod_ui_notif_row(&s_pod, rows[i].agent_id, rows[i].name, rows[i].token, rows[i].summary, now);
     pod_ui_notif_end(&s_pod);
     settle((pod_out_t){0});
     leave();
@@ -643,7 +546,7 @@ void pro_app_notif_replace(const pro_notif_row_t *rows, int n)
 
 void pro_app_notif_seen(const char *id, const char *token)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     pod_ui_notif_seen(&s_pod, id, token);
     settle((pod_out_t){0});
@@ -652,10 +555,10 @@ void pro_app_notif_seen(const char *id, const char *token)
 
 void pro_app_question(const char *id, const char *request, const char *text, bool list)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
-    if (s_linked && held(id) && set_add(s_quest, id)) {
-        char *req = s_quest_req[set_find(s_quest, id)];
+    if (s_linked && pod_model_holds(&s_pod.model, id) && pod_id_set_add(&s_pod.model, s_quest, id)) {
+        char *req = s_quest_req[pod_id_set_find(s_quest, id)];
         req[0] = 0;
         if (request && strnlen(request, sizeof s_quest_req[0]) < sizeof s_quest_req[0]) strcpy(req, request);
         const char *q = text && text[0] ? text : "Needs your answer";
@@ -666,9 +569,9 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
             for (const char *c = request ? request : ""; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
             h = (h ^ 0u) * 16777619u;
             for (const char *c = q; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-            int a = set_find(s_alerted, id);
+            int a = pod_id_set_find(s_alerted, id);
             const bool again = a >= 0 && s_alerted_h[a] == h;   // filed already, re-sent after a relink: no second beep
-            if (!again && set_add(s_alerted, id)) { a = set_find(s_alerted, id); s_alerted_h[a] = h; }
+            if (!again && pod_id_set_add(&s_pod.model, s_alerted, id)) { a = pod_id_set_find(s_alerted, id); s_alerted_h[a] = h; }
             // A question is an alert unless the daemon tells it again; filed again after a relink it is the same one, and
             // only the row returns.
             const pod_tier_t tier = list ? POD_TIER_LIST : POD_TIER_ALERT;
@@ -681,14 +584,14 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 
 void pro_app_question_close(const char *id, const char *request)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     // The daemon closes a card's or a wait's question of the same agent too: a close of another request leaves the stored
     // one asking. One stored with no request known (or none stored, as after a link drop) is closed by any.
-    const int q = set_find(s_quest, id);
+    const int q = pod_id_set_find(s_quest, id);
     if (q < 0 || !s_quest_req[q][0] || (request && !strcmp(s_quest_req[q], request))) {
-        set_remove(s_quest, id);
-        set_remove(s_alerted, id);
+        pod_id_set_remove(s_quest, id);
+        pod_id_set_remove(s_alerted, id);
         settle(pod_ui_question_close(&s_pod, id));
     }
     leave();
@@ -696,16 +599,16 @@ void pro_app_question_close(const char *id, const char *request)
 
 bool pro_app_question_open(const char *agent_id)
 {
-    if (!id_ok(agent_id)) return false;
+    if (!pod_id_ok(agent_id)) return false;
     pro_app_lock();
-    const bool open = set_find(s_quest, agent_id) >= 0;
+    const bool open = pod_id_set_find(s_quest, agent_id) >= 0;
     pro_app_unlock();
     return open;
 }
 
 void pro_app_focus(const char *id)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     settle(pod_ui_focus(&s_pod, id, ms()));   // the 4 s / 0.8 s / 5 s timers are the glue's (R7, owner decision 8)
     leave();
@@ -730,7 +633,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     const uint32_t now = ms();
     for (int i = 0; i < count; i++) {
         s_need_rows[i] = rows[i];
-        recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text, false);
+        pod_recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text, false);
     }
     if (pod_ui_needs(&s_pod, s_need_rows, count, total, now)) alert_locked();
     if (pod_ui_needs_take(&s_pod, now)) s_wakeq = true;
@@ -741,7 +644,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
 void pro_app_needs_text(const char *id, const char *text)
 {
     pro_app_lock();
-    recap_preview(s_need_text, sizeof s_need_text, text, false);
+    pod_recap_preview(s_need_text, sizeof s_need_text, text, false);
     pod_ui_needs_text(&s_pod, id, s_need_text);
     settle((pod_out_t){0});
     leave();
@@ -816,7 +719,7 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
     const char *why = NULL;
     if (see_it) *see_it = false;
     pro_app_lock();
-    const pod_agent_t *pa = id_ok(agent_id) ? pod_model_find(&s_pod.model, agent_id) : NULL;
+    const pod_agent_t *pa = pod_id_ok(agent_id) ? pod_model_find(&s_pod.model, agent_id) : NULL;
     if (pod_ui_updating(&s_pod) || atomic_load(&s_updating)) {   // the flag alone: an offer's gate holds voice off before its screen
         why = "Updating";   // a recording over a firmware write would starve it (owner, 2026-10-11)
     } else if (!s_linked) {
@@ -839,7 +742,7 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
         else if (mach && !strcmp(mach->state, "needs-link")) why = "Link this computer in Harness.";
         // With needs on, who asks is the model's (a wait or pane row, or a pane question's words; a card or a library
         // status alone is not asking, as on the round dial).
-        else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0))
+        else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : pod_id_set_find(s_quest, agent_id) >= 0))
             why = "Answer its question first.";
     }
     pro_app_unlock();
@@ -864,7 +767,7 @@ void pro_app_voice_result(int kind, const char *text)
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
-    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    else if (text && text[0] && pod_model_holds(&s_pod.model, text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
