@@ -960,6 +960,10 @@ export class QuestionWatcher {
   noteTurnStart(sessionId: string): void {
     this.preTurn.delete(sessionId)
     this.cancelPending(sessionId)
+    // Queued questions live only within their turn (#5520), and stop drops them as it ends. Ones whose block never
+    // showed came from a hook held past that end, and would stand for this turn's (core review L5). A hook of this turn
+    // that lands before its start is seen goes too: no row and nothing typed, as with no hook at all.
+    if (this.queued.get(sessionId)?.seen === false) this.queued.delete(sessionId)
     // The daemon typed this turn's prompt, and read the pane as it did: what was on it then is the turns
     // before's, and nothing drawn since is (notePrompt says why).
     const typed = this.beforePrompt.get(sessionId)
