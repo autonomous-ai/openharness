@@ -4,7 +4,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 
-#include "sys/die_temp.h"
+#include "sys/ram_telemetry.h"   // die_text
 
 void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us)
 {
