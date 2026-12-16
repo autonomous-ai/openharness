@@ -661,6 +661,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rung = (run: (rings: RingCounts) => void): void => part.call('dialUsage', () => run(ringCounts))
   /** A Harness agent's question, as the dial's wait on the person: by its request, as an agent can hold two. */
   const questionWait = (agentId: string, requestId: string): string => `question:${agentId}:${requestId}`
+  /** Its question closed, for the ring counts: whose answer closed it only the core knows, the person's while its tile is on
+   *  the window in front, as at a turn start (decided question 1). */
+  const questionCloseRung = (agentId: string, requestId: string): void => rung((rings) => {
+    if (alreadyOnScreen(agentId)) rings.acted(agentId)
+    rings.waitClosed(questionWait(agentId, requestId))
+  })
   /** A row with a process behind it: an ended session or a row of an app's store runs nothing. */
   const running = (agent: HostAgent): boolean => !agent.ended && !agent.resting
   /** Whether an agent outside a pane runs for the dial to show, read from the registry now: the first-agent clock starts
@@ -2288,7 +2294,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // "Working…" looks like from the outside.
     if (event.kind === 'state') { void cable.syncMachines(); return }
     // Noted as this computer's cards are, so the Pro's library row says the state the card left rather than idle.
-    if (event.kind === 'questionClosed') { rung((rings) => rings.waitClosed(questionWait(event.agentId, event.requestId))); cableHost.harness.noteCard(event.agentId, 'question.close'); inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) }); return }
+    if (event.kind === 'questionClosed') { questionCloseRung(event.agentId, event.requestId); cableHost.harness.noteCard(event.agentId, 'question.close'); inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) }); return }
     if (event.kind === 'question') { if (cable.isConnected) rung((rings) => rings.waitRang(questionWait(event.agentId, event.requestId), event.agentId, 'remote', alreadyOnScreen(event.agentId))); cableHost.harness.noteCard(event.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(event.agentId, () => { void cable.question(event.agentId, event.requestId, event.questions) }); return }
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     if (event.kind === 'processing' && !remoteTurns.has(event.agentId)) {
@@ -4131,7 +4137,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (close) {
       cableHost.harness.noteCard(close.agentId, 'question.close')
       inOrder(close.agentId, () => { void cable.questionClose(close.agentId, close.requestId) })
-      rung((rings) => rings.waitClosed(questionWait(close.agentId, close.requestId)))
+      questionCloseRung(close.agentId, close.requestId)
       questionWaits.get(close.agentId)?.delete(close.requestId)
       count((usage) => usage.waitEnded(questionWait(close.agentId, close.requestId), 'answered'))
       // As the cable session's inbox does: the close of an older question leaves the newer one open. Only the open

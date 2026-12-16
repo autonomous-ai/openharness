@@ -88,8 +88,8 @@ in between:
 
 Not a clear on its own, so not counted as cleared: an answer or Reply from the dial, the dial's voice to that agent, a
 tap on it, a prompt the person typed to it (`promptSource` `person` or `dial`; for a Harness agent, which the devices hear no
-prompt of, a turn start while its tile is on the window in front, or after the dial or a window sent it words since the
-ring), the window coming to cover the question (`heldOnTab`), and any ring while the person is
+prompt or window answer of, a turn start or its question's close while its tile is on the window in front, or a turn
+start after the dial or a window sent it words since the ring), the window coming to cover the question (`heldOnTab`), and any ring while the person is
 with the agent (`outsidePresent`, a Harness agent's tile on the window in front). A wait whose line changed and is asked
 again (`showWaits` closes and asks with a new id) is the same ring, neither cleared nor counted twice. An agent that
 leaves within 5 s is dropped, not cleared.
