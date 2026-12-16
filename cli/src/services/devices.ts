@@ -2355,8 +2355,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  from there, so that first card is the turn's start a voice to it waits for. */
   const remoteTurns = new Set<string>()
   /** Another computer's agents whose open question is one they queued while they work, by its id (#5520): their next
-   *  queued one in the same turn is held in its place, as this computer's are (toCable). No row: Needs you is this
-   *  computer's (P22). */
+   *  queued one is held in its place, as this computer's are (toCable), until a question not queued or its close, which
+   *  that computer's watcher sends, through a turn's end and start too. No row: Needs you is this computer's (P22). */
   const farQueued = new Map<string, string>()
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
@@ -2397,7 +2397,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     if (event.kind === 'processing' && !remoteTurns.has(event.agentId)) {
       remoteTurns.add(event.agentId)
-      farQueued.delete(event.agentId)
       count((usage) => usage.turnStarted(event.agentId))
       // Whose start it is only its own machine knows: the person's while its tile is on the window in front, as a Harness
       // agent's here (decided question 1).
@@ -2425,7 +2424,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Each Harness agent's question open on the dials, by its id: its notice waits behind it (cable/notices.ts). */
   const questionsOpen = new Map<string, string>()
   /** The agents whose open question is one they queued while they work (#5520): the next queued one of theirs takes its
-   *  row in place, until another question, its close, the agent's next turn or its going. */
+   *  row in place, until another question, its close or the agent's going. Its next turn's start is none of them: the
+   *  core's watcher closes the row a turn's end leaves open (toCable). */
   const queuedOpen = new Set<string>()
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
@@ -4269,7 +4269,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   /** Each Harness agent's questions the dial's waits count, by request. A question that takes the slot with no close
    *  leaves the one before open, so it can hold several, of which `questionsOpen` keeps the newest alone; its next turn
-   *  or its going ends every one. A queued question's next in place ends the one it replaces (toCable). */
+   *  ends every one but the queued one it keeps open, and its going every one. A queued question's next in place ends the
+   *  one it replaces (toCable). */
   const questionWaits = new Map<string, Set<string>>()
   /** [quiet]: a queued question's next in place, which never rings, so its answer is no ring answered. */
   const questionAsked = (agentId: string, requestId: string, quiet: boolean): void => {
@@ -4281,13 +4282,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     count((usage) => usage.waitEnded(questionWait(agentId, requestId), 'answered'))
   }
   /** Its next turn started (`answered`: the person answered where the dial did not see) or it was deleted (`gone`:
-   *  answered nowhere). */
-  const questionsEnded = (agentId: string, end: 'answered' | 'gone'): void => {
-    for (const requestId of questionWaits.get(agentId) ?? []) {
+   *  answered nowhere). [kept]: the queued question that stays open through that start, whose wait goes on (#5520). */
+  const questionsEnded = (agentId: string, end: 'answered' | 'gone', kept?: string): void => {
+    const waits = questionWaits.get(agentId)
+    for (const requestId of waits ?? []) {
+      if (requestId === kept) continue
       count((usage) => usage.waitEnded(questionWait(agentId, requestId), end))
       if (end === 'answered') rung((rings) => rings.waitClosed(questionWait(agentId, requestId)))
+      waits!.delete(requestId)
     }
-    questionWaits.delete(agentId)
+    if (!waits?.size) questionWaits.delete(agentId)
   }
   /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
@@ -4449,10 +4453,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // knows: the person's when its tile is on the window in front (decided question 1).
       if (!over) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
-      // is sent now, as at its close.
-      questionsEnded(agentId, 'answered')
-      queuedOpen.delete(agentId)
-      if (questionsOpen.delete(agentId)) {
+      // is sent now, as at its close. Not a queued one (#5520): Codex sends its answer back at once, between tool calls,
+      // which ends the turn and starts the next in one batch while it still holds the call's next question. The core's
+      // watcher holds that row through it and owns its close (lib/questionController.ts stop): it sends the next in its
+      // place, or the close once the pane shows the block gone for two reads, or no turn starts within them. Its row, its
+      // wait, its ring and the notice behind it stay until then.
+      const kept = queuedOpen.has(agentId) ? questionsOpen.get(agentId) : undefined
+      questionsEnded(agentId, 'answered', kept)
+      if (!kept && questionsOpen.delete(agentId)) {
         needs.paneClosed(agentId)
         reaskNotice(agentId)
       }
