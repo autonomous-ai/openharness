@@ -185,8 +185,9 @@ async function endOwned() {
   console.error(`[e2e reaper] the test worker ended with ${tree.length} processes it started, or theirs, still running: SIGKILL`)
   for (const pid of tree) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
   const deadline = Date.now() + 5_000
-  while (tree.some(exists) && Date.now() < deadline) await sleep(100)
-  const left = tree.filter(exists)
+  // A zombie counts as ended: in the Codex hook trust workflow's container no init ever reaps one (#5584).
+  while (running(tree).length && Date.now() < deadline) await sleep(100)
+  const left = running(tree)
   if (left.length) console.error(`[e2e reaper] pids ${left.join(', ')} the worker started outlived SIGKILL by 5000 ms`)
 }
 

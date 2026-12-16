@@ -279,13 +279,13 @@ function rootCodexDaemons(root: string): Identity[] {
     console.error(`[e2e sweep] no birth time for ${root}: no Codex app server its pid files name is ended`)
     return []
   }
-  const running = new Map(identities([...new Set(files.map((file) => file.pid))]).map((row) => [row.pid, row]))
+  const read = new Map(identities([...new Set(files.map((file) => file.pid))]).map((row) => [row.pid, row]))
   const rows = files.flatMap((file) => {
-    const row = running.get(file.pid)
+    const row = read.get(file.pid)
     return row === undefined ? [] : [{ ...row, recorded: file.started }]
   })
   const theirs = new Set(codexDaemons(rows, made, process.getuid!()))
-  return [...running.values()].filter((row) => theirs.has(row.pid))
+  return [...read.values()].filter((row) => theirs.has(row.pid))
 }
 
 /**
@@ -307,9 +307,9 @@ function testRunGroups(): Set<number> | null {
  * SIGKILL every process of the test's tree that names [root] or works in it, what descends from what the harness [owned]
  * (IsolatedDaemon.own) whatever it names, and each Codex app server a pid file inside [root] names that is the test's
  * (codexDaemons), with the group it leads unless that is the test run's own, once [root] is known to be a test's, and
- * wait, at most [ms], until none of them is alive: the tree of this worker and of what was [seen] (seenNow) or [owned]
- * that still runs as itself.
- * Returns those still alive, as `pid <n> <command>`; empty when none is.
+ * wait, at most [ms], until none of them still runs (spawnedRuns.ts running): the tree of this worker and of what was
+ * [seen] (seenNow) or [owned] that still runs as itself.
+ * Returns those still running, as `pid <n> <command>`; empty when none is.
  */
 export async function endRootProcesses(root: string, seen: ReadonlyMap<number, string>, owned: ReadonlyMap<number, string> = new Map(),
   ms = 5_000): Promise<string[]> {
@@ -326,7 +326,7 @@ export async function endRootProcesses(root: string, seen: ReadonlyMap<number, s
   const ended = [...rows.filter((row) => all.includes(row.pid)), ...codex]
   // A zombie counts as ended: it has exited. So neither a child of this process that Node's event loop has not reaped yet
   // nor an orphan under a pid 1 that never reaps (the Codex hook trust workflow's container) holds the wait (#5584).
-  const left = () => { const pids = new Set(running(ended.map((row) => row.pid))); return ended.filter((row) => pids.has(row.pid)) }
+  const left = () => { const live = new Set(running(ended.map((row) => row.pid))); return ended.filter((row) => live.has(row.pid)) }
   const deadline = Date.now() + ms
   while (Date.now() < deadline && left().length) await new Promise((resolve) => setTimeout(resolve, 50))
   return left().map((row) => `pid ${row.pid} ${row.command}`)
