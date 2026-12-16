@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deviceErrorText } from '../cardText.js'
 import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import type { PaneView } from '../../engines/facets/screen.js'
+import { QuestionWatcher } from '../../lib/questionController.js'
 import { createEventFunnel, funnelFor, outsideConsumers, type FunnelDeps } from './funnel.js'
 import { createShortTurnGuard } from './shortTurnGuard.js'
 
@@ -32,7 +34,8 @@ function setup(engine = 'claude', over: Partial<FunnelDeps> = {}) {
     submission: inlineSubmission,
     device: () => ({ turnStarted: vi.fn(log('device started')), turnEnded: vi.fn(log('device ended')), stream: vi.fn(log('device stream')) }),
     startHeartbeat: vi.fn(log('heartbeat')),
-    questionWatcher: { start: vi.fn(log('questions start')), noteTurnStart: vi.fn(log('questions pre-turn')), stop: vi.fn(log('questions stop')) },
+    questionWatcher: { start: vi.fn(log('questions start')), noteTurnStart: vi.fn(log('questions pre-turn')),
+      linger: vi.fn((_sessionId: string, after: string) => { calls.push(`questions linger after ${after}`) }) },
     mirror: { ingest: vi.fn(log('mirror')) },
     ...over,
   }
@@ -103,7 +106,7 @@ describe('the event funnel', () => {
       'input started', 'deviceInput started', 'heartbeat', 'questions start', 'questions pre-turn',
       'send text_delta',
       'send turn_ended', 'search',
-      'deviceInput ended', 'input ended', 'questions stop',
+      'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror',
     ])
     // Once a minute per consumer: the devices failed three times and said so once.
@@ -120,7 +123,7 @@ describe('the event funnel', () => {
       'input started', 'deviceInput started', 'device started', 'heartbeat', 'questions start', 'questions pre-turn',
       'send text_delta',
       'send turn_ended', 'search',
-      'device ended', 'deviceInput ended', 'input ended', 'questions stop',
+      'device ended', 'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror', 'device stream',
     ])
   })
@@ -215,11 +218,39 @@ describe('the event funnel', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const native = setup('codex')
     native.funnel('s1', [ended(), started()])
-    expect(native.calls.slice(0, 4)).toEqual(['send turn_ended', 'search', 'input ended', 'questions stop'])
+    expect(native.calls.slice(0, 4)).toEqual(['send turn_ended', 'search', 'input ended', 'questions linger after turn'])
     const commandcode = setup('commandcode')
     commandcode.funnel('s1', [ended()])
-    expect(commandcode.calls).not.toContain('questions stop')
+    expect(commandcode.calls).not.toContain('questions linger after turn')
     expect(commandcode.calls).toContain('device ended')
+  })
+
+  // An engine can draw a dialog as its turn ends, after the funnel has read the end (#5326): the pane is read on for a
+  // while, and then no more.
+  it('announces a dialog drawn just after a turn ended, and reads the pane no more once the window has passed', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      const session = { agentId: 'a1', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+      const pane: { view: PaneView } = { view: null }
+      const capture = vi.fn(async () => 'pane'), onQuestion = vi.fn()
+      const questionWatcher = new QuestionWatcher({ getSession: () => session, capture, hasDevice: () => true,
+        readPane: async () => ({ question: pane.view, dialog: null }), onQuestion })
+      const { funnel } = setup('claude', { questionWatcher })
+      funnel('s1', [started()])
+      await vi.advanceTimersByTimeAsync(1_500)
+      funnel('s1', [ended()])
+      pane.view = { kind: 'question', question: 'What do you want to do?', multi: false, typeRow: null,
+        rows: [{ number: '1', label: 'Wait', checked: false }, { number: '2', label: 'Stop', checked: false }] }
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(onQuestion).toHaveBeenCalledOnce()
+      pane.view = null
+      await vi.advanceTimersByTimeAsync(15_000)
+      const reads = capture.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(capture).toHaveBeenCalledTimes(reads)
+      questionWatcher.stopAll()
+    } finally { vi.useRealTimers() }
   })
 
   it('carries the turn\'s activity, says when a turn ends without a start, and counts OpenCode\'s usage', () => {
@@ -260,7 +291,7 @@ describe('the event funnel', () => {
     funnel('s1', [started(), ended()])
     expect(calls).toEqual([
       'send turn_started', 'input started', 'deviceInput started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send turn_ended', 'deviceInput ended', 'input ended', 'questions stop',
+      'send turn_ended', 'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror',
     ])
   })

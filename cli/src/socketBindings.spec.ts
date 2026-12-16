@@ -13,9 +13,7 @@ import { describe, expect, it } from 'vitest'
 const SRC = join(__dirname)
 
 /** Slots left unbound on purpose, and why. */
-const NOT_BOUND_ON_PURPOSE: Record<string, string> = {
-  onLocalClient: 'declared and never wired (the design doc\'s "Found while mapping")',
-}
+const NOT_BOUND_ON_PURPOSE: Record<string, string> = {}
 
 /** BackendSocket's public slots: properties that start null, and optional callbacks. */
 function socketSlots(): string[] {

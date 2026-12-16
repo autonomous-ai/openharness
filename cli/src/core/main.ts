@@ -1441,7 +1441,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     captureTerminal,
     emit: (sessionId, events, read) => (turnHooksRef?.transcript ?? emitSessionEvents)(sessionId, events, read),
     // Built further down: read when an attach starts watching a pane, never now.
-    questionWatcher: { start: (sessionId) => questionWatcher.start(sessionId) },
+    questionWatcher: { linger: (sessionId, after) => questionWatcher.linger(sessionId, after) },
     terminalLabel: primaryTerminalLabel,
     storeOf,
     concurrency: ATTACH_CONCURRENCY,
@@ -2839,6 +2839,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // A device joined mid-turn (count rise or join generation; no adapter heartbeat) → replay live state.
   backend.onCommanderJoin = () => { mirror.replayAll(); questionWatcher.reset() } // re-announce an open question
+  // A window on this computer is a client the watcher reads for (hasLocalClient): the first to attach has what no
+  // client was there to be told read again (core/questions.ts windowAttached).
+  backend.onLocalClient = (_connId, attached) => { if (attached) asking.windowAttached(backend.localClientIds().length) }
   backend.onCommanderPresenceChanged = (connected) => {
     // Warm the voice-router worker while a device is connected (services/devices.ts).
     ports.devices?.commanders(connected)

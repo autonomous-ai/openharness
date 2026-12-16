@@ -59,6 +59,8 @@ export function createQuestions({
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
     // heldRequestId is.
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
+    // What lets a turn's end close a dialog answered here but still drawn, and leave one still waiting open.
+    onAnswered: (sessionId, requestId) => questionWatcher.noteAnswered(sessionId, requestId),
   })
   // Command Code ENDS its turn in order to ask (its Stop hook fires, the dialog goes up, and the answer
   // opens a NEW turn). With the turn closed the device tile falls back to the PREVIOUS task's recap — so
@@ -158,32 +160,33 @@ export function createQuestions({
       askedRemotely.set(sessionId, asked)
       console.log(`[question] ${sid(sessionId)} asking the user · dialog ${dialog} · req=${requestId}`)
     },
-    // Answered somewhere else — the app, or the pane by hand. Every client drawing it is told to stop
-    // waiting, down the SAME path the question itself took, so the dial and the WiFi device cannot
-    // disagree about whether a question is still open.
-    onQuestionGone: (sessionId, requestId) => {
-      heard?.('answered', sessionId, requestId)
-      pending.delete(sessionId)
-      waitOver(sessionId)
-      deviceInput.setUserAction(agentIdFor(sessionId), false)
-      const closed = {
-        type: 'commander_question_close',
-        agentId: agentIdFor(sessionId),
-        dbSessionId: sessionId,
-        payload: { requestId },
-      }
-      clients.sendCommander(closed)
-      // Down the SAME two paths the question took, so no client is left drawing a dialog that another
-      // one already answered. This is the mechanism behind "answer anywhere": the dial is cabled to
-      // this very computer, so the dial and this window are always the same machine's audience.
-      clients.sendLocal(closed)
-      clients.sendRemote(closed)
-      openQuestions.delete(sessionId)
-      askedRemotely.delete(sessionId)
-      console.log(`[question] ${sid(sessionId)} answered elsewhere · closing on every client · req=${requestId}`)
-    },
+    onQuestionGone: (sessionId, requestId) => questionGone(sessionId, requestId),
     onClear: waitOver,
   })
+  // Answered somewhere else — the app, or the pane by hand. Every client drawing it is told to stop
+  // waiting, down the SAME path the question itself took, so the dial and the WiFi device cannot
+  // disagree about whether a question is still open.
+  const questionGone = (sessionId: string, requestId: string): void => {
+    heard?.('answered', sessionId, requestId)
+    pending.delete(sessionId)
+    waitOver(sessionId)
+    deviceInput.setUserAction(agentIdFor(sessionId), false)
+    const closed = {
+      type: 'commander_question_close',
+      agentId: agentIdFor(sessionId),
+      dbSessionId: sessionId,
+      payload: { requestId },
+    }
+    clients.sendCommander(closed)
+    // Down the SAME two paths the question took, so no client is left drawing a dialog that another
+    // one already answered. This is the mechanism behind "answer anywhere": the dial is cabled to
+    // this very computer, so the dial and this window are always the same machine's audience.
+    clients.sendLocal(closed)
+    clients.sendRemote(closed)
+    openQuestions.delete(sessionId)
+    askedRemotely.delete(sessionId)
+    console.log(`[question] ${sid(sessionId)} answered elsewhere · closing on every client · req=${requestId}`)
+  }
   /**
    * An app away from this desk gained a session: it alone is told every question still open, then which are
    * open at all, so one that was here before lets go of a question answered while it was away — as a window on
@@ -202,15 +205,27 @@ export function createQuestions({
    * else may close it: a `reset()` (a device joined) before the agent went left the watcher no id to close.
    * Forgotten before a dial, a window or an app that attaches is handed it. A cloud agent's question, which
    * the registry never knows, is not one of these: core/agents/cloud.ts closes it when its harness leaves.
+   *
+   * Closed, not only forgotten: a client that already shows it (a session that took a new id under a question
+   * kept past its turn, which no poll reads any more) would show it until it restarts. The watcher lets go of
+   * the session too, and closes it itself when it still held it.
    */
   const forgetGone = (): void => {
     for (const [sessionId, asked] of askedRemotely) {
       if (resolve(sessionId)) continue
-      openQuestions.delete(sessionId)
-      askedRemotely.delete(sessionId)
-      pending.delete(sessionId)
-      console.log(`[question] ${sid(sessionId)} forgotten · its agent is gone · req=${(asked.payload as { requestId: string }).requestId}`)
+      const requestId = (asked.payload as { requestId: string }).requestId
+      questionWatcher.stop(sessionId)
+      if (askedRemotely.has(sessionId)) questionGone(sessionId, requestId)
+      console.log(`[question] ${sid(sessionId)} forgotten · its agent is gone · req=${requestId}`)
     }
+  }
+  /**
+   * A window on this computer attached, `windows` with it (BackendSocket.onLocalClient). The first, from none, is a
+   * client come where none was, and the watcher reads again what no client was there to be told (clientCame). Another
+   * window, or a command on the local socket that is not a tool, finds one here already: nothing to read again.
+   */
+  const windowAttached = (windows: number): void => {
+    if (windows === 1) questionWatcher.clientCame()
   }
   /** The questions still open, to hand a dial or a window on this computer that attaches. */
   const openQuestionFrames = (): Record<string, unknown>[] => {
@@ -218,7 +233,7 @@ export function createQuestions({
     return [...openQuestions.values()]
   }
   const questionResponse = createQuestionResponse(answer)
-  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote }
+  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote, windowAttached }
 }
 
 /**

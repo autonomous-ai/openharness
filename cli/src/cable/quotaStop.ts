@@ -222,8 +222,9 @@ export function quotaLine(stop: QuotaStop, now: number, clock: { h24: boolean; o
   return `${head} · Resets ${resetWhen(stop.resets, now, clock)}`
 }
 
-/** The time alone within a day, the weekday and time within a week, else the month, day and time. */
-function resetWhen(resets: number, now: number, clock: { h24: boolean; offsetMin(atMs: number): number }): string {
+/** The time alone within a day, the weekday and time within a week, else the month, day and time. #5326's menu card names
+ *  its wait row's time with it, so the row and the quota line say one time alike. */
+export function resetWhen(resets: number, now: number, clock: { h24: boolean; offsetMin(atMs: number): number }): string {
   const local = new Date(resets + clock.offsetMin(resets) * MINUTE)
   const hour = local.getUTCHours()
   const minute = String(local.getUTCMinutes()).padStart(2, '0')

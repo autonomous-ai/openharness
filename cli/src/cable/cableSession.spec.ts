@@ -20,6 +20,7 @@ import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import { quotaLine } from './quotaStop.js'
+import type { MenuOpt } from './limitMenu.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
@@ -9912,6 +9913,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       answerReviewed: async () => ({ ok: false, error: 'test' }),
       needRows: () => [],
       needsIgnore: () => false,
+      needsPick: () => false,
     }
     const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
 
@@ -9923,8 +9925,10 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
     })
 
-    it('every name a welcome can carry is 14, under the 16 the dial reads', async () => {
-      const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host, { ...POD, needs: 'v1' })).port)
+    // The dial says it picks a usage-limit menu's row in its hello (#5326): the daemon names nothing more.
+    it('every name a welcome can carry is 14, under the 16 the dial reads, a dial that picks too', async () => {
+      const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host,
+        { ...POD, needs: 'v1', needsPick: 'v1' })).port)
       expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit',
         'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'needsIgnore', 'settings'])
       expect(all.length).toBeLessThanOrEqual(16)
@@ -10393,6 +10397,129 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(needsIgnore.mock.calls).toEqual([[PANE_ID, 'pane']])
       expect(ofType(round.port, 'question.close')).toEqual([])
       expect(round.session.owedQuestions().map(({ id }) => id)).toEqual(['req-1'])
+    })
+  })
+
+  // Send on Claude Code's usage-limit menu's row (#5326): the dial names the row and the choice; the host answers the pane.
+  describe('needs.pick (#5326)', () => {
+    const MENU_ID = 'q0000002'
+    const OPTS: MenuOpt[] = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at 15:50' },
+      { key: 'upgrade', label: 'Upgrade' }]
+    const QUOTA_ID = 'u0000002'
+    const menuRow = () => needRow({ id: MENU_ID, agentId: 'h4', text: 'Usage limit reached · Resets 15:50', kind: 'pane', act: 'm',
+      opts: OPTS, where: 'Harness', pick: true })
+    /** The quota row the menu stands for on a dial that picks: a dial that does not keeps it. */
+    const quotaRow = () => needRow({ id: QUOTA_ID, agentId: 'h4', text: 'Usage limit reached · Resets 15:50', kind: 'pane', act: 'v',
+      where: 'Harness', pick: false })
+    /** A Pro that says it picks a menu's row (#5326). */
+    const PICKS = { ...NEEDS, needsPick: 'v1' }
+    const pick = (port: LoopbackPort, id: unknown, key: unknown) => port.say({ t: 'needs.pick', id, key })
+    const said = (lines: string[]) => lines.filter((line) => line.startsWith('cable: needs.pick'))
+    const ids = (port: LoopbackPort) => ofType(port, 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
+
+    async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = PICKS) {
+      const lines: string[] = []
+      const needsPick = vi.fn((_id: string, _key: string) => true)
+      const d = desk({ log: (line) => { lines.push(line) }, needsPick, ...over }, true)
+      d.state.rows = [needRow(), menuRow(), quotaRow()]
+      const c = await greeted(d.host, says)
+      clear(c.port)
+      return { ...d, ...c, needsPick, lines }
+    }
+
+    it('a dial that picks is sent the menu row with act m and its choices, and not the quota row it stands for', async () => {
+      const { session, port } = await shown()
+      await session.syncNeeds(true)
+      const items = ofType(port, 'needs').at(-1)?.items as Array<Record<string, unknown>>
+      expect(items.map(({ id }) => id)).toEqual([MENU_ID, '0a1b2c3d'])
+      expect(items[0]).toMatchObject({ id: MENU_ID, act: 'm', opts: OPTS })
+      expect(items[0]).not.toHaveProperty('pick')
+    })
+
+    // Today's Pro and Max say needs and not needsPick: they keep today's quota row, and no menu row reaches them.
+    it.each<[string, Record<string, unknown>]>([['an old Pro', { ...POD, needs: 'v1' }],
+      ['an old Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }], ['an old round dial', NEEDS],
+      ['a dial that says needsPick in another word', { ...NEEDS, needsPick: 'v2' }]])(
+      '%s is sent the quota row as today and no menu row, and its needs.pick asks the host nothing', async (_, says) => {
+        const { session, port, needsPick, lines } = await shown({}, says)
+        await session.syncNeeds(true)
+        const items = ofType(port, 'needs').at(-1)?.items as Array<Record<string, unknown>>
+        expect(items.map(({ id }) => id)).toEqual([QUOTA_ID, '0a1b2c3d'])
+        expect(items[0]).toMatchObject({ act: 'v', kind: 'pane', text: 'Usage limit reached · Resets 15:50' })
+        expect(items[0]).not.toHaveProperty('opts')
+        clear(port)
+        pick(port, MENU_ID, 'stop')
+        pick(port, QUOTA_ID, 'stop')
+        await settled()
+        expect(needsPick).not.toHaveBeenCalled()
+        expect(said(lines)).toEqual(['cable: needs.pick · unknown'])
+      })
+
+    it('an old dial and one that picks, side by side, each have their own row', async () => {
+      const { host, port } = await shown()
+      const old = await greeted(host, { ...NEEDS, mac: 'cc:dd' })
+      clear(port)
+      clear(old.port)
+      const last = (of: LoopbackPort) => (ofType(of, 'needs').at(-1)?.items as Array<{ id: string }>).map(({ id }) => id)
+      port.say({ t: 'agents.list' })
+      old.port.say({ t: 'agents.list' })
+      await settled()
+      expect([last(port), last(old.port)]).toEqual([[MENU_ID, '0a1b2c3d'], [QUOTA_ID, '0a1b2c3d']])
+    })
+
+    it.each(['stop', 'wait', 'upgrade'])('%s on the menu row goes to the host, and the dial is told its rows at once', async (key) => {
+      const { port, needsPick, lines } = await shown()
+      pick(port, MENU_ID, key)
+      await settled()
+      expect(needsPick.mock.calls).toEqual([[MENU_ID, key]])
+      expect(port.types()).toEqual(['needs'])
+      expect(said(lines)).toEqual([`cable: needs.pick · ${key}`])
+      expect(lines.filter((line) => line.includes(MENU_ID))).toEqual([])
+    })
+
+    it('a pick the host does not take is logged unknown, and the dial is told its rows', async () => {
+      const { port, needsPick, lines } = await shown()
+      needsPick.mockReturnValueOnce(false)
+      pick(port, MENU_ID, 'stop')
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.pick · unknown'])
+      expect(ids(port)).toEqual([[MENU_ID, '0a1b2c3d']])
+    })
+
+    it.each<[string, unknown, unknown]>([
+      ["a card's row", '0a1b2c3d', 'stop'], ['an unknown row', 'q0000009', 'stop'], ['an unknown key', MENU_ID, 'later'],
+      ['a number key', MENU_ID, 1], ['no key', MENU_ID, undefined], ['a number id', 42, 'stop'],
+    ])('%s is logged unknown, asks the host nothing, and the dial is told its rows', async (_, id, key) => {
+      const { port, needsPick, lines } = await shown()
+      pick(port, id, key)
+      await settled()
+      expect(needsPick).not.toHaveBeenCalled()
+      expect(said(lines)).toEqual(['cable: needs.pick · unknown'])
+      expect(ids(port)).toEqual([[MENU_ID, '0a1b2c3d']])
+    })
+
+    it('a dial that did not say needs asks the host nothing, and is sent no rows', async () => {
+      const { port, needsPick, lines } = await shown({}, ROUND)
+      pick(port, MENU_ID, 'stop')
+      await settled()
+      expect(needsPick).not.toHaveBeenCalled()
+      expect(said(lines)).toEqual(['cable: needs.pick · unknown'])
+      expect(port.sent).toEqual([])
+    })
+
+    it('takes four a second, apart from the ✕ presses, and a fifth is logged fast and told its rows as its second ends', async () => {
+      const { port, needsPick, lines } = await shown()
+      for (let i = 0; i < 4; i++) port.say({ t: 'needs.ignore', id: 'nope' })
+      for (let i = 0; i < 5; i++) {
+        pick(port, MENU_ID, 'stop')
+        await settled()
+      }
+      expect(needsPick).toHaveBeenCalledTimes(4)
+      expect(said(lines)).toEqual(['cable: needs.pick · stop', 'cable: needs.pick · fast'])
+      const sent = ids(port).length
+      vi.advanceTimersByTime(1_000)
+      await settled()
+      expect(ids(port)).toHaveLength(sent + 1)
     })
   })
 

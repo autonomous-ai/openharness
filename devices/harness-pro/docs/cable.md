@@ -37,6 +37,7 @@ Full key list, in the order the Pro sends it:
 | `mac` | `aa:bb:...` | existing |
 | `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round |
 | `needs` | `"v1"` | capability |
+| `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
@@ -106,7 +107,8 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
-| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
+| `.act` | `""`, `"v"`, `"vc"`, `"m"` | | `v`: Voice answers it; `c`: Clarify too (below); `m`: Claude Code's usage-limit menu, a pane row whose `opts` are picked, then sent (`needs.pick`, below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
+| `.opts` | array or absent | 3 | on an `m` row alone, which only a dial that says `needsPick: "v1"` is sent: `[{key, label}]`, `key` `"stop"`, `"wait"` or `"upgrade"`, `label` at most 41 B (`Stop and wait`, `Wait, then continue at Dec 17 12:50 PM`, `Upgrade`). A dial that does not know it ignores it |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card (D1), a wait, a pane question, a pane dialog, a quota stop and a stopped turn take it whoever is with their agent (#5489), a proceeding card never. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
@@ -176,6 +178,30 @@ a session; a faster one is dropped. The log says `cable: needs.ignore · card`, 
 each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
 presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
 second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
+
+**`needs.pick`: Send on Claude Code's usage-limit menu** (#5326). Claude Code draws "What do you want to do?" as a turn
+ends on a usage limit. To a dial that picks, its row is a pane row with `act: "m"`, the quota stop's line as its `text`,
+and three `opts`, and that agent's quota stop's row, there before it or made while it is up, is not sent: the menu's is
+its one card, until the agent's next turn ends the stop. A menu that takes the place of a quota stop's row is that stop:
+it has no `ring` on a dial that rang the row, and rings once on any other. A dial that does not pick, today's Pro and Max
+among them, is sent no menu row: it keeps the quota stop's row, its text, act and ring, as before the menu.
+
+| | |
+|---|---|
+| Capability | `needsPick: "v1"` in the dial's `hello`, beside `needs: "v1"` (section 1): the dial draws an `m` row's `opts` and sends `needs.pick`. Any other value, or none, is a dial that does not pick. No welcome feature: a daemon that sends an `m` row takes the pick |
+| Message | `needs.pick` (dial to daemon): `{t:"needs.pick", id, key}`, `id` a pane row of the last `needs` frame sent to that dial, `key` one of its `opts` |
+| Answer | that dial's `needs` list, at once, taken or refused, as `needs.ignore`'s; the row's `text` says what came of it in a later list |
+
+- `upgrade` sends nothing. The row's `text` becomes `Upgrade on your computer.`, and `stop` or `wait` may still be sent.
+- `stop` and `wait` answer the menu in its pane, through the core, which reads the pane again and types the row only
+  while the menu is as read. Typed, the row goes when the menu closes. Refused (the menu closed or changed), nothing is
+  typed, and the row's `text` becomes `Not sent: the menu closed on your computer.`
+- One pick a row: a second `stop` or `wait`, from any dial, while one is on its way or after it came back, is refused.
+- From a dial that does not say `needsPick: "v1"`, a `needs.pick` is refused, logged `unknown`, and reaches nothing.
+- At most 4 a second a session, apart from `needs.ignore`'s; past them as `needs.ignore`'s. The log says
+  `cable: needs.pick · stop`, `wait`, `upgrade`, `unknown` or `fast`, at most once a second each, with no id.
+
+An older daemon reads no `needsPick` and sends no `m` row: a dial that picks shows the quota stop's row there, as today.
 
 **`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
 in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it

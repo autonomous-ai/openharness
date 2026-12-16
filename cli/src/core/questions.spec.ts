@@ -1,6 +1,7 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { QuestionView } from '../lib/questionController.js'
+import { questionRequestId, type QuestionView } from '../lib/questionController.js'
+import type { PaneAsk } from '../engines/facets/screen.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createQuestionResponse, createQuestions, type QuestionDeps } from './questions.js'
 
@@ -309,6 +310,20 @@ describe('questions', () => {
     }
   })
 
+  // What lets a turn's end, or a window's, close a dialog answered here but still drawn (QuestionWatcher.noteAnswered).
+  it('tells the watcher of an answer that went in, under its session and request id', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const question: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
+      rows: [option('1', 'Tea'), option('2', 'Coffee')] }
+    const readQuestion = vi.fn(async (): Promise<PaneAsk> => ({ question: null, dialog: null }))
+      .mockResolvedValueOnce({ question, dialog: null })
+    const { asking } = setup({ readQuestion, questionControlFor: () => ({ apply: async () => true }) })
+    const noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
+    const requestId = questionRequestId('s1', question)
+    expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
+    expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
+  })
+
   it('answers from the hook questions the watcher keeps', () => {
     const { asking } = setup()
     asking.questionWatcher.noteHookQuestions('s1', HOOK)
@@ -328,6 +343,39 @@ describe('questions', () => {
     expect(log.mock.calls.at(-1)?.[0]).toContain('s9 forgotten · its agent is gone · req=r9')
   })
 
+  // A session that changed its id (a /clear) under a question kept past its turn: the clients already showing that
+  // question are told it closed, or each would show it until restarted.
+  it('tells every client that already shows a question of an agent that is gone that it closed', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    given(asking.questionWatcher).onQuestion('s9', 'r9', [{ q: 'Which branch?', options: [] }])
+    asking.openQuestionFrames()
+    const closed = { type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }
+    for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) expect(send).toHaveBeenCalledWith(closed)
+  })
+
+  // The window that attaches when none was here: a Desktop that reconnects, or a second window, starts nothing.
+  it('has the watcher read again for a window that attaches when no other is here, and only then', () => {
+    const { asking } = setup()
+    const came = vi.spyOn(asking.questionWatcher, 'clientCame')
+    asking.windowAttached(2)
+    expect(came).not.toHaveBeenCalled()
+    asking.windowAttached(1)
+    expect(came).toHaveBeenCalledOnce()
+  })
+
+  it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    given(asking.questionWatcher).onQuestion('s9', 'r9', [{ q: 'Which branch?', options: [] }])
+    // As the watcher's stop closes a question it held: through the same close.
+    const stop = vi.spyOn(asking.questionWatcher, 'stop').mockImplementation((sessionId) => { given(asking.questionWatcher).onQuestionGone(sessionId, 'r9') })
+    asking.openQuestionFrames()
+    expect(stop).toHaveBeenCalledExactlyOnceWith('s9')
+    const closes = vi.mocked(deps.clients.sendCommander).mock.calls.filter(([frame]) => frame.type === 'commander_question_close')
+    expect(closes).toEqual([[{ type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }]])
+  })
+
   it('keeps a cloud agent\'s question, which the registry never knows', () => {
     const { asking } = setup()
     const cloud = { type: 'commander_question', agentId: 'cloud-a', payload: { requestId: 'cloud_q_1' } }
@@ -344,7 +392,11 @@ describe('questions', () => {
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
     asking.reannounceRemote('joined')
-    expect(remote.mock.calls).toEqual([[asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined']])
+    // The gone agent's question is closed on every app that shows it, then the one that joined is told what is open.
+    expect(remote.mock.calls).toEqual([
+      [{ type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }],
+      [asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined'],
+    ])
   })
 })
 

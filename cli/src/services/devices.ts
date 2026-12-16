@@ -103,6 +103,8 @@ import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
+import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
@@ -1743,6 +1745,35 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       if (cleared) count((usage) => usage.needsIgnored(kind))
       return cleared
+    },
+    // Send on Claude Code's usage-limit menu's row (#5326). Upgrade is done on the computer: nothing reaches the agent. Stop
+    // and wait go through the core's reviewed answer, which reads the pane again under its lock and types the row only when
+    // the menu is still there as it was read: one pick a row (needs.pick), so it types once. Its log line holds fixed words.
+    needsPick: (id, key) => {
+      const pick = needs.pick(id, key)
+      if (!pick) return false
+      // A pick is the person's answer on the dial, as `answered` is: its stop's ring did not clear on its own.
+      rung((rings) => rings.acted(pick.agentId))
+      if (pick.key === 'upgrade') {
+        log('[device] limit menu · upgrade')
+        needsChanged()
+        return true
+      }
+      const { agentId, requestId, question, label } = pick
+      count((usage) => {
+        usage.used()
+        usage.answeredOnDial(questionWait(agentId, requestId))
+      })
+      void core.questions.answerReviewed({ agentId, requestId, questions: [question],
+        answers: { [question.key]: label }, selections: { [question.key]: [label] } })
+        .catch(() => false)
+        .then((sent) => {
+          needs.picked(id, sent)
+          log(`[device] limit menu · ${pick.key} · ${sent ? 'sent' : 'not sent'}`)
+          // Typed, the row goes with the menu's close; refused, it says so now.
+          if (!sent) needsChanged()
+        })
+      return true
     },
     // A source that lists agents runs only beside the observed one.
     wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
@@ -4202,12 +4233,37 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
    *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. Its words are
-   *  masked as the inbox masks the question's, so the row and the question read the same. */
-  const paneAsked = (agentId: string, requestId: string, questions: unknown): void => {
-    if (agentId.startsWith('cloud_')) return
-    const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
+   *  masked as the inbox masks the question's, so the row and the question read the same. Whether it was Claude Code's
+   *  usage-limit menu, whose ring is counted here. */
+  const paneAsked = (agentId: string, requestId: string, questions: unknown): boolean => {
+    if (agentId.startsWith('cloud_')) return false
+    const first = (questions as Array<{ q?: unknown } | null>)[0]
+    const menu = (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
+    if (menu) {
+      // Claude Code's usage-limit menu (#5326): on a dial that picks, the agent's one card, as it stands for the stop and
+      // answers it; a dial that does not keeps the quota row as it was (Needs.pane).
+      const { opts, line } = menuCard(menu.read, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
+      const said = needs.pane(agentId, requestId, line, 'question', { question: menu.question, labels: menu.read.labels, opts })
+      // Its ring is its stop's, counted as quotaStopped counts that row's: one failed turn of kind quota, which the stop's
+      // report coming after it joins. In that row's place it is that ring, counted already ('same').
+      // Quiet, it names the kind of a ring that turn's error made.
+      if (said === 'rang') rung((rings) => rings.failedRang(agentId, 'harness', 'quota', alreadyOnScreen(agentId)))
+      else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
+      needsChanged()
+      return true
+    }
+    const q = first?.q
     needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
     needsChanged()
+    return false
+  }
+  /** A pane question, as the core asked it, when it is Claude Code's usage-limit menu: the question kept in its words, which
+   *  a pick answers in, and the menu as read. */
+  const limitMenuAsked = (asked: unknown): { question: ReviewQuestion; read: LimitMenu } | undefined => {
+    const { key, q, options, multi } = (asked ?? {}) as Record<string, unknown>
+    if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return undefined
+    const read = limitMenu({ q, options }, Date.now())
+    return read ? { question: { key, q, options: [...options], multi: multi === true }, read } : undefined
   }
   /** The agents whose turn the core told failed before its start was told (#5343), at most FAILED_KEPT. The core tells a
    *  failure as it reads it (core/turns/funnel.ts announceTurnAborted), and the recaps in the edge process tell that turn's
@@ -4274,11 +4330,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       needsChanged()
       return
     }
-    // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2).
-    if (question && cable.isConnected && !questionWaits.get(question.agentId)?.has(question.requestId)) {
-      questionRang(question.agentId, question.requestId)
+    if (question) {
+      // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2). The usage-limit
+      // menu's is counted as its row is made (paneAsked).
+      const fresh = cable.isConnected && !questionWaits.get(question.agentId)?.has(question.requestId)
+      questionsOpen.set(question.agentId, question.requestId)
+      if (!paneAsked(question.agentId, question.requestId, question.questions) && fresh) questionRang(question.agentId, question.requestId)
+      questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return
     }
-    if (question) { questionsOpen.set(question.agentId, question.requestId); paneAsked(question.agentId, question.requestId, question.questions); questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
     const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
     if (ran.payload?.kind === 'reply_text' && ran.agentId) {

@@ -61,7 +61,7 @@ export interface FunnelDeps {
   submission: Pick<SubmissionReader, 'policy'>
   device: () => Pick<WifiFeed, 'turnStarted' | 'turnEnded' | 'stream'> | undefined
   startHeartbeat: (sessionId: string) => void
-  questionWatcher: Pick<QuestionWatcher, 'start' | 'noteTurnStart' | 'stop'>
+  questionWatcher: Pick<QuestionWatcher, 'start' | 'noteTurnStart' | 'linger'>
   mirror: Pick<TurnRecaps, 'ingest'>
   /** How a consumer outside the core is called ([outsideConsumers]). */
   outside?: OutsideConsumers
@@ -187,11 +187,13 @@ export function funnelFor({
           deviceInput.onTurnEnded(agentId)
         }
         input.onTurnEnded(agentIdFor(sessionId))
+        // The turn's question closes with it, and the pane is read on for a while, not stopped at once: an engine
+        // can draw a dialog as its turn ends, after this end is read (#5326).
         // Command Code asks AFTER the turn: `ask_user_question` ends the turn (its Stop hook fires), the
         // dialog goes up, and the answer opens a NEW turn. Stopping the watcher here is what left the
-        // terminal sitting on a question the device never showed. Its watcher runs off the session, not
-        // the turn — see the attach path — so leave it alone.
-        if (bySession(sessionId)?.engine !== 'commandcode') questionWatcher.stop(sessionId)
+        // terminal sitting on a question the device never showed. Its watcher, started with its turn, runs
+        // on past it, so leave it alone.
+        if (bySession(sessionId)?.engine !== 'commandcode') questionWatcher.linger(sessionId, 'turn')
         // Do NOT stop the heartbeat here: the turn is closed but its recap is just being cut (the recaps
         // hear the batch below and say its card is busy). The timer keeps beating for the device's card and
         // stops once mirror.heartbeat() reads it idle, which is at once while the recaps are off.

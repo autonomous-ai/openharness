@@ -162,7 +162,7 @@ function setup(over: Partial<AttachDeps> = {}) {
     } as AttachDeps['runtimeProfiles'],
     captureTerminal: vi.fn(async () => 'pane'),
     emit: vi.fn(),
-    tokenUsage: { changed: vi.fn() }, questionWatcher: { start: vi.fn() },
+    tokenUsage: { changed: vi.fn() }, questionWatcher: { linger: vi.fn() },
     terminalLabel: () => 'tmux:%0',
     storeOf: async (s) => ({ opencode: '/db/opencode.db', kilo: '/db/kilo.db', devin: '/db/devin.db', hermes: `/db/hermes-${s.agentId}.db` } as Record<string, string>)[s.engine] ?? null,
     concurrency: 2,
@@ -335,7 +335,7 @@ it.each([['hermes', 'profile'], ['opencode', 'pane']] as const)('leaves its %s s
   expect(await run.attach.attachSession(bindings.get(row.agentId)!)).toBe(true)
   // The next attach read the conversation itself, and watches it for a question.
   expect(made(engine)).toHaveLength(2)
-  expect(run.deps.questionWatcher.start).toHaveBeenCalledExactlyOnceWith(row.sessionId)
+  expect(run.deps.questionWatcher.linger).toHaveBeenCalledExactlyOnceWith(row.sessionId, 'attach')
   run.attach.forget(row.sessionId)
 })
 
@@ -757,7 +757,8 @@ describe('attaching a session', () => {
       expect(run.profile.commit).toHaveBeenCalled()
       expect(run.deps.emit).toHaveBeenCalledWith(s.sessionId, [expect.objectContaining({ type: 'turn_started' })], { resumed: true })
       expect(run.attach.replayedFirstTurn.has(s.sessionId)).toBe(true)
-      expect(run.deps.questionWatcher.start).toHaveBeenCalledWith(s.sessionId)
+      // Watched for a while from the attach: the turn this attach picked back up is watched until it ends (funnel.ts).
+      expect(run.deps.questionWatcher.linger).toHaveBeenCalledWith(s.sessionId, 'attach')
       expect(log.mock.calls.map(([line]) => String(line)).some((line) => line.includes('read the transcript from its end'))).toBe(true)
     })
 
@@ -1116,7 +1117,7 @@ describe('attaching a session', () => {
       const run = setup()
       await run.attach.attachSession(session('terminal', transcript(['{}'])))
       expect(run.normalizers.liveParsers.has('terminal-s')).toBe(true)
-      expect(run.deps.questionWatcher.start).not.toHaveBeenCalled()
+      expect(run.deps.questionWatcher.linger).not.toHaveBeenCalled()
     })
 
     it('folds only the newest part of a transcript over the cap, and says so', async () => {
