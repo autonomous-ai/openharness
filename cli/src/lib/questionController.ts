@@ -678,9 +678,15 @@ export class AskQuestionController {
     let failure = await press({ kind: 'press', key: hint }, hint)
     if (failure) return stopped(failure)
 
-    // 2. The view it opened must be this question's: its title whole, never a start of it, so one the pane cut is
-    //    another (Review Focus 3), and its options this question's own, then the one row the engine adds.
-    const opened = (await look())?.queued
+    // 2. The view it opened, read up to twice more, as after the digit: a read can land before the repaint, and one such
+    //    read is no proof the key opened nothing. It must be this question's: its title whole, never a start of it, so
+    //    one the pane cut is another (Review Focus 3), and its options this question's own, then the one row the engine
+    //    adds.
+    let opened = (await look())?.queued
+    for (let read = 1; !opened?.view && read < 3; read++) {
+      await wait(STEP_MS)
+      opened = (await look())?.queued
+    }
     if (!opened?.view) return end('not_opened', ON_COMPUTER)
     const view = opened.view
     if (!sameTitle(view.title, asked.question) || view.options.length !== asked.options.length + 1
