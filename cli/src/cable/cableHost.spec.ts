@@ -1415,7 +1415,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   // A Needs you row of an outside agent that stopped mid-turn outlives its listing (#5545): a tap on that row still
   // reaches its place, through the source that keeps it. Nothing else reaches a kept agent.
   const keeping = (focus: HostSource['focus']): HostSource => ({ ...observed([]), focus,
-    kept: (id) => id === 'k1' ? observedAgent({ id: 'k1', engine: 'codex', host: 'orca', app: 'orca' }) : undefined })
+    kept: (id) => id === 'k1' ? observedAgent({ id: 'k1', engine: 'codex', host: 'warp', app: 'warp' }) : undefined })
 
   it("a tap on a row of an agent a source keeps unlisted opens it through that source's focus, counted as a tap", async () => {
     const tapped = vi.fn()

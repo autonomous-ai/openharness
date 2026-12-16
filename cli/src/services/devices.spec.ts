@@ -13396,7 +13396,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
          *  finds its process gone. */
         const killed = async (port: DevicesPort, engine: 'claude' | 'codex' = 'claude', over: Partial<ObservedHookEvent> = {}) => {
           readers.listProcesses.mockResolvedValue(table(engine))
-          port.observed(hook('turn-start', { engine, sessionId: SESSIONS[engine], transcriptPath: transcript(engine), ...over }))
+          port.observed(hook('turn-start', { engine, sessionId: SESSIONS[engine], transcriptPath: transcript(engine),
+            hostHints: { TERM_PROGRAM: 'ghostty' }, ...over }))
           await vi.advanceTimersByTimeAsync(TICK_MS)
           readers.listProcesses.mockResolvedValue(table(engine, [4242]))
           await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -13410,7 +13411,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await plugged([ROUND, NEEDS], async ([older, needs]) => {
               await killed(port, engine)
               await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID),
-                agentId: id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Orca' })]))
+                agentId: id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Ghostty' })]))
               await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id]))
               await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: id, message: STOPPED_LINE }]))
               expect((await host().listAgentSnapshot()).agents.map((agent) => agent.id)).not.toContain(id)
