@@ -34,7 +34,7 @@ Future<void> confirmRemoveMachine(
     // renamed alike are still told apart at the one step that removes one.
     detail: hostname.isEmpty || hostname == name ? null : hostname,
     message:
-        'It leaves your account and Your devices, and Harness on that computer is signed out. '
+        'It leaves your account and Your devices, and Tim on that computer is signed out. '
         'Its projects stay there. Signing in on it again adds it back as a new device.',
     confirmLabel: 'Remove',
   );

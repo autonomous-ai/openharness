@@ -190,7 +190,7 @@ class _Body extends StatelessWidget {
         icon: LucideIcons.laptopMinimal300,
         title: 'No computers yet',
         message:
-            'Set up Harness on your computer, signed in to this account, and it '
+            'Set up Tim on your computer, signed in to this account, and it '
             'appears here.',
         action: FilledButton(
           key: const ValueKey('machines-set-up'),
