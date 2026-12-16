@@ -2854,12 +2854,14 @@ export class ObservedSource implements HostSource {
    * Whether a session whose process the table saw end was mid-turn, with the place it ran in still running (#5545). By
    * its hooks a turn was under way (session-end clears it), no Stop of it held (its grace, its report, a yes before
    * it), and its owner's record did not read it over (checkWorking): it works or waits on a prompt. Only Claude Code and
-   * Codex have a place; one with no transcript to read last, or no read to ask, is no stop.
+   * Codex have a place; one with no transcript to read last, or no read to ask, is no stop. Nor is a Codex session its
+   * daemon serves, or may serve while its ask runs (servedBy): the process judged is the daemon, whose parents are the
+   * first TUI's, any of its sessions' place.
    */
   private diedMidTurn(e: Entry, table: ReadonlyMap<number, PlaceRow>): boolean {
     const { state } = e.agent
     return this.deps.turnOpen !== undefined && e.turnUnderWay === true && e.heldStop === undefined
-      && (state === 'working' || state === 'needs-you') && e.transcriptPath !== undefined
+      && (state === 'working' || state === 'needs-you') && e.transcriptPath !== undefined && !this.servedBy(e)
       && e.place !== undefined && running(e.place, table)
   }
 
