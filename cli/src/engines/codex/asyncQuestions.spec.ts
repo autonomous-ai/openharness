@@ -1,0 +1,171 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import type { QueuedReading } from '../facets/screen.js'
+import { stripAnsi } from '../kit/questionPane.js'
+import { isQueuedView, readQueued } from './asyncQuestions.js'
+import { composerState } from './composer.js'
+import { paneModal, questionPane, screen } from './screen.js'
+
+/**
+ * Codex queues a `request_user_input_async` question under its working line while the turn goes on (#5520). These are
+ * real 0.175.0 and 0.174.0 captures on the local stub (__fixtures__/README.md): the two versions draw the same, a view
+ * left on the last question has no `N of M` line, and Codex closes the view itself after the last answer.
+ */
+const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/async-question-${name}.txt`, import.meta.url), 'utf8')
+/** A capture with its escapes stripped, as the reader reads it: an edit to its words then meets no escape mid-line. */
+const plain = (name: string) => stripAnsi(fixture(name))
+const CAPTURES = readdirSync(new URL('./__fixtures__/', import.meta.url))
+  .flatMap((file) => /^async-question-(.+)\.txt$/.exec(file)?.[1] ?? [])
+  .sort()
+
+const DB = 'Which database should I use?'
+const SHIP = 'Ship it today?'
+const DB_OPTIONS = ['Postgres', 'SQLite', 'MySQL', 'Other']
+const SHIP_OPTIONS = ['Yes', 'No', 'Other']
+const NONE: QueuedReading = { line: null, message: false, view: null, submitted: [] }
+const line = (submitted: string[] = []): QueuedReading => ({ ...NONE, line: { key: 'S-Left' }, submitted })
+const view = (title: string, of: { k: number; n: number } | null = null, submitted: string[] = [],
+  mainPrompt: 'S-Right' | null = 'S-Right'): QueuedReading =>
+  ({ ...NONE, view: { title, options: title === DB ? DB_OPTIONS : SHIP_OPTIONS, of, mainPrompt }, submitted })
+const submitted = (...titles: string[]): QueuedReading => ({ ...NONE, submitted: titles })
+
+/** What each capture shows of the queued block, as the pane draws it. */
+const READINGS: Record<string, QueuedReading | undefined> = {
+  'answered-0.174.0-100x30': submitted(DB),
+  'answered-0.175.0-100x30': submitted(DB),
+  'answered-0.175.0-80x24': submitted(DB),
+  'answered-both-0.175.0-100x30': submitted(SHIP, DB),
+  'answered-both-in-order-0.174.0-100x30': submitted(DB, SHIP),
+  'answered-both-in-order-0.175.0-100x30': submitted(DB, SHIP),
+  'answered-first-view-left-on-second-0.174.0-100x30': view(SHIP, null, [DB]),
+  'answered-first-view-left-on-second-0.175.0-100x30': view(SHIP, null, [DB]),
+  'answered-second-view-left-on-first-0.175.0-100x30': view(DB, null, [SHIP]),
+  'back-to-queued-line-0.174.0-100x30': line([DB]),
+  'back-to-queued-line-0.175.0-100x30': line([DB]),
+  'back-to-queued-line-two-calls-0.175.0-100x30': line(),
+  'draft-answered-0.175.0-100x30': submitted(DB),
+  'draft-opened-0.175.0-100x30': view(DB),
+  'draft-queued-0.175.0-100x30': line(),
+  'interrupted-0.175.0-100x30': undefined,
+  'interrupted-0.175.0-80x24': undefined,
+  'opened-0.174.0-100x30': view(DB),
+  'opened-0.175.0-100x30': view(DB),
+  'opened-0.175.0-80x24': view(DB),
+  // Review Focus 1: `1 of 2`'s footer `⇧← next question` is never the queued line's key.
+  'opened-1-of-2-0.174.0-100x30': view(DB, { k: 1, n: 2 }),
+  'opened-1-of-2-0.175.0-100x30': view(DB, { k: 1, n: 2 }),
+  'opened-1-of-2-0.175.0-80x24': view(DB, { k: 1, n: 2 }),
+  // Review Focus 1: `2 of 2`'s footer `⇧→ prev question` is never the `main prompt` key.
+  'opened-2-of-2-0.175.0-100x30': view(SHIP, { k: 2, n: 2 }, [], null),
+  'opened-other-0.175.0-100x30': view(DB),
+  'opened-second-0.174.0-100x30': view(SHIP, null, [DB]),
+  'opened-second-0.175.0-100x30': view(SHIP, null, [DB]),
+  'opened-two-calls-1-of-2-0.175.0-100x30': view(DB, { k: 1, n: 2 }),
+  'queued-0.174.0-100x30': line(),
+  'queued-0.175.0-100x30': line(),
+  'queued-0.175.0-80x24': line(),
+  'queued-message-0.175.0-100x30': { ...NONE, message: true },
+  'queued-message-cleared-0.175.0-100x30': undefined,
+  'queued-message-edited-0.175.0-100x30': undefined,
+  'queued-two-calls-0.175.0-100x30': line(),
+  'queued-two-in-one-call-0.174.0-100x30': line(),
+  'queued-two-in-one-call-0.175.0-100x30': line(),
+  'queued-two-in-one-call-0.175.0-80x24': line(),
+  'released-0.175.0-100x30': undefined,
+  'released-0.175.0-80x24': undefined,
+  // A hint whose key Harness cannot name (`⌥↑ to answer`): the line shows, and no key is pressed for it.
+  'remapped-queued-0.175.0-100x30': { ...NONE, line: { key: null } },
+  'remapped-skip-opened-0.175.0-100x30': view(DB),
+  'skipped-second-two-calls-0.175.0-100x30': view(DB),
+  'steer-0.175.0-100x30': undefined,
+  'turn-ended-0.175.0-100x30': undefined,
+}
+
+/** `title` as the pane wraps it at `width` columns, two in: at the last space that fits, or mid-word. */
+function wrapped(title: string, width: number, midWord: boolean): string[] {
+  const cut = midWord ? width : title.lastIndexOf(' ', width)
+  return [`  ${title.slice(0, cut).trimEnd()}`, `  ${title.slice(cut).trimStart()}`]
+}
+
+describe('a question queued while Codex works (#5520)', () => {
+  it('reads every capture in the table, and the table holds every capture', () => {
+    expect(CAPTURES).toEqual(Object.keys(READINGS).sort())
+  })
+
+  it.each(CAPTURES)('%s reads as the pane shows it', (name) => {
+    const capture = fixture(name)
+    expect(readQueued(capture)).toEqual(READINGS[name])
+    expect(screen.inspect(capture).queued).toEqual(READINGS[name])
+    expect(isQueuedView(capture)).toBe(!!READINGS[name]?.view)
+  })
+
+  it.each(CAPTURES)('%s is never a stopping question', (name) => {
+    const capture = fixture(name)
+    expect(questionPane(capture)).toBeNull()
+    expect(screen.inspect(capture).question).toBeNull()
+  })
+
+  it.each(CAPTURES)('%s keeps the composer and dialog readings it had before the queued reader', (name) => {
+    // Recorded on the base before any change: every capture read `absent` and no dialog.
+    const capture = fixture(name)
+    expect(composerState(capture)).toBe('absent')
+    expect(paneModal(capture)).toBeNull()
+  })
+
+  it.each(['shift+←', 'shift + ←'])('reads the queued line\'s key spelled %s as Shift+Left', (spelling) => {
+    expect(readQueued(plain('queued-0.175.0-100x30').replace('⇧←', spelling))).toEqual(line())
+  })
+
+  it.each(['shift+→', 'shift + →'])('reads the main prompt key spelled %s as Shift+Right', (spelling) => {
+    expect(readQueued(plain('opened-0.175.0-100x30').replace('⇧→', spelling))).toEqual(view(DB))
+  })
+
+  it('reads a main prompt key Harness cannot name as none', () => {
+    expect(readQueued(plain('opened-0.175.0-100x30').replace('⇧→ main prompt', '⌥m main prompt')))
+      .toEqual(view(DB, null, [], null))
+  })
+
+  it('reads nothing when the working line is gone: a layout no capture shows fails closed', () => {
+    const capture = plain('queued-0.175.0-100x30').split('\n').filter((row) => !row.includes('Working (')).join('\n')
+    expect(readQueued(capture)).toBeUndefined()
+  })
+
+  it('reads nothing when a line no capture shows sits in the block', () => {
+    expect(readQueued(plain('queued-0.175.0-100x30').replace('? 1 question', '? 1 question, maybe'))).toBeUndefined()
+  })
+
+  describe('a title the pane wraps (Review Focus 3)', () => {
+    const title = 'Which database should I use for the new billing service, given the load we expect over the next year?'.padEnd(120, '!')
+    const opened = (rows: string[]) => plain('opened-0.175.0-80x24').replace(`  ${DB}`, rows.join('\n'))
+
+    it('joins a title wrapped at a space', () => {
+      expect(title).toHaveLength(120)
+      expect(readQueued(opened(wrapped(title, 78, false)))?.view?.title).toBe(title)
+    })
+
+    it('never reads a title broken mid-word as the whole one', () => {
+      const read = readQueued(opened(wrapped(title, 78, true)))?.view?.title
+      expect(read).toBeTruthy()
+      expect(read).not.toBe(title)
+    })
+  })
+
+  it('joins a submitted title the pane wraps', () => {
+    const title = 'Which database should I use for the new billing service, given the load we expect over the next year?'
+    const cut = title.lastIndexOf(' ', 70)
+    const capture = plain('answered-0.175.0-80x24')
+      .replace(`  ↳ > ${DB}`, [`  ↳ > ${title.slice(0, cut)}`, `    ${title.slice(cut + 1)}`].join('\n'))
+    expect(readQueued(capture)).toEqual(submitted(title))
+  })
+
+  it('masks a key in a title and an option as the hook masks them', () => {
+    const key = `sk-${'a1B2c3D4'.repeat(3)}`
+    const capture = plain('opened-0.175.0-100x30').replace(`  ${DB}`, `  Use ${key}?`).replace('2. SQLite', `2. ${key}`)
+    expect(readQueued(capture)?.view).toMatchObject({ title: 'Use [secret]?', options: ['Postgres', '[secret]', 'MySQL', 'Other'] })
+  })
+
+  it('reads nothing past the bounds the core takes: 17 submitted titles', () => {
+    const capture = plain('answered-0.175.0-100x30').replace(`  ↳ > ${DB}`, Array(17).fill(`  ↳ > ${DB}`).join('\n'))
+    expect(readQueued(capture)).toBeUndefined()
+  })
+})
