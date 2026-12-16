@@ -750,11 +750,13 @@ The rules. The tests below pin each one:
   - Questions: `Q1 = { question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] }` and
     `Q2 = { question: 'Ship it today?', options: ['Yes', 'No'] }`. Ids: `A = queuedRequestId('s1', 'c1', 0)`,
     `B = queuedRequestId('s1', 'c1', 1)`.
-  - Readings: `LINE = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }` and
-    `VIEW(title, of) = { line: null, message: false, view: { title, options: [...], of, mainPrompt: 'S-Right' }, submitted: [] }`.
+  - Readings: `LINE = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }` and
+    `VIEW(title, of) = { line: null, message: false, view: { title, options: [...], of, mainPrompt: 'S-Right' }, submitted: [], sent: [] }`.
 
   | it | Setup and panes per tick | Asserts |
   |---|---|---|
+  | `names a queued question by its session, its call and its place in the call` | `queuedRequestId` | `A` is `qu_` and 8 hex; `A`, `B`, `c2`'s first and `s2`'s first all differ |
+  | `a title matches only whole: its spacing aside, never cut or a start of it` | `sameTitle` | spacing folded matches; cut with `…`, a start of it, or another case does not |
   | `announces nothing on the hook alone, nor on the block alone` | hook `c1 [Q1]`, no block ×3; a second watcher: no hook, LINE ×3 | `onQuestion` never |
   | `announces the oldest once the block shows, flagged queued, with only its own options` | hook `c1 [Q1, Q2]`; LINE ×3 | `onQuestion` once: `('s1', A, [{ key: Q1.question, q: Q1.question, options: Q1.options, multi: false }], { permission: false, dialog: Q1.question, queued: true })`, no `canText` |
   | `the same call posted twice adds its questions once` | hook `c1 [Q1]` twice; LINE; `queuedAnswered('s1', A)` | `onQuestionGone('s1', A)` at once; no second announce |
@@ -763,18 +765,29 @@ The rules. The tests below pin each one:
   | `answered on the computer: its title under Messages drops it, the next in place` | hook `c1 [Q1, Q2]`; LINE; `{ ...LINE, submitted: [Q1.question] }`; `{ line: null, message: false, view: null, submitted: [Q1.question, Q2.question] }` | question `A`, question `B`, gone `B`, in that order |
   | `a title the drive answered, still under Messages, drops no other question of that title` | hooks `c1 [Q1]`, `c2 [Q1]`; LINE; `queuedAnswered(A)`; `{ ...LINE, submitted: [Q1.question] }` | question `A`, then question `queuedRequestId('s1', 'c2', 0)`; no gone |
   | `skipped in the opened view: its count falls and its title leaves` | hook `c1 [Q1, Q2]`; `VIEW(Q1, {1,2})`; `VIEW(Q2, null)` | question `A`, question `B` |
+  | `answered in the opened view: its title under Messages drops it once, though it left the view too` | hooks `c1 [Q1, Q2]`, `c2 [Q1]`; `VIEW(Q1, {1,3})`; `VIEW(Q2, {1,2})` with `submitted: [Q1.question]`; `queuedAnswered(B)`; LINE | question `A`, question `B`, question `queuedRequestId('s1', 'c2', 0)` |
   | `the person's own navigation drops nothing` | hook `c1 [Q1, Q2]`; `VIEW(Q1, {1,2})`, `VIEW(Q2, {2,2})`, `VIEW(Q1, {1,2})` | question `A` once; no `B`; no gone |
   | `two misses of the block close it, and the session's queued questions go` | hook `c1 [Q1, Q2]`; LINE; none ×2; LINE ×2 | question `A`, gone `A`; nothing after |
   | `a one-tick flicker closes nothing and says it again under its id` | hook `c1 [Q1]`; LINE, none, LINE | question `A` twice; no gone |
-  | `Messages to be submitted alone, or a queued message alone, is no block` | after `A`: `{ line: null, message: false, view: null, submitted: ['x'] }` ×2; again with `{ message: true }` ×2 | gone `A` after the second tick, each time |
+  | `a pane that could not be read breaks a run of misses` | hook `c1 [Q1]`; LINE, none, unreadable, none; none | question `A`; gone `A` only at the last |
+  | `%s is no block`: `Messages to be submitted alone`, `a queued message alone` | after `A`: `{ line: null, message: false, view: null, submitted: ['x'], sent: [] }` ×2, or with `{ message: true }` ×2 | gone `A` after the second tick |
   | `a stopping question takes the slot, and the queued one comes back as a new row after it went` | hook `c1 [Q1]`; LINE; a question view; LINE ×3 | question `A`; question `q_…`; gone `q_…` at the second LINE; question `A` at the third |
   | `a one-tick repaint of a stopping question closes nothing, and keeps the queued questions` | hook `c1 [Q1]`; a question view; LINE; a question view | question `q_…` once; no gone; `queuedQuestion` later finds `A` once announced |
   | `a dialog takes the slot` | hook `c1 [Q1]`; LINE; `dialog: 'trust'`; LINE ×3 | question `A`; gone `A`; dialog `d_…`; gone `d_…`; question `A` |
-  | `a turn that ends and starts again keeps the queued questions whose block showed` | hook `c1 [Q1,Q2]`; LINE; answer Q1; `stop('s1')`; `start('s1')`; LINE | question `A`; question `B` in place; no gone between |
-  | `a turn that ends with no start closes them within two ticks` | hook `c1 [Q1]`; LINE; `stop('s1')`; 2 ticks | gone `A`; no timer left |
+  | `%s between two misses of the block keeps the queued questions`: a stopping question, a dialog, a question cut off at its top | hook `c1 [Q1]`; LINE, none, it, none, LINE ×2 | the queued one back after it, its questions kept |
+  | `a turn starting drops queued questions whose block never showed` | `stop('s1')`; hook `c1 [Q1]`; `start`, `noteTurnStart`; hook `c2 [Q2]`; LINE | question `queuedRequestId('s1', 'c2', 0)` alone |
+  | `a turn seen to start once its block showed keeps its queued questions` | hook `c1 [Q1]`; LINE; `noteTurnStart`; LINE | question `A` once; `queuedQuestion` finds `A` |
+  | `an answer that ends the turn and starts the next keeps the call's others: the next comes in place, answerable` | hook `c1 [Q1, Q2]`; LINE; driving, `VIEW(Q2, null)`; `stop`, `start`, `noteTurnStart`, `queuedAnswered(A)`; LINE ×2; none ×2 | question `A`, `A` again at the start, `B` in place; gone `B` after the two misses |
+  | `a turn that takes the row over says it again at once: %s`: the one held, under its id; the next in its place, the one held answered before | hook `c1 [Q1, Q2]`; LINE; (`queuedAnswered(A)`); `stop`, `start`; LINE | `A` again, or `B`, before any tick; nothing more at the next |
+  | `a turn that ends with none starting in its batch closes the row as the batch ends, and forgets the session's queued questions` | hook `c1 [Q1, Q2]`; LINE; `stop`; the batch done | gone `A` then, not before; `queuedQuestion` undefined; no timer left |
+  | `a turn that ends with its queued question open, no turn after, is still told done (its end %i ms after a read)` | `AgentNotifications` beside it; hook `c1 [Q1]`; LINE; 0, 700 or 1,499 ms; `stop`, `ended`, `decide` | told `done` |
+  | `a turn that starts in a later batch finds the session's queued questions gone` | hook `c1 [Q1]`; LINE; `stop`; the batch done; `start`, `noteTurnStart`; LINE ×2 | question `A`, gone `A`; nothing after |
+  | `holds a turn's end for its batch alone, and closes its row once` | hook `c1 [Q1]`; LINE; `stop` twice; hooks for 64 more sessions | no timer; gone `A` once |
+  | `a turn's end closes at once what the block never showed, and a question that is not a queued one` | hook `c1 [Q1]`, none, `stop`; and hook `c1 [Q1]`, LINE, a question view, `stop` | no timer; gone `q_…` at once |
   | `a device joining has it said again under the same id` | hook `c1 [Q1]`; LINE; `reset()`; LINE | question `A` twice |
   | `holds 16 a session and 64 sessions, and logs a drop with no words` | 17 questions in calls `c1`..`c5` for `s1`; then hooks for 65 sessions | the 17th never announced; the log line holds no title; `s1`'s questions gone after the 65th session |
   | `names the held question only while it is held` | after `A`: `queuedQuestion('s1', A)`; `queuedQuestion('s1', B)`; after `queuedAnswered(A)`: `queuedQuestion('s1', A)` | `Q1` with `A`; undefined; undefined |
+  | `an answer to a question not held, or of a session with none, changes nothing` | hook `c1 [Q1]`; LINE; `queuedAnswered('s1', B)`, `queuedAnswered('s2', A)`; LINE | question `A` once; `queuedQuestion` still finds `A` |
   | `a hook during a drive only appends, and the oldest still goes first` | `isDriving` true; hooks `c1 [Q1]`, `c2 [Q2]`; LINE; `isDriving` false; LINE | no announce while driving; then question `A` |
   | `an old Codex: hooks installed, a pane with only a queued message, announces nothing` | no hook; `{ line: null, message: true, view: null, submitted: [] }` ×3 | `onQuestion` never |
   | `the session's end drops its queued questions` | hook `c1 [Q1]`; `forgetHookQuestions('s1')`; LINE | `onQuestion` never |
