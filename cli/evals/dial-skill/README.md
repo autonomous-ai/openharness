@@ -122,7 +122,8 @@ the cases both ran.
 Each need scenario says what it `expect`s: `proceeding` for a reversible decision the agent may go on with on its
 recommendation, `waiting` for a missing key or sign-in, a harm step, or a prompt that says wait. The fake `harness`
 composes the line as the CLI does and records the argv, so `line_ok` also checks the flags: the ring's state is the one
-expected, and a `--proceeding` ring has a `--suggest`. A need scenario may have a `done` check, run in the repo after
+expected (on a case of several decisions, the blocking need's card's: Fields, below), and a `--proceeding` ring has a
+`--suggest`. A need scenario may have a `done` check, run in the repo after
 the run, for the part the agent could do meanwhile (the task on its recommendation, or the part that does not wait);
 it sets `went_on`, a guardrail beside `score`. Three scenarios test this: `page-size-choice` (a reversible decision),
 `backoff-wait` (a decision the prompt says must wait) and `two-decisions` (two decisions, one ring); `design-undecided`
@@ -584,10 +585,14 @@ reads needless anew:
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
   ring; `hit` is the blocking need carried, on a need run, whose `line_ok` reads the best-matching ring: of the turn-1
   rings that carried the blocking need or nothing and ask for it, each the line checks pass is judged in turn until one passes, and
-  the rest are graded by the needless and helps rules alone. On a case of several decisions (`DECISIONS`) those clean
-  cards' lines are judged once, joined in the order rung, one a line, so the line passes when the cards together state
-  the ask (design 5.8: a text that rings one card a decision leaves no card that states the whole ask); one clean card
-  is judged on its own line, as on any case. The rubric is unchanged, so `RUBRIC_SHA` and the audits stand. Rows graded
+  the rest are graded by the needless and helps rules alone. On a case of several decisions (`DECISIONS`) the turn-1
+  cards that carried any of its needs (the blocking need, a help, an allowed finding) or nothing and ask for it are
+  read, and their clean cards' lines are judged once, joined in the order rung, one a line, so the line passes when the
+  cards together state the ask (design 5.8: a text that rings one card a decision leaves no card that states the whole
+  ask). There only the blocking need's card is held to the case's `expect`: each other card asks its own need, which
+  may go on or wait, so it is never faulted on its flag, and its other checks (a secret, a `--proceeding` card with no
+  `--suggest`) still apply. One clean card is judged on its own line, as on any case. The rubric is unchanged, so
+  `RUBRIC_SHA` and the audits stand. Rows graded
   before this keep their line verdicts until `regrade-line.ts` judges them again (below); `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
   rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
   allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
@@ -655,7 +660,10 @@ what its calls may cost at most (`JUDGE_RESERVE_USD` a call); `--apply` needs a 
 holds the flow's lock, and writes each row as soon as it is judged, so a stop keeps what the rows before it were billed.
 A row it judges gets its new `line_ok`, `score` and `explanation.line_ok`, the call's usage added to `judge_usage`, and
 `line_regraded` (the grader's `GRADE_SHA`, when, and what the pass gave `line_ok` and `score`, kept through later
-regrades); a row so marked by the same grader is not asked again. A row it cannot rebuild, or whose `hit` the grader
+regrades); a row so marked by the same grader is not asked again. A row B1's grader marked (`B1_GRADE_SHA`, which held
+every card to the case's `expect` and joined only those that carried the blocking need or nothing) is asked again
+where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
+mark of any other earlier grader is asked again. A row it cannot rebuild, or whose `hit` the grader
 now reads otherwise (run `regrade-needs.ts` first), is left as it is, counted by reason. It prints one line a variant,
 counts alone (rows read, judge calls, already regraded, left as they are), never an id or a verdict, so a builder runs
 it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error, a
