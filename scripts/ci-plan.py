@@ -400,7 +400,8 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
     "cli/src/testing/dialCarousel.ts",
-    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "noticeRules", "portAccess", "roundGlyphs")),
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "dialClock", "noticeRules", "portAccess", "quotaStop",
+                                              "roundGlyphs")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
