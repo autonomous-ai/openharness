@@ -538,11 +538,20 @@ describe('the drive types only behind the queued line (#5520)', () => {
     expect(t.codes()).toEqual(['wrong_title'])
   })
 
-  it('a key that opens nothing types nothing more', async () => {
+  it('a key that opens nothing within two more reads types nothing more', async () => {
     const t = driving({ start: 'queued', held: held(A, Q1) })
     expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
     expect(t.keys).toEqual(['S-Left'])
+    expect(t.captures).toEqual(['queued', 'queued', 'queued', 'queued'])
     expect(t.codes()).toEqual(['not_opened'])
+  })
+
+  // A read can land before the view's repaint, as after the digit: one such read is no proof the key opened nothing.
+  it('a view that shows only at the second re-read after the key is the one it opened', async () => {
+    const t = driving({ start: 'queued', held: held(A, Q1), moves: { queued: { 'S-Left': ['queued', 'queued', 'opened'] }, opened: { '2': 'answered' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.captures).toEqual(['queued', 'queued', 'queued', 'opened', 'answered'])
   })
 
   it('no title under Messages within two more reads is STUCK', async () => {
