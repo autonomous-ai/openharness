@@ -185,6 +185,20 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": written out from it, not from the
+  // contract's lists.
+  it('names an outside wait\'s clear by kind: two counts sent as they come, no flag', () => {
+    const two = ['dial_wait_cleared_process', 'dial_wait_cleared_transcript']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_wait_cleared_/.test(m)).sort()).toEqual(two)
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    const raw = new Set<string>(DIAL_WAIT_RAW_METRICS)
+    for (const name of two) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name) || raw.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+    }
+  })
+
   // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
   it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
     const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }

@@ -11,7 +11,8 @@
  * and the cwd. Of the tool's input only the summary's line leaves (a command's first line, a patch's first file, a
  * question's text); the rest of it and of the rollout never reaches the daemon.
  */
-import { MAX_TOOL_CHARS, askedLine, askedSummary, cwdField, tellAsked, type AskedBody } from './asked.js'
+import { askedLine, askedSummary } from '../lib/askedSummary.js'
+import { MAX_TOOL_CHARS, cwdField, tellAsked, type AskedBody } from './asked.js'
 import { readTurnSetting } from './codexTurn.js'
 
 /** The first file a patch adds, updates or deletes. */

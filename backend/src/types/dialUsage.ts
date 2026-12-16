@@ -71,6 +71,10 @@ export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
 /** The dialogs an engine waits on the person in (PersonDialog of engines/facets/screen.ts), counted when a dial row
  *  rings for one, by its kind alone (#5479, docs/plans/2026-12-15-dialog-needs-you-design.md). */
 export const DIAL_NEEDS_DIALOG_KINDS = ['account', 'trust', 'sign_in', 'update', 'model'] as const
+/** What ended an outside agent's wait on a prompt its own hook told of, in the devices' 3 s check: its approved shell
+ *  command's process started, or its transcript grew past the prompt
+ *  (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md). */
+export const DIAL_WAIT_CLEARED = ['process', 'transcript'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
@@ -84,6 +88,7 @@ export const DIAL_RING_FAILED_KINDS = ['quota', 'capacity', 'other'] as const
 export type DialRingWaitSource = typeof DIAL_RING_WAIT_SOURCES[number]
 export type DialRingFailedSource = typeof DIAL_RING_FAILED_SOURCES[number]
 export type DialRingFailedKind = typeof DIAL_RING_FAILED_KINDS[number]
+export type DialWaitCleared = typeof DIAL_WAIT_CLEARED[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -156,6 +161,9 @@ export const DIAL_DEVICE_METRICS = [
   // Each Needs you row for a dialog that rang a dial, by the dialog's kind alone
   // (docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure").
   ...DIAL_NEEDS_DIALOG_KINDS.map(k => `dial_needs_dialog_${k}` as const),
+  // Each outside wait the devices' 3 s check ended, by what ended it alone
+  // (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures").
+  ...DIAL_WAIT_CLEARED.map(k => `dial_wait_cleared_${k}` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

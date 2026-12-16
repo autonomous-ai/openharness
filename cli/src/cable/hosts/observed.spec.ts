@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
+import { askedSummary } from '../../lib/askedSummary.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
@@ -13,8 +14,10 @@ import { claudeProvider } from '../../lib/sessionSearch/externals/claude.js'
 import { codexProvider } from '../../lib/sessionSearch/externals/codex.js'
 import { processCwds, processView } from '../../lib/sessionSearch/externals/support.js'
 import type { WindowsFilesRead } from '../../lib/windows/openFiles.js'
+import { type CapturedName, child, line, MAC, RAN } from './__fixtures__/approvedCommandLines.js'
 import { type HostAdapter, oncePerCaller, type Pane, type Place } from './adapter.js'
 import { AppWake } from './appWake.js'
+import type { ChildLine } from './approvedCommand.js'
 import { createClaudeAppAdapter } from './claudeApp.js'
 import { createCodexAppAdapter } from './codexApp.js'
 import { createCodexQueue, type CodexQueueResult, type CodexRunEnd } from './codexQueue.js'
@@ -45,8 +48,8 @@ function setup(over: Partial<ObservedDeps> = {}) {
   const clock = { t: 1_000_000 }
   const gens = new Map<number, string | null>()
   // The machine's processes: every pid below 1000 runs, as `g<pid>`, but one `gens` says is gone (null) or another.
-  const procs = vi.fn(async (): Promise<{ pid: number; generation?: string }[]> => Array.from({ length: 1000 }, (_, pid) => pid)
-    .filter((pid) => gens.get(pid) !== null).map((pid) => ({ pid, generation: gens.get(pid) ?? `g${pid}` })))
+  const procs = vi.fn(async (): Promise<{ pid: number; ppid: number; args: string; generation?: string }[]> => Array.from({ length: 1000 }, (_, pid) => pid)
+    .filter((pid) => gens.get(pid) !== null).map((pid) => ({ pid, ppid: 0, args: '', generation: gens.get(pid) ?? `g${pid}` })))
   const alive = vi.fn((_pid: number) => true)
   const open = new Map<string, 'terminal' | 'app' | 'harness' | 'maybe'>()
   // An owner's record path is its session id unless one is given, and it runs on no terminal unless one is given.
@@ -426,12 +429,12 @@ describe('ObservedSource removal', () => {
   it('a session first heard of while the process table is read is not judged by that table', async () => {
     const { src, procs, ev } = setup()
     src.ingest(ev('session-start'))
-    let read!: (rows: { pid: number; generation?: string }[]) => void
+    let read!: (rows: { pid: number; ppid: number; args: string; generation?: string }[]) => void
     procs.mockImplementationOnce(() => new Promise((resolve) => { read = resolve }))
     const ticking = src.tick()
     // Its process started after the read began, so the table cannot hold it.
     src.ingest(ev('session-start', { sessionId: 's2', callerPid: 5000 }))
-    read([{ pid: 100, generation: 'g100' }])
+    read([{ pid: 100, ppid: 0, args: '', generation: 'g100' }])
     await ticking
     expect(src.list().map((a) => a.sessionId)).toEqual(['s1', 's2'])
   })
@@ -439,12 +442,12 @@ describe('ObservedSource removal', () => {
   it('a session that moves to a new process while the process table is read is not judged by that table', async () => {
     const { src, procs, ev } = setup()
     src.ingest(ev('session-start'))
-    let read!: (rows: { pid: number; generation?: string }[]) => void
+    let read!: (rows: { pid: number; ppid: number; args: string; generation?: string }[]) => void
     procs.mockImplementationOnce(() => new Promise((resolve) => { read = resolve }))
     const ticking = src.tick()
     // Its app brought it back in a process that started after the read began, so the table cannot hold it.
     src.ingest(ev('session-start', { callerPid: 5000 }))
-    read([{ pid: 100, generation: 'g100' }])
+    read([{ pid: 100, ppid: 0, args: '', generation: 'g100' }])
     await ticking
     expect(src.list()).toHaveLength(1)
   })
@@ -8787,7 +8790,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     let read!: () => void
     t.procs.mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => { read = resolve })
-      return [{ pid: 900, generation: 'g900' }]
+      return [{ pid: 900, ppid: 0, args: '', generation: 'g900' }]
     })
     const ticked = t.src.tick()
     // Resumed meanwhile in a TUI in iTerm2, started after the table was read.
@@ -10174,6 +10177,339 @@ describe('ObservedSource and a waiting prompt', () => {
       ['[observed] waiting prompt · shown'], ['[observed] waiting prompt · shown'], ['[observed] waiting prompt · cleared'],
       ['[observed] waiting prompt · shown'], ['[observed] waiting prompt · cleared'],
     ])
+  })
+})
+
+// A shell command the person approves in their own terminal starts as a child of its agent's process about 1 s later,
+// while its transcript says nothing until the command ends, minutes on (#5548). That child, matched exactly, ends the
+// wait. Every child line here is a captured one (__fixtures__/approved-command), or one of its builders around it.
+describe('ObservedSource and the approved command\'s process', () => {
+  type Row = Pick<RunningProcess, 'pid' | 'ppid' | 'args' | 'started' | 'generation'> & { nativeArgv?: readonly string[] }
+  /** A start as `ps` gives it: to the second. */
+  const sec = (t: number): number => Math.floor(t / 1000) * 1000
+  // Joined at run time, as deviceClaude/asked.spec.ts joins its key: no key-shaped literal in the source.
+  const KEY = ['sk-', 'F4keKey0'.repeat(4)].join('')
+  const asked = (over: Partial<ObservedAsked> = {}): ObservedAsked => ({
+    engine: 'claude', sessionId: 's1', event: 'asked', tool: 'Bash', summary: RAN.posix, ...over,
+  })
+
+  /** An outside session of process 100, Claude Code's unless [ask] names another engine, waiting since `since` on the
+   *  prompt [ask] changes, over a process table the test holds; its transcript never grows unless a test says so. */
+  async function waiting(deps: Partial<ObservedDeps> = {}, ask: Partial<ObservedAsked> = {}) {
+    const table: Row[] = [{ pid: 100, ppid: 1, args: 'claude', started: 0 }]
+    const processes = vi.fn(async (): Promise<Row[]> => table)
+    const s = setup({ processes, ...deps })
+    s.src.ingest(s.ev('turn-start', { engine: ask.engine ?? 'claude', transcriptPath: '/t/s.jsonl' }))
+    // A Codex hook's served lookup lands.
+    await flushed()
+    s.clock.t += 10_000
+    const since = s.clock.t
+    s.src.ingest(asked(ask))
+    return {
+      ...s, table, processes, since,
+      agent: () => s.src.list().find((a) => a.sessionId === 's1')!,
+      /** The next 3 s check. */
+      check: (): Promise<void> => { s.clock.t += 3_000; return s.src.checkWorking() },
+    }
+  }
+  type Waiting = Awaited<ReturnType<typeof waiting>>
+  /** The approved command's process as the engine starts it: a direct child of the agent, after the prompt. */
+  const approved = (w: Waiting, row: ChildLine = child('macos-claude-bash')): Row =>
+    ({ pid: 501, ppid: 100, ...row, started: sec(w.since) + 1_000 })
+
+  it('an approved Bash command\'s own process clears its wait within one check, the transcript not grown', async () => {
+    const w = await waiting()
+    w.table.push(approved(w))
+    w.changes.mockClear()
+    await w.check()
+    expect(w.agent()).toMatchObject({ state: 'working', lastActivityAt: w.clock.t })
+    expect(w.src.waitingOn(w.agent().id)).toBeUndefined()
+    expect(w.changes).toHaveBeenCalled()
+    expect(w.logs.filter((l) => l.startsWith('[observed] waiting prompt · cleared'))).toEqual(['[observed] waiting prompt · cleared · by process'])
+    // Nothing read reaches a log: not the command, its pid, nor a path on its line.
+    for (const read of ['capture-done', '501', 'claude-248f', '/Users/person']) expect(w.logs.filter((l) => l.includes(read))).toEqual([])
+  })
+
+  it.each([
+    ['a child that is not the command', (w) => [{ ...approved(w), args: 'caffeinate -i -t 300' }]],
+    ['a wrapper holding another command', (w) => [approved(w, MAC(`${RAN.posix} && rm -rf build`))]],
+    ['the captured line started before the prompt', (w) => [{ ...approved(w), started: sec(w.since) - 1_000 }]],
+    ['the captured line as another session\'s child', (w) => {
+      w.src.ingest(w.ev('turn-start', { sessionId: 's2', callerPid: 200 }))
+      return [{ ...approved(w), ppid: 200 }]
+    }],
+    ['the captured line as the agent\'s grandchild', (w) => [{ ...approved(w), pid: 502, args: 'node' }, { ...approved(w), ppid: 502 }]],
+    ['a denied prompt', () => []],
+  ] as Array<[string, (w: Waiting) => Row[]]>)('kept waiting: %s', async (_, children) => {
+    const w = await waiting()
+    w.table.push(...children(w))
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
+  })
+
+  it('a prompt for another tool never clears by process', async () => {
+    const edit = await waiting({}, { tool: 'Edit', summary: '/work/proj/a.ts' })
+    edit.table.push(approved(edit, MAC('/work/proj/a.ts')))
+    await edit.check()
+    expect(edit.agent().state).toBe('needs-you')
+    expect(edit.processes).not.toHaveBeenCalled()
+    // Claude Code's PowerShell tool on Windows: its command is on no part of its line.
+    const shell = await waiting({ platform: 'win32' }, { tool: 'PowerShell', summary: RAN.powershellTool })
+    shell.table.push(approved(shell, { args: line('windows-claude-powershell-tool') }))
+    await shell.check()
+    expect(shell.agent().state).toBe('needs-you')
+    expect(shell.processes).not.toHaveBeenCalled()
+  })
+
+  it('reads no table while no hook-told shell wait is open, and one a check however many wait', async () => {
+    const table: Row[] = [100, 200, 300].map((pid) => ({ pid, ppid: 1, args: 'claude', started: 0 }))
+    const processes = vi.fn(async (): Promise<Row[]> => table)
+    const { src, clock, ev } = setup({ processes })
+    src.ingest(ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    await src.checkWorking()
+    src.ingest(ev('needs-input'))
+    await src.checkWorking()
+    expect(processes).not.toHaveBeenCalled()
+    const sessions = [['s1', 100], ['s2', 200], ['s3', 300]] as const
+    for (const [sessionId, callerPid] of sessions.slice(1)) src.ingest(ev('turn-start', { sessionId, callerPid, transcriptPath: `/t/${sessionId}.jsonl` }))
+    clock.t += 10_000
+    for (const [sessionId, callerPid] of sessions) {
+      src.ingest(asked({ sessionId }))
+      table.push({ pid: 500 + callerPid / 100, ppid: callerPid, ...child('macos-claude-bash'), started: sec(clock.t) + 1_000 })
+    }
+    clock.t += 3_000
+    await src.checkWorking()
+    expect(processes).toHaveBeenCalledTimes(1)
+    expect(src.list().map((a) => a.state)).toEqual(['working', 'working', 'working'])
+    await src.checkWorking()
+    expect(processes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['more than one line', `${RAN.posix}\necho done`],
+    ['a key masked', `export OPENAI_API_KEY=${KEY} && npm test`],
+    ['cut at its bound', `echo ${'a'.repeat(295)}`],
+  ])('a summary not whole (%s): no table read, and its transcript still clears it', async (_, command) => {
+    const w = await waiting({}, { summary: askedSummary('Bash', { command }) })
+    w.table.push(approved(w, MAC(command)))
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.processes).not.toHaveBeenCalled()
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+  })
+
+  it('a Codex session its own server runs is not cleared by a child of that server', async () => {
+    const served = vi.fn(async (asks: readonly ServedAsk[]): Promise<Served[]> => asks.map(() => ({})))
+    const w = await waiting({ served }, { engine: 'codex' })
+    expect(served).toHaveBeenCalledWith([{ pid: 100, cwd: '/work/proj' }])
+    w.table.push(approved(w, child('macos-codex')))
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.processes).not.toHaveBeenCalled()
+  })
+
+  it('a Codex session in a process of its own is cleared by its command\'s child', async () => {
+    const w = await waiting({ served: vi.fn(async (asks: readonly ServedAsk[]) => asks.map(() => undefined)) }, { engine: 'codex' })
+    w.table.push(approved(w, child('macos-codex')))
+    await w.check()
+    expect(w.agent().state).toBe('working')
+  })
+
+  it('two live sessions in one process: neither clears by process', async () => {
+    const w = await waiting()
+    w.src.ingest(w.ev('turn-start', { sessionId: 's2', transcriptPath: '/t/s2.jsonl' }))
+    w.src.ingest(asked({ sessionId: 's2' }))
+    w.table.push(approved(w))
+    await w.check()
+    expect(w.src.list().map((a) => a.state)).toEqual(['needs-you', 'needs-you'])
+    expect(w.processes).not.toHaveBeenCalled()
+  })
+
+  /** The next table read, held until the returned release, then the table with [rows] added. */
+  const holdRead = (w: Waiting, ...rows: Row[]): (() => void) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    w.processes.mockImplementationOnce(async () => { await held; return [...w.table, ...rows] })
+    return release
+  }
+
+  it('a new prompt asked while the table is read is not cleared by the first approval\'s process', async () => {
+    const w = await waiting()
+    const first = approved(w)
+    const release = holdRead(w, first)
+    const check = w.check()
+    // Asked again in the same words while the table is read: a new wait, from now.
+    w.clock.t += 2_000
+    w.src.ingest(asked())
+    release()
+    await check
+    expect(w.agent().state).toBe('needs-you')
+    w.table.push(first)
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
+  })
+
+  it('a process started in the second a prompt is asked, before it, is no answer to that prompt', async () => {
+    const w = await waiting()
+    // The first approval's process, started in the second of the check that ends its wait.
+    const first = { ...approved(w), started: sec(w.clock.t + 3_000) }
+    w.table.push(first)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    // The same words asked again half a second on: `ps` gives that process the start of the second, before this prompt.
+    w.clock.t += 500
+    w.src.ingest(asked())
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
+  })
+
+  // Parallel subagents: one session asks again while its earlier prompt still waits, and the person may answer either.
+  it.each([
+    ['in the same words', [RAN.posix]],
+    ['after another command', ['npm test', RAN.posix]],
+  ])('a prompt asked while another still waits (%s) is not cleared by process; its transcript clears it', async (_, again) => {
+    const w = await waiting()
+    for (const command of again) {
+      w.clock.t += 1_000
+      w.src.ingest(asked({ summary: askedSummary('Bash', { command }) }))
+    }
+    // The first prompt's approved command, started after the last prompt: it cannot be told from the last one's.
+    w.table.push({ ...approved(w), started: sec(w.clock.t) + 1_000 })
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+  })
+
+  // The mark is of the prompts open together: once they are over, the session's next prompt alone clears by process.
+  it.each([
+    ['its transcript', async (w: Waiting) => { w.stamps.set('/t/s.jsonl', w.clock.t + 2_000); await w.check() }],
+    ['a turn start', (w: Waiting) => { w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' })) }],
+    ['the session\'s end and its resume', (w: Waiting) => {
+      w.src.ingest(w.ev('session-end'))
+      w.src.ingest(w.ev('session-start', { transcriptPath: '/t/s.jsonl' }))
+      w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    }],
+  ] as Array<[string, (w: Waiting) => unknown]>)('prompts asked together, ended by %s: the next prompt alone clears by process', async (_, end) => {
+    const w = await waiting()
+    w.clock.t += 1_000
+    w.src.ingest(asked())
+    await end(w)
+    expect(w.agent().state).not.toBe('needs-you')
+    w.clock.t += 1_000
+    w.src.ingest(asked())
+    w.table.push({ ...approved(w), started: sec(w.clock.t) + 1_000 })
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
+  })
+
+  it('a session that comes to its process while the table is read stops the clear', async () => {
+    const w = await waiting()
+    const release = holdRead(w, approved(w))
+    const check = w.check()
+    // Two live sessions in one process now: the child may be the other's.
+    w.src.ingest(w.ev('session-start', { sessionId: 's2' }))
+    release()
+    await check
+    expect(w.agent().state).toBe('needs-you')
+  })
+
+  it('a table read that fails clears nothing, logs nothing new, and the transcript pass still runs', async () => {
+    const w = await waiting()
+    w.processes.mockRejectedValue(new Error('ps failed'))
+    const logs = [...w.logs]
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.logs).toEqual(logs)
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+  })
+
+  /** On Windows, a Claude Code session in process 100 asked Git Bash's command and a Codex one in process 200, with no
+   *  server, asked PowerShell's, each command's process given by [row], and one check. */
+  async function onWindows(row: (name: CapturedName) => ChildLine) {
+    const table: Row[] = [{ pid: 100, ppid: 1, args: 'claude.exe', started: 0 }, { pid: 200, ppid: 1, args: 'codex.exe', started: 0 }]
+    const s = setup({
+      platform: 'win32', processes: vi.fn(async (): Promise<Row[]> => table),
+      served: vi.fn(async (asks: readonly ServedAsk[]) => asks.map(() => undefined)),
+    })
+    s.src.ingest(s.ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1', callerPid: 200, transcriptPath: '/t/c1.jsonl' }))
+    await flushed()
+    s.clock.t += 10_000
+    s.src.ingest(asked({ summary: RAN.gitBash }))
+    s.src.ingest(asked({ engine: 'codex', sessionId: 'c1', summary: RAN.codexWindows }))
+    const started = sec(s.clock.t) + 1_000
+    table.push({ pid: 501, ppid: 100, ...row('windows-claude-gitbash'), started }, { pid: 502, ppid: 200, ...row('windows-codex'), started })
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    return { ...s, states: () => s.src.list().map((a) => a.state) }
+  }
+
+  it('on Windows, Claude Code\'s Git Bash child and Codex\'s PowerShell child clear their waits', async () => {
+    const w = await onWindows(child)
+    expect(w.states()).toEqual(['working', 'working'])
+  })
+
+  it('on Windows, a child the table gives no argv for never clears its wait', async () => {
+    // An older PTY host, or a line it could not read: the line as printed alone, never split here.
+    const w = await onWindows((name) => ({ args: line(name) }))
+    expect(w.states()).toEqual(['needs-you', 'needs-you'])
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    w.stamps.set('/t/c1.jsonl', w.clock.t + 1)
+    await w.src.checkWorking()
+    expect(w.states()).toEqual(['working', 'working'])
+  })
+
+  // The devices count what ended each wait the 3 s check ended, by its kind alone (devices.ts countOutsideWaits).
+  it('takeCleared says once how the 3 s check ended a wait', async () => {
+    const w = await waiting()
+    w.table.push(approved(w))
+    await w.check()
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+    w.src.ingest(asked())
+    w.stamps.set('/t/s.jsonl', w.clock.t + 3_000)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    expect(w.src.takeCleared(w.agent().id)).toBe('transcript')
+  })
+
+  it('a wait a hook ended, or a new prompt, leaves no mark', async () => {
+    const w = await waiting()
+    vi.useFakeTimers()
+    try {
+      w.src.ingest(w.ev('turn-stop'))
+      await graced()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(w.agent().state).not.toBe('needs-you')
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+    w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    w.src.ingest(asked())
+    w.stamps.set('/t/s.jsonl', w.clock.t + 3_000)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    w.src.ingest(asked())
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+  })
+
+  it('a wait its command cleared stays marked by process when its transcript then grows', async () => {
+    const w = await waiting()
+    w.table.push(approved(w))
+    await w.check()
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
   })
 })
 
