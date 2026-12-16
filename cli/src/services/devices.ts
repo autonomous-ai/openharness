@@ -2491,7 +2491,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** That agent's quota row goes ([id]: only while it is that row), for [why]: said in fixed words, as its making is, so a
    *  row that left the dials is seen in the log (#5343). */
-  const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied' | 'menu', id?: string): void => {
+  const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied', id?: string): void => {
     if (!needs.quotaClosed(agentId, id)) return
     log(`[device] quota · closed · ${why}`)
     needsChanged()
@@ -3955,7 +3955,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const said = needs.quota(agentId, { line, host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
-    if (said === 'same' || said === 'menu') return line
+    if (said === 'same') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring
     // a stop), on each dial as that dial can (CableSession.quotaReplaced), and that turn's end is the stop's (noteTurn). A
@@ -4093,11 +4093,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const first = (questions as Array<{ q?: unknown } | null>)[0]
     const menu = (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
     if (menu) {
-      // Claude Code's usage-limit menu (#5326): one card of the agent, the menu's, as it stands for the stop and answers it.
-      // Made before the quota row goes, so it keeps that row's ring: one beep a need (#5494).
+      // Claude Code's usage-limit menu (#5326): on a dial that picks, the agent's one card, as it stands for the stop and
+      // answers it; a dial that does not keeps the quota row as it was (Needs.pane).
       const { opts, line } = menuCard(menu.read, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
       needs.pane(agentId, requestId, line, { question: menu.question, labels: menu.read.labels, opts })
-      quotaGone(agentId, 'menu')
     } else {
       const q = first?.q
       needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')

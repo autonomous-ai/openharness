@@ -9636,30 +9636,27 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     }
     const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
 
-    it('needsIgnore is a twelfth name, after needsText, and needsPick a thirteenth (#5326)', async () => {
-      const thirteen = features((await greeted(appHost(FULL).host)).port)
-      expect(thirteen).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'needsIgnore', 'needsPick', 'settings'])
+    it('needsIgnore is a twelfth name, after needsText', async () => {
+      const twelve = features((await greeted(appHost(FULL).host)).port)
+      expect(twelve).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'needsIgnore', 'settings'])
       // The dial drops every feature of a welcome that lists more than 16 names.
-      expect(thirteen.length).toBeLessThanOrEqual(16)
+      expect(twelve.length).toBeLessThanOrEqual(16)
       expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
     })
 
-    it('every name a welcome can carry is 15, under the 16 the dial reads', async () => {
-      const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host, { ...POD, needs: 'v1' })).port)
+    // The dial says it picks a usage-limit menu's row in its hello (#5326): the daemon names nothing more.
+    it('every name a welcome can carry is 14, under the 16 the dial reads, a dial that picks too', async () => {
+      const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host,
+        { ...POD, needs: 'v1', needsPick: 'v1' })).port)
       expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit',
-        'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'needsIgnore', 'needsPick', 'settings'])
+        'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'needsIgnore', 'settings'])
       expect(all.length).toBeLessThanOrEqual(16)
     })
 
     it('a host with no needsIgnore names needs and needsText, and not needsIgnore', async () => {
-      const { session, port } = await greeted(appHost({ ...FULL, needsIgnore: undefined, needsPick: undefined }).host)
+      const { session, port } = await greeted(appHost({ ...FULL, needsIgnore: undefined }).host)
       expect(features(port)).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'settings'])
       expect(session.wantsNeeds).toBe(true)
-    })
-
-    it('a host with no needsPick does not name it', async () => {
-      const { port } = await greeted(appHost({ ...FULL, needsPick: undefined }).host)
-      expect(features(port)).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'needsIgnore', 'settings'])
     })
 
     it('is not named, nor on, with a host that has no rows', async () => {
@@ -10127,26 +10124,66 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     const MENU_ID = 'q0000002'
     const OPTS: MenuOpt[] = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at 15:50' },
       { key: 'upgrade', label: 'Upgrade' }]
+    const QUOTA_ID = 'u0000002'
     const menuRow = () => needRow({ id: MENU_ID, agentId: 'h4', text: 'Usage limit reached · Resets 15:50', kind: 'pane', act: 'm',
-      opts: OPTS, where: 'Harness' })
+      opts: OPTS, where: 'Harness', pick: true })
+    /** The quota row the menu stands for on a dial that picks: a dial that does not keeps it. */
+    const quotaRow = () => needRow({ id: QUOTA_ID, agentId: 'h4', text: 'Usage limit reached · Resets 15:50', kind: 'pane', act: 'v',
+      where: 'Harness', pick: false })
+    /** A Pro that says it picks a menu's row (#5326). */
+    const PICKS = { ...NEEDS, needsPick: 'v1' }
     const pick = (port: LoopbackPort, id: unknown, key: unknown) => port.say({ t: 'needs.pick', id, key })
     const said = (lines: string[]) => lines.filter((line) => line.startsWith('cable: needs.pick'))
     const ids = (port: LoopbackPort) => ofType(port, 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
 
-    async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = NEEDS) {
+    async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = PICKS) {
       const lines: string[] = []
       const needsPick = vi.fn((_id: string, _key: string) => true)
       const d = desk({ log: (line) => { lines.push(line) }, needsPick, ...over }, true)
-      d.state.rows = [needRow(), menuRow()]
+      d.state.rows = [needRow(), menuRow(), quotaRow()]
       const c = await greeted(d.host, says)
       clear(c.port)
       return { ...d, ...c, needsPick, lines }
     }
 
-    it('the dial is sent the row with act m and its choices', async () => {
+    it('a dial that picks is sent the menu row with act m and its choices, and not the quota row it stands for', async () => {
       const { session, port } = await shown()
       await session.syncNeeds(true)
-      expect(ofType(port, 'needs').at(-1)?.items).toContainEqual(expect.objectContaining({ id: MENU_ID, act: 'm', opts: OPTS }))
+      const items = ofType(port, 'needs').at(-1)?.items as Array<Record<string, unknown>>
+      expect(items.map(({ id }) => id)).toEqual([MENU_ID, '0a1b2c3d'])
+      expect(items[0]).toMatchObject({ id: MENU_ID, act: 'm', opts: OPTS })
+      expect(items[0]).not.toHaveProperty('pick')
+    })
+
+    // Today's Pro and Max say needs and not needsPick: they keep today's quota row, and no menu row reaches them.
+    it.each<[string, Record<string, unknown>]>([['an old Pro', { ...POD, needs: 'v1' }],
+      ['an old Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }], ['an old round dial', NEEDS],
+      ['a dial that says needsPick in another word', { ...NEEDS, needsPick: 'v2' }]])(
+      '%s is sent the quota row as today and no menu row, and its needs.pick asks the host nothing', async (_, says) => {
+        const { session, port, needsPick, lines } = await shown({}, says)
+        await session.syncNeeds(true)
+        const items = ofType(port, 'needs').at(-1)?.items as Array<Record<string, unknown>>
+        expect(items.map(({ id }) => id)).toEqual([QUOTA_ID, '0a1b2c3d'])
+        expect(items[0]).toMatchObject({ act: 'v', kind: 'pane', text: 'Usage limit reached · Resets 15:50' })
+        expect(items[0]).not.toHaveProperty('opts')
+        clear(port)
+        pick(port, MENU_ID, 'stop')
+        pick(port, QUOTA_ID, 'stop')
+        await settled()
+        expect(needsPick).not.toHaveBeenCalled()
+        expect(said(lines)).toEqual(['cable: needs.pick · unknown'])
+      })
+
+    it('an old dial and one that picks, side by side, each have their own row', async () => {
+      const { host, port } = await shown()
+      const old = await greeted(host, { ...NEEDS, mac: 'cc:dd' })
+      clear(port)
+      clear(old.port)
+      const last = (of: LoopbackPort) => (ofType(of, 'needs').at(-1)?.items as Array<{ id: string }>).map(({ id }) => id)
+      port.say({ t: 'agents.list' })
+      old.port.say({ t: 'agents.list' })
+      await settled()
+      expect([last(port), last(old.port)]).toEqual([[MENU_ID, '0a1b2c3d'], [QUOTA_ID, '0a1b2c3d']])
     })
 
     it.each(['stop', 'wait', 'upgrade'])('%s on the menu row goes to the host, and the dial is told its rows at once', async (key) => {

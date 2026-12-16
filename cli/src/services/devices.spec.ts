@@ -12655,22 +12655,68 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           answers: { [MENU_Q.key]: label }, selections: { [MENU_Q.key]: [label] } })
         beforeEach(() => { vi.setSystemTime(AT_C) })
 
-        it('its row takes the quota row\'s place, with act m and its choices, and no quota row is made while it is up', async () => {
+        /** A dial that picks a menu's row (#5326), beside today's Pro and Max, which do not. */
+        const PICKS = { ...NEEDS, needsPick: 'v1' }
+        const OLD_PRO = { ...POD, needs: 'v1' }
+        const OLD_MAX = { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }
+        /** That dial's last needs frame: each row's id, kind, act, text and choices. */
+        const shownOn = (dial: { heard: Array<Record<string, unknown>> }) => (items(framed(dial as never, 'needs').at(-1)) as unknown as
+          Array<Record<string, unknown>>).map(({ id, kind, act, text, opts }) => ({ id, kind, act, text, ...(opts ? { opts } : {}) }))
+        const ids = (dial: { heard: Array<Record<string, unknown>> }) => rang(dial as never).map((item) => item.split(' ')[0])
+
+        it('its row is for a dial that picks, with act m and its choices; the quota row stays as today beside it', async () => {
           const { port, listener } = withNeeds()
           port.swarms(null)
           await host().listAgentSnapshot()
           listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
-          expect(rows().map(({ id }) => id)).toEqual([expect.stringMatching(QUOTA_ROW_ID)])
+          const [quota] = rows()
+          expect(quota.id).toMatch(QUOTA_ROW_ID)
           port.card(menuAsked())
-          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', act: 'm', text: card().line, opts: card().opts })])
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', act: 'm', text: card().line, opts: card().opts, pick: true }),
+            { ...quota, pick: false }])
           expect(card().opts.map(({ key }) => key)).toEqual(['stop', 'wait', 'upgrade'])
-          // StopFailure fires again and again for one limit: the menu stays the agent's one card.
+          // StopFailure fires again and again for one limit: the same stop, as today.
           listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
-          expect(rows().map(({ act }) => act)).toEqual(['m'])
-          expect(quotaLines().slice(1)).toEqual(['[device] quota · closed · menu', '[device] quota · claude · weekly · menu'])
+          expect(rows()).toHaveLength(2)
+          // No dial is attached here: shown quiet, as today.
+          expect(quotaLines()).toEqual(['quiet', 'same'].map((said) => `[device] quota · claude · weekly · ${said}`))
           port.card(closed('m1'))
-          expect(rows()).toEqual([])
+          expect(rows()).toEqual([{ ...quota, pick: false }])
         })
+
+        // Today's Pro and Max say needs, not needsPick: with the menu up they keep today's quota row, its text, act and
+        // ring, and no menu row reaches them. A dial that picks, beside them, has the menu's in its place.
+        it.each<[string, Record<string, unknown>]>([['an old Pro', OLD_PRO], ['an old Max', OLD_MAX]])(
+          '%s keeps today\'s quota row and its one ring with the menu up; a dial that picks beside it has the menu row', async (_, old) => {
+            const core = bound()
+            const { port, listener } = devices({ core })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([old, PICKS], async ([was, picks]) => {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+              await vi.advanceTimersByTimeAsync(0)
+              const quota = rows()[0]
+              await eventually(() => expect(ids(was)).toEqual([quota.id]))
+              const today = shownOn(was)
+              expect(today).toEqual([{ id: quota.id, kind: 'pane', act: quota.act, text: quota.text }])
+              await vi.advanceTimersByTimeAsync(6_000)
+              port.card(menuAsked())
+              await vi.advanceTimersByTimeAsync(0)
+              const menu = menuRow()!.id
+              await eventually(() => expect(shownOn(picks)).toEqual([{ id: menu, kind: 'pane', act: 'm', text: card().line, opts: card().opts }]))
+              await vi.advanceTimersByTimeAsync(5_000)
+              // The old dial: the same row, rung once, no menu row; the one that picks rang the stop once too.
+              expect(shownOn(was)).toEqual(today)
+              expect(framed(was as never, 'needs').flatMap((frame) => items(frame)!.map(({ id }) => id))).not.toContain(menu)
+              expect(ids(was)).toEqual([quota.id])
+              expect(ids(picks)).toEqual([quota.id])
+              // Its Send on any row asks the core nothing.
+              was.say({ t: 'needs.pick', id: menu, key: 'stop' })
+              was.say({ t: 'needs.pick', id: quota.id, key: 'stop' })
+              await vi.advanceTimersByTimeAsync(0)
+              expect(core.questions.answerReviewed).not.toHaveBeenCalled()
+            })
+          })
 
         it('another question with three rows is a plain pane row, beside the quota row', async () => {
           const { port, listener } = withNeeds()
@@ -12732,11 +12778,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
 
         // One beep a need (#5494): the menu after a quota row that rang is that stop, drawn as Claude Code asks it.
-        it('the menu in the place of a quota row that rang does not ring; a separate stop after it closed rings again', async () => {
+        it('on a dial that picks, the menu in the place of a quota row that rang does not ring; a separate stop after its turn rings again', async () => {
           const { port, listener } = devices({ core: bound() })
           port.swarms(null)
           await host().listAgentSnapshot()
-          await plugged([NEEDS], async ([needs]) => {
+          await plugged([PICKS], async ([needs]) => {
             listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
             await vi.advanceTimersByTimeAsync(0)
             const quota = rows()[0].id
@@ -12748,7 +12794,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             const menu = menuRow()!.id
             await eventually(() => expect(items(framed(needs, 'needs').at(-1))!.map(({ id }) => id)).toEqual([menu]))
             expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([quota])
+            // The menu closes, and the quota row it stood for stays off this dial; the agent's next turn ends that stop.
             port.card(closed('m1'))
+            await vi.advanceTimersByTimeAsync(0)
+            await eventually(() => expect(items(framed(needs, 'needs').at(-1))).toEqual([]))
+            port.card(turnStarted())
             await vi.advanceTimersByTimeAsync(600_000)
             listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
             await vi.advanceTimersByTimeAsync(0)
@@ -12758,11 +12808,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
-        it('a menu with no quota row before it rings once', async () => {
+        it('a menu with no quota row before it rings once on a dial that picks', async () => {
           const { port } = devices({ core: bound() })
           port.swarms(null)
           await host().listAgentSnapshot()
-          await plugged([NEEDS], async ([needs]) => {
+          await plugged([PICKS], async ([needs]) => {
             // Past the settle in which a pane question heard is one asked before the dial came.
             await vi.advanceTimersByTimeAsync(6_000)
             port.card(menuAsked())
@@ -12774,13 +12824,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
-        it('a dial that says needs is told the row and its choices, and its needs.pick reaches the core once', async () => {
+        it('a dial that picks is told the row and its choices, and its needs.pick reaches the core once', async () => {
           const core = bound()
           vi.mocked(core.questions.answerReviewed).mockResolvedValue(true)
           const { port } = devices({ core })
           port.swarms(null)
-          await plugged([NEEDS], async ([dial]) => {
-            expect(framed(dial, 'welcome').at(-1)?.features).toContain('needsPick')
+          await plugged([PICKS], async ([dial]) => {
             port.card(menuAsked())
             await vi.advanceTimersByTimeAsync(0)
             const item = items(framed(dial, 'needs').at(-1))!.find(({ agentId }) => agentId === 'h1') as unknown as Record<string, unknown>

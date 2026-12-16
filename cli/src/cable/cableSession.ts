@@ -674,7 +674,8 @@ export interface CableHost {
    *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
   needsIgnore?(id: string, kind: NeedRow['kind']): boolean
   /** Send on Claude Code's usage-limit menu's row, a pane row of act `m`, with that choice (#5326): upgrade sends nothing,
-   *  stop and wait answer the menu in its pane, once. True when the pick was taken. Absent: no dial is offered it. */
+   *  stop and wait answer the menu in its pane, once. True when the pick was taken. Taken only from a dial that says
+   *  `needsPick: 'v1'`. Absent: no dial is shown the menu's row. */
   needsPick?(id: string, key: MenuKey): boolean
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
@@ -962,6 +963,10 @@ export class CableSession {
    *  question as a row with a ring and a screen of its own, so it is neither asked a card or a wait nor sent one as a
    *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
   private needs = false
+  /** `needsPick: 'v1'` beside `needs` (#5326): the dial picks a row of Claude Code's usage-limit menu and sends it
+   *  (`needs.pick`), so it is shown the menu's row in place of the quota row it stands for. A dial that does not say it,
+   *  today's Pro and Max among them, keeps the quota row as it was, and its `needs.pick` is refused. */
+  private picks = false
   private readonly needsDial = new NeedsDial()
   /** Each agent whose last turn's end this dial was told as news (turn.error, or a summary not silent), and whether it
    *  rang it, until its next turn starts: a quota stop's row told after it takes its place (quotaReplaced, #5343). The Max
@@ -1041,7 +1046,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.clockOn = false
+    this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1802,6 +1807,7 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
+        this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
@@ -1847,9 +1853,6 @@ export class CableSession {
             // its ✕ sets the row aside.
             ...(this.needs ? ['needs', 'needsText'] : []),
             ...(this.needs && this.host.needsIgnore ? ['needsIgnore'] : []),
-            // The dial sends Send on a usage-limit menu's row only when told this daemon takes it: else the row is
-            // answered on the computer, as any pane question (#5326).
-            ...(this.needs && this.host.needsPick ? ['needsPick'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -3033,7 +3036,7 @@ export class CableSession {
     await this.rowsFirst()
   }
 
-  /** Send on a usage-limit menu's row (#5326): a choice on a pane row of the last frame this dial was sent, which the host
+  /** Send on a usage-limit menu's row (#5326), from a dial that said it picks one: a choice on a pane row of the last frame this dial was sent, which the host
    *  does (an answer to the pane goes once, whichever dial sends it). Answered as ✕ is: with the dial's rows at once, taken
    *  or refused, and those refused as too fast as their second ends, from a budget of their own. The log says fixed
    *  words, never the id. */
@@ -3044,7 +3047,7 @@ export class CableSession {
       this.oweIgnores(this.needsPickAsks, now)
       return
     }
-    const taken = this.needs && typeof id === 'string' && isMenuKey(key) && this.needsDial.kind(id) === 'pane'
+    const taken = this.picks && typeof id === 'string' && isMenuKey(key) && this.needsDial.kind(id) === 'pane'
       && this.host.needsPick?.(id, key) === true
     this.logAsk(`cable: needs.pick · ${taken ? key : 'unknown'}`, now)
     await this.rowsFirst()
@@ -3960,7 +3963,8 @@ export class CableSession {
     // The greeting's own push is a kind of its own: joined to a send that waits out the greeting, its rows would go unsaid.
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
-      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced)
+      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
+        this.picks)
       if (frame) await this.send(frame)
     })
   }

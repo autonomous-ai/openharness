@@ -73,10 +73,10 @@ const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
 interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
 /** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
-function dial(greetedAt: number | undefined = 0) {
+function dial(greetedAt: number | undefined = 0, picks = false) {
   const of = new NeedsDial()
   if (greetedAt !== undefined) of.greeted(greetedAt)
-  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always)
+  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks)
   const items = (rows: NeedRow[], at = 60_000, names = who): Item[] | undefined =>
     frame(rows, at, false, names)?.items as Item[] | undefined
   /** Each row of the next frame by its id, with `r` and `t` for its ring and take. */
@@ -836,8 +836,10 @@ describe("the usage-limit menu's row (#5326)", () => {
   }
   const menu = (d = plugged()) => {
     d.needs.pane('a1', 'r1', LINE, MENU)
-    return { ...d, id: d.row().id }
+    return { ...d, id: d.needs.rows().find(({ act }) => act === 'm')!.id }
   }
+  const STOP = { line: 'Usage limit reached', host: 'harness', rings: () => true }
+  const of = (rows: NeedRow[], act: NeedRow['act']) => rows.find((row) => row.act === act)!
 
   it('is a pane row with its line, act m and its choices', () => {
     const { row } = menu()
@@ -849,14 +851,27 @@ describe("the usage-limit menu's row (#5326)", () => {
     expect(needs.rows()[0].act).toBe('')
   })
 
-  it('makes no quota row while it is up, and the agent\'s next stop is one again once it closed', () => {
+  // A dial that does not pick (today's Pro and Max) keeps today's quota row; one that picks has the menu's in its place.
+  it('is for a dial that picks alone; the quota row beside it, made as today, for a dial that does not', () => {
     const { needs } = menu()
-    expect(needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('menu')
-    expect(needs.rows().map(({ act }) => act)).toEqual(['m'])
-    // Another agent's stop is its own row.
-    expect(needs.quota('a2', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('rang')
-    needs.paneClosed('a1', 'r1')
-    expect(needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })).toBe('rang')
+    expect(needs.quota('a1', STOP)).toBe('rang')
+    expect(needs.rows().map(({ act, pick }) => [act, pick])).toEqual([['m', true], ['', false]])
+    // Another agent's stop is its own row, for every dial.
+    expect(needs.quota('a2', STOP)).toBe('rang')
+    expect(needs.rows().find(({ agentId }) => agentId === 'a2')).not.toHaveProperty('pick')
+  })
+
+  it('a quota row it took the place of stays apart from a dial that picks after the menu closed, until it goes', () => {
+    const d = plugged()
+    d.needs.quota('a1', STOP)
+    expect(d.row()).not.toHaveProperty('pick')
+    menu(d)
+    d.needs.paneClosed('a1', 'r1')
+    expect(d.needs.rows().map(({ pick }) => pick)).toEqual([false])
+    // Its agent's next turn closes it; a stop after that is a row of every dial's.
+    d.needs.quotaClosed('a1')
+    d.needs.quota('a1', STOP)
+    expect(d.row()).not.toHaveProperty('pick')
   })
 
   it('a pick of stop or wait gives what to answer, once while it is on its way, and none after', () => {
@@ -901,14 +916,14 @@ describe("the usage-limit menu's row (#5326)", () => {
   // One beep a need (#5494): the menu that takes a quota row's place is the same stop, so it keeps that row's ring.
   it("taking a quota row's place, it is new when that row was, and names it", () => {
     const d = plugged()
-    d.needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })
+    d.needs.quota('a1', STOP)
     const quota = d.row()
     d.advance(2_000)
-    const { row } = menu(d)
-    // The devices close the quota row as the menu comes.
-    d.needs.quotaClosed('a1')
-    expect(row()).toMatchObject({ act: 'm', newAt: quota.newAt, replaces: quota.id })
-    expect(row().id).not.toBe(quota.id)
+    menu(d)
+    expect(of(d.needs.rows(), 'm')).toMatchObject({ newAt: quota.newAt, replaces: quota.id })
+    expect(of(d.needs.rows(), 'm').id).not.toBe(quota.id)
+    // The quota row is as it was, for a dial that does not pick.
+    expect(of(d.needs.rows(), '')).toEqual({ ...quota, pick: false })
   })
 
   it('with no quota row before it, it is new as it comes, and names none', () => {
@@ -921,49 +936,69 @@ describe("the usage-limit menu's row (#5326)", () => {
 
   it("a quiet quota row's menu is quiet too", () => {
     const d = plugged()
-    d.needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => false })
-    const { row } = menu(d)
-    expect(row().newAt).toBeUndefined()
+    d.needs.quota('a1', { ...STOP, rings: () => false })
+    menu(d)
+    expect(of(d.needs.rows(), 'm').newAt).toBeUndefined()
   })
 
-  it('a dial that rang the quota row does not ring the menu in its place; one that did not rings it once', () => {
+  it('a dial that picks and rang the quota row does not ring the menu in its place; one that did not rings it once', () => {
     const d = plugged()
-    d.needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })
+    d.needs.quota('a1', STOP)
     const quota = d.row()
-    const rang = dial()
+    const rang = dial(0, true)
     expect(rang.marks([quota], 2_000)).toEqual([`${quota.id} r t`])
     d.advance(2_000)
     menu(d)
-    d.needs.quotaClosed('a1')
-    const [row] = d.needs.rows()
-    // Still the one need: no ring, and its screen as the quota row's was.
-    expect(rang.marks([row], 4_000)).toEqual([`${row.id} t`])
-    expect(rang.marks([row], 5_000)).toBeUndefined()
-    // A dial that never rang the quota row rings the menu, once.
-    const other = dial()
-    expect(other.marks([row], 4_000)).toEqual([`${row.id} r t`])
-    expect(other.marks([row], 5_000)).toBeUndefined()
+    const row = of(d.needs.rows(), 'm')
+    // Still the one need: no ring, and its screen as the quota row's was. The quota row is not among its rows.
+    expect(rang.marks(d.needs.rows(), 4_000)).toEqual([`${row.id} t`])
+    expect(rang.marks(d.needs.rows(), 5_000)).toBeUndefined()
+    // A dial that picks and never rang the quota row rings the menu, once.
+    const other = dial(0, true)
+    expect(other.marks(d.needs.rows(), 4_000)).toEqual([`${row.id} r t`])
+    expect(other.marks(d.needs.rows(), 5_000)).toBeUndefined()
   })
 
-  it('with no quota row before it, a dial rings it once; a separate stop after it closed rings again', () => {
+  it('a dial that does not pick has the quota row as it had it, and no menu: no new ring, no new frame', () => {
+    const d = plugged()
+    d.needs.quota('a1', STOP)
+    const old = dial()
+    const before = old.frame(d.needs.rows(), 2_000)!
+    expect(old.marks(d.needs.rows(), 3_000)).toBeUndefined()
+    d.advance(2_000)
+    menu(d)
+    expect(old.frame(d.needs.rows(), 4_000)).toBeUndefined()
+    // Asked for its rows again, it has the very same row, rung no more.
+    const again = old.frame(d.needs.rows(), 4_000, true)!
+    const fields = (items: object[], ...drop: string[]) =>
+      items.map((item) => Object.fromEntries(Object.entries(item).filter(([key]) => !drop.includes(key))))
+    expect(fields(again.items, 'ageS')).toEqual(fields(before.items, 'ageS', 'ring'))
+    // A quota stop that comes while the menu is up is its row, rung as today.
+    const fresh = dial()
+    expect(fresh.marks(d.needs.rows(), 4_000)).toEqual([`${of(d.needs.rows(), '').id} r t`])
+  })
+
+  it('with no quota row before it, a dial that picks rings it once; a separate stop after its turn rings again', () => {
     const d = plugged()
     d.advance(2_000)
     menu(d)
-    const of = dial()
+    const picks = dial(0, true)
     const [row] = d.needs.rows()
-    expect(of.marks([row], 4_000)).toEqual([`${row.id} r t`])
-    expect(of.marks([row], 5_000)).toBeUndefined()
+    expect(picks.marks([row], 4_000)).toEqual([`${row.id} r t`])
+    expect(picks.marks([row], 5_000)).toBeUndefined()
     d.needs.paneClosed('a1')
     d.advance(60_000)
-    d.needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })
+    d.needs.quota('a1', STOP)
     const [later] = d.needs.rows()
-    expect(of.marks([later], 70_000)).toEqual([`${later.id} r t`])
+    expect(picks.marks([later], 70_000)).toEqual([`${later.id} r t`])
   })
 
-  it('goes to the dial with its choices', () => {
+  it('goes to a dial that picks with its choices, and to no other', () => {
     const { needs } = menu()
-    const [item] = dial().frame(needs.rows())!.items as Array<Record<string, unknown>>
+    const [item] = dial(0, true).frame(needs.rows())!.items as Array<Record<string, unknown>>
     expect(item).toMatchObject({ act: 'm', text: LINE, opts: OPTS })
+    expect(item).not.toHaveProperty('pick')
+    expect(dial().frame(needs.rows())).toMatchObject({ total: 0, items: [] })
   })
 })
 
