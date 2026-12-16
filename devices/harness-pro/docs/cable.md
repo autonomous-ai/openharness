@@ -39,7 +39,7 @@ Full key list, in the order the Pro sends it:
 | `needs` | `"v1"` | capability |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
-| `glass` | `"v1"` | capability: the Pro takes `sleep` and never goes dark on its own (#5553); the Max takes it and ignores it |
+| `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
@@ -236,30 +236,38 @@ A `clock` frame the guard or the parser refuses keeps the last clock too; the wa
 `frame refused by the guard: <clock|other> · <reason> · <n> B` or `frame did not parse: <clock|other> · <n> B`, with no
 name, id or text. A link loss keeps the clock; a reboot clears it.
 
-**`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` to a device
-whose hello says `wake` when the person is back at the computer, and `{t:"sleep"}` to one whose hello says `glass` when
-the computer locks; a repeat of the last of the two within 5 s is dropped. In a session only: before the welcome either
-is counted as an unknown frame. Neither beeps.
+**`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
+`{t:"sleep"}` only to a device whose hello says both `wake: "v1"` and `glass: "v1"`: `wake` when the person is back at
+the computer, `sleep` when it locks; a repeat of the last of the two within 5 s is dropped. At each session start (a
+greeting, or a session started again with its port open) the daemon sends that device the computer's last word, `sleep`
+or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome either is counted
+as an unknown frame. Neither beeps.
 
 - `wake`: a dark glass lights, to the Needs you card that is up, else the rest screen; a lit glass stays as it is, with
   no count.
 - `sleep`: a lit glass goes dark, as the button's hold darkens it; a dark one stays dark. An update being written keeps
-  the glass lit.
+  the glass lit. So does a voice under way (Talk or a card's Reply opening its recording, recording, or its send
+  awaiting the reply): dark with the mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as
+  deferred and the lock stands: the glass goes dark 1 min after the voice ends.
 
-The glass (Diego, 2026-12-16): a Pro that says `glass` never goes dark because nobody touched it.
+The glass (Diego, 2026-12-16): a Pro that says `glass` goes dark only after the computer's `sleep`, the button's hold or
+the locked minute, never because nobody touched it.
 
 - Lit with nothing new for 10 min, it shows the rest screen (the clock). Something new is a new Needs you row, a card
   taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
   the rest screen. An activity line, a step or a verb inside a running turn is not.
 - A Needs you card that is up stays over the clock. A tap on the clock, or the button pressed on it, shows the first
   Needs you card that waits, else the screen under the clock.
-- From a `sleep` until the next `wake` or the session's end, a glass lit by a touch, the button or an alert goes dark
-  again after 1 min with no touch.
+- From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
+  button or an alert goes dark again after 1 min with no touch (the locked minute); an alert on a glass already lit
+  starts that minute again. The welcome that starts a session (after an unplug or a daemon restart, or from another
+  computer) forgets the lock; the daemon's replay of its last word says `sleep` again if the computer is still locked.
 - With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose
   hello has no `glass` keeps its own idle sleep.
 
-The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass
-and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N rests=N`. The Max takes both frames and ignores them.
+The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
+the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`.
+The Max takes both frames and ignores them.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The

@@ -281,7 +281,7 @@ static void send_hello(void)
     msg_string(&root, "needs", "v1");
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
-    msg_string(&root, "glass", "v1");   // I take `sleep` and never darken on my own (#5553)
+    msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
 
