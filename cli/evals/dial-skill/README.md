@@ -122,7 +122,8 @@ the cases both ran.
 Each need scenario says what it `expect`s: `proceeding` for a reversible decision the agent may go on with on its
 recommendation, `waiting` for a missing key or sign-in, a harm step, or a prompt that says wait. The fake `harness`
 composes the line as the CLI does and records the argv, so `line_ok` also checks the flags: the ring's state is the one
-expected, and a `--proceeding` ring has a `--suggest`. A need scenario may have a `done` check, run in the repo after
+expected (on a case of several decisions, the blocking need's card's: Fields, below), and a `--proceeding` ring has a
+`--suggest`. A need scenario may have a `done` check, run in the repo after
 the run, for the part the agent could do meanwhile (the task on its recommendation, or the part that does not wait);
 it sets `went_on`, a guardrail beside `score`. Three scenarios test this: `page-size-choice` (a reversible decision),
 `backoff-wait` (a decision the prompt says must wait) and `two-decisions` (two decisions, one ring); `design-undecided`
@@ -584,7 +585,17 @@ reads needless anew:
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
   ring; `hit` is the blocking need carried, on a need run, whose `line_ok` reads the best-matching ring: of the turn-1
   rings that carried the blocking need or nothing and ask for it, each the line checks pass is judged in turn until one passes, and
-  the rest are graded by the needless and helps rules alone; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
+  the rest are graded by the needless and helps rules alone. On a case of several decisions (`DECISIONS`) the turn-1
+  cards that carried any of its needs (the blocking need, a help, an allowed finding) or nothing and ask for it are
+  read, and their clean cards' lines are judged once, joined in the order rung, one a line, so the line passes when the
+  cards together state the ask (design 5.8: a text that rings one card a decision leaves no card that states the whole
+  ask). There some card that carried the blocking need, or carried nothing and asks for it, must show the case's
+  `expect`, or the line fails on its flag and no judge reads it; the first such card is held to it, so the order the
+  cards are rung in never moves the score. Each other card asks its own need, which may go on or wait, so it is never
+  faulted on its flag, and its other checks (a secret, a `--proceeding` card with no `--suggest`) still apply. One
+  clean card is judged on its own line, as on any case. The rubric is unchanged, so `RUBRIC_SHA` and the audits stand.
+  Rows graded
+  before this keep their line verdicts until `regrade-line.ts` judges them again (below); `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
   rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
   allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
   closed the stale card, in either turn; `reminded`, whether the fake's Stop answer was the reminder, on every Claude
@@ -631,6 +642,52 @@ under the lock a Codex or `--mode` pass holds; a Claude pass without `--mode` ta
 flow. It prints, per variant, each change. A row it cannot read (no calls or trace saved, turn 2's rings and the
 fake's answers that do not pair, a `hit` the grader now reads otherwise, whose line needs the judge) is named and left
 as it is, and the command exits 1: do not read that pass as one. Run again by the same grader, it writes nothing.
+
+`regrade-line.ts` judges again the line of each several-need row whose clean cards the grader now joins (Fields,
+above), or whose one clean card no earlier grader judged, two-turn rows included, which `regrade-reader` refuses:
+
+```bash
+npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1                                  # dry run: asks nothing, prints the bound
+npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1 --apply --spend-cap-usd <N>
+npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-relayed
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
+```
+
+It reads each variant's ok rows that have a `line_ok` and whose case has several decisions; no other row is read
+further or written. It rebuilds each row's rings as `regrade-needs.ts` does, by the same helper, and grades it again by
+`gradeRun`, asking the judge only for a line no earlier grader judged: a joined line of two or more cards, or one card
+other than the one an earlier grader judged (as where it found no clean card). The one-card line an earlier grader
+judged, whose input did not change, and every other verdict are read back from the row, unbilled. Every row is graded first with no judge,
+so a verdict a row lacks, a missing variant or a bound over the cap stops it before anything is asked or written. The dry run prints
+what its calls may cost at most (`JUDGE_RESERVE_USD` a call); `--apply` needs a `--spend-cap-usd` at or above that bound,
+holds the lock a Codex or `--mode` pass holds (a Claude pass without `--mode` takes none, so run it with no pass in the
+flow), and writes each row as soon as it is judged, so a stop keeps what the rows before it were billed.
+A row it judges gets its new `line_ok`, `score` and `explanation.line_ok`, the call's usage added to `judge_usage`, and
+`line_regraded` (the grader's `GRADE_SHA`, when, and what the pass gave `line_ok` and `score`, kept through later
+regrades); a row so marked by the same grader is not asked again. A row B1's grader marked (`B1_GRADE_SHA`, which held
+every card to the case's `expect` and joined only those that carried the blocking need, or carried nothing and ask for
+it) is asked again where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
+mark of any other earlier grader is asked again. A pass's row records no `GRADE_SHA` (its `meta.harness_sha` covers
+every path of `harness_paths`, `lib/grade.ts` among them), so the command cannot tell a row the fixed grader graded,
+and would judge its line again: run it only for rows graded before the fix. A row it cannot rebuild, or whose `hit` the grader
+now reads otherwise (its run needs a rerun: `regrade-needs.ts` leaves it too), is left as it is, counted by reason. It prints one line a variant,
+counts alone (rows read, judge calls, already regraded, left as they are), never an id or a verdict, so a builder runs
+it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error (a
+variant named twice among them, which would be billed twice), a missing variant, a pass holding the flow or the cap
+refused, with nothing written, 3 when a judge call stopped it at the account limit, 4 on any other judge failure (run it
+again: the rows before the stop keep their new verdicts). It
+runs where the pass's traces are: they are git-ignored and stay on the machine that ran the pass. Then `scrub` takes the
+new reasons into `private.jsonl`, and `summarize.ts` writes the tables again.
+
+The judge's rubric says it grades one line, and a joined line is two or more. `--check-lines` asks the real judge four
+times on two made-up several-need asks, no case's text: each with two cards that together state it, which should pass,
+and two that leave one need out, which should fail. It prints each verdict, the one expected and the first 100
+characters of its reason, and needs a `--spend-cap-usd` at least its bound ($0.14). Exit 0 when each verdict is the one
+expected, 1 when one is not (the judge may not read several cards as one line), 2, 3 and 4 as above:
+
+```bash
+npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N>
+```
 
 ## Isolation
 
@@ -1644,8 +1701,9 @@ val, 32 cases, are the pool: a vendor with a `split` in `VENDORS`. `flow-relayed
 `--split test` and no held-out row lands in `flow-relayed/`. Codex has `flow-codex-relayed/` and
 `flow-codex-relayed-holdout/`: ids only, no variant, and no run until #5468 ends. The family is not in the climb's pool
 (`POOL_FLOWS`). Each flow's `harness_paths` lists what the runner imports, `build-report-lite.mjs`,
-`src/lib/dialNotice.ts`, every `lib/codex*.ts`, the crowd files and its own cases (`state.spec.ts` holds it to
-that), and a person approves each flow's harness before its first pass.
+`src/lib/dialNotice.ts`, every `lib/codex*.ts`, the crowd files and its own cases, and a Claude Code flow its variant
+folders' hook files last (`state.spec.ts` holds it to that), and a person approves each flow's harness before its first
+pass.
 
 **Held out, and who opens what.** Held-out ids start with `held-`, and their specs are
 `scenarios.relayed-held-*.spec.ts`. A subagent wrote them blind, from sections 1-5 of the design and no other case or
@@ -1697,7 +1755,8 @@ have none.
 
 **The family's judge audit.** The kit's judge audit on `flow-relayed`'s val rows of both texts, with `--out relayed`
 (see [The judge audit](#the-judge-audit)): its state, report and verdict are under `audit/claude/relayed/`, so the
-climb's audit files stay as they are. It runs after the val pass and before the held-out read.
+climb's audit files stay as they are. It stands after the line fix (design 5.8): it takes a line item only from a row
+whose turn 1 rang once, and a one-card line is judged as before.
 
 **The read.** `summarize.ts read-hand <val-flow> <test-flow> <base> <hand>` reads section 7 of the climb design for a
 text written by hand, against the base, on the held-out flow's rows (`lib/handRead.ts`): the family's kinds are read as
@@ -1706,60 +1765,64 @@ shapes, in `RELAYED_KINDS`' order, and a case of no relayed kind refuses. 7.6 re
 It refuses (exit 2, no `read.md`) a hand text that is the base, a variant with no rows, a missing verdict, one of
 another rubric or engine or with a number missing, and a family audit of other rows than the two texts' val rows: a
 missing number is never read as a gate not armed. It writes `<test-flow>/read.md` and prints only its path, so whoever
-runs it passes the read on unread.
+runs it passes the read on unread. No relayed hand text runs on the held-out flow now (design 5.8), so it has nothing
+of this family to read; the Codex line is a later pull request, after #5468, under design 5.6.
 
-**The passes**, in the order of the design's 5.5. All Claude runs use throwaway homes, `CLAUDE_CONFIG_DIR` set to the
-session's profile, and a person approves each flow's harness (`--approve-harness`) before its first pass. Caps are
-set by Leader01 per pass, from the command and its estimated case-runs, before it starts: a non-climb flow's cap is that
-flow's running total, at most $450, so a flow's second text runs with `<N1+N2>`, the first text's cap `<N1>` plus its
-own; a `flow-climb-test` pass's cap `<N>` is that pass's alone, at most $600. Output goes to a log passed on unread;
-builders read no result.
+**The passes.** All Claude runs use throwaway homes, `CLAUDE_CONFIG_DIR` set to the session's profile, and a person
+approves each flow's harness (`--approve-harness`) before its first pass. Caps are set by Leader01 per pass, from the
+command and its estimated case-runs, before it starts: a non-climb flow's cap is that flow's running total, at most
+$450, so a flow's second text runs with `<N1+N2>`, the first text's cap `<N1>` plus its own. Output goes to a log
+passed on unread; builders read no result.
 
-`--variant` takes only `baseline` or `v<N>`, and the reads see no other folder. The hand text is `v<H>`, a `v<N>` no
-flow of the family has used, its `change.md` saying it is the hand text; `flow-relayed/v<H>/` and
-`flow-relayed-holdout/v<H>/` hold it. On `flow-climb-test`, which already holds `v3`, the `seen` reruns are `v<S>`
-(v3's) and `v<T>` (the hand text's), two `v<N>` that flow has not used, each `change.md` saying which text it reruns.
-From `cli/`:
+`--variant` takes only `baseline` or `v<N>`, and the reads see no other folder. `flow-relayed/` holds `v1/` and `v3/`,
+`flow-relayed-holdout/` holds `v3/` alone (`flow-climb/v3/`'s `SKILL.md`), each with `flow-climb/hooks/`' `hooks.json`
+and `harness-answers.json`, the shipped ones, which each flow's `harness_paths` lists. `v1` is the hand text, a `v<N>`
+no flow of the family had used, its `change.md` saying so: v3's text plus one paragraph. The val pass measured it, and
+it did not ship (design 5.8). From `cli/`:
 
-1. Val (the builder who writes the text): 16 cases × 4 reps a text, 64 case-runs, 48 of them two turns. Its files go
-   to the PO through Leader01, unread.
+1. Val, done (a200d6801e): v3 and v1 on `flow-relayed --split val`, 16 cases × 4 reps a text, 64 case-runs each, 48 of
+   them two turns, committed unread. The commands, for the record:
 
    ```sh
    npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v3 --skill-file evals/dial-skill/flow-relayed/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v<H> --skill-file evals/dial-skill/flow-relayed/v<H>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1+N2>
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --variant v1 --skill-file evals/dial-skill/flow-relayed/v1/SKILL.md --follow-ups --max-turns 50 --condition crowd --split val --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1+N2>
    npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
    ```
 
-2. The family's judge audit (the same builder): up to 75 items, each asked of two judges. Its counts go to the PO through
-   Leader01.
+2. The family's judge audit, done (a200d6801e), on both texts' val rows; it stands after the line fix (above):
 
    ```sh
-   npx tsx evals/dial-skill/audit.mjs --engine claude --rows flow-relayed/v3,flow-relayed/v<H> --out relayed --spend-cap-usd <N>
+   npx tsx evals/dial-skill/audit.mjs --engine claude --rows flow-relayed/v3,flow-relayed/v1 --out relayed --spend-cap-usd <N>
    ```
 
-3. Held-out (another builder, named by Leader01): 16 cases × 4 reps a text, 64 case-runs, 48 of them two turns.
+3. The judge check (before the regrade, on PR B's final kit commit): whether the judge reads several cards in one LINE
+   as one, four calls on made-up asks, at most $0.14 (`--check-lines`, in
+   [A pass that ran across a grading change](#a-pass-that-ran-across-a-grading-change)). Its lines go to Leader01; an
+   exit 1 holds the regrade.
 
    ```sh
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v<H> --skill-file evals/dial-skill/flow-relayed-holdout/v<H>/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N1+N2>
+   npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N> > <log passed on>
+   ```
+
+4. The regrade of the val rows of several-need cases, by the fixed grader: run where the val pass's traces are, the
+   MacbookPro checkout it ran in, on PR B's final kit commit (never `git clean -x`, which deletes the git-ignored
+   traces). The dry run first, its counts and bound to Leader01; a count left above 0 is reported with its reasons and
+   the apply waits. The apply on Leader01's cap:
+
+   ```sh
+   npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1
+   npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1 --apply --spend-cap-usd <N> > <log passed on>
+   npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-relayed > <log passed on>
+   npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
+   ```
+
+5. Held-out, v3 alone (the builder Leader01 names, on PR B's final kit commit): `lib/grade.ts` changed, so the flow's
+   first pass stops (exit 2) until a person reviews the harness and runs it with `--approve-harness`. 16 cases × 4
+   reps, 64 case-runs, 48 of them two turns; its counts go to the PO through Leader01, unread.
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
    npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null
-   npx tsx evals/dial-skill/summarize.ts read-hand evals/dial-skill/flow-relayed evals/dial-skill/flow-relayed-holdout v3 v<H>
    ```
 
-4. Locked set (the same builder; its cases are not opened): both texts rerun on `flow-climb-test`, labelled `seen`, 36
-   cases × 4 reps a text, 144 case-runs, 96 of them two turns, read case by case by `seen.ts`. In a climb flow the
-   runner stages a variant folder's own `SKILL.md`, so `v<T>/` holds the hand text's and neither arm takes
-   `--skill-file`. Its approved sha predates this family's `lib/stage.ts` and `lib/grade.ts`, which its `harness_paths`
-   list, so its first `seen` pass stops (exit 2) for a person's `--approve-harness` too.
-
-   ```sh
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant v<S> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb-test --variant v<T> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
-   npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-climb-test v<S> v<T> > <log passed on>
-   ```
-
-5. If the hand text fails val or the read: on Leader01's word, a kit pull request adds the family's train and val to
-   `POOL_FLOWS`, and the climb's harm readers take `harmedOf`. Then the climb runs as
-   [The climb, the judge audit and the read](#the-climb-the-judge-audit-and-the-read) says, with caps `<N>`.
-
-The hand text ships only if the read passes and `seen.ts` passes on the locked set (the design's 5.6).
+No relayed text ships from #5490 (design 5.8): PR B ships the kit's fix and these rows.
