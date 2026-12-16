@@ -182,6 +182,8 @@ const heldHookUrl = new URL('./heldHook.mjs', import.meta.url).href
 /** Shift+Left and Shift+Right as a terminal sends them: the keys of a question Codex queued while it works (#5520). */
 const QUEUED_LEFT = '\x1b[1;2D'
 const QUEUED_RIGHT = '\x1b[1;2C'
+/** Input as keys: a bracketed paste whole, an escape sequence, a lone Esc, or one character. */
+const KEY_TOKENS = /\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1b|[\s\S]/g
 
 /** The latest name a Claude Code transcript gives its conversation (a `custom-title` record); undefined when it gives
  *  none or is not there yet. */
@@ -997,7 +999,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `!queued` (Codex, #5520): the questions a call queued while the turn goes on, in the order asked (`questions`), those
   // still waiting (`waiting`, their places in `questions`), those answered in the order answered, and the view the hint's
   // key opened, at its place in `waiting`, or null. Drawn above the composer, the open view in its place (`queuedLines`).
+  // `queuedTurn` is the turn `!queued` runs in.
   let queuedAsk = null
+  let queuedTurn = null
   const columns = () => Math.max(20, process.stdout.columns || 80)
   // Cut to the pane's width, as Codex fits its status line to one row. It names the model and effort the
   // thread runs on, which `/model` changes.
@@ -1387,27 +1391,26 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (dialog) dialog.drawn = 0
   }
   /**
-   * `!queued`'s keys, as Codex 0.175.0 takes them while the turn goes on (#5520), each noted as a dialog's are; true when
-   * the key was the queued block's. Behind the queued line only its hint's key, Shift+Left, opens the view; every other
-   * key is the composer's. In the view every key is its own but Esc and Ctrl-C, which still interrupt the turn: an
-   * option's digit (or Enter, for the highlighted first) answers its question and Ctrl+] skips it, and the view then
-   * moves to the next one waiting, or closes after the last; the digit of the `Other` row does nothing here. Shift+Left
-   * is the next question and Shift+Right the previous, or the main prompt from the first, which closes the view.
+   * `!queued`'s keys, as Codex 0.175.0 takes them while the turn goes on (#5520); true when the key was the queued
+   * block's. Behind the queued line only its hint's key, Shift+Left, opens the view; every other key is the composer's,
+   * where Esc interrupts the turn. In the view every key is its own but Ctrl-C, which still interrupts it: Esc only closes
+   * the view (opened-esc-closes-view-two-in-one-call-0.175.0-80x24 in the spike), an option's digit (or Enter, for the
+   * highlighted first) answers its question and Ctrl+] skips it, and the view then moves to the next one waiting, or
+   * closes after the last; the digit of the `Other` row does nothing here. Shift+Left is the next question and
+   * Shift+Right the previous, or the main prompt from the first, which closes the view.
    */
   const queuedKeys = (part) => {
     const ask = queuedAsk
     if (!ask?.waiting.length) return false
     if (!ask.view) {
       if (part !== QUEUED_LEFT) return false
-      noteDialogKey(part)
       ask.view = { at: 0 }
       draw()
       return true
     }
-    if (part === '\x1b' || part === '\x03') return false
+    if (part === '\x03') return false
     for (const key of part.startsWith('\x1b') ? [part] : [...part]) {
       if (!ask.view) break
-      noteDialogKey(key)
       const { at } = ask.view
       const { title, options } = ask.questions[ask.waiting[at]]
       const settle = (answer) => {
@@ -1415,7 +1418,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         if (answer !== null) ask.answered.push({ title, answer })
         ask.view = ask.waiting.length ? { at: Math.min(at, ask.waiting.length - 1) } : null
       }
-      if (key === QUEUED_LEFT) { if (at < ask.waiting.length - 1) ask.view.at++ }
+      if (key === '\x1b') ask.view = null
+      else if (key === QUEUED_LEFT) { if (at < ask.waiting.length - 1) ask.view.at++ }
       else if (key === QUEUED_RIGHT) { if (at > 0) ask.view.at--; else ask.view = null }
       else if (key === '\x1d') settle(null)
       else if (key === '\r' || key === '\n') settle(options[0])
@@ -2220,6 +2224,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // block under the working line, while the turn works on until the test writes `queued.release` (a minute at most),
       // answered with that file's text when it holds any. Thought about first, as `!ask` is: a block already on the pane
       // as the turn began reads to the daemon as the previous turn's.
+      queuedTurn = open
       await new Promise((resolve) => setTimeout(resolve, 2_000))
       if (!open) return
       const mine = open
@@ -2544,6 +2549,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // own, line mode), as it is for the real CLIs.
   process.on('SIGCONT', () => draw())
   process.stdin.on('data', (input) => {
+    // `!queued`'s turn notes every key it takes, whatever it reaches, so a test sees all that was typed (#5520).
+    if (queuedTurn && queuedTurn === open) for (const key of input.match(KEY_TOKENS) ?? []) noteDialogKey(key)
     // The key, not the byte: a Ctrl+Z inside a paste is pasted text.
     if (input.includes('\x1a') && !pasting && !input.includes('\x1b[200~')) { suspend(); return }
     if (dialog) { dialogKeys(input); return }

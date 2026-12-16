@@ -119,7 +119,7 @@ describe('a question Codex queued while it works (#5520)', () => {
   }
   type Setup = Awaited<ReturnType<typeof fresh>>
 
-  /** Every key the fake Codex took while its queued line or its view was up, whoever typed it. */
+  /** Every key the fake Codex took in its `!queued` turn, whoever typed it and whatever it reached. */
   const keys = (d: IsolatedDaemon): string[] => {
     const file = join(d.engineConfig.root, 'question-keys-codex')
     return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
