@@ -54,9 +54,10 @@ The change fails, even if it works, when:
 - **Devices process only** (`cli/src/cable/hosts/observed.ts`, the observed source). The core hands outside-agent
   events on and keeps nothing (`core/observedHook.ts`); this change adds nothing there.
 - **The match is exact against what the hook already sends.** The plugin's hook posts the prompt's one-line summary
-  (`deviceClaude/asked.ts` `askedSummary`: for Bash, the command's first line with text, its keys masked, cut to 200
-  bytes). The daemon takes the command out of the child's command line by the engine's own wrapper form, computes the
-  same summary from it, and compares the two for equality. No new field crosses the core.
+  (`lib/askedSummary.ts` `askedSummary`, which the hook client and the devices share: for Bash, the command's first line
+  with text, its keys masked, cut to 200 bytes). The daemon takes the command out of the child's command line by the
+  engine's own wrapper form, computes the same summary from it, and compares the two for equality. No new field crosses
+  the core.
 - **Only a whole summary can clear by process** (Builder04's call, from the anti-goal). A summary is the whole command
   only when the command is one line, holds no masked key and was not cut. A summary that ends in ` …` (more lines), holds
   a mask, or reaches the 200-byte cut stands for more than one command, so its wait stays with the transcript. Then
