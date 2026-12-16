@@ -88,6 +88,49 @@ setInterval(() => {}, 1 << 30)`
     expect(said).toContain(`[e2e reaper] ended 1 processes that still named ${dir} or ran in it`)
   })
 
+  const state = (pid: number) => spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
+  /**
+   * A process group of its own, as a daemon's master leads one, whose leader started, in a group of its own, a parent
+   * that names nothing and never reaps its child: Node reaps only on its event loop, and Atomics.wait holds that loop
+   * until afterEach ends the parent, 60 s at most. The child's command line names [named]. The group as the worker tells
+   * the reaper it, and the child's pid, once it runs its own command line.
+   */
+  const neverReaped = async (named: string): Promise<{ line: object; child: number }> => {
+    const parent = `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)', process.env.NAMED], { stdio: 'ignore' })
+require('node:fs').writeSync(1, process.pid + ' ' + child.pid + '\\n')
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)`
+    const leader = spawn(process.execPath, ['-e', `require('node:child_process').spawn(process.execPath, ['-e', process.env.PARENT], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] })
+setInterval(() => {}, 1 << 30)`], { stdio: ['ignore', 'pipe', 'ignore'], detached: true, env: { ...process.env, PARENT: parent, NAMED: named } })
+    started.push(leader)
+    const [said] = await once(createInterface({ input: leader.stdout! }), 'line') as [string]
+    const [parentPid, child] = said.split(' ').map(Number) as [number, number]
+    for (const [pid, start] of startTimes([parentPid, child])) detached.set(pid, start)
+    // Until it runs its own command line: a process not yet past its exec still shows its parent's.
+    await expect.poll(() => commandLines([child]).get(child) ?? '', { timeout: 10_000 }).toContain(named)
+    return { line: { group: leader.pid }, child }
+  }
+
+  // The Codex hook trust workflow's container has no init, and its pid 1, the npx that runs vitest, never reaps an
+  // orphan: a process the reaper killed stays a zombie, which still answers kill -0 (#5584).
+  it('counts a zombie it killed in a root as ended', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'htmux-')))
+    folders.push(dir)
+    const { line, child } = await neverReaped(join(dir, 'bin', 'codex'))
+    const said = await reaped([line, { tmux: join(dir, 'no-server'), root: dir }])
+    expect(said).toContain(`[e2e reaper] ended 1 processes that still named ${dir} or ran in it`)
+    // Still a zombie once the reaper has exited: only a zombie counted as ended leaves no line.
+    expect(state(child)).toMatch(/^Z/)
+    expect(said).not.toContain('outlived SIGKILL')
+  })
+
+  it('counts a zombie it killed of what the harness noted it started as ended', async () => {
+    const { line, child } = await neverReaped('noted')
+    const said = await reaped([line, { own: child, started: startTimes([child]).get(child) }])
+    expect(said).toContain('[e2e reaper] the test worker ended with 1 processes it started, or theirs, still running: SIGKILL')
+    expect(state(child)).toMatch(/^Z/)
+    expect(said).not.toContain('outlived SIGKILL')
+  })
+
   /** A stand-in for `codex app-server --managed-daemon`, as it starts: detached by a launcher that writes its pid file at
    *  [file] and exits. Its pid, once it runs its own command line. */
   const standIn = async (file: string): Promise<number> => {
