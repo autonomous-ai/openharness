@@ -1030,11 +1030,23 @@ export class QuestionWatcher {
     // The last turn's end read is the last turn's: this turn owns its question now (readAtTurnEnd).
     this.cancelTurnEndRead(sessionId)
     if (!this.watch(sessionId)) return
-    // A turn that starts in the batch whose end holds its queued questions takes them on (#5520, stop says why), and
-    // says the row again now, in the batch, before the recaps tell this start: the devices keep a queued row through a
-    // turn's start only when it is said again (services/devices.ts), so one a lost close left open, which no core says
-    // again (a core that went), goes at the next start (core review M1). The oldest kept, as a tick would.
-    if (this.ending.delete(sessionId)) this.sayQueued(sessionId, this.queued.get(sessionId)!.questions[0])
+    // A turn that starts in the batch whose end holds its queued questions takes them on (#5520, stop says why)...
+    this.ending.delete(sessionId)
+    // ...and says the row again now, in the batch, before the recaps tell this start. So does a start told while
+    // watching (the open turn's start told again at a re-attach, core/transcripts/attach.ts `resumed`): the devices are
+    // told it too.
+    this.sayHeld(sessionId)
+  }
+
+  /**
+   * Says the queued row held again, at a turn's start, before the recaps tell that start (the funnel starts the watcher
+   * first): the devices keep a queued row through a turn's start only when it is said again (services/devices.ts), so
+   * one a lost close left open, which no core says again (a core that went), goes at the next start (core review M1).
+   * The oldest kept, as a tick would. None when no queued row is held, or its questions went (the session forgotten).
+   */
+  private sayHeld(sessionId: string): void {
+    const next = this.queued.get(sessionId)?.questions[0]
+    if (next && this.lastId.get(sessionId)?.startsWith(QUEUED_ID)) this.sayQueued(sessionId, next)
   }
 
   /**
