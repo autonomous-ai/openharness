@@ -1,6 +1,6 @@
 import type { QuestionRow } from './screen.js'
 
-/** The keys that open and leave Codex's view of questions queued while it works (#5520). */
+/** The keys that open and leave an engine's view of questions queued while its turn goes on (#5520). */
 export type QueuedKey = 'S-Left' | 'S-Right'
 
 /** One step already matched to the user's answer by core. No pending answers or terminal identity. */

@@ -702,10 +702,10 @@ export class AskQuestionController {
 
     // 4. Taken, judged against the view read just before the digit:
     //    (a) its title joined those waiting to be submitted, counted, as two calls can ask the same thing;
-    //    (b) it went to the model at once, as 0.174.0 did on Windows: the view moved on to another question with its count
-    //        fallen (moving between the questions keeps the count, and a view left on one reads like a lone one), or it
-    //        closed, as after the last answer, with no queued line or message back, read so twice in a row so a repaint is
-    //        not taken for it.
+    //    (b) it went to the model at once, as the captures show of one version: the view moved on to another question
+    //        with its count fallen (moving between the questions keeps the count, and a view left on one reads like a lone
+    //        one), or it closed, as after the last answer, with no queued line or message back, read so twice in a row so
+    //        a repaint is not taken for it.
     //    Else, after two more reads, the stopping drive's STUCK, and the pane decides the row from then on.
     const titled = (titles: readonly string[]) => titles.filter((title) => sameTitle(title, asked.question)).length
     const waiting = titled(opened.submitted)
