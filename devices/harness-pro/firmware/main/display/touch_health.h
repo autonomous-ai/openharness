@@ -15,6 +15,11 @@
 // The touch loop not seen to pass for this long is silent: told by another task once, since it cannot tell itself.
 // Far above a pass's worst (a reopen: the strap's 70 ms and two 50 ms probes), far below a person's patience.
 #define TOUCH_SILENT_MS 2000
+// A controller closed for failed reads opens again after TOUCH_REOPEN_US the first time, then every TOUCH_RETRY_US
+// until a read works. Each reopen clears the shared bus, which may cut the codec's transfer in flight: one that answers
+// the probe but fails every read must not do that ten times a second.
+#define TOUCH_REOPEN_US 100000
+#define TOUCH_RETRY_US 5000000
 
 typedef struct {
     uint32_t reads;          // gt911_read calls
@@ -27,6 +32,9 @@ typedef struct {
 void touch_health_read(esp_err_t err, uint32_t took_ms, uint32_t now_ms);
 // Safe from any task.
 void touch_health_stats(touch_health_stats_t *out);
+// How long a controller just closed for failed reads stays closed. reopened: it was closed for failed reads before,
+// and no read has worked since.
+int64_t touch_health_reopen_us(bool reopened);
 // The touch loop, at each pass.
 void touch_health_pass(uint32_t now_ms);
 // Another task (the heartbeat), now and then: a loop silent past TOUCH_SILENT_MS is told once, and once when it passes

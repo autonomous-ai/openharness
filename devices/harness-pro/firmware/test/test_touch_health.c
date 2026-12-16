@@ -94,6 +94,13 @@ int main(void)
     touch_health_pass(201000);
     touch_health_watch(201020);
     assert(s_line_count == 2);
+
+    // A controller closed for failed reads opens again soon once, then every TOUCH_RETRY_US until a read works: each
+    // reopen clears the shared bus, and one that answers the probe but fails every read must not cut the codec's
+    // transfers ten times a second.
+    assert(touch_health_reopen_us(false) == TOUCH_REOPEN_US);
+    assert(touch_health_reopen_us(true) == TOUCH_RETRY_US);
+    assert(TOUCH_REOPEN_US <= 100000 && TOUCH_RETRY_US >= 5000000);
     printf("test_touch_health: ok\n");
     return 0;
 }

@@ -63,3 +63,5 @@ void touch_health_stats(touch_health_stats_t *out)
     out->read_max_ms = atomic_load(&s_read_max_ms);
     out->stuck = atomic_load(&s_stuck);
 }
+
+int64_t touch_health_reopen_us(bool reopened) { return reopened ? TOUCH_RETRY_US : TOUCH_REOPEN_US; }

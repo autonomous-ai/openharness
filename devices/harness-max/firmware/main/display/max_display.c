@@ -51,8 +51,6 @@ _Static_assert(MAX_GLASS_W == MAX_LCD_V_RES && MAX_GLASS_H == MAX_LCD_H_RES, "th
 #define CACHE_LINE 64
 #define FB_BYTES ((size_t)MAX_LCD_H_RES * MAX_LCD_V_RES * sizeof(uint16_t))
 #define COPIED_MS 250
-#define TOUCH_RETRY_US 5000000
-#define TOUCH_REOPEN_US 100000
 
 static esp_lcd_panel_handle_t s_panel;
 static uint16_t              *s_fb;
@@ -248,9 +246,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     if (err != ESP_OK) {
         if (++errors >= TOUCH_STUCK_AFTER) {
             touch_close();
-            // A controller that answers the probe but fails every read would otherwise be reopened ten times a second:
-            // one quick reopen, then one every 5 s until a read works.
-            s_touch_retry_at = esp_timer_get_time() + (reopened ? TOUCH_RETRY_US : TOUCH_REOPEN_US);
+            s_touch_retry_at = esp_timer_get_time() + touch_health_reopen_us(reopened);
             reopened = true;
             errors = 0;
         }

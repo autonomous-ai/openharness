@@ -69,7 +69,7 @@ void pro_display_init(void)
 
     if (!touch_ctrl_open(&s_touch, false)) {
         s_touch = NULL;
-        s_touch_retry_at = esp_timer_get_time() + 5000000;
+        s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
         ESP_LOGW(TAG, "touch not up; pro_touch_read() will retry");
     }
     ESP_LOGI(TAG, "%dx%d glass up", PRO_DISPLAY_PX, PRO_DISPLAY_PX);
@@ -97,7 +97,8 @@ void pro_panel_wait(void)
 }
 
 /* The GT911 is polled, not interrupt driven. After TOUCH_STUCK_AFTER failed reads in a row the controller is closed
- * and reopened: a wedged one does not recover by itself. The reopen first clears the bus (IDF's nine-clock clear, which
+ * and reopened, soon once and then every 5 s until a read works (touch_health_reopen_us): a wedged one does not
+ * recover by itself. The reopen first clears the bus (IDF's nine-clock clear, which
  * frees a device holding SDA, #5471), then redoes the strap, whose reset pulse frees a GT911 holding it. The bus
  * clear takes no bus lock and may cut a codec's transfer in flight, which that driver answers as a failed one; it runs
  * only once the bus already fails, at the reopen's cadence. */
@@ -106,7 +107,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     static unsigned errors;
     if (!s_touch) {
         if (esp_timer_get_time() < s_touch_retry_at) return PRO_TOUCH_NONE;
-        s_touch_retry_at = esp_timer_get_time() + 5000000;
+        s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
         touch_health_stats_t health;
         touch_health_stats(&health);
         if (s_touch_failed) i2c_master_bus_reset(board_i2c_get());
@@ -125,8 +126,8 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
         if (++errors >= TOUCH_STUCK_AFTER) {
             i2c_master_bus_rm_device(s_touch);
             s_touch = NULL;
+            s_touch_retry_at = esp_timer_get_time() + touch_health_reopen_us(s_touch_failed);
             s_touch_failed = true;
-            s_touch_retry_at = esp_timer_get_time() + 100000;
             errors = 0;
         }
         return PRO_TOUCH_ERROR;
