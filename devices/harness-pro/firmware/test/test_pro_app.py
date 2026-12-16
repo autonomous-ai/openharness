@@ -3238,6 +3238,47 @@ static void button_on_the_clock_shows_the_waiting_card(void) {
     CHECK(U.nav.depth == depth && top() == POD_V_AGENT && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a1"));
 }
 
+// An alert or a card taking the screen ends the rest screen under the lock that brings it (#5553), at its frame or at
+// the tick that lets a held card take the screen: a touch that takes the lock the moment it is free never lands on a
+// clock still flagged over the card or the alert.
+static bool RESTING_AFTER;
+static void note_resting(void) { RESTING_AFTER = pod_ui_resting(&U); }
+static void alert_ends_the_rest_screen_under_its_lock(void) {
+    int ended = 0;
+    // A card that takes the screen at its frame.
+    card_setup();
+    rest_on();
+    ROW.take = true;
+    AFTER_GIVE = note_resting;
+    pro_app_needs(&ROW, 1, 1);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "card: the clock outlived its lock\n");
+    else ended++;
+    // An alert.
+    notif_setup();
+    rest_on();
+    AFTER_GIVE = note_resting;
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && BEEPS == 1 && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "alert: the clock outlived its lock\n");
+    else ended++;
+    // A card held back by a touch under 2 s old, which takes the screen at the tick that clears it.
+    card_setup();
+    rest_on();
+    U.touched = true;
+    U.last_touch_ms = now;
+    ROW.take = true;
+    pro_app_needs(&ROW, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
+    now += HT_NEEDS_QUIET_MS;
+    AFTER_GIVE = note_resting;
+    pro_app_tick();
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "held card: the clock outlived its lock\n");
+    else ended++;
+    CHECK(ended == 3);
+}
+
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
 // for POD_LOCKED_AWAKE_MS it goes dark again, counted as locked; a touch meanwhile starts the minute again. Unlocked, or
 // once the session ended, it never goes dark on its own.
@@ -4170,6 +4211,7 @@ int main(int argc, char **argv) {
         {"each_change_starts_the_ten_minutes_again", each_change_starts_the_ten_minutes_again},
         {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
         {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
+        {"alert_ends_the_rest_screen_under_its_lock", alert_ends_the_rest_screen_under_its_lock},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
