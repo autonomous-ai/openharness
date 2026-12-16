@@ -200,7 +200,7 @@ describe('Harness for agents, end to end', () => {
   })
 
   // `harness wait` follows the harness it waits on by what the daemon pushes when it changes (core/toolWatches.ts), and
-  // looks once a minute while it works, not every 3 s (docs/design/2026-11-12-hachi.md, "push, not poll"). The count is
+  // looks once a minute while it works, not every 3 s: push, not poll. The count is
   // what the pull request reports as requests per waiting agent per minute.
   it('an agent\'s wait hears its harness\'s turn end as it is pushed, and asks the daemon nothing every 3 s', async () => {
     const { d } = await signedIn({ agents_start_agents: true }, { env: { LOG_FRAMES: 'true' } })

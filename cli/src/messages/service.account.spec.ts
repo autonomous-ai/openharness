@@ -767,7 +767,7 @@ describe('the log under both ends\' tabs (the spec\'s section 3, "The log")', ()
     // docs is in no tab of the account; its computer names builder's tab, one this computer keeps for its own words, and
     // one no tab has.
     const t = setup({ machineId: 'm2' })
-    for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'hachi'], ['m0000a04', 'f'.repeat(32)]]) {
+    for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'told'], ['m0000a04', 'f'.repeat(32)]]) {
       const message = handed({ id, tabId, from: { ...docs, name: 'docs-docs', engine: 'claude', machine: 'studio' } })
       expect(await t.ask({ action: 'deliver', message }, STUDIO))
         .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
@@ -1546,7 +1546,6 @@ describe('the measures (counts only: no name, id or content)', () => {
     const message = handed({ file: { name: 'build.txt', size: bytes.length, sha256: sha(bytes) } })
     const chunk = { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }
     const started = { at: 5, depth: 2, by: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex' }, child: { machineId: 'm2', agentId: 'builder', name: 'builder' } }
-    const handedRow = { at: 9, from: { machineId: 'm1', agentId: 'hachi' }, handed: { machineId: 'm2', agentId: 'builder' } }
     expect(await t.ask({ action: 'deliver', message: handed() }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
     expect(await t.ask({ action: 'deliver', message: handed() }, NO_MACHINE)).toMatchObject({ error: 'NOT_YOURS' })
     expect(await t.ask({ action: 'file_begin', message }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
@@ -1554,10 +1553,6 @@ describe('the measures (counts only: no name, id or content)', () => {
     expect(await t.ask(chunk, DESK)).toMatchObject({ error: 'NOT_YOURS' })
     expect(await t.ask({ action: 'tell', from: lead, agentId: 'builder', text: 'x' }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
     expect(await t.ask({ action: 'started', row: started }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
-    expect(await t.ask({ action: 'handed', row: handedRow }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
-    expect(t.counted()).toEqual(Array(7).fill('agent_messages_refused_not_yours'))
-    // From the computer it names, a Hachi that did not start the harness is refused for another cause: not counted.
-    expect(await t.ask({ action: 'handed', row: handedRow }, STUDIO)).toMatchObject({ error: 'NOT_YOURS' })
-    expect(t.counted()).toHaveLength(7)
+    expect(t.counted()).toEqual(Array(6).fill('agent_messages_refused_not_yours'))
   })
 })

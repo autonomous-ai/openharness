@@ -50,8 +50,6 @@ import { startUsageInCore } from './usage.js'
 import { startViewers } from './viewers.js'
 import { startWifi } from './wifi.js'
 import { startWindowNames } from './windowNames.js'
-import { startGoals } from './goals.js'
-import { startHachiInCore } from './hachi.js'
 import { startHomeBridgeInCore } from './homeBridge.js'
 import { startWorkspaces } from './workspaces.js'
 
@@ -64,7 +62,7 @@ vi.mock('../lib/windows/pipeAuth.js', async (importOriginal) => ({ ...await impo
 describe('the services the core runs in its own process only when they do not run in theirs', () => {
   it('are their own starts, unchanged: the same services either way, the devices aside', () => {
     const { startDevices: _devices, ...rest } = inline
-    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAgentBrowser, startAgentCleanup, startCloud, startConnectors, startEngineProbe, startGoals, startHachiInCore, startHandoff, startHomeBridgeInCore, startGateway, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
+    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAgentBrowser, startAgentCleanup, startCloud, startConnectors, startEngineProbe, startHandoff, startHomeBridgeInCore, startGateway, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
   })
 })
 
