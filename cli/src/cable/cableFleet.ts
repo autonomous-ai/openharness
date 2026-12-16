@@ -156,7 +156,9 @@ export class CableFleet {
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
    *  from one hub greet a moment apart, and the second's list lacked those rows until a tick's push. */
   private attachReads: void | Promise<void> = undefined
-  /** When an unlock last woke the dials, by Date.now(). */
+  /** When an unlock was last taken, by Date.now(): the wall clock, as everywhere in cable/, since performance.now() stops
+   *  while the computer sleeps, which is when an unlock comes. A clock set back makes it seem ahead, which wakes at once
+   *  (as serial.ts's rescan does) rather than drop each unlock until the clock passes it again. */
   private wokeAt = -Infinity
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
@@ -610,7 +612,8 @@ export class CableFleet {
    *  none. */
   async wake(): Promise<void> {
     const now = Date.now()
-    if (now - this.wokeAt < WAKE_COALESCE_MS) return
+    const since = now - this.wokeAt
+    if (since >= 0 && since < WAKE_COALESCE_MS) return
     this.wokeAt = now
     const woken = (await this.each('wake')).filter((sent) => sent === true).length
     this.host.log(`cable: unlock wake · pros=${woken}`)
