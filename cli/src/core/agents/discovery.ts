@@ -17,6 +17,7 @@ import { paneReadIdentity } from '../transcripts/readIdentity.js'
 import { isTerminalEngine } from '../../engines/types.js'
 import type { AutonomousDeviceInput } from '../deviceInput.js'
 import type { QuestionWatcher } from '../../lib/questionController.js'
+import type { RetainExit } from '../../lib/retainExitedSession.js'
 import { sameGridAssignment } from '../../lib/gridAssignmentWire.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession, type RegistryAuthority, type LaunchPublication } from '../../lib/registry.js'
@@ -50,7 +51,7 @@ export interface DiscoveryDeps {
   deviceInput: Pick<AutonomousDeviceInput, 'forget'>
   questionWatcher: Pick<QuestionWatcher, 'stop'>
   stopHeartbeat: (sessionId: string) => void
-  retainExitedSession: (agent: RegisteredSession, announce: boolean, authority?: RegistryAuthority) => Promise<LaunchPublication>
+  retainExitedSession: (agent: RegisteredSession, announce: boolean, authority?: RegistryAuthority, exit?: RetainExit) => Promise<LaunchPublication>
   current?: (agentId: string) => boolean
   stoppedAgents: Pick<StoppedAgentStore, 'finishResume' | 'get' | 'list' | 'remove' | 'resumeReservedAt'>
   /** The app: a terminal row that gave its pane back to an archived harness is gone, and names it as its successor. */
@@ -372,7 +373,7 @@ export function createDiscoveryHandlers({
         if (!backend || !current() || await resolvePaneEngineProcess(backend, runtime, selected.engine)) {
           throw new IdentityReadUnavailable('the observed engine exit changed before publication')
         }
-      } })
+      } }, { dormant: true })
       if (retained.state !== 'confirmed') return
       if (agent.resumeOnly) stoppedAgents.finishResume(agent.agentId)
       console.log(`[discovery] ${sid(agent.agentId)} retained · ${reason}`)
