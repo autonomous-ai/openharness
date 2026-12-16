@@ -2530,7 +2530,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('notices', () => { sounds = notices.sounds(told, STOPPED_LINE) })
       return sounds
     }
-    const dropped = (): void => { log('[device] stopped · closed · kept') }
+    // The row Needs you drops for this one is the oldest (needs.ts stopped): an outside agent's stop goes with it, as a
+    // tap's or a ✕'s does (stoppedGone).
+    const oldest = needs.stoppedKeys()[0]
+    const dropped = (): void => {
+      observed?.forgetStop(oldest)
+      log('[device] stopped · closed · kept')
+    }
     const said = needs.stopped(key, { engine, where: place, rings, dropped, agent: told })
     if (said === 'same') return
     log(`[device] stopped · ${engine} · ${where} · ${said}`)
