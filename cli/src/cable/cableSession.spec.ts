@@ -6614,6 +6614,47 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  // The computer unlocked (#5553): a Pro that says `wake: v1` is sent a bare wake; one that does not is sent nothing.
+  describe('wake', () => {
+    it('a Pro whose hello says wake v1 gets exactly one bare wake, numbered, and its greeting line names it', async () => {
+      const log = vi.fn()
+      const { session, port } = await connect(richHost({ log }))
+      try {
+        port.say({ ...PRO_HELLO, wake: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/ caps swarms,recap,activity,player,wake$/))
+        expect(await session.wake()).toBe(true)
+        expect(ofType(port, 'wake')).toStrictEqual([{ t: 'wake' }])
+        expect(port.seqs[port.sent.findIndex((m) => m.t === 'wake')]).toEqual(expect.any(Number))
+      } finally { await session.stop() }
+    })
+
+    it.each([['no wake', {}], ['wake v2', { wake: 'v2' }], ['wake true', { wake: true }]])('a Pro whose hello says %s gets nothing', async (_, extra) => {
+      const log = vi.fn()
+      const { session, port } = await connect(richHost({ log }))
+      try {
+        port.say({ ...PRO_HELLO, ...extra })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(await session.wake()).toBe(false)
+        expect(ofType(port, 'wake')).toEqual([])
+        expect(log.mock.calls.map(([line]) => line).filter((line: string) => / caps .*\bwake\b/.test(line))).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('a hello again without it takes it away, and before any hello nothing is sent', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        expect(await session.wake()).toBe(false)
+        port.say({ ...PRO_HELLO, wake: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        port.say({ ...PRO_HELLO, mac: 'cc:dd' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        expect(await session.wake()).toBe(false)
+        expect(ofType(port, 'wake')).toEqual([])
+      } finally { await session.stop() }
+    })
+  })
+
   // A Pro reads a JSON frame with no seq inside a numbered session as a restarted daemon's and drops the link
   // (pro_cable.c track_seq): one unnumbered frame from this daemon would take a linked Pro down for up to 2 s.
   describe('to a Pro, no frame goes unnumbered', () => {

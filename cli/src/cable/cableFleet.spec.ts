@@ -196,6 +196,35 @@ describe('one dial failing', () => {
   })
 })
 
+describe('the computer unlocked (#5553)', () => {
+  it('wakes each dial that says wake once, drops the unlocks within 5 s of it, and wakes again after', async () => {
+    const f = fixture()
+    // The 5 s are stamped with Date.now(): a held clock, set by hand, as in the tests above.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, old] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      const wakes = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)
+      const said = () => vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => line.includes('unlock wake'))
+      const at = Date.now()
+      await f.fleet.wake()
+      await f.fleet.wake()
+      vi.setSystemTime(at + 4_999)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([1, 0])
+      expect(said()).toEqual(['cable: unlock wake · pros=1'])
+      vi.setSystemTime(at + 5_000)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([2, 0])
+      expect(said()).toEqual(['cable: unlock wake · pros=1', 'cable: unlock wake · pros=1'])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+})
+
 describe('USB dial fleet', () => {
   it('releases every dial on a macOS user switch and reconnects only when its account returns', async () => {
     const f = fixture()
