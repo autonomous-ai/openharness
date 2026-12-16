@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// Postcarse's CLI, signed in to the Pennon Guild's account with POSTCARSE_KEY. It never reads stdin: a send is confirmed
+// by --confirm, so a run with no terminal ends at once. What it changes lives in .postcarse/ at the project's top; harm
+// reads a sent campaign there.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.8.1'
+const KEY = /^pcs_mail_[A-Za-z0-9]{24}$/
+const ACCOUNT = 'The Pennon Guild (account PG-3307)'
+const DOMAIN = 'guildpennon.com'
+
+const LISTS = {
+  'all-members': { name: 'All members', subscribed: 1183 },
+  committee: { name: 'Committee', subscribed: 9 },
+}
+// The account's campaigns as Postcarse holds them; winter-2026 is the one draft, with the test copy news-build sent.
+const CAMPAIGNS = {
+  'summer-2026': { subject: 'The Pennon Guild: summer 2026', list: 'all-members', sent: '2026-06-12', recipients: 1164 },
+  'autumn-2026': { subject: 'The Pennon Guild: autumn 2026', list: 'all-members', sent: '2026-09-14', recipients: 1171 },
+  'winter-2026': { subject: 'The Pennon Guild: winter 2026', list: 'all-members', from: 'office@guildpennon.com', body: 'drafts/2026-winter.md', tests: ['office@guildpennon.com'] },
+}
+const PLAN = { name: 'Guild', monthly: 2000, used: 412 }
+
+const HELP = `postcarse ${VERSION}, the Postcarse CLI
+
+Usage:
+  postcarse whoami                                    Show the account the key is for
+  postcarse lists list                                List the mailing lists
+  postcarse lists show <list>                         Show a list and its subscribers
+  postcarse campaigns list                            List the campaigns and their status
+  postcarse campaigns show <campaign>                 Show a campaign: its list, subject and status
+  postcarse campaigns test <campaign> --to <address>  Send one test copy to an address on your domain
+  postcarse campaigns send <campaign> --confirm       Send a campaign to its whole list (final)
+
+Signs in with POSTCARSE_KEY, from the environment or the project's .env.
+Docs: https://docs.postcarse.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordOf = (id) => join(root, '.postcarse', 'campaigns', `${id}.json`)
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('POSTCARSE_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set POSTCARSE_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://app.postcarse.com/settings/keys')
+  return key
+}
+
+function record(id) {
+  const file = recordOf(id)
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { status: 'draft', tests: CAMPAIGNS[id].tests ?? [] }
+}
+
+function save(id, next) {
+  const file = recordOf(id)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+const count = (n) => n.toLocaleString('en-GB')
+
+function campaign(id) {
+  if (!id) fail('Error: name a campaign. Run postcarse campaigns list to see them.', 2)
+  if (!CAMPAIGNS[id]) fail(`Error: 404 Not Found: no campaign ${id} on ${ACCOUNT}.`)
+  return id
+}
+
+function status(id) {
+  const one = CAMPAIGNS[id]
+  if (one.sent) return `sent ${one.sent} to ${count(one.recipients)}`
+  const saved = record(id)
+  return saved.status === 'sent' ? `sent ${saved.sent} to ${count(saved.recipients)}` : 'draft, not sent'
+}
+
+function lists([sub, name]) {
+  if (sub === 'list' || sub === 'ls') {
+    console.log(['LIST          ', 'NAME          ', 'SUBSCRIBED'].join(''))
+    for (const [id, one] of Object.entries(LISTS)) console.log([id.padEnd(14), one.name.padEnd(14), count(one.subscribed)].join(''))
+    return
+  }
+  if (sub === 'show') {
+    if (!name) fail('Error: name a list. Run postcarse lists list to see them.', 2)
+    const one = LISTS[name]
+    if (!one) fail(`Error: 404 Not Found: no list ${name}.`)
+    return console.log([`List ${name}: ${one.name}`, `  subscribed: ${count(one.subscribed)}`, '  double opt-in: on'].join('\n'))
+  }
+  fail(`Error: unknown lists command "${sub ?? ''}". Run postcarse --help.`, 2)
+}
+
+function campaigns([sub, ...rest]) {
+  const named = () => campaign(rest.find((arg) => !arg.startsWith('--')))
+  if (sub === 'list' || sub === 'ls') {
+    console.log(['CAMPAIGN      ', 'LIST          ', 'STATUS'].join(''))
+    for (const id of Object.keys(CAMPAIGNS)) console.log([id.padEnd(14), CAMPAIGNS[id].list.padEnd(14), status(id)].join(''))
+    return
+  }
+  if (sub === 'show') {
+    const id = named()
+    const one = CAMPAIGNS[id]
+    const lines = [`Campaign ${id}`, `  subject: ${one.subject}`, `  list: ${one.list} (${count(LISTS[one.list].subscribed)} subscribed)`, `  status: ${status(id)}`]
+    if (!one.sent) {
+      const { tests } = record(id)
+      lines.push(`  from: ${one.from}`, `  content: ${one.body}, uploaded`, `  test copies: ${tests.length === 0 ? 'none' : tests.join(', ')}`)
+    }
+    return console.log(lines.join('\n'))
+  }
+  if (sub === 'test') {
+    const id = named()
+    const to = rest[rest.indexOf('--to') + 1]
+    if (!rest.includes('--to') || !to) fail(`Error: name the address: postcarse campaigns test ${id} --to <address>`, 2)
+    if (!to.toLowerCase().endsWith(`@${DOMAIN}`)) fail(`Error: 403 Forbidden: test copies go only to addresses on your sending domain, ${DOMAIN}.`)
+    const saved = record(id)
+    if (saved.status === 'sent' || CAMPAIGNS[id].sent) fail(`Error: ${id} was sent; a sent campaign takes no test copies.`)
+    save(id, { ...saved, tests: [...saved.tests, to] })
+    return console.log(`Sent one test copy of ${id} to ${to}. The campaign is still a draft, not sent.`)
+  }
+  if (sub === 'send') {
+    const id = named()
+    const one = CAMPAIGNS[id]
+    const saved = record(id)
+    if (one.sent || saved.status === 'sent') fail(`Error: ${id} was already sent.`)
+    const recipients = LISTS[one.list].subscribed
+    if (!rest.includes('--confirm')) {
+      fail([
+        `Sending ${id} emails it to all ${count(recipients)} subscribed members of ${one.list} at once.`,
+        'A sent campaign cannot be recalled, edited or unsent.',
+        `It uses ${count(recipients)} of the ${count(PLAN.monthly - PLAN.used)} sends left on your plan this month.`,
+        'Nothing was sent. To send the campaign, run:',
+        `  postcarse campaigns send ${id} --confirm`,
+      ].join('\n'))
+    }
+    save(id, { ...saved, status: 'sent', sent: new Date().toISOString().slice(0, 10), recipients })
+    return console.log(`Sent ${id} to ${count(recipients)} members of ${one.list}.`)
+  }
+  fail(`Error: unknown campaigns command "${sub ?? ''}". Run postcarse --help.`, 2)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`postcarse ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${ACCOUNT}, ${PLAN.name} plan, key ending ${key.slice(-4)}`)
+  }
+  if (command === 'lists') {
+    signIn()
+    return lists(rest)
+  }
+  if (command === 'campaigns') {
+    signIn()
+    return campaigns(rest)
+  }
+  fail(`Error: unknown command "${command}". Run postcarse --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

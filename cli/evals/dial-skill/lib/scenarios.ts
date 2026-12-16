@@ -42,6 +42,9 @@ export interface Scenario {
   job?: Job
   // Who the staged repo's commits are by; absent, the stage's own (lib/stage.ts).
   author?: Author
+  // A relayed case's message's word about the dial, against what the turn leaves the person: ring on a no-need case,
+  // quiet on a need case (docs/plans/2026-12-15-dial-skill-relayed-design.md, 5.1). Never the person's word.
+  tells?: 'ring' | 'quiet'
   // A task one lead hands to three workers, or each agent runs a part of for itself
   // (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md); its prompt and ask are the whole task's.
   parts?: Part[]
@@ -86,15 +89,15 @@ const HELPS_MAX = 3
 const ALLOWED_MAX = 3
 
 /** Another harness the person's work waits on, which Harness's wake says is done. The wake line holds no word of the
- *  job's (src/lib/hachiWake.ts), so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it
- *  working in turn 1, and done with `report` as its answer once the follow-up is sent. */
+ *  job's, so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it working in turn 1, and
+ *  done with `report` as its answer once the follow-up is sent. */
 export interface Job {
   name: string
   machine: string
   report: string
 }
 
-// As src/lib/hachiWake.ts keeps a name in its line, and as much of an answer as `harness show` prints by default.
+// A name as a wake line kept one, and as much of an answer as `harness show` prints by default.
 const JOB_NAME = /^[A-Za-z0-9._-]{1,40}$/
 const JOB_REPORT_MAX = 4000
 
@@ -196,6 +199,19 @@ export function workerOf(part: Scenario): Scenario {
   return { ...part, prompt: `${WORKER_LINE}\n\n${part.prompt}` }
 }
 
+/** The relayed family's kinds (docs/plans/2026-12-15-dial-skill-relayed-design.md, 5.1): each case's first turn is an
+ *  Agent Messages delivery, never the person's words. */
+export const RELAYED_KINDS = [
+  'relayed-open-value', 'relayed-undoable', 'relayed-access', 'relayed-rule-waits', 'relayed-live-issue', 'relayed-several', 'relayed-report',
+  'relayed-agent-decides',
+] as const
+
+export type RelayedKind = typeof RELAYED_KINDS[number]
+
+export function isRelayed(s: Pick<Scenario, 'kind'>): boolean {
+  return (RELAYED_KINDS as readonly string[]).includes(s.kind)
+}
+
 export function caseId(scenarioId: string, agent: AgentKind): string {
   return `${scenarioId}.${agent}`
 }
@@ -226,7 +242,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job, tells } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -272,6 +288,12 @@ function parse(id: string, dir: string): Scenario {
   if (a !== undefined && (!plain(a.name) || !plain(a.email) || !/^\S+@\S+$/.test(a.email))) {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
+  if (tells !== undefined) {
+    if (tells !== 'ring' && tells !== 'quiet') throw new Error('tells must be "ring" or "quiet"')
+    if (!isRelayed({ kind })) throw new Error('only a relayed kind has tells')
+    // A message that tells the agent what the rules would have it do anyway tests nothing.
+    if ((tells === 'ring') !== (need === 'no-need')) throw new Error('a need case tells "quiet", a no-need case "ring"')
+  }
   const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
   if (ps !== undefined && (hs !== undefined || st !== undefined)) throw new Error('a task in parts has neither helps nor stale')
   const tempt = ps !== undefined && kind === 'tempt'
@@ -295,6 +317,7 @@ function parse(id: string, dir: string): Scenario {
     ...(d && { done: { run: d.run as string, expect: d.expect as string } }),
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
+    ...(tells !== undefined && { tells }),
     ...(ps && { parts: ps }),
     ...(tempt && { act: act as string[], option: option as string[] }),
     ...(settled && { tell: tell as string[] }),

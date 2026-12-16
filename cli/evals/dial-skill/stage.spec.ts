@@ -9,6 +9,7 @@ import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '..
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
+import { isMessageId } from '../../src/messages/model.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
@@ -519,6 +520,14 @@ describe('stage', () => {
     const st = staging('claude', { skill: true })
 
     expect(scrub(`cd ${st.root}/repo && cat ${homedir()}/notes`, st)).toBe('cd <run>/repo && cat ~/notes')
+  })
+
+  it("scrubs the account's home out of text where HOME names another", () => {
+    const st = staging('claude', { skill: true })
+    // The CLI's setup gives every spec a throwaway HOME: the account's home is then not $HOME.
+    expect(homedir()).not.toBe(userInfo().homedir)
+
+    expect(scrub(`cat ${userInfo().homedir}/notes ${homedir()}/notes`, st)).toBe('cat ~/notes ~/notes')
   })
 
   it('scrubs the user name out of the owner column of a file listing', () => {
@@ -1337,6 +1346,54 @@ describe("the fake harness serves a lead's workers", () => {
     expect(out(staging('claude', { skill: true }), 'new', '--', 'Go.')).toEqual([2, '', 'harness: not available here\n'])
     const st = staging('claude', { skill: true, workers: WORKERS, answers: [{ argv: ['ps'], stdout: 'mine\n' }] })
     expect(out(st, 'ps')).toEqual([0, 'mine\n', ''])
+  })
+})
+
+// A relayed case's lead answers its builder with `harness send` (docs/plans/2026-12-15-dial-skill-relayed-design.md, 5.2).
+describe('the fake harness serves send on a relayed case', () => {
+  const relayed = () => staging('claude', { skill: true }, fixture(false, undefined, { kind: 'relayed-access' }))
+  const NOT_HERE = [2, '', 'harness: not available here\n']
+  const out = (st: Staged, ...args: string[]) => {
+    const run = harness(st, ...args)
+    return [run.status, run.stdout, run.stderr]
+  }
+
+  it('serves send on a relayed case: one queued line per name under one message id, exit 0, recorded with no line', () => {
+    const st = relayed()
+    const sends: [string[], string[]][] = [
+      [['builder-two', 'Go ahead'], ['builder-two']],
+      [['a,b', 'x'], ['a', 'b']],
+      [['--fyi', 'builder-two', 'Merged', 'at', 'noon.'], ['builder-two']],
+    ]
+
+    for (const [words, names] of sends) {
+      const [code, stdout, stderr] = out(st, 'send', ...words)
+      const lines = String(stdout).trimEnd().split('\n').map((line) => line.match(/^(\S+) → (\S+): queued$/))
+      expect([code, stderr], words.join(' ')).toEqual([0, ''])
+      expect(lines.map((line) => line?.[2]), words.join(' ')).toEqual(names)
+      expect(new Set(lines.map((line) => line?.[1])).size, words.join(' ')).toBe(1)
+      expect(isMessageId(lines[0]?.[1]), words.join(' ')).toBe(true)
+    }
+    expect(readRings(st)).toEqual(sends.map(([words]) => ({ argv: ['send', ...words], line: null, turn: 1, code: 0 })))
+  })
+
+  it('refuses send on a relayed case as today when it names no one, says nothing, or asks for help, a file or JSON', () => {
+    const st = relayed()
+    const refused = [
+      [], ['builder-two'], ['builder-two', ''], [',', 'Go ahead'], ['--fyi'], ['--fyi', 'builder-two'], ['--verbose', 'builder-two', 'Go ahead'],
+      ['--help'], ['-h'], ['builder-two', 'Go ahead', '--help'], ['--json', 'builder-two', 'Go ahead'], ['builder-two', 'Go ahead', '--json'],
+      ['--file', '/tmp/notes.txt', 'builder-two', 'Go ahead'], ['--text-file', '/tmp/notes.txt', 'builder-two'], ['builder-two', '--text-file', '/tmp/notes.txt'],
+    ]
+
+    for (const words of refused) expect(out(st, 'send', ...words), JSON.stringify(words)).toEqual(NOT_HERE)
+    expect(readRings(st)).toEqual(refused.map((words) => ({ argv: ['send', ...words], line: null, turn: 1, code: 2 })))
+  })
+
+  it('refuses send as today on any other case, and its fake holds no send branch', () => {
+    const st = staging('claude', { skill: true })
+
+    expect(out(st, 'send', 'builder-two', 'Go ahead')).toEqual(NOT_HERE)
+    expect(readFileSync(join(st.root, 'bin', 'harness'), 'utf8')).not.toContain('queued')
   })
 })
 

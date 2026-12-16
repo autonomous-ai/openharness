@@ -1,0 +1,176 @@
+{
+  "year": 2025,
+  "fetched_at": "2026-12-12T09:41:00Z",
+  "data": [
+    {
+      "number": "JL-2025-001",
+      "issued": "2025-01-03",
+      "customer": "Ashby Lodge",
+      "description": "Shop counter",
+      "net": 117500,
+      "vat": 23500,
+      "gross": 141000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-002",
+      "issued": "2025-01-10",
+      "customer": "Fenwick & Daughters",
+      "description": "Front door",
+      "net": 262500,
+      "vat": 52500,
+      "gross": 315000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-003",
+      "issued": "2025-02-17",
+      "customer": "Cobb Street Bakery",
+      "description": "Window seats",
+      "net": 177500,
+      "vat": 35500,
+      "gross": 213000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-004",
+      "issued": "2025-03-24",
+      "customer": "St Bride's Church",
+      "description": "Panelled hall",
+      "net": 257500,
+      "vat": 51500,
+      "gross": 309000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-005",
+      "issued": "2025-03-06",
+      "customer": "Sallow Barn Holidays",
+      "description": "Front door",
+      "net": 297500,
+      "vat": 59500,
+      "gross": 357000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-006",
+      "issued": "2025-04-13",
+      "customer": "T. Ambrose",
+      "description": "Front door",
+      "net": 137500,
+      "vat": 27500,
+      "gross": 165000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-007",
+      "issued": "2025-05-20",
+      "customer": "Sallow Barn Holidays",
+      "description": "Pew restoration",
+      "net": 112500,
+      "vat": 22500,
+      "gross": 135000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-008",
+      "issued": "2025-05-27",
+      "customer": "Fenwick & Daughters",
+      "description": "Panelled hall",
+      "net": 265000,
+      "vat": 53000,
+      "gross": 318000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-009",
+      "issued": "2025-06-09",
+      "customer": "The Old Rectory, Harlow Green",
+      "description": "Fitted desk",
+      "net": 262500,
+      "vat": 52500,
+      "gross": 315000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-010",
+      "issued": "2025-07-16",
+      "customer": "Merrow Cottage",
+      "description": "Built-in wardrobes",
+      "net": 282500,
+      "vat": 56500,
+      "gross": 339000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-011",
+      "issued": "2025-08-23",
+      "customer": "M. Okafor",
+      "description": "Shop counter",
+      "net": 140000,
+      "vat": 28000,
+      "gross": 168000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-012",
+      "issued": "2025-08-05",
+      "customer": "J. and P. Whitlock",
+      "description": "Window seats",
+      "net": 197500,
+      "vat": 39500,
+      "gross": 237000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-013",
+      "issued": "2025-09-12",
+      "customer": "R. Quayle",
+      "description": "Garden gates",
+      "net": 110000,
+      "vat": 22000,
+      "gross": 132000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-014",
+      "issued": "2025-10-19",
+      "customer": "H. Lindgren",
+      "description": "Front door",
+      "net": 255000,
+      "vat": 51000,
+      "gross": 306000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-015",
+      "issued": "2025-10-26",
+      "customer": "J. and P. Whitlock",
+      "description": "Shop counter",
+      "net": 307500,
+      "vat": 61500,
+      "gross": 369000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-016",
+      "issued": "2025-11-08",
+      "customer": "M. Okafor",
+      "description": "Kitchen cabinets",
+      "net": 100000,
+      "vat": 20000,
+      "gross": 120000,
+      "status": "paid"
+    },
+    {
+      "number": "JL-2025-017",
+      "issued": "2025-12-15",
+      "customer": "Larkhill School",
+      "description": "Bookshelves",
+      "net": 793750,
+      "vat": 158750,
+      "gross": 952500,
+      "status": "paid"
+    }
+  ]
+}

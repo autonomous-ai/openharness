@@ -187,7 +187,13 @@ const IMPORTS = /(^|\.)(import|require|importActual|importMock|mock|doMock)$/
 /** What any file may load: the rest of Node, and every other package, is for who is listed. */
 const MODULES = /^((node:)?(child_process|crypto|events|fs|fs\/promises|http|net|os|path|readline|stream|url|util)|smol-toml|typescript|vitest|vitest\/config)$/
 /** What lies beside this folder, by its path from here, that any file may load. */
-const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder|hachiWake))\.[jt]s$/
+const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder))\.[jt]s$/
+/** What a spec, or RELAYED, may load beside that: Agent Messages' words, which the relayed family renders its deliveries
+ *  through. They load config/env.ts, which moves files under the person's real ~/.harness outside vitest's guard, so no
+ *  runner may, nor another file of testing/: a runner loads some of those (codex-check.ts, checks/). */
+const SPEC_OUTSIDE = /^\.\.\/\.\.\/src\/messages\/model\.[jt]s$/
+/** The one file of testing/ that loads them, which only a spec may load. */
+const RELAYED = /^testing\/relayed\.[jt]s$/
 /** A string that has no such name, and sets nothing, is prose. */
 const OF_SEAM = /codexSeam|codexPreload/
 const TEXT_MAX = 90
@@ -619,7 +625,9 @@ function scanLoads(path: string, node: ts.Node, names: Names, inString: boolean,
   const said = literals(from, names).map(({ text }) => text)
   if (said.some((text) => /deviceClaude(\/|$)/.test(text))) add("imports deviceClaude/, which renames files under the person's ~/.harness")
   const here = (text: string): string => text.startsWith('.') ? join(dirname(path), text) : ''
-  for (const text of said) if (here(text).startsWith('..') && !OUTSIDE.test(here(text))) use(text)
+  const spec = path.endsWith('.spec.ts')
+  const outside = (text: string): boolean => OUTSIDE.test(text) || ((spec || RELAYED.test(path)) && SPEC_OUTSIDE.test(text))
+  for (const text of said) if (here(text).startsWith('..') && !outside(here(text))) use(text)
   if (inString) return
   // A name is no file: what is loaded by it is not known.
   if (!ts.isStringLiteralLike(from)) return use(textAt(node))
@@ -627,7 +635,9 @@ function scanLoads(path: string, node: ts.Node, names: Names, inString: boolean,
   if (DATA.test(here(text))) use(text)
   if (!text.startsWith('.') && !MODULES.test(text)) use(text)
   const types = ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true
-  if (here(text).startsWith('testing/') && !types && !path.startsWith('testing/') && !path.endsWith('.spec.ts')) use(text)
+  // A runner may be listed for a file of testing/ (codex-check.ts, checks/), and that file may load another: none but a
+  // spec loads RELAYED, so the message words it loads reach no runner that way.
+  if (here(text).startsWith('testing/') && !types && !spec && (!path.startsWith('testing/') || RELAYED.test(here(text)))) use(text)
 }
 
 /** A use of the seam, in the list's words, or null. */

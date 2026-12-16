@@ -23,6 +23,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
+# --- Reproducible build (#5524) ---
+# As the Pro's: no build date or time, IDF's paths mapped to fixed names. The Pro's sources this build compiles by
+# absolute path are mapped in CMakeLists.txt.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
 

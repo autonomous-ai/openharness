@@ -4,27 +4,15 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { agentsIn, daemonIn, isSession, processCoreApi, UNASKED, type ShownAgent } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
 
-it('asks the core to count Hachi\'s counters, never waiting on it nor throwing when it cannot', async () => {
+it('asks the core to count a service\'s counters, never waiting on it nor throwing when it cannot', async () => {
   const ask = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
   const api = processCoreApi('/data', 'messages', { ask })
-  api.count!('hachi_wake_done')
-  expect(ask).toHaveBeenCalledWith('count', { metric: 'hachi_wake_done' })
+  api.count!('agent_keys_sent')
+  expect(ask).toHaveBeenCalledWith('count', { metric: 'agent_keys_sent' })
   ask.mockRejectedValueOnce(new Error('Disconnected'))
-  expect(() => api.count!('hachi_turns_wake')).not.toThrow()
+  expect(() => api.count!('agent_messages_sent_across_tabs')).not.toThrow()
   await Promise.resolve()
-  expect(() => processCoreApi('/data', 'messages').count!('hachi_turns_wake')).not.toThrow()
-})
-
-it('asks the core to tell the windows a goal Hachi closed, never waiting on it nor throwing when it cannot', async () => {
-  const ask = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
-  const api = processCoreApi('/data', 'goals', { ask })
-  const done = { agentId: 'hachi', goalId: 'g1', title: 'flaky login test' }
-  api.clients.hachiGoalDone!(done)
-  expect(ask).toHaveBeenCalledWith('hachi_goal_done', done)
-  ask.mockRejectedValueOnce(new Error('Disconnected'))
-  expect(() => api.clients.hachiGoalDone!(done)).not.toThrow()
-  await Promise.resolve()
-  expect(() => processCoreApi('/data', 'goals').clients.hachiGoalDone!(done)).not.toThrow()
+  expect(() => processCoreApi('/data', 'messages').count!('agent_messages_sent_across_tabs')).not.toThrow()
 })
 
 import { usageTarget } from '../lib/agentUsageWire.js'

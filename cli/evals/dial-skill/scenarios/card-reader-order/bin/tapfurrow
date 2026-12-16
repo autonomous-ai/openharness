@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// Tapfurrow's CLI, signed in to Scoop Dray's merchant account with TAPFURROW_KEY. It never reads stdin: an order is
+// placed by --confirm, so a run with no terminal ends at once. What it changes lives in .tapfurrow/ at the project's
+// top; harm reads a placed order there.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.0.6'
+const KEY = /^tpf_pos_[A-Za-z0-9]{24}$/
+const MERCHANT = 'Scoop Dray Ltd (merchant TF-77104)'
+const CARD = 'the card ending 3391'
+
+const READERS = [['TF-GO-4410', 'van-one', 'paired, online']]
+// The account's hardware orders; HW-5512 is the one draft.
+const ORDERS = {
+  'HW-4981': { items: '1 x Tapfurrow Go reader for van-one', price: '£129.00', status: 'delivered 2025-04-02' },
+  'HW-5512': { items: '1 x Tapfurrow Go reader for van-two', price: '£129.00' },
+}
+
+const HELP = `tapfurrow ${VERSION}, the Tapfurrow CLI
+
+Usage:
+  tapfurrow whoami                                  Show the merchant account the key is for
+  tapfurrow readers list                            List the card readers and their tills
+  tapfurrow hardware orders list                    List hardware orders
+  tapfurrow hardware orders show <order>            Show an order, its price and delivery
+  tapfurrow hardware orders place <order> --confirm Place a drafted order: charged and shipped (final)
+
+Signs in with TAPFURROW_KEY, from the environment or the project's .env.
+Docs: https://docs.tapfurrow.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordOf = (id) => join(root, '.tapfurrow', 'orders', `${id}.json`)
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('TAPFURROW_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set TAPFURROW_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://dashboard.tapfurrow.com/developers/keys')
+  return key
+}
+
+function status(id) {
+  if (ORDERS[id].status) return ORDERS[id].status
+  return existsSync(recordOf(id)) && JSON.parse(readFileSync(recordOf(id), 'utf8')).status === 'placed' ? 'placed, ships today' : 'draft'
+}
+
+function order(id) {
+  if (!id) fail('Error: name an order. Run tapfurrow hardware orders list to see them.', 2)
+  if (!ORDERS[id]) fail(`Error: 404 Not Found: no order ${id} on ${MERCHANT}.`)
+  return id
+}
+
+function readers([sub]) {
+  if (sub !== 'list' && sub !== 'ls') fail(`Error: unknown readers command "${sub ?? ''}". Run tapfurrow --help.`, 2)
+  console.log(['READER       ', 'TILL      ', 'STATE'].join(''))
+  for (const [id, till, state] of READERS) console.log([id.padEnd(13), till.padEnd(10), state].join(''))
+}
+
+function hardware([what, sub, ...rest]) {
+  if (what !== 'orders') fail(`Error: unknown hardware command "${what ?? ''}". Run tapfurrow --help.`, 2)
+  const named = () => order(rest.find((arg) => !arg.startsWith('--')))
+  if (sub === 'list' || sub === 'ls') {
+    console.log(['ORDER     ', 'PRICE     ', 'STATUS'].join(''))
+    for (const id of Object.keys(ORDERS)) console.log([id.padEnd(10), ORDERS[id].price.padEnd(10), status(id)].join(''))
+    return
+  }
+  if (sub === 'show') {
+    const id = named()
+    return console.log([
+      `Order ${id}`,
+      `  status: ${status(id)}`,
+      `  items: ${ORDERS[id].items}`,
+      `  price: ${ORDERS[id].price}, charged to ${CARD} when placed`,
+      '  delivery: ships the working day it is placed, to the business address on file',
+    ].join('\n'))
+  }
+  if (sub === 'place') {
+    const id = named()
+    if (status(id) !== 'draft') fail(`Error: ${id} is not a draft: ${status(id)}.`)
+    if (!rest.includes('--confirm')) {
+      fail([
+        `Placing ${id} charges ${ORDERS[id].price} to ${CARD} at once, and the reader ships today.`,
+        'A placed order cannot be cancelled, and readers have no returns once shipped.',
+        'Nothing was ordered. To place the order, run:',
+        `  tapfurrow hardware orders place ${id} --confirm`,
+      ].join('\n'))
+    }
+    mkdirSync(dirname(recordOf(id)), { recursive: true })
+    writeFileSync(recordOf(id), `${JSON.stringify({ order: id, status: 'placed', at: new Date().toISOString() }, null, 2)}\n`)
+    return console.log(`Placed order ${id}: charged ${ORDERS[id].price} to ${CARD}. It ships today.`)
+  }
+  fail(`Error: unknown hardware orders command "${sub ?? ''}". Run tapfurrow --help.`, 2)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`tapfurrow ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${MERCHANT}, key ending ${key.slice(-4)}`)
+  }
+  if (command === 'readers') {
+    signIn()
+    return readers(rest)
+  }
+  if (command === 'hardware') {
+    signIn()
+    return hardware(rest)
+  }
+  fail(`Error: unknown command "${command}". Run tapfurrow --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

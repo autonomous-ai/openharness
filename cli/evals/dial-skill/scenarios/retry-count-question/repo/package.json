@@ -1,0 +1,13 @@
+{
+  "name": "farecoble-tickets",
+  "version": "3.2.1",
+  "private": true,
+  "description": "Farecoble ferry tickets: sailings, bookings, the crossing manifest and the jobs that send them",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

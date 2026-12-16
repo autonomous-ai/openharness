@@ -24,9 +24,10 @@ decisions).
 - The core PR (Part 2) removes code and adds nothing to the core: no new rule, list or record; the start and tell gates
   keep exactly their normal checks; `cli/src/architecture.coreFiles.txt`, `cli/src/architecture.coreSpecs.txt` and
   `docs/design/2026-11-12-core-audit/files.tsv` only lose lines (a changed note is not a new line).
-- Only code that exists for Hachi alone goes. `harness watch`, `ps --machines`, `gateway/harnessWatch.ts`, the relay's
+- Only code that exists for Hachi alone goes. `harness watch`, `ps --machines`, the relay's
   tool connection rule (`backend/src/lib/registry.ts`), the ledger, the agent cleanup, the Store and the quiet delivery
-  stay, with Hachi taken out of their comments.
+  stay, with Hachi taken out of their comments. The push watch of another machine's harnesses (`gateway/harnessWatch.ts`)
+  goes too: review found Hachi its only user (leader's decision in P4, task C11 below).
 - `'builtin:hachi'` stays as a plain source string in `isHiddenBuiltin`, beside `'builtin:pair'`. The prisma `hachi`
   column stays, unread, with a comment. `docs/design/2026-11-12-hachi.md` is deleted in Part 3.
 - Unmaintained areas (`desktop/lib/screens/swarm_screen.dart`'s Swarm parts, `desktop/lib/web/`, `cli/evals/dial-skill`)
@@ -625,16 +626,16 @@ with `OFF` (`:23`) and `AGENT_SETTING_EXPERIMENTS` (`:34`) losing `hachi`.
 
 ### Task C8: Hachi's counters
 
-**Files:** Modify `cli/src/lib/productUsageContract.ts` (`PRODUCT_USAGE_HACHI_LAUNCH_ENGINES`,
-`PRODUCT_USAGE_HACHI_METRICS`, its spread `:319`), `cli/src/lib/serviceMetrics.ts` (`HACHI_DAEMON_METRICS`,
-`HachiDaemonMetric`, the comment; `SERVICE_METRICS` keeps the rest), `cli/src/lib/appProductUsageReport.ts`
-(+spec: `APP_HACHI_METRICS`), `cli/src/gateway/productUsage.ts` (+spec: `hachiEngine`, `HachiLaunchEngine`,
+**Files:** Modify `cli/src/lib/serviceMetrics.ts` (`HACHI_DAEMON_METRICS`,
+`HachiDaemonMetric`, the comment; `SERVICE_METRICS` keeps the rest), `cli/src/gateway/productUsage.ts` (+spec: `hachiEngine`, `HachiLaunchEngine`,
 `hachiPersonDay` in `State`, `fresh` and both field lists, `hachi_person_turn_days`, the launch twins),
 `cli/src/gateway/usageEvents.ts` (+spec), `cli/src/lib/productUsageSignals.ts` (+spec: `hachiStarted`),
 `cli/src/core/usageOutcomes.ts` (+spec: `startedByHachi`), `cli/src/core/api.ts` (`UsageRequest.hachiStarted` and its
 doc words `:1710-1714`; the vocabulary history's "10:" entry says the names left in #5466, the number stays),
 `cli/src/backendSocket.spec.ts` (`:2120-2129`), `cli/src/core/messagesLink.spec.ts` (`:148`: `'hachi_person_turn_days'`
-leaves the list; `'not_a_metric'` covers an unknown name)
+leaves the list; `'not_a_metric'` covers an unknown name). `cli/src/lib/productUsageContract.ts` and
+`APP_HACHI_METRICS` in `cli/src/lib/appProductUsageReport.ts` stay until Part 3 (B2, the leader's decision of
+2026-12-15), with the older-Desktop-report test below.
 
 **Interfaces:** Consumes C3 (`api.ts`; the goals' and wakes' counts gone) and C5 (the hand-over's count gone).
 `APP_USAGE_VOCABULARY` stays 11.
@@ -642,7 +643,7 @@ leaves the list; `'not_a_metric'` covers an unknown name)
 - [ ] **Step 1: Write the failing tests.**
 
 ```ts
-// appProductUsageReport.spec.ts
+// appProductUsageReport.spec.ts (moved to Part 3, B2)
 it('forwards an older Desktop\'s report without its Hachi names, and says so once', () => {
   // `native` (the spec's fixture report, with its context) with counters
   //   { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 }
@@ -652,8 +653,9 @@ it('forwards an older Desktop\'s report without its Hachi names, and says so onc
 it('loads a saved state an older CLI wrote with hachiPersonDay, its counts kept', () => { /* state file with hachiPersonDay; counts read back */ })
 ```
 
-`appProductUsageReport.spec.ts:147`'s daemon-name loop loses its Hachi names (or takes non-Hachi daemon names).
-- [ ] **Step 2:** Run `cd cli && npx vitest run src/lib/appProductUsageReport.spec.ts`. Expected: FAIL (forwarded whole).
+`appProductUsageReport.spec.ts:147`'s daemon-name loop loses its Hachi names (or takes non-Hachi daemon names) in
+Part 3 (B2).
+- [ ] **Step 2:** Run `cd cli && npx vitest run src/lib/appProductUsageReport.spec.ts`. Expected: FAIL (forwarded whole). Moved to Part 3 (B2).
 - [ ] **Step 3:** Remove the above.
 - [ ] **Step 4:** Run `cd cli && npm run typecheck && npx vitest run src/lib src/gateway src/core/usageOutcomes.spec.ts src/core/messagesLink.spec.ts src/backendSocket.spec.ts && npm run test:core`. Expected: PASS.
 - [ ] **Step 5:** Commit `CLI: Hachi's counters go; older reports are kept minus their names (#5466)`.
@@ -664,15 +666,34 @@ it('loads a saved state an older CLI wrote with hachiPersonDay, its counts kept'
 (`:268-273` go, `:365` reworded), `docs/product-measurement.md` (the Hachi row goes), `docs/design/2026-10-11-agent-client.md`
 (`:409`), `docs/design/2026-11-12-core-audit.md` (`:203`, `:206`), `docs/design/2026-11-15-core-plan/browser.md` (`:96`),
 `docs/design/2026-11-15-core-plan/routes.md` (`:115`), `docs/design/2026-11-16-core-secret-custody.md` (`:101`),
-`cli/src/gateway/harnessWatch.ts` (`:2`), `cli/src/cable/voiceLevel.ts` (`:6`), `cli/src/cable/cableSession.spec.ts`
+`cli/src/cable/voiceLevel.ts` (`:6`), `cli/src/cable/cableSession.spec.ts`
 (`:2607-2639`: the same test about a hidden built-in harness, its names not Hachi's), `cli/e2e/agentClient.e2e.ts`
-(`:203`), `cli/e2e/harnessWatch.e2e.ts` (`:2`), `cli/src/lib/remoteRelay.spec.ts` (`:1310`).
+(`:203`), `cli/src/lib/remoteRelay.spec.ts` (`:1310`). (`gateway/harnessWatch.ts` and `e2e/harnessWatch.e2e.ts`
+were here too; C11 deletes them.)
 
 No failing test (words only; one commit). Comments keep their reason ("push, not poll"; "across machines") without the
 Hachi design's link.
 
 - [ ] **Step 1:** Edit. **Step 2:** `git grep -n -i hachi -- <this task's files>` is empty (the design doc itself goes
   in Part 3). **Step 3:** Commit `Docs: the CLI's docs and comments lose Hachi (#5466)`.
+
+### Task C10: An edge host skips the services its build does not know (added in P3 by the leader)
+
+An older harnessd master can start the edge host from the new `cli.js` during an update while still asking for its
+old list `…,goals,hachi`; exit 2 on any unknown name would park the whole edge host (workspaces, usage, Agent Messages,
+agent cleanup). **Files:** `cli/src/serviceProcess.ts` (+spec). Red spec first: a known service plus an unknown name
+runs the known one, logs one line naming only the skipped names, and does not exit; only unknown names still exit 2.
+Commits `a633c52521` (red), `b70dde2348`. Not a core file.
+
+### Task C11: The push watch of another machine's harnesses (added in P4 by the leader)
+
+Review found Hachi the watch's only user (#4197; `harness watch`/`wait` poll another machine, no app sends
+`harness_watch`). **Files:** delete `cli/src/gateway/harnessWatch.ts` (+spec) and `cli/e2e/harnessWatch.e2e.ts` (+its
+`ci-e2e-durations.json` line); `cli/src/gateway/gateway.ts`, `cli/src/lib/e2ee/applicationFrames.ts`,
+`cli/src/lib/remoteRelay.ts`, `cli/src/agentClient/daemon.ts` (+specs), `cli/e2e/harness/*`, `docs/joining.md` (the cap
+of 4 watchers), the spec's Non-goals. Red spec first (`gateway.spec.ts`): an older machine's sealed `harness_watch` is
+answered `UNSUPPORTED` by the core's default branch, with no log, and no watch is kept. Commits `ea051386b3` (red),
+`61da7aa279`, `0df500a836`. The backend's relay rule stays (every daemon background relay uses it); B3 rewords its test.
 
 ### Verification (Part 2)
 
@@ -699,15 +720,17 @@ Hachi design's link.
 5. **Old Desktop, new CLI** (macOS, Mac Studio, isolated): from a worktree of the Desktop release tag before Part 1,
    `HARNESS_STACK_CLI_ROOT=<this branch>/cli HARNESS_E2E_DOCKER_CONTEXT=podman flutter test --no-pub test/local_stack_e2e_test.dart --reporter expanded`.
    Expected: passes as against `main`'s CLI.
-6. **End to end on GitHub.** PR CI runs this PR's changed e2e files (`viewersOnDemand`, `agentClient`, `harnessWatch`);
+6. **End to end on GitHub.** PR CI runs this PR's changed e2e files (`viewersOnDemand`, `agentClient`);
    one **Actions → CLI end to end → Run workflow** on the branch for the full suite (deleted e2e files and changed
    user-facing verbs).
 7. **Platforms.** macOS: above. Linux: PR CI's CLI unit suite and `linux-e2e`. Windows: `npx vitest run` of the specs
    C1, C4, C5, C7 and C8 changed, on the Dell Windows machine over SSH (scratch clone, throwaway data folder).
 8. **PR body** names the accepted effects of Q1-B with no code for them: (a) harnesses an older CLI handed to the
    person fall back under the idle cleanup and idle ones close about 30 minutes after the new CLI starts, their
-   conversations kept; (b) closing the former Hachi harness closes, by the usual cascade, what it started and had not
-   handed. Also: `lib/goalCommand.ts` stays (the device's `/goal`); the interims of the spec's Compatibility section.
+   conversations kept; (b) closing the former Hachi harness closes, by the usual cascade, every still-running harness
+   it started, handed or not, their conversations kept; (c) once resumed, the former Hachi harness is again the starter
+   of the harnesses it handed: `ps` lists them as its own, they count towards its limits, it may close or delete them
+   with no switch, and tell them only while `agents-tell-agents` is on. Also: `lib/goalCommand.ts` stays (the device's `/goal`); the interims of the spec's Compatibility section.
 9. **Not touched:** serial/PTY specs, process images, Codex hook trust, guest specs, VS Code extension, Harness Device.
 
 ---
@@ -749,7 +772,12 @@ it('refuses the hachi switch and answers no hachi, though a row still holds it',
 
 **Files:** Modify `backend/src/types/productUsage.ts` (`PRODUCT_USAGE_HACHI_LAUNCH_ENGINES`,
 `PRODUCT_USAGE_HACHI_METRICS`, its spread `:319`), `backend/src/lib/productUsage.test.ts` (the test `names Hachi's
-counters…` `:129-145` goes), `backend/src/routes/productUsage.test.ts`.
+counters…` `:129-145` goes), `backend/src/routes/productUsage.test.ts`; and, by the leader's decision during Part 2
+(2026-12-15, option A), the CLI's copy of the shared contract `cli/src/lib/productUsageContract.ts` (the same names,
+byte-identical to the backend's: `backend/src/lib/productUsage.test.ts` "keeps the client and server vocabulary
+identical") and the app usage proxy's `APP_HACHI_METRICS` in `cli/src/lib/appProductUsageReport.ts` (+spec). Both
+contract copies change in this one PR; Part 2 (C8) kept them, since changing one copy alone fails CI, and dropping
+`APP_HACHI_METRICS` while the contract still names them would refuse an older Desktop's whole report.
 
 - [ ] **Step 1: Write the failing test** in `routes/productUsage.test.ts`, beside the unknown-counter tests (`:44`, `:433`):
 
@@ -770,7 +798,9 @@ it('keeps an older client\'s report minus its Hachi counters', async () => {
 ### Task B3: The last comments and the Hachi design doc
 
 **Files:** Modify `backend/src/lib/registry.ts` (`:40`: the rule stays, "(Hachi, docs/design/…)" goes),
-`backend/src/lib/webWsHarnessWatch.test.ts` (`:4`). Delete `docs/design/2026-11-12-hachi.md`.
+`backend/src/lib/webWsHarnessWatch.test.ts` (`:4`; it is the backend's only test of the tool connection rule, which
+every daemon background relay uses: rename and reword it around that rule, its sample frame no longer `harness_event`,
+which no CLI sends since C11). Delete `docs/design/2026-11-12-hachi.md`.
 
 No failing test (words, and a doc no code links to; one commit).
 
@@ -781,8 +811,8 @@ No failing test (words, and a doc no code links to; one commit).
 ### Verification (Part 3)
 
 1. **Tests.** B1's and B2's red and green runs; `cd backend && npm run typecheck && npm test`. PR CI runs the backend
-   suite. `python3 scripts/local-checks.py --list` names no local gate for these paths ("none": no `cli/` or
-   `desktop/macos` path).
+   suite. `python3 scripts/local-checks.py --list` names `cli-core` (`npm run test:core`, macOS): B2 changes the core file
+   `cli/src/lib/productUsageContract.ts` and the core spec `lib/appProductUsageReport.spec.ts`. Its receipt goes in the body.
 2. **The relay:** nothing to remove (generic forward; "What the code says" 4), said in the body.
 3. **Backend AGENTS.md rule 5** (measure on the read-only database before and after) does not apply: no collection,
    index or query changes, and the column stays.

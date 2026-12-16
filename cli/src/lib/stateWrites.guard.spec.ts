@@ -58,7 +58,6 @@ const STATE_MODULES: readonly string[] = [
   'services/windowNames.ts',
   'services/agentCleanup.ts',
   'services/sharedMachines.ts',
-  'services/goals.ts',
   'services/agentBrowser/stateFile.ts',
   'messages/requestStore.ts',
   'messages/consentStore.ts',

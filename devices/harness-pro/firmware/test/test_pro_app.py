@@ -27,6 +27,7 @@ code = r'''
 
 #include <assert.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -36,6 +37,7 @@ code = r'''
 #include "app/pro_app.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pro_app_api.h"
@@ -84,14 +86,19 @@ static uint32_t LOCK_WAIT_MS;   // a take waits this long: the field measures' l
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE; }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DEPTH > 0); LOCK_DEPTH--; return pdTRUE; }
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
-BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
+// The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
+static TaskFunction_t RENDER_TASK;
+static int RENDER_PASSES;   // the passes left; the wait after the last one leaves the loop
+static jmp_buf RENDER_OUT;
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)s; (void)a; (void)p; (void)o; (void)core; if (!strcmp(n, "pro_render")) RENDER_TASK = f; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
-uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
+uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; if (RENDER_PASSES && --RENDER_PASSES == 0) longjmp(RENDER_OUT, 1); return 0; }
 void vTaskDelay(TickType_t t) { (void)t; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
 esp_err_t esp_task_wdt_add(void *t) { (void)t; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
-void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
+static const char *RENDER_PHASE;   // the render task's crumb, as last_words would keep it
+void last_words_phase(lw_task_t t, const char *p) { if (t == LW_RENDER) RENDER_PHASE = p; }
 void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
@@ -107,7 +114,12 @@ static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an updat
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
 static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
 bool fw_update_unconfirmed(void) { return UNCONFIRMED; }
-void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+static int ALIVE_LINES;   // the heartbeat's RAM line with the field measures
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { CHECK(!strcmp(tag, "alive") && m); ALIVE_LINES++; }
+// The supply's minute read (board/power_pro.c, test_power_pins.c): I2C, so outside pro_app's lock, and under its own
+// crumb, so a hang in it is not taken for the render's.
+static int POWER_READS;
+void power_read_supply(void) { CHECK(LOCK_DEPTH == 0 && RENDER_PHASE && !strcmp(RENDER_PHASE, "power.read")); POWER_READS++; }
 void pro_frame_init(void) {}
 uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px) { (void)p; (void)n; if (px) *px = 1; return 0; }
 void pro_display_set_brightness(uint8_t l) { (void)l; }
@@ -3611,6 +3623,33 @@ static void field_measures(void) {
     CHECK(!pod_ui_resting(&U) && m.wakes_button == 2 && m.wakes_timed == 1);
 }
 
+// The render task's minute heartbeat (#5474): the supply is read once per heartbeat, beside the alive RAM line, and the
+// crumb is the render's again after it.
+static void render_runs(int passes) {
+    RENDER_PASSES = passes;
+    if (!setjmp(RENDER_OUT)) RENDER_TASK(NULL);
+}
+
+static void heartbeat_reads_the_supply_once(void) {
+    pro_app_start();
+    CHECK(RENDER_TASK);
+    setup();
+    render_runs(2);   // the first pass starts the heartbeat's clock
+    CHECK(POWER_READS == 0 && ALIVE_LINES == 0);
+    now += 60000;
+    render_runs(1);
+    CHECK(POWER_READS == 1 && ALIVE_LINES == 1 && !strcmp(RENDER_PHASE, "render"));
+    now += 59000;
+    render_runs(10);   // under a minute more: no read
+    CHECK(POWER_READS == 1 && ALIVE_LINES == 1);
+    now += 3 * 60000;  // three minutes away: one heartbeat, one read
+    render_runs(1);
+    CHECK(POWER_READS == 2 && ALIVE_LINES == 2);
+    now += 60000;
+    render_runs(1);
+    CHECK(POWER_READS == 3 && ALIVE_LINES == 3 && LOCK_DEPTH == 0);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3647,7 +3686,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
         {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
         {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
-        {"field_measures", field_measures},
+        {"field_measures", field_measures}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
