@@ -8,6 +8,7 @@
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "driver/temperature_sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "cable/cable_link.h"
@@ -96,8 +97,28 @@ static void log_ram_line(const char *tag, const field_measures_t *measures)
 
 void ram_telemetry_checkpoint(const char *tag) { log_ram_line(tag, NULL); }
 
+bool ram_telemetry_die_tenths(int32_t *tenths)
+{
+    static temperature_sensor_handle_t s_tsens;
+    if (!s_tsens) {
+        const temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&cfg, &s_tsens) != ESP_OK) { s_tsens = NULL; return false; }
+        if (temperature_sensor_enable(s_tsens) != ESP_OK) { temperature_sensor_uninstall(s_tsens); s_tsens = NULL; return false; }
+    }
+    float c;
+    if (temperature_sensor_get_celsius(s_tsens, &c) != ESP_OK) return false;
+    *tenths = (int32_t)(c * 10.0f + (c < 0 ? -0.5f : 0.5f));
+    return true;
+}
+
 void ram_telemetry_periodic(const char *tag, const field_measures_t *measures)
 {
+    field_measures_t m;
+    if (measures) {
+        m = *measures;
+        m.die_ok = ram_telemetry_die_tenths(&m.die_tenths);
+        measures = &m;
+    }
     log_ram_line(tag, measures);
     if (++s_periodic_count % 10 != 0) return;
 

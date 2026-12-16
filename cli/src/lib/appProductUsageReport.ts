@@ -6,7 +6,8 @@ import { PRODUCT_USAGE_ADD_PHONE_METRICS, PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS
 // `APP_USAGE_VOCABULARY`): raise it there with each name the Desktop gates on it, beside the names here. The gateway
 // runs this check (gateway/accountRoutes.ts); the core's process loads none of it.
 
-/** The Hachi counters a window counts; the rest of `PRODUCT_USAGE_HACHI_METRICS` are the daemon's own. */
+/** The Hachi counters a window counted: they stay so an older Desktop's report is not refused whole, until both
+ *  contract copies drop them in Part 3 (#5466). */
 const APP_HACHI_METRICS = [
   'ui_desktop_hachi_switch_on', 'ui_desktop_hachi_switch_off', 'ui_desktop_hachi_open_shortcut', 'ui_desktop_hachi_open_tab',
   'ui_desktop_hachi_open_palette', 'ui_desktop_hachi_open_welcome', 'hachi_notice_goal_done',

@@ -82,6 +82,7 @@ idf_component_register(
         esp_driver_i2c
         esp_driver_i2s
         esp_driver_ppa
+        esp_driver_tsens
         esp_lcd
         esp_lcd_touch
         esp_timer

@@ -42,17 +42,11 @@ export interface Daemon {
    * looks for itself. A line a test makes may have none.
    */
   watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void): Promise<boolean>
-  /**
-   * Follows [agentIds] on the machine this line reaches by what it pushes (`harness_watch`, gateway/harnessWatch.ts):
-   * names and states only, [heard] told each `harness_event`. The answer: the lease and what each is doing now, or the
-   * refusal by name. A lease lasts five minutes; asking again renews it. A line a test makes may have none.
-   */
-  harnessWatch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void): Promise<Record<string, unknown>>
   close(): void
 }
 
-/** What the daemon pushes a watch (core/toolWatches.ts), and another machine a harness watch (gateway/harnessWatch.ts). */
-const PUSHED = new Set(['agent_activity', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted', 'harness_event'])
+/** What the daemon pushes a watch (core/toolWatches.ts). */
+const PUSHED = new Set(['agent_activity', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** A pushed event as a listener hears it: its type and payload. */
 export interface PushedEvent { type: string; payload: Record<string, unknown> }
@@ -153,10 +147,6 @@ export async function openDaemon(where: Where, machineId: string = where.machine
             if (reply.ok === true) return true
             heard = null
             return false
-          },
-          harnessWatch: async (agentIds, listener) => {
-            heard = listener
-            return await request('harness_watch', { agentIds })
           },
         })
         return

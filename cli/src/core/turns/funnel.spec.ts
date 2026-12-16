@@ -199,7 +199,7 @@ describe('the event funnel', () => {
     ])
   })
 
-  it('tells every screen the end of a turn a quiet delivery started is no one\'s news (Hachi\'s wake), and a re-read end is not marked', () => {
+  it('tells every screen the end of a turn a quiet delivery started is no one\'s news (the agent browser\'s lines), and a re-read end is not marked', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const quietTurnOpen = vi.fn((_sessionId: string) => true)
     const { funnel, deps } = setup('claude', { quietTurnOpen })

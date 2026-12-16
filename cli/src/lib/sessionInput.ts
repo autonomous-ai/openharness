@@ -1371,8 +1371,8 @@ export class SessionInputController {
         // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
         // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
         // is settled now, nothing awaits it, no Enter is pressed again, and the next delivery goes at once. Written, and
-        // `unknown`, never `started`, which says the turn running is its own: a quiet line (an agent browser's ready,
-        // Hachi's wake) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
+        // `unknown`, never `started`, which says the turn running is its own: a quiet line (an agent browser's ready or
+        // stopped) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
         state.dispatching = false
         this.delivery(sessionId, state.deliveryId, 'delivered')
         this.finishDelivery(sessionId, state, 'unknown', TYPED_MID_TURN)
