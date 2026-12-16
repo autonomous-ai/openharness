@@ -3297,6 +3297,29 @@ static void locked_glass_goes_dark_again(void) {
     CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && m.sleeps_locked == 3);
 }
 
+// A new session forgets the lock (#5553): the computer's `sleep` was the last session's word. The welcome that starts
+// one, from the same computer after an unplug (pro_app_relink) or from another on the live link (pro_app_link(true)),
+// leaves a glass lit again lit; the daemon says the new session's word after it.
+static void new_session_forgets_the_lock(void) {
+    int lit = 0;
+    for (int other = 0; other < 2; other++) {
+        notif_setup();
+        pro_app_host_sleep();
+        CHECK(pro_app_asleep());
+        if (other) pro_app_link(true, "box");
+        else pro_app_relink();
+        pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);   // the touch that lights it, swallowed
+        pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+        CHECK(!pro_app_asleep());
+        now += POD_LOCKED_AWAKE_MS;
+        pro_app_glass_tick();
+        CHECK(LOCK_DEPTH == 0);
+        if (pro_app_asleep()) fprintf(stderr, "%s: the lock outlived the session\n", other ? "another computer" : "relink");
+        else lit++;
+    }
+    CHECK(lit == 2);
+}
+
 // The locked minute decides under the lock: a touch that takes the lock first keeps the glass lit. And a wake starts the
 // minute under the lock that lights the glass: a tick that runs the moment it is free never darkens the glass just lit
 // by the touch of before it went dark.
@@ -4127,7 +4150,7 @@ int main(int argc, char **argv) {
         {"each_change_starts_the_ten_minutes_again", each_change_starts_the_ten_minutes_again},
         {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
         {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
-        {"locked_glass_goes_dark_again", locked_glass_goes_dark_again},
+        {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
