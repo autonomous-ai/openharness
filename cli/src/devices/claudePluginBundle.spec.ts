@@ -1,7 +1,7 @@
 /**
  * Claude Code's marketplace as the CLI builds carry it inside cli.js (scripts/lib/claudePluginBundle.mjs): the
  * repository's marketplace and the files Claude Code installs of its two plugins, each `plugin.json` at 0.0.0 and the
- * hash of its plugin's files but the README.
+ * hash of its plugin's files but the README and, in the device plugin, the Codex-only files Claude Code never loads.
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -122,6 +122,20 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
       const after = bundle(root).files
       expect(manifest(after, MANIFESTS[index]!).version, plugin).toBe(manifest(before, MANIFESTS[index]!).version)
       expect(after[readme], plugin).toBe(readFileSync(join(root, readme), 'utf8'))
+    }
+  })
+
+  // #5562: Claude Code never loads the device plugin's Codex-only files, and Codex installs from the folder with no
+  // version, so a change to one alone must show Claude Code users no update.
+  it('a change to a Codex-only file keeps the device plugin\'s version, and its new text is carried', () => {
+    for (const path of ['.codex-plugin/plugin.json', 'hooks/codex.json', 'hooks/codex-asked', 'hooks/codex-start', 'hooks/codex-stop']) {
+      const root = aRoot()
+      const before = bundle(root).files
+      const key = `plugins/harness-device/${path}`
+      put(root, key, `${readFileSync(join(root, key), 'utf8')}\n`)
+      const after = bundle(root).files
+      expect(manifest(after, MANIFESTS[0]!).version, path).toBe(manifest(before, MANIFESTS[0]!).version)
+      expect(after[key], path).toBe(readFileSync(join(root, key), 'utf8'))
     }
   })
 
