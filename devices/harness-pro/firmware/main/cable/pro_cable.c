@@ -281,6 +281,7 @@ static void send_hello(void)
     msg_string(&root, "needs", "v1");
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
+    msg_string(&root, "glass", "v1");   // I take `sleep` and never darken on my own (#5553)
     send_json(root);
 }
 
@@ -1196,6 +1197,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
     if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
+    if (!strcmp(t, "sleep")) { pro_app_host_sleep(); return; }
     if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {

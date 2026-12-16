@@ -134,11 +134,14 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min);
 
-// ---- the computer unlocked (`wake` in the hello, #5553) ----
+// ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
 // A `wake` frame: the person is back at the computer, so a dark glass lights, with no beep, to the card that is up or
-// the rest screen, ready to be glanced at; an awake one stays as it is, lit for the usual 5 minutes from the frame,
-// with no count. Only inside a session.
+// the rest screen, ready to be glanced at; a lit one stays as it is, with no count. Only inside a session.
 void pro_app_host_wake(void);
+// A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
+// one stays dark. Until the next `wake` or the session's end, a glass lit again goes dark after 1 min with no touch.
+// Only inside a session.
+void pro_app_host_sleep(void);
 
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };

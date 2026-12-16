@@ -30,8 +30,9 @@ void ram_telemetry_checkpoint(const char *tag);
 // no content or ids. Pure, header-only: the firmware and the host tests format the same line, and test_ram_line.c holds
 // its longest form under the cable's log line bound (CABLE_LOG_LINE_MAX). Each measure saturates, so the line is bounded
 // whatever the device has run: a time at FIELD_US_CAP, a total or a count at FIELD_COUNT_CAP, a byte total at
-// FIELD_BYTES_CAP. The line is full (#5553): its longest form is within a few bytes of the bound, so a later measure
-// goes on a line of its own.
+// FIELD_BYTES_CAP. The line is full (#5553): its longest form, 494 B of 512 with the log's prefix, has no room for
+// another field, so the glass's sleeps and rest screens go on the glass line (glass_line), and a later measure goes on
+// a line of its own.
 
 #define FIELD_US_CAP 9999999u      // ~10 s: a lock held longer than that is the task watchdog's
 #define FIELD_COUNT_CAP 99999999u  // ~3 years of seconds, and more wakes than any device makes
@@ -47,11 +48,12 @@ typedef struct {
     uint32_t stack_free_min;
 } ram_values_t;
 
-// The minute's longest times, and totals since boot. awake_s counts the glass lit, by its own timed wakes too (#5465):
-// with no one there about 5 minutes in 15, told apart by wakes' timed count.
+// The minute's longest times, and totals since boot. awake_s counts the glass lit: since #5553 all the time the
+// computer is unlocked, told apart by the sleeps by kind on the glass line.
 typedef struct {
     uint32_t lock_wait_max_us, lock_hold_max_us, scene_max_us, send_max_us;
-    uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_timed, wakes_unlock;
+    uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_unlock;
+    uint32_t sleeps_lock, sleeps_button, sleeps_locked, rests;   // the glass line's (#5553)
     bool die_ok;          // the die temperature read (#5473): die= on the line, else none
     int32_t die_tenths;   // tenths of a degree; ram_telemetry_periodic fills both
 } field_measures_t;
@@ -60,7 +62,7 @@ static inline uint32_t field_cap(uint32_t v, uint32_t cap) { return v < cap ? v 
 static inline uint64_t field_cap_bytes(uint64_t v) { return v < FIELD_BYTES_CAP ? v : FIELD_BYTES_CAP; }
 
 // The line, with the measures after it when `m` is given. Returns snprintf's count. The wakes by kind share one field,
-// each named: six keys of their own would take the longest line past its bound.
+// each named: five keys of their own would take the longest line past its bound.
 static inline int ram_line(char *out, size_t cap, const char *tag, const ram_values_t *v, const field_measures_t *m)
 {
     int n = snprintf(out, cap,
@@ -74,7 +76,7 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
     if (!m || n < 0 || (size_t)n >= cap) return n;
     const int more = snprintf(out + n, cap - (size_t)n,
                               " lock_wait_max_us=%u lock_hold_max_us=%u scene_max_us=%u send_max_us=%u awake_s=%u "
-                              "asleep_s=%u wakes=touch:%u,button:%u,alert:%u,update:%u,timed:%u,unlock:%u",
+                              "asleep_s=%u wakes=touch:%u,button:%u,alert:%u,update:%u,unlock:%u",
                               (unsigned)field_cap(m->lock_wait_max_us, FIELD_US_CAP),
                               (unsigned)field_cap(m->lock_hold_max_us, FIELD_US_CAP),
                               (unsigned)field_cap(m->scene_max_us, FIELD_US_CAP),
@@ -85,13 +87,22 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
                               (unsigned)field_cap(m->wakes_button, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_alert, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_update, FIELD_COUNT_CAP),
-                              (unsigned)field_cap(m->wakes_timed, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_unlock, FIELD_COUNT_CAP));
     if (more < 0 || !m->die_ok || (size_t)(n + more) >= cap) return more < 0 ? more : n + more;
     char die[8];
     die_text(die, sizeof die, m->die_tenths);
     const int temp = snprintf(out + n + more, cap - (size_t)(n + more), " die=%s", die);
     return temp < 0 ? temp : n + more + temp;
+}
+
+// The glass line (#5553), after the alive tag's RAM line: what darkened the glass, by kind (the computer's lock, the
+// button's hold, the locked minute), and the rest screens shown, since boot. Counts only. Returns snprintf's count.
+static inline int glass_line(char *out, size_t cap, const field_measures_t *m)
+{
+    return snprintf(out, cap, "glass sleeps=lock:%u,button:%u,locked:%u rests=%u",
+                    (unsigned)field_cap(m->sleeps_lock, FIELD_COUNT_CAP),
+                    (unsigned)field_cap(m->sleeps_button, FIELD_COUNT_CAP),
+                    (unsigned)field_cap(m->sleeps_locked, FIELD_COUNT_CAP), (unsigned)field_cap(m->rests, FIELD_COUNT_CAP));
 }
 
 // A minute's longest time (#5478): noted by any task with a compare-and-swap, no lock and no log, so it costs a timer
@@ -112,8 +123,8 @@ static inline void meter_note(meter_t *m, int64_t us)
 // The minute's longest, and a new minute from 0.
 static inline uint32_t meter_take(meter_t *m) { return atomic_exchange_explicit(&m->max_us, 0, memory_order_relaxed); }
 
-// Periodic checkpoint, with the field measures after it (#5478). Every tenth call also records the known long-lived
-// task stack high-water marks.
+// Periodic checkpoint, with the field measures after it (#5478) and the glass line after that (#5553). Every tenth call
+// also records the known long-lived task stack high-water marks.
 void ram_telemetry_periodic(const char *tag, const field_measures_t *measures);
 // The chip's die temperature now, in tenths of a degree (#5473); false while the sensor gives none. The sensor is set up
 // at the first call and tried again at the next if that fails. Both boards' minute lines call it.

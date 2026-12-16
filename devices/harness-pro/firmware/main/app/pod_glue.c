@@ -642,6 +642,10 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->rest = false;
             u->cancelled = true;
             *changed = true;
+            // A Needs you card that waits is what the tap shows, as the band's tap opens it: never hidden behind the
+            // clock (Diego, 2026-12-16, #5553). None: the screen under the clock.
+            int first;
+            if (ht_needs_waiting(&u->model.needs, &first)) card_open(u, u->model.needs.row[first].id, now_ms);
             return none;
         }
         if (u->nav.card.up) {
@@ -1246,9 +1250,9 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
-void pod_ui_timed_wake(pod_ui_t *u)
+void pod_ui_rest_begin(pod_ui_t *u)
 {
-    if (u->ota || u->nav.card.up) return;   // the update owns the glass; a card up is what shows
+    if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
     u->rest = true;
     u->dirty = true;
 }
