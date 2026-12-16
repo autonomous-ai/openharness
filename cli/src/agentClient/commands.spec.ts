@@ -116,6 +116,8 @@ describe('harness ps', () => {
   it('lists the harnesses here: who you are, state, who started each, and what each is about', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('kid', { activity: { state: 'working' } }), frame('sh', { engine: 'terminal' })]
+    // ps reads each live screen (#5479): kid's says what its frame does.
+    d.screens.set('kid', ['working'])
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
@@ -130,6 +132,7 @@ describe('harness ps', () => {
   it('ends an agent\'s ps with Next: read its idle one, wait for its busy ones, or start one', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('a'), frame('b', { activity: { state: 'working' } }), frame('c', { status: 'stopped' }), frame('theirs')]
+    d.screens.set('b', ['working'])
     const h = harness(d)
     for (const kid of ['a', 'b', 'c']) started(h.ledger, 'lead', kid)
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
@@ -237,6 +240,42 @@ describe('harness ps', () => {
     expect(rows.find((r) => r.name === 'gone')!.failure).toEqual({ error: 'OPENCLAW_FOLDER_GONE', detail: null })
     expect(rows.find((r) => r.name === 'fine')!.failure).toBeUndefined()
     expect(rows.find((r) => r.name === 'unsure')!.failure).toBeUndefined()
+  })
+
+  it('reads the screens of its live harnesses, at most 16, and says needs you with the line (#5479)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [...Array.from({ length: 17 }, (_, i) => frame(`a${i}`, i === 4 ? { activity: { state: 'working' } } : {})), frame('old', { status: 'stopped' })]
+    d.extra.agent_close = (p) => {
+      if (p.agentId === 'a3') return { activity: 'needs_input', dialog: 'trust' }
+      // A read that fails: the row keeps what its frame says.
+      if (p.agentId === 'a4') throw new Error('slow')
+      return { activity: 'idle' }
+    }
+    const h = harness(d, { pane: undefined })
+    expect(await psCommand(['--all'], h.deps)).toBe(EXIT.ok)
+    const inspected = d.requests.filter((r) => r.type === 'agent_close' && r.payload.mode === 'inspect').map((r) => r.payload.agentId)
+    expect(inspected).toHaveLength(16)
+    expect(inspected).not.toContain('old')
+    const out = h.out.join('\n')
+    expect(out).toMatch(/^a3 +Codex +needs-input +person .*\n  needs you · Trust this folder\?$/m)
+    expect(out).toMatch(/^a4 +Codex +working /m)
+    const json = harness(d, { pane: undefined })
+    expect(await psCommand(['--all', '--json'], json.deps)).toBe(EXIT.ok)
+    const rows = JSON.parse(json.out[0]).harnesses as Array<{ name: string; state: string; needsYou?: string }>
+    expect(rows.find((r) => r.name === 'a3')).toMatchObject({ state: 'needs-input', needsYou: 'Trust this folder?' })
+    expect(rows.find((r) => r.name === 'a0')!.needsYou).toBeUndefined()
+  })
+
+  // An agent's ps lists its own first: their screens are read first too, or with 16 others live before them in the list
+  // its own waiting on a dialog said idle (#5479).
+  it('reads an agent\'s own harnesses\' screens first, never past the cap (#5479)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead', { engine: 'claude' }), ...Array.from({ length: 16 }, (_, i) => frame(`o${i}`)), frame('kid')]
+    d.extra.agent_close = (p) => p.agentId === 'kid' ? { activity: 'needs_input', dialog: 'account' } : { activity: 'idle' }
+    const h = harness(d)
+    started(h.ledger, 'lead', 'kid')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.join('\n')).toMatch(/^kid +Codex +needs-input +you .*\n  needs you · Choose a Claude account$/m)
   })
 
   it('prints JSON for programs, and asks for stopped ones with --all', async () => {
@@ -367,6 +406,27 @@ describe('harness show', () => {
     const json = harness(d)
     expect(await showCommand(['long', '--json', '--chars=5'], json.deps)).toBe(EXIT.ok)
     expect(JSON.parse(json.out.join('\n'))).toMatchObject({ name: 'long', state: 'needs-input', answer: 'xxxx…', truncated: true, ask: 'go' })
+  })
+
+  it('says needs you and the dialog\'s line, never idle (#5479)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead'), frame('kid', { engine: 'claude' })]
+    d.extra.agent_close = () => ({ activity: 'needs_input', dialog: 'account' })
+    const h = harness(d)
+    started(h.ledger, 'lead', 'kid')
+    expect(await showCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('kid on studio: needs you · Choose a Claude account · Claude Code · started by you')
+    const json = harness(d)
+    expect(await showCommand(['kid', '--json'], json.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(json.out[0])).toMatchObject({ state: 'needs-input', needsPerson: true, needsYou: 'Choose a Claude account' })
+    // A code this client has no line for: the person is needed, and no line is made up for it.
+    d.extra.agent_close = () => ({ activity: 'needs_input', dialog: 'rewind' })
+    const other = harness(d)
+    expect(await showCommand(['kid'], other.deps)).toBe(EXIT.ok)
+    expect(other.out[0]).toBe('kid on studio: needs the person · Claude Code · started by you')
+    const otherJson = harness(d)
+    expect(await showCommand(['kid', '--json'], otherJson.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(otherJson.out[0])).not.toHaveProperty('needsYou')
   })
 
   it('starts with the result and ends with Next: close for its own idle harness', async () => {

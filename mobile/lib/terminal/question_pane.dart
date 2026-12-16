@@ -760,7 +760,9 @@ questionAnswerLines(Terminal terminal, QuestionPaneView view) {
   }
   final wanted = {for (final row in view.rows) row.number: row.label};
   final found =
-      <({String number, int first, int last, ({int start, int end})? columns})>[];
+      <
+        ({String number, int first, int last, ({int start, int end})? columns})
+      >[];
   final from = total - _bufferScan < 0 ? 0 : total - _bufferScan;
   for (var i = total - 1; i >= from && wanted.isNotEmpty; i--) {
     final line = text(i);

@@ -5,20 +5,39 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'watch_rescan.dart';
 
 /// Compatibility for this computer's older daemon. Reads only Git metadata;
 /// directory watches invalidate the cache when a checkout or remote changes.
 /// No Git processes, network calls, terminal reads, or work on the render path.
 class LocalGitProjects {
   LocalGitProjects({required this.onChanged, DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now {
+    _removeRescan = watchRescans.add(_rescan);
+  }
   final void Function() onChanged;
   final DateTime Function() _now;
   static const _cacheAge = Duration(minutes: 1);
   final _entries = <String, _LocalGitEntry>{};
   bool _disposed = false;
+  late final void Function() _removeRescan;
 
   AgentProject? cached(String cwd) => _entries[cwd]?.project;
+
+  /// A checkout or remote change the watches never heard (#5528): every
+  /// folder read so far is read again, at most 256.
+  Future<RescanCount> _rescan() async {
+    final entries = _entries.entries.toList();
+    final before = [for (final entry in entries) entry.value.project];
+    await Future.wait([
+      for (final entry in entries) _refresh(entry.key, entry.value),
+    ]);
+    var changed = 0;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].value.project != before[i]) changed++;
+    }
+    return (entries: entries.length, changed: changed);
+  }
 
   Future<void> read(String cwd) {
     if (_disposed || !p.isAbsolute(cwd)) return Future.value();
@@ -301,6 +320,7 @@ class LocalGitProjects {
 
   void dispose() {
     _disposed = true;
+    _removeRescan();
     for (final entry in _entries.values) {
       entry.dispose();
     }

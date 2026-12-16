@@ -31,6 +31,7 @@ class AuthSession {
   static const _expiresAt = 'auth_access_token_expires_at';
   static const _issuer = 'auth_session_issuer';
   static const _ssoClientId = 'auth_sso_client_id';
+
   /// Who the last sign-in was, kept by builds before 2026-11-14 and read by none since: still
   /// forgotten on sign-out until 2027-02-14, when this key can go.
   static const _accountId = 'auth_account_id';

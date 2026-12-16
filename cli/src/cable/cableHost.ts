@@ -58,6 +58,8 @@ import type { ToastLine } from './toastLine.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
+import type { PersonDialog } from '../engines/facets/screen.js'
+import { isPersonDialog } from './dialogLines.js'
 import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type PaneTell, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
@@ -2165,13 +2167,17 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown } },
-): { agentId: string; requestId: string; questions: unknown } | null {
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown } },
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
   if (typeof requestId !== 'string' || !requestId || !Array.isArray(questions)) return null
-  return { agentId: frame.agentId, requestId, questions }
+  // A dialog the engine waits on (#5479): a code, which only the known ones pass. Another is no question with none to
+  // ask, so it is dropped whole rather than shown as an empty one.
+  const dialog = frame.payload?.dialog
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions }
+  return isPersonDialog(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 
 /**

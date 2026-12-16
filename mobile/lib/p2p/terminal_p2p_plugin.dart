@@ -677,7 +677,9 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       // a Galaxy S23 on 4G typed 26s over the relay (~160ms an echo) after a resume, until opening
       // another agent's terminal started one. Started here instead, the stream rides the relay
       // meanwhile and moves over once the channel is up, as any open made before it does.
-      _startForFirstTerminal('first terminal on this machine, opened before the session was up');
+      _startForFirstTerminal(
+        'first terminal on this machine, opened before the session was up',
+      );
       final openedOnChannel = _pendingOpens.remove(requestId);
       if (openedOnChannel && wire == _Wire.p2p) {
         _p2pStreams.add(streamId);

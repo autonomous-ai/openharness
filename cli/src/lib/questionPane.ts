@@ -66,12 +66,12 @@ export function parseEngineQuestionPane(engine: AgentEngine, capture: string): P
   // Hermes, OpenCode and Copilot paint the dialog inside a box; peel the border and the shared parser
   // fits. Measured on Copilot: framed it returns null, unframed it reads the question, the three
   // options AND spots `4. Other (type your answer)` as the free-text row rather than an option.
-  if (engine === 'hermes') return parseQuestionPane(unframe(capture))
+  if (engine === 'hermes') return parseQuestionPane(questionText(engine, capture))
   // Copilot boxes its dialog the same way, but names the SUBJECT of a permission prompt above the
   // question — "attempting to access the following URL:" over a boxed value. Without it the device
   // shows "Do you want to allow this access?" and a bare "Yes", with nothing to judge.
   if (engine === 'copilot') {
-    const found = locateQuestionPane(unframe(capture))
+    const found = locateQuestionPane(questionText(engine, capture))
     return found ? withCopilotSubject(found.view, capture, found.at) : null
   }
   if (engine === 'opencode') {
@@ -81,7 +81,7 @@ export function parseEngineQuestionPane(engine: AgentEngine, capture: string): P
     // than copied. Listed FIRST because that dialog numbers nothing: on its own dialog the shared parser
     // still matches the `enter confirm` footer and walks up into whatever numbered rows are above, and
     // the tie goes to kilo's reader.
-    const plain = unframe(capture)
+    const plain = questionText(engine, capture)
     return lowest(asPermission(locateKiloQuestion(capture)), locateOpencodeReview(plain), locateQuestionPane(plain))
   }
   return parseQuestionPane(capture)
@@ -98,6 +98,15 @@ function locateOpencodeReview(plain: string): FoundDialog | null {
     if (/^\s*review\s*$/i.test(lines[i])) { sawReview = true; break }
   }
   return sawReview ? { view: { kind: 'review', submitRow: 'Enter' }, at: footer } : null
+}
+
+/** The engines that paint their dialog inside a box, read with its border peeled. */
+const BOXED: ReadonlySet<AgentEngine> = new Set(['hermes', 'copilot', 'opencode'])
+
+/** The text `engine`'s dialog is read from (`parseEngineQuestionPane`): the capture, unframed for a boxed engine. Its
+ *  masking reads the same text (lib/paneQuestionMask.ts), so it finds the lines an option was read from. */
+export function questionText(engine: AgentEngine, capture: string): string {
+  return BOXED.has(engine) ? unframe(capture) : capture
 }
 
 function unframe(capture: string): string {

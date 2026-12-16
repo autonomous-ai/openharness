@@ -441,8 +441,7 @@ class TerminalSession extends ChangeNotifier {
   /// — the one `error` the app repairs by itself, by reopening once the machine's socket is up.
   /// Other errors stay until somebody acts on them.
   bool get lostWithTransport =>
-      status == TerminalSessionStatus.error &&
-      errorCode == transportLostCode;
+      status == TerminalSessionStatus.error && errorCode == transportLostCode;
 
   /// The [errorCode] [transportLost] leaves.
   static const transportLostCode = 'TERMINAL_DISCONNECTED';

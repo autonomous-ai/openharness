@@ -51,6 +51,26 @@ typedef enum { BG_STAY, BG_FALLBACK, BG_HOLD } bg_act_t;
 #define BG_USJ_STREAK 3u
 static inline bool bg_usj_streak(uint32_t streak) { return streak >= BG_USJ_STREAK; }
 
+// The cable's hold after usj.reset (#4851's wedge): a fault that each reopen's burst sets off again must not come back
+// in a storm of re-enumerations, which a Mac stops serving until the Pro is unplugged ("Check the USB cable"). The boot
+// after one waits before its cable starts: 1 s, doubling per usj.reset in a row, at most BG_USJ_HOLD_MAX_MS; none
+// without a streak. The cap answers the daemon's silent-Pro rule (cli cableSession.ts): a new session that hears no
+// frame from a known Pro for DAEMON_SILENT_PRO_MS resets it, and silent again in the next it asks for a replug and never
+// reopens the port. So the longest hold plus the boot to the cable's start stays within half of that.
+#define DAEMON_SILENT_PRO_MS 20000u      // the daemon's rule, cli/src/cable/cableSession.ts
+#define PRO_BOOT_TO_CABLE_MAX_MS 3500u   // reset to pro_cable_start: 2.3 to 3.3 s measured on the Pro and the Max
+#define BG_USJ_QUIET_BUDGET_MS 10000u    // the hold plus the boot, at most: half the daemon's 20 s
+#define BG_USJ_HOLD_MAX_MS 6000u
+_Static_assert(BG_USJ_HOLD_MAX_MS + PRO_BOOT_TO_CABLE_MAX_MS <= BG_USJ_QUIET_BUDGET_MS, "the hold must stay well inside the daemon's silence");
+_Static_assert(BG_USJ_QUIET_BUDGET_MS * 2 <= DAEMON_SILENT_PRO_MS, "the budget is half the daemon's 20 s");
+static inline uint32_t bg_usj_hold_ms(uint32_t streak)
+{
+    if (streak == 0) return 0;
+    if (streak > 3) return BG_USJ_HOLD_MAX_MS;
+    const uint32_t ms = 1000u << (streak - 1);
+    return ms < BG_USJ_HOLD_MAX_MS ? ms : BG_USJ_HOLD_MAX_MS;
+}
+
 // The count for this boot: from the stored one (valid: its magic held) and how the boot before it ended.
 static inline uint32_t bg_next(bool valid, uint32_t count, bg_end_t prev)
 {

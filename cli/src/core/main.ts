@@ -2126,6 +2126,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     retainExitedSession,
     stoppedAgents,
     send: frame => backend.send(frame),
+    sendCommander: frame => backend.sendCommander(frame),
+    publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
     restoreDegraded: (agentId) => restoreFailed || restoreUnsurveyed.has(agentId),
     terminals,
   })

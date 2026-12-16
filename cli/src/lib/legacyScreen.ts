@@ -1,7 +1,7 @@
 import type { AgentEngine } from '../engines/types.js'
 import { inspectRuntimePane as inspectPane } from './legacyPane.js'
 import { assembleScreen, uncapturedScreen } from '../engines/kit/screen.js'
-import { parseEngineQuestionPane } from './questionPane.js'
+import { parseEngineQuestionPane, questionText } from './questionPane.js'
 import { maskPaneView, questionCounter } from './paneQuestionMask.js'
 import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
 /**
@@ -16,7 +16,8 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // Masked as Claude Code's and Codex's are (lib/paneQuestionMask.ts). A question gains its place from a `Question n/m`
   // counter, as Codex's does (agy heads each question so). Other tabbed dialogs are not read for one (Command Code's
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
+  // A boxed dialog is masked off the text it was read from, its border peeled, as its rows' lines are there.
   const view = parseEngineQuestionPane(engine, capture)
   return assembleScreen(engine, capture, openclaw?.pane ?? inspectPane(engine, capture),
-    maskPaneView(view, capture, questionCounter(capture, view)), null, undefined, openclaw?.activity ?? null)
+    maskPaneView(view, questionText(engine, capture), questionCounter(capture, view)), null, undefined, openclaw?.activity ?? null)
 }

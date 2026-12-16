@@ -98,7 +98,6 @@ class _Headers {
   }
 }
 
-
 /// Hands out tokens as told, and counts what it was asked.
 class _Tokens implements AccessTokenSource {
   _Tokens(this.tokens);
@@ -138,9 +137,12 @@ void main() {
     test('PATCHes /api/auth/me with the name, signed as the phone, and answers the profile', () async {
       backend.answer = (_, _) => (
         status: 200,
-        body: ok({'user': {'id': 'u', 'name': 'Ada King', 'email': 'ada@example.com'}}),
+        body: ok({
+          'user': {'id': 'u', 'name': 'Ada King', 'email': 'ada@example.com'},
+        }),
       );
-      final me = await client(_Tokens(['phone-token'])).updateMe(name: 'Ada King');
+      final me = await client(_Tokens(['phone-token']))
+          .updateMe(name: 'Ada King');
       expect((me?['user'] as Map)['name'], 'Ada King');
       final request = backend.requests.single;
       expect(request.method, 'PATCH');
@@ -149,16 +151,33 @@ void main() {
       expect(jsonDecode(utf8.decode(request.body)), {'name': 'Ada King'});
     });
 
-    test("a refusal comes back in the backend's words, with its status", () async {
-      backend.answer = (_, _) => (
-        status: 400,
-        body: {'success': false, 'error': {'code': 'INVALID_NAME', 'message': 'Use a name, not an email address.'}},
-      );
-      await expectLater(
-        client(_Tokens(['t'])).updateMe(name: 'a@b.c'),
-        throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Use a name, not an email address.').having((e) => e.status, 'status', 400)),
-      );
-    });
+    test(
+      "a refusal comes back in the backend's words, with its status",
+      () async {
+        backend.answer = (_, _) => (
+          status: 400,
+          body: {
+            'success': false,
+            'error': {
+              'code': 'INVALID_NAME',
+              'message': 'Use a name, not an email address.',
+            },
+          },
+        );
+        await expectLater(
+          client(_Tokens(['t'])).updateMe(name: 'a@b.c'),
+          throwsA(
+            isA<ApiException>()
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Use a name, not an email address.',
+                )
+                .having((e) => e.status, 'status', 400),
+          ),
+        );
+      },
+    );
   });
 
   group('signing', () {

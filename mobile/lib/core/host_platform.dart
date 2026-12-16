@@ -28,7 +28,5 @@ String? get containerHome {
   // An iOS app's container ROOT is not writable; `Library/Application Support`
   // is, and is where Apple expects state that is not user documents. Android's
   // data directory root is writable, so it takes the container as it is.
-  return Platform.isIOS
-      ? '$container/Library/Application Support'
-      : container;
+  return Platform.isIOS ? '$container/Library/Application Support' : container;
 }

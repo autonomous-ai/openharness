@@ -2,7 +2,7 @@ import type { QuestionStep } from '../engines/facets/questionControl.js'
 import type { QuestionControlFor, QuestionControlSession, QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
 import type { AgentEngine } from '../engines/types.js'
-import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView } from '../engines/facets/screen.js'
+import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, PaneAsk, PersonDialog } from '../engines/facets/screen.js'
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
@@ -228,6 +228,14 @@ export function pickAnswer(
  */
 export function questionRequestId(sessionId: string, view: QuestionView): string {
   return `q_${hash(sessionId + fingerprintOf(view))}`
+}
+
+/**
+ * The id a dialog the person answers in the terminal is announced under (#5479): its session and kind alone, so a
+ * repaint never names it anew. No answer is checked against it: nothing is keyed into such a dialog.
+ */
+export function dialogRequestId(sessionId: string, dialog: PersonDialog): string {
+  return `d_${hash(`${sessionId}|${dialog}`)}`
 }
 
 /** Why an answer was not keyed. Sent back to the client as `question_response_result.error`. */
@@ -585,13 +593,17 @@ export class AskQuestionController {
 // ── watching a terminal for an open question ─────────────────────────────────────────────────────
 
 export interface QuestionWatcherDeps {
-  readQuestion(session: RegisteredSession, capture: string): PaneView | Promise<PaneView>
+  /** The pane's question, and the dialog the person waits on there (#5479), from one read. */
+  readPane(session: RegisteredSession, capture: string): PaneAsk | Promise<PaneAsk>
   getSession: (sessionId: string) => RegisteredSession | undefined
   capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
   /** Skip the capture entirely when nobody is listening for [sessionId]'s question — nothing would consume it. */
   hasDevice: (sessionId: string) => boolean
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). */
   onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string }) => void
+  /** A dialog only the person can answer, in the terminal, is on screen (#5479): said once while it stays, by its kind,
+   *  and closed as a question is (`onQuestionGone`). */
+  onDialog?: (sessionId: string, requestId: string, dialog: PersonDialog) => void
   /**
    * An announced dialog LEFT the screen — answered somewhere else, or abandoned.
    *
@@ -728,7 +740,7 @@ export class QuestionWatcher {
         const generation = questionCaptureGeneration(session)
         const capture = await this.deps.capture(target, CAPTURE_LINES)
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
-        const view = await this.deps.readQuestion(session!, capture ?? '')
+        const view = (await this.deps.readPane(session!, capture ?? '')).question
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
         if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) return
         // Only if nothing has been announced for this turn yet: the capture takes
@@ -843,9 +855,10 @@ export class QuestionWatcher {
     const generation = questionCaptureGeneration(session)
     let capture: string | null = null
     let view: PaneView = null
+    let dialog: PersonDialog | null = null
     try {
       capture = await this.deps.capture(target, CAPTURE_LINES)
-      if (capture !== null) view = await this.deps.readQuestion(session, capture)
+      if (capture !== null) ({ question: view, dialog } = await this.deps.readPane(session, capture))
     } catch {
       capture = null
     } finally {
@@ -854,8 +867,10 @@ export class QuestionWatcher {
     }
     // Stopped, or a turn started: whoever did that owns the question now.
     if (pending.cancelled) return
+    // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
     const drawn = capture !== null && generation === questionCaptureGeneration(this.deps.getSession(sessionId))
-      && view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
+      && (dialog !== null ? dialogRequestId(sessionId, dialog) === requestId
+        : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId))
     if (!drawn) this.closeTurnQuestion(sessionId, requestId, true)
     else if (this.lastId.get(sessionId) === requestId) this.kept.set(sessionId, requestId)
   }
@@ -1084,9 +1099,10 @@ export class QuestionWatcher {
     const generation = questionCaptureGeneration(session)
     let capture: string | null
     let view: PaneView = null
+    let dialog: PersonDialog | null = null
     try {
       capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
-      if (capture !== null) view = await this.deps.readQuestion(session!, capture)
+      if (capture !== null) ({ question: view, dialog } = await this.deps.readPane(session!, capture))
     } catch {
       capture = null
     } finally {
@@ -1112,6 +1128,8 @@ export class QuestionWatcher {
       return
     }
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
+      // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
+      if (dialog) { this.dialogShown(sessionId, dialog); return }
       // Dialog closed, or moved to review. Either way it is no longer waiting on anybody, so the clients
       // showing it are told to stop — see noteGone for why this is not announced on the first miss.
       this.noteGone(sessionId)
@@ -1166,7 +1184,34 @@ export class QuestionWatcher {
     return null
   }
 
+  /**
+   * A dialog the person answers in the terminal is on screen (#5479). Said once while its kind stays: its id and
+   * fingerprint are the kind's alone, so a repaint is not news. Back after a close, it is said again, once. What it
+   * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
+   */
+  private dialogShown(sessionId: string, dialog: PersonDialog): void {
+    this.misses.delete(sessionId)
+    // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
+    this.told.delete(sessionId)
+    const fingerprint = `dialog|${dialog}`
+    if (this.last.get(sessionId) === fingerprint) return
+    this.last.set(sessionId, fingerprint)
+    const requestId = dialogRequestId(sessionId, dialog)
+    const held = this.lastId.get(sessionId)
+    if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
+    this.lastId.set(sessionId, requestId)
+    // Not a question: no answer may keep its id by words.
+    this.lastWords.delete(sessionId)
+    const baseline = this.pendingBaselines.get(sessionId)
+    if (baseline) baseline.cancelled = true
+    this.deps.onDialog?.(sessionId, requestId, dialog)
+  }
+
   private announce(sessionId: string, requestId: string, view: QuestionView): void {
+    // A question in a dialog's place (#5479): the dialog is closed first, its id never a question's. A question that
+    // replaces a question keeps today's way, its new id said over the old.
+    const held = this.lastId.get(sessionId)
+    if (held?.startsWith('d_')) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
     // Announced now, it waits: an answer that went in before was to an earlier asking. Told again to a client that
     // joined, a question kept past its turn is still the one kept, and still read for the window only.

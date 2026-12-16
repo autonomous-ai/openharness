@@ -34,8 +34,8 @@ export interface NeedRow {
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
-  /** Whether it may take the screen: its agent does not go on without the person, who, for a wait or a pane's question,
-   *  is not with it now. A card's takes it all the same (D1). */
+  /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question and a
+   *  quota stop take it whoever is with their agent (D1; Ken, 2026-12-15, #5489). */
   takes: boolean
   /** A card's whole text as the desk keeps it; none for a wait or a pane. Cleaned as `text` only for the cards a frame
    *  sends, as rows are made for every card on every look. The daemon's alone: no frame carries it, a dial asks for it by
@@ -48,8 +48,6 @@ export interface NeedsDeps {
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
-  /** Whether the person is with that agent now. */
-  present(agentId: string): boolean
   /** Whether a card's words reach that agent: asked at most once a second an agent. */
   voice(agentId: string): boolean
   /** Whether Clarify's turn could be told for that agent, asked as its voice is. */
@@ -66,8 +64,12 @@ export interface NeedsDeps {
   rules: NoticeRules
 }
 
-/** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`) and a pane question's (`q`). */
+/** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`), a pane question's (`q`) and a pane
+ *  dialog's (`d`). */
 export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
+/** A dialog's row id (#5479): `d` and its request's 8 hex. Told apart so the dial's read answers its line, as it has no
+ *  question to read. */
+export const DIALOG_ROW_ID = /^d[0-9a-f]{8}$/
 
 /** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine). [host]: where
  *  it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it. [rings]: whether
@@ -163,20 +165,24 @@ export class Needs {
 
   /** That agent asks in its pane. The same request again changes nothing; another takes its place. First heard with no dial
    *  or within PANE_SETTLE_MS of the first, it is none that just came: the core tells a dial that comes what is still
-   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). With
-   *  [menu], it is Claude Code's usage-limit menu, and [text] its card's line (#5326): a row for a dial that picks alone. A
-   *  menu that comes while its agent's quota row is open is that stop's need, drawn as Claude Code asks it: on a dial that
-   *  picks it takes that row's place, new when that row was, rung or quiet, and names it, so a dial that rang it rings no
-   *  more (one beep a need, #5494). A dial that does not pick keeps that row as it is. */
-  pane(agentId: string, requestId: string, text: string, menu?: PaneMenu): void {
-    if (this.panes.get(agentId)?.request === requestId) return
-    const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
+   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). A
+   *  [kind] 'dialog' is a dialog the engine waits on (#5479): [text] is its fixed line. Whether it rang, came quiet, or
+   *  was held already: the devices count a dialog's ring by it. With [menu], it is Claude Code's usage-limit menu, and
+   *  [text] its card's line (#5326): a row for a dial that picks alone. A menu that comes while its agent's quota row is
+   *  open is that stop's need, drawn as Claude Code asks it: on a dial that picks it takes that row's place, new when that
+   *  row was, rung or quiet, and names it, so a dial that rang it rings no more (one beep a need, #5494). A dial that does
+   *  not pick keeps that row as it is. */
+  pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question', menu?: PaneMenu):
+    'rang' | 'quiet' | 'same' {
+    if (this.panes.get(agentId)?.request === requestId) return 'same'
+    const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
     const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
     this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }),
       ...(quota && { replaces: quota.id }) })
+    return newAt === undefined ? 'quiet' : 'rang'
   }
 
   /** A pick on that menu row (needs.pick): none for another row, a key it does not have, or while a pick of stop or wait
@@ -323,7 +329,7 @@ export class Needs {
   private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
-      where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
+      where: this.where(agentId, host), newAt, takes: true,
     }
   }
 

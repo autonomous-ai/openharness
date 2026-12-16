@@ -42,6 +42,23 @@ void main() {
     expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.idle);
   });
 
+  test('a dialog makes its agent need you, as a question does (#5479)', () {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    machine.blockedAgents['a0'] = PendingQuestion.fromPayload(
+      machineId: 'm',
+      agentId: 'a0',
+      payload: {
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      },
+      now: DateTime(2026, 12, 15),
+    )!;
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.needsInput);
+  });
+
   test('disconnect and pause do not masquerade as work or failure', () {
     final app = createApp(connected: true);
     addTearDown(app.dispose);

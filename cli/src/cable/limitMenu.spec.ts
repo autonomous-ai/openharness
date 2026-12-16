@@ -18,9 +18,8 @@ const utc = (): number => 0
 const RESETS = Date.UTC(2026, 11, 17, 15, 50)
 
 describe("Claude Code's usage-limit menu (#5326)", () => {
-  // At 60 columns the wait row wraps, and the screen reader keeps its first line alone (`… at Dec 17 at`): the menu is
-  // still read, its row in those words, which the core reads again as it types, and the time is none.
-  it.each<[string, number | undefined]>([[CAPTURES[0], RESETS], [CAPTURES[1], RESETS], [CAPTURES[2], undefined]])(
+  // At 60 columns the wait row wraps, and the screen reader joins its real wrap (#5529): its time is read there too.
+  it.each<[string, number | undefined]>([[CAPTURES[0], RESETS], [CAPTURES[1], RESETS], [CAPTURES[2], RESETS]])(
     '%s is the menu, each row its key, the wait row read at its reset', (name, resets) => {
     const question = asked(name)
     const menu = limitMenu(question, AT_C, utc)

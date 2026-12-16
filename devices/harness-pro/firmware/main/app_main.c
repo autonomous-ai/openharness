@@ -23,6 +23,7 @@
 #include "pro_display.h"
 #include "ram_telemetry.h"
 #include "sys/fw_update.h"
+#include "sys/last_words.h"
 #include "pro_canvas.h"   // ht_pro_24, the hold line's face
 #include "pro_frame.h"
 
@@ -72,6 +73,13 @@ void app_main(void)
     ram_telemetry_checkpoint("ui_ready");
 
     // The callbacks pro_cable makes are pro_app's, so the app is up first.
+    // After usj.reset the cable waits, longer each time in a row (#4851's wedge): the daemon's reopen burst comes later,
+    // so a fault it sets off again cannot cycle the port faster than a Mac will serve it.
+    const uint32_t usj_hold = bg_usj_hold_ms(last_words_usj_streak());
+    if (usj_hold) {
+        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
+        vTaskDelay(pdMS_TO_TICKS(usj_hold));
+    }
     pro_cable_start();
     ram_telemetry_checkpoint("app_ready");
 

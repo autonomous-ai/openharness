@@ -1,6 +1,6 @@
 # Tim
 
-Tim is the Desktop app's name and icon (#5407): a navy rounded tile `#14223C` with a green T `#5FCB9F` turned 90°
+Tim is the Desktop and phone apps' name and icon (#5407): a navy rounded tile `#14223C` with a green T `#5FCB9F` turned 90°
 counter-clockwise (logo B): one shape, a line the tile's full height at x 460..484 and from it an arm to the right
 edge at y 460..484, in the 1024 master.
 
@@ -48,9 +48,28 @@ Full-bleed set (Windows and Linux add no margin, so the tile fills the canvas):
 - **Windows** (`desktop/windows/runner/resources/app_icon.ico`): six PNG frames written by Pillow, none resampled: 16,
   24, 32, 48, 64 and 256 are the full-bleed cuts as they are.
 - **Linux** (`desktop/linux/harness.png`): the full-bleed 1024 render halved to 512 with LANCZOS (there is no 512 cut).
-  The T's edges fall on even pixels at 1024, so they stay on whole pixels at 512.
+  The mark's edges fall on even pixels at 1024, so they stay on whole pixels at 512.
 
-The phone and the website still wear the Harness logo, from `../app-logo/render-app-icon.swift`.
+Full-bleed set, the phone (#5407, PR 3):
+
+- **iOS** (`mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/`): every slot in its `Contents.json`, the tile
+  flattened on its navy with no alpha (App Store Connect refuses one; iOS rounds the corners itself). Each size is drawn
+  from the master's geometry by `mark()`, the rule the cuts follow: one pixel wide below 64 px, `round(size × 32/1024)`
+  from 64 up, its first pixel at `round(size × 464/1024 − width/2)`, the same for the line and the arm, drawn as one
+  shape. `--check` holds the rule to every cut, pixel for pixel, and the 1024 to the master's render.
+- **Android**, adaptive (8 and later): `mipmap-anydpi-v26/ic_launcher.xml`, a navy background
+  (`values/ic_launcher_background.xml`) and the mark as one vector path (`drawable/ic_launcher_foreground.xml`) that is
+  also the monochrome layer for themed icons. The tile maps onto the 72 dp the launcher shows; the line and the arm run
+  on to the 108 dp canvas's edge for the launcher's mask to clip, as the tile does.
+- **Android 7**: `mipmap-*/ic_launcher.png`, the 48 cut, and at 72 to 192 the master's rounded corners with the mark
+  drawn by the rule.
+- **The status bar**: `drawable/ic_stat_tim.xml`, the mark alone in white, one path, at a weight that reads at 24 dp. A navy tile
+  there would be a solid square.
+- **In the app** (`mobile/assets/app_icon.png`: sign-in and setup): the full-bleed 256 cut.
+- **The Play listing** (`mobile/scripts/build_play_graphics.py`) draws from the same iOS square. Its files are
+  rewritten when the listing is renamed, which waits for Diego's word.
+
+The website and the repository's README still wear the Harness logo, from `../app-logo/render-app-icon.swift`.
 
 ## Regenerate
 

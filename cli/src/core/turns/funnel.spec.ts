@@ -235,7 +235,7 @@ describe('the event funnel', () => {
       const pane: { view: PaneView } = { view: null }
       const capture = vi.fn(async () => 'pane'), onQuestion = vi.fn()
       const questionWatcher = new QuestionWatcher({ getSession: () => session, capture, hasDevice: () => true,
-        readQuestion: async () => pane.view, onQuestion })
+        readPane: async () => ({ question: pane.view, dialog: null }), onQuestion })
       const { funnel } = setup('claude', { questionWatcher })
       funnel('s1', [started()])
       await vi.advanceTimersByTimeAsync(1_500)

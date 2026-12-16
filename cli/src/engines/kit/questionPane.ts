@@ -1,4 +1,5 @@
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
+import { cellAdvance } from '../../lib/cellAdvance.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
 // Rows that exist in every dialog but can never BE an answer.
@@ -38,6 +39,41 @@ export function parseRow(line: string): QuestionRow | null {
   }
 }
 
+/** The columns `text` takes on screen. */
+function cells(text: string): number {
+  let width = 0
+  for (const char of text) width += cellAdvance(char.codePointAt(0)!)
+  return width
+}
+
+/** How wide the pane is, as far as its capture shows: its widest line, with no trailing spaces. An engine that keeps a
+ *  margin on its right on every line (Claude Code 2.1.339's fullscreen dialog stops 2 short of a 60-column pane) has its
+ *  edge there. */
+function paneWidth(lines: string[]): number {
+  return lines.reduce((widest, line) => Math.max(widest, cells(line.trimEnd())), 0)
+}
+
+/**
+ * The row on line `i`, its label with every line the pane wrapped it onto (#5529). A line hung under a row's text is
+ * its wrap only when the row's last line had no room for that line's first word: a line that fills the pane has none.
+ * Otherwise it is drawn under the row by choice, as AskUserQuestion's descriptions and Claude Code's permission rows
+ * are, and is not the label's. Claude Code 2.1.346 at 60 columns wraps `2. Wait here, then continue automatically at
+ * Dec 17 at` onto `3:50pm` (engines/claude/__fixtures__/usage-limit-menu-2.1.346-60x20.txt).
+ */
+function readRow(lines: string[], i: number, width: number): QuestionRow | null {
+  const row = parseRow(lines[i])
+  if (!row) return null
+  const column = cells(/^\s*[❯›>↑↓]?\s*\d+\.\s+/.exec(lines[i])![0])
+  let label = row.label
+  for (let last = lines[i], j = i + 1; j < lines.length; last = lines[j], j++) {
+    const word = /^(\s*)(\S+)/.exec(lines[j])
+    if (!word || cells(word[1]) < column || parseRow(lines[j])) break
+    if (cells(last.trimEnd()) + 1 + cells(word[2]) <= width) break
+    label = `${label} ${lines[j].trim()}`
+  }
+  return { ...row, label }
+}
+
 /**
  * Read the CURRENT dialog off a pane capture. The capture includes scrollback (old dialogs, old plan
  * text), so everything is anchored to the LAST footer line — the only marker the live dialog always
@@ -74,8 +110,9 @@ function parseDownward(lines: string[], tabBar: number): PaneView {
   let question = ''
   const rows: QuestionRow[] = []
   let checkbox = false
+  const width = paneWidth(lines)
   for (let i = tabBar + 1; i < lines.length; i++) {
-    const row = parseRow(lines[i])
+    const row = readRow(lines, i, width)
     if (row) {
       if (BOX_ROW.test(lines[i])) checkbox = true
       rows.push(row)
@@ -319,8 +356,9 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
   let checkbox = false   // `[ ]` / `[✔]` on a row ⇒ this question is multi-select
   let start = -1
   const floor = earlierDialogEnd(lines, footer, 40)
+  const width = paneWidth(lines)
   for (let i = footer - 1; i > floor && footer - i <= 40; i--) {
-    const row = parseRow(lines[i])
+    const row = readRow(lines, i, width)
     if (!row) continue
     rows.unshift(row)
     if (BOX_ROW.test(lines[i])) checkbox = true

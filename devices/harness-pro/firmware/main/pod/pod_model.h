@@ -164,6 +164,21 @@ void pod_copy_str(char *dst, size_t cap, const char *src);
 // Cut a trailing partial UTF-8 codepoint off s (after an snprintf that truncated).
 void pod_utf8_trim(char *s);
 
+// The cable's texts, as both boards show them. pod_recap_preview: whitespace collapsed, whole UTF-8 characters, '?'
+// for an invalid byte; with `plus` a trailing U+2026 becomes '+', as the sentence under the pet wants (R3), while a
+// needs text keeps its "…" (#5498). pod_activity_text: the engine's word without its spinner dots (R2).
+// pod_generic_label: a word that says nothing of the work, as "Processing".
+void pod_recap_preview(char *dst, size_t cap, const char *src, bool plus);
+void pod_activity_text(char *dst, size_t cap, const char *src);
+bool pod_generic_label(const char *text);
+// A board's tables of agent ids (busy, questions): POD_AGENTS_MAX slots of ID_MAX, "" a free one. pod_id_set_add drops
+// the ids [m] no longer holds when the table is full, and says false when it still is.
+bool pod_model_holds(const pod_model_t *m, const char *id);
+bool pod_id_ok(const char *id);
+int pod_id_set_find(const char (*set)[ID_MAX], const char *id);
+bool pod_id_set_add(const pod_model_t *m, char (*set)[ID_MAX], const char *id);
+void pod_id_set_remove(char (*set)[ID_MAX], const char *id);
+
 void pod_model_reset(pod_model_t *);
 // The random source a new turn draws its working scene from (pod_agent_t.work_alt): esp_random on the device (pro_app);
 // NULL, the default, always the first scene (the host tests and goldens: the chef).
