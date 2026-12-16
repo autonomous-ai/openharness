@@ -205,6 +205,17 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
     }
   })
 
+  // #5562: a Windows checkout with core.autocrlf=true has CRLF in every file .gitattributes leaves alone, and must
+  // compute the committed versions, or the check above fails there and a write there fails Linux CI.
+  it('a checkout with CRLF line ends gives the same versions', () => {
+    const root = aRoot()
+    const versions = pluginVersions(root)
+    for (const path of ['plugins/harness-device/hooks/hooks.json', 'plugins/harness/skills/harness/SKILL.md']) {
+      put(root, path, readFileSync(join(root, path), 'utf8').replaceAll('\n', '\r\n'))
+    }
+    expect(pluginVersions(root)).toEqual(versions)
+  })
+
   // The committed version and the bundle's stamp are one function, so a README-only or Codex-only change keeps both.
   it('a README-only or Codex-only change keeps the written version, and a hook change moves it', () => {
     const root = aRoot()
