@@ -724,7 +724,7 @@ The rules. The tests below pin each one:
   - when the view the last tick read showed title T with count N (`of?.n ?? 1`), and this tick's view shows another
     title with a count below N, drop the oldest kept question titled T: it was skipped or answered there. Navigation
     keeps the count and drops nothing (plan Q3, Review Focus 2);
-  - forget the last view read on `queuedAnswered`, `stop` and a confirmed miss.
+  - forget the last view read on `queuedAnswered`, a turn's end, `stop` and a confirmed miss.
 - **Announcing.** The oldest kept question, as `onQuestion(sessionId, queuedRequestId(...), [{ key: q, q, options, multi: false }], { permission: false, dialog: q, queued: true })`.
   The fingerprint is `queued|<requestId>`, so a repaint is not news.
   - A held queued id that differs is replaced in place: no `onQuestionGone` between.
@@ -737,11 +737,13 @@ The rules. The tests below pin each one:
     stopping question or a dialog confirmed gone while the block shows drops none.
   - When the held question is dropped as answered (by `queuedAnswered`, or its title under `submitted`) and none is
     left, close it at once, as after the drive (plan Q3).
-  - `stop` closes and forgets everything of the session, except queued questions whose block showed: they are held
-    until the batch is done (a microtask), taken on by a turn that starts in it (a queued answer Codex sends at once
-    ends the turn and starts the next, in one batch), and closed as it ends otherwise, before the recaps decide the
-    turn's done notice. The turn that takes them on says the oldest again at once, under its id, before the recaps
-    tell its start: the devices keep a queued row through a turn's start only then (Task 14).
+  - A turn's end (`linger('turn')`, its `endTurn`) forgets the session's queued questions and closes a queued row with
+    no read, except queued questions whose block showed: they are held until the batch is done (a microtask), taken on
+    by a turn that starts in it (a queued answer Codex sends at once ends the turn and starts the next, in one batch),
+    and closed as it ends otherwise, before the recaps decide the turn's done notice. The turn that takes them on says
+    the oldest again at once, under its id, before the recaps tell its start: the devices keep a queued row through a
+    turn's start only then (Task 14). `stop` (a turn cancelled, the agent removed) closes and forgets everything of the
+    session at once.
 - **`reset`** re-announces under the same id.
 
 - [ ] **Step 1: Write the failing tests.** `lib/questionController.queued.spec.ts`,

@@ -213,18 +213,20 @@ These are the leader's binding answers, plus the detail the code forced.
      block counts as present while either the queued line or the opened view shows. The `Messages to be submitted…`
      block alone does not count;
    - the drive succeeds;
-   - the turn ends (`stop`) and no turn starts in the same batch: the row closes as that batch ends. The daemon's
-     turn is not the question's. Codex 0.175.0 running a command sends an answer back at once, between tool calls, and
-     the daemon reads its turn ending and the next starting in one batch while Codex still holds the call's next
-     question. A turn that starts in that batch takes the row on, and the pane decides by the rules above. The hold
+   - the turn ends (`linger('turn')`, the end of its watch) and no turn starts in the same batch: the row closes as that
+     batch ends, with no read, and the window the pane is read on for after the end (#5326) says none of it. A turn
+     cancelled, or the agent removed (`stop`), closes it at once: Codex drops what it queued as its turn is interrupted.
+     The daemon's turn is not the question's. Codex 0.175.0 running a command sends an answer back at once, between tool
+     calls, and the daemon reads its turn ending and the next starting in one batch while Codex still holds the call's
+     next question. A turn that starts in that batch takes the row on, and the pane decides by the rules above. The hold
      ends with the batch, a microtask, because the recaps decide the turn's done notice 1.5 s after its end and a
      question still open then holds it back. The watcher says the row again as a turn takes it over, in the batch,
      before the recaps tell that start. The devices keep a queued row through a turn's start, here or from another
-     computer, only when it was said again since its turn last started (the same, or the next in its place): the
-     watcher then sends its close or the next question in its place, which keeps the row and its ring (Decision 3). A
-     row not said again was left by a close that never came (a daemon restart, a close lost on the fleet's lane) and
-     closes at that start, so it outlives one turn at most. A stopping question or a dialog in the slot, and queued
-     questions whose block never showed, still close at the turn's end at once.
+     computer, only when it was said again since its turn last started (the same, or the next in its place): the watcher
+     then sends its close or the next question in its place, which keeps the row and its ring (Decision 3). A row not
+     said again was left by a close that never came (a daemon restart, a close lost on the fleet's lane) and closes at
+     that start, so it outlives one turn at most. A stopping question or a dialog in the slot is read at the turn's end
+     as any question is (#5326), and queued questions whose block never showed go at once.
 
    **Answered or skipped on the computer** (or from the phone) while others stay queued: that question drops from the
    row when its title shows under `Messages to be submitted…`, or when it leaves the opened view. The block still shows,
@@ -310,9 +312,9 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    | Announced | The oldest unanswered one, while the reading shows the block |
    | Answered by the drive | Removed; the next is announced, quiet |
    | Answered or skipped elsewhere | Removed when its title shows under `Messages to be submitted…` or leaves the opened view; the next is announced, quiet |
-   | Finished | The block leaves (two misses), or the turn ends (`stop`) and no turn starts in the same batch: all of the session's go as the batch ends. A turn that starts in it takes them on, and the pane decides. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
+   | Finished | The block leaves (two misses), or the turn ends (`linger('turn')`) and no turn starts in the same batch: all of the session's go as the batch ends. A turn that starts in it takes them on, and the pane decides. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
    | Lost | No hook came: nothing is announced, nothing is kept |
-   | Agent gone | `forgetGone` and `stop`, as for every question |
+   | Agent gone | `forgetGone` and `stop`, as for every question; `stop` for a turn cancelled too, at once |
    | Daemon restart | Lost with the process: the hook is not sent again, so those questions show nothing (Risks). A row the old core left open closes at the agent's next turn start: the new core does not say it again (Decision 6) |
    | Rejoined | `reset`: re-announced under the same id, no ring |
    | Recreated under the same key | A new call id is a new question; the same call id is ignored |
@@ -456,7 +458,7 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
 - **Watcher (core).** It announces only with both the hook and the block. The oldest goes first, and the next comes
   after the drive succeeds. A question drops when its title shows under `Messages to be submitted…` or leaves the
   opened view, and the next is announced. The id is stable across `reset`. It closes on two misses, as the batch of
-  a `stop` with no turn started ends (the turn is still told done), and on drive success. A turn that takes the row
+  a turn's end with no turn started ends (the turn is still told done), at once on a `stop`, and on drive success. A turn that takes the row
   over says it again at once. All of a session's questions go when the block leaves. A stopping question takes the slot. The bounds
   hold. Old Codex, and a pane no capture matches, announce nothing.
 - **Drive (core).** It types nothing unless the queued line with its own hint shows: with no block, with a queued

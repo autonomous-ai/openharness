@@ -4464,7 +4464,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
       // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
       // next question. The core's watcher holds that row through it, says it again in the batch, before the recaps tell
-      // this start, and owns its close (lib/questionController.ts stop, start): it sends the next in its place, or the
+      // this start, and owns its close (lib/questionController.ts endTurn, start): it sends the next in its place, or the
       // close once the pane shows the block gone for two reads. Its row, its wait, its ring and the notice behind it stay
       // until then. One not said again was left by a close that never came, from a core that went (the devices outlive
       // it): it goes now, as before, and outlives one turn at most (core review M1).
