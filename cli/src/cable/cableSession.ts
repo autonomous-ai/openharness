@@ -1012,6 +1012,9 @@ export class CableSession {
   /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
    *  unlocks, and wakes if it sleeps. */
   private wakeOn = false
+  /** `hello.glass` is `v1` (#5553): its glass turns off only when the computer locks, so it is sent a bare `sleep` then. A
+   *  Pro without it keeps its own idle sleep and is sent nothing. */
+  private glassOn = false
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -1043,14 +1046,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.clockOn = this.wakeOn = false
+    this.questionTier = this.appCards = this.needs = this.clockOn = this.wakeOn = this.glassOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1840,6 +1843,7 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
+        this.glassOn = str('glass') === 'v1'
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -4115,6 +4119,13 @@ export class CableSession {
   async wake(): Promise<boolean> {
     if (!this.wakeOn || !this.isConnected) return false
     return this.send({ t: 'wake' })
+  }
+
+  /** The computer locked: a bare `sleep` to a dial that said `glass`, on a link that is up. Whether it was sent, so the
+   *  fleet counts the dials it slept. */
+  async sleep(): Promise<boolean> {
+    if (!this.glassOn || !this.isConnected) return false
+    return this.send({ t: 'sleep' })
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────

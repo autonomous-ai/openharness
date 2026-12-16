@@ -9,7 +9,8 @@
  * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), and `harness eye` an agent's
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
- * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro that sleeps;
+ * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
+ * locked (`lock`), which turns it off;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -671,21 +672,33 @@ export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; session
   }
 }
 
-/** One a second on a connection: the Desktop sends one at each unlock, and the fleet wakes a Pro once in 5 s however
- *  often it comes. */
+/** One a second on a connection: the Desktop sends one at each unlock, and the fleet sends a Pro the same state once in
+ *  5 s however often it comes. */
 export const UNLOCK_PER_SECOND = 1
 /** Its message, `{"type":"unlock"}`, is 17 bytes: room for no more than a key's name. */
 export const UNLOCK_MAX_BYTES = 32
+/** The lock's limits are the unlock's: the Desktop sends one at each lock. Its message, `{"type":"lock"}`, is 15 bytes. */
+export const LOCK_PER_SECOND = UNLOCK_PER_SECOND
+export const LOCK_MAX_BYTES = UNLOCK_MAX_BYTES
 
 /** The computer unlocked, from the Desktop: its bare message alone, any other key refused, handed on. It keeps nothing
  *  and logs nothing. */
 export function unlockHandler(unlock: () => void): ListenerHandler {
+  return bareHandler(UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlock)
+}
+
+/** The computer locked, from the Desktop: as the unlock, its bare message alone, handed on, nothing kept or logged. */
+export function lockHandler(lock: () => void): ListenerHandler {
+  return bareHandler(LOCK_MAX_BYTES, LOCK_PER_SECOND, lock)
+}
+
+function bareHandler(maxBytes: number, perSecond: number, act: () => void): ListenerHandler {
   return {
-    maxBytes: UNLOCK_MAX_BYTES,
-    perSecond: UNLOCK_PER_SECOND,
+    maxBytes,
+    perSecond,
     handle: ({ type: _type, ...rest }) => {
       if (Object.keys(rest).length) return REFUSED
-      unlock()
+      act()
     },
   }
 }

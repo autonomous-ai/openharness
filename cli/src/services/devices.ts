@@ -143,7 +143,7 @@ import { createTally, createTierDecider, type Tier, type TierDecision, type Tier
 import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_UNANSWERED } from './fleetRouter.js'
 
@@ -3941,9 +3941,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // settles, with no window or with one in the apps view (cable/hosts/appFilter.ts), the harness-device mod tells it the
   // session the Claude app shows, `harness device notify` an agent's notice, and `harness device claude stop` or `codex
   // stop` a turn's stop, the harness-device plugin's StopFailure and Stop hook a stop on the account's quota, and the
-  // Desktop that the computer unlocked, which wakes each Pro that sleeps: the core never hears any of them. Another
-  // message type is another key here. A rejection's text is not logged: it can hold the socket's path, and a path the
-  // account's name.
+  // Desktop that the computer unlocked, which wakes each Pro's glass, or locked, which turns it off: the core never hears
+  // any of them. Another message type is another key here. A rejection's text is not logged: it can hold the socket's
+  // path, and a path the account's name.
   const listening = deps.listen?.({
     front: frontHandler((app) => part.call('dial', () => cableHost.front(app))),
     attach: attachHandler((sessionId) => part.call('dial', () => claudeAttached(sessionId))),
@@ -3990,6 +3990,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
     unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
+    lock: lockHandler(() => part.call('dial', () => cable.sleep())),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
     ...vscode.handlers,
