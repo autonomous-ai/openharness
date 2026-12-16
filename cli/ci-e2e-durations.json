@@ -61,6 +61,7 @@
     "e2e/dialPaneFocusFollow.e2e.ts": 23500,
     "e2e/dialPaneFollow.e2e.ts": 82700,
     "e2e/dialProApps.e2e.ts": 40200,
+    "e2e/dialStopped.e2e.ts": 260200,
     "e2e/dialStream.e2e.ts": 108900,
     "e2e/dialUsage.e2e.ts": 475000,
     "e2e/dialVscode.e2e.ts": 155400,
