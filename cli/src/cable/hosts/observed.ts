@@ -5,7 +5,7 @@ import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core
 import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
-import type { DialOtherApp } from '../../lib/dialUsageContract.js'
+import type { DialOtherApp, DialWaitCleared } from '../../lib/dialUsageContract.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
@@ -410,6 +410,8 @@ interface Entry {
   /** The tool of that prompt, from its hook: only a `Bash` prompt's approved command runs as a process that can say the
    *  person answered it (clearByProcess). */
   askedTool?: string
+  /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
+  cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
   codexAsks?: Set<string>
   /** The name the session gives itself, from its session-start or turn-start, or, for a session the scan found, the one
@@ -612,6 +614,15 @@ export class ObservedSource implements HostSource {
   /** Whether the prompt the agent waits on was asked in Clarify's turn: until that prompt is over, whatever the turn does. */
   askedQuietly(agentId: string): boolean {
     return this.entries.get(agentId)?.askedQuiet === true
+  }
+
+  /** How the 3 s check ended the agent's last wait, its approved command's process or its transcript, once: the mark goes
+   *  as it is taken. None when a hook or its agent's leaving ended it. */
+  takeCleared(agentId: string): DialWaitCleared | undefined {
+    const entry = this.entries.get(agentId)
+    const cleared = entry?.cleared
+    if (entry) entry.cleared = undefined
+    return cleared
   }
 
   /**
@@ -2243,6 +2254,8 @@ export class ObservedSource implements HostSource {
     entry.agent.lastActivityAt = now
     entry.asked = e.summary || e.tool || ''
     entry.askedTool = e.tool
+    // A new wait: how an earlier one ended is not this one's.
+    entry.cleared = undefined
     // Counts only: never the prompt, the tool or the session.
     this.deps.log('[observed] waiting prompt · shown')
     this.emit()
@@ -2774,6 +2787,8 @@ export class ObservedSource implements HostSource {
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
       const now = this.deps.now()
+      // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
+      if (e.asked !== undefined) e.cleared = 'transcript'
       this.setState(e, 'working', now)
       e.agent.lastActivityAt = now
       this.emit()
@@ -2841,6 +2856,7 @@ export class ObservedSource implements HostSource {
       if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= from
         && approves(e.agent.engine, this.deps.platform, row, asked))) continue
       const now = this.deps.now()
+      e.cleared = 'process'
       this.clearAsked(e, true)
       this.setState(e, 'working', now)
       e.agent.lastActivityAt = now

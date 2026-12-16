@@ -16650,7 +16650,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         all.port.observed(asked())
         await answered()
         expect(rows()).toEqual([])
-        expect(waits(await counted(all.port))).toEqual({ dial_wait_elsewhere_under_30s: 1 })
+        expect(waits(await counted(all.port))).toEqual({ dial_wait_cleared_transcript: 1, dial_wait_elsewhere_under_30s: 1 })
       })
 
       it('a prompt of Clarify\'s turn that is answered is no wait', async () => {
