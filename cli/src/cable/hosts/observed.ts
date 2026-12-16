@@ -588,6 +588,12 @@ export class ObservedSource implements HostSource {
     return stop && { ...stop.entry.agent }
   }
 
+  /** A kept stop whose Needs you row the person opened or cleared (#5545): kept no more, so a tap reaches it no longer
+   *  and its place's end tells nothing, as the row is gone already. */
+  forgetStop(agentId: string): void {
+    this.stops.delete(agentId)
+  }
+
   /** Whether a stop is kept: the tick watches its place, with no agent listed too. */
   holdsStops(): boolean {
     return this.stops.size > 0
