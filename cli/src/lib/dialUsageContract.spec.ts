@@ -191,6 +191,20 @@ describe('the dial usage vocabulary', () => {
     expect([...DIAL_NEEDS_ROW_KINDS].sort()).toEqual(Object.keys(kinds).sort())
   })
 
+  // docs/plans/2026-12-16-passing-states-capacity-design.md, "The names": written out from it, not from the lists.
+  it('names the rings and passing states: twenty names, one computer flag', () => {
+    const twenty = [
+      ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
+      ...['harness', 'hook', 'herdr_core', 'listing', 'remote']
+        .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
+      ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days']
+    expect(twenty).toHaveLength(20)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_ring_/.test(m)).sort()).toEqual([...twenty].sort())
+    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_ring_/.test(m))).toEqual(['dial_ring_installation_days'])
+    const usage = new Set<string>(DIAL_USAGE_METRICS)
+    for (const name of twenty) expect(usage.has(name), name).toBe(true)
+  })
+
   // The contract imports nothing, so this pins its words to the devices' own.
   it('names a notice\'s answers and kinds as lib/dialNotice.ts does', () => {
     // `not needed` is an answer and no count.

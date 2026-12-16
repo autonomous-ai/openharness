@@ -51,6 +51,7 @@ import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { RING_SETTLE_MS } from '../cable/ringCounts.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
@@ -17238,6 +17239,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
   })
 })
 
+/** The ring counts (docs/plans/2026-12-16-passing-states-capacity-design.md) the devices wrote to dial-usage.json, once
+ *  their stop settled every ring still open. */
+const ringsCounted = async (port: DevicesPort): Promise<Record<string, number>> => {
+  await port.stop()
+  const { days } = JSON.parse(readFileSync(join(dataDir, DIAL_USAGE_FILE), 'utf8')) as { days: Record<string, Record<string, number>> }
+  return Object.fromEntries(Object.entries(Object.assign({}, ...Object.values(days)) as Record<string, number>)
+    .filter(([name]) => name.startsWith('dial_ring_')))
+}
+
 describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-design.md)', () => {
   const ID = observedAgentId('claude', 'sess-1')
   /** A terminal Herdr's window shows, as the hc client tells it: Claude Code at its prompt in /work/api, in tab tbaaaa. */
@@ -17358,6 +17368,26 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     changed({ status: 'working' })
     changed({ status: 'idle' })
     expect(calls('turnDone')).toEqual([[id]])
+  })
+
+  it.each<[string, HcTerminal['status']]>([['leaves error', 'idle'], ['starts its next turn', 'working']])(
+    'a failed turn rings from Herdr Core\'s list and clears when its state %s on its own at 2 s', async (_, next) => {
+      const { port, live, changed } = withHc()
+      live()
+      changed({ status: 'error' })
+      await vi.advanceTimersByTimeAsync(2_000)
+      changed({ status: next })
+      expect(await ringsCounted(port)).toEqual({ dial_ring_failed_herdr_core: 1, dial_ring_failed_herdr_core_cleared_5s: 1,
+        dial_ring_failed_kind_other: 1, dial_ring_installation_days: 1 })
+    })
+
+  it('a failed turn on Herdr Core\'s list whose state leaves error at 6 s did not clear', async () => {
+    const { port, live, changed } = withHc()
+    live()
+    changed({ status: 'error' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    changed({ status: 'idle' })
+    expect(await ringsCounted(port)).toEqual({ dial_ring_failed_herdr_core: 1, dial_ring_failed_kind_other: 1, dial_ring_installation_days: 1 })
   })
 
   it('a Herdr agent mid-turn is reminded', async () => {
@@ -19236,6 +19266,16 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
     // The read's answer lands within a real tick, which this one lets pass.
     await vi.advanceTimersByTimeAsync(0)
     expect(calls('summary')).toEqual([])
+  })
+
+  it('a session\'s turn that fails rings from another app\'s list', async () => {
+    const { port, live, tell } = withOpencode()
+    await live()
+    const [{ id }] = await listed()
+    tell('session.execution.started', { sessionID: SES })
+    tell('session.execution.failed', { sessionID: SES })
+    expect(calls('turnError').map(([agentId]) => agentId)).toEqual([id])
+    expect(await ringsCounted(port)).toEqual({ dial_ring_failed_listing: 1, dial_ring_failed_kind_other: 1, dial_ring_installation_days: 1 })
   })
 
   it('an opencode session mid-turn is reminded', async () => {
@@ -24505,6 +24545,600 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(9_999)
       port.observed(hook('turn-aborted'))
       expect(await counted(port)).toMatchObject({ dial_voice_interrupted_10s: 1, dial_voice_host_orca_interrupted_10s: 1 })
+    })
+  })
+
+  describe('rings and passing states (docs/plans/2026-12-16-passing-states-capacity-design.md)', () => {
+    const F = { dial_ring_installation_days: 1 }
+    const TAB = { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
+    /** The ring counts alone. */
+    const rings = async (port: DevicesPort): Promise<Record<string, number>> =>
+      Object.fromEntries(Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_ring_')))
+    const question = (requestId: string) => ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [] } })
+    const closed = (requestId: string) => ({ type: 'commander_question_close', agentId: 'h1', payload: { requestId } })
+    const turnStart = (agentId = 'h1') => ({ type: 'commander_event', agentId, payload: { kind: 'turn_started' } })
+    const asked = (over: Partial<ObservedAsked> = {}): ObservedAsked => ({
+      engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api', ...over,
+    })
+    /** Its wait ends with nothing of the person: another session's message starts its next turn. */
+    const relayed = (port: DevicesPort) => port.observed(hook('turn-start', { relayed: true }))
+    const unlinked = () => { (seen.cable as unknown as { connected: boolean }).connected = false }
+    /** sess-1 asks the person, a dial attached: its wait rings. */
+    const hookWait = async (over: Parameters<typeof start>[0] = {}) => {
+      const all = start({ faults: ['fleet'], now: () => Date.now(), ...over })
+      all.port.observed(hook('session-start'))
+      await attach(all.port)
+      all.port.observed(hook('turn-start'))
+      all.port.observed(asked())
+      return all
+    }
+    /** h1 asks on the dial. */
+    const paneWait = async (over: Parameters<typeof start>[0] = {}) => {
+      const all = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now(), ...over })
+      await attach(all.port)
+      all.port.card(question('q1'))
+      return all
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+
+    it('a hook wait that ends on its own at 2 s cleared', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(2_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
+    })
+
+    it('a hook wait that ends at 6 s rang, and did not clear', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(6_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    it.each<[string, (port: DevicesPort) => void]>([
+      ['a tap on its agent at 1 s', (port) => { seen.host.tapped!(ID); relayed(port) }],
+      // The person's prompt that ends it comes in the very hook event that closes it (Review Focus 1).
+      ['the person\'s prompt that ends it', (port) => port.observed(hook('turn-start'))],
+      ['a window that comes over it', (port) => port.swarms(TAB)],
+      ['the dial\'s words to its agent', (port) => {
+        seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now(), spoken: Date.now() })
+        relayed(port)
+      }],
+      ['a reviewed draft sent to its agent', (port) => {
+        seen.host.voiceEnded!({ outcome: 'draft_sent', agentId: ID, since: Date.now() })
+        relayed(port)
+      }],
+    ])('a hook wait ended within 5 s after %s did not clear', async (_, act) => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      act(port)
+      await vi.advanceTimersByTimeAsync(1_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    it('a voice to its agent that did not reach it leaves the clear', async () => {
+      const { port } = await hookWait()
+      seen.host.voiceEnded!({ outcome: 'cancelled', agentId: ID })
+      await vi.advanceTimersByTimeAsync(2_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
+    })
+
+    it('a hook wait whose line changed is one ring, which clears on its own', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.observed(asked({ summary: 'npm run build' }))
+      await vi.advanceTimersByTimeAsync(1_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
+    })
+
+    it('a hook wait whose line changed after its ring settled rings no more', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(6_000)
+      port.observed(asked({ summary: 'npm run build' }))
+      await vi.advanceTimersByTimeAsync(1_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    it('a session that ends with its wait open left: it rang and did not clear', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.observed(hook('session-end'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    it('a quiet hook wait, asked in Clarify\'s turn, rang nothing', async () => {
+      const { port } = withNotices({ now: () => Date.now() })
+      port.observed(hook('session-start'))
+      await attach(port)
+      const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+      recorded('idle')
+      expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
+      expect(await poll).toEqual({ text: 'Say more.' })
+      port.observed(hook('turn-start'))
+      port.observed(asked())
+      await vi.advanceTimersByTimeAsync(2_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({})
+    })
+
+    it('a hook wait with no dial linked rang nothing', async () => {
+      const { port } = start({ faults: ['fleet'], now: () => Date.now() })
+      port.observed(hook('session-start'))
+      await attach(port)
+      unlinked()
+      port.observed(hook('turn-start'))
+      port.observed(asked())
+      await vi.advanceTimersByTimeAsync(2_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({})
+    })
+
+    it('a Harness pane question closed at 2 s cleared', async () => {
+      const { port } = await paneWait()
+      await vi.advanceTimersByTimeAsync(2_000)
+      port.card(closed('q1'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+    })
+
+    // The core tells the open questions again as a dial comes (Review Focus 2).
+    it('a Harness pane question told twice is one ring', async () => {
+      const { port } = await paneWait()
+      port.card(question('q1'))
+      await vi.advanceTimersByTimeAsync(2_000)
+      port.card(closed('q1'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+    })
+
+    it.each<[string, (port: DevicesPort) => void | Promise<unknown>]>([
+      ['answered on the dial', () => host().answer('h1', 'q1', { q: 'yes' })],
+      ['its next turn, its tile on the window in front', (port) => {
+        port.desk(['h1'], true)
+        port.card(turnStart())
+      }],
+      ['the dial\'s words to it', () => host().sendTurn('h1', 'Yes, go on.')],
+      // Answered in the window: whose answer it is only the core knows, the person's while its tile is in front (decided
+      // question 1, as at a turn start).
+      ['closed with its tile on the window in front', (port) => port.desk(['h1'], true)],
+    ])('a Harness pane question %s within 5 s did not clear', async (_, act) => {
+      const { port } = await paneWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await act(port)
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.card(closed('q1'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
+    })
+
+    it('a hook wait whose agent took a Reply within 5 s did not clear', async () => {
+      const { port, listener } = withNotices({ now: () => Date.now() })
+      port.observed(hook('session-start'))
+      await attach(port)
+      port.observed(hook('turn-start'))
+      const { id } = listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'sess-1' }) as { id: string }
+      port.observed(asked())
+      await vi.advanceTimersByTimeAsync(1_000)
+      const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+      expect(await host().sendReply(pinned(id, ID), 'Yes')).toEqual({ ok: true })
+      await poll
+      await vi.advanceTimersByTimeAsync(1_000)
+      relayed(port)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    it('a Harness pane question its next turn ends at 2 s, its tile not in front, cleared', async () => {
+      const { port } = await paneWait()
+      await vi.advanceTimersByTimeAsync(2_000)
+      port.card(turnStart())
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+    })
+
+    it('a Harness pane question asked with its tile on the window in front did not clear', async () => {
+      const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+      await attach(port)
+      port.desk(['h1'], true)
+      port.card(question('q1'))
+      await vi.advanceTimersByTimeAsync(2_000)
+      port.card(closed('q1'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
+    })
+
+    it('a Harness pane question whose agent is deleted rang and did not clear, its close heard after', async () => {
+      const { port } = await paneWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.card(closed('q1'))
+      expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
+    })
+
+    // A dialog the engine waits on (#5479) is a Harness pane's wait on the person, rung as its question is: on a dial that
+    // says `needs`, past the settle.
+    describe('a Harness pane dialog (#5479)', () => {
+      const dialogWait = async (needs = true) => {
+        const all = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(all.port)
+        ;(seen.cable as unknown as { needs: boolean }).needs = needs
+        await vi.advanceTimersByTimeAsync(5_000)
+        all.port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+        return all
+      }
+
+      it('closed at 2 s cleared', async () => {
+        const { port } = await dialogWait()
+        await vi.advanceTimersByTimeAsync(2_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+      })
+
+      it('closed with its tile on the window in front within 5 s did not clear', async () => {
+        const { port } = await dialogWait()
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.desk(['h1'], true)
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
+      })
+
+      it('with no dial that says needs rang nothing', async () => {
+        const { port } = await dialogWait(false)
+        await vi.advanceTimersByTimeAsync(2_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({})
+      })
+    })
+
+    it('a cloud agent\'s pane question is a remote ring', async () => {
+      const { port } = start({ faults: ['fleet'], now: () => Date.now() })
+      await attach(port)
+      port.card({ type: 'commander_question', agentId: 'cloud_x', payload: { requestId: 'q1', questions: [] } })
+      expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, ...F })
+    })
+
+    it('a pane question with no dial linked rang nothing', async () => {
+      const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+      await attach(port)
+      unlinked()
+      port.card(question('q1'))
+      expect(await rings(port)).toEqual({})
+    })
+
+    it('another computer\'s question closed at 2 s is a remote ring that cleared', async () => {
+      const { port } = start({ now: () => Date.now() })
+      seen.host.watching!(true)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'far', requestId: 'r1', questions: [] })
+      await vi.advanceTimersByTimeAsync(2_000)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'far', requestId: 'r1' })
+      expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, dial_ring_wait_remote_cleared_5s: 1, ...F })
+    })
+
+    it('another computer\'s question closed with its tile on the window in front: no clear', async () => {
+      const { port } = start({ now: () => Date.now() })
+      seen.host.watching!(true)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'far', requestId: 'r1', questions: [] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.desk(['far'], true)
+      await vi.advanceTimersByTimeAsync(1_000)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'far', requestId: 'r1' })
+      expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, ...F })
+    })
+
+    it('another computer\'s question with no dial linked rang nothing', async () => {
+      const { port } = start({ now: () => Date.now() })
+      seen.host.watching!(true)
+      unlinked()
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'far', requestId: 'r1', questions: [] })
+      expect(await rings(port)).toEqual({})
+    })
+
+    it('⌘K words that reached another computer\'s agent before its question closed: no clear', async () => {
+      const { port } = start({ now: () => Date.now() })
+      seen.host.watching!(true)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'a1', requestId: 'r1', questions: [] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await port.routeSend('a1', 'go')).toEqual({ ok: true })
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'a1', requestId: 'r1' })
+      expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, ...F })
+    })
+
+    // Review Focus 5: each record counted once, before the usage file closes.
+    it('a hook wait open as the devices stop is counted once', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+      await port.stop()
+      expect(Object.fromEntries(Object.entries(Object.assign({}, ...Object.values(written())) as Record<string, number>)
+        .filter(([name]) => name.startsWith('dial_ring_')))).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    // A closed pane sends no session-end hook: its list drops the agent, which closes its wait (decided question 2).
+    it('a hook wait whose agent leaves its list at 2 s, its process gone, rang and did not clear', async () => {
+      const { port } = await hookWait()
+      await vi.advanceTimersByTimeAsync(1_000)
+      const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+      readers.ended.add(4242)
+      port.inboxGone('p1')
+      await poll
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+      expect(await rings(port)).toEqual({ dial_ring_wait_hook: 1, ...F })
+    })
+
+    describe('failed turns', () => {
+      const CAPACITY = QUOTA_CASES.find((c) => c.row === 'Codex selected model at capacity')!.text
+      const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
+      const OTHER = { dial_ring_failed_kind_other: 1, ...F }
+      /** h1's turn under way, as the core's card says: its failure comes after its start, as usual. */
+      const processing = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+      /** h1's turn failed in [text]: the card as the core writes it (core/cardText.ts). */
+      const failed = (text = 'Something went wrong.') =>
+        ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: deviceErrorText(text, 'codex') } })
+      const summary = (over: Record<string, unknown> = {}) =>
+        ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'The build broke.', ...over } })
+      /** A core with h1, a Codex agent in a pane, bound to t-h1. */
+      const codexPane = () => {
+        const session = { agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 't-h1' } as RegisteredSession
+        return fakeCore({ dataDir, agents: {
+          advertised: vi.fn(() => [session]),
+          byAgent: vi.fn((agentId: string) => (agentId === 'h1' ? { ...session, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] } as unknown as AgentView : undefined)),
+        } })
+      }
+      /** h1's turn under way, a dial attached. */
+      const paneTurn = async (over: Parameters<typeof start>[0] = {}) => {
+        const all = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now(), ...over })
+        await attach(all.port)
+        all.port.card(processing())
+        return all
+      }
+      /** sess-1's turn under way, a dial attached, and the listener its plugin's quota report comes through. */
+      const hookTurn = async () => {
+        const all = withNotices({ now: () => Date.now() })
+        all.port.observed(hook('session-start'))
+        await attach(all.port)
+        all.port.observed(hook('turn-start'))
+        return all
+      }
+      /** A card of `far`, another computer's agent. */
+      const far = (event: Record<string, unknown>) =>
+        seen.fleet!.events!({ machineId: 'mac-mini', agentId: 'far', text: 'x', recap: '', ...event } as FleetEvent)
+      /** The ring counts dial-usage.json holds, the devices still running. */
+      const ringsWritten = () => Object.fromEntries(Object.entries(Object.assign({}, ...Object.values(written())) as Record<string, number>)
+        .filter(([name]) => name.startsWith('dial_ring_')))
+
+      it('a Harness pane\'s failed turn rang, of kind other, counted 30 s after its ring', async () => {
+        const { port } = await paneTurn()
+        port.card(failed())
+        await vi.advanceTimersByTimeAsync(RING_SETTLE_MS - 1)
+        expect(ringsWritten()).toEqual({})
+        await vi.advanceTimersByTimeAsync(1 + DIAL_USAGE_WRITE_MS)
+        expect(ringsWritten()).toEqual({ dial_ring_failed_harness: 1, ...OTHER })
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, ...OTHER })
+      })
+
+      it('Codex\'s capacity text is a failed turn of kind capacity', async () => {
+        const { port } = await paneTurn({ core: codexPane() })
+        port.card(failed(CAPACITY))
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_capacity: 1, ...F })
+      })
+
+      // Review Focus 3: the quota row made from the failed card, then that card, are one ring: the row's.
+      it('a Codex pane\'s turn that failed on its usage limit, a dial that says needs attached, is one ring, of kind quota', async () => {
+        const { port } = await paneTurn({ core: codexPane() })
+        ;(seen.cable as unknown as { needs: boolean }).needs = true
+        port.card(failed(USAGE))
+        expect(logs).toContain('[device] quota · codex · usage · rang')
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, ...F })
+      })
+
+      // The person with a Harness agent at its ring is its tile on the window in front, the quota row's ring as the error
+      // card's, however long ago its turn began.
+      it('a Codex pane\'s usage limit, its tile on the window in front 2 min into its turn, then its next turn at 3 s: no clear', async () => {
+        const { port } = await paneTurn({ core: codexPane() })
+        ;(seen.cable as unknown as { needs: boolean }).needs = true
+        port.desk(['h1'], true)
+        await vi.advanceTimersByTimeAsync(120_001)
+        port.card(failed(USAGE))
+        expect(logs).toContain('[device] quota · codex · usage · rang')
+        port.desk([], true)
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.card(turnStart())
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, ...F })
+      })
+
+      it('a Codex pane\'s usage limit the notify limits made quiet rang nothing', async () => {
+        const { port, listener } = withNotices({ core: codexPane(), now: () => Date.now() })
+        await attach(port)
+        port.card(processing())
+        // Its card just now took its agent's minute (NoticeLimits): the stop's row is shown, quiet.
+        expect(listener.notice({ text: 'Waiting · Merge it?', engine: 'codex', sessionId: 't-h1' })).toEqual(SHOWN)
+        port.card(failed(USAGE))
+        expect(logs).toContain('[device] quota · codex · usage · quiet')
+        expect(await rings(port)).toEqual({})
+      })
+
+      it('a Harness pane\'s failed turn whose next turn starts at 3 s cleared', async () => {
+        const { port } = await paneTurn()
+        port.card(failed())
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.card(turnStart())
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_harness_cleared_5s: 1, ...OTHER })
+      })
+
+      it.each<[string, (port: DevicesPort) => Promise<void>]>([
+        ['its next turn at 6 s', async (port) => {
+          port.card(failed())
+          await vi.advanceTimersByTimeAsync(6_000)
+          port.card(turnStart())
+        }],
+        // Whose start it is only the core knows: the person's while its tile is on the window in front (decided question 1).
+        ['its next turn at 3 s, its tile on the window in front', async (port) => {
+          port.card(failed())
+          await vi.advanceTimersByTimeAsync(3_000)
+          port.desk(['h1'], true)
+          port.card(turnStart())
+        }],
+        ['a failure with its tile on the window in front, then its next turn at 3 s', async (port) => {
+          port.desk(['h1'], true)
+          port.card(failed())
+          await vi.advanceTimersByTimeAsync(3_000)
+          port.desk([], true)
+          port.card(turnStart())
+        }],
+      ])('a Harness pane\'s failed turn did not clear after %s', async (_, run) => {
+        const { port } = await paneTurn()
+        await run(port)
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, ...OTHER })
+      })
+
+      // Review Focus 4: the core told a failure its edge process had not told the start of yet (a Codex rollout read in
+      // one go). That start is no next turn.
+      it('a failed turn told before its own start, then that start at 1 s: it did not clear', async () => {
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(port)
+        port.card(failed())
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card(turnStart())
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, ...OTHER })
+      })
+
+      it('a failed turn told before its own start clears at its next turn, at 3 s', async () => {
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(port)
+        port.card(failed())
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card(turnStart())
+        await vi.advanceTimersByTimeAsync(2_000)
+        port.card(turnStart())
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_harness_cleared_5s: 1, ...OTHER })
+      })
+
+      it('a Harness pane\'s failed summary, its tier decided here, rang', async () => {
+        const { port } = await paneTurn()
+        port.card(summary({ failed: true }))
+        // Told once its tier is decided, after the card.
+        await eventually(() => expect(calls('summary')).toHaveLength(1))
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, ...OTHER })
+      })
+
+      it.each<[string, Parameters<typeof start>[0], Record<string, unknown>]>([
+        ['a failed summary decided silent', { decideTier: async () => ({ tier: 'silent', by: 'test', detail: '', ms: 0 }) }, { failed: true }],
+        ['a summary that did not fail', {}, {}],
+      ])('a Harness pane\'s %s rang no failed turn', async (_, over, payload) => {
+        const { port } = await paneTurn(over)
+        port.card(summary(payload))
+        await eventually(() => expect(calls('summary')).toHaveLength(1))
+        expect(await rings(port)).toEqual({})
+      })
+
+      it('an outside agent\'s failed turn, from its hook, rang of kind other', async () => {
+        const { port } = await hookTurn()
+        port.observed(hook('turn-error'))
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, ...OTHER })
+      })
+
+      // Review Focus 3: Claude Code's StopFailure tells Harness's hook and the plugin's report apart, within 30 s.
+      it('a hook\'s failed turn, then its plugin\'s quota report at 10 s: one ring, of kind quota', async () => {
+        const { port, listener } = await hookTurn()
+        port.observed(hook('turn-error'))
+        await vi.advanceTimersByTimeAsync(10_000)
+        listener.quota({ engine: 'claude', sessionId: 'sess-1', kind: 'weekly' })
+        expect(logs).toContain('[device] quota · claude · weekly · rang')
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, dial_ring_failed_kind_quota: 1, ...F })
+      })
+
+      // The kind names the cause; the quiet row adds no ring (decided question 4).
+      it('a hook\'s failed turn, then a quota report the notify limits made quiet: one ring, of kind quota', async () => {
+        const { port, listener } = await hookTurn()
+        // Its card just now took its agent's minute (NoticeLimits): the stop's row is shown, quiet.
+        expect(listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+        port.observed(hook('turn-error'))
+        await vi.advanceTimersByTimeAsync(10_000)
+        listener.quota({ engine: 'claude', sessionId: 'sess-1', kind: 'weekly' })
+        expect(logs).toContain('[device] quota · claude · weekly · quiet')
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, dial_ring_failed_kind_quota: 1, ...F })
+      })
+
+      it('a hook\'s failed turn whose next turn another session\'s message starts at 3 s cleared', async () => {
+        const { port } = await hookTurn()
+        port.observed(hook('turn-error'))
+        await vi.advanceTimersByTimeAsync(3_000)
+        relayed(port)
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, dial_ring_failed_hook_cleared_5s: 1, ...OTHER })
+      })
+
+      it('a hook\'s failed turn whose next turn the person\'s prompt starts at 3 s did not clear', async () => {
+        const { port } = await hookTurn()
+        port.observed(hook('turn-error'))
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.observed(hook('turn-start'))
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, ...OTHER })
+      })
+
+      it('a hook\'s failed turn while the person is with its agent did not clear', async () => {
+        const { port } = withNotices({ now: () => Date.now() })
+        const inGhostty = { hostHints: { TERM_PROGRAM: 'ghostty' } }
+        port.observed(hook('session-start', inGhostty))
+        await attach(port)
+        // Their prompt to it in Ghostty, Ghostty in front, and the dial on it.
+        host().front('ghostty')
+        host().dialShows({}, { name: 'api', app: 'Ghostty' }, ID)
+        port.observed(hook('turn-start', inGhostty))
+        port.observed(hook('turn-error', inGhostty))
+        await vi.advanceTimersByTimeAsync(2_000)
+        relayed(port)
+        expect(await rings(port)).toEqual({ dial_ring_failed_hook: 1, ...OTHER })
+      })
+
+      it.each<[string, (port: DevicesPort) => void]>([
+        ['a window holding the tab', (port) => port.swarms(TAB)],
+        ['no dial linked', () => unlinked()],
+      ])('an outside agent\'s failed turn with %s rang nothing', async (_, given) => {
+        const { port } = await hookTurn()
+        given(port)
+        port.observed(hook('turn-error'))
+        expect(await rings(port)).toEqual({})
+      })
+
+      it.each<[string, Record<string, unknown>]>([
+        ['failed turn', { kind: 'error' }],
+        ['failed summary that alerts', { kind: 'summary', failed: true, tier: 'alert' }],
+      ])('another computer\'s %s is a remote ring', async (_, event) => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        far(event)
+        expect(await rings(port)).toEqual({ dial_ring_failed_remote: 1, ...OTHER })
+      })
+
+      it('another computer\'s failed summary lowered to silent rang nothing', async () => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        far({ kind: 'summary', failed: true, tier: 'silent' })
+        expect(await rings(port)).toEqual({})
+      })
+
+      // No turn_started card comes from another machine: its first working card is its next turn.
+      it('another computer\'s failed turn whose next turn starts at 3 s cleared', async () => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        far({ kind: 'error' })
+        await vi.advanceTimersByTimeAsync(3_000)
+        far({ kind: 'processing' })
+        expect(await rings(port)).toEqual({ dial_ring_failed_remote: 1, dial_ring_failed_remote_cleared_5s: 1, ...OTHER })
+      })
+
+      // Whose start it is only its own machine knows: the person's while its tile is on this computer's window in front,
+      // as a Harness agent's here (decided question 1).
+      it('another computer\'s failed turn whose next turn starts at 3 s, its tile on the window in front, did not clear', async () => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        far({ kind: 'error' })
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.desk(['far'], true)
+        far({ kind: 'processing' })
+        expect(await rings(port)).toEqual({ dial_ring_failed_remote: 1, ...OTHER })
+      })
     })
   })
 
