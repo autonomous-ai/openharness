@@ -18,6 +18,7 @@ import { localOffsetMin } from '../cable/dialClock.js'
 import { DialLog } from '../cable/dialLog.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
+import { line, RAN } from '../cable/hosts/__fixtures__/approvedCommandLines.js'
 import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
 import type { CodexRunEnd } from '../cable/hosts/codexQueue.js'
@@ -16672,6 +16673,51 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.observed(hook('turn-stop', SESS_2))
         await stop(port)
         expect(waits(await counted(port))).toEqual({ dial_wait_elsewhere_under_30s: 2 })
+      })
+
+      // What ended an outside wait the 3 s check ended, by its kind alone: sess-1 is Claude Code's process 4242, on Linux.
+      describe('dial_wait_cleared', () => {
+        const cleared = (counts: Record<string, number>) =>
+          Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_cleared_')))
+        /** sess-1 waits on the shell prompt its hook told of. */
+        const waiting = () => {
+          const all = attached()
+          all.port.observed(hook('turn-start'))
+          all.port.observed(asked({ summary: RAN.posix }))
+          expect(rows().map(({ agentId }) => agentId)).toEqual([ID])
+          return all
+        }
+
+        it('an outside wait its approved command\'s process ended counts dial_wait_cleared_process once', async () => {
+          const { port } = waiting()
+          // The approved command, as Claude Code starts it on Linux: a direct child of its process, after the prompt.
+          readers.listProcesses.mockResolvedValue([
+            { pid: 5001, ppid: 4242, executable: 'bash', args: line('linux-claude-bash'), started: Date.now() + 1_000 }])
+          // The devices' next 3 s check.
+          await vi.advanceTimersByTimeAsync(3_000)
+          expect(rows()).toEqual([])
+          const counts = await counted(port)
+          expect(cleared(counts)).toEqual({ dial_wait_cleared_process: 1 })
+          expect(waits(counts)).toEqual({ dial_wait_cleared_process: 1, dial_wait_elsewhere_under_30s: 1 })
+        })
+
+        it('one its transcript ended counts dial_wait_cleared_transcript once', async () => {
+          const { port } = waiting()
+          await answered()
+          expect(rows()).toEqual([])
+          await vi.advanceTimersByTimeAsync(3_000)
+          expect(cleared(await counted(port))).toEqual({ dial_wait_cleared_transcript: 1 })
+        })
+
+        it.each<ObservedHookEvent['event']>(['turn-start', 'session-end'])('a wait a %s ended counts none', async (event) => {
+          const { port } = waiting()
+          port.observed(hook(event))
+          await vi.advanceTimersByTimeAsync(3_000)
+          expect(rows()).toEqual([])
+          const counts = await counted(port)
+          expect(Object.keys(waits(counts))).not.toEqual([])
+          expect(cleared(counts)).toEqual({})
+        })
       })
 
       // Its send ends the card's wait before the cable session tells the voice's end, so no turn's start, nor the 10 s a

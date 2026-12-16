@@ -10411,6 +10411,49 @@ describe('ObservedSource and the approved command\'s process', () => {
     await w.src.checkWorking()
     expect(w.states()).toEqual(['working', 'working'])
   })
+
+  // The devices count what ended each wait the 3 s check ended, by its kind alone (devices.ts countOutsideWaits).
+  it('takeCleared says once how the 3 s check ended a wait', async () => {
+    const w = await waiting()
+    w.table.push(approved(w))
+    await w.check()
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+    w.src.ingest(asked())
+    w.stamps.set('/t/s.jsonl', w.clock.t + 3_000)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    expect(w.src.takeCleared(w.agent().id)).toBe('transcript')
+  })
+
+  it('a wait a hook ended, or a new prompt, leaves no mark', async () => {
+    const w = await waiting()
+    vi.useFakeTimers()
+    try {
+      w.src.ingest(w.ev('turn-stop'))
+      await graced()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(w.agent().state).not.toBe('needs-you')
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+    w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    w.src.ingest(asked())
+    w.stamps.set('/t/s.jsonl', w.clock.t + 3_000)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    w.src.ingest(asked())
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+  })
+
+  it('a wait its command cleared stays marked by process when its transcript then grows', async () => {
+    const w = await waiting()
+    w.table.push(approved(w))
+    await w.check()
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
+  })
 })
 
 // The devices hold Clarify's turn quiet (Diego, 2026-12-01: the agent asks again in its own app, and nothing rings), so what is
