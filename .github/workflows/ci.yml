@@ -116,15 +116,29 @@ jobs:
         # actionlint needs Go 1.25 or newer, and `go run` otherwise switches to the newest toolchain it is told of.
         # On 2026-10-08 that was go1.26.9, listed before it was published (proxy and checksum database: 404), and
         # every PR's planning failed. A toolchain that exists keeps planning off Go's release timing.
+        # A pull request's run takes this file from its merge with main but checks out the PR's head, which may predate
+        # a listed workflow (#5526): there only the present ones are linted. Elsewhere a missing one fails, named.
         env:
           GOTOOLCHAIN: go1.26.8
-        run: >-
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          .github/workflows/ci.yml .github/workflows/cli-e2e.yml .github/workflows/ci-health.yml
-          .github/workflows/website-checks.yml .github/workflows/experience-checks.yml
-          .github/workflows/authoring-browser-checks.yml .github/workflows/home-assistant-checks.yml
-          .github/workflows/desktop-logging-checks.yml .github/workflows/windows.yml .github/workflows/backend-cache.yml
-          .github/workflows/cli-e2e-dial-hosts.yml .github/workflows/codex-hook-trust.yml
+          EVENT: ${{ github.event_name }}
+        run: |
+          listed=(
+            .github/workflows/ci.yml .github/workflows/cli-e2e.yml .github/workflows/ci-health.yml
+            .github/workflows/website-checks.yml .github/workflows/experience-checks.yml
+            .github/workflows/authoring-browser-checks.yml .github/workflows/home-assistant-checks.yml
+            .github/workflows/desktop-logging-checks.yml .github/workflows/windows.yml .github/workflows/backend-cache.yml
+            .github/workflows/cli-e2e-dial-hosts.yml .github/workflows/codex-hook-trust.yml
+            .github/workflows/firmware-repro.yml
+          )
+          present=() missing=()
+          for workflow in "${listed[@]}"; do
+            if [ -f "$workflow" ]; then present+=("$workflow"); else missing+=("$workflow"); fi
+          done
+          if [ "$EVENT" != pull_request ] && [ "${#missing[@]}" -gt 0 ]; then
+            printf '::error::Listed for actionlint but missing: %s\n' "${missing[@]}" >&2
+            exit 1
+          fi
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 "${present[@]}"
       - id: select
         env:
           CI_SCOPE: ${{ inputs.scope || 'full' }}
