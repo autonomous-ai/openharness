@@ -176,6 +176,19 @@ describe('composeNotice', () => {
     expect(full.endsWith('q… · Suggest: keep it')).toBe(true)
   })
 
+  it('keeps twice the suggestion in the whole text, 80 letters, and the line\'s 40 (#5498)', () => {
+    const s = 'Ask the user to export logs now, then drop them in the shared folder for the team'   // 81 letters
+    const full = composeNotice('Send the log bundle?', s, 'waiting', NOTICE_FULL)
+    expect(full).toBe(`Waiting · Send the log bundle? · Suggest: ${[...s].slice(0, 79).join('').trimEnd()}…`)
+    expect(composeNotice('Send the log bundle?', s.slice(0, 80), 'waiting', NOTICE_FULL)).toBe(`Waiting · Send the log bundle? · Suggest: ${s.slice(0, 80)}`)
+    expect(shown(composeNotice('Send the log bundle?', s, 'waiting'))).toBe(`Waiting · Send the log bundle? · Suggest: ${s.slice(0, 39)}…`)
+    // A whole text at its cap with the longer suggestion: still 480 letters and 956 bytes, cut whole-character with "…".
+    const capped = composeNotice('ữ'.repeat(600), 'ữ'.repeat(90), 'waiting', NOTICE_FULL)
+    expect([...capped].length).toBeLessThanOrEqual(480)
+    expect(Buffer.byteLength(capped)).toBeLessThanOrEqual(956)
+    expect(capped.endsWith(`· Suggest: ${'ữ'.repeat(79)}…`)).toBe(true)
+  })
+
   it('composes the whole text within 956 bytes', () => {
     const full = composeNotice('€'.repeat(400), 'keep it', 'waiting', NOTICE_FULL)
     expect(Buffer.byteLength(full)).toBeLessThanOrEqual(956)
@@ -196,10 +209,9 @@ describe('composeNotice', () => {
     }
   })
 
-  it('keeps a 40-letter suggestion the same in both', () => {
-    const tail = ` · Suggest: ${'s'.repeat(39)}…`
-    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting', NOTICE_FULL).endsWith(tail)).toBe(true)
-    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting').endsWith(tail)).toBe(true)
+  it('cuts a 60-letter suggestion in the line and keeps it whole in the whole text (#5498)', () => {
+    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting', NOTICE_FULL).endsWith(` · Suggest: ${'s'.repeat(60)}`)).toBe(true)
+    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting').endsWith(` · Suggest: ${'s'.repeat(39)}…`)).toBe(true)
   })
 })
 

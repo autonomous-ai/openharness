@@ -74,6 +74,14 @@ static void test_line(void)
                        "psram_min=30900 touch=none session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
                        "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=0 ppa_cpu=5 link_dropped_logs=6") == 0);
 
+    // The die temperature (#5473), after the rest when the sensor read; none without a reading.
+    max_vitals_t warm = v;
+    warm.die_ok = true;
+    warm.die_tenths = 415;
+    CHECK(max_beat_line(&b, &warm, line, sizeof line));
+    CHECK(strstr(line, " ppa_cpu=5 link_dropped_logs=6 die=41.5") != NULL);
+    CHECK(max_beat_line(&b, &v, line, sizeof line) && strstr(line, " die=") == NULL);
+
     // No talk and no send yet: the talk numbers and the send times still show, at zero.
     const max_vitals_t empty = {.touch_addr = -1};
     CHECK(max_beat_line(&b, &empty, line, sizeof line));
@@ -106,12 +114,14 @@ static void test_longest(void)
         .talk = UINT32_MAX, .sent = UINT32_MAX, .cancel = UINT32_MAX, .silent = UINT32_MAX, .vfail = UINT32_MAX,
         .ppa = true, .ppa_cpu = UINT32_MAX, .dropped_logs = UINT32_MAX, .touch_send_max_us = UINT32_MAX,
         .render_send_max_us = UINT32_MAX, .voice_send_max_us = UINT32_MAX, .tx_send_max_us = UINT32_MAX,
+        .die_ok = true, .die_tenths = INT32_MIN,
     };
     char line[MAX_BEAT_LINE];
     CHECK(max_beat_line(&b, &v, line, sizeof line));
     CHECK(strstr(line, " touch=0x5D session=1 seq_gaps=4294967295 ") != NULL);
     CHECK(strstr(line, " ring_drop=4294967295 ") != NULL);
-    CHECK(strstr(line, " vfail=4294967295 ppa=1 ppa_cpu=4294967295 link_dropped_logs=4294967295") != NULL);
+    // The die clamped, last.
+    CHECK(strstr(line, " vfail=4294967295 ppa=1 ppa_cpu=4294967295 link_dropped_logs=4294967295 die=-99.9") != NULL);
     CHECK(strlen(line) < MAX_BEAT_LINE && LOG_PREFIX_MAX + strlen(line) < CABLE_LOG_LINE_MAX);
     CHECK(max_beat_sends(&v, line, sizeof line));
     CHECK(strstr(line, " voice_send_max_us=4294967295 tx_send_max_us=4294967295") != NULL);

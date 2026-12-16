@@ -361,7 +361,7 @@ static void voice_keeps_its_own_path(void)
 static void send_times_measured(void)
 {
     uint32_t max_us[CABLE_SENDERS];
-    cable_link_send_max_take(max_us);   // a fresh period
+    cable_link_sender_max_take(max_us);   // a fresh period
     write_stall_us = 50 * 1000;
     current = &touch_handle;
     CHECK(send_text("{\"t\":\"agent.open\"}"));          // queued: no time
@@ -373,10 +373,10 @@ static void send_times_measured(void)
     CHECK(!send_text("{\"t\":\"needs.ignore\"}"));      // an action, waited for room: 200 ms
     write_stall_us = 0;
     drain();
-    cable_link_send_max_take(max_us);
+    cable_link_sender_max_take(max_us);
     CHECK(max_us[CABLE_SENDER_TOUCH] == 0 && max_us[CABLE_SENDER_VOICE] == 50000 && max_us[CABLE_SENDER_TX] == 50000);
     CHECK(max_us[CABLE_SENDER_RENDER] == TX_ACTION_ROOM_WAIT_MS * 1000 && max_us[CABLE_SENDER_BUTTON] == 0);
-    cable_link_send_max_take(max_us);
+    cable_link_sender_max_take(max_us);
     for (int i = 0; i < CABLE_SENDERS; i++) CHECK(max_us[i] == 0);
     current = &other_handle;
 }
@@ -545,6 +545,30 @@ int main(void)
     second_waiter_wakes_for_room();
     voice_keeps_its_own_path();
     send_times_measured();
+
+    // The minute's longest write to the port, from asking for the TX lock to the write done, then 0 for the next (#5478).
+    // Since #5475 the writers are cable_tx (each queued frame, written as the sender drains) and the voice path.
+    s_running = true;
+    current = &other_handle;
+    const uint8_t hello[] = "{}";
+    (void)cable_link_send_max_take();   // a fresh minute: the checks above sent too
+    CHECK(cable_link_send_max_take() == 0);
+    write_stall_us = 40000;
+    CHECK(cable_link_send(CABLE_TYPE_JSON, hello, 2));
+    CHECK(cable_link_send_max_take() == 0);   // queued: nothing written yet
+    drain();
+    write_stall_us = 5000;
+    CHECK(cable_link_send_nowait(CABLE_TYPE_JSON, hello, 2));
+    drain();
+    CHECK(cable_link_send_max_take() == 40000);
+    CHECK(cable_link_send_max_take() == 0);
+    write_stall_us = 60000;
+    current = &voice_handle;
+    CHECK(cable_link_send_voice(CABLE_TYPE_PCM, hello, 2));
+    CHECK(cable_link_send_max_take() == 60000);
+    current = &other_handle;
+    write_stall_us = 0;
+    s_running = false;
 
     printf("test_cable_link: %d checks passed\n", checks);
     return 0;

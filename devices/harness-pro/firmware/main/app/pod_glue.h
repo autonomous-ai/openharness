@@ -105,6 +105,7 @@ typedef struct {
     // Following the host (see pod_ui_focus): the last contact, and a focus whose agent the model does not know yet.
     bool touched;
     uint32_t last_touch_ms;
+    bool rest;                   // a timed wake shows the rest screen (#5465): until a touch, the button, an alert or a card
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
     // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is
@@ -246,6 +247,13 @@ bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
 bool pod_ui_card_up(const pod_ui_t *);
+// A timed wake (#5465, pod_wake.h): the glass lit by itself. A Needs you card that is up shows as it is (a row that
+// may take the screen has woken the glass by itself already; one set aside or waiting in Notices stays there); else the
+// rest screen (ph_view_rest): counts only, no hits, until pod_ui_rest_end or a touch, whose contact it swallows. Not
+// over an update.
+void pod_ui_timed_wake(pod_ui_t *);
+void pod_ui_rest_end(pod_ui_t *);   // a press, an alert or a wake by a person
+bool pod_ui_resting(const pod_ui_t *);
 bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
 bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
 // The Reply's words reached `agent_id`: the screen closes and the nav follows the agent when the Pro holds it, else the

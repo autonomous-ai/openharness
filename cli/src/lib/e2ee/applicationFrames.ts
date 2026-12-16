@@ -54,8 +54,6 @@ const MACHINE_REQUESTS = new Set([...SHELL_REQUESTS, 'agent_purge', 'agent_workt
   'browser_callback',
   // An engine's sign-in from Chat UI (services/engineProbe.ts, lib/engineSignIn.ts): its page, its redirect and its code.
   'engine_sign_in',
-  // Another of the owner's machines following harnesses here (gateway/harnessWatch.ts): their ids and what they do.
-  'harness_watch',
   // Keys pressed in an agent's pane (core/input.ts): the agent and its keys are the owner's, never the relay's to read.
   'agent_keys', ...ROUTE_COMMAND_TYPES])
 const MACHINE_RESULTS = new Set([...MACHINE_REQUESTS].map(type => `${type}_result`))
@@ -63,9 +61,6 @@ const MACHINE_RESULTS = new Set([...MACHINE_REQUESTS].map(type => `${type}_resul
  * writes (answer, send, stop, start, pause, resume) act on a harness through the owning machine's floor
  * (pair/owner.ts). Sealed both ways, always: the relay sees the outer type only. */
 export const PAIR_RESULTS = new Set([...PAIR_REQUESTS].map(type => `${type}_result`))
-/** What a `harness_watch` is told (gateway/harnessWatch.ts): sealed to the watching connection alone, so a frame of
- * this type that is not pairwise sealed was made up by the relay and is dropped (lib/remoteRelay.ts). */
-export const HARNESS_EVENT = 'harness_event'
 /** Pushed to one watcher with the daemon's `wrapTarget` (pairwise, that connection only), never broadcast. */
 export const PAIR_PUSHES = new Set(['pair_event'])
 /** The loopback-only `pair` request's reply. Listed so a relayed `pair` (refused LOCAL_ONLY) is answered

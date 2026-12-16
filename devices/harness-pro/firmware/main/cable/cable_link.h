@@ -32,6 +32,11 @@
 
 #include "cable_frame.h"
 
+// The longest log line the link frames (a longer one is cut): what each periodic line must stay under, the alive and
+// RAM lines among them (test_ram_line.c). Its NUL included, and the log's own "I (<ms>) <tag>: " prefix counted: a line
+// is cut at CABLE_LOG_LINE_MAX - 1 bytes.
+#define CABLE_LOG_LINE_MAX 512
+
 // Install the USB-Serial-JTAG driver and start the reader task.
 //
 // `cb` is invoked once per decoded frame, ON THE READER TASK, with the payload pointing into the
@@ -87,11 +92,7 @@ typedef enum { CABLE_SENDER_TOUCH, CABLE_SENDER_RENDER, CABLE_SENDER_BUTTON, CAB
                CABLE_SENDERS } cable_sender_t;
 void cable_link_sender(cable_sender_t who);
 // The longest send call per task since the last take, in µs, into max_us; each restarts at 0. The heartbeat's alone.
-void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS]);
-
-// One log line's room, its NUL included: a framed log line is cut at CABLE_LOG_LINE_MAX - 1 bytes, the log's own
-// "I (<ms>) <tag>: " prefix counted. A line the host must read whole (a heartbeat) stays under it at its widest.
-#define CABLE_LOG_LINE_MAX 512
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]);
 
 // Route ESP_LOG through the link as CABLE_TYPE_LOG frames (true), or back to the plain console (false).
 //
@@ -141,6 +142,10 @@ typedef struct {
     uint32_t away_max_ms;       // the reader's longest time away from reading in the last whole minute
 } cable_link_stats_t;
 cable_link_stats_t cable_link_stats(void);
+// The minute's longest write to the port, from asking for the TX lock to the write done or given up, in µs; then the
+// next minute from 0 (#5478). Since #5475 the writers are cable_tx (each queued frame) and the voice path; a queued
+// send's own call is on the `sends` line (cable_link_sender_max_take).
+uint32_t cable_link_send_max_take(void);
 void cable_link_counters(uint32_t *corrupt_frames, uint32_t *discarded_bytes);
 
 // Drop any half-received frame. For the layer above to call when it decides a session has ended and a

@@ -42,6 +42,7 @@
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/fw_update.h"
+#include "sys/ram_telemetry.h"
 #include "task_stacks.h"
 
 #include "esp_attr.h"
@@ -399,7 +400,7 @@ static void heartbeat(max_beat_t *beat)
 {
     const cable_link_stats_t link = cable_link_stats();
     uint32_t send_max_us[CABLE_SENDERS];
-    cable_link_send_max_take(send_max_us);
+    cable_link_sender_max_take(send_max_us);
     max_vitals_t vitals = {
         .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
         .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -421,6 +422,7 @@ static void heartbeat(max_beat_t *beat)
         .voice_send_max_us = send_max_us[CABLE_SENDER_VOICE],
         .tx_send_max_us = send_max_us[CABLE_SENDER_TX],
     };
+    vitals.die_ok = ram_telemetry_die_tenths(&vitals.die_tenths);   // #5473
     lock();   // Talk's counters move on the touch and cable_link tasks too
     vitals.talk = s_feed.talk.talks;
     vitals.sent = s_feed.talk.sent;

@@ -1752,10 +1752,13 @@ mod windows_tests {
             .op
     }
 
+    /// A pane running [script] in `cmd.exe`, which starts in milliseconds: Windows PowerShell 5.1 can take longer
+    /// than a test's bound to run its first line on a loaded runner (#5534). No `"` inside [script]: the argv is
+    /// quoted by the C runtime's rules, which `cmd /c` does not read.
     fn create(panes: &Panes, script: &str, hold: bool) -> String {
         let r = panes
             .handle(op(json!({"op": "create",
-                "command": ["powershell.exe", "-NoProfile", "-Command", script],
+                "command": ["cmd.exe", "/d", "/v:on", "/c", script],
                 "cols": 80, "rows": 24, "owner": "o", "hold": hold})))
             .unwrap();
         r["pane"].as_str().unwrap().to_owned()
@@ -1799,6 +1802,34 @@ mod windows_tests {
         }
     }
 
+    /// [until] on a live pane: a timeout also says whether its child runs and what its screen shows (blank:
+    /// nothing reached the pane).
+    fn wait_on(panes: &Panes, pane: &str, what: &str, f: impl FnMut() -> bool) {
+        wait_on_within(panes, pane, what, Duration::from_secs(20), f)
+    }
+
+    /// [wait_on] with its own bound.
+    fn wait_on_within(
+        panes: &Panes,
+        pane: &str,
+        what: &str,
+        bound: Duration,
+        mut f: impl FnMut() -> bool,
+    ) {
+        let end = Instant::now() + bound;
+        while !f() {
+            if Instant::now() >= end {
+                let root = panes.handle(Op::Inventory).unwrap()["panes"][0]["rootPid"].as_u64();
+                let running = root.is_some_and(alive);
+                panic!(
+                    "timed out: {what} (child alive: {running}, screen: {:?})",
+                    capture(panes, pane)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn exit_notice(notices: &Receiver<Notice>, pane: &str) -> Option<i32> {
         loop {
             match notices
@@ -1811,19 +1842,39 @@ mod windows_tests {
         }
     }
 
+    /// A wait on a pane that times out says whether its child runs and what it drew (#5534).
+    #[test]
+    fn a_timeout_says_whether_the_child_runs_and_what_it_drew() {
+        let (panes, _n) = table();
+        let pane = create(&panes, "echo drawn& set /p x=", false);
+        wait_on(&panes, &pane, "drawn", || {
+            capture(&panes, &pane).contains("drawn")
+        });
+        let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wait_on_within(&panes, &pane, "never", Duration::from_secs(1), || false)
+        }))
+        .expect_err("no timeout");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("child alive: true"), "{said}");
+        assert!(said.contains("drawn"), "{said}");
+        panes
+            .handle(op(json!({"op": "kill", "pane": pane, "graceMs": 300})))
+            .unwrap();
+    }
+
     #[test]
     fn job_pids_lists_the_panes_child_and_what_it_started() {
         let (panes, _n) = table();
         let pane = create(
             &panes,
-            "Start-Process -NoNewWindow cmd.exe -ArgumentList '/c','ping -n 60 127.0.0.1 >nul'; 'ready'; Start-Sleep 60",
+            "start /b cmd /d /c ping -n 60 127.0.0.1 >nul& echo ready& set /p x=",
             false,
         );
         let root = root_pid(&panes);
         let mut pids = Vec::new();
-        until("the child and its descendants", || {
+        wait_on(&panes, &pane, "the child and its descendants", || {
             pids = job_pids(&panes, &pane).unwrap();
-            pids.len() >= 3 // powershell, cmd, ping
+            pids.len() >= 3 // cmd, its cmd, ping
         });
         assert!(pids.contains(&root), "{pids:?} without {root}");
         assert_eq!(job_pids(&panes, "%99").unwrap_err().code, "no_pane");
@@ -1842,7 +1893,7 @@ mod windows_tests {
         );
         assert!(child["startMarker"].as_str().unwrap().starts_with("w:"));
         assert!(
-            child["args"].as_str().unwrap().contains("Start-Sleep 60"),
+            child["args"].as_str().unwrap().contains("set /p x="),
             "{child}"
         );
         panes
@@ -1855,11 +1906,13 @@ mod windows_tests {
         let (panes, notices) = table();
         let pane = create(
             &panes,
-            "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; 'ready'; Start-Sleep 60",
+            "start /min ping -n 60 127.0.0.1 >nul& echo ready& set /p x=",
             false,
         );
-        until("ready", || capture(&panes, &pane).contains("ready"));
-        until("the descendant", || {
+        wait_on(&panes, &pane, "ready", || {
+            capture(&panes, &pane).contains("ready")
+        });
+        wait_on(&panes, &pane, "the descendant", || {
             job_pids(&panes, &pane).unwrap().len() >= 2
         });
         let handle = panes.pane(&pane).unwrap();
@@ -1895,20 +1948,25 @@ mod windows_tests {
     }
 
     /// A held pane whose child exited, leaving a descendant with a console of its own running in
-    /// its job; the pids left in the job.
+    /// its job; the pids left in the job. The child exits once the test has seen the descendant and
+    /// sends it a line, not after a time of its own.
     fn dead_pane_with_a_leftover(panes: &Panes, notices: &Receiver<Notice>) -> (String, Vec<u64>) {
         let pane = create(
             panes,
-            "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; 'ready'; Start-Sleep 2; exit 5",
+            "start /min ping -n 60 127.0.0.1 >nul& echo ready& set /p x=& exit 5",
             true,
         );
         let root = root_pid(panes);
         let mut kids = Vec::new();
-        until("the descendant", || {
+        wait_on(panes, &pane, "the descendant", || {
             kids = job_pids(panes, &pane).unwrap();
             kids.retain(|&p| p != root);
             !kids.is_empty()
         });
+        panes
+            .handle(op(json!({"op": "write", "pane": pane, "data":
+                base64::engine::general_purpose::STANDARD.encode("\r")})))
+            .unwrap();
         assert_eq!(exit_notice(notices, &pane), Some(5));
         // The console's close did not reach it: it is still in the job.
         for &kid in &kids {
@@ -1936,7 +1994,9 @@ mod windows_tests {
             if how == "respawn" {
                 let pids = job_pids(&panes, &pane).unwrap();
                 assert!(kids.iter().all(|k| !pids.contains(k)), "{pids:?}");
-                until("next", || capture(&panes, &pane).contains("next"));
+                wait_on(&panes, &pane, "next", || {
+                    capture(&panes, &pane).contains("next")
+                });
                 panes
                     .handle(op(json!({"op": "kill", "pane": pane, "graceMs": 300})))
                     .unwrap();
@@ -1960,8 +2020,10 @@ mod windows_tests {
     fn respawn_kills_a_running_child_and_its_job_first() {
         for hold in [true, false] {
             let (panes, notices) = table();
-            let pane = create(&panes, "'one'; Start-Sleep 60", hold);
-            until("one", || capture(&panes, &pane).contains("one"));
+            let pane = create(&panes, "echo one& set /p x=", hold);
+            wait_on(&panes, &pane, "one", || {
+                capture(&panes, &pane).contains("one")
+            });
             let old = job_pids(&panes, &pane).unwrap();
             assert_eq!(old, vec![root_pid(&panes)]);
             panes
@@ -1999,12 +2061,12 @@ mod windows_tests {
                 .handle(op(json!({"op": "create",
                     "command": ["cmd.exe", "/c", "echo engine-words& exit 7"],
                     "cols": 80, "rows": 24, "owner": "o", "hold": hold, "afterExit": {
-                        "command": ["powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command",
-                            "Write-Host ('after ' + $env:HARNESS_ENGINE_COMMAND + ' ' + $env:HARNESS_ENGINE_EXIT)"],
+                        "command": ["cmd.exe", "/d", "/k",
+                            "echo after %HARNESS_ENGINE_COMMAND% %HARNESS_ENGINE_EXIT%"],
                         "env": {"HARNESS_ENGINE_COMMAND": "codex"}}})))
                 .unwrap();
             let pane = r["pane"].as_str().unwrap().to_owned();
-            until("the hand-off", || {
+            wait_on(&panes, &pane, "the hand-off", || {
                 capture(&panes, &pane).contains("after codex 7")
             });
             let st = panes
@@ -2013,9 +2075,11 @@ mod windows_tests {
                 .clone();
             assert_eq!(st["dead"], false, "hold {hold}");
             assert_eq!(st["engineExit"], 7);
-            assert_eq!(st["command"][0], "powershell.exe");
-            // The shell is the pane's child now, alone in a job of its own. (The engine is a quick cmd.exe: two
-            // PowerShell starts passed the 20 s wait once under the whole suite's load.)
+            assert_eq!(
+                st["command"][2], "/k",
+                "the shell given, not the engine: {st}"
+            );
+            // The shell is the pane's child now, alone in a job of its own.
             assert_eq!(job_pids(&panes, &pane).unwrap(), vec![root_pid(&panes)]);
             let history = panes
                 .handle(op(json!({"op": "capture", "pane": pane, "ansi": false,

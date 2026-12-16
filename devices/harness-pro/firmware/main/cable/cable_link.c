@@ -15,6 +15,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "sys/ram_telemetry.h"
 
 static const char *TAG = "cable";
 
@@ -142,6 +143,9 @@ static atomic_uint s_away_max_ms;   // the reader's longest time away from readi
 // The timed senders (cable_link_sender) and each one's longest send call since the heartbeat last took them.
 static _Atomic(TaskHandle_t) s_senders[CABLE_SENDERS];
 static atomic_uint s_send_max_us[CABLE_SENDERS];
+// The minute's longest write to the port, from asking for the TX lock to the write done or given up (#5478): cable_tx's
+// frames and the voice path's, the two writers since #5475.
+static meter_t s_send;
 
 // 8.2 KB of BSS rather than a stack array (it would not fit) or a malloc (a failed allocation mid-session
 // on a microcontroller is a worse outcome than a known, always-paid 8 KB).
@@ -400,6 +404,7 @@ static bool tx_enqueue(uint8_t type, const uint8_t *payload, size_t len, send_ki
 // Write the oldest queued frame. False when the queue is empty.
 static bool tx_send_one(void)
 {
+    const int64_t asked = esp_timer_get_time();
     if (xSemaphoreTake(s_tx_lock, portMAX_DELAY) != pdTRUE) return false;
     xSemaphoreTake(s_tx_queue_lock, portMAX_DELAY);
     if (!s_tx_count) {
@@ -417,6 +422,7 @@ static bool tx_send_one(void)
     if (len > 0) usb_serial_jtag_write_bytes(s_tx_frame, (size_t)len, pdMS_TO_TICKS(WRITE_WAIT_MS));
     note_send(CABLE_SENDER_TX, start);
     xSemaphoreGive(s_tx_lock);
+    meter_note(&s_send, esp_timer_get_time() - asked);
     return true;
 }
 
@@ -500,6 +506,8 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     return true;
 }
 
+uint32_t cable_link_send_max_take(void) { return meter_take(&s_send); }
+
 static bool send_kind(uint8_t type, const uint8_t *payload, size_t payload_len, send_kind_t kind)
 {
     const int64_t start = esp_timer_get_time();
@@ -529,12 +537,14 @@ bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t payload_
     const int64_t start = esp_timer_get_time();
     if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(VOICE_LOCK_WAIT_MS)) != pdTRUE) {
         note_send(CABLE_SENDER_VOICE, start);
+        meter_note(&s_send, esp_timer_get_time() - start);
         return false;
     }
     const bool ok = send_locked(type, payload, payload_len, pdMS_TO_TICKS(WRITE_WAIT_MS));
     const bool too_big = payload_len > CABLE_MAX_PAYLOAD;
     xSemaphoreGive(s_tx_lock);
     note_send(CABLE_SENDER_VOICE, start);
+    meter_note(&s_send, esp_timer_get_time() - start);
 
     if (ok) return true;
     if (too_big) {
@@ -555,7 +565,7 @@ void cable_link_sender(cable_sender_t who)
     atomic_store_explicit(&s_senders[who], xTaskGetCurrentTaskHandle(), memory_order_relaxed);
 }
 
-void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS])
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS])
 {
     for (int i = 0; i < CABLE_SENDERS; i++) max_us[i] = atomic_exchange_explicit(&s_send_max_us[i], 0, memory_order_relaxed);
 }

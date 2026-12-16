@@ -7,6 +7,7 @@
 
 #include "app/pod_glue.h"
 #include "pod/home/ph.h"
+#include "pod/pod_wake.h"
 #include "pro_canvas.h"
 
 
@@ -1411,11 +1412,12 @@ static void toast_swipe_up_dismisses(void) {
     CHECK(U.nav.depth == 3 && top()->view == POD_V_RECAP && U.ban_on);
 }
 static void toast_not_here(void) {
-    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not
+    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not. Its alert
+    // still beeps (#5494: presence never quiets a need), and is read at once where it shows.
     fresh();
     calm();
     to_agent(0, 2);
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on);
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on && !pod_model_unread_find(&U.model, "a3"));
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100) && !U.ban_on);
     CHECK(pod_model_unread_find(&U.model, "a3"));
     // a room over Notices (opened from a notice) shows toasts for the others
@@ -1907,12 +1909,13 @@ static void home_page(void) {
     CHECK(tap_(h->x + h->w / 2, h->y + h->h / 2, 1400).fx == POD_FX_AGENT_OPEN && !strcmp(top()->agent, "a3"));
 }
 
-// A notice for the agent already on screen is shown in place: no beep or wake (false), no toast, and its entry is read at once.
-// Dark (not awake), the same screen is not looked at: the entry stays and the glass is to be lit.
+// A notice for the agent already on screen is shown in place: no toast, and its entry is read at once; its alert still
+// beeps (true: #5494, presence never quiets a need). Dark (not awake), the same screen is not looked at: the entry stays
+// and the glass is to be lit.
 static void notify_while_looking(void) {
     fresh();
     to_agent(0, 2);   // a3, Recap
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
     CHECK(pod_model_unread_find(&U.model, "a3") == NULL && !U.ban_on);
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100));
     CHECK(pod_model_unread_find(&U.model, "a3") != NULL);
@@ -4272,7 +4275,94 @@ static void xmas_not_muse(void) {
     pod_model_reset(&U.model);
 }
 
+
+// ---- timed wakes (#5465): the glass lit by itself shows the open Needs you card, else the rest screen ----
+// The rest screen: counts only, no hit, nothing of the stack under it (a1 works in fresh(); the wall is not set).
+static bool rest_drawn(uint32_t t) {
+    render(t);
+    return text_of("1 working") && U.frame.hit_count == 0 && !text_of("Alpha") && !text_of("Proceed?");
+}
+
+static void timed_wake_rests(void) {
+    fresh();
+    CHECK(!pod_ui_resting(&U));
+    pod_ui_timed_wake(&U);
+    CHECK(pod_ui_resting(&U) && pod_ui_take_changed(&U) && rest_drawn(1000));
+    // The touch that ends it is not for the screen under it, nor is the rest of that contact.
+    const int depth = U.nav.depth;
+    bool redraw = false;
+    CHECK(pod_ui_touch(&U, true, 360, 360, 2000, &redraw).fx == POD_FX_NONE);
+    CHECK(!pod_ui_resting(&U) && redraw);
+    CHECK(t_(false, 360, 360, 2050).fx == POD_FX_NONE && U.nav.depth == depth);
+    render(2100);
+    CHECK(!text_of("1 working") || U.frame.hit_count > 0);   // the stack is back, with its hits
+    // pod_ui_rest_end (a press, an alert, a wake by a person) ends it too.
+    pod_ui_timed_wake(&U);
+    pod_ui_rest_end(&U);
+    CHECK(!pod_ui_resting(&U));
+}
+
+static void timed_wake_shows_the_card_up(void) {
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);   // a row that waits in Notices takes nothing: the rest screen, as with none
+    pod_ui_timed_wake(&U);
+    CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
+    // A card up stays as it is.
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 100);
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U));
+    pod_ui_timed_wake(&U);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c1"));
+}
+
+static void timed_wake_not_over_an_update(void) {
+    fresh();
+    pod_ui_ota(&U, "0.1.38", "0.1.39", 40, false);
+    pod_ui_timed_wake(&U);
+    CHECK(!pod_ui_resting(&U));
+}
+
+// An hour with nobody there, the render loop's way: pod_wake_due a step a second; each timed wake shows what waits.
+// The loop runs a minute past the hour: each sleep comes a second after its 5 min ("more than"), so the fourth wake
+// lands at 60:04.
+static int hour_of_wakes(int *cards, int *rests) {
+    bool asleep = false;
+    uint32_t last = 0, since = 0;
+    int wakes = 0;
+    *cards = *rests = 0;
+    for (uint32_t t = 0; t <= 3660000u; t += 1000) {
+        switch (pod_wake_due(asleep, t, last, since)) {
+            case POD_WAKE_SLEEP: asleep = true; since = t; break;
+            case POD_WAKE_TIMED:
+                asleep = false;
+                last = t;
+                pod_ui_rest_end(&U);   // pro_app_wake
+                pod_ui_timed_wake(&U);
+                wakes++;
+                if (pod_ui_card_up(&U)) (*cards)++;
+                else if (pod_ui_resting(&U) && rest_drawn(t)) (*rests)++;
+                break;
+            case POD_WAKE_STAY: break;
+        }
+    }
+    return wakes;
+}
+
+static void an_hour_of_timed_wakes(void) {
+    int cards, rests;
+    fresh();   // nothing waits: four rest screens
+    CHECK(hour_of_wakes(&cards, &rests) == 4 && rests == 4 && cards == 0);
+    needs_fresh();   // a card is up: it shows at each wake (it stays up while the glass sleeps)
+    feed(1, (ht_need_t[]){C1}, 0);
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U));
+    CHECK(hour_of_wakes(&cards, &rests) == 4 && cards == 4 && rests == 0);
+}
+
 int main(void) {
+    timed_wake_rests();
+    timed_wake_shows_the_card_up();
+    timed_wake_not_over_an_update();
+    an_hour_of_timed_wakes();
     xmas_by_the_wall();
     xmas_not_muse();
     xmas_thought_clears_the_hat();

@@ -14,6 +14,7 @@
 #include "app/pro_app.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pro_app_api.h"
@@ -56,7 +57,8 @@ bool config_load_muted(void) { return true; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 bool pro_settings_muted(void) { return true; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void power_read_supply(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
 bool fw_update_unconfirmed(void) { return false; }
 void pro_frame_init(void) {}
@@ -89,7 +91,8 @@ bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
-void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
+uint32_t cable_link_send_max_take(void) { return 0; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 // The recorder as a state (pro_voice.h), so a voice stays open across feeds: a start (refused now and then, or while one is in

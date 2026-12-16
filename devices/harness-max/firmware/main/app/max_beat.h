@@ -25,8 +25,10 @@ typedef struct {
     bool ppa;           // max_display_ppa(): the PPA turns the strips; false once the CPU does
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely
     uint32_t dropped_logs;   // cable_link_stats(): log lines the busy port dropped, from boot
-    // cable_link_send_max_take(): the longest send call per task since the last line, µs (#5475). The Max has no button.
+    // cable_link_sender_max_take(): the longest send call per task since the last line, µs (#5475). The Max has no button.
     uint32_t touch_send_max_us, render_send_max_us, voice_send_max_us, tx_send_max_us;
+    bool die_ok;          // the die temperature read (#5473, ram_telemetry_die_tenths): die= on the line, else none
+    int32_t die_tenths;   // tenths of a degree, clamped on the line to ±99.9 (sys/ram_telemetry.h die_text)
 } max_vitals_t;
 // The caller's line buffer: every number at UINT32_MAX fits, and so does the log's prefix under the cable's cut of a
 // log line (cable_link.h CABLE_LOG_LINE_MAX, 512; test_max_beat.c checks it).

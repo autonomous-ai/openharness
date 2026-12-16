@@ -22,7 +22,7 @@ import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
-import { MESSAGE_LINES } from './messageLines.js'
+import { DELIVERY_CODES, MESSAGE_LINES } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
@@ -355,22 +355,22 @@ const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_R
 
 /**
  * The codes `--json` passes on to the agent as its `error`: the ones the messages lines stand for (a spec holds every
- * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines'
+ * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines' and the delivery codes
  * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
  * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
  * any code not listed is FAILED (#5366).
  */
 export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
-  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES),
+  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES), ...DELIVERY_CODES,
   'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
   'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
   'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',
   'FILE_NOT_BEGUN', 'FILE_NOT_IN_TMP', 'FILE_READER_OLD', 'FILE_TOO_LARGE', 'FILE_UNREADABLE', 'FILE_UNSUPPORTED',
-  'FORBIDDEN', 'GH_FAILED', 'GH_MISSING', 'GH_SIGNED_OUT', 'HACHI_OFF', 'INTERNAL', 'INVALID_FILE', 'INVALID_HARNESS',
+  'FORBIDDEN', 'GH_FAILED', 'GH_MISSING', 'GH_SIGNED_OUT', 'INTERNAL', 'INVALID_FILE', 'INVALID_HARNESS',
   'INVALID_KEY', 'INVALID_MESSAGE', 'INVALID_RECORD', 'INVALID_REQUEST', 'INVALID_RESPONSE', 'INVALID_TAB', 'IS_OWNER',
   'KEY_MISMATCH', 'KEY_NOT_TAKEN', 'LOADING', 'LOCAL_ONLY', 'MACHINE_AWAY', 'MACHINE_UNAVAILABLE', 'MAILBOX_FULL',
   'MESSAGES_OFF', 'MESSAGES_UNAVAILABLE', 'NOT_A_FILE', 'NOT_A_HARNESS', 'NOT_A_TAB', 'NOT_FOUND', 'NOT_FROM_THERE',
-  'NOT_HACHI', 'NOT_IDLE', 'NOT_IN_ACCOUNT', 'NOT_IN_TAB', 'NOT_OUR_MACHINE', 'NOT_OWNER', 'NOT_PAIRED', 'NOT_RUNNING',
+  'NOT_IDLE', 'NOT_IN_ACCOUNT', 'NOT_IN_TAB', 'NOT_OUR_MACHINE', 'NOT_OWNER', 'NOT_PAIRED', 'NOT_RUNNING',
   'NOT_SHARED', 'NOT_THIS_MACHINE', 'NOT_YOURS', 'NO_PEER_LINK', 'NO_TEAMMATES', 'OFFLINE', 'ONE_DIGIT', 'OTHER_ACCOUNT',
   'OWNER_KEY_MISMATCH', 'OWNER_PANE', 'OWNER_REQUIRED', 'PANE_BUSY', 'PEER_AWAY', 'RATE_LIMITED', 'RECEIVED_FULL',
   'RECEIVED_UNWRITABLE', 'REFUSED', 'RELAY_TAKEN', 'REMOTE_ONLY', 'REPLY_OFF', 'REQUEST_TOO_LARGE', 'ROSTER_INVALID',

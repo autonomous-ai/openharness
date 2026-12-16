@@ -42,7 +42,7 @@ void pro_touch_feed(pro_touch_t *t, pro_touch_sample_t sample, int x, int y)
         if (pro_app_asleep()) {
             // The touch that wakes the screen is not for Pod, nor is the rest of that contact.
             pro_app_touch_cancel();
-            pro_app_wake();
+            pro_app_wake(PRO_WAKE_TOUCH);
             t->swallow = true;
         }
     }

@@ -3,8 +3,8 @@
  * its samples at full scale, per mille, and whether it held speech by the dial's own voice gate.
  *
  * Numbers only, so a log can say whether a turn the transcriber answered with nothing was silence, noise or
- * speech without keeping a sample of the audio (OPENHARNES-18: every turn spoken while the dial followed Hachi
- * came back empty, and nothing in the log said what the dial had actually recorded).
+ * speech without keeping a sample of the audio (OPENHARNES-18: every turn spoken while the dial followed a hidden
+ * built-in harness came back empty, and nothing in the log said what the dial had actually recorded).
  *
  * The clip share is counted because the round dial's mic runs at the ES7210's top gain and loud speech saturates: a
  * peak of 32767 cannot tell one touched sample from a flat-topped clip, and this share, from hosts in the field, shows
