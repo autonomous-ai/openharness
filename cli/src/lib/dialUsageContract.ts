@@ -85,9 +85,10 @@ export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
 export type DialNeedsRowKind = typeof DIAL_NEEDS_ROW_KINDS[number]
 export type DialNeedsDialogKind = typeof DIAL_NEEDS_DIALOG_KINDS[number]
 /** Where a wait or a failed turn the devices rang came from, and a failed turn's cause
- *  (docs/plans/2026-12-16-passing-states-capacity-design.md): a wait rings from these three alone. */
+ *  (docs/plans/2026-12-16-passing-states-capacity-design.md): a wait rings from these three alone. `rollout`, an outside
+ *  Codex's failed turn its rollout told, is Part 2's. */
 export const DIAL_RING_WAIT_SOURCES = ['harness', 'hook', 'remote'] as const
-export const DIAL_RING_FAILED_SOURCES = ['harness', 'hook', 'herdr_core', 'listing', 'remote'] as const
+export const DIAL_RING_FAILED_SOURCES = ['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout'] as const
 export const DIAL_RING_FAILED_KINDS = ['quota', 'capacity', 'other'] as const
 export type DialRingWaitSource = typeof DIAL_RING_WAIT_SOURCES[number]
 export type DialRingFailedSource = typeof DIAL_RING_FAILED_SOURCES[number]
@@ -185,7 +186,8 @@ export const DIAL_DEVICE_METRICS = [
   // Codex's version as that pass last read it (docs/plans/2026-12-07-codex-0174-hook-trust-design.md).
   ...DIAL_CODEX_VERSIONS.map(v => `dial_codex_version_${v}_installation_days` as const),
   // Each wait and failed turn the devices rang, by source, and those that cleared on their own within 5 s; each failed
-  // turn by its kind; a computer that rang either (docs/plans/2026-12-16-passing-states-capacity-design.md).
+  // turn by its kind; a computer that rang either (docs/plans/2026-12-16-passing-states-capacity-design.md; Part 2 adds
+  // the `rollout` source's two last, after the other failed sources').
   ...DIAL_RING_WAIT_SOURCES.flatMap(s => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`] as const),
   ...DIAL_RING_FAILED_SOURCES.flatMap(s => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`] as const),
   ...DIAL_RING_FAILED_KINDS.map(k => `dial_ring_failed_kind_${k}` as const),

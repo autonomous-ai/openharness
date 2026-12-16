@@ -39,7 +39,8 @@ const NO_NUDGE_LABELS = { no_dial: 'no dial attached', rang: 'rang in that turn'
   cooldown: 'a yes within the once rule' } as const satisfies Record<DialNoNudge, string>
 // docs/plans/2026-12-16-passing-states-capacity-design.md: where a ring came from, and what failed a turn.
 const RING_SOURCE_LABELS = { harness: 'a Harness pane', hook: "an outside agent's hook", herdr_core: "Herdr Core's list",
-  listing: "another app's list", remote: 'another computer or the cloud' } as const satisfies Record<DialRingFailedSource, string>
+  listing: "another app's list", remote: 'another computer or the cloud', rollout: "an outside Codex's rollout" } as const satisfies
+  Record<DialRingFailedSource, string>
 const RING_KIND_LABELS = { quota: 'a usage limit', capacity: 'model at capacity', other: 'any other failure' } as const satisfies
   Record<DialRingFailedKind, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
