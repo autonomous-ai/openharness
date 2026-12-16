@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
 import { claudeTurnMark, lastTurnTextFromRawLines } from '../../engines/claude/normalize.js'
-import { codexTurnMark, lastCodexTurnText } from '../../engines/codex/normalizer.js'
+import { codexTaskBoundary, codexTaskError, codexTurnMark, lastCodexTurnText } from '../../engines/codex/normalizer.js'
 import { lastCursorTurnText } from '../../engines/cursor/normalizer.js'
 import { transcriptRealpath, transcriptStat } from '../../engines/kit/transcriptOpen.js'
 import { scanRecordsBackward, tailFileCapped } from '../../lib/transcriptTail.js'
@@ -38,8 +38,8 @@ export interface LastAnswerOptions {
   platform?: NodeJS.Platform
   /** Replaces the file read; tests use it to stall. */
   tail?: (path: string, maxBytes: number) => Promise<{ lines: string[] }>
-  /** Replaces the final read's walk back through the file (readTurnOpen); tests use it to stall and to see what it is
-   *  asked. */
+  /** Replaces the walk back through the file (readTurnOpen, readCodexFailure); tests use it to stall and to see what it
+   *  is asked. */
   walk?: typeof scanRecordsBackward
 }
 
@@ -91,24 +91,50 @@ export function readLastAnswer(engine: AnswerEngine, path: string, opts: LastAns
 }
 
 /**
+ * The newest record's word in [real] by [mark] (not null), read back from the end one record at a time, each judged as it
+ * comes: null when none lies within [opts.maxBytes], `unread` for a file that shrank under the walk. The walk ends at
+ * that record, past the bound or at the deadline ([late]), and closes the file then, so a read given up on does not run
+ * on beside the next.
+ */
+async function newestMark<T>(
+  real: string, opts: LastAnswerOptions, late: () => boolean, mark: (line: string) => T | null,
+): Promise<T | null | 'unread'> {
+  const { size } = await transcriptStat(real)
+  const past = (offset: number): boolean => late() || size - offset > opts.maxBytes
+  let word = null as T | null
+  // A record longer than the bound is never held whole: the walk passes over it, and its start, past the bound, ends it.
+  const whole = await (opts.walk ?? scanRecordsBackward)(real, size, (record, offset) => {
+    if (past(offset)) return true
+    word = mark(record.toString('utf8'))
+    return word !== null
+  }, opts.maxBytes, past)
+  // A file that shrank under the walk mixes two versions of it.
+  return whole ? word : 'unread'
+}
+
+/**
  * Whether the transcript shows no end of its last turn: a start newest, or no mark within its last [opts.maxBytes]. Any
  * doubt (outside the folders, unreadable, past the deadline) says why (TurnUnread), never true, so a stop is never told
- * on a guess and its caller can say why it was not. Read back from the end one record at a time, each judged as it comes:
- * the walk ends at the newest mark, past the bound or at the deadline, and closes the file then, so a read given up on
- * does not run on beside the next.
+ * on a guess and its caller can say why it was not.
  */
 export function readTurnOpen(engine: keyof typeof TURN_MARK, path: string, opts: LastAnswerOptions): Promise<boolean | TurnUnread> {
   return judged<boolean | TurnUnread>(path, opts, (why) => why, async (real, late) => {
-    const { size } = await transcriptStat(real)
-    const past = (offset: number): boolean => late() || size - offset > opts.maxBytes
-    let open = null as boolean | null
-    // A record longer than the bound is never held whole: the walk passes over it, and its start, past the bound, ends it.
-    const whole = await (opts.walk ?? scanRecordsBackward)(real, size, (record, offset) => {
-      if (past(offset)) return true
-      open = TURN_MARK[engine](record.toString('utf8'))
-      return open !== null
-    }, opts.maxBytes, past)
-    // A file that shrank under the walk mixes two versions of it.
-    return whole ? open ?? true : 'unread'
+    const open = await newestMark(real, opts, late, TURN_MARK[engine])
+    return open === 'unread' ? open : open ?? true
+  })
+}
+
+/**
+ * The error a Codex rollout's newest task boundary ended on: a `task_complete` that carries one, as the core reads it in
+ * a Harness pane (codexTaskError). Null when that boundary carries none (a clean end, an abort, a new task's start) or no
+ * boundary lies within [opts.maxBytes]; any doubt says why (TurnUnread), as readTurnOpen does. A reader of its own because
+ * the owner's busy read of the same rollout gives a yes or no alone: a turn that failed reads there as one that ended.
+ */
+export function readCodexFailure(path: string, opts: LastAnswerOptions): Promise<string | null | TurnUnread> {
+  return judged<string | null | TurnUnread>(path, opts, (why) => why, async (real, late) => {
+    // Every boundary is a word, so the newest one decides; one with no error is '' (no failure).
+    const failure = await newestMark(real, opts, late,
+      (line) => codexTaskBoundary(line) === null ? null : codexTaskError(line) ?? '')
+    return failure === 'unread' ? failure : failure || null
   })
 }
