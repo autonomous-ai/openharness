@@ -24,7 +24,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
-import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import { answerEngine, type AnswerEngine, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -160,8 +160,8 @@ export interface ObservedDeps {
    *  on a shell prompt its own hook told of (clearByProcess). */
   processes(): Promise<readonly (PlaceRow & Pick<RunningProcess, 'started'> & { nativeArgv?: readonly string[] })[]>
   /** Whether a transcript shows its last turn under way (lastAnswer.ts readTurnOpen), read once for a Claude Code or Codex
-   *  whose process died mid-turn by its hooks. Absent, no stop is told. */
-  turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean>
+   *  whose process died mid-turn by its hooks, or why it could not tell. Absent, no stop is told. */
+  turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
   /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
   stopped?(agent: HostAgent): void
   /** A stop kept for that agent is over: its place closed, or a session started under it. */
@@ -2889,11 +2889,16 @@ export class ObservedSource implements HostSource {
 
   /** One last read of its transcript, as its hooks may not tell its turn's end (Codex sends none for Ctrl-C twice): a turn
    *  it shows open is told and kept, unless the session was listed again meanwhile, resumed in a new process. A read that
-   *  failed tells nothing. */
+   *  could not tell tells nothing, and says why in the log. */
   private async tellStop(stop: Stop): Promise<void> {
     const { agent, transcriptPath } = stop.entry
     // Only Claude Code's and Codex's sessions have a place (tick).
-    const open = await this.deps.turnOpen!(agent.engine as 'claude' | 'codex', transcriptPath!).catch(() => false)
+    const open = await this.deps.turnOpen!(agent.engine as 'claude' | 'codex', transcriptPath!).catch((): TurnUnread => 'unread')
+    if (typeof open === 'string') {
+      // Fixed words alone: never the path, the session or the error, whose text names the account.
+      this.deps.log(`[observed] stop · not told · ${open}`)
+      return
+    }
     if (!open || this.entries.has(agent.id)) return
     this.stops.delete(agent.id)
     this.stops.set(agent.id, stop)

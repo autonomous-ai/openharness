@@ -18,6 +18,10 @@ export type AnswerEngine = keyof typeof TURN_TEXT
 /** The engines whose stop mid-turn the devices tell: each one's read of whether its transcript's last turn ended. */
 const TURN_OPEN = { claude: claudeTurnOpenFromRawLines, codex: codexTurnOpenFromLines }
 
+/** Why a final read could not tell whether a turn ended: its path is outside the engine's folders, the file was not read,
+ *  or the read passed its deadline. */
+export type TurnUnread = 'outside' | 'unread' | 'late'
+
 /** Whether the dial reads this engine's last answer: another engine's transcript is never opened. */
 export function answerEngine(engine: string): engine is AnswerEngine {
   return Object.hasOwn(TURN_TEXT, engine)
@@ -35,13 +39,10 @@ export interface LastAnswerOptions {
   tail?: (path: string, maxBytes: number) => Promise<{ lines: string[] }>
 }
 
+/** [path]'s real path when it is inside one of [roots], else null. One that does not resolve (gone, unreadable) throws:
+ *  that is a read that failed. */
 async function inside(path: string, roots: string[], platform?: NodeJS.Platform): Promise<string | null> {
-  let real: string
-  try {
-    real = await transcriptRealpath(path, platform)
-  } catch {
-    return null
-  }
+  const real = await transcriptRealpath(path, platform)
   for (const root of roots) {
     let rootReal: string
     try {
@@ -55,19 +56,19 @@ async function inside(path: string, roots: string[], platform?: NodeJS.Platform)
   return null
 }
 
-/** The tail of a transcript judged within the deadline, or `none`. A hook can name any path, so only files inside the
- *  engine's folders are read. */
-async function judgeTail<T>(path: string, opts: LastAnswerOptions, none: T, judge: (lines: string[]) => T): Promise<T> {
+/** The tail of a transcript judged within the deadline, or what [none] gives for why it could not be. A hook can name any
+ *  path, so only files inside the engine's folders are read. */
+async function judgeTail<T>(path: string, opts: LastAnswerOptions, none: (why: TurnUnread) => T, judge: (lines: string[]) => T): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<T>((resolve) => {
-    timer = setTimeout(() => resolve(none), opts.deadlineMs)
+    timer = setTimeout(() => resolve(none('late')), opts.deadlineMs)
   })
   const work = (async (): Promise<T> => {
     const real = await inside(path, opts.roots, opts.platform)
-    if (!real) return none
+    if (!real) return none('outside')
     const { lines } = await (opts.tail ?? tailFileCapped)(real, opts.maxBytes)
     return judge(lines)
-  })().catch(() => none)
+  })().catch(() => none('unread'))
   try {
     return await Promise.race([work, deadline])
   } finally {
@@ -77,11 +78,12 @@ async function judgeTail<T>(path: string, opts: LastAnswerOptions, none: T, judg
 
 /** The agent's last message of the last turn. */
 export function readLastAnswer(engine: AnswerEngine, path: string, opts: LastAnswerOptions): Promise<string | undefined> {
-  return judgeTail(path, opts, undefined, (lines) => TURN_TEXT[engine](lines)?.assistantText || undefined)
+  return judgeTail(path, opts, () => undefined, (lines) => TURN_TEXT[engine](lines)?.assistantText || undefined)
 }
 
 /** Whether the transcript shows no end of its last turn: a start latest, or no mark in the tail. Any doubt (outside
- *  the folders, unreadable, past the deadline) reads as ended, so a stop is never told on a guess. */
-export function readTurnOpen(engine: keyof typeof TURN_OPEN, path: string, opts: LastAnswerOptions): Promise<boolean> {
-  return judgeTail(path, opts, false, (lines) => TURN_OPEN[engine](lines) ?? true)
+ *  the folders, unreadable, past the deadline) says why (TurnUnread), never true, so a stop is never told on a guess and
+ *  its caller can say why it was not. */
+export function readTurnOpen(engine: keyof typeof TURN_OPEN, path: string, opts: LastAnswerOptions): Promise<boolean | TurnUnread> {
+  return judgeTail<boolean | TurnUnread>(path, opts, (why) => why, (lines) => TURN_OPEN[engine](lines) ?? true)
 }
