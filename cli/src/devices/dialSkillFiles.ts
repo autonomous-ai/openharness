@@ -25,6 +25,11 @@ export const MAX_HOMES = 64
 /** What a day's tally counts of each engine's setup, in the order its line says them. */
 export const SETUP_COUNTS = ['set up', 'updated', 'failed', 'left removed'] as const
 export type SetupCount = typeof SETUP_COUNTS[number]
+/** The dial setup's, where Claude Code's plugin counts too: an update that found it current counts current, so the day
+ *  tells a CLI release that moved the plugin from one that did not (#5562). Only that tally has it: no other setup counts
+ *  current, and their lines would carry a 0 that measures nothing. */
+export const DIAL_SETUP_COUNTS = [...SETUP_COUNTS, 'current'] as const
+export type DialSetupCount = typeof DIAL_SETUP_COUNTS[number]
 
 /** dial-skill.json's bound: three full lists of the longest paths, with room for JSON's quotes. Paths whose characters
  *  JSON escapes can outgrow it, and such a file is not written. */

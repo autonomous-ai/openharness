@@ -16,9 +16,11 @@ use crate::types::{
 const B: u64 = 1794556800;
 
 /// The code of a module, without its tests, and without the one attribute that keeps a test helper out of the binary.
+/// Read line by line, so a Windows checkout's CRLF reads the same.
 fn rules(source: &str) -> String {
-    let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(source);
-    code.replace("#[cfg(test)]", "")
+    let lines: Vec<&str> = source.lines().collect();
+    let tests = lines.windows(2).position(|pair| pair[0] == "#[cfg(test)]" && pair[1].starts_with("mod tests"));
+    lines[..tests.unwrap_or(lines.len())].join("\n").replace("#[cfg(test)]", "")
 }
 
 #[test]
@@ -32,7 +34,7 @@ fn the_menu_and_the_rules_read_no_os() {
     ];
     for (name, source) in modules {
         let code = rules(source);
-        assert!(code.len() < source.len(), "{name} has its tests cut off");
+        assert!(!code.contains("mod tests"), "{name} has its tests cut off");
         // `cfg(` holds `cfg(target_os`, `cfg(windows)`, `cfg(unix)` and their `not(…)`; `consts::` holds
         // `consts::OS` and `consts::{OS}`; an environment read may name the OS too.
         for word in ["cfg(", "cfg!(", "cfg_attr(", "target_os", "consts::", "std::env", "env::"] {

@@ -34,8 +34,8 @@ export interface NeedRow {
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
-  /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question and a
-   *  quota stop take it whoever is with their agent (D1; Ken, 2026-12-15, #5489). */
+  /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question, a
+   *  quota stop and a stopped turn take it whoever is with their agent (D1; Ken, 2026-12-15, #5489). */
   takes: boolean
   /** A card's whole text as the desk keeps it; none for a wait or a pane. Cleaned as `text` only for the cards a frame
    *  sends, as rows are made for every card on every look. The daemon's alone: no frame carries it, a dial asks for it by
@@ -86,13 +86,26 @@ export const QUOTA_TURN_MS = 30_000
 /** Claude Code's usage-limit menu in a pane (#5326): the question as the core asked it, which a pick answers in those words,
  *  each row's label as read, and the card's choices. */
 export interface PaneMenu { question: ReviewQuestion; labels: Record<MenuKey, string>; opts: MenuOpt[] }
-/** What a pick on a menu row does: upgrade sends nothing; stop or wait answers that question with that label. */
-export type MenuPick = { key: 'upgrade' }
+/** What a pick on a menu row of [agentId] does: upgrade sends nothing; stop or wait answers that question with that label. */
+export type MenuPick = { key: 'upgrade'; agentId: string }
   | { key: 'stop' | 'wait'; agentId: string; requestId: string; question: ReviewQuestion; label: string }
 
 /** A quota stop's row just made (Needs.quotaNew): its id, when it rang if it did, and its line, which a dial whose firmware
  *  is older than `needs` is told as its failed turn's words. */
 export interface QuotaNew { id: string; newAt?: number; line: string }
+
+/** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
+export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
+/** A stopped turn's row text, and the older dials' `turn.error` words for it. */
+export const STOPPED_LINE = 'Stopped mid-turn'
+/** The stopped rows kept, as the devices keep failed turns (FAILED_KEPT): a row outlives its agent, so this bounds them. */
+export const STOPPED_KEPT = 64
+
+/** A turn whose engine died with no end (#5545). [where]: the name of the place it ran in, as the row shows it, since
+ *  its agent is gone from every list. [rings]: whether it may sound now (Notices.sounds), which counts it, so it is asked
+ *  only for a new row with a dial attached. [dropped]: the oldest row went to make room for it (STOPPED_KEPT). [agent]:
+ *  the agent that stopped, by which a dial older than `needs` knows it. */
+export interface StoppedAsk { engine: string; where: string; rings(): boolean; dropped(): void; agent: string }
 
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
@@ -122,6 +135,9 @@ interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sendi
 /** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). [menu]: its agent's
  *  usage-limit menu came while it was open, and stands for it on a dial that picks, until it goes (#5326). */
 interface Quota extends Asked { host: string; session?: string; made: number; menu?: true }
+/** Its engine and place as told at its stop: its agent is deleted or unlisted, so no list names them later. [agent]: as
+ *  StoppedAsk's. */
+interface Stopped { id: string; at: number; newAt?: number; engine: string; where: string; agent: string }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -132,6 +148,9 @@ export class Needs {
   /** Each agent's quota stop, by the devices' agent id. Not in [panes]: a pane question's close and its agent's next
    *  question replace that map's entry, and a quota stop stays beside them until its agent's next turn (#5343). */
   private readonly quotas = new Map<string, Quota>()
+  /** Each stopped turn's row, by its key: the shell its pane left, or the outside agent's id. It outlives its agent until
+   *  it is opened, cleared or its place goes (#5545), so it is kept apart from the rows its agent's list ends. */
+  private readonly stops = new Map<string, Stopped>()
   private readonly voices: Routes = new Map()
   private readonly clarifies: Routes = new Map()
   /** When the first dial came, of any kind. None: no dial is there. */
@@ -171,7 +190,7 @@ export class Needs {
    *  [text] its card's line (#5326): a row for a dial that picks alone. A menu that comes while its agent's quota row is
    *  open is that stop's need, drawn as Claude Code asks it: on a dial that picks it takes that row's place, new when that
    *  row was, rung or quiet, and names it, so a dial that rang it rings no more (one beep a need, #5494). A dial that does
-   *  not pick keeps that row as it is. */
+   *  not pick keeps that row as it is. That need was told already: 'same'. */
   pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question', menu?: PaneMenu):
     'rang' | 'quiet' | 'same' {
     if (this.panes.get(agentId)?.request === requestId) return 'same'
@@ -182,6 +201,7 @@ export class Needs {
     const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
     this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }),
       ...(quota && { replaces: quota.id }) })
+    if (quota) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
 
@@ -194,7 +214,7 @@ export class Needs {
       if (!pane.menu || pane.picked || !isMenuKey(key)) return undefined
       if (key === 'upgrade') {
         pane.text = MENU_LINES.upgrade
-        return { key }
+        return { key, agentId }
       }
       pane.picked = 'sending'
       return { key, agentId, requestId: pane.request, question: pane.menu.question, label: pane.menu.labels[key] }
@@ -246,6 +266,49 @@ export class Needs {
     const quota = this.quotas.get(agentId)
     if (!quota || (id !== undefined && quota.id !== id)) return false
     return this.quotas.delete(agentId)
+  }
+
+  /** A turn stopped with no end at [key]. While that key's row is open it is the same stop: no second ring. It rings only
+   *  with a dial attached and within the notify limits ([rings]); past them it is shown quiet. The oldest goes past
+   *  STOPPED_KEPT. */
+  stopped(key: string, ask: StoppedAsk): 'rang' | 'quiet' | 'same' {
+    if (this.stops.has(key)) return 'same'
+    const newAt = this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
+    this.stops.set(key, {
+      id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.clock(), newAt, engine: ask.engine,
+      where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
+    })
+    for (const old of this.stops.keys()) {
+      if (this.stops.size <= STOPPED_KEPT) break
+      this.stops.delete(old)
+      ask.dropped()
+    }
+    return newAt === undefined ? 'quiet' : 'rang'
+  }
+
+  /** That key's stopped row goes, or with [id], only while it is that row. Whether a row went. */
+  stoppedClosed(key: string, id?: string): boolean {
+    const stop = this.stops.get(key)
+    if (!stop || (id !== undefined && stop.id !== id)) return false
+    return this.stops.delete(key)
+  }
+
+  /** The key of the stopped row [id], if it is one. */
+  stoppedKey(id: string): string | undefined {
+    for (const [key, stop] of this.stops) if (stop.id === id) return key
+    return undefined
+  }
+
+  /** The key of the open stopped row its stopped agent [agentId] is told by: the shell a pane's engine left, or the
+   *  outside agent itself. */
+  stoppedOf(agentId: string): string | undefined {
+    for (const [key, stop] of this.stops) if (stop.agent === agentId) return key
+    return undefined
+  }
+
+  /** The keys of every stopped row, oldest first. */
+  stoppedKeys(): string[] {
+    return [...this.stops.keys()]
   }
 
   /** What a press on that quota row answers, fixed as it begins, as a card's (Notices.pin): gone for another row, or one
@@ -322,7 +385,11 @@ export class Needs {
         quota.session !== undefined && this.takes(this.voices, agentId, (id) => this.deps.voice(id)) ? 'v' : '')
       return quota.menu ? { ...row, pick: false } : row
     })
-    return [...panes, ...quotas]
+    // A stopped row is answered where it ran, by opening it (#5545): no button.
+    const stops = [...this.stops].map(([key, { id, at, newAt, engine, where }]): NeedRow => ({
+      id, agentId: key, engine, text: STOPPED_LINE, at, kind: 'pane', act: '', where, newAt, takes: true,
+    }))
+    return [...panes, ...quotas, ...stops]
   }
 
   /** A row with no button but a quota row's and the usage-limit menu's: it is answered where it is asked (P19). */

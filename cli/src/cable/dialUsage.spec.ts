@@ -1787,6 +1787,19 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-16-turn-without-end-design.md: a count by engine and place, with no id, agent or line.
+  it('stopped adds dial_stopped_<engine>_<where> at each stop', () => {
+    const { usage, added } = rig()
+    usage.stopped('claude', 'pane')
+    usage.stopped('claude', 'pane')
+    usage.stopped('codex', 'outside')
+    usage.stopped('claude', 'outside')
+    usage.stopped('codex', 'pane')
+    expect(added).toEqual(['dial_stopped_claude_pane', 'dial_stopped_claude_pane', 'dial_stopped_codex_outside',
+      'dial_stopped_claude_outside', 'dial_stopped_codex_pane'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": a count by row kind, with no id, agent, line or app.
   it('counts each Needs you row a dial cleared by its kind alone, with no dial attached', () => {
     const { usage, added } = rig()
@@ -1806,6 +1819,16 @@ describe('the dial skill\'s use', () => {
     usage.needsDialog('trust')
     usage.needsDialog('trust')
     expect(added).toEqual(['dial_needs_dialog_trust', 'dial_needs_dialog_trust'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": the kind alone, with no id, command or
+  // session.
+  it('counts what ended each outside wait by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitCleared('process')
+    usage.waitCleared('transcript')
+    expect(added).toEqual(['dial_wait_cleared_process', 'dial_wait_cleared_transcript'])
     expect(vi.getTimerCount()).toBe(0)
   })
 

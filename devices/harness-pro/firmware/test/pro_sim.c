@@ -211,6 +211,9 @@ static bool link_write(uint8_t type, const uint8_t *payload, size_t len)
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 bool cable_link_host_present(void) { return g_host; }
 bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }
@@ -354,6 +357,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 void pro_display_set_brightness(uint8_t level) { (void)level; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 // ---- the render task's body, as render_task runs it --------------------------------------------------------------
 

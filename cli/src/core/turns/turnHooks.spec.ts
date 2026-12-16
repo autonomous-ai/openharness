@@ -1098,6 +1098,15 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
       expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
     })
 
+    // The core names the shell of an engine killed now: its turn is open and nothing of it is held (#5545).
+    it('a foreground subagent at work, the lead\'s end not read: nothing is held', async () => {
+      const run = await hookDriven()
+      parse(run, 't1')
+      subagent(run, true)
+      expect(run.hooks.atWork('s1')).toBe(true)
+      expect(run.hooks.held('s1')).toBe(false)
+    })
+
     it('a Stop that beats the lead\'s end while one runs does not close its turn after the grace', async () => {
       vi.spyOn(console, 'log').mockImplementation(() => {})
       const run = await hookDriven()

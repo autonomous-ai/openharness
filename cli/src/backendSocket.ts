@@ -1442,9 +1442,11 @@ export class BackendSocket {
     }
   }
 
-  async publishStoppedAgent(s: RegisteredSession): Promise<void> {
+  /** `stoppedIn`: the shell an engine left mid-turn (retainExitedSession.ts), an id alone. The devices service acts on
+   *  it; the commander's other readers get it with the frame: the Wi-Fi device's feed, and the relay, sealed. */
+  async publishStoppedAgent(s: RegisteredSession, stoppedIn?: string): Promise<void> {
     this.send({ type: 'agent_synced', payload: { agent: await this.toStoppedProject(s) } })
-    this.sendCommander({ type: 'agent_deleted', payload: { agentId: s.agentId } })
+    this.sendCommander({ type: 'agent_deleted', payload: { agentId: s.agentId, ...(stoppedIn ? { stoppedIn } : {}) } })
   }
 
   /** A stopped agent's frame: no pane, no terminal, nothing to fork. */

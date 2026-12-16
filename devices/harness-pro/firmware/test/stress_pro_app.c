@@ -66,6 +66,7 @@ uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *p
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; (void)swipe; return true; }
 static int g_picks;
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; g_picks++; return true; }
@@ -90,6 +91,8 @@ static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run show
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 uint32_t cable_link_send_max_take(void) { return 0; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }

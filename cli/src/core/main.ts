@@ -2042,7 +2042,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     registry,
     send: frame => backend.send(frame),
-    publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
+    publishStoppedAgent: (saved, stoppedIn) => backend.publishStoppedAgent(saved, stoppedIn),
+    turnOpen: (sessionId) => turnStartedAt.has(sessionId),
+    // The turn hooks are built further down; discovery, the one caller that asks, runs after they are. Were they not,
+    // the end reads held: a stop goes untold rather than a quit ringing.
+    turnHeld: (sessionId) => turnHooksRef?.held(sessionId) ?? true,
+    endTurn: (sessionId) => { turnStartedAt.delete(sessionId); turnHooksRef?.forget(sessionId) },
     // A terminal is never the dial's business, and `syncSession` forces that for it anyway.
     announceSession: session => announceSession(session, { device: false }),
     invalidateTerminalControl,

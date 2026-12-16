@@ -625,9 +625,10 @@ mod tests {
             updater["endpoints"],
             json!(["https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/device/metadata.json"])
         );
-        // So no `dangerous…` key lets plain http or a bad certificate through.
+        // So no `dangerous…` key lets plain http or a bad certificate through; `windows` holds the install mode alone
+        // (packaging.rs).
         for key in updater.keys() {
-            assert!(["endpoints", "pubkey", "requireSignedVersion"].contains(&key.as_str()), "{key}");
+            assert!(["endpoints", "pubkey", "requireSignedVersion", "windows"].contains(&key.as_str()), "{key}");
         }
         // The manifest is not signed: without it, a manifest that pairs a new version with an older release's
         // signed archive installs that older release.

@@ -108,6 +108,7 @@ void pro_display_power(bool on) { (void)on; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 bool audio_capture_init(void) { return true; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 // The cable: what pro_app and pro_voice send. `wire` is what the daemon hears about clips, in order.
 static struct { int opens, cancels; char cancel_id[24]; bool dead; char wire[256]; } CAB;
@@ -125,6 +126,8 @@ bool pro_cable_needs_ignore_supported(void) { return false; }
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
 bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 bool pro_cable_voice_cancel(const char *id) { CHECK(LOCK_DEPTH == 0); CAB.cancels++; snprintf(CAB.cancel_id, sizeof CAB.cancel_id, "%s", id); on_wire("cancel", id); return true; }
@@ -941,7 +944,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-voice-") as directory:
     source = directory / "pro_voice_test.c"
     source.write_text(code)
     modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c", AUDIO / "pro_voice.c", DISP / "scroll.c",
-                                         DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
+                                         DISP / "touch_health.c", DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
     # The voice state machine runs on the touch, render and cable_link tasks: no frame past 1 KB.
     subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",
                     "-DPRO_VOICE_TEST_HOOK", *include, "-c", str(AUDIO / "pro_voice.c"), "-o", os.devnull], check=True)

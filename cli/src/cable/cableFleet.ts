@@ -11,7 +11,7 @@ import {
 } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
-import type { CableSession, CableHost, CablePort, DialStatus, PortOpener } from './cableSession.js'
+import { glassLine, type CableSession, type CableHost, type CablePort, type DialStatus, type PortOpener } from './cableSession.js'
 import type { DialLog } from './dialLog.js'
 
 type Surface = Pick<CableSession, keyof CableSession>
@@ -60,6 +60,10 @@ export interface CableFleetOptions {
   eye?: EyeDock
 }
 
+/** A lock or unlock that repeats the glass's last state within this long is dropped: a Desktop that says it twice sends
+ *  each Pro one. A change of state always goes, so an unlock, lock and unlock in a moment send wake, sleep, wake and the
+ *  person back at the computer never finds the glass dark. */
+const GLASS_COALESCE_MS = 5_000
 /** Faults within a minute that drop one dial; a hostile stream drops it at once. */
 const FAULTS_TO_DROP = 5
 /** How long a dropped dial's port is left alone before it is looked at again: from here, doubling to the
@@ -153,6 +157,13 @@ export class CableFleet {
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
    *  from one hub greet a moment apart, and the second's list lacked those rows until a tick's push. */
   private attachReads: void | Promise<void> = undefined
+  /** The glass's last state sent to the dials, and when, by Date.now(): the wall clock, as everywhere in cable/, since
+   *  performance.now() stops while the computer sleeps, which is when an unlock comes. A clock set back makes it seem
+   *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it.
+   *  A glass dial whose session starts is sent it again (the session's replayGlass): a reboot lit its glass, and a link
+   *  lost and back may have missed a lock or an unlock. Held in memory only: a devices process that restarts starts with
+   *  none, and the Desktop posts the state to it again (#5553 PR 3). */
+  private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -388,6 +399,9 @@ export class CableFleet {
         get: (target, key) => {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
+          if (key === 'glassState') return () => this.glass.state
+          // A count, untagged: the proxied log would name the dial by its chip's MAC.
+          if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
             if (board) return this.silentP4(id, entry, board)
@@ -568,13 +582,18 @@ export class CableFleet {
     }
   }
 
-  private async send<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<void> {
-    await Promise.allSettled([...this.entries.values()].map(async entry => {
+  /** Every dial's answer to `name`, undefined from one whose call threw (logged). */
+  private async each<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<unknown[]> {
+    // Settled, not all: a host.log that throws in a catch must not reject send() for every other dial's call.
+    return (await Promise.allSettled([...this.entries.values()].map(async entry => {
       try {
-        const method = entry.session[name] as (...args: unknown[]) => Promise<void>
-        await method.apply(entry.session, args)
+        const method = entry.session[name] as (...args: unknown[]) => Promise<unknown>
+        return await method.apply(entry.session, args)
       } catch (error) { this.host.log(`cable: ${serialPortName(entry.port.path)} ${name}: ${errorKind(error)}`) }
-    }))
+    }))).map(result => result.status === 'fulfilled' ? result.value : undefined)
+  }
+  private async send<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<void> {
+    await this.each(name, ...args)
   }
   syncAgents(...args: Parameters<Surface['syncAgents']>) { return this.send('syncAgents', ...args) }
   syncSwarms(...args: Parameters<Surface['syncSwarms']>) { return this.send('syncSwarms', ...args) }
@@ -597,6 +616,21 @@ export class CableFleet {
   summary(...args: Parameters<Surface['summary']>) { return this.send('summary', ...args) }
   turnError(...args: Parameters<Surface['turnError']>) { return this.send('turnError', ...args) }
   quotaReplaced(...args: Parameters<Surface['quotaReplaced']>) { return this.send('quotaReplaced', ...args) }
+  stoppedMidTurn(...args: Parameters<Surface['stoppedMidTurn']>) { return this.send('stoppedMidTurn', ...args) }
+  /** The computer unlocked: each dial that says `wake` is woken. */
+  wake(): Promise<void> { return this.turnGlass('wake') }
+  /** The computer locked: each dial that says `glass` turns its glass off. */
+  sleep(): Promise<void> { return this.turnGlass('sleep') }
+  /** Sends `state` to every dial unless it repeats the last within GLASS_COALESCE_MS. The line counts the dials it
+   *  reached and names none. */
+  private async turnGlass(state: 'wake' | 'sleep'): Promise<void> {
+    const now = Date.now()
+    const since = now - this.glass.at
+    if (state === this.glass.state && since >= 0 && since < GLASS_COALESCE_MS) return
+    this.glass = { state, at: now }
+    const reached = (await this.each(state)).filter((sent) => sent === true).length
+    this.host.log(`cable: ${glassLine(state, `dials=${reached}`)}`)
+  }
   /** The pet mapping changed: every live dial is brought in line, each on its own link. */
   petsChanged() { return this.send('petsChanged') }
   /**

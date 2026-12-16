@@ -674,6 +674,24 @@ describe('QuestionWatcher — polling', () => {
     expect(gone).toEqual([idOf(DRINK)])
   })
 
+  // A permission answered in a Harness pane closes its card as the dialog leaves (core/questions.ts onQuestionGone).
+  it.each(['claude', 'codex'] as const)('%s: its permission prompt is announced, then closed once the dialog leaves the pane', async (engine) => {
+    const captures = [permission(engine), CLOSED, CLOSED]
+    let i = 0
+    const seen: string[] = [], gone: string[] = []
+    const w = new QuestionWatcher({
+      getSession: () => session({ engine }), capture: async () => captures[i++] ?? CLOSED, hasDevice: () => true,
+      onQuestion: (_s, id) => { seen.push(id) }, onQuestionGone: (_s, id) => { gone.push(id) },
+    })
+    const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
+    await tick()
+    expect(seen).toEqual([idOf(permission(engine), engine)])
+    await tick()
+    expect(gone).toEqual([])          // one empty read may be a repaint
+    await tick()
+    expect(gone).toEqual(seen)
+  })
+
   it('says once per change when it pauses (no device, an answer being keyed) and when it polls again', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     let device = true

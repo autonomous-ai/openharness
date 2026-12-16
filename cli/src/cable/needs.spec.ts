@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
+import { dialText } from './dialText.js'
+import {
+  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow,
+} from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
@@ -949,7 +952,7 @@ describe("the usage-limit menu's row (#5326)", () => {
 
   it('upgrade sends nothing: its line says where, and stop or wait may still be picked', () => {
     const { needs, id, row } = menu()
-    expect(needs.pick(id, 'upgrade')).toEqual({ key: 'upgrade' })
+    expect(needs.pick(id, 'upgrade')).toEqual({ key: 'upgrade', agentId: 'a1' })
     expect(row().text).toBe('Upgrade on your computer.')
     expect(needs.pick(id, 'stop')).toMatchObject({ key: 'stop' })
   })
@@ -971,7 +974,8 @@ describe("the usage-limit menu's row (#5326)", () => {
     d.needs.quota('a1', STOP)
     const quota = d.row()
     d.advance(2_000)
-    menu(d)
+    // That stop's need, told already: the devices count no second ring for it.
+    expect(d.needs.pane('a1', 'r1', LINE, 'question', MENU)).toBe('same')
     expect(of(d.needs.rows(), 'm')).toMatchObject({ newAt: quota.newAt, replaces: quota.id })
     expect(of(d.needs.rows(), 'm').id).not.toBe(quota.id)
     // The quota row is as it was, for a dial that does not pick.
@@ -1051,6 +1055,121 @@ describe("the usage-limit menu's row (#5326)", () => {
     expect(item).toMatchObject({ act: 'm', text: LINE, opts: OPTS })
     expect(item).not.toHaveProperty('pick')
     expect(dial().frame(needs.rows())).toMatchObject({ total: 0, items: [] })
+  })
+})
+
+// A turn whose engine died with no end (#5545): one row a key (the shell its pane left, or the outside agent), kind pane,
+// that outlives its agent until it is opened, cleared or its place goes.
+describe("a stopped turn's row (#5545)", () => {
+  /** A desk whose first dial came at its start. */
+  const plugged = () => {
+    const d = desk()
+    d.needs.attached(true)
+    return d
+  }
+  const ask = (rings = vi.fn(() => true), engine = 'codex', where = 'Harness', dropped = vi.fn(), agent = 'h1') =>
+    ({ engine, where, rings, dropped, agent })
+
+  it('a stopped row: kind pane, no button, its line, engine and where as asked, its id s and 8 hex, new once with a dial attached', () => {
+    const { needs } = plugged()
+    expect(needs.stopped('sh1', ask())).toBe('rang')
+    expect(needs.stopped('sh2', ask(undefined, 'claude', 'A place whose name is far too long for the dial'))).toBe('rang')
+    expect(needs.rows()).toEqual([{
+      id: expect.stringMatching(STOPPED_ROW_ID), agentId: 'sh1', engine: 'codex', text: STOPPED_LINE, at: CLOCK, kind: 'pane',
+      act: '', where: 'Harness', newAt: 1_000, takes: true,
+    }, {
+      id: expect.stringMatching(STOPPED_ROW_ID), agentId: 'sh2', engine: 'claude', text: 'Stopped mid-turn', at: CLOCK,
+      kind: 'pane', act: '', where: dialText('A place whose name is far too long for the dial', 23), newAt: 1_000, takes: true,
+    }])
+  })
+
+  it('rings false or no dial: quiet, no newAt', () => {
+    const { needs, row } = plugged()
+    expect(needs.stopped('sh1', ask(vi.fn(() => false)))).toBe('quiet')
+    expect(row().newAt).toBeUndefined()
+    needs.attached(false)
+    const unheard = ask()
+    expect(needs.stopped('sh2', unheard)).toBe('quiet')
+    expect(unheard.rings).not.toHaveBeenCalled()
+    expect(needs.rows().map(({ agentId, newAt }) => [agentId, newAt])).toEqual([['sh1', undefined], ['sh2', undefined]])
+  })
+
+  it('the same key while open: same, its newAt kept', () => {
+    const { needs, row, advance } = plugged()
+    needs.stopped('sh1', ask())
+    const first = row()
+    advance(5_000)
+    const again = ask()
+    expect(needs.stopped('sh1', again)).toBe('same')
+    expect(again.rings).not.toHaveBeenCalled()
+    expect(needs.rows()).toEqual([first])
+  })
+
+  it('✕ (stoppedClosed by its key and id) removes it for good, true once', () => {
+    const { needs, row } = plugged()
+    needs.stopped('sh1', ask())
+    const { id } = row()
+    expect(needs.stoppedClosed('sh1', id)).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.stoppedClosed('sh1', id)).toBe(false)
+    expect(needs.stopped('sh1', ask())).toBe('rang')
+    expect(row().id).not.toBe(id)
+  })
+
+  it('stoppedClosed by key, and with an id only for that row', () => {
+    const { needs, row } = plugged()
+    needs.stopped('sh1', ask())
+    expect(needs.stoppedClosed('sh1')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.stoppedClosed('sh1')).toBe(false)
+    needs.stopped('sh1', ask())
+    const { id } = row()
+    expect(needs.stoppedClosed('sh1', 's00000000')).toBe(false)
+    expect(needs.rows()).toHaveLength(1)
+    expect(needs.stoppedClosed('sh1', id)).toBe(true)
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('stoppedKey and stoppedKeys', () => {
+    const { needs } = plugged()
+    needs.stopped('sh1', ask())
+    needs.stopped('a9', ask())
+    needs.quota('a1', { line: 'Usage limit reached', host: 'harness', rings: () => true })
+    const of = (agentId: string) => needs.rows().find((each) => each.agentId === agentId)!.id
+    expect(needs.stoppedKey(of('sh1'))).toBe('sh1')
+    expect(needs.stoppedKey(of('a9'))).toBe('a9')
+    expect(needs.stoppedKey(of('a1'))).toBeUndefined()
+    expect(needs.stoppedKeys()).toEqual(['sh1', 'a9'])
+  })
+
+  it('stoppedOf: the key of the row its stopped agent is told by, while it is open', () => {
+    const { needs } = plugged()
+    needs.stopped('sh1', ask(undefined, undefined, undefined, undefined, 'h1'))
+    needs.stopped('a9', ask(undefined, undefined, undefined, undefined, 'a9'))
+    expect([needs.stoppedOf('h1'), needs.stoppedOf('a9'), needs.stoppedOf('sh1')]).toEqual(['sh1', 'a9', undefined])
+    needs.stoppedClosed('sh1')
+    expect(needs.stoppedOf('h1')).toBeUndefined()
+  })
+
+  it('past STOPPED_KEPT the oldest goes, and the new row\'s ask is told so', () => {
+    const { needs } = plugged()
+    const asks = Array.from({ length: STOPPED_KEPT + 1 }, () => ask())
+    asks.forEach((each, n) => needs.stopped(`sh${n}`, each))
+    expect(STOPPED_KEPT).toBe(64)
+    expect(asks.map(({ dropped }) => dropped.mock.calls.length)).toEqual([...Array(STOPPED_KEPT).fill(0), 1])
+    expect(needs.stoppedKeys()).toHaveLength(STOPPED_KEPT)
+    expect(needs.stoppedKeys()[0]).toBe('sh1')
+    expect(needs.rows().some(({ agentId }) => agentId === 'sh0')).toBe(false)
+  })
+
+  it('a NeedsDial frame rings it once and then holds it with no ring', () => {
+    const { needs } = plugged()
+    needs.stopped('sh1', ask())
+    const { id } = needs.rows()[0]
+    const { marks, frame } = dial()
+    expect(marks(needs.rows())).toEqual([`${id} r t`])
+    expect(frame(needs.rows(), 61_000)).toBeUndefined()
+    expect((frame(needs.rows(), 62_000, true)?.items as Item[]).map(({ id, ring }) => [id, ring])).toEqual([[id, undefined]])
   })
 })
 

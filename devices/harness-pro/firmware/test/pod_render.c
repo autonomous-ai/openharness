@@ -528,7 +528,7 @@ int main(int argc, char **argv)
     bool notice = false, notice_bad = false;
     const char *notice_text = "Didn't catch that";
     int ota_pct = -1;   // ota:<pct> | ota:restart (the update screen, the mockup's 0.1.2 -> 0.1.3); restart is -2
-    // rest | rest:nosync | rest:0 | rest:linkdown: the rest screen a timed wake shows (#5465), over the demo (fw, ota, be,
+    // rest | rest:nosync | rest:0 | rest:linkdown: the rest screen (#5465, #5553), over the demo (fw, ota, be,
     // web and cur work), the wall at 10:42 UTC on Wed 9 Dec; nosync: before the clock frame; 0: nobody working.
     bool rest = false;
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }

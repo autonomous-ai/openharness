@@ -16,8 +16,8 @@ import {
   frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
-  REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
-  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
+  LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
+  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlockHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
   type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
@@ -3146,5 +3146,102 @@ describe('notify', () => {
     expect(handler).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     expect([NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND]).toEqual([64, 2])
     expect(Buffer.byteLength('{"type":"notify","mode":"full"}')).toBeLessThanOrEqual(NOTIFY_MAX_BYTES)
+  })
+})
+
+describe('unlock', () => {
+  const gone = new AbortController().signal
+
+  it('unlock takes its bare message and calls back once, answering nothing', () => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock' }, gone)).toBeUndefined()
+    expect(unlock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('unlock refuses %s', (_name, fields) => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock', ...fields }, gone)).toBe(REFUSED)
+    expect(unlock).not.toHaveBeenCalled()
+  })
+
+  it('the unlock handler is its two limits and handle, and its message fits', () => {
+    const handler = unlockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: UNLOCK_MAX_BYTES, perSecond: UNLOCK_PER_SECOND })
+    expect([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND]).toEqual([32, 1])
+    expect(Buffer.byteLength('{"type":"unlock"}')).toBe(17)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('an unlock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const unlock = vi.fn()
+      const { path } = await open({ unlock: unlockHandler(unlock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"unlock"}')).status).toBe(204)
+      expect(unlock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"unlock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"unlock"}')).toBe(204)
+      expect(unlock).toHaveBeenCalledTimes(2)
+      const other = connection(path)
+      expect((await other.send('{"type":"unlock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Unlock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'unlock', pad: 'x'.repeat(UNLOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(unlock).toHaveBeenCalledTimes(2)
+    })
+  })
+})
+
+describe('lock', () => {
+  const gone = new AbortController().signal
+
+  it('lock takes its bare message and calls back once, answering nothing', () => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock' }, gone)).toBeUndefined()
+    expect(lock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('lock refuses %s', (_name, fields) => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock', ...fields }, gone)).toBe(REFUSED)
+    expect(lock).not.toHaveBeenCalled()
+  })
+
+  it('the lock handler is its two limits and handle, the unlock\'s, and its message fits', () => {
+    const handler = lockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: LOCK_MAX_BYTES, perSecond: LOCK_PER_SECOND })
+    expect([LOCK_MAX_BYTES, LOCK_PER_SECOND]).toEqual([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND])
+    expect(Buffer.byteLength('{"type":"lock"}')).toBe(15)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('a lock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const lock = vi.fn()
+      const { path } = await open({ lock: lockHandler(lock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"lock"}')).status).toBe(204)
+      expect(lock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"lock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"lock"}')).toBe(204)
+      expect(lock).toHaveBeenCalledTimes(2)
+      expect((await connection(path).send('{"type":"lock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Lock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'lock', pad: 'x'.repeat(LOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(lock).toHaveBeenCalledTimes(2)
+    })
   })
 })

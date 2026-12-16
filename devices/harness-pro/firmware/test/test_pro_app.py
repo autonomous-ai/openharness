@@ -51,6 +51,7 @@ code = r'''
 #include "home/ph.h"
 #include "pod/pod_card.h"
 #include "pod/pod_clock.h"
+#include "pod/pod_wake.h"
 #include "toast_lines.h"
 
 #include "esp_heap_caps.h"
@@ -83,8 +84,27 @@ static int LOCK_DEPTH;
 struct host_mutex { int unused; };
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void) { return calloc(1, sizeof(struct host_mutex)); }
 static uint32_t LOCK_WAIT_MS;   // a take waits this long: the field measures' lock wait (#5478)
-BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE; }
-BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DEPTH > 0); LOCK_DEPTH--; return pdTRUE; }
+// Another task that takes the lock first: run once at the next take, before it (a touch landing mid-step).
+static void (*BEFORE_TAKE)(void);
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) {
+    (void)m; (void)w;
+    void (*first)(void) = BEFORE_TAKE;
+    BEFORE_TAKE = NULL;
+    if (first) first();
+    now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE;
+}
+// Another task that takes the lock the moment it is free: run once at the next outermost release (a tick landing between a
+// step's unlock and what the step does after it).
+static void (*AFTER_GIVE)(void);
+BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) {
+    (void)m;
+    CHECK(LOCK_DEPTH > 0);
+    LOCK_DEPTH--;
+    void (*next)(void) = LOCK_DEPTH ? NULL : AFTER_GIVE;
+    if (next) AFTER_GIVE = NULL;
+    if (next) next();
+    return pdTRUE;
+}
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 // The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
 static TaskFunction_t RENDER_TASK;
@@ -107,9 +127,12 @@ bool config_load_muted(void) { return true; }
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
 static char READ_AGENT[ID_MAX], READ_TOKEN[64];
+// The link stayed too busy to take a person's action (cable_link_send's 200 ms, #5475): open, pick, ✕, read and
+// needs.text return false.
+static bool UNSENT;
 bool pro_settings_muted(void) { return MUTED; }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
-bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return true; }
+bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
 static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
@@ -125,6 +148,7 @@ uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *p
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }   // the task body only
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 static struct {   // what the last contact (or call) made the app send
     int opens, begins, end_send, end_abort, lib_fail_next, picks;
@@ -135,8 +159,8 @@ static struct { bool open, pending, waiting, hold_pending, refuse; int lost; cha
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
+bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return !UNSENT; }
+bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return !UNSENT; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
     if (SC.n < 64) { SC.phase[SC.n] = (ht_scroll_phase_t)phase; SC.dy[SC.n] = dy; SC.v[SC.n] = velocity; SC.n++; }
@@ -153,7 +177,7 @@ bool pro_cable_needs_text(const char *id) {
     CHECK(LOCK_DEPTH == 0);
     if (NT.n < 8) snprintf(NT.id[NT.n], sizeof NT.id[0], "%s", id);
     NT.n++;
-    return true;
+    return !UNSENT;
 }
 // needs.ignore: whether the welcome named it, and the sends in order.
 static struct { bool supported; int n; char id[8][16]; } IG;
@@ -162,7 +186,7 @@ bool pro_cable_needs_ignore(const char *id) {
     CHECK(LOCK_DEPTH == 0);
     if (IG.n < 8) snprintf(IG.id[IG.n], sizeof IG.id[0], "%s", id);
     IG.n++;
-    return true;
+    return !UNSENT;
 }
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
 // task against the touch task).
@@ -177,6 +201,8 @@ bool pro_cable_clarify(const char *id, const char *request) {
 }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
@@ -1860,7 +1886,7 @@ static void pro_app_test_touch_rules(void) {
     render();
     tap(POD_A_BACK, 0);
     // the touch that wakes a sleeping screen is swallowed, whole
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(pro_app_asleep());
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, x, y);
     CHECK(!pro_app_asleep());
@@ -1869,7 +1895,7 @@ static void pro_app_test_touch_rules(void) {
     (void)c;
     // the screen sleeps halfway through a contact: the rest of it is consumed
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, x, y);
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(top() == POD_V_TABS);
     pro_app_wake(PRO_WAKE_TOUCH);
@@ -1986,6 +2012,9 @@ static void notif_setup(void) {
     render();
 }
 static const pod_hit_t *banner(void) { return hit(POD_A_BANNER, 0); }
+// The glass's 10 minutes to the rest screen start now: a touch on the lit glass, through the wake a touch makes (a
+// change).
+static void changed_now(void) { pro_app_wake(PRO_WAKE_TOUCH); }
 
 // The toast shows over a room: a1's room is where these start.
 static void notif_room(void) {
@@ -2053,26 +2082,18 @@ static void notify_banner_beep_and_expiry(void) {
     render();
     CHECK(BEEPS == 1 && banner() == NULL && U.model.unread_count == 0);   // its recap is on screen: a beep, read at once
     now += POD_BEEP_COALESCE_MS + 1000;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(pro_app_asleep());
     pro_app_summary("a3", "t", "In the dark.", NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 2 && U.model.unread_count == 1 && !pro_app_asleep());
-    // A timed wake (#5465) makes no sound: asleep 10 min, the glass lights by itself to the rest screen and nothing beeps.
-    // An alert then still beeps (#5494) and ends the rest screen.
+    // The rest screen makes no sound (#5465, #5553): 10 min unchanged, the clock shows by itself and nothing beeps. An
+    // alert then still beeps (#5494) and ends the rest screen.
     notif_setup();
     now = 40000;
-    pro_app_bump_activity();
+    changed_now();
+    now += POD_REST_AFTER_MS;
     pro_app_glass_tick();
-    CHECK(!pro_app_asleep());                          // touched just now: it stays lit
-    now += 300001;
-    pro_app_glass_tick();
-    CHECK(pro_app_asleep() && BEEPS == 0);             // 5 min without a touch: dark
-    now += 600000 - 1;
-    pro_app_glass_tick();
-    CHECK(pro_app_asleep());
-    now += 1;
-    pro_app_glass_tick();
-    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);   // 10 min dark: lit by itself, the rest screen, silent
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);
     pro_app_summary("a1", "t", "Done.", NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 1 && !pod_ui_resting(&U));
     // A question for the agent on screen beeps once; the same one told again (re-sent after a relink) does not, past the
@@ -2103,14 +2124,14 @@ static void notify_tiers(void) {
     pro_app_summary("a3", "t", "Listed again.", NULL, false, POD_TIER_LIST);
     CHECK(U.model.unread_count == 1 && !strcmp(U.model.unread[0].text, "Listed again."));
     // An asleep device receiving a list entry stays asleep; an alert wakes it.
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_summary("a2", "t", "Dark list.", NULL, false, POD_TIER_LIST);
     CHECK(pro_app_asleep() && BEEPS == 0 && U.model.unread_count == 2);
     pro_app_summary("a2", "t", "Dark alert.", NULL, false, POD_TIER_ALERT);
     CHECK(!pro_app_asleep() && BEEPS == 1 && U.model.unread_count == 2);
     // Alerts 10 s apart beep once; 31 s after the beep, again. A coalesced alert still wakes and toasts.
     now += 10000;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_summary("a3", "t", "Second.", NULL, false, POD_TIER_ALERT);
     render();
     CHECK(BEEPS == 1 && !pro_app_asleep() && banner() && !strcmp(banner()->id, "a3"));
@@ -2132,7 +2153,7 @@ static void notify_question_and_error(void) {
     pro_app_question_close("a2", "r1");
     CHECK(U.model.unread_count == 0);   // answered: its entry goes
     // Asleep: the question wakes the glass.
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     now += 40000;
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
@@ -2158,7 +2179,7 @@ static void notify_question_resent_after_relink_is_quiet(void) {
     CHECK(BEEPS == 1);
     pro_app_link(false, NULL);
     pro_app_link(true, "mac");
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     now += 40000;   // past the beep coalescing, so only the repeat check can silence it
     pro_app_question("a3", "r1", "Which branch?", false);
     CHECK(pro_app_question_open("a3") && pod_model_unread_find(&U.model, "a3") && BEEPS == 1 && pro_app_asleep());
@@ -2186,7 +2207,7 @@ static void notify_question_same_prompt_new_request_beeps(void) {
 // A question told again (`tier: "list"`) while the glass is dark: filed as an open question, yet dark and silent.
 static void question_list_tier_is_quiet(void) {
     notif_room();
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_question("a3", "r1", "Which branch?", true);
     render();
     const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
@@ -2775,19 +2796,19 @@ static void ota_failed_returns(void) {
 
 static void ota_keeps_awake(void) {
     setup();
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(pro_app_asleep());
     fw_update_ui_begin("0.1.2", "0.1.3");
     CHECK(!pro_app_asleep());                       // a dark glass lights for it
-    pro_app_sleep();                                // the idle timer
+    pro_app_host_sleep();                           // the computer locked
     CHECK(!pro_app_asleep());
     pro_app_button_press(); pro_app_button_hold();  // the 0.8 s hold
     CHECK(!pro_app_asleep());
     fw_update_ui_restarting("0.1.3");
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(!pro_app_asleep());
     ota_end();
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(pro_app_asleep());                        // over: it may sleep again
 }
 
@@ -2944,7 +2965,7 @@ static void rows_ring_beep_wake(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, true);
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, true);
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_needs(&c1, 1, 1);
     CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !pro_app_asleep() && !pod_ui_card_up(&U));
     now += 1000;
@@ -2952,7 +2973,7 @@ static void rows_ring_beep_wake(void) {
     CHECK(BEEPS == 1);   // coalesced
     // The same rows without a ring: no beep, no wake.
     c1.ring = c2.ring = false;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     now += POD_BEEP_COALESCE_MS;
     pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
     CHECK(BEEPS == 1 && pro_app_asleep());
@@ -2976,7 +2997,7 @@ static void rows_resent_after_relink_are_quiet(void) {
     pro_app_link(true, "mac");
     pro_app_needs_on(true, true);
     now += POD_BEEP_COALESCE_MS;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     c1.ring = c1.take = false;
     pro_app_needs(&c1, 1, 1);
     pro_app_tick();
@@ -2986,11 +3007,450 @@ static void rows_resent_after_relink_are_quiet(void) {
     CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
 }
 
+// The computer unlocked (#5553): the daemon's `wake` lights a dark glass with no beep, to the rest screen or the card
+// that is up, counted as an unlock and as a rest screen shown; a lit glass, on the rest screen too, stays as it is and
+// counts nothing. Unlocked, it never goes dark on its own.
+static void unlock_wakes_quietly(void) {
+    needs_setup();
+    field_measures_t m;
+    pro_app_host_sleep();
+    pro_app_host_wake();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_unlock == 1 && m.wakes_touch == 0 && m.wakes_alert == 0 && m.rests == 1);
+    pro_app_host_wake();   // lit, on the rest screen: no count
+    pro_app_field_measures(&m);
+    CHECK(pod_ui_resting(&U) && m.wakes_unlock == 1 && m.rests == 1 && BEEPS == 0);
+    pro_app_button_press();   // a press ends the rest screen
+    CHECK(!pod_ui_resting(&U));
+    pro_app_host_wake();   // lit, no rest screen: no count
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && !pod_ui_resting(&U) && m.wakes_unlock == 1);
+    now += 3600000;   // an hour untouched: lit
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    // A card up when the glass went dark: the unlock lights it to the card, not the rest screen.
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    pro_app_host_sleep();
+    pro_app_host_wake();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_unlock == 2);
+}
+
+// A touch that lights the glass while the unlock's quiet wake waits for the lock: the touch's wake stands, with no rest
+// screen over it and no unlock counted.
+static void touch_wakes(void) { pro_app_wake(PRO_WAKE_TOUCH); }
+static void touch_wins_over_a_quiet_wake(void) {
+    needs_setup();
+    field_measures_t m;
+    pro_app_host_sleep();
+    BEFORE_TAKE = touch_wakes;
+    pro_app_host_wake();
+    CHECK(BEFORE_TAKE == NULL);   // the quiet wake took the lock, after the touch
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && !pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_touch == 1 && m.wakes_unlock == 0 && m.rests == 0);
+}
+
+// The computer locked (#5553): the daemon's `sleep` darkens a lit glass as the button's hold does, with no beep, counted
+// as a lock; a dark glass takes nothing from it; an update being written keeps the glass lit.
+static void lock_darkens_quietly(void) {
+    needs_setup();
+    field_measures_t m;
+    pro_app_host_sleep();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && BEEPS == 0);
+    CHECK(m.sleeps_lock == 1 && m.sleeps_button == 0 && m.sleeps_locked == 0);
+    pro_app_host_sleep();   // dark already: nothing
+    pro_app_field_measures(&m);
+    CHECK(pro_app_asleep() && m.sleeps_lock == 1);
+    pro_app_host_wake();
+    CHECK(!pro_app_asleep());
+    fw_update_ui_begin("0.1.2", "0.1.3");
+    pro_app_host_sleep();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && m.sleeps_lock == 1);
+    ota_end();
+}
+
+// Diego's glass rule (#5553): lit with nothing new for 10 min, the glass shows the rest screen (the clock), with no beep,
+// counted once; unlocked, it never goes dark on its own.
+static void rest_after_ten_minutes_unchanged(void) {
+    notif_setup();
+    field_measures_t m;
+    changed_now();
+    const uint32_t start = now;
+    now = start + POD_REST_AFTER_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pod_ui_resting(&U));
+    (void)pro_app_test_take_dirty();
+    now = start + POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pro_app_asleep() && BEEPS == 0 && m.rests == 1);
+    CHECK(pro_app_test_take_dirty());
+    now += 24u * 3600000u;   // a day on, untouched: lit, on the rest screen, counted once
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && m.rests == 1 && m.sleeps_locked == 0);
+}
+
+// What counts as a change (#5553, Diego's rule, named in pro_app.c's noticed()): a new Needs you row, a card taking the
+// screen, an alert, a turn starting or ending, a touch, the button. Each starts the 10 minutes again and ends a rest
+// screen that is up. An activity line, a step or a verb ticking inside a running turn is none.
+static ht_need_t ROW;
+static int ROW_N;
+static void card_setup(void) {   // a row in Notices that may take the screen later
+    needs_setup();
+    ROW = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&ROW, 1, 1);
+}
+static void turn_setup(void) {   // a1 in a running turn
+    notif_setup();
+    pro_app_turn("a1", "started", "", 0);
+}
+static void change_row(void) {   // a new row, which neither rings nor takes the screen
+    ht_need_t r = need_row("", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    snprintf(r.id, sizeof r.id, "n%d", ++ROW_N);
+    pro_app_needs(&r, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && BEEPS == 0);
+}
+static void change_card(void) {   // the row in Notices takes the screen, with no ring; then its row goes, which is no change
+    ROW.take = true;
+    pro_app_needs(&ROW, 1, 1);
+    CHECK(pod_ui_card_up(&U) && BEEPS == 0);
+    pro_app_needs(NULL, 0, 0);
+    CHECK(!pod_ui_card_up(&U));
+}
+static void change_alert(void) {   // a question, filed as an alert (needs off)
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(BEEPS == 1);
+}
+static void change_turn_start(void) { pro_app_turn("a3", "started", "", 0); }
+static void change_turn_end(void) { pro_app_turn("a1", "done", "", 0); }
+static void change_touch(void) {   // a contact the glass cancels: a touch, which taps nothing
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);
+    pro_touch_feed(&TCH, PRO_TOUCH_BAD, 360, 400);
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    CHECK(!pod_ui_talking(&U) && !pod_ui_card_up(&U));
+}
+static void change_button(void) { pro_app_button_press(); }
+static void turn_ticks(void) {   // a1's turn ticks along: none of these is a change
+    pro_app_turn("a1", "activity", "Reading the parser", 300);
+    pro_app_turn("a1", "step", "Read \xc2\xb7 parser.c", -1);
+    pro_app_turn("a1", "verb", "Thinking", -1);
+    pro_app_turn("a1", "started", "Working", -1);   // the turn's heartbeat, not a new turn
+}
+static const struct { const char *name; void (*setup)(void), (*change)(void); } CHANGES[] = {
+    {"row", needs_setup, change_row}, {"card", card_setup, change_card}, {"alert", notif_setup, change_alert},
+    {"turn start", notif_setup, change_turn_start}, {"turn end", turn_setup, change_turn_end},
+    {"touch", notif_setup, change_touch}, {"button", notif_setup, change_button},
+};
+static void each_change_starts_the_ten_minutes_again(void) {
+    for (unsigned i = 0; i < sizeof CHANGES / sizeof CHANGES[0]; i++) {
+        CHANGES[i].setup();
+        changed_now();
+        const uint32_t start = now;
+        now = start + 9 * 60000;
+        CHANGES[i].change();
+        const uint32_t changed = now;
+        now = start + POD_REST_AFTER_MS;
+        pro_app_glass_tick();
+        if (pod_ui_resting(&U)) fprintf(stderr, "%s: no change\n", CHANGES[i].name);
+        CHECK(!pod_ui_resting(&U) && !pro_app_asleep());
+        now = changed + POD_REST_AFTER_MS;
+        pro_app_glass_tick();
+        CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pro_app_asleep());
+    }
+    // The ticks of a running turn change nothing: the clock shows 10 min after the turn started.
+    turn_setup();
+    changed_now();
+    const uint32_t start = now;
+    now = start + 9 * 60000;
+    turn_ticks();
+    now = start + POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U));
+}
+static void each_change_ends_the_rest_screen(void) {
+    for (unsigned i = 0; i < sizeof CHANGES / sizeof CHANGES[0]; i++) {
+        CHANGES[i].setup();
+        changed_now();
+        now += POD_REST_AFTER_MS;
+        pro_app_glass_tick();
+        CHECK(pod_ui_resting(&U));
+        now += 1000;
+        CHANGES[i].change();
+        if (pod_ui_resting(&U)) fprintf(stderr, "%s: the clock stays\n", CHANGES[i].name);
+        CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U));
+    }
+    turn_setup();
+    changed_now();
+    now += POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    turn_ticks();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U));
+}
+
+// A Needs you card that is up stays over the clock (#5553): it still waits on the person, however long it is up.
+static void card_stays_over_the_clock(void) {
+    needs_setup();
+    field_measures_t m;
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    const uint32_t start = now;
+    now = start + POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    now = start + 3 * POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !pro_app_asleep() && m.rests == 0);
+}
+
+// The button pressed on the clock is the tap on it (#5553, test_ph_glue's rest_tap_shows_the_waiting_card): a Needs you
+// card that waits shows, never hidden behind the clock, and the press does nothing more (the card stays up, its hold
+// keeps the glass lit). None waiting: the screen under the clock.
+static void rest_on(void) {
+    changed_now();
+    now += POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(pod_ui_resting(&U) && !pro_app_asleep());
+}
+static void button_on_the_clock_shows_the_waiting_card(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);   // in Notices: it never took the screen
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U));
+    rest_on();
+    pro_app_button_press();
+    pro_app_button_hold();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && pod_ui_card_up(&U));
+    CHECK(!strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
+    // None waiting: the room under the clock, as it was.
+    notif_room();
+    const int depth = U.nav.depth;
+    rest_on();
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && !pod_ui_card_up(&U));
+    CHECK(U.nav.depth == depth && top() == POD_V_AGENT && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a1"));
+}
+
+// An alert or a card taking the screen ends the rest screen under the lock that brings it (#5553), at its frame or at
+// the tick that lets a held card take the screen: a touch that takes the lock the moment it is free never lands on a
+// clock still flagged over the card or the alert.
+static bool RESTING_AFTER;
+static void note_resting(void) { RESTING_AFTER = pod_ui_resting(&U); }
+static void alert_ends_the_rest_screen_under_its_lock(void) {
+    int ended = 0;
+    // A card that takes the screen at its frame.
+    card_setup();
+    rest_on();
+    ROW.take = true;
+    AFTER_GIVE = note_resting;
+    pro_app_needs(&ROW, 1, 1);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "card: the clock outlived its lock\n");
+    else ended++;
+    // An alert.
+    notif_setup();
+    rest_on();
+    AFTER_GIVE = note_resting;
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && BEEPS == 1 && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "alert: the clock outlived its lock\n");
+    else ended++;
+    // A card held back by a touch under 2 s old, which takes the screen at the tick that clears it.
+    card_setup();
+    rest_on();
+    U.touched = true;
+    U.last_touch_ms = now;
+    ROW.take = true;
+    pro_app_needs(&ROW, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
+    now += HT_NEEDS_QUIET_MS;
+    AFTER_GIVE = note_resting;
+    pro_app_tick();
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    if (RESTING_AFTER) fprintf(stderr, "held card: the clock outlived its lock\n");
+    else ended++;
+    CHECK(ended == 3);
+}
+
+// Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
+// for POD_LOCKED_AWAKE_MS it goes dark again, counted as locked; a touch meanwhile starts the minute again. Unlocked, or
+// once the session ended, it never goes dark on its own.
+static void locked_glass_goes_dark_again(void) {
+    notif_setup();
+    field_measures_t m;
+    pro_app_host_sleep();
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);   // the touch that lights it, swallowed
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    CHECK(!pro_app_asleep());
+    uint32_t lit = now;
+    now = lit + POD_LOCKED_AWAKE_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = lit + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && BEEPS == 0 && m.sleeps_locked == 1 && m.sleeps_lock == 1);
+    // The button lights it; a touch 30 s on starts the minute again.
+    pro_app_button_press();
+    CHECK(!pro_app_asleep());
+    now += 30000;
+    change_touch();
+    lit = now;
+    now = lit + POD_LOCKED_AWAKE_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = lit + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(pro_app_asleep() && m.sleeps_locked == 2);
+    // An alert lights it, and the minute counts from the alert.
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(!pro_app_asleep() && BEEPS == 1);
+    lit = now;
+    now = lit + POD_LOCKED_AWAKE_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = lit + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(pro_app_asleep() && m.sleeps_locked == 3);
+    // Unlocked: lit, and never dark on its own.
+    pro_app_host_wake();
+    now += 3600000;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && m.sleeps_locked == 3);
+    // The session ends while locked: the Pro forgets the lock, and a touch lights the glass for good.
+    pro_app_host_sleep();
+    pro_app_link(false, NULL);
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    now += 3600000;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && m.sleeps_locked == 3);
+}
+
+// A new session forgets the lock (#5553): the computer's `sleep` was the last session's word. The welcome that starts
+// one, from the same computer after an unplug (pro_app_relink) or from another on the live link (pro_app_link(true)),
+// leaves a glass lit again lit; the daemon says the new session's word after it.
+static void new_session_forgets_the_lock(void) {
+    int lit = 0;
+    for (int other = 0; other < 2; other++) {
+        notif_setup();
+        pro_app_host_sleep();
+        CHECK(pro_app_asleep());
+        if (other) pro_app_link(true, "box");
+        else pro_app_relink();
+        pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);   // the touch that lights it, swallowed
+        pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+        CHECK(!pro_app_asleep());
+        now += POD_LOCKED_AWAKE_MS;
+        pro_app_glass_tick();
+        CHECK(LOCK_DEPTH == 0);
+        if (pro_app_asleep()) fprintf(stderr, "%s: the lock outlived the session\n", other ? "another computer" : "relink");
+        else lit++;
+    }
+    CHECK(lit == 2);
+}
+
+// An alert on a glass already lit while locked starts the minute again (#5553), as one that lights it does: its banner
+// gets its minute to be seen.
+static void alert_on_a_lit_glass_restarts_the_locked_minute(void) {
+    notif_setup();
+    pro_app_host_sleep();
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);   // the touch that lights it, swallowed
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    const uint32_t lit = now;
+    now = lit + POD_LOCKED_AWAKE_MS - 1000;
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(!pro_app_asleep() && BEEPS == 1);
+    const uint32_t alerted = now;
+    now = lit + POD_LOCKED_AWAKE_MS + 1000;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep());
+    now = alerted + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep());
+}
+
+// A recording keeps the glass lit through the computer's lock (#5553): dark with the mic on, the next tap would be
+// swallowed as the wake tap. The `sleep` counts as deferred and the lock stands: the glass goes dark a minute after the
+// voice ends. A Talk still opening its recording (the computer locks between the lift that puts Talk up and the
+// recorder's start) is the same.
+static void lock_waits_for_the_recording(void) {
+    field_measures_t m;
+    to_talk();   // a1's Talk, recording
+    CHECK(V.open && pod_ui_talking(&U));
+    pro_app_host_sleep();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_talking(&U) && m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+    for (int i = 0; i < 3; i++) {   // recording past the minute: its ticks keep the glass lit
+        now += 30000;
+        pro_app_tick();
+        pro_app_glass_tick();
+        CHECK(!pro_app_asleep());
+    }
+    const uint32_t ended = now;
+    V.open = V.pending = V.waiting = false;   // the voice closes by itself (the cap's send answered, say)
+    pro_app_tick();                           // and Talk with it
+    CHECK(!pod_ui_talking(&U));
+    now = ended + POD_LOCKED_AWAKE_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = ended + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && m.sleeps_locked == 1 && m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+}
+static void lock_waits_for_a_recording_opening(void) {
+    field_measures_t m;
+    setup();
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    bool c;
+    contact(true, 360, 400, &c);
+    AFTER_GIVE = pro_app_host_sleep;                   // the computer locks the moment the lift's lock is free
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 360, 400);   // the lift that puts Talk up, straight to the finger task
+    pro_app_field_measures(&m);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && V.open && pod_ui_talking(&U) && !pro_app_asleep());
+    CHECK(m.sleeps_lock == 0 && m.sleeps_deferred == 1);
+}
+
+// The locked minute decides under the lock: a touch that takes the lock first keeps the glass lit. And a wake starts the
+// minute under the lock that lights the glass: a tick that runs the moment it is free never darkens the glass just lit
+// by the touch of before it went dark.
+static void touch_keeps_it_lit(void) { change_touch(); }
+static void touch_wins_over_the_locked_minute(void) {
+    notif_setup();
+    pro_app_host_sleep();
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    now += POD_LOCKED_AWAKE_MS;   // the minute is due
+    BEFORE_TAKE = touch_keeps_it_lit;
+    pro_app_glass_tick();
+    CHECK(BEFORE_TAKE == NULL && LOCK_DEPTH == 0 && !pro_app_asleep());
+    // Dark two minutes, then a touch: the tick right after its wake keeps it lit.
+    pro_app_host_sleep();
+    now += 2 * POD_LOCKED_AWAKE_MS;
+    AFTER_GIVE = pro_app_glass_tick;
+    pro_app_wake(PRO_WAKE_TOUCH);
+    CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && !pro_app_asleep());
+}
+
 // A row that may take the screen takes it and lights a dark glass, at its frame or, held back, at the tick that clears it.
 static void take_wakes_asleep(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_needs(&c1, 1, 1);
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && BEEPS == 0);
     // A touch under 2 s old holds the next one back; the glass sleeps meanwhile and the tick still takes it.
@@ -2998,7 +3458,7 @@ static void take_wakes_asleep(void) {
     U.touched = true;
     U.last_touch_ms = now;
     const uint32_t touched = now;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_needs(&c1, 1, 1);
     CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
     now = touched + HT_NEEDS_QUIET_MS - 1;
@@ -3017,7 +3477,7 @@ static void text_asks_sent(void) {
     pro_app_needs((ht_need_t[]){c1, c2}, 2, 2);
     CHECK(pod_ui_card_up(&U) && NT.n == 2 && !strcmp(NT.id[0], "c1") && !strcmp(NT.id[1], "c2"));
     pro_app_needs_text("c1", "The whole text.");
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     now += HT_NEEDS_TEXT_RETRY_MS - 1;
     pro_app_tick();
     CHECK(NT.n == 2);
@@ -3546,7 +4006,7 @@ static void wall_runs_on_while_asleep(void) {
     setup();
     pro_app_wall(1796812920u, 0);   // Wed 9 Dec 2026, 10:42 UTC
     pro_app_link(false, NULL);
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     for (int h = 0; h < 60 * 24; h++) {
         now += 3600000u;
         pro_app_tick();
@@ -3568,8 +4028,76 @@ static void boot_lands_on_pets_home(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
 }
 
+// #5475: a person's action the link was too busy to take (its send returned false) says "Not sent", never goes quietly:
+// a tap's agent.open, an app's pick, the card's ✕. A card's whole text asked and a notice's read receipt are no action:
+// the queue drops them when full (the text is asked again), and nothing is said.
+static bool not_sent(void) {
+    const bool shown = LOCK_DEPTH == 0 && U.notice_on && !strcmp(U.notice, "Not sent");
+    U.notice_on = false;
+    return shown;
+}
+static void actions_not_sent_say_so(void) {
+    setup();
+    now += 5000;
+    UNSENT = true;
+    tap(POD_A_ENTER_TAB, 0);
+    CHECK(R.opens == 1 && not_sent());
+    UNSENT = false;
+    setup();
+    pro_app_apps_switch(true);
+    pro_app_apps(APP_ROWS, 3, "harness");
+    render();
+    swipe_next();
+    UNSENT = true;
+    tap(POD_A_PICK_APP, 1);
+    CHECK(R.picks == 1 && not_sent());
+    UNSENT = false;
+    card_c1();
+    IG.supported = true;
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs((ht_need_t[]){c1, c3}, 2, 2);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    UNSENT = true;
+    const int ignores = IG.n;
+    tap(POD_A_NEED_IGNORE, 0);
+    CHECK(IG.n == ignores + 1 && not_sent());
+    UNSENT = false;
+    // A Clarify that did not go: its buttons come back, and it says so.
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.fail = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 1 && !U.nav.card.clarify_request[0] && not_sent());
+    CL.fail = false;
+    needs_setup();
+    UNSENT = true;
+    pro_app_needs((ht_need_t[]){need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false)}, 1, 1);
+    CHECK(pod_ui_card_up(&U) && NT.n == 1 && !U.notice_on);
+    UNSENT = false;
+    notif_setup();
+    pro_notif_row_t rows[] = {{"nobody", "Ghost", "Gone.", "tok_g"}};
+    pro_app_notif_replace(rows, 1);
+    pod_nav_act(&U.nav, &U.model, POD_A_SCROLL, POD_HOME_NOTICES, now);
+    render();
+    tap(POD_A_INBOX, 0);
+    UNSENT = true;
+    const int reads = READS;
+    tap_notif("nobody");
+    CHECK(READS == reads + 1 && !U.notice_on);
+    UNSENT = false;
+    // One that went says nothing.
+    setup();
+    now += 5000;
+    tap(POD_A_ENTER_TAB, 0);
+    CHECK(R.opens == 1 && !U.notice_on);
+}
+
 // The field measures on the RAM line (#5478): the lock's longest wait and its longest outermost hold in the minute, then
-// 0 for the next; awake and asleep seconds and the wakes by kind since boot.
+// 0 for the next; awake and asleep seconds and the wakes by kind since boot; and on the glass line (#5553) the sleeps by
+// kind and the rest screens shown.
 static void field_measures(void) {
     setup();
     field_measures_t m;
@@ -3592,7 +4120,7 @@ static void field_measures(void) {
     // Awake 10 s, asleep 20 s, woken by the button, awake 5 s more.
     setup();
     now += 10000;
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     CHECK(pro_app_asleep());
     now += 20000;
     pro_app_field_measures(&m);   // counted while asleep, without ending the span
@@ -3606,21 +4134,36 @@ static void field_measures(void) {
     pro_app_field_measures(&m);
     CHECK(m.wakes_touch == 0);
     // The side button's own path counts its wake as the button's; the measures read under the lock and leave it free.
-    pro_app_sleep();
+    pro_app_sleep(PRO_SLEEP_BUTTON);
     pro_app_button_press();
     pro_app_field_measures(&m);
     CHECK(!pro_app_asleep() && m.wakes_button == 2 && LOCK_DEPTH == 0);
-    // The glass's own timed wake (#5465), asleep 10 min, counts as timed and as no one's press or touch.
-    pro_app_sleep();
-    now += 600000;
+    // The rest screen, 10 min unchanged, is a rest shown and no wake; a press then ends it on a glass already lit: no wake
+    // to count.
+    now += POD_REST_AFTER_MS;
     pro_app_glass_tick();
     pro_app_field_measures(&m);
-    CHECK(!pro_app_asleep() && m.wakes_timed == 1 && m.wakes_button == 2 && m.wakes_touch == 0 && LOCK_DEPTH == 0);
-    // A press then ends its rest screen on a glass already lit: no wake to count.
-    CHECK(pod_ui_resting(&U));
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U) && m.rests == 1 && m.wakes_button == 2 && LOCK_DEPTH == 0);
     pro_app_button_press();
     pro_app_field_measures(&m);
-    CHECK(!pod_ui_resting(&U) && m.wakes_button == 2 && m.wakes_timed == 1);
+    CHECK(!pod_ui_resting(&U) && m.wakes_button == 2);
+    // What darkened it, by kind (#5553): the button's hold (twice above), the computer's lock, the locked minute. The
+    // press above woke the rest screen, so its hold does nothing; the next press and its hold darken the glass.
+    pro_app_button_hold();
+    CHECK(!pro_app_asleep());
+    pro_app_button_press();
+    pro_app_button_hold();
+    pro_app_field_measures(&m);
+    CHECK(pro_app_asleep() && m.sleeps_button == 3 && m.sleeps_lock == 0 && m.sleeps_locked == 0);
+    pro_app_host_sleep();   // dark already: no count
+    pro_app_host_wake();
+    pro_app_host_sleep();
+    pro_app_wake(PRO_WAKE_TOUCH);
+    now += POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(pro_app_asleep() && m.sleeps_button == 3 && m.sleeps_lock == 1 && m.sleeps_locked == 1 && m.rests == 2);
+    CHECK(m.wakes_unlock == 1 && m.wakes_touch == 1 && LOCK_DEPTH == 0);
 }
 
 // The render task's minute heartbeat (#5474): the supply is read once per heartbeat, beside the alive RAM line, and the
@@ -3706,7 +4249,18 @@ int main(int argc, char **argv) {
         {"ota_notifications_quiet", ota_notifications_quiet}, {"notify_silent_until_confirmed", notify_silent_until_confirmed}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
-        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
+        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"unlock_wakes_quietly", unlock_wakes_quietly},
+        {"touch_wins_over_a_quiet_wake", touch_wins_over_a_quiet_wake}, {"lock_darkens_quietly", lock_darkens_quietly},
+        {"rest_after_ten_minutes_unchanged", rest_after_ten_minutes_unchanged},
+        {"each_change_starts_the_ten_minutes_again", each_change_starts_the_ten_minutes_again},
+        {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
+        {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
+        {"alert_ends_the_rest_screen_under_its_lock", alert_ends_the_rest_screen_under_its_lock},
+        {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
+        {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
+        {"lock_waits_for_the_recording", lock_waits_for_the_recording},
+        {"lock_waits_for_a_recording_opening", lock_waits_for_a_recording_opening},
+        {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"toast_shows_as_the_notice", toast_shows_as_the_notice}, {"toast_waits_behind_a_card", toast_waits_behind_a_card},
@@ -3721,6 +4275,7 @@ int main(int argc, char **argv) {
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_lands_on_pets_home", boot_lands_on_pets_home},
+        {"actions_not_sent_say_so", actions_not_sent_say_so},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
@@ -3752,6 +4307,36 @@ def test_no_turn():
 
 test_no_turn()
 
+
+def widest(fmt, flags=" TOUCH-DEAD asleep"):
+    """The format at its widest: every number at its longest, the two flags on."""
+    return len(fmt.replace("%lu", "4294967295").replace("%u", "4294967295").replace("%d", "-2147483648")
+               .replace("%s%s", flags))
+
+
+def test_heartbeat_lines_fit():
+    """#5475: the send times go on their own `sends` line beside `alive`, which keeps its width from before them (584 at its
+    widest), and the `sends` line fits the cable's cut of a log line (cable_link.h) with the log's prefix. #5471: the
+    touch reads on their own `reads` line, which fits the cut too."""
+    app = (APP / "pro_app.c").read_text()
+    cut = int(re.search(r"#define CABLE_LOG_LINE_MAX (\d+)", (MAIN / "cable" / "cable_link.h").read_text()).group(1))
+    prefix = len("I (4294967295) pro: ")
+    alive = re.search(r'ESP_LOGI\(TAG, "(alive [^"]*)"', app).group(1)
+    sends = re.search(r'ESP_LOGI\(TAG, "(sends [^"]*)"', app)
+    assert "send_max_us" not in alive and widest(alive) <= 584, f"the alive line grew: {widest(alive)} at its widest"
+    assert sends and prefix + widest(sends.group(1)) < cut, "the sends line is missing or passes the cable's cut"
+    for task in ("touch", "render", "button", "voice", "tx"):
+        assert f" {task}_send_max_us=%lu" in sends.group(1), f"the sends line has no {task} time"
+    # #5471: the touch reads go on their own `reads` line in the same way.
+    reads = re.search(r'ESP_LOGI\(TAG, "(reads [^"]*)"', app)
+    assert "touch_read" not in alive, "the touch reads are on the alive line"
+    assert reads and prefix + widest(reads.group(1)) < cut, "the reads line is missing or passes the cable's cut"
+    for field in ("touch_reads", "touch_read_timeouts", "touch_read_max_ms"):
+        assert f" {field}=%lu" in reads.group(1), f"the reads line has no {field}"
+
+
+test_heartbeat_lines_fit()
+
 cc = os.environ.get("CC", "cc")
 sanitize = "-fsanitize=" + os.environ.get("SANITIZERS", "undefined,bounds")
 recover = "-fno-sanitize-recover=all"   # a sanitizer report aborts the test; by default UBSan prints it and exits 0
@@ -3769,7 +4354,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
     source = directory / "pro_app_test.c"
     source.write_text(code)
     modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c", DISP / "scroll.c",
-                                         DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
+                                         DISP / "touch_health.c", DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
     for label, extra in (("upright", []),):
         # The callbacks run on the cable_link task's 12 KB stack, the touch task's contact path on 10 KB: no frame of
         # pro_app.c, pro_touch.c or the glue may pass 1 KB.

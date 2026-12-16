@@ -38,7 +38,7 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, type MenuKey } from './limitMenu.js'
-import { DIALOG_ROW_ID, NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { DIALOG_ROW_ID, NeedsDial, QUOTA_ROW_ID, STOPPED_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -499,6 +499,12 @@ export interface RouteDecision {
   reason: string
 }
 
+/** A glass line, named for what turned the glass: `lock sleep` or `unlock wake`, then `tail`. One mapping for the fleet's
+ *  counts and a dial's own log. */
+export function glassLine(state: 'wake' | 'sleep', tail: string): string {
+  return `${state === 'sleep' ? 'lock' : 'unlock'} ${state} · ${tail}`
+}
+
 /**
  * Everything the session needs from the rest of the daemon. An interface rather than a direct import so
  * the protocol can be tested against a fake — the alternative is a suite that needs tmux, a microphone
@@ -710,6 +716,10 @@ export interface CableHost {
    */
   onDialAttached?(): void | Promise<void>
   onDialGone?(): void
+  /** The last glass state sent to the dials (the fleet's): `sleep` after a lock, `wake` after an unlock. Absent: none. */
+  glassState?(): 'wake' | 'sleep' | undefined
+  /** This dial was sent the last glass state as its session started: counted by the fleet with no dial's id. */
+  glassReplayed?(state: 'wake' | 'sleep'): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -1021,6 +1031,12 @@ export class CableSession {
   private clockOn = false
   private clockAt = -Infinity
   private clockOffset = 0
+  /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
+   *  unlocks, and wakes if it sleeps. */
+  private wakeOn = false
+  /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
+   *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
+  private glassOn = false
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -1052,14 +1068,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = false
+    this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = this.wakeOn = this.glassOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1849,6 +1865,9 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
+        this.wakeOn = str('wake') === 'v1'
+        // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
+        this.glassOn = str('glass') === 'v1' && this.wakeOn
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -1944,6 +1963,8 @@ export class CableSession {
           this.greetWaits = true
           this.questionInbox.forget()
           this.needsDial.greeted(performance.now())
+          // Before the push, which leaves the frame in line ahead of the lists.
+          await this.replayGlass()
           try {
             const reads = this.host.onDialAttached?.()
             if (reads) await this.awaitAttachReads(reads)
@@ -2019,10 +2040,17 @@ export class CableSession {
         // agents.list says.
         if (this.greeting && !this.keptAlive) return
         // A Pro or Max asks for it only at a new session (pro_cable.c session_up), which drops the list it was building:
-        // after a keepalive-looking hello, this is its reboot, and a list in flight stops. Not after a greeting anew, whose
-        // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
-        // without a begin: the one torn list the Pro then resyncs.
-        if (this.seqOn && this.keptAlive) this.epoch++
+        // after a keepalive-looking hello, its session started again with its port open (a reboot, or its link lost and
+        // back: the host gone 300 ms or more, as a Mac sleeping and waking while locked, or 15 s of silence), and a list
+        // in flight stops. Not after a greeting anew, whose epoch moved at its welcome and whose own push must go on. Rows
+        // written between that welcome and this ask land without a begin: the one torn list the Pro then resyncs.
+        if (this.seqOn && this.keptAlive) {
+          this.epoch++
+          // A reboot lit its glass; a link lost and back left it as it was, and may have missed a lock or an unlock. It
+          // takes the last state again, harmless where the glass already holds it. One a person lit by a touch while
+          // locked may be cut short when the link comes back, which is accepted: the unlock follows and lights it.
+          await this.replayGlass()
+        }
         // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
         if (this.greeting && this.greetWaits) return
         this.machinesAnswered = true
@@ -2365,11 +2393,13 @@ export class CableSession {
         const state = this.questionInbox.read(agentId)
         if (state.ok && !this.host.canSpeakQuestion?.(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
-        // The round dial opens a pane row by this read, and a quota stop's row (#5343) or a dialog's (#5479) is one with no
-        // question: its line is the answer, shown where a read failed. A question open beside it is read, as the answer
-        // acts on it alone.
-        const lined = state.ok || !this.needs ? undefined : this.host.needRows!().find((row) => row.agentId === agentId &&
-          (QUOTA_ROW_ID.test(row.id) || DIALOG_ROW_ID.test(row.id)))
+        // The round dial opens a pane row by this read, and a quota stop's row (#5343), a dialog's (#5479) or a stopped
+        // turn's (#5545) is one with no question: its line is the answer, shown where a read failed. A question open beside
+        // it is read, as the answer acts on it alone, and a quota or dialog row before a stop's: a shell taken again keeps
+        // the stop's row until a list reads it.
+        const rows = state.ok || !this.needs ? [] : this.host.needRows!().filter((row) => row.agentId === agentId)
+        const lined = rows.find((row) => QUOTA_ROW_ID.test(row.id) || DIALOG_ROW_ID.test(row.id))
+          ?? rows.find((row) => STOPPED_ROW_ID.test(row.id))
         const { name, engine, machine } = this.whoIs(agentId)
         await this.send({ t: 'question.state', agentId, requestId, name, engine, machine,
           ...(lined ? { ok: false, error: lined.text } : state) })
@@ -4141,6 +4171,37 @@ export class CableSession {
     })
   }
 
+  /** The computer unlocked: a bare `wake` to a dial that said `wake`, on a link that is up. Whether it was sent, so the
+   *  fleet counts the dials it woke. */
+  async wake(): Promise<boolean> {
+    if (!this.wakeOn || !this.isConnected) return false
+    return this.send({ t: 'wake' })
+  }
+
+  /** The computer locked: a bare `sleep` to a dial that said `glass`, on a link that is up. Whether it was sent, so the
+   *  fleet counts the dials it slept. */
+  async sleep(): Promise<boolean> {
+    if (!this.glassOn || !this.isConnected) return false
+    return this.send({ t: 'sleep' })
+  }
+
+  /** A glass dial whose session starts, greeting anew or a Pro whose session starts again with its port open, is sent
+   *  the fleet's last glass state. A reboot lit its glass; a link lost and back left it as it was, and may have missed a
+   *  lock or an unlock. A glass dial has no idle sleep and never lights on its own, so it would stay lit all night after
+   *  a lock, or dark after an unlock until touched. Either frame is harmless where the glass already holds it: a wake to
+   *  a lit glass and a sleep to a dark one are no-ops in the firmware. Accepted: a glass the person turned off with the
+   *  button lights again when its link comes back while unlocked (rare; the Desktop's re-post on each new devices
+   *  connection, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short the
+   *  firmware's minute awake on a touch while locked. This dial alone: the fleet's last state and its 5 s stay as they
+   *  are. The fleet counts it with no dial's id; the dial's own log keeps its trace. */
+  private async replayGlass(): Promise<void> {
+    const state = this.glassOn ? this.host.glassState?.() : undefined
+    if (!state) return
+    if (!await (state === 'sleep' ? this.sleep() : this.wake())) return
+    this.dialLog.daemon(glassLine(state, 'greeted'))
+    this.host.glassReplayed?.(state)
+  }
+
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
 
   private lastSwarmsKey = ''
@@ -4715,6 +4776,15 @@ export class CableSession {
     if (!ends || rang === undefined) return
     if (rang && row.newAt !== undefined) this.needsDial.rang(row.id, row.newAt)
     await this.agentSeen(agentId)
+  }
+  /**
+   * That agent's engine stopped mid-turn with no end (#5545): a dial that says `needs` holds it as the row the needs frame
+   * carries, and one whose firmware is older is told it as one failed turn in the row's words, which rings and is its
+   * drawer's failed row.
+   */
+  async stoppedMidTurn(agentId: string, line: string): Promise<void> {
+    if (this.needs) return
+    await this.turnError(agentId, line)
   }
   /**
    * An agent stopped to ask.

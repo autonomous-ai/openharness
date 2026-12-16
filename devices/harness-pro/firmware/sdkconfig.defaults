@@ -72,10 +72,6 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=y
 CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
 
-# --- Touch ---
-# Observe every GT911 contact; extra fingers must cancel, never be truncated.
-CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
-
 # Panic output must reach the wire. USB-Serial-JTAG is the PRIMARY console, so a panic goes out the same
 # cable the protocol uses and the daemon records it. Secondary is NONE because a console cannot be its
 # own mirror.

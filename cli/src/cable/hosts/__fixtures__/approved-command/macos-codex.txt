@@ -1,0 +1,1 @@
+/bin/zsh -c python3 -c "import time; time.sleep(40)" && echo capture-done

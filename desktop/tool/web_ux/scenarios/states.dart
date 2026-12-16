@@ -47,9 +47,7 @@ class _Subscribed extends WebUxApp {
 
 final Map<String, WebUxScenario> statesScenarios = {
   'error-banner': WebUxScenario(
-    () => withPanes(signedIn(), 2)
-      ..error =
-          'Could not start Claude Code on Studio Mac: the folder no longer exists.',
+    () => withPanes(signedIn(), 2)..error = 'Could not start Claude Code on Studio Mac: the folder no longer exists.',
   ),
   'new-device': WebUxScenario(
     () => withPanes(signedIn(), 2)

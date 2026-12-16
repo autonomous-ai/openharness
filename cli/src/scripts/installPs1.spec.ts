@@ -1058,25 +1058,36 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
   /**
-   * Restart-HarnessDaemon over [harness]: its answer, and why it answered so, for a failure's message to name (#5527).
-   * For this one call, Start-Process hands back the process it starts, so its exit code is read; the restart is timed
-   * whole. (Each call has a runspace of its own, so the stand-in goes with it.) Why: the fake never ran `start` (no such
-   * line in its log), the call threw before it said, `start` exited non-zero (its own code), or `start` exited 0 and the
-   * status after it said safe mode.
+   * Around one call: Start-Process hands back the process it starts, and the call is timed (#5527, #5559). START_LINE,
+   * in the call's finally, then says how `start` ended and whether the call threw: the call sets $returned as its last
+   * statement. (Each call has a runspace of its own, so the stand-in goes with it.)
    */
-  async function restart(harness: { command: string; calls: () => string[] }) {
-    const run = await ps(`function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
-      $clock = [Diagnostics.Stopwatch]::StartNew()
-      $answer = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'
-      "start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms"
-      $answer`)
+  const STARTS = `function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
+      $clock = [Diagnostics.Stopwatch]::StartNew(); $returned = $false`
+  const START_LINE = `"start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
+  /**
+   * Why a restart over [harness] answered as it did, for a failure's message to name: the fake never ran `start` (no
+   * such line in its log), no start line (the host ended before its finally), `start` ran but not through the stand-in,
+   * `start` exited N and the call then threw, `start` exited non-zero (its own code), or `start` exited 0 and the status
+   * after it said safe mode.
+   */
+  function named(harness: { calls: () => string[] }, stdout: string, stderr: string) {
     const calls = harness.calls()
-    const start = run.stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
+    const start = stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
     const code = start && /exit (\S+);/.exec(start)?.[1]
     const why = !calls.includes('start') ? 'the fake never ran start'
-      : !code ? 'the call threw before it said how start ended'
-        : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
-    return { run, answer: last(run.stdout), why, message: `${why}; ${start ?? 'no start line'}; calls ${calls.join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}` }
+      : !code ? 'no start line'
+        : code === 'none' ? 'start ran, but not through the stand-in for Start-Process'
+          : start.endsWith('; it threw') ? `start exited ${code}, then the call threw`
+            : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
+    return { why, message: `${why}${start ? `; ${start}` : ''}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
+  }
+  /** Restart-HarnessDaemon over [harness] with [args]: its answer, and why it answered so. */
+  async function restart(harness: { command: string; calls: () => string[] }, args = `-Before '1.0.0' -After '1.0.1'`) {
+    const run = await ps(`${STARTS}
+      try { $answer = Restart-HarnessDaemon -Command '${harness.command}' ${args}; $returned = $true } finally { ${START_LINE} }
+      $answer`)
+    return { run, answer: last(run.stdout), ...named(harness, run.stdout, run.stderr) }
   }
   /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
   const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
@@ -1099,7 +1110,9 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     try {
       // The holder keeps whatever handles it was given, so these go to files: a pipe would not reach end of file
       // until the holder ended, and this test would wait on it as well.
-      const text = `$ErrorActionPreference = 'Stop'; . '${installer}'; $clock = [Diagnostics.Stopwatch]::StartNew(); $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'; "took $($clock.ElapsedMilliseconds)"; $moved`
+      const text = `$ErrorActionPreference = 'Stop'; . '${installer}'; ${STARTS}
+      try { $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'; $returned = $true } finally { ${START_LINE} }
+      $moved`
       const outPath = join(dirname(harness.command), 'out.txt')
       const errPath = join(dirname(harness.command), 'err.txt')
       const out = openSync(outPath, 'w')
@@ -1110,8 +1123,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
         })
       } finally { closeSync(out); closeSync(err) }
       const run = { stdout: readFileSync(outPath, 'utf8').trim(), stderr: readFileSync(errPath, 'utf8') }
-      expect(last(run.stdout), run.stderr).toBe('True')
-      expect(Number(/took (\d+)/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
+      expect(last(run.stdout), named(harness, run.stdout, run.stderr).message).toBe('True')
+      expect(Number(/the restart took (\d+) ms/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
       expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
     } finally {
       // End the holder (the cmd that started the ping, and the ping under it), so nothing outlives the test.
@@ -1158,8 +1171,9 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('names the terminal host when Harness does not start again after a host-only move', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness, `-Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 3')
     expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start --restart'.")
   })
 
@@ -1188,8 +1202,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('restarts the daemon when only the terminal host moved', async () => {
     const harness = fakeHarness('running - backend connected')
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    const { run, answer, message } = await restart(harness, `-Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
+    expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness to terminal host 2.0.1 (your agents keep running)...')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
@@ -1250,10 +1264,15 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   })
 
   const WARNS = 'echo a line on stderr 1>&2'
-  /** With its error stream redirected, what [call] answered (an error record as its text), and the lines it printed. */
-  const redirected = async (call: string) => {
-    const run = await ps(`@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
-    expect(run.status, run.stderr).toBe(0)
+  /**
+   * [call] with its error stream redirected: its answers, in <> (an error record as its text), and the lines it printed.
+   * [timed]: the restart's [harness], around Start-Process, so a failure names why.
+   */
+  const redirected = async (call: string, timed?: { calls: () => string[] }) => {
+    const run = await ps(timed ? `${STARTS}
+      try { @(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }; $returned = $true } finally { ${START_LINE} }`
+      : `@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
+    expect(run.status, timed ? named(timed, run.stdout, run.stderr).message : run.stderr).toBe(0)
     const lines = run.stdout.split(/\r?\n/).map((line) => line.trim())
     return { answers: lines.filter((line) => line.startsWith('<')), printed: lines.filter((line) => !line.startsWith('<')) }
   }
@@ -1274,8 +1293,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('restarts a running daemon when every command writes to stderr, with the error stream redirected', async () => {
     const harness = fakeHarness('running - backend connected', [WARNS])
-    const { answers, printed } = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(answers).toEqual(['<True>'])
+    const { answers, printed } = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`, harness)
+    expect(answers, named(harness, printed.join('\n'), '').message).toEqual(['<True>'])
     // `harness start` writes to this process's own handles; status, stop and status again are printed.
     expect(warnings(printed)).toBe(3)
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])

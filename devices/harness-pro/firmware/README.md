@@ -40,7 +40,7 @@ An image is refused unless it is chip esp32p4, minimum revision v3.0, project `h
 ## Log lines
 
 ```
-pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_us=<us> frame_avg_us=<us> frame_max_us=<us> px_avg=<px> gap_max_ms=<ms> touch_n=<n> touch_avg_ms=<ms> touch_max_ms=<ms>
+pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_us=<us> frame_avg_us=<us> frame_max_us=<us> px_avg=<px> gap_max_ms=<ms> touch_n=<n> touch_avg_ms=<ms> touch_max_ms=<ms> touch_wait_avg_us=<us> touch_wait_max_us=<us> touch_lock_avg_us=<us> touch_lock_max_us=<us> touch_build_avg_us=<us> touch_build_max_us=<us>
 ```
 
 - `frames` is one screen's window of painted frames (a scene that paints no pixel is no frame), kept by
@@ -53,4 +53,18 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   the whole present (raster and push); `px_avg` is the pixels pushed per frame. Averages round down.
 - `gap_max_ms` is the longest time between two frames of the window: the jank on an animated screen, idle time on a still
   one.
-- `touch_*`: touch to glass, from a touch that changed the scene to the end of the first frame drawn after it.
+- `touch_*`: touch to glass, from a touch that changed the scene to the end of the first frame drawn after it. Its
+  split before the paint (#5491): `touch_wait` from the touch to the render task asking for the scene (the touch
+  task's own work after the touch, and the tick), `touch_lock` the wait for the app's lock, `touch_build` the scene's
+  build. The rest is the frame itself.
+- `touch: i2c stuck · <error> · 8 failed reads`: eight touch reads in a row failed, each bounded at 5 ms; logged once.
+  The controller is closed and reopened after 100 ms, then every 5 s until a read works, each time after a bus clear and
+  the INT strap; `touch: i2c back · <n> failed reads over <ms> ms` when a read works again
+  (`main/display/touch_health.c`).
+- `touch: task silent · <ms> ms`: the touch task has not turned for over 2 s; logged once, and `touch: task back ·
+  silent <ms> ms` when it turns again.
+- `reads touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms> touch_press_n=<n> touch_press_avg_us=<us>
+  touch_press_max_us=<us> touch_held_reads_per_s=<n>`, beside the `alive` and `sends` lines: touch reads since boot, the
+  failed ones, and the longest. `touch_press_*` (#5491): press to read, from the GT911's INT edge for a finger's first
+  report to the read that saw it, since boot. `touch_held_reads_per_s`: how often the controller is read while a
+  finger is down, since boot.

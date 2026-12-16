@@ -7,8 +7,8 @@ import {
   DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
   type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsDialogKind, type DialNeedsRowKind,
   type DialNoNudge, type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine,
-  type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd,
-  type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
+  type DialStoppedWhere, type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount,
+  type DialVoiceEnd, type DialVoiceFailure, type DialWaitCleared, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
@@ -84,6 +84,12 @@ export interface DialUsage {
   /** A Needs you row for a dialog of that kind rang a dial (#5479): counted once a row, by the ring. No state, no dial
    *  needed. */
   needsDialog(kind: DialNeedsDialogKind): void
+  /** The devices' 3 s check ended an outside agent's wait, by its approved command's process or its transcript: counted
+   *  once a wait, at its end. No state, no dial needed. */
+  waitCleared(by: DialWaitCleared): void
+  /** An engine of that agent stopped mid-turn with no end, in a pane or outside one: counted once a stop row made. No
+   *  state, no dial needed. */
+  stopped(engine: DialSkillEngine, where: DialStoppedWhere): void
   /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
    *  notify` in this turn, read before the answer; it counts for an ask alone. */
   stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
@@ -632,6 +638,14 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
 
     needsDialog(kind) {
       add(`dial_needs_dialog_${kind}`)
+    },
+
+    waitCleared(by) {
+      add(`dial_wait_cleared_${by}`)
+    },
+
+    stopped(engine, where) {
+      add(`dial_stopped_${engine}_${where}`)
     },
 
     stopHeard(engine, ask, rang) {
