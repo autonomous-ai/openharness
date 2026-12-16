@@ -24700,6 +24700,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         port.card(turnStart())
       }],
       ['the dial\'s words to it', () => host().sendTurn('h1', 'Yes, go on.')],
+      // Answered in the window: whose answer it is only the core knows, the person's while its tile is in front (decided
+      // question 1, as at a turn start).
+      ['closed with its tile on the window in front', (port) => port.desk(['h1'], true)],
     ])('a Harness pane question %s within 5 s did not clear', async (_, act) => {
       const { port } = await paneWait()
       await vi.advanceTimersByTimeAsync(1_000)
@@ -24773,6 +24776,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(2_000)
       seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'far', requestId: 'r1' })
       expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, dial_ring_wait_remote_cleared_5s: 1, ...F })
+    })
+
+    it('another computer\'s question closed with its tile on the window in front: no clear', async () => {
+      const { port } = start({ now: () => Date.now() })
+      seen.host.watching!(true)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'far', requestId: 'r1', questions: [] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      port.desk(['far'], true)
+      await vi.advanceTimersByTimeAsync(1_000)
+      seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'far', requestId: 'r1' })
+      expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, ...F })
     })
 
     it('another computer\'s question with no dial linked rang nothing', async () => {
