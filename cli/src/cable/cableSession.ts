@@ -1008,9 +1008,10 @@ export class CableSession {
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity
-  /** `hello.wake` is `v1` (a Pro since #5553): it is sent a bare `wake` when the computer unlocks, and wakes if it sleeps. */
-  private wakeOn = false
   private clockOffset = 0
+  /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
+   *  unlocks, and wakes if it sleeps. */
+  private wakeOn = false
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -4110,7 +4111,7 @@ export class CableSession {
   }
 
   /** The computer unlocked: a bare `wake` to a dial that said `wake`, on a link that is up. Whether it was sent, so the
-   *  fleet counts the Pros it woke. */
+   *  fleet counts the dials it woke. */
   async wake(): Promise<boolean> {
     if (!this.wakeOn || !this.isConnected) return false
     return this.send({ t: 'wake' })

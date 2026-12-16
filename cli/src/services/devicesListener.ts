@@ -9,7 +9,7 @@
  * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), and `harness eye` an agent's
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
- * Eye's module (cable/eye/eye.ts), and the Desktop that the computer unlocked (`unlock`), which wakes a Pro that sleeps;
+ * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro that sleeps;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's

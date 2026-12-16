@@ -3179,7 +3179,7 @@ describe('unlock', () => {
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {
     it('an unlock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
       const unlock = vi.fn()
-      const { path } = await open({ unlock: unlockHandler(unlock) })
+      const { path } = await open({ unlock: unlockHandler(unlock) }, { now: () => 0 })
       const { send } = connection(path)
       expect((await send('{"type":"unlock"}')).status).toBe(204)
       expect(unlock).toHaveBeenCalledOnce()

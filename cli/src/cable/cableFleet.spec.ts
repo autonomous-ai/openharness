@@ -216,11 +216,11 @@ describe('the computer unlocked (#5553)', () => {
       vi.setSystemTime(at + 4_999)
       await f.fleet.wake()
       expect(wakes()).toEqual([1, 0])
-      expect(said()).toEqual(['cable: unlock wake · pros=1'])
+      expect(said()).toEqual(['cable: unlock wake · dials=1'])
       vi.setSystemTime(at + 5_000)
       await f.fleet.wake()
       expect(wakes()).toEqual([2, 0])
-      expect(said()).toEqual(['cable: unlock wake · pros=1', 'cable: unlock wake · pros=1'])
+      expect(said()).toEqual(['cable: unlock wake · dials=1', 'cable: unlock wake · dials=1'])
     } finally { vi.useRealTimers(); await f.fleet.stop() }
   })
 
@@ -242,6 +242,26 @@ describe('the computer unlocked (#5553)', () => {
       await f.fleet.wake()
       expect(wakes()).toEqual([2, 0])
     } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('wakes each dial once for two unlocks in flight at once', async () => {
+    const f = fixture()
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      for (const p of f.ports) p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      await Promise.all([f.fleet.wake(), f.fleet.wake()])
+      expect(f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)).toEqual([1, 1])
+      expect(vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => line.includes('unlock wake')))
+        .toEqual(['cable: unlock wake · dials=2'])
+    } finally { await f.fleet.stop() }
+  })
+
+  it('logs none woken with no dial up', async () => {
+    const f = fixture()
+    await f.fleet.wake()
+    expect(f.host.log).toHaveBeenCalledWith('cable: unlock wake · dials=0')
   })
 })
 

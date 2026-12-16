@@ -576,13 +576,14 @@ export class CableFleet {
   }
 
   /** Every dial's answer to `name`, undefined from one whose call threw (logged). */
-  private each<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<unknown[]> {
-    return Promise.all([...this.entries.values()].map(async entry => {
+  private async each<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<unknown[]> {
+    // Settled, not all: a host.log that throws in a catch must not reject send() for every other dial's call.
+    return (await Promise.allSettled([...this.entries.values()].map(async entry => {
       try {
         const method = entry.session[name] as (...args: unknown[]) => Promise<unknown>
         return await method.apply(entry.session, args)
       } catch (error) { this.host.log(`cable: ${serialPortName(entry.port.path)} ${name}: ${errorKind(error)}`) }
-    }))
+    }))).map(result => result.status === 'fulfilled' ? result.value : undefined)
   }
   private async send<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<void> {
     await this.each(name, ...args)
@@ -616,7 +617,7 @@ export class CableFleet {
     if (since >= 0 && since < WAKE_COALESCE_MS) return
     this.wokeAt = now
     const woken = (await this.each('wake')).filter((sent) => sent === true).length
-    this.host.log(`cable: unlock wake · pros=${woken}`)
+    this.host.log(`cable: unlock wake · dials=${woken}`)
   }
   /** The pet mapping changed: every live dial is brought in line, each on its own link. */
   petsChanged() { return this.send('petsChanged') }
