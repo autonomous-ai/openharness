@@ -159,7 +159,9 @@ export class CableFleet {
   private attachReads: void | Promise<void> = undefined
   /** The glass's last state sent to the dials, and when, by Date.now(): the wall clock, as everywhere in cable/, since
    *  performance.now() stops while the computer sleeps, which is when an unlock comes. A clock set back makes it seem
-   *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it. */
+   *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it.
+   *  A dial that greets while it is `sleep` is put to sleep too (attached). Held in memory only: a devices process that
+   *  restarts while locked starts with none, and the Desktop posts the state to it again (#5553 PR 3). */
   private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
@@ -363,6 +365,13 @@ export class CableFleet {
       const attached = (): void | Promise<void> => {
         this.verdicts.markDial(port, entry.status.board)
         this.unanswered.delete(id)
+        // Each greeting anew, not only the first since gone: a dial that greets has lit its glass, and a glass dial has
+        // no idle sleep, so one that greets after the lock (its link back, or none up at the lock) would stay lit all
+        // night. Here, where the session reports every greeting anew with its hello read, and before its push, which
+        // leaves the frame in line ahead of the lists. This dial alone: the fleet's last state and its 5 s stay the lock's.
+        if (this.glass.state === 'sleep') void entry.session.sleep().then(
+          (sent) => { if (sent) this.host.log('cable: lock sleep · greeted') },
+          (error: unknown) => this.host.log(`cable: ${serialPortName(port.path)} sleep: ${errorKind(error)}`))
         if (entry.attached) return
         const sibling = [...this.entries.values()].find(e => e.attached)
         entry.attached = true
