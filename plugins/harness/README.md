@@ -70,4 +70,5 @@ differ. Where Harness is listed, and what each directory reads, is in
 
 The plugin here has no `version`, so an install from GitHub tracks the commit it came from and `claude plugin update`
 picks up changes on `main`. Harness stamps a version on the copy it carries for its own marketplace folder (`0.0.0` and
-a hash of the plugin's files), so that copy updates when the plugin's files change.
+a hash of the plugin's files but this README), so that copy updates when a file Claude Code loads changes, and a change
+to this README alone shows no update.

@@ -54,8 +54,9 @@ function marketplaceText(root) {
 /** JSON of { files: { [path in the marketplace folder]: text }, executable: string[] }: the repository's marketplace,
  *  and of each plugin the files Claude Code installs, its `plugin.json` at 0.0.0 plus a hash of the plugin's files but
  *  its README, so Claude Code sees a new version when a file an agent loads changes, and only then (a README is docs,
- *  #5562); a CLI release that changes no file changes no byte of the folder Codex fingerprints for trust. [root] is the repository's root; a test hands its own. Throws on a name
- *  the folder writer would not take, a file that is not UTF-8 text, or a marketplace plugin the build does not carry. */
+ *  #5562); a CLI release that changes no file changes no byte of the folder Codex fingerprints for trust. [root] is the
+ *  repository's root; a test hands its own. Throws on a name the folder writer would not take, a file that is not UTF-8
+ *  text, or a marketplace plugin the build does not carry. */
 export function readClaudePluginBundle(root = REPO_ROOT) {
   const files = { [MARKETPLACE]: marketplaceText(root) }
   for (const [plugin, include] of Object.entries(PLUGINS)) {
