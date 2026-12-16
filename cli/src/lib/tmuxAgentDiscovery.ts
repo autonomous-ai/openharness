@@ -21,6 +21,8 @@ export interface TmuxPaneSnapshot {
   cwd: string
   /** The daemon that created the pane (`HARNESS_OWNER_OPTION`); empty when no daemon tagged it. */
   owner?: string
+  /** The tmux server the pane is on; absent when the listing did not say. */
+  serverPid?: number
 }
 
 // The rule for "no server is running", shared with every other tmux read (lib/tmux.ts).
@@ -45,9 +47,10 @@ function execText(
 
 /** What every pane listing asks tmux for. The owner tag goes last: a folder's path can hold `|`, the tag
  *  never does, so the last `|` is always the one before it. How the tag is read depends on the tmux
- *  (`paneOwnerFormat`): before 3.0 it is not a pane option. */
+ *  (`paneOwnerFormat`): before 3.0 it is not a pane option. The server's pid rides with the root pid, read in
+ *  the same call: a server replaced between two listings is one the panes before ended with (#5407). */
 export function paneFormat(paneOptions: boolean): string {
-  return `#{pane_id}|#{pane_pid}|#{session_name}|#{pane_current_path}|${paneOwnerFormat(paneOptions)}`
+  return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|${paneOwnerFormat(paneOptions)}`
 }
 
 /** The listing on a tmux with pane options. */
@@ -61,8 +64,10 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
     const third = second < 0 ? -1 : line.indexOf('|', second + 1)
     if (first < 0 || second < 0 || third < 0) continue
     const tmuxPane = line.slice(0, first)
-    const pidText = line.slice(first + 1, second)
-    const rootPid = Number(pidText)
+    // `<root>:<server>`; a listing in the format before the server is the root alone.
+    const [rootText, serverText] = line.slice(first + 1, second).split(':')
+    const rootPid = Number(rootText)
+    const serverPid = Number(serverText)
     if (!/^%\d+$/.test(tmuxPane) || !Number.isSafeInteger(rootPid) || rootPid <= 0) continue
     // A listing without the owner field (an older format) is a pane nobody tagged.
     const rest = line.slice(third + 1)
@@ -70,6 +75,7 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
     panes.push({
       tmuxPane,
       rootPid,
+      ...(serverText && Number.isSafeInteger(serverPid) && serverPid > 0 ? { serverPid } : {}),
       tmuxSessionName: line.slice(second + 1, third),
       cwd: tag < 0 ? rest : rest.slice(0, tag),
       owner: tag < 0 ? '' : paneOwnerOf(rest.slice(tag + 1)),
@@ -79,7 +85,9 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
 }
 
 export type TmuxPaneInventory =
-  | { ok: true; panes: TmuxPaneSnapshot[] }
+  /** `noServer`: none because no server runs, not because the server has none of this daemon's. `server`: the pid
+   *  of the server that answered, when it said. */
+  | { ok: true; panes: TmuxPaneSnapshot[]; noServer?: true; server?: number }
   | { ok: false; error: string }
 
 /**
@@ -94,7 +102,7 @@ export type TmuxPaneInventory =
  */
 export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER_DATA_DIR)): Promise<TmuxPaneInventory> {
   // No server, as tmux said under a minute ago, and still no socket: no panes, without starting tmux (lib/tmux.ts).
-  if (noTmuxServerYet()) return { ok: true, panes: [] }
+  if (noTmuxServerYet()) return { ok: true, panes: [], noServer: true }
   // Printable delimiters survive tmux's POSIX-locale output sanitiser (see PANE_FORMAT).
   const format = paneFormat((await tmuxFeatures()).paneOptions)
   const read = () => execText('tmux', ['list-panes', '-a', '-F', format], 2_000)
@@ -107,15 +115,19 @@ export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER
     // A server does not exist until the first Harness agent (or a user) opens
     // a tmux session. Treating this as unavailable made a clean WSL install
     // look broken even though create() can start that server normally.
-    if (isNoTmuxServerError(result.error)) return { ok: true, panes: [] }
+    if (isNoTmuxServerError(result.error)) return { ok: true, panes: [], noServer: true }
     return result
   }
   // A running server has a pane at the least (it exits with its last session): a listing with no bytes
   // in it is one that was lost, and read as an answer it says every agent's pane is gone.
   if (!result.stdout) return { ok: false, error: 'tmux listed no panes' }
+  const panes = parsePanes(result.stdout)
+  // Read off every pane the server has, this daemon's or not: one server answers for all of them.
+  const server = panes.find((pane) => pane.serverPid !== undefined)?.serverPid
   return {
     ok: true,
-    panes: parsePanes(result.stdout).filter((pane) => ownedHere(pane.owner ?? '', pane.tmuxSessionName, owner)),
+    panes: panes.filter((pane) => ownedHere(pane.owner ?? '', pane.tmuxSessionName, owner)),
+    ...(server !== undefined ? { server } : {}),
   }
 }
 
