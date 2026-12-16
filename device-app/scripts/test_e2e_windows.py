@@ -29,14 +29,14 @@ class CleanUpTests(unittest.TestCase):
             with self.subTest(step=slow):
                 self.assertLess(kept, clean_up.index(slow))
 
-    def test_a_refused_exe_is_allowed_again_before_the_uninstall(self):
-        # The update check denies deleting and writing harness-device.exe (#5444): a run that fails under the deny
-        # leaves it for the clean-up, whose uninstall could remove neither the file nor its folder. The deny is marked
-        # before icacls runs, so one that went half way is taken away too.
-        refuse = function("Refuse-Exe")
+    def test_a_refused_folder_is_allowed_again_before_the_uninstall(self):
+        # The update check denies adding files to the install folder (#5444): a run that fails under the deny leaves it
+        # for the clean-up, whose uninstall should find the folder as an install leaves it. The deny is marked before
+        # icacls runs, so one that went half way is taken away too.
+        refuse = function("Refuse-Folder")
         self.assertLess(refuse.index("$script:refused = $true"), refuse.index("& $icacls"))
         clean_up = function("Clean-Up")
-        self.assertLess(clean_up.index("Refuse-Exe $false"), clean_up.index("'uninstall.exe'"))
+        self.assertLess(clean_up.index("Refuse-Folder $false"), clean_up.index("'uninstall.exe'"))
 
     def test_every_installer_the_test_runs_is_one_the_clean_up_ends(self):
         # A run that times out leaves what it started to Clean-Up: an installer it does not know keeps running, and
@@ -69,7 +69,7 @@ class UpdateReadsTests(unittest.TestCase):
         self.assertLess(diagnosis.index("--- holders of harness-device.exe"), diagnosis.index("--- the app's log"))
 
     def test_holders_restart_manager_cannot_list_are_one_plain_line(self):
-        # Restart Manager answers access denied (5) on a file whose ACL denies Everyone deleting it (Refused-Checks):
+        # Restart Manager answered access denied (5) on a file whose ACL denied Everyone deleting it (#5444):
         # its error is one plain line with the code, never an exception's text.
         text = WINDOWS_PS1.read_text()
         holders = text[text.index("public static int Holders(string path, out int[] ids) {") :]

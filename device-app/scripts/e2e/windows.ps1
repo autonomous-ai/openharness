@@ -46,7 +46,7 @@ $ErrorActionPreference = 'Stop'
 # 55 s (WAIT, 300 s, INSTALLER_WAIT, WAIT, WAIT, WAIT). The tools and 0.0.1's /S install, about 60 s (300 s).
 # The put back over 0.0.1: the block's start 1 s, the silent installer's start, failure and put back once the 8 s
 # block ends 10 s, 0.0.1 started again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
-# refused harness-device.exe: the deny 1 s, the silent installer's start and failure, with no wait, 10 s, 0.0.1 started
+# refused move aside: the deny 1 s, the silent installer's start and failure, with no wait, 10 s, 0.0.1 started
 # again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT). The main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
 # checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
 # about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, ending it and the install
@@ -222,7 +222,7 @@ $script:consoleKeyMade = $false
 $script:phase = 'start'
 # The update check's hold on harness-device.exe, which only it can end (Update-Checks).
 $script:holder = $null
-# Once the update check denies writing and deleting harness-device.exe (Refuse-Exe): Clean-Up allows them again.
+# Once the update check denies adding files to the install folder (Refuse-Folder): Clean-Up allows it again.
 $script:refused = $false
 $started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $tokens = New-Object System.Collections.Generic.List[string]
@@ -641,8 +641,8 @@ namespace E2E {
     const int ERROR_MORE_DATA = 234;
 
     // The ids of the processes that hold `path` now, as Restart Manager lists them, in `ids`; it returns 0, or
-    // Restart Manager's error with no ids, as access denied (5) on a file whose ACL denies Everyone deleting it
-    // (Refused-Checks). One query at a failure, not a watch; it reads none of the file.
+    // Restart Manager's error with no ids, as access denied (5) on a file whose ACL denied Everyone deleting it
+    // (#5444). One query at a failure, not a watch; it reads none of the file.
     public static int Holders(string path, out int[] ids) {
       ids = new int[0];
       uint session;
@@ -979,8 +979,8 @@ function Clean-Up {
     [IO.File]::WriteAllText($letGo, '')
     Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null
   }
-  # Before the uninstall, which could remove neither the file nor its folder under the deny.
-  if ($script:refused) { $null = Refuse-Exe $false }
+  # Before the uninstall, so it finds the folder as an install leaves it.
+  if ($script:refused) { $null = Refuse-Folder $false }
   if ($Out) {
     Keep-Fake
     Save-Out
@@ -1805,40 +1805,38 @@ function Put-Back-Checks([string]$holderExe) {
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the put back ends' }
 }
 
-# Denies, or with `refuse` false allows again, deleting and writing the installed harness-device.exe, to everyone
-# (S-1-1-0), this account too: DELETE and FILE_WRITE_DATA on the file, and FILE_DELETE_CHILD on its folder, since a
-# folder that grants that lets its files be deleted, and so moved, whatever their own deny says. Reading and running
-# it stay allowed. True when every icacls run succeeded.
-function Refuse-Exe([bool]$refuse) {
-  if ($refuse) { $script:refused = $true }
-  $done = $true
-  foreach ($path in @($exe, $installDir)) {
-    if ($refuse) {
-      $rights = if ($path -eq $exe) { '(D,WD)' } else { '(DC)' }
-      & $icacls $path /deny "*S-1-1-0:$rights" | Out-Null
-    } else {
-      & $icacls $path /remove:d '*S-1-1-0' | Out-Null
-    }
-    if ($LASTEXITCODE -ne 0) { $done = $false }
+# Denies, or with `refuse` false allows again, adding files to the install folder, to everyone (S-1-1-0), this account
+# too: FILE_ADD_FILE (WD) on the folder, which a move needs for the new name, so moving harness-device.exe aside fails
+# with access denied (5), while harness-device.exe still runs. Nothing is denied on the exe itself: Windows will not
+# start an image whose ACL denies DELETE, so such a deny would leave no app to start again (measured on GitHub's
+# windows-latest). True when icacls succeeded.
+function Refuse-Folder([bool]$refuse) {
+  if ($refuse) {
+    $script:refused = $true
+    & $icacls $installDir /deny '*S-1-1-0:(WD)' | Out-Null
+  } else {
+    & $icacls $installDir /remove:d '*S-1-1-0' | Out-Null
   }
+  $done = $LASTEXITCODE -eq 0
   if ($done -and -not $refuse) { $script:refused = $false }
   $done
 }
 
-# An update whose old harness-device.exe cannot be moved aside, as an antivirus or a policy that denies deleting it
-# refuses (#5444). No process holds the file, so the move fails at once with access denied (5), no hold to wait on. An
-# update writes the new exe only into the path the move freed, never over the old one in place, where a copy that
-# failed part way would leave it broken: so the hook ends the update as a held one, with one coded line, the old app
-# started again, untouched, and no copy, no .onInstFailed. The deny covers writing too, so a copy over the old file
-# would fail rather than pass unseen. Run over 0.0.1, with no Harness Device running (Put-Back-Checks stopped it).
+# An update whose old harness-device.exe cannot be moved aside, as in a folder that refuses new files: a locked-down
+# install folder, or Defender's Controlled Folder Access (#5444). No process holds the file, so the move fails at once
+# with access denied (5), no hold to wait on. An update writes the new exe only into the path the move freed, never over
+# the old one in place, where a copy that failed part way would leave it broken: so the hook ends the update as a held
+# one, with one coded line, the old app started again, untouched, and no copy, no .onInstFailed. The deny lets the old
+# file be written in place, so a copy over it would succeed here: the version read at the end sees one. Run over 0.0.1,
+# with no Harness Device running (Put-Back-Checks stopped it).
 function Refused-Checks {
   $script:phase = 'update-refused'
   $script:mark = (Log-Text).Length
-  if (-not (Refuse-Exe $true)) { Fail 'the test denies deleting and writing harness-device.exe (icacls)' }
+  if (-not (Refuse-Folder $true)) { Fail 'the test denies adding files to the install folder (icacls)' }
   $timer = [Diagnostics.Stopwatch]::StartNew()
   $code = Run-Updated '/S /UPDATE'
   $took = $timer.ElapsedMilliseconds
-  if ($code -ne 2) { Fail "the quiet installer, harness-device.exe refused, ends by itself and exits 2, not $code" }
+  if ($code -ne 2) { Fail "the quiet installer, its move aside refused, ends by itself and exits 2, not $code" }
   if ((Times-Logged $MOVE_DENIED_LINE) -ne 1) {
     $times = Times-Logged $MOVE_DENIED_LINE
     Fail "the installer logs $MOVE_DENIED_LINE once, not $times times: $((Run-Log) -join ' | ')"
@@ -1856,14 +1854,14 @@ function Refused-Checks {
   }
   if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, started again, logs $APP_HELD_1" }
   if ((Times-Logged $STARTED_LINE) -ne 1) { Fail "the refused installer logs $STARTED_LINE once: $(Start-Lines)" }
-  if (-not (Refuse-Exe $false)) { Fail 'the test allows deleting and writing harness-device.exe again (icacls)' }
+  if (-not (Refuse-Folder $false)) { Fail 'the test allows adding files to the install folder again (icacls)' }
   $found = Installed-Version
   if ($found -ne '0.0.1') {
     if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
     Fail "harness-device.exe stays 0.0.1 when the installer cannot replace it, not $found"
   }
   if (Test-Path -LiteralPath $aside) { Fail 'the refused installer leaves no harness-device.exe.old' }
-  Ok "a refused harness-device.exe: the quiet installer ends by itself in $took ms, exits 2, logs $MOVE_DENIED_LINE and starts 0.0.1 again"
+  Ok "a refused move aside: the quiet installer ends by itself in $took ms, exits 2, logs $MOVE_DENIED_LINE and starts 0.0.1 again"
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail 'the 0.0.1 started again after the refused update ends' }
 }

@@ -387,10 +387,12 @@ Var HarnessHeldArgument
 ;   would run on as the old version, while the new one, started after the install, would leave as a second copy
 ;   (instance.rs).
 ; - Else it tries the move (HARNESS_TRY_MOVE_ASIDE). Moved, the wait ends and one line says so. Held, it waits. Any
-;   other error, as on a file an antivirus or a policy bars from deleting, ends the wait, and the update with it, as
-;   below. An update writes the new exe only into the path the move freed, never over the old one in place: a copy
-;   that failed part way there, as on a full disk where a policy bars deleting but not writing, would leave a broken
-;   exe, and nothing to put back.
+;   other error, as access denied (5) in a folder that refuses new files (a locked-down folder, or Defender's
+;   Controlled Folder Access), ends the wait, and the update with it, as below; the old exe still runs there. (A file
+;   whose own ACL denies deleting it refuses the move too, but Windows will not start it either.) An update writes the
+;   new exe only into the path the move freed, never over the old one in place: a copy that failed part way there, as
+;   on a full disk in such a folder, which lets its files be written, would leave a broken exe, and nothing to put
+;   back.
 ; Past the wait with Harness Device still running from the file, hung or too slow to exit, the hook ends it, and only
 ; it, by the file's identity, waiting HARNESS_END_WAIT_MS at most for it to exit: one line says so, and the file is
 ; moved aside as above, a held move tried again for HARNESS_ENDED_MOVE_WAIT_MS at most. Held by anything else, a
