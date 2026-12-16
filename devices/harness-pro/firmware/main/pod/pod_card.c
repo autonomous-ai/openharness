@@ -355,7 +355,8 @@ void pod_card_clarify_unsent(pod_model_t *m, pod_card_t *c, const char *row, con
     res_clear(res);
     if (strcmp(c->clarify_request, request)) return;   // answered already, or another press
     c->clarify_request[0] = 0;
-    // Ended as one that went: nothing went, so there is nothing to retry and no line to say so.
+    // Ended as one that went: nothing went, so there is nothing to retry and no line on the card; the app's notice says
+    // "Not sent" (#5475).
     if (ht_needs_result(&m->needs, row, request, true, NULL)) res->redraw = true;
 }
 
