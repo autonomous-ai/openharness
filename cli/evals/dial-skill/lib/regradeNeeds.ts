@@ -382,7 +382,8 @@ export function turn2Rings(trace: Turn[], turn1: Ring[]): Ring[] | string {
     for (const id of result.content.match(CARD_ID) ?? []) known.add(id)
     return these
   })
-  if (answers.length !== rings.length) return `turn 2 shows ${rings.length} rings and ${answers.length} answers of the fake`
+  // Fixed words: regrade-line.ts prints its reasons beside counts alone, so a run's own numbers stay out of them.
+  if (answers.length !== rings.length) return "turn 2's rings and the fake's answers do not pair"
   return rings.map((ring, i) => {
     const { id, limited, again } = answers[i]
     if (limited) return ringOf(ring.argv, { turn: 2, code: 0, limited })
