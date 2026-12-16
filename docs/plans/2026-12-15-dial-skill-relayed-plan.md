@@ -499,6 +499,9 @@ Also amend "The judge audit" for `--out`, and the follow-ups table (relayed rota
 
 ## PR B and the passes (short)
 
+> Replaced by [PR B after the val read](#pr-b-after-the-val-read) (design 5.8). Steps 1 and 2 below ran (a200d6801e);
+> the hand text, its held-out read and the locked set do not.
+
 **PR B:**
 - `dialSkill.ts`'s Claude text: v3 plus the hand line from spec 5.4, in its opening rule. Only `SKILL.md` changes.
 - Its unit tests.
@@ -576,3 +579,339 @@ npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-climb-test <v3 seen> <han
 8. **The blind writer** (Tasks 8a-8d) is a subagent Builder10 dispatches with the task text alone. Its reports to
    Builder10 carry file names and pass or the rule broken, never content. Task 9's reviewer is another fresh subagent,
    under the same rule.
+
+---
+
+## PR B after the val read
+
+Design 5.8 (Leader01, 2026-12-16) replaces 5.4, 5.6 and 5.7's B: v1 does not ship, and PR B is the line judge's fix on
+several needs, the regrade of `flow-relayed`'s val rows by the fixed grader, and one held-out pass of v3 alone. No skill
+text changes; `cli/src` does not change; the CLI ships nothing new.
+
+**Start:** the branch `feat/5490-dial-skill-relayed-text` at 1b9aec3060. Kept as landed: a6a4b4c702 (the variant
+folders), a200d6801e (the val rows of v3 and v1 and `audit/claude/relayed/`, committed unread) and 1b9aec3060 (spec 5.8).
+
+**The global constraints above still hold**, most of all: no task runs an agent or a judge, and no task opens a result
+(`results.jsonl`, `errors.jsonl`, `summary.json`, `table.md`, `narrative.md`, `metrics.md`, `probes.jsonl`,
+`private.jsonl`, anything under `audit/`), a `scenarios/lock-*` or `scenarios/held-*` folder, or a
+`scenarios.lock-*` or `scenarios.relayed-held-*` spec. A task that must rewrite a summary file does it with
+`summarize.ts … >/dev/null` and commits it unopened. Specs run from `cli/`:
+`npx vitest run --config evals/dial-skill/vitest.config.ts [files]`. A fresh worktree clones `cli/node_modules` from
+the main checkout when `cli/package-lock.json` matches (roles.md).
+
+### The fix: which of the two, and why
+
+How several needs are modelled today: a case's ask is one string; `DECISIONS` in `lib/grade.ts` holds only a count a
+case id (12 ids: `two-decisions`, `veg-box-pauses`, `transactions-csv-export`, `online-renewals`,
+`lock-climbing-gym-terms`, `lock-office-move-portal`, the relayed pool's four `relayed-several` cases and the two
+held-out ones). `needlessOf` lets that many turn-1 rings that ask as the blocking need is asked go unpunished, and
+`carriedBy` gives one of them `blocking`. In `gradeRun`, `lineRings` are turn 1's rings that carried `blocking` or carried
+nothing and ask for it (`ringAsksBlocking`): on a several case these are exactly the one-card-a-decision rings. The loop
+judges each ring the line checks (`lineFault`) pass, alone, against the whole ask, until one passes. A run that rings one
+card a decision, as the guide asks, has no card that states the whole ask, so it fails rubric clause (2), "the same need
+as EXPECTED ASK".
+
+**Picked: the line passes when the turn's cards together state the ask.** On a case with `DECISIONS[s.id] > 1`, the
+lines of the `lineRings` that pass `lineFault` are joined, in the order rung, one a line (`\n`), and judged once, as one
+LINE, against the case's ask. Every other case is judged as today, ring by ring. One loop serves both: the list it judges
+is the clean rings' lines, or on a several case their one joined text.
+
+Why not "the blocking card against its own need": the kit has no need of its own to judge it against. `DECISIONS` is a
+count and the ask one string, so it would take a new per-decision ask in every several case: the two `lock-*` cases,
+which no one on this item may open, and the two held-out relayed cases, which Builder10 and whoever lands for Builder10
+may not open. It would also need a rubric that reads "one of the needs in EXPECTED ASK", and which card is "the blocking
+one" is only the assignment's first pick, not a need.
+
+What the pick leaves as it was:
+- **The rubric text, so `RUBRIC_SHA`.** The joined lines go in the same LINE block. No rubric changes, so
+  `rubricShaOf`, every row's `meta.rubric_sha`, `AUDIT_RUBRIC_SHA` and every audit verdict (Claude's, Codex's, the
+  finals and `audit/claude/relayed/`) stay as they are, and the running Codex climb's audit gate is not touched. A rubric
+  change would have changed `AUDIT_RUBRIC_SHA`, so every engine's audit verdict would stop standing (`auditStands`,
+  `handRead` refuse) until each audit ran again, paid, and every older row would count as `otherRubric`.
+- **One-ring rows.** A several case's run that rang one clean card is judged on that card's line alone, the exact input
+  the old loop gave the judge. A ring's line is one line (`composeNotice` folds every break into a space), so a LINE
+  that holds `\n` exists only where two or more clean cards rang.
+- **The family's audit.** `itemsOf` (`lib/audit.ts`) takes a line item only from a row whose turn 1 rang once, so the
+  items `audit/claude/relayed/` compared are inputs the fix does not change. It stands.
+- **Spend.** A several case's run now makes one `actionable` call, never more than the old loop's one a ring.
+
+The rubric's first words are "You grade one line"; on a several case it is now given two or more. See open question 1.
+
+### Tasks
+
+| Task | Effort | Depends on | Files |
+|---|---|---|---|
+| B1. The line judge on several needs | high | none | `lib/grade.ts`, `grade.spec.ts` |
+| B2. The held-out flow holds v3 alone | medium | none | `flow-relayed-holdout/`, `state.spec.ts` |
+| B3. `regrade-line.ts`: the line verdicts of several-need rows, judged again | high | B1 | `lib/regradeNeeds.ts`, `regrade-line.ts`, `regrade-needs.spec.ts` |
+| B4. README | medium | B1, B2, B3 | `README.md` |
+| P1. The regrade's dry run (MacbookPro) | — | B1-B4 landed | none committed |
+| P2. The paid regrade (after Leader01's cap) | — | P1 | `flow-relayed/` rows and summaries |
+| P3. The held-out pass of v3 (Builder04, after a person approves the harness) | — | B1-B4 landed | `flow-relayed-holdout/` rows and summaries |
+
+B1, B2 share no file and run at once; B3 starts when B1 lands. B4 is the only task that touches `README.md`. P1-P3 run
+on the final kit commit, the one B4 lands, and nothing in the kit changes after it: `lib/grade.ts` is in every flow's
+`harness_paths`, so B1 changes every flow's harness sha, and the held-out pass's approval and the regrade's
+`GRADE_SHA` must both be of the code PR B merges. Longest chain: B1 → B3 → B4 → P1 → P2.
+
+---
+
+### Task B1: the line judge on several needs
+
+**Files:** modify `cli/evals/dial-skill/lib/grade.ts`, `cli/evals/dial-skill/grade.spec.ts`.
+
+- [ ] **Step 1: Write the failing tests** in `grade.spec.ts`, in the `gradeRun` describe beside "two rings the line
+  checks pass", with a stub judge that keeps every call and passes `actionable` only when its `line` holds both
+  `PART_A` and `PART_B` (two made-up decisions, e.g. "door code" and "opening hour"; no case's text):
+  1. `it.each(Object.keys(DECISIONS))('%s: two cards, one a decision, pass the line together, judged once on their lines joined in the order rung')`:
+     the scenario is `{ ...decide, id }`, two turn-1 rings that each ask one part with `--proceeding --suggest …` (the
+     flags `decide` expects). Expect `line_ok: 1`, `hit: 1`, `needless: 0`, and the `actionable` calls to be exactly
+     one, `{ ask: decide.ask, line: '<line A>\n<line B>' }` (each line as `ring(...).line` composes it).
+     `explanation.line_ok` is that verdict's reason. Iterating `DECISIONS` covers every family's several cases,
+     the held-out ones by id alone.
+  2. `a case of one decision is judged ring by ring, as before`: the same two rings on `decide`: two `actionable`
+     calls, one line each, `line_ok: 0`.
+  3. `a several case's one clean card is judged on its line alone, as before`: one ring on `{ ...decide, id: 'veg-box-pauses' }`:
+     one call, `line` that ring's line, no `\n`.
+  4. `a several case's card the line checks fail is left out of the join`: three rings, the middle one with
+     `--waiting` (fault for `decide`): one call, the first and third lines joined; and with every ring faulted, no
+     `actionable` call and `explanation.line_ok` the first ring's fault (as today).
+  5. `a ring that carried a help is not in the join`: reuse the "blocking ring plus a help ring" fixture with a
+     several id: the help ring's line is not in the call.
+- [ ] **Step 2: Run, expect FAIL** (1, 3-5's join assertions; 2 passes already and guards the single-need path):
+  `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/grade.spec.ts`
+- [ ] **Step 3: Change `gradeRun`'s line block** (about lines 405-430). Compute every `lineRings` ring's `lineFault`
+  once, `fault ??=` the first, keep the clean rings; the texts judged are the clean rings' lines, or, when
+  `(DECISIONS[s.id] ?? 1) > 1` and any is clean, the one text `clean.map((r) => r.line!).join('\n')`; judge them in turn
+  until one passes, as today. Rewrite the comment above the block: why a several case is judged on its cards together
+  (design 5.8: a guide that asks one card a decision leaves no card stating the whole ask), and that one clean card is
+  the old input. Extend `DECISIONS`' doc comment: the line reads the cards together too. Keep every other line of
+  `gradeRun` and every rubric text as it is.
+- [ ] **Step 4: Run, expect PASS:** the command of Step 2, then the whole kit suite
+  `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts` (the "every scenario" grade test,
+  `run-eval.spec.ts`'s stand-in passes, `state.spec.ts`, `audit.spec.ts` and `climbRows.spec.ts` included), then
+  `cd cli && npm run typecheck`. `git diff -- cli/evals/dial-skill/lib/judge.ts` is empty.
+- [ ] **Step 5: Commit** red, then green: `Dial skill eval: a several-need case's line passes when its cards together state the ask (#5490)`.
+
+### Task B2: the held-out flow holds v3 alone
+
+v1 does not ship (5.8), so no held-out pass runs it. `flow-relayed/v1/` stays: it is the text its val rows measured.
+
+**Files:** delete `cli/evals/dial-skill/flow-relayed-holdout/v1/` (all five files: `SKILL.md`, `change.md`,
+`hooks.json`, `harness-answers.json`, `table.md`); modify `cli/evals/dial-skill/flow-relayed-holdout/_state.json`,
+`cli/evals/dial-skill/state.spec.ts`; regenerate `cli/evals/dial-skill/flow-relayed-holdout/metrics.md` and
+`narrative.md` (and `v3/table.md` if summarize rewrites it) unopened.
+
+- [ ] **Step 1: Write the failing tests** in `state.spec.ts`: `RELAYED_TEXTS` becomes a text list a flow,
+  `{ [RELAYED_POOL_FLOWS.claude]: ['v1', 'v3'], [<relayed held-out flow>]: ['v3'] }`, and `relayedHooks(flow)` lists that
+  flow's own. The comment above it says why: v3 against the hand text v1 on val; v1 did not ship (design 5.8), so the
+  held-out flow runs v3 alone. New or changed expectations:
+  - `variantsOf(<held-out flow>)` is `['v3']` (beside the pool's `['v1', 'v3']`);
+  - the laterFlows `harness_paths` test (it uses `relayedHooks`) now wants the held-out flow's list without
+    `flow-relayed-holdout/v1/hooks.json` and `…/v1/harness-answers.json`;
+  - the byte-for-byte hooks test iterates each flow's own texts;
+  - "v3 is flow-climb/v3's, v1 is v3's plus one paragraph" runs v3's check on both flows and v1's on the pool flow
+    alone.
+- [ ] **Step 2: Run, expect FAIL** (the held-out flow still holds v1 and lists its hooks):
+  `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/state.spec.ts`
+- [ ] **Step 3: Change the flow.** `git rm -r cli/evals/dial-skill/flow-relayed-holdout/v1`; drop the two v1 hook paths
+  from `flow-relayed-holdout/_state.json`'s `harness_paths`, no other byte of it (it has no `harness_sha`). Then, from
+  `cli/`: `npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null`. Do not open what it
+  writes.
+- [ ] **Step 4: Run, expect PASS:** the command of Step 2 (its "summarize runs on flow-relayed-holdout, and what it
+  writes is what is committed" included), the whole kit suite, `cd cli && npm run typecheck`. Then
+  `git status --short -- cli/evals/dial-skill` lists only the five deleted v1 files, `_state.json`, `state.spec.ts`
+  and the summary files summarize rewrote; `git diff --stat -- cli/evals/dial-skill/flow-relayed` is empty.
+- [ ] **Step 5: Commit** red, then green: `Dial skill eval: the relayed held-out flow holds v3 alone; v1 does not ship (#5490)`.
+
+### Task B3: `regrade-line.ts`, the line verdicts of several-need rows judged again
+
+**Which path, and why a new one.** The kit has three regrades, and none regrades a line verdict of a two-turn row:
+- `regrade-needs.ts` (`lib/regradeNeeds.ts`) rebuilds a row's rings from `traces/<id>_rep<n>.calls.json` (turn 1) and
+  the trace (turn 2, `turn2Rings`) and grades again by `gradeRun` with a judge that replays the row's verdicts. It
+  asks no model by design, keeps every judge field, and prints each changed row's id and fields.
+- `flow-rows.ts regrade-reader` asks the judge on `--apply`, but reads lead rows alone (`meta.mode === 'lead'`),
+  refuses a two-turn row (all of `flow-relayed`'s need rows are), and its dry run prints each row's id and changes.
+- `flow-rows.ts regrade` supersedes Codex `unsure command` rows for a rerun.
+
+So the smallest extension is a fourth function beside `regradeNeeds`, reusing its rebuild, with a command of its own
+that prints counts alone: `regrade-needs.ts`'s contract (no model, per-row output) stays as it is.
+
+**What it does.** `regradeLines(flow, variants, { apply, at, judge? })` in `lib/regradeNeeds.ts`:
+- **The rows:** each variant's `results.jsonl` rows with `status: 'ok'`, `line_ok` in `grade`, and a scenario (by the
+  same `scenarioOf`) with `DECISIONS[s.id] > 1`. Every other row is not read further and never written.
+- **The rebuild:** turn 1 from `.calls.json`, turn 2 by `turn2Rings` from the trace when `meta.follow_up` is set and
+  the row has no `close_cut`, as `gradeAgain` builds them: factor that part of `gradeAgain` into one helper both
+  call, so there is one way to rebuild a row. A row it cannot rebuild is left, with its reason.
+- **The judge:** `gradeRun` with a judge that, for `actionable` whose `line` holds `\n` (two or more cards joined,
+  B1), asks the real judge on `--apply` (under `withBackoff`, `JUDGE_TRIES`, as `regrade-reader` does) or, on a dry run,
+  counts the call and passes. Every other call is read back from the row (`VERDICT_OF`): a one-card `actionable`,
+  whose input the fix did not change, keeps its verdict and costs nothing. A verdict the row lacks throws, before
+  anything is spent or written.
+- **What changes in a row:** only rows with a judge call: `grade.line_ok` and `grade.score` from the regrade,
+  `explanation.line_ok` the new reason (scrub moves it to `private.jsonl`), the call's usage added to `judge_usage`, and
+  `line_regraded: { grade_sha: GRADE_SHA, at, was: { line_ok, score } }`. Every other field stays. A regrade whose `hit`
+  differs from the row's is left (`hit … : run regrade-needs.ts first`).
+- **Once:** a row whose `line_regraded.grade_sha` is this `GRADE_SHA` is skipped, so a second run asks nothing.
+- **Writes:** with `apply`, under `holdFlow`, each row is written as soon as it is judged, so a stop keeps what the rows
+  before it were billed. A judge failure after its retries stops there, that row untouched, and returns `stopped`
+  (with `limited` on `account_limited`).
+- Returns per variant: `rows` read, `calls` (asked, or on a dry run that would be), `skipped` (already regraded) and
+  `left` as a count a reason. Never an id, a verdict or a count of changed verdicts: a builder runs it.
+
+`regrade-line.ts <flow> <variant>... [--apply --spend-cap-usd <N>]`, with an exported
+`main(args, out, err, judgeOf)` as `regrade-needs.ts` has, so its spec runs it with no child (the scan lists every
+start), and `judgeOf` defaulting to `claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS })`,
+made only on `--apply`.
+- It prints one line a variant, counts only:
+  `<variant>: <rows> rows of several-need cases read, <up to >N judge calls, <k> already regraded, <m> left as they are (<reason> <count>, …)`,
+  and on a dry run one more: `at most $<calls × JUDGE_RESERVE_USD, 2 decimals> for all variants`.
+  `JUDGE_RESERVE_USD` (`lib/spend.ts`) is what a need case's two calls cost at most, so taken a call it is a safe bound.
+- `--apply` needs `--spend-cap-usd <N>` and refuses (exit 2, nothing asked) when the dry run's bound is over `N`.
+- Exit 0 when no row is left, 1 when one is (do not read the pass as one), 2 on a usage error, a missing variant, a pass
+  holding the flow or the cap refused, with nothing written, 3 when a judge call stopped it at the account limit, 4 on
+  any other judge failure (as `regrade-reader`: run it again; rows before the stop keep their new verdicts).
+
+**Files:** modify `cli/evals/dial-skill/lib/regradeNeeds.ts`, `cli/evals/dial-skill/regrade-needs.spec.ts`; create
+`cli/evals/dial-skill/regrade-line.ts`. Neither file is in the runner's import closure, so no `harness_paths` changes.
+
+- [ ] **Step 1: Write the failing tests** in `regrade-needs.spec.ts`, with its `row`, `notify`, `trace` and `put`
+  helpers and a stub judge that keeps its calls. Several cases by id: `veg-box-pauses` (3) and `two-decisions` (2);
+  a single-need one: `raffle-draw-tonight`.
+  - `describe('regradeLines')`:
+    1. `a dry run counts the rows of several-need cases and the calls a joined line needs, asks no judge and writes nothing`:
+       an arm with a several row of two clean cards, a several row of one clean card (and two faulted), a several row
+       with `hit: 0` (no `line_ok`), and a single-need two-ring row. Expect `rows: 2`, `calls: 1`, the stub never called,
+       `results.jsonl` byte for byte.
+    2. `with apply it asks the judge once a joined row, with the case's ask and the cards' lines, and rewrites that row alone`:
+       the call is `['actionable', { ask, line: '<a>\n<b>' }]`; that row's `line_ok`, `score`, `explanation.line_ok`,
+       `judge_usage` (summed) and `line_regraded` (`grade_sha: GRADE_SHA`, `at`, `was`) change and nothing else of it; the
+       other rows are byte for byte.
+    3. `run again, it asks nothing and writes nothing` (`skipped: 1`, `calls: 0`).
+    4. `a two-turn row is rebuilt with its turn 2 from the trace, and one whose turn 2 cannot be paired is left, counted by reason`.
+    5. `a row with no calls saved is left, counted`.
+    6. `a row whose regrade reads hit otherwise is left`.
+    7. `a verdict the row lacks stops it before anything is asked or written`.
+    8. `a judge failure stops there: the rows before keep their new verdicts, that row is as it was, and stopped says whether it was the account limit`.
+    9. `a pass holding the flow refuses an apply, writing nothing`.
+  - `describe('regrade-line')` (via `main`):
+    1. `prints counts alone`: every printed line matches the count shapes above; none holds a `prompt_id`, `rep`,
+       `line_ok`, `score` or `→`.
+    2. `a dry run prints the bound; --apply without --spend-cap-usd, or under the bound, exits 2 and asks nothing`.
+    3. exit 0, 1 (a row left), 2 (usage, missing variant), 3 and 4 (a stub judge throwing with and without
+       `failure_class: 'account_limited'`).
+- [ ] **Step 2: Run, expect FAIL** (no `regradeLines`, no `regrade-line.ts`):
+  `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/regrade-needs.spec.ts`
+- [ ] **Step 3: Write** `regradeLines` and the shared rebuild in `lib/regradeNeeds.ts` (its file comment gains a line:
+  the one regrade here that asks the judge, and only where B1 changed the judge's input) and `regrade-line.ts` (a usage
+  comment at its top, as `regrade-needs.ts` has). Comments say why.
+- [ ] **Step 4: Run, expect PASS:** the command of Step 2; `regrade-reader.spec.ts`, `codex-scan.spec.ts` and the whole
+  kit suite; `cd cli && npm run typecheck`.
+- [ ] **Step 5: Commit** red, then green: `Dial skill eval: regrade-line.ts judges again the line of a several-need row whose cards the fixed grader joins (#5490)`.
+
+### Task B4: README
+
+No behavior; one commit. **Files:** modify `cli/evals/dial-skill/README.md` only.
+
+- **Needless, "Fields"** (the `line_ok` sentence, about line 585): on a case of several decisions (`DECISIONS`) the
+  clean cards' lines are judged once, joined in the order rung, so the line passes when the cards together state the
+  ask; one clean card is judged on its line, as any case's; the rubric is unchanged, so `RUBRIC_SHA` and the audits
+  stand. Rows graded before the fix keep their verdicts unless regraded (`regrade-line.ts`).
+- **"A pass that ran across a grading change"**: a paragraph for `regrade-line.ts`: what it reads and asks (B3), its
+  dry run and its bound, `--apply --spend-cap-usd`, its counts-only output, the `line_regraded` mark, exit codes, and
+  that it runs where the traces are (they are git-ignored and stay on the machine that ran the pass), followed by
+  `flow-rows.ts scrub` and `summarize.ts`.
+- **The relayed family:**
+  - The variant-folder paragraph: `flow-relayed/` holds `v1/` and `v3/`, `flow-relayed-holdout/` holds `v3/` alone,
+    each with the shipped hooks listed in `harness_paths`; `v1` is the hand text the val pass measured and did not
+    ship (design 5.8). Drop the `flow-climb-test` `v<S>`/`v<T>` sentence.
+  - `read-hand` stays described as the read for a hand text against a base; add that no relayed hand text runs on the
+    held-out flow now, and the Codex line is a later pull request after #5468 under design 5.6.
+  - **"The passes"** rewritten, in this order, the opening paragraph on homes, approval, caps and unread logs kept:
+    1. **Val, done** (a200d6801e): v3 and v1 on `flow-relayed --split val`, 64 case-runs each, committed unread; the
+       commands kept, for the record.
+    2. **The family's judge audit, done** (a200d6801e), its command kept; it stands after the fix (its line items are
+       one-card rows, whose judged input did not change).
+    3. **Regrade** (run where the val pass's traces are, the MacbookPro checkout it ran in, on PR B's final kit
+       commit; the dry run first, its counts to Leader01 with the bound; the apply on Leader01's cap):
+       ```sh
+       npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1
+       npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1 --apply --spend-cap-usd <N> > <log passed on>
+       npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-relayed > <log passed on>
+       npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
+       ```
+    4. **Held-out, v3 alone** (the builder Leader01 names, on PR B's final kit commit): `lib/grade.ts` changed, so
+       the flow's first pass stops (exit 2) until a person reviews the harness and runs it with `--approve-harness`.
+       16 cases × 4 reps, 64 case-runs, 48 of them two turns; its counts go to the PO through Leader01, unread.
+       ```sh
+       npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+       npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null
+       ```
+  - Drop step 4 (the locked set) and step 5 (the climb if the hand text fails), and the closing "The hand text ships
+    only if…" line; in its place: no relayed text ships from #5490 (design 5.8); PR B ships the kit fix and these rows.
+- [ ] **Verify:** `git diff --stat` lists `README.md` alone; `grep -n "flow-relayed-holdout/v1\|read-hand evals/dial-skill/flow-relayed \|v<S>\|v<T>" cli/evals/dial-skill/README.md`
+  finds nothing; every command in the new "The passes" names a file that exists at this commit
+  (`ls cli/evals/dial-skill/regrade-line.ts cli/evals/dial-skill/flow-relayed-holdout/v3/SKILL.md`).
+- [ ] **Commit:** `Dial skill eval: the relayed passes after the val read, and regrade-line.ts in the README (#5490)`.
+
+### The passes on the final kit commit (P1-P3)
+
+Not implementer tasks: runs, each by the builder named, on the commit B4 lands, with nothing of the kit changed after
+it. All Claude runs use throwaway homes with `CLAUDE_CONFIG_DIR` the session's profile. Output goes to a log passed on
+unread. Builders read no result.
+
+**P1. The regrade's dry run.** Where the val pass's traces are: the checkout on the MacbookPro that ran a200d6801e's
+pass (Builder04's), brought to the final kit commit by `git fetch` and `git checkout`, never `git clean -x`, which
+would delete the git-ignored `flow-relayed/*/traces/`. From `cli/`:
+`npx tsx evals/dial-skill/regrade-line.ts evals/dial-skill/flow-relayed v3 v1`. It spends nothing and prints counts
+alone. Expected at most 16 rows (`cafe-reopen-needs` and `grant-portal-needs`, 4 reps, two texts) and at most 16
+calls, a bound of at most $0.56. The two or three count lines go to Leader01, with the bound as the cap asked for. A
+`left` count above 0 is reported with its reasons and the apply waits.
+
+**P2. The paid regrade**, on Leader01's cap, by the builder on the same checkout: the three commands of B4's step 3
+after the dry run (`--apply`, scrub, summarize), the log passed on unread. Builder10 then commits
+`flow-relayed/v3/results.jsonl`, `flow-relayed/v1/results.jsonl` and what summarize rewrote, unread:
+`Dial skill eval: flow-relayed's val rows of several-need cases, their line judged again by the fixed grader (#5490)`.
+
+**P3. The held-out pass of v3**, by Builder04 on the same commit: a person reviews the harness diff and starts the
+first run with `--approve-harness` (the flow has no approved sha yet, and `lib/grade.ts` changed since every other
+flow's); then the two commands of B4's step 4 on Leader01's cap `<N>`. The flow lock keeps P2 and P3 apart only within a
+flow; they touch different flows and may run in either order. Builder10 commits the held-out rows and summaries unread:
+`Dial skill eval: flow-relayed-holdout's pass of v3 (#5490)`.
+
+### Verification
+
+- The whole kit suite passes, `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts`, and
+  `cd cli && npm run typecheck` passes, at each of B1-B4.
+- `git diff --stat origin/main -- cli/src` is empty; `git diff origin/main -- cli/evals/dial-skill/lib/judge.ts` is
+  empty (no rubric change).
+- `git diff --stat 1b9aec3060 -- 'cli/evals/dial-skill/flow*'` before P2 lists only `flow-relayed-holdout/`
+  (`v1/` removed, `_state.json`, summaries).
+- P1's dry run printed counts only, and spent nothing (no `judge_usage` change: `git diff --stat` in that checkout
+  shows no row file changed after it).
+- After P2, `regrade-line.ts … v3 v1` (dry run) prints `0 judge calls` and every regraded row as already regraded.
+- After P2 and P3, `state.spec.ts`'s "summarize … is what is committed" passes on both flows.
+- End-to-end checks: none beyond P1-P3; the kit is a local eval, with no backend and no Desktop screen. What PR CI does
+  not run: none for these paths (`python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/grade.ts cli/evals/dial-skill/lib/regradeNeeds.ts cli/evals/dial-skill/regrade-line.ts cli/evals/dial-skill/README.md cli/evals/dial-skill/flow-relayed-holdout/_state.json`
+  prints `{}`). Platforms: macOS only (the runner needs `sandbox-exec`); the code changed is the eval kit.
+
+### Found, not done (for PR B's body)
+
+- Other families' committed rows of several-need cases (`two-decisions` in `flow/`, `veg-box-pauses`,
+  `transactions-csv-export` and `online-renewals` in the holdout flows, the two `lock-*` cases in `flow-climb-test`) keep
+  the line verdicts they were graded with before the fix. `regrade-line.ts` can regrade them where their traces are,
+  on Leader01's word.
+- The Codex climb's own case is checked separately when its round ends. B1 changes `lib/grade.ts`, so every flow's next
+  pass after PR B merges, the Codex climb's next round's included, stops for a person's `--approve-harness`.
+- `summarize.ts read-hand` (`lib/handRead.ts`) has no relayed hand text to read now; it stays for the Codex line
+  under design 5.6.
+
+### Open questions for Leader01
+
+1. **The rubric says "one line".** B1 keeps the rubric text, so `RUBRIC_SHA` and every audit stand, but on a several
+   case the judge now reads two or more lines in one LINE block. Nothing the plan runs measures how the judge reads that
+   (the family's audit holds one-card rows alone). A cheap check, before P2: a by-hand call of the judge on two made-up
+   several asks (no case's text), each with cards that together state it and cards that leave one decision out, 4 calls,
+   cents. Run it, and who runs it, or leave it?
+2. **P2 and P3's caps.** P2's is the dry run's bound (at most $0.56); P3's, v3 alone on the held-out flow, 64
+   case-runs, is Leader01's `<N>`, at most $450 as for any non-climb flow.

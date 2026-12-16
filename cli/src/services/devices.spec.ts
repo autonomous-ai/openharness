@@ -21506,7 +21506,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     await eventually(() => expect(claude.calls).toContain('plugin install harness-device@openharness --scope user'))
     expect(claude.looked).toEqual([claudeHome()])
     expect(logs).toContain('[device] dial setup · codex · set up')
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] dial setup · day \d{4}-\d\d-\d\d · claude set up 0 updated 0 failed 0 left removed 0 · codex set up 1 updated 0 failed 0 left removed 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] dial setup · day \d{4}-\d\d-\d\d · claude set up 0 updated 0 failed 0 left removed 0 current 0 · codex set up 1 updated 0 failed 0 left removed 0 current 0$/))
   })
 
   it('the dial setup is given Orca\'s Claude Code homes and whether the read answered', async () => {

@@ -2096,6 +2096,8 @@ private extension SwarmTabStrip {
   func checkTabKeyboardFocus(_ window: NSWindow, messenger: TitlebarCheckMessenger) throws {
     update(["enabled": true, "activeId": "keyboard-23",
       "tabs": (0..<24).map { ["id": "keyboard-\($0)", "name": "Keyboard \($0)"] }])
+    try checkTitlebar((try? messenger.finishNextReply("select")) == nil && messenger.replies.isEmpty,
+      "Finishing a reply that was never held fails that check by name")
     let tab = tabs[0]
     let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
@@ -2118,7 +2120,7 @@ private extension SwarmTabStrip {
       button.performClick(nil)
       try checkTitlebar(window.firstResponder === button,
         "Typing stays out of the old workspace until the tab action is acknowledged")
-      messenger.finishNextReply()
+      try messenger.finishNextReply(button === buttons[0] ? "select" : "close")
       try checkTitlebar(window.firstResponder === window.contentInput,
         "Activating a tab action returns the next key to Flutter content")
       try window.checkContentCommand()
@@ -2134,7 +2136,7 @@ private extension SwarmTabStrip {
     try checkTitlebar(window.makeFirstResponder(buttons[0]), "Rename starts from an actual focused control")
     let rename = tab.menu!.items.first!
     NSApp.sendAction(rename.action!, to: rename.target, from: rename)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("rename")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "rename",
       "Renaming gives the Flutter form native keyboard ownership")
     let stale = tab
@@ -2147,15 +2149,19 @@ private extension SwarmTabStrip {
     try checkTitlebar(newButton.hasKeyboardFocus && newButton.renderedPixels() != unfocusedNew,
       "Keyboard focus gives the new-tab symbol the same bold emphasis as hover")
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "new",
       "New Tab returns keyboard ownership to the workspace")
+    // Without the gate the slot waits for the real pointer to leave this hidden window's status bar, which on a
+    // shared Mac can rest there: the click then sends nothing (#5564). Every other daemon check sets it too.
+    daemonMayAppear = { true }
+    defer { daemonMayAppear = nil }
     updateDaemon(["visible": true, "glyph": "\\_O_/"])
     try checkTitlebar(window.makeFirstResponder(daemonButton), "The daemon accepts keyboard focus")
     daemonButton.performClick(nil)
     try checkTitlebar(window.firstResponder === daemonButton,
       "Daemon activation waits for the Flutter panel before releasing keyboard focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("daemon")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "daemon",
       "The daemon panel receives the next keystroke")
     let beforeLook = messenger.calls.count, pendingReplies = messenger.replies.count
@@ -2172,18 +2178,18 @@ private extension SwarmTabStrip {
     current.performClick(nil)
     window.makeFirstResponder(newButton)
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === newButton,
       "A delayed tab reply cannot steal focus from a newer search action")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The search button hands the next keystroke to the shared Flutter picker")
     window.makeFirstResponder(current)
     current.performClick(nil)
     current.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === current, "An older tab action cannot release a newer action's focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The latest acknowledged tab action restores content focus")
     messenger.holdReplies = false
@@ -2290,9 +2296,18 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   var calls: [FlutterMethodCall] = []
   private var handlers: [String: FlutterBinaryMessageHandler] = [:]
   var holdReplies = false
-  var replies: [FlutterBinaryReply] = []
-  func finishNextReply() {
-    replies.removeFirst()(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
+  private(set) var replies: [(method: String, reply: FlutterBinaryReply)] = []
+  /// Answers the oldest held reply, which must be the one to `method`. A step whose action sent nothing, or sent
+  /// something else, fails by name instead of ending the whole check (#5564).
+  func finishNextReply(_ method: String) throws {
+    guard let next = replies.first else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (none is)")
+    }
+    guard next.method == method else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (the next answers \(next.method))")
+    }
+    replies.removeFirst()
+    next.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
   }
   func send(onChannel channel: String, message: Data?) {
     if let message { calls.append(FlutterStandardMethodCodec.sharedInstance().decodeMethodCall(message)) }
@@ -2300,7 +2315,7 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
     send(onChannel: channel, message: message)
     if let callback {
-      if holdReplies { replies.append(callback) }
+      if holdReplies { replies.append((calls.last?.method ?? "", callback)) }
       else { callback(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil)) }
     }
   }
@@ -2872,7 +2887,7 @@ private extension SwarmTitlebar {
     window.makeFirstResponder(editor)
     messenger.holdReplies = true
     sendTabAction("new", arguments: nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === editor,
       "An acknowledged menu action preserves an already focused content editor")
     messenger.holdReplies = false

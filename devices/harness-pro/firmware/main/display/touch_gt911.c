@@ -17,6 +17,8 @@
 
 #include "board_i2c.h"
 #include "board_pins.h"
+#include "gt911.h"
+#include "touch_edge.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -55,7 +57,7 @@ static void reset_into_primary_address(void)
     gpio_config(&in);
 }
 
-bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, bool quiet)
+bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool quiet)
 {
     reset_into_primary_address();
 
@@ -94,7 +96,23 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, bool quiet)
         return false;
     }
 
-    ESP_LOGI(TAG, "GT911 @ 0x%02X · %dx%d", addr, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    /* The config's version, its first byte, says whether the edge table was measured on this chip's config
+     * (touch_edge.h, #5567). A chip that answers the probe but not this read is not up: the caller retries. */
+    const uint8_t config_reg[2] = { 0x80, 0x47 };
+    uint8_t config = 0;
+    if (i2c_master_transmit_receive(dev, config_reg, sizeof config_reg, &config, 1, GT911_I2C_TIMEOUT_MS) != ESP_OK) {
+        i2c_master_bus_rm_device(dev);
+        if (!quiet) ESP_LOGW(TAG, "GT911 config could not be read — touch disabled");
+        return false;
+    }
+    static bool s_told;   // a module of another config is named once a boot, not at every reopen
+    if (config != TOUCH_EDGE_CONFIG && !s_told) {
+        s_told = true;
+        ESP_LOGW(TAG, "GT911 config v0x%02X, not v0x%02X: its edges are not corrected", config, TOUCH_EDGE_CONFIG);
+    }
+
+    ESP_LOGI(TAG, "GT911 @ 0x%02X · %dx%d · config v0x%02X", addr, BSP_LCD_H_RES, BSP_LCD_V_RES, config);
     *out_dev = dev;
+    *out_config = config;
     return true;
 }

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
-import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type DialSetupCount, type Read } from '../devices/dialSkillFiles.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { createDialPluginSetup, type DialPluginSetupDeps } from './dialPluginSetup.js'
 
@@ -124,7 +124,7 @@ function rig(claude: ReturnType<typeof fakeClaude> | null = fakeClaude(), over: 
     /** dial-skill.json's list, which `harness device claude enable` writes. */
     command: { homes: [] } as Read<{ homes: string[] }>,
   }
-  const counted: Array<[SetupCount] | [SetupCount, string]> = []
+  const counted: Array<[DialSetupCount] | [DialSetupCount, string]> = []
   const setup = createDialPluginSetup({
     platform: 'darwin',
     version: '0.6.59',
@@ -286,6 +286,7 @@ describe('createDialPluginSetup', () => {
     expect(state.lookups).toBe(1)
   })
 
+  // The first setup leaves it at whatever version it is, so it says nothing of whether a CLI release moved it (#5562).
   it('a plugin already on at the first setup is recorded and counts nothing', async () => {
     const claude = fakeClaude({ installed: entry('16a92abfab3f') })
     const { setup, state, counted } = rig(claude)
@@ -338,13 +339,14 @@ describe('createDialPluginSetup', () => {
     expect(claude.calls).toHaveLength(before)
   })
 
-  it('a plugin already current is recorded and counts nothing', async () => {
+  // Counted beside updated, so the day's tally tells a CLI release that moved the plugin from one that did not (#5562).
+  it('a plugin already current is recorded and counts current', async () => {
     const claude = fakeClaude({ installed: entry('16a92abfab3f'), pulled: '16a92abfab3f' })
     const { setup, state, counted } = rig(claude)
     state.recorded = '0.6.58'
     expect(await setup.pass()).toBe(false)
     expect(state.recorded).toBe('0.6.59')
-    expect(counted).toEqual([])
+    expect(counted).toEqual([['current']])
   })
 
   it('after a CLI update an uninstalled plugin is left removed, and asked no more', async () => {

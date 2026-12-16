@@ -1299,6 +1299,14 @@ describe('a flow with test alone', () => {
     expect(writeSummaries(only).headline).toMatch(/^crowd: v9 test /)
   })
 
+  // Every text of a held-out pass runs its test split alone: those runs are its aggregate, as train and val are a climb's.
+  it("fills metrics.md's aggregate row from its test runs", () => {
+    results()
+    writeSummaries(only)
+    expect(readFileSync(join(only, 'metrics.md'), 'utf8')).toContain(
+      '| v9 | crowd | 75% | 50% | 75% | 100% | 75% | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |\n<!-- /aggregate -->')
+  })
+
   // As flow-holdout/v9/ is before its first pass.
   it('writes a v9 folder that has no rows yet', () => {
     const text = ['SKILL.md', 'hooks.json', 'harness-answers.json']
@@ -1346,6 +1354,12 @@ describe('a Codex flow with test alone', () => {
 
   it('headlines v9 on test', () => {
     expect(writeSummaries(only).headline).toMatch(/^crowd: v9 test /)
+  })
+
+  it("fills metrics.md's aggregate row from its test runs", () => {
+    writeSummaries(only)
+    expect(readFileSync(join(only, 'metrics.md'), 'utf8')).toContain(
+      '| v9 | crowd | 50% | 100% | 100% | 100% | 50% | 0/0, not measured 1 | 0/0, not measured 3 | 0 (n/a) | n/a | 0 | 0 | 0 |  |\n<!-- /aggregate -->')
   })
 })
 

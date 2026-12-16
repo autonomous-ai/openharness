@@ -9,5 +9,14 @@
   "homepage": "https://harness.autonomous.ai/agents",
   "repository": "https://github.com/autonomous-ai/openharness",
   "license": "MIT",
-  "keywords": ["agents", "parallel", "codex", "claude-code", "orchestration", "tmux", "mcp"]
+  "keywords": [
+    "agents",
+    "parallel",
+    "codex",
+    "claude-code",
+    "orchestration",
+    "tmux",
+    "mcp"
+  ],
+  "version": "0.0.0+d8d7ef56"
 }

@@ -1,6 +1,6 @@
-// The rest screen (#5465): what a timed wake shows while no Needs you card is open. The clock (24-hour), the date and
-// how many agents work, nothing else: no clock before the daemon's clock frame has set the time, counts only (no agent's
-// name or words), no hits.
+// The rest screen (#5465, #5553): what the glass shows 10 min unchanged while no Needs you card is open. The clock
+// (24-hour), the date and how many agents work, nothing else: no clock before the daemon's clock frame has set the
+// time, counts only (no agent's name or words), no hits.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
