@@ -343,8 +343,9 @@ const ATTACH_ECHO_MS = 2_000
 const FAILED_KEPT = 64
 /** herdr's panes with no session whose shell is asked or known at once (placeInHerdr): a bound on what one herdr costs. */
 const HERDR_SHELLS_MAX = 16
-/** The person is with an outside agent whose own prompt came at most this long ago: read for its ordinary turn end alone
- *  (rule:present), never for a need (Ken, 2026-12-15, #5489). */
+/** The person is with an outside agent whose own prompt came at most this long ago: read for its ordinary turn end
+ *  (rule:present) and for whether a ring's clear was the person's (the ring counts), never to quiet a need (Ken,
+ *  2026-12-15, #5489). */
 const PRESENT_MS = 120_000
 /** The outside agents whose person's last prompt is kept: a bound on the ids hooks name, as a session a Harness agent
  *  holds is on no outside row and never goes as it leaves. */
@@ -1924,8 +1925,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── whether the person is with an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) ────────────
   //
-  // Read for an outside agent's ordinary turn end alone (rule:present), never for a need (Ken, 2026-12-15, #5489). Read
-  // from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
+  // Read for an outside agent's ordinary turn end (rule:present) and for whether a ring's clear was the person's (the ring
+  // counts), never to quiet a need (Ken, 2026-12-15, #5489). Read from what the devices already hold, with no wait.
+  // Anything unknown is not present, and rings as before.
   /** Each outside agent's last prompt by the person, or by the dial for them, on the monotonic clock, oldest first. */
   const prompted = new Map<string, number>()
   /** At most PRESENT_MS before [now], and not after it. */
