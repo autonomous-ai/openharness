@@ -10353,6 +10353,21 @@ describe('ObservedSource and the approved command\'s process', () => {
     expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
   })
 
+  it('a process started in the second a prompt is asked, before it, is no answer to that prompt', async () => {
+    const w = await waiting()
+    // The first approval's process, started in the second of the check that ends its wait.
+    const first = { ...approved(w), started: sec(w.clock.t + 3_000) }
+    w.table.push(first)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    // The same words asked again half a second on: `ps` gives that process the start of the second, before this prompt.
+    w.clock.t += 500
+    w.src.ingest(asked())
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
+  })
+
   it('a session that comes to its process while the table is read stops the clear', async () => {
     const w = await waiting()
     const release = holdRead(w, approved(w))
