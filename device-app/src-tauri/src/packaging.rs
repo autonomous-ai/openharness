@@ -70,9 +70,14 @@ fn windows_shows_autonomous_inc_as_the_publisher() {
 fn the_windows_installer_hooks_write_out_the_apps_own_names() {
     let hooks = file("windows/installer-hooks.nsh");
     let identifier = config("tauri.conf.json")["identifier"].as_str().unwrap().to_string();
-    assert!(hooks.contains(&format!("!define HARNESS_BUNDLE_ID \"{identifier}\"\n")));
-    assert!(hooks.contains(&format!("!define HARNESS_EXE \"{}.exe\"\n", env!("CARGO_PKG_NAME"))));
-    assert!(hooks.contains(&format!("!define HARNESS_ASIDE \"{}\"\n", crate::update::MOVED_ASIDE)));
+    // Whole lines, so a Windows checkout's CRLF reads the same.
+    for define in [
+        format!("!define HARNESS_BUNDLE_ID \"{identifier}\""),
+        format!("!define HARNESS_EXE \"{}.exe\"", env!("CARGO_PKG_NAME")),
+        format!("!define HARNESS_ASIDE \"{}\"", crate::update::MOVED_ASIDE),
+    ] {
+        assert!(hooks.lines().any(|line| line == define), "{define}");
+    }
     for tauris in ["${MAINBINARYNAME}", "${BUNDLEID}"] {
         assert!(!hooks.contains(tauris), "{tauris}");
     }
