@@ -547,7 +547,9 @@ describe('regrade-line', () => {
   it('a variant named twice is a usage error: exit 2, nothing asked or written', async () => {
     put('base', arm())
     const before = fileOf('base')
-    for (const args of [[flow, 'base', 'base'], [flow, 'base', 'base', '--apply', '--spend-cap-usd', '1']]) {
+    // The same folder by another spelling is the same variant, its rows as surely billed twice.
+    for (const args of [[flow, 'base', 'base'], [flow, 'base', 'base', '--apply', '--spend-cap-usd', '1'], [flow, 'base', 'base/'],
+      [flow, './base', 'base', '--apply', '--spend-cap-usd', '1'], [flow, 'base/.', 'base//']]) {
       const { code, err, made } = await run(args)
       expect(code, args.join(' ')).toBe(2)
       expect(err, args.join(' ')).toEqual(['base is named twice: each variant is regraded once'])
