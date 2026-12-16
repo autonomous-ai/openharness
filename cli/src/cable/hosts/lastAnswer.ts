@@ -97,7 +97,7 @@ export function readLastAnswer(engine: AnswerEngine, path: string, opts: LastAns
  * on beside the next.
  */
 async function newestMark<T>(
-  real: string, opts: LastAnswerOptions, late: () => boolean, mark: (line: string) => T | null,
+  real: string, opts: LastAnswerOptions, late: () => boolean, mark: (line: string, offset: number) => T | null,
 ): Promise<T | null | 'unread'> {
   const { size } = await transcriptStat(real)
   const past = (offset: number): boolean => late() || size - offset > opts.maxBytes
@@ -105,7 +105,7 @@ async function newestMark<T>(
   // A record longer than the bound is never held whole: the walk passes over it, and its start, past the bound, ends it.
   const whole = await (opts.walk ?? scanRecordsBackward)(real, size, (record, offset) => {
     if (past(offset)) return true
-    word = mark(record.toString('utf8'))
+    word = mark(record.toString('utf8'), offset)
     return word !== null
   }, opts.maxBytes, past)
   // A file that shrank under the walk mixes two versions of it.
@@ -124,20 +124,34 @@ export function readTurnOpen(engine: keyof typeof TURN_MARK, path: string, opts:
   })
 }
 
+/** A Codex turn's failed end: its words, and the turn they end, by which its reader tells one failure from the next. */
+export interface CodexFailure {
+  failure: string
+  /** The `turn_id` its `task_complete` names (normalizer.ts codexTaskError), else that record's byte offset in the
+   *  rollout, which only grows. */
+  turn: string | number
+}
+
+/** The turn a Codex `task_complete` [line] names, already parsed once by codexTaskError, or null when it names none. */
+function codexTurnId(line: string): string | null {
+  const id = (JSON.parse(line) as { payload?: { turn_id?: unknown } }).payload?.turn_id
+  return typeof id === 'string' && id !== '' ? id : null
+}
+
 /**
  * The error a Codex rollout's newest task boundary ended on: a `task_complete` that carries one, as the core reads it in
- * a Harness pane (codexTaskError). Null when that boundary carries none (a clean end, an abort, a new task's start) or no
- * boundary lies within [opts.maxBytes]; any doubt says why (TurnUnread), as readTurnOpen does. The words come tagged, as
- * Codex's own may be a doubt's word. A reader of its own because the owner's busy read of the same rollout gives a yes or
- * no alone: a turn that failed reads there as one that ended.
+ * a Harness pane (codexTaskError), with the turn it ended. Null when that boundary carries none (a clean end, an abort,
+ * a new task's start) or no boundary lies within [opts.maxBytes]; any doubt says why (TurnUnread), as readTurnOpen does.
+ * The words come tagged, as Codex's own may be a doubt's word. A reader of its own because the owner's busy read of the
+ * same rollout gives a yes or no alone: a turn that failed reads there as one that ended.
  */
-export function readCodexFailure(path: string, opts: LastAnswerOptions): Promise<{ failure: string } | null | TurnUnread> {
-  return judged<{ failure: string } | null | TurnUnread>(path, opts, (why) => why, async (real, late) => {
+export function readCodexFailure(path: string, opts: LastAnswerOptions): Promise<CodexFailure | null | TurnUnread> {
+  return judged<CodexFailure | null | TurnUnread>(path, opts, (why) => why, async (real, late) => {
     // Every boundary is a word, so the newest one decides; one with no error is false (no failure).
-    const failure = await newestMark(real, opts, late, (line) => {
+    const failure = await newestMark<CodexFailure | false>(real, opts, late, (line, offset) => {
       if (codexTaskBoundary(line) === null) return null
       const error = codexTaskError(line)
-      return error === null ? false : { failure: error }
+      return error === null ? false : { failure: error, turn: codexTurnId(line) ?? offset }
     })
     return failure === 'unread' ? failure : failure || null
   })

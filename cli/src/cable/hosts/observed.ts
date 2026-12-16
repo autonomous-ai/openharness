@@ -26,7 +26,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
-import { answerEngine, type AnswerEngine, type TurnUnread } from './lastAnswer.js'
+import { answerEngine, type AnswerEngine, type CodexFailure, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -166,7 +166,7 @@ export interface ObservedDeps {
   turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
   /** Codex's failure on its rollout's newest task end (lastAnswer.ts readCodexFailure), or why it could not tell: read once
    *  as its owner reads a Codex turn over, as Codex runs no Stop for a turn that fails (#5547). Absent, no failure is read. */
-  turnFailure?(path: string): Promise<{ failure: string } | null | TurnUnread>
+  turnFailure?(path: string): Promise<CodexFailure | null | TurnUnread>
   /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
   stopped?(agent: HostAgent): void
   /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
@@ -449,6 +449,9 @@ interface Entry {
   /** The error its Codex rollout ended its turn on (checkOnce), masked, then cut to QUOTA_TEXT_MAX characters and `…`, in
    *  memory only, until its next turn-start or session-end: never logged, counted or put on the agent. */
   failure?: string
+  /** The turn of the last failure its rollout told (CodexFailure.turn), in memory, gone with the entry: the same failed
+   *  end read again, as the next turn's start comes before Codex writes its own, is no new failure to ring (#5547). */
+  toldFailure?: string | number
   endAt?: number
   /** Its Stop, waiting out the grace before it is told as done and its answer is read, or waiting for its report, or
    *  held for the turn a yes keeps going (secondLook). */
@@ -3000,16 +3003,18 @@ export class ObservedSource implements HostSource {
       if (!still()) continue
       const now = this.deps.now()
       e.agent.lastActivityAt = now
-      if (failure) {
+      if (failure && failure.turn !== e.toldFailure) {
         // Ended as a turn-error ends one: no answer to read, nothing told as done. Masked whole before the cut: a key the
         // cut fell in would match no shape. Cut by character, never inside a `[secret]`.
-        e.failure = cutMasked(maskSecrets(failure).text, QUOTA_TEXT_MAX + 1, '…')
+        e.toldFailure = failure.turn
+        e.failure = cutMasked(maskSecrets(failure.failure).text, QUOTA_TEXT_MAX + 1, '…')
         e.turnUnderWay = undefined
         this.setState(e, 'error', now)
         this.emit()
         continue
       }
-      // Only an older Codex, which sends no Stop, is told done here.
+      // A failure told already is the last turn's: this one ends as one with none. Only an older Codex, which sends no
+      // Stop, is told done here.
       if (e.agent.engine === 'claude' || e.sentStop) {
         // Stopped with Esc: no answer, nothing to tell as done.
         this.setState(e, 'idle', now)
@@ -3023,9 +3028,9 @@ export class ObservedSource implements HostSource {
     }
   }
 
-  /** The error a Codex turn its owner read over ended on, by its rollout; null for none, or for a read that could not
-   *  tell, which ends the turn as one with none and says why in fixed words. */
-  private async failureRead(e: Entry): Promise<string | null> {
+  /** The error a Codex turn its owner read over ended on, by its rollout, with its turn; null for none, or for a read that
+   *  could not tell, which ends the turn as one with none and says why in fixed words. */
+  private async failureRead(e: Entry): Promise<CodexFailure | null> {
     if (e.agent.engine !== 'codex' || !e.transcriptPath || !this.deps.turnFailure) return null
     const read = await this.deps.turnFailure(e.transcriptPath).catch((): TurnUnread => 'unread')
     if (typeof read === 'string') {
@@ -3033,7 +3038,7 @@ export class ObservedSource implements HostSource {
       this.deps.log(`[observed] turn failure · not read · ${read}`)
       return null
     }
-    return read?.failure ?? null
+    return read
   }
 
   /**

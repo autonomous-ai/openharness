@@ -168,6 +168,10 @@ Checked against `main` once #5545 merged (#5560):
   waiting (`diedMidTurn`), and its last read takes `task_complete` as the turn's end. A failed turn read as `error` is
   neither, so quitting Codex at its prompt afterwards makes no Stopped row. Part 2 also clears `turnUnderWay` at the
   rollout's error, as `turn-error` does.
+- **One ring a failure.** The next turn's start may come before Codex writes its own `task_started` past the 2 s settle,
+  so the owner reads idle on the last turn's failed end: `readCodexFailure` gives that end's turn (`task_complete`'s
+  `turn_id`, else its byte offset), the source keeps the last one it told per agent in memory, and the same one read
+  again ends the turn as before Part 2 (idle after a Stop, else done), with no ring and no failure kept.
 - **Accepted:** a Codex that exits before the 3 s check reads its failure (`codex exec`, or a quit within those
   seconds) rings neither, as today: its process is gone before its end is read.
 

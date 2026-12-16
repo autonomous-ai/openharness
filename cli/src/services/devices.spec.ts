@@ -281,9 +281,10 @@ const readers = vi.hoisted(() => ({
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
   /** The error each Codex rollout's newest task boundary ended on, by its path: none unless a spec gives one. */
   failures: new Map<string, string>(),
-  failure: vi.fn(async (path: string): Promise<{ failure: string } | null> => {
+  failure: vi.fn(async (path: string): Promise<{ failure: string; turn: string } | null> => {
     const failure = readers.failures.get(path)
-    return failure === undefined ? null : { failure }
+    // Each rollout's failed end is of one turn, as Codex names it on its task_complete.
+    return failure === undefined ? null : { failure, turn: 'turn-1' }
   }),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
