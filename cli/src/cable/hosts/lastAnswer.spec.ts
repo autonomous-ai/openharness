@@ -274,7 +274,13 @@ describe('readCodexFailure', () => {
     ['a usage limit', USAGE, 'usage_limit_exceeded'],
   ])('a turn that ended on %s: its message', async (_name, message, kind) => {
     const f = write('r.jsonl', [event('task_started'), failed(message, kind), event('token_count')])
-    expect(await readCodexFailure(f, failureOpts())).toBe(message)
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message })
+  })
+
+  // Its words come tagged, so a failure whose words are a doubt's word is still that failure.
+  it.each(['outside', 'unread', 'late'])('a turn that ended on the words %s: those words', async (message) => {
+    const f = write('r.jsonl', [event('task_started'), failed(message, 'other')])
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message })
   })
 
   it('a clean end, an abort, and a new turn\'s start after a failure: null', async () => {

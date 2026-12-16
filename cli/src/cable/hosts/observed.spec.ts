@@ -992,7 +992,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
   })
 
   it('a Codex whose rollout told its turn failed, then gone with its place alive: no stop told, its transcript not read again (#5547)', async () => {
-    const turnFailure = vi.fn(async (_path: string): Promise<string | null | TurnUnread> => 'Selected model is at capacity. Please try a different model.')
+    const turnFailure = vi.fn(async (_path: string): Promise<{ failure: string } | null | TurnUnread> => ({ failure: 'Selected model is at capacity. Please try a different model.' }))
     const s = midTurn({ engine: 'codex', deps: { turnFailure } })
     s.open.set('s1', 'terminal')
     s.owners.set('s1', { pid: 100, engine: 'codex' })
@@ -1410,8 +1410,12 @@ describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)', 
 
   /** Codex session c1, open in a terminal by pid 100, its turn under way past its settle, its owner reading idle. */
   function ending({ engine = 'codex' }: { engine?: 'codex' | 'claude' } = {}) {
-    const failures = new Map<string, string | null | TurnUnread>()
-    const turnFailure = vi.fn(async (path: string): Promise<string | null | TurnUnread> => failures.get(path) ?? null)
+    /** The words each rollout's newest task end failed on: none unless a spec gives them. */
+    const failures = new Map<string, string>()
+    const turnFailure = vi.fn(async (path: string): Promise<{ failure: string } | null | TurnUnread> => {
+      const failure = failures.get(path)
+      return failure === undefined ? null : { failure }
+    })
     const lastAnswer = vi.fn(async (_engine: string, _path: string): Promise<string | undefined> => 'Codex says hi')
     const t = setup({ turnFailure, lastAnswer })
     const hook = (event: ObservedHookEvent['event']): void => {
@@ -1431,7 +1435,7 @@ describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)', 
     const asked = new Promise<void>((called) => {
       s.turnFailure.mockImplementationOnce(() => {
         called()
-        return new Promise((resolve) => { read = resolve })
+        return new Promise((resolve) => { read = (failure) => { resolve(failure === null ? null : { failure }) } })
       })
     })
     return { asked, read: (failure) => { read(failure) } }
@@ -1471,12 +1475,21 @@ describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)', 
 
   it('a read that cannot tell ends it as today and says why in fixed words', async () => {
     const s = ending()
-    s.failures.set(ROLLOUT, 'late')
+    s.turnFailure.mockResolvedValueOnce('late')
     await s.src.checkWorking()
     expect(s.src.list()[0]).toMatchObject({ state: 'done', lastAnswer: 'Codex says hi' })
     expect(s.src.failureOf(id)).toBeUndefined()
     expect(s.logs).toContain('[observed] turn failure · not read · late')
     expect(s.logs.filter((l) => l.includes(ROLLOUT))).toEqual([])
+  })
+
+  it('a failure whose words are a doubt\'s word is that failure', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, 'unread')
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('error')
+    expect(s.src.failureOf(id)).toBe('unread')
+    expect(s.logs).toEqual([])
   })
 
   it('a read that fails ends it as today, unread', async () => {
