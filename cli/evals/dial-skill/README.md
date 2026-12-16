@@ -657,7 +657,8 @@ further or written. It rebuilds each row's rings as `regrade-needs.ts` does, by 
 and every other verdict are read back from the row, unbilled. Every row is graded first with no judge, so a verdict a
 row lacks, a missing variant or a bound over the cap stops it before anything is asked or written. The dry run prints
 what its calls may cost at most (`JUDGE_RESERVE_USD` a call); `--apply` needs a `--spend-cap-usd` at or above that bound,
-holds the flow's lock, and writes each row as soon as it is judged, so a stop keeps what the rows before it were billed.
+holds the lock a Codex or `--mode` pass holds (a Claude pass without `--mode` takes none, so run it with no pass in the
+flow), and writes each row as soon as it is judged, so a stop keeps what the rows before it were billed.
 A row it judges gets its new `line_ok`, `score` and `explanation.line_ok`, the call's usage added to `judge_usage`, and
 `line_regraded` (the grader's `GRADE_SHA`, when, and what the pass gave `line_ok` and `score`, kept through later
 regrades); a row so marked by the same grader is not asked again. A row B1's grader marked (`B1_GRADE_SHA`, which held

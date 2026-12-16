@@ -158,8 +158,9 @@ const HIT_OTHERWISE = 'hit read otherwise: its run needs a rerun'
  *  regrade does it: the joined line is a new input, so its verdict is the judge's to give, while a one-card line, the
  *  answer and every other verdict are read back from the row, unbilled. Every row is graded first with no judge, so a
  *  verdict a row lacks, a missing arm, or calls whose bound is over `capUsd` stop it before anything is asked or
- *  written. With apply, under the lock a pass holds its flow by, each row is written as soon as it is judged, so a stop
- *  keeps what the rows before it were billed; a judge call that still fails after its retries stops it there
+ *  written. With apply, under the lock a Codex or --mode pass holds its flow by (a Claude pass without --mode takes none,
+ *  so none may run in the flow), each row is written as soon as it is judged, so a stop keeps what the rows before it
+ *  were billed; a judge call that still fails after its retries stops it there
  *  (`stopped`), that row as it was, for a run again to regrade. A row this grader regraded is not asked again, nor one
  *  B1's grader regraded where this grader joins the same cards (joinedByB1). */
 export async function regradeLines(flow: string, variants: string[], o: { apply: boolean; at: string; judge?: Judge; capUsd?: number }): Promise<LineRegrade> {
