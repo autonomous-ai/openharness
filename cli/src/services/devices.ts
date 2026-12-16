@@ -662,6 +662,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rung = (run: (rings: RingCounts) => void): void => part.call('dialUsage', () => run(ringCounts))
   /** A Harness agent's question, as the dial's wait on the person: by its request, as an agent can hold two. */
   const questionWait = (agentId: string, requestId: string): string => `question:${agentId}:${requestId}`
+  /** It rang a dial: another computer's or a cloud agent's from afar, the person's while its tile is in front. */
+  const questionRang = (agentId: string, requestId: string): void => rung((rings) =>
+    rings.waitRang(questionWait(agentId, requestId), agentId, ringRemote(agentId) ? 'remote' : 'harness', alreadyOnScreen(agentId)))
   /** Its question closed, for the ring counts: whose answer closed it only the core knows, the person's while its tile is on
    *  the window in front, as at a turn start (decided question 1). */
   const questionCloseRung = (agentId: string, requestId: string): void => rung((rings) => {
@@ -4162,7 +4165,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agentId, requestId, dialog } = question
       questionsOpen.set(agentId, requestId)
       const said = needs.pane(agentId, requestId, dialogLine(dialog), 'dialog')
-      if (said === 'rang' && cable.wantsNeeds()) count((usage) => usage.needsDialog(dialog))
+      // A wait on the person in a Harness pane, rung as its question is.
+      if (said === 'rang' && cable.wantsNeeds()) {
+        count((usage) => usage.needsDialog(dialog))
+        questionRang(agentId, requestId)
+      }
       cableHost.harness.noteCard(agentId, 'question')
       log(`[device] dialog · ${dialog} · ${said}`)
       needsChanged()
@@ -4170,7 +4177,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2).
     if (question && cable.isConnected && !questionWaits.get(question.agentId)?.has(question.requestId)) {
-      rung((rings) => rings.waitRang(questionWait(question.agentId, question.requestId), question.agentId, ringRemote(question.agentId) ? 'remote' : 'harness', alreadyOnScreen(question.agentId)))
+      questionRang(question.agentId, question.requestId)
     }
     if (question) { questionsOpen.set(question.agentId, question.requestId); paneAsked(question.agentId, question.requestId, question.questions); questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
