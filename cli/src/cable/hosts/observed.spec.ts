@@ -10387,6 +10387,29 @@ describe('ObservedSource and the approved command\'s process', () => {
     expect(w.agent().state).toBe('working')
   })
 
+  // The mark is of the prompts open together: once they are over, the session's next prompt alone clears by process.
+  it.each([
+    ['its transcript', async (w: Waiting) => { w.stamps.set('/t/s.jsonl', w.clock.t + 2_000); await w.check() }],
+    ['a turn start', (w: Waiting) => { w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' })) }],
+    ['the session\'s end and its resume', (w: Waiting) => {
+      w.src.ingest(w.ev('session-end'))
+      w.src.ingest(w.ev('session-start', { transcriptPath: '/t/s.jsonl' }))
+      w.src.ingest(w.ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
+    }],
+  ] as Array<[string, (w: Waiting) => unknown]>)('prompts asked together, ended by %s: the next prompt alone clears by process', async (_, end) => {
+    const w = await waiting()
+    w.clock.t += 1_000
+    w.src.ingest(asked())
+    await end(w)
+    expect(w.agent().state).not.toBe('needs-you')
+    w.clock.t += 1_000
+    w.src.ingest(asked())
+    w.table.push({ ...approved(w), started: sec(w.clock.t) + 1_000 })
+    await w.check()
+    expect(w.agent().state).toBe('working')
+    expect(w.src.takeCleared(w.agent().id)).toBe('process')
+  })
+
   it('a session that comes to its process while the table is read stops the clear', async () => {
     const w = await waiting()
     const release = holdRead(w, approved(w))
