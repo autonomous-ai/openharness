@@ -16,6 +16,8 @@ import { paneModal, questionPane, screen } from './screen.js'
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/async-question-${name}.txt`, import.meta.url), 'utf8')
 /** A capture with its escapes stripped, as the reader reads it: an edit to its words then meets no escape mid-line. */
 const plain = (name: string) => stripAnsi(fixture(name))
+/** Plain, with no line's trailing spaces, as the reader reads it: an edit can then anchor on a line's end. */
+const bare = (name: string) => plain(name).split('\n').map((row) => row.trimEnd()).join('\n')
 const CAPTURES = readdirSync(new URL('./__fixtures__/', import.meta.url))
   .flatMap((file) => /^async-question-(.+)\.txt$/.exec(file)?.[1] ?? [])
   .sort()
@@ -173,6 +175,27 @@ describe('a question queued while Codex works (#5520)', () => {
 
   it('reads nothing when a line no capture shows sits in the block', () => {
     expect(readQueued(plain('queued-0.175.0-100x30').replace('? 1 question', '? 1 question, maybe'))).toBeUndefined()
+  })
+
+  // Inside the opened view and under either header, every line is one the captures show, each header once.
+  it.each([
+    ['a line between the view\'s title and its rows', 'opened-0.175.0-100x30', (c: string) => c.replace(`  ${DB}\n`, `  ${DB}\n\n  Pick one\n`)],
+    ['a line over the view\'s title', 'opened-0.175.0-100x30', (c: string) => c.replace(`  ${DB}\n`, `  Pick one\n\n  ${DB}\n`)],
+    ['a line among the view\'s rows', 'opened-0.175.0-100x30', (c: string) => c.replace('2. SQLite', '2. SQLite\n  Pick one')],
+    ['a line between the view\'s rows and its footer', 'opened-0.175.0-100x30', (c: string) => c.replace('4. Other', '4. Other\n\n  Pick one')],
+    ['`k of N` apart from its title', 'opened-1-of-2-0.175.0-100x30', (c: string) => c.replace(/( {2}1 of 2)\n/, '$1\n\n')],
+    ['the rows numbered from 2', 'opened-0.175.0-100x30', (c: string) => c.replace('› 1. Postgres', '› 2. Postgres')],
+    ['the submitted header worded otherwise', 'answered-0.175.0-100x30', (c: string) => c.replace('and send immediately)', 'and send it now)')],
+    ['a line wrapped under the submitted header past its end', 'answered-0.175.0-80x24', (c: string) => c.replace('  immediately)\n', '  immediately)\n  and more\n')],
+    ['the queued header twice', 'queued-0.175.0-100x30', (c: string) => c.replace('• Queued follow-up inputs\n', '• Queued follow-up inputs\n• Queued follow-up inputs\n')],
+    ['the submitted header twice', 'answered-0.175.0-100x30', (c: string) => c.replace(/(• Messages to be submitted[^\n]*\n)/, '$1$1')],
+    ['the submitted header under the queued one', 'back-to-queued-line-0.175.0-100x30', (c: string) => c
+      .replace(/(• Messages to be submitted[^\n]*\n(?:.*\n)*?)(• Queued follow-up inputs\n(?:.*\n)*?)(\n─)/, '$2$1$3')],
+    ['the queued line twice', 'queued-0.175.0-100x30', (c: string) => c.replace(/( {2}\? 1 question\n {4}⇧← to answer\n)/, '$1$1')],
+  ])('reads nothing with %s', (_name, name, edit) => {
+    const capture = edit(bare(name))
+    expect(capture).not.toBe(bare(name))
+    expect(readQueued(capture)).toBeUndefined()
   })
 
   describe('a title the pane wraps (Review Focus 3)', () => {
