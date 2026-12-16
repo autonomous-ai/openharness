@@ -169,10 +169,7 @@ void main() {
           const CustomSemanticsAction(label: 'Cancel'),
         ),
       );
-      node.owner!.performAction(
-        node.id,
-        SemanticsAction.dismiss,
-      );
+      node.owner!.performAction(node.id, SemanticsAction.dismiss);
       expect(cancelled, 2);
       handle.dispose();
     },

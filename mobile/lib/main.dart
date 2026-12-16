@@ -34,8 +34,10 @@ Future<void> main() {
   return startHarness(
     // The paired daemon rides over the whole signed-in app: one face for every
     // header, fed from the app's own state (`phone/daemon_scope.dart`).
-    authenticatedScreen: (app) =>
-        DaemonHost(notifier: app, child: PhoneShell(notifier: app)),
+    authenticatedScreen: (app) => DaemonHost(
+      notifier: app,
+      child: PhoneShell(notifier: app),
+    ),
     signedOutScreen: (app) => PhoneWelcome(notifier: app),
     bootScreen: (_) => const PhoneBoot(),
     transportPlugins: phoneTerminalP2p.create,

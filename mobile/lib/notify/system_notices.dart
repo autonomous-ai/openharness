@@ -45,7 +45,11 @@ abstract interface class SystemNotices {
 
   /// News about the ACCOUNT rather than an agent: a device joined it. [key] names the notice, so the
   /// same news posted twice replaces itself. Tapping it opens that device's page ([key] is its key).
-  Future<void> showAccountNotice({required String key, required String title, required String body});
+  Future<void> showAccountNotice({
+    required String key,
+    required String title,
+    required String body,
+  });
 }
 
 /// Nothing leaves the process. What a test notifier is given.
@@ -66,7 +70,11 @@ class SilentSystemNotices implements SystemNotices {
   Future<void> cancel(AgentRef agent) async {}
 
   @override
-  Future<void> showAccountNotice({required String key, required String title, required String body}) async {}
+  Future<void> showAccountNotice({
+    required String key,
+    required String title,
+    required String body,
+  }) async {}
 }
 
 /// Whether the OS lets this app post notices right now — Settings ▸ Notifications reads it. Null
@@ -251,7 +259,11 @@ class LocalSystemNotices implements SystemNotices {
   }
 
   @override
-  Future<void> showAccountNotice({required String key, required String title, required String body}) async {
+  Future<void> showAccountNotice({
+    required String key,
+    required String title,
+    required String body,
+  }) async {
     try {
       await _init();
       await _plugin.show(

@@ -31,22 +31,64 @@ enum MoveToApplications {
   }
 
   /// `harness/install_move`: the Trash for the Dart side's move of a Harness.app (lib/update/install_move.dart),
-  /// which has no other way to send a bundle there and keep it recoverable.
+  /// which has no other way to send a bundle there and keep it recoverable; and the other copies of this app
+  /// that are open (#5407, lib/core/other_copies.dart): listed when asked, and pushed to Dart as `othersOpen` each
+  /// time one opens or quits, from AppKit's own notifications, so nothing polls. It filters nothing by name: Dart
+  /// decides which count.
   static func installChannel(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "harness/install_move", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
-      guard call.method == "trash", let path = call.arguments as? String else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      do {
-        try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+      switch (call.method, call.arguments) {
+      case ("trash", let path as String):
+        do {
+          try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+          result(nil)
+        } catch {
+          result(FlutterError(code: "trash", message: error.localizedDescription, details: nil))
+        }
+      case ("othersOpen", _):
+        result(copies(othersOpen()))
+      case ("quit", let path as String):
+        // As its Quit menu item does: it may ask the person first. Never forced.
+        othersOpen(at: path).forEach { $0.terminate() }
         result(nil)
-      } catch {
-        result(FlutterError(code: "trash", message: error.localizedDescription, details: nil))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    // One observer for each notification, for the app's life.
+    let center = NSWorkspace.shared.notificationCenter
+    for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+      center.addObserver(forName: name, object: nil, queue: .main) { note in
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == Bundle.main.bundleIdentifier,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        // The running list may not have caught up with this very change yet: it is applied by hand.
+        var open = othersOpen().filter { $0.processIdentifier != app.processIdentifier }
+        if name == NSWorkspace.didLaunchApplicationNotification { open.append(app) }
+        channel.invokeMethod("othersOpen", arguments: copies(open))
       }
     }
     Self.channel = channel
+  }
+
+  private static func copies(_ apps: [NSRunningApplication]) -> [[String: Any]] {
+    apps.compactMap { app in
+      app.bundleURL.map { ["bundle": $0.path, "pid": Int(app.processIdentifier)] }
+    }
+  }
+
+  /// The other apps open with this app's bundle identifier: a Harness.app from before the app was Tim has it too.
+  private static func othersOpen() -> [NSRunningApplication] {
+    guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+      .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }
+  }
+
+  private static func othersOpen(at path: String) -> [NSRunningApplication] {
+    let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
+    return othersOpen().filter { $0.bundleURL?.standardizedFileURL.path == wanted }
   }
 
   private static var channel: FlutterMethodChannel?

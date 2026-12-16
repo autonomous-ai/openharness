@@ -71,40 +71,79 @@ void main() {
   });
 
   group('never a second buzz for what the person was told', () {
-    test('told already: posted quietly, or nothing on the agent being watched', () {
-      expect(
-        decideQuestionNotice(isNew: true, inFront: true, watching: false, told: true),
-        AgentNotice.quiet,
-      );
-      expect(
-        decideQuestionNotice(isNew: true, inFront: false, watching: true, told: true),
-        AgentNotice.quiet,
-        reason: 'watching only counts in front',
-      );
-      expect(
-        decideQuestionNotice(isNew: true, inFront: true, watching: true, told: true),
-        AgentNotice.none,
-      );
-    });
+    test(
+      'told already: posted quietly, or nothing on the agent being watched',
+      () {
+        expect(
+          decideQuestionNotice(
+            isNew: true,
+            inFront: true,
+            watching: false,
+            told: true,
+          ),
+          AgentNotice.quiet,
+        );
+        expect(
+          decideQuestionNotice(
+            isNew: true,
+            inFront: false,
+            watching: true,
+            told: true,
+          ),
+          AgentNotice.quiet,
+          reason: 'watching only counts in front',
+        );
+        expect(
+          decideQuestionNotice(
+            isNew: true,
+            inFront: true,
+            watching: true,
+            told: true,
+          ),
+          AgentNotice.none,
+        );
+      },
+    );
 
     test('cooling: what would buzz is posted quietly; a chime on the agent watched stays', () {
       expect(
-        decideQuestionNotice(isNew: true, inFront: true, watching: false, cooling: true),
+        decideQuestionNotice(
+          isNew: true,
+          inFront: true,
+          watching: false,
+          cooling: true,
+        ),
         AgentNotice.quiet,
       );
       expect(
-        decideQuestionNotice(isNew: true, inFront: false, watching: false, cooling: true),
+        decideQuestionNotice(
+          isNew: true,
+          inFront: false,
+          watching: false,
+          cooling: true,
+        ),
         AgentNotice.quiet,
       );
       expect(
-        decideQuestionNotice(isNew: true, inFront: true, watching: true, cooling: true),
+        decideQuestionNotice(
+          isNew: true,
+          inFront: true,
+          watching: true,
+          cooling: true,
+        ),
         AgentNotice.chime,
       );
     });
 
     test('a repeat is nothing, whatever was told', () {
       expect(
-        decideQuestionNotice(isNew: false, inFront: false, watching: false, told: true, cooling: true),
+        decideQuestionNotice(
+          isNew: false,
+          inFront: false,
+          watching: false,
+          told: true,
+          cooling: true,
+        ),
         AgentNotice.none,
       );
     });

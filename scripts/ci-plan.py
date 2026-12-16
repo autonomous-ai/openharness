@@ -663,6 +663,8 @@ PR_READS = {
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
+                # pending_question_test.dart holds the Desktop's account-dialog lines to the devices' (#5479).
+                "cli/src/cable/dialogLines.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",

@@ -363,6 +363,15 @@ describe('DeviceFleet', () => {
     expect(seen.map((e) => e.kind)).toEqual(['question', 'state'])
   })
 
+  // Another machine's dialog (#5479) is answered on that machine alone, and its own devices give it a row: no question here.
+  it('surfaces no question for a dialog the far engine waits on', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+    expect(seen).toEqual([])
+  })
+
   it('caches recaps so a redraw does not re-ask the far machine for every tile', async () => {
     const rpc = vi.fn(async () => ({ events: [{ kind: 'summary', recap: 'r', text: 't' }] }))
     const { fleet } = make({ rpc })

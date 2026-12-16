@@ -557,7 +557,11 @@ add a kind there, not at the call site.
   re_highlight colours, find/replace, ⌘S, the file's own line break and indent; Markdown opens
   rendered with its source a click away; diffs are whole-file (`--unified=1000000`), folded,
   inline or side by side. A watcher (FSEvents on macOS) refreshes the tree, clean tabs and Git,
-  with a 60 s safety read; a tab edited when its file changes on disk gets Reload / Keep My Edits.
+  with a 60 s safety read of Git. A watch can lose a change silently (#5528: under fseventsd load
+  14 of 30 writes), so every `Directory.watch` user (Finder, keymap, local Git projects) adds a
+  rescan to `watchRescans`, run when the window comes to the front; tests feed watch events
+  through `test/support/fed_watches.dart`, never wait on the OS. A tab edited when its file
+  changes on disk gets Reload / Keep My Edits.
   Closing a tile or tab with unsaved edits asks first (`TerminalPane.beforeClose`). ⌘S and ⌘F are
   workspace bindings elsewhere, so the editor's `KeymapRegion(keeps:)` takes them back while it
   has focus. The editor highlights on an isolate that headless tests never let answer — check

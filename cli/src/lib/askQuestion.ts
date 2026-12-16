@@ -8,6 +8,7 @@ import { parseEngineQuestionPane } from '../engines/screens.js'
 import { AskQuestionController as Controller, QuestionWatcher as Watcher } from './questionController.js'
 import type { AskQuestionDeps, QuestionWatcherDeps, PaneView } from './questionController.js'
 const readQuestion: AskQuestionDeps['readQuestion'] = (session, capture) => parseEngineQuestionPane(session.engine ?? 'claude', capture)
+const readPane: QuestionWatcherDeps['readPane'] = (session, capture) => ({ question: parseEngineQuestionPane(session.engine ?? 'claude', capture), dialog: null })
 export class AskQuestionController extends Controller {
   constructor(deps: Omit<AskQuestionDeps, 'readQuestion' | 'questionControlFor'> & Partial<Pick<AskQuestionDeps, 'readQuestion' | 'questionControlFor'>>) {
     super({ readQuestion, questionControlFor: session => {
@@ -18,7 +19,7 @@ export class AskQuestionController extends Controller {
   }
 }
 export class QuestionWatcher extends Watcher {
-  constructor(private readonly inlineDeps: Omit<QuestionWatcherDeps, 'readQuestion'> & Partial<Pick<QuestionWatcherDeps, 'readQuestion'>>) { super({ readQuestion, ...inlineDeps }) }
+  constructor(private readonly inlineDeps: Omit<QuestionWatcherDeps, 'readPane'> & Partial<Pick<QuestionWatcherDeps, 'readPane'>>) { super({ readPane, ...inlineDeps }) }
   override notePrompt(sessionId: string, capture: string | null, view?: PaneView): void {
     const session = this.inlineDeps.getSession(sessionId)
     super.notePrompt(sessionId, capture, view === undefined && capture !== null && session ? parseEngineQuestionPane(session.engine ?? 'claude', capture) : view ?? null)

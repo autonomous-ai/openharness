@@ -68,7 +68,7 @@
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
 // (Codex) ends the turn in an error, with no Stop, `!elicit` (Claude Code) has an MCP tool's server ask for input in its
-// own dialog, `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
+// own dialog, `!account` (Claude Code) asks which Claude account the session goes on with (see `ACCOUNT`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
 // until the test writes `<name>.release` (see the directive), `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
@@ -1223,6 +1223,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `!elicit` (Claude Code): the MCP server whose tool asks the person for input, and what it asks.
   const ELICIT_SERVER = 'deploy'
   const ELICIT_MESSAGE = 'Deploy to staging?'
+  // `!account` (Claude Code): the dialog 2.1.347 draws when a session started under one Claude account goes on under
+  // another (#5479), in CLAUDE_ACCOUNT_PROMPT's words (src/lib/__fixtures__/takeoverScreens.ts), with a fake address
+  // for each account, so a test can tell whether any of its words left the pane.
+  const ACCOUNT_EMAIL = 'dana@example.com'
+  const ACCOUNT = [' This session belongs to another account', '', ` Started as ${ACCOUNT_EMAIL}`, ` Logged in as ${ACCOUNT_EMAIL}`, '',
+    ' ❯ Exit Claude Code', '   Change login', `   Copy to ${ACCOUNT_EMAIL} and continue`,
+    `   Continue, and don't ask again for ${ACCOUNT_EMAIL} → ${ACCOUNT_EMAIL}`, '', ' enter to confirm · esc to exit']
   // Every key a dialog takes, one per line (`question-keys-<engine>` in the test's root): what reached the
   // engine, whoever typed it. A test can arm `question-keys-<engine>.signal`, `{ pid, signal, after, delayMs? }`:
   // once `after` keys in all have reached a dialog, the engine signals that process before it acts on the
@@ -1277,6 +1284,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           `${mark(2, '›')} 3. No, and tell Codex what to do differently (esc)`, '', '  Press enter to confirm or esc to cancel'])
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
+      : dialog.kind === 'account' ? [rule, ...ACCOUNT]
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
           ...['Accept', 'Decline'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
@@ -1352,6 +1360,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
           else dialog.checked.add(toggle)
           drawDialog()
         } else if (key === '\t') { dialog.review = true; dialog.cursor = 0; drawDialog() }
+        continue
+      }
+      // The account dialog takes only Esc here: its rows are the person's to choose, and no test chooses one. The real
+      // one exits Claude Code on Esc; this one closes the dialog and goes on, so the test reads the pane after it.
+      if (dialog.kind === 'account') {
+        if (key === '\x1b') settle(null)
         continue
       }
       if (dialog.typed !== undefined) {
@@ -2179,6 +2193,19 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error: { message } })
       open = null
       say(`\r\n■ ${message}\r\n\r\n`)
+      return
+    }
+    if (engine === 'claude' && directive?.[1] === 'account') {
+      // Drawn after a moment, in the turn, as Claude Code draws it at the turn's first API call: one already on screen
+      // when the turn began reads to the daemon as the previous turn's (askQuestion.ts `noteTurnStart`).
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      await new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'account', cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
+      say('(account kept)\r\n')
+      await finish('(account kept)')
       return
     }
     if (engine === 'claude' && directive?.[1] === 'elicit') {

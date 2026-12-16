@@ -69,11 +69,13 @@ export interface PaneInspection {
 
 
 export type ComposerState = 'ready' | 'popup' | 'absent'
-export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'update' | 'model' | 'sign_in'
+export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'update' | 'model' | 'sign_in' | 'account'
+/** A dialog the engine waits on the person to answer in its terminal (#5479): a code, never its words. */
+export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
 export type PaneModal = PaneTakeover | 'permission' | 'menu' | null
 export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'rewind_picker_open' | 'transcript_open'
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
-  | 'prompt_hidden' | 'screen_unreadable'
+  | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
 export interface FoundDialog { view: QuestionView | ReviewView; at: number }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
@@ -83,7 +85,11 @@ export interface ScreenReading {
   question: PaneView
   messageHold: MessageHold | null
   teamHold: string | null
+  /** The dialog on screen that waits on the person; null under a question, which is answered as one. */
+  dialog: PersonDialog | null
 }
+/** What the question watcher reads of a pane: a question to answer, or a dialog the person answers in the terminal. */
+export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog'>
 export interface EngineScreen {
   inspect(capture: string): ScreenReading
 }

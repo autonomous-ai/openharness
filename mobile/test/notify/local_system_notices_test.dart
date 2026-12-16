@@ -37,9 +37,19 @@ void main() {
   });
 
   test('a new device on the account: its own channel, replaced by its own key, opening no agent', () async {
-    await notices.showAccountNotice(key: 'pub-1', title: 'New device on your account', body: 'iPad signed in.');
-    await notices.showAccountNotice(key: 'pub-1', title: 'New device on your account', body: 'iPad signed in.');
-    expect(plugin.shown.map((n) => n.id).toSet(), {accountNoticeIdFor('pub-1')});
+    await notices.showAccountNotice(
+      key: 'pub-1',
+      title: 'New device on your account',
+      body: 'iPad signed in.',
+    );
+    await notices.showAccountNotice(
+      key: 'pub-1',
+      title: 'New device on your account',
+      body: 'iPad signed in.',
+    );
+    expect(plugin.shown.map((n) => n.id).toSet(), {
+      accountNoticeIdFor('pub-1'),
+    });
     expect(accountNoticeIdFor('pub-1'), isNot(noticeIdFor(ref)));
     final shown = plugin.shown.first;
     expect(shown.title, 'New device on your account');
@@ -51,7 +61,11 @@ void main() {
   });
 
   test('a tap on a device notice opens that device, not an agent', () async {
-    await notices.showAccountNotice(key: 'pub-1', title: 'New device on your account', body: 'iPad signed in.');
+    await notices.showAccountNotice(
+      key: 'pub-1',
+      title: 'New device on your account',
+      body: 'iPad signed in.',
+    );
     plugin.onResponse!(
       const NotificationResponse(
         notificationResponseType: NotificationResponseType.selectedNotification,
@@ -118,31 +132,45 @@ void main() {
     },
   );
 
-  test('a loud notice keeps the channel\'s sound, vibration and banner', () async {
-    await notices.show(message(NoticeKind.question));
-    final shown = plugin.shown.single;
-    expect(shown.details!.android!.silent, isFalse);
-    final ios = shown.details!.iOS!;
-    expect(ios.presentSound, isNull, reason: 'the plugin default: sound');
-    expect(ios.presentBanner, isNull, reason: 'the plugin default: a banner');
-    expect(ios.interruptionLevel, isNull);
-  });
+  test(
+    'a loud notice keeps the channel\'s sound, vibration and banner',
+    () async {
+      await notices.show(message(NoticeKind.question));
+      final shown = plugin.shown.single;
+      expect(shown.details!.android!.silent, isFalse);
+      final ios = shown.details!.iOS!;
+      expect(ios.presentSound, isNull, reason: 'the plugin default: sound');
+      expect(ios.presentBanner, isNull, reason: 'the plugin default: a banner');
+      expect(ios.interruptionLevel, isNull);
+    },
+  );
 
-  test('a quiet notice: no sound, no vibration, no banner — only the list', () async {
-    await notices.show(
-      message(NoticeKind.question, body: 'Approve Bash command: npm test', quiet: true),
-    );
-    final shown = plugin.shown.single;
-    expect(shown.id, noticeIdFor(ref), reason: 'it replaces the agent\'s notice');
-    expect(shown.body, 'Approve Bash command: npm test');
-    expect(shown.details!.android!.channelId, 'agent-question');
-    expect(shown.details!.android!.silent, isTrue);
-    final ios = shown.details!.iOS!;
-    expect(ios.presentSound, isFalse);
-    expect(ios.presentBanner, isFalse);
-    expect(ios.interruptionLevel, InterruptionLevel.passive);
-    expect(ios.threadIdentifier, 'agent-question');
-  });
+  test(
+    'a quiet notice: no sound, no vibration, no banner — only the list',
+    () async {
+      await notices.show(
+        message(
+          NoticeKind.question,
+          body: 'Approve Bash command: npm test',
+          quiet: true,
+        ),
+      );
+      final shown = plugin.shown.single;
+      expect(
+        shown.id,
+        noticeIdFor(ref),
+        reason: 'it replaces the agent\'s notice',
+      );
+      expect(shown.body, 'Approve Bash command: npm test');
+      expect(shown.details!.android!.channelId, 'agent-question');
+      expect(shown.details!.android!.silent, isTrue);
+      final ios = shown.details!.iOS!;
+      expect(ios.presentSound, isFalse);
+      expect(ios.presentBanner, isFalse);
+      expect(ios.interruptionLevel, InterruptionLevel.passive);
+      expect(ios.threadIdentifier, 'agent-question');
+    },
+  );
 
   test('newer news about the same agent replaces its notice', () async {
     await notices.show(message(NoticeKind.done));
@@ -303,7 +331,8 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
   T? resolvePlatformSpecificImplementation<
     T extends FlutterLocalNotificationsPlatform
   >() {
-    if (T == IOSFlutterLocalNotificationsPlugin) return androidOnly ? null : ios as T;
+    if (T == IOSFlutterLocalNotificationsPlugin)
+      return androidOnly ? null : ios as T;
     if (T == AndroidFlutterLocalNotificationsPlugin) return android as T;
     return null;
   }
@@ -378,4 +407,3 @@ class _FakeAndroid implements AndroidFlutterLocalNotificationsPlugin {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
-

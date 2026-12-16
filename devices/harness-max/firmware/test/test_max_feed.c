@@ -2542,6 +2542,38 @@ static void test_daemon_toast_shows_in_the_notice(void)
     CHECK(s_feed.talk.vfail == 0);
 }
 
+// #5475: a person's action that did not go says "Not sent" in the pill at once, over the card too (the tap was on it),
+// for its 3 s: a daemon toast that comes meanwhile waits behind the card and does not take its place; a link drop ends it.
+static void test_action_not_sent_shows_at_once(void)
+{
+    card_short();
+    uint32_t rev = s_model.revision;
+    max_feed_notice(&s_feed, "Not sent", T_TAKE + 100);
+    CHECK(s_model.revision != rev && card_up() && notice_shows("Not sent") && !screen().notice_bad);
+    CHECK(s_feed.talk.vfail == 0 && !s_feed.talk.notice_on);
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 150);
+    tick(T_TAKE + 200);
+    CHECK(card_up() && notice_shows("Not sent"));
+    tick(T_TAKE + 3099);
+    CHECK(notice_shows("Not sent"));
+    tick(T_TAKE + 3100);
+    CHECK(notice_shows(NULL));
+    // With no card, a daemon toast meanwhile waits out the 3 s, then takes the pill.
+    fresh();
+    max_feed_notice(&s_feed, "Not sent", 2000);
+    max_feed_toast(&s_feed, "Queued for a.", 2100);
+    CHECK(notice_shows("Not sent"));
+    tick(4999);
+    CHECK(notice_shows("Not sent"));
+    tick(5000);
+    CHECK(notice_shows("Queued for a."));
+    fresh();
+    max_feed_notice(&s_feed, "Not sent", 2000);
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    CHECK(notice_shows(NULL));
+}
+
 // A card up holds it, in no pill; the tick after the card closes shows it for its 3 s.
 static void test_daemon_toast_waits_behind_the_card(void)
 {
@@ -3156,6 +3188,7 @@ int main(void)
     test_updated_notice_not_over_the_update();
     test_talk_backed_out();
     test_daemon_toast_shows_in_the_notice();
+    test_action_not_sent_shows_at_once();
     test_daemon_toast_waits_behind_the_card();
     test_daemon_toast_waits_behind_talk();
     test_daemon_toast_newest_waits_stale_goes();

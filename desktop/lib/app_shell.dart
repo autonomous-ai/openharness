@@ -20,6 +20,7 @@ import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
 import 'core/test_run.dart';
+import 'core/watch_rescan.dart';
 import 'devices/device_app_launcher.dart';
 import 'settings/settings_screen.dart';
 import 'settings/settings_section.dart';
@@ -55,7 +56,9 @@ import 'widgets/new_device_notice.dart';
 import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
+import 'core/other_copies.dart';
 import 'update/install_move.dart';
+import 'update/legacy_app_wait.dart';
 import 'sharing/shared_agent_location.dart';
 import 'sharing/shared_agent_page.dart';
 import 'viewer/viewer_link_incomplete.dart';
@@ -105,7 +108,8 @@ Future<void> startHarness({
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
-  await moveInstallBeforeFirstFrame();
+  // A Harness open beside Tim owns the state until it quits (LegacyAppGate).
+  final otherCopies = await moveInstallBeforeFirstFrame();
   final keymap = AppKeymap(store: kIsWeb ? null : AppKeymap.fileStore());
   // Keyboard configuration has its own file and watchers. It can load beside
   // the appearance, but both must be ready before the window becomes usable.
@@ -122,14 +126,19 @@ Future<void> startHarness({
         keymap: keymap,
         authenticatedScreen: authenticatedScreen,
         frame: frame,
+        otherCopies: otherCopies,
       ),
     ),
   );
   // After the first frame is on its way: a launcher entry is not worth
-  // holding the window up for, nor is clearing what the Swarm left.
-  unawaited(registerAppImageLauncher());
-  unawaited(forgetGoneDeviceAppLauncher());
-  if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  // holding the window up for, nor is clearing what the Swarm left, which
+  // writes the settings an open Harness still owns: after it has quit.
+  unawaited(() async {
+    await otherCopies?.legacyGone();
+    unawaited(registerAppImageLauncher());
+    unawaited(forgetGoneDeviceAppLauncher());
+    if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  }());
 }
 
 class HarnessApp extends StatelessWidget {
@@ -139,7 +148,12 @@ class HarnessApp extends StatelessWidget {
     required this.authenticatedScreen,
     this.frame,
     this.deferFirstScreen,
+    this.otherCopies,
   });
+
+  /// This Mac's other copies of the app (#5407): while a Harness from before
+  /// Tim is open, the window says so and steps back (LegacyAppGate).
+  final OtherCopies? otherCopies;
 
   /// Whether the first frame draws only the window colour, leaving the app
   /// state and the screen to the next frame (task #3563). Null: on, except in
@@ -195,10 +209,15 @@ class HarnessApp extends StatelessWidget {
         Widget shell() {
           final app = child ?? const SizedBox.shrink();
           final framed = frame?.call(app) ?? app;
+          // Around the navigator, so a dialog or page open over the workspace
+          // steps back with it.
           return _GridTokenScope(
-            child: keymap == null
-                ? framed
-                : KeymapProvider(keymap: keymap!, child: framed),
+            child: LegacyAppGate(
+              copies: otherCopies,
+              child: keymap == null
+                  ? framed
+                  : KeymapProvider(keymap: keymap!, child: framed),
+            ),
           );
         }
 
@@ -345,6 +364,9 @@ class _RootShellState extends ConsumerState<RootShell>
 
   SharedAgentLocation? _sharedLocation;
 
+  /// Reads again what the file watches may have missed (#5528).
+  final _rescanOnFocus = watchRescans.followFocus();
+
   @override
   void initState() {
     super.initState();
@@ -361,6 +383,7 @@ class _RootShellState extends ConsumerState<RootShell>
   void dispose() {
     flushAppLog();
     WidgetsBinding.instance.removeObserver(this);
+    _rescanOnFocus.dispose();
     _appMenuChannel.setMethodCallHandler(null);
     appMenuActionSink = null;
     super.dispose();

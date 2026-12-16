@@ -247,7 +247,9 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
+max: sends touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
+max: reads touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms>
 touch: i2c stuck · <error> · 8 failed reads
 touch: i2c back · <n> failed reads over <ms> ms
 display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
@@ -283,7 +285,12 @@ fw: no first frame: rolling back
 ```
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
-  and `ring_drop` are the cable's counts. The frame maxima restart with each line.
+  and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
+  maxima restart with each line.
+- `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
+  `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
+  own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
+  queue (the action then says "Not sent").
 - The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,
   or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
   notice from the voice).

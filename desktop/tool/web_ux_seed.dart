@@ -32,7 +32,12 @@ const _agents = [
     terminalAvailable: true,
   ),
   Agent(id: 'a3', name: 'Docs pass', engine: 'claude', terminalAvailable: true),
-  Agent(id: 'a4', name: 'Release notes', engine: 'codex', terminalAvailable: true),
+  Agent(
+    id: 'a4',
+    name: 'Release notes',
+    engine: 'codex',
+    terminalAvailable: true,
+  ),
 ];
 
 /// [app] with one computer whose first [count] agents are open as panes.

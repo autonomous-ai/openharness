@@ -142,7 +142,9 @@ void main() {
     final server = AccountSettings('a');
     final store = await open(server);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: ExperimentalSection(store: store))),
+      MaterialApp(
+        home: Scaffold(body: ExperimentalSection(store: store)),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Agent Messages'), findsOneWidget);
