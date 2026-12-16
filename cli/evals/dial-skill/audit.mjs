@@ -4,9 +4,10 @@
 // lib/auditRun.ts). --final is the audit once that climb has stopped: every variant's rows of the climb flow, a full
 // fail stratum, everything under audit/<engine>/final/, whose verdict no climb reads.
 //
-//   cd cli && npx tsx evals/dial-skill/audit.mjs --engine claude|codex [--rows <flow>/<variant>,... | --final] --spend-cap-usd N
+//   cd cli && npx tsx evals/dial-skill/audit.mjs --engine claude|codex [--rows <flow>/<variant>,... [--out <name>] | --final] --spend-cap-usd N
 //
-// --rows names <flow>/<variant> folders of the engine's local rows, by default its climb flow's round 0. It runs in that
+// --rows names <flow>/<variant> folders of the engine's local rows, by default its climb flow's round 0. Rows of another
+// flow need --out <name>: that audit writes everything under audit/<engine>/<name>/, whose verdict no climb reads. It runs in that
 // climb flow's window and waits its resume_hours after an account limit, as that climb does. Exits as runAudit says.
 
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { claudeJudge, JUDGE_TIMEOUT_MS } from './lib/judge.ts';
 import { loadScenarios } from './lib/scenarios.ts';
 
-const USAGE = 'usage: cd cli && npx tsx evals/dial-skill/audit.mjs --engine claude|codex [--rows <flow>/<variant>,... | --final] --spend-cap-usd N';
+const USAGE = 'usage: cd cli && npx tsx evals/dial-skill/audit.mjs --engine claude|codex [--rows <flow>/<variant>,... [--out <name>] | --final] --spend-cap-usd N';
 
 function refuse(message) {
   console.error(`audit: ${message}`);
@@ -31,6 +32,7 @@ let engine = null;
 let rows = null;
 let capUsd = null;
 let final = false;
+let out;
 const argv = process.argv.slice(2);
 // Flag by flag: --final takes no value, the others one each.
 for (let i = 0; i < argv.length; i++) {
@@ -43,6 +45,7 @@ for (let i = 0; i < argv.length; i++) {
   if (value === undefined) refuse(`missing value for ${flag}`);
   if (flag === '--engine') engine = value;
   else if (flag === '--rows') rows = value.split(',').filter(Boolean);
+  else if (flag === '--out') out = value;
   else if (flag === '--spend-cap-usd') capUsd = Number(value);
   else refuse(`unknown argument: ${flag}`);
 }
@@ -64,7 +67,7 @@ try {
   // One climb or audit of this engine at a time; the other engine's runs beside it (Decision 17).
   const release = holdRunLock(files.lock, ENGINE_NAMES[engine]);
   try {
-    ({ exit } = await runAudit({ evalDir: import.meta.dirname, engine, rows: rows ?? [...AUDIT_ROWS[engine]], capUsd, scenarios: loadScenarios(), ...settings, final }, {
+    ({ exit } = await runAudit({ evalDir: import.meta.dirname, engine, rows: rows ?? [...AUDIT_ROWS[engine]], capUsd, scenarios: loadScenarios(), ...settings, final, out }, {
       clock: realClock,
       judgeOf: (model, rubrics) => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS, model, rubrics }),
       ledgerFile: files.ledger,

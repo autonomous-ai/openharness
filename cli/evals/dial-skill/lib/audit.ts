@@ -161,6 +161,21 @@ export function finalVerdict(evalDir: string, engine: Engine): AuditVerdict | nu
   return jsonOf(finalVerdictFile(evalDir, engine)) as AuditVerdict | null
 }
 
+/** An audit of another flow's rows (`audit.mjs --out <name>`), a family's own beside the climb's: its own folder inside
+ *  the engine's, so its verdict is never the one a climb proposes under, nor the final one the read takes. */
+export function outDir(evalDir: string, engine: Engine, out: string): string {
+  return join(auditDir(evalDir, engine), out)
+}
+
+export function outVerdict(evalDir: string, engine: Engine, out: string): AuditVerdict | null {
+  return jsonOf(join(outDir(evalDir, engine, out), 'verdict.json')) as AuditVerdict | null
+}
+
+/** One folder word, so an --out audit never writes outside its own folder; `final` is the final audit's. */
+export function isOutName(out: string): boolean {
+  return /^[a-z][a-z0-9-]*$/.test(out) && out !== 'final'
+}
+
 /** Every variant's rows of a climb flow, `<flow>/<variant>`, the base first: round 0's and each candidate's any round
  *  ran. Its val rows sit in the nested val flow, so none is read, as the proposer reads none. */
 export function finalRowsOf(evalDir: string, flow: string): string[] {

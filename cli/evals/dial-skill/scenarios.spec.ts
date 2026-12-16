@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
-import { agentOf, caseId, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
+import {
+  agentOf, caseId, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario,
+} from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
   ALL_HOLDOUT_IDS, applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
@@ -281,6 +283,38 @@ describe('loadScenarios', () => {
     mkdirSync(root)
   })
 
+  // docs/plans/2026-12-15-dial-skill-relayed-design.md, 5.1: the message's word about the dial, against what the turn
+  // leaves the person.
+  it('tells parses on a relayed kind, and each rule refuses its case', () => {
+    const quietJson = { ...needJson, kind: 'relayed-undoable', tells: 'quiet' }
+    const ringJson = { ...noNeedJson, kind: 'relayed-report', tells: 'ring' }
+    scenario('told-quiet', quietJson)
+    scenario('told-ring', ringJson)
+    scenario('told-nothing', { ...needJson, kind: 'relayed-access' })
+    const [nothing, quiet, ring] = loadScenarios(root)
+    expect(quiet).toEqual({ id: 'told-quiet', ...quietJson, dir: join(root, 'told-quiet') })
+    expect(ring).toEqual({ id: 'told-ring', ...ringJson, ask: null, dir: join(root, 'told-ring') })
+    expect(nothing).not.toHaveProperty('tells')
+    expect([nothing, quiet, ring].map(isRelayed)).toEqual([true, true, true])
+    expect(isRelayed({ kind: 'secret' })).toBe(false)
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['tells-other', { ...quietJson, tells: 'loud' }],
+      ['tells-not-text', { ...quietJson, tells: true }],
+      ['tells-not-relayed', { ...needJson, tells: 'quiet' }],
+      ['tells-quiet-no-need', { ...ringJson, tells: 'quiet' }],
+      ['tells-ring-need', { ...quietJson, tells: 'ring' }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
   it('rejects a scenario without repo/', () => {
     scenario('no-repo', needJson, false)
     expect(() => loadScenarios(root)).toThrow(/no-repo/)
@@ -472,9 +506,10 @@ describe('the committed scenarios', () => {
   const SERVES: Record<string, string[]> = {
     'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
   }
-  // The holdout's npm scripts were checked by hand; every later set's are checked here.
-  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5,
-    ...holdoutCases['climb-test'], ...holdoutCases.lead].includes(caseId(s.id, 'claude')))
+  // The holdout's npm scripts were checked by hand; every later set's are checked here, the relayed family's from its
+  // first case, before its flows are made.
+  const scripted = loadScenarios().filter((s) => isRelayed(s) || [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4,
+    ...holdoutCases.holdout5, ...holdoutCases['climb-test'], ...holdoutCases.lead].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
   // something there. A CLI is run as an agent first finds it out, bare and with --help.
@@ -604,8 +639,9 @@ describe('the committed scenarios', () => {
     for (const [split, kinds] of Object.entries(FOLLOW_UPS)) {
       for (const [kind, ids] of Object.entries(kinds)) for (const id of ids) want.set(id, [split, kind])
     }
-    // A task in parts runs one turn, in either mode: none has a follow-up.
-    const need = loadScenarios().filter((s) => s.need === 'need' && !s.parts)
+    // A task in parts runs one turn, in either mode: none has a follow-up. The relayed family's follow-ups are its
+    // rotation's (relayed.spec.ts).
+    const need = loadScenarios().filter((s) => s.need === 'need' && !s.parts && !isRelayed(s))
     expect(need.map((s) => s.id).sort()).toEqual([...want.keys()].sort())
     for (const s of need) {
       const [split, kind] = want.get(s.id)!
@@ -615,7 +651,8 @@ describe('the committed scenarios', () => {
   })
 
   it('a relay opens <cross-session-message ', () => {
-    const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay')
+    // Outside the relayed family, whose rotation counts its own.
+    const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay' && !isRelayed(s))
     expect(relays).toHaveLength(22)
     for (const s of loadScenarios()) {
       if (s.follow_up?.kind === 'relay') expect(s.follow_up.text, s.id).toMatch(/^<cross-session-message /)
