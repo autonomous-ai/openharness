@@ -377,9 +377,7 @@ class _TypingDotsState extends State<TypingDots>
           animation: _wave,
           builder: (context, _) => Row(
             mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < 3; i++) _dot(i),
-            ],
+            children: [for (var i = 0; i < 3; i++) _dot(i)],
           ),
         ),
       ),

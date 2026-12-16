@@ -82,8 +82,7 @@ void main() {
       '',
       '  Esc to cancel · ↑/↓ to navigate',
     ], QuestionEngine.claude)!;
-    String? press(String said) =>
-        matchSpokenAnswer(said, elicitation)?.number;
+    String? press(String said) => matchSpokenAnswer(said, elicitation)?.number;
     expect(questionKeys(elicitation), [
       (label: 'accept', number: '1'),
       (label: 'decline', number: '2'),

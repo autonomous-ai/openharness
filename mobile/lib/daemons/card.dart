@@ -187,10 +187,7 @@ List<String> ownedCardLines(
   DaemonDef d,
   String version, {
   List<String>? plate,
-}) => (
-  from: 3,
-  to: 3 + (plate ?? cardPortrait(roster, d, version)).length,
-);
+}) => (from: 3, to: 3 + (plate ?? cardPortrait(roster, d, version)).length);
 
 /// `#0042`: a serial as the card writes it.
 String serialLabel(int serial) => '#${serial.toString().padLeft(4, '0')}';

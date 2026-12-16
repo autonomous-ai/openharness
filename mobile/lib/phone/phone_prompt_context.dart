@@ -87,7 +87,15 @@ class PhonePromptContextView extends StatelessWidget {
     final data = contextData;
     final faint = AppPalette.textSecondary;
     final segments =
-        <({String label, String value, String ascii, IconData? icon, Color color})>[
+        <
+          ({
+            String label,
+            String value,
+            String ascii,
+            IconData? icon,
+            Color color,
+          })
+        >[
           if (data.harness?.isNotEmpty == true)
             (
               label: 'Harness',
@@ -147,7 +155,13 @@ class PhonePromptContextView extends StatelessWidget {
               // line ellipsing from the right — otherwise the machine, which is
               // last and is the whole reason the line exists on a list that
               // mixes machines, is the one part that always disappears.
-              Flexible(child: _Segment(part: segments[index], size: size, matches: matches)),
+              Flexible(
+                child: _Segment(
+                  part: segments[index],
+                  size: size,
+                  matches: matches,
+                ),
+              ),
             ],
           ],
         ),
@@ -163,7 +177,13 @@ class _Segment extends StatelessWidget {
     required this.matches,
   });
 
-  final ({String label, String value, String ascii, IconData? icon, Color color})
+  final ({
+    String label,
+    String value,
+    String ascii,
+    IconData? icon,
+    Color color,
+  })
   part;
   final double size;
   final Iterable<PhoneFieldMatch> matches;

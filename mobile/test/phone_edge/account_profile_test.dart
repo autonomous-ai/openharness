@@ -35,20 +35,31 @@ void main() {
     final notifier = edgeApp();
     api = _ProfileApi(notifier, AuthSession());
     notifier.api = api;
-    notifier.currentUser = const CurrentUserProfile(id: 'u', name: 'Ada Lovelace', email: 'ada@example.com');
+    notifier.currentUser = const CurrentUserProfile(
+      id: 'u',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+    );
     return notifier;
   }
 
-  Future<void> open(WidgetTester tester, {Brightness brightness = Brightness.dark}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Brightness brightness = Brightness.dark,
+  }) async {
     setPhone(tester, largePhone);
     app = signedIn();
-    await tester.pumpWidget(phoneApp(
-      Builder(builder: (context) => TextButton(
-        onPressed: () => showAccountProfile(context, app),
-        child: const Text('open'),
-      )),
-      brightness: brightness,
-    ));
+    await tester.pumpWidget(
+      phoneApp(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAccountProfile(context, app),
+            child: const Text('open'),
+          ),
+        ),
+        brightness: brightness,
+      ),
+    );
     await tester.tap(find.text('open'));
     await frames(tester);
   }
@@ -71,23 +82,43 @@ void main() {
       final notifier = signedIn();
       expect(await notifier.setAccountName('Ada King'), isNull);
       expect(notifier.currentUser?.name, 'Ada King');
-      api.refuse = ApiException('Use a name, not an email address.', status: 400);
-      expect(await notifier.setAccountName('ada@example.com'), 'Use a name, not an email address.');
+      api.refuse = ApiException(
+        'Use a name, not an email address.',
+        status: 400,
+      );
+      expect(
+        await notifier.setAccountName('ada@example.com'),
+        'Use a name, not an email address.',
+      );
       api.refuse = ApiException('Not found', status: 404);
-      expect(await notifier.setAccountName('Ada'), 'Update Harness to change your name.');
+      expect(
+        await notifier.setAccountName('Ada'),
+        'Update Harness to change your name.',
+      );
       api.refuse = StateError('socket closed');
-      expect(await notifier.setAccountName('Ada'), 'Your name was not saved. Try again.');
+      expect(
+        await notifier.setAccountName('Ada'),
+        'Your name was not saved. Try again.',
+      );
       expect(notifier.currentUser?.name, 'Ada King');
       notifier.dispose();
     });
   });
 
   group('Profile (#2655)', () {
-    testWidgets('opens on the name; Save sends a changed name and closes', (tester) async {
+    testWidgets('opens on the name; Save sends a changed name and closes', (
+      tester,
+    ) async {
       await open(tester);
       expect(find.text('Profile'), findsOneWidget);
       expect(find.text('Name'), findsOneWidget);
-      expect(tester.widget<TextField>(field('account-profile-name')).controller!.text, 'Ada Lovelace');
+      expect(
+        tester
+            .widget<TextField>(field('account-profile-name'))
+            .controller!
+            .text,
+        'Ada Lovelace',
+      );
       // The name alone: no @username, whatever Swarms the person is in.
       expect(find.text('Username'), findsNothing);
       expect(find.byType(TextField), findsOneWidget);
@@ -99,48 +130,81 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('an empty name is refused here, a long one is held to 60, and nothing is sent', (tester) async {
-      await open(tester);
-      await tester.enterText(field('account-profile-name'), '   ');
-      await save(tester);
-      expect(find.text('Use 1 to 60 characters, with no hidden ones.'), findsOneWidget);
-      expect(api.names, isEmpty);
-      await tester.enterText(field('account-profile-name'), 'x' * 61);
-      await frames(tester);
-      expect(tester.widget<TextField>(field('account-profile-name')).controller!.text.length, 60);
-      await close(tester);
-    });
+    testWidgets(
+      'an empty name is refused here, a long one is held to 60, and nothing is sent',
+      (tester) async {
+        await open(tester);
+        await tester.enterText(field('account-profile-name'), '   ');
+        await save(tester);
+        expect(
+          find.text('Use 1 to 60 characters, with no hidden ones.'),
+          findsOneWidget,
+        );
+        expect(api.names, isEmpty);
+        await tester.enterText(field('account-profile-name'), 'x' * 61);
+        await frames(tester);
+        expect(
+          tester
+              .widget<TextField>(field('account-profile-name'))
+              .controller!
+              .text
+              .length,
+          60,
+        );
+        await close(tester);
+      },
+    );
 
-    testWidgets("the backend's refusal shows under Name, and an edit takes it back", (tester) async {
-      await open(tester);
-      api.refuse = ApiException('Use a name, not an email address.', status: 400);
-      await tester.enterText(field('account-profile-name'), 'ada@example.com');
-      await save(tester);
-      expect(find.byKey(const ValueKey('account-profile-name-error')), findsOneWidget);
-      expect(find.text('Use a name, not an email address.'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget, reason: 'it stays open');
-      await tester.enterText(field('account-profile-name'), 'Ada');
-      await frames(tester);
-      expect(find.text('Use a name, not an email address.'), findsNothing);
-      await close(tester);
-    });
+    testWidgets(
+      "the backend's refusal shows under Name, and an edit takes it back",
+      (tester) async {
+        await open(tester);
+        api.refuse = ApiException(
+          'Use a name, not an email address.',
+          status: 400,
+        );
+        await tester.enterText(
+          field('account-profile-name'),
+          'ada@example.com',
+        );
+        await save(tester);
+        expect(
+          find.byKey(const ValueKey('account-profile-name-error')),
+          findsOneWidget,
+        );
+        expect(find.text('Use a name, not an email address.'), findsOneWidget);
+        expect(find.text('Profile'), findsOneWidget, reason: 'it stays open');
+        await tester.enterText(field('account-profile-name'), 'Ada');
+        await frames(tester);
+        expect(find.text('Use a name, not an email address.'), findsNothing);
+        await close(tester);
+      },
+    );
   });
 
   group('the entry (#2655)', () {
-    testWidgets('Profile sits above Sign out in the account sheet, and opens the sheet', (tester) async {
-      setPhone(tester, largePhone);
-      app = signedIn();
-      await tester.pumpWidget(phoneApp(SettingsPage(notifier: app, large: true)));
-      await frames(tester);
-      await tester.tap(find.text('Ada Lovelace'));
-      await frames(tester);
-      final profile = tester.getTopLeft(find.text('Profile'));
-      final signOut = tester.getTopLeft(find.text('Sign out'));
-      expect(profile.dy, lessThan(signOut.dy));
-      await tester.tap(find.text('Profile'));
-      await frames(tester);
-      expect(find.byKey(const ValueKey('account-profile-name')), findsOneWidget);
-      await close(tester);
-    });
+    testWidgets(
+      'Profile sits above Sign out in the account sheet, and opens the sheet',
+      (tester) async {
+        setPhone(tester, largePhone);
+        app = signedIn();
+        await tester.pumpWidget(
+          phoneApp(SettingsPage(notifier: app, large: true)),
+        );
+        await frames(tester);
+        await tester.tap(find.text('Ada Lovelace'));
+        await frames(tester);
+        final profile = tester.getTopLeft(find.text('Profile'));
+        final signOut = tester.getTopLeft(find.text('Sign out'));
+        expect(profile.dy, lessThan(signOut.dy));
+        await tester.tap(find.text('Profile'));
+        await frames(tester);
+        expect(
+          find.byKey(const ValueKey('account-profile-name')),
+          findsOneWidget,
+        );
+        await close(tester);
+      },
+    );
   });
 }

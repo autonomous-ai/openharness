@@ -113,10 +113,7 @@ class _ProductFeedbackState extends State<ProductFeedback> {
               ),
           ],
         ),
-        if (_status != null) ...[
-          const SizedBox(height: 8),
-          Text(_status!),
-        ],
+        if (_status != null) ...[const SizedBox(height: 8), Text(_status!)],
       ],
     ),
   );

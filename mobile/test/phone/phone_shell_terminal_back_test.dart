@@ -58,21 +58,20 @@ void main() {
     }
   }
 
-  testWidgets(
-    'the terminal has no chevron: nothing is behind it',
-    (tester) async {
-      await tester.pumpWidget(MaterialApp(home: PhoneShell(notifier: app)));
-      await frames(tester);
-      tester
-          .widget<PhoneShellScope>(find.byType(PhoneShellScope))
-          .onOpenAgent('m', 'a');
-      await frames(tester);
+  testWidgets('the terminal has no chevron: nothing is behind it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(MaterialApp(home: PhoneShell(notifier: app)));
+    await frames(tester);
+    tester
+        .widget<PhoneShellScope>(find.byType(PhoneShellScope))
+        .onOpenAgent('m', 'a');
+    await frames(tester);
 
-      expect(find.byType(TerminalPage), findsOneWidget);
-      expect(find.byKey(const ValueKey('tty-back')), findsNothing);
+    expect(find.byType(TerminalPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('tty-back')), findsNothing);
 
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 1));
-    },
-  );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }

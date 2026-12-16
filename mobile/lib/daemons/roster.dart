@@ -560,12 +560,8 @@ class DaemonDef {
     Map<String, String>? sprites,
     List<String>? work,
     int? workMs,
-  }) => DaemonDef._individual(
-    this,
-    sprites: sprites,
-    work: work,
-    workMs: workMs,
-  );
+  }) =>
+      DaemonDef._individual(this, sprites: sprites, work: work, workMs: workMs);
 
   final String id;
   final int n;
