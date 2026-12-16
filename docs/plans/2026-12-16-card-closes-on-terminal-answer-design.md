@@ -121,6 +121,8 @@ The change fails, even if it works, when:
     - `askedTool` is `Bash` (Claude Code's tool; `deviceClaude/codexAsked.ts` sends Codex's shell prompt as `Bash` too;
       Claude Code's Windows `PowerShell` tool is not matched, above);
     - the summary is whole (Constraints);
+    - it was asked while no other prompt of its session waited (`entry.askedOverOpen` unset): parallel subagents can
+      hold two open, the entry keeps only the newer, and the person may answer either first;
     - the engine and platform have a captured form;
     - the `pid` is known and serves no other live session (`servedBy`, and no second live entry on that pid).
   - With none, nothing is read.

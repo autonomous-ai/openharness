@@ -410,6 +410,9 @@ interface Entry {
   /** The tool of that prompt, from its hook: only a `Bash` prompt's approved command runs as a process that can say the
    *  person answered it (clearByProcess). */
   askedTool?: string
+  /** That prompt was asked while an earlier one still waited (parallel subagents): the person may answer either first,
+   *  so a process cannot be told for this one (clearByProcess). */
+  askedOverOpen?: true
   /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
   cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
@@ -2252,6 +2255,8 @@ export class ObservedSource implements HostSource {
     // A new prompt, though the agent may still read needs-you for the last one: what was written before is not its answer.
     entry.since = now
     entry.agent.lastActivityAt = now
+    // Only the newer prompt is kept: an earlier one still waiting may be the one the person answers.
+    entry.askedOverOpen = entry.asked !== undefined || undefined
     entry.asked = e.summary || e.tool || ''
     entry.askedTool = e.tool
     // A new wait: how an earlier one ended is not this one's.
@@ -2278,6 +2283,7 @@ export class ObservedSource implements HostSource {
     if (entry.asked === undefined) return
     entry.asked = undefined
     entry.askedTool = undefined
+    entry.askedOverOpen = undefined
     entry.askedQuiet = undefined
     // Fixed words: never the prompt, its command or its process.
     this.deps.log(byProcess ? '[observed] waiting prompt · cleared · by process' : '[observed] waiting prompt · cleared')
@@ -2865,13 +2871,14 @@ export class ObservedSource implements HostSource {
     }
   }
 
-  /** The live entries waiting on a whole shell prompt their hook told of, of an engine and platform whose approved
-   *  command's line was captured, each in a process of its own: a session a server runs, or may (servedBy), and two
-   *  live sessions in one process cannot tell their children from another session's. */
+  /** The live entries waiting on a whole shell prompt their hook told of, its session's one prompt open, of an engine
+   *  and platform whose approved command's line was captured, each in a process of its own: a session a server runs,
+   *  or may (servedBy), and two live sessions in one process cannot tell their children from another session's. */
   private processWaits(entries: Iterable<Entry>): Entry[] {
     const live = [...entries].filter((e) => this.live(e))
     return live.filter((e) => e.agent.state === 'needs-you' && e.askedTool === 'Bash' && e.asked !== undefined
-      && wholeSummary(e.asked) && hasCapturedForm(e.agent.engine, this.deps.platform) && !this.servedBy(e)
+      && !e.askedOverOpen && wholeSummary(e.asked) && hasCapturedForm(e.agent.engine, this.deps.platform)
+      && !this.servedBy(e)
       && !live.some((other) => other !== e && other.pid === e.pid))
   }
 
