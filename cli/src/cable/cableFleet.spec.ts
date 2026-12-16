@@ -398,7 +398,8 @@ describe('the computer locked (#5553)', () => {
   }
 
   // A Pro whose session starts again with its port open (a reboot, or its link lost and back) greets with the same mac
-  // and fw, as a keepalive would: its ask for the machines is what says its session started again, and lit its glass.
+  // and fw, as a keepalive would: its ask for the machines is what says its session started again. A reboot lit its
+  // glass; a link lost and back may have missed a lock or an unlock.
   it('a Pro whose session starts again with its port open (a reboot, or its link lost and back) after a lock sleeps again as it asks for the machines', async () => {
     await twoDials(async ({ f, hello, glass, said }) => {
       await f.fleet.sleep()

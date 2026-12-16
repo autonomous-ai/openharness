@@ -11,7 +11,7 @@ import {
 } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
-import type { CableSession, CableHost, CablePort, DialStatus, PortOpener } from './cableSession.js'
+import { glassLine, type CableSession, type CableHost, type CablePort, type DialStatus, type PortOpener } from './cableSession.js'
 import type { DialLog } from './dialLog.js'
 
 type Surface = Pick<CableSession, keyof CableSession>
@@ -160,9 +160,9 @@ export class CableFleet {
   /** The glass's last state sent to the dials, and when, by Date.now(): the wall clock, as everywhere in cable/, since
    *  performance.now() stops while the computer sleeps, which is when an unlock comes. A clock set back makes it seem
    *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it.
-   *  A glass dial that lights its glass is sent it again (the session's replayGlass): a lock or an unlock it missed while
-   *  its link was down. Held in memory only: a devices process that restarts starts with none, and the Desktop posts the
-   *  state to it again (#5553 PR 3). */
+   *  A glass dial whose session starts is sent it again (the session's replayGlass): a reboot lit its glass, and a link
+   *  lost and back may have missed a lock or an unlock. Held in memory only: a devices process that restarts starts with
+   *  none, and the Desktop posts the state to it again (#5553 PR 3). */
   private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
@@ -401,8 +401,7 @@ export class CableFleet {
           if (key === 'onDialGone') return gone
           if (key === 'glassState') return () => this.glass.state
           // A count, untagged: the proxied log would name the dial by its chip's MAC.
-          if (key === 'glassReplayed') return (state: 'wake' | 'sleep') =>
-            this.host.log(`cable: ${state === 'sleep' ? 'lock' : 'unlock'} ${state} · greeted`)
+          if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
             if (board) return this.silentP4(id, entry, board)
@@ -618,18 +617,18 @@ export class CableFleet {
   turnError(...args: Parameters<Surface['turnError']>) { return this.send('turnError', ...args) }
   quotaReplaced(...args: Parameters<Surface['quotaReplaced']>) { return this.send('quotaReplaced', ...args) }
   /** The computer unlocked: each dial that says `wake` is woken. */
-  wake(): Promise<void> { return this.turnGlass('wake', 'unlock') }
+  wake(): Promise<void> { return this.turnGlass('wake') }
   /** The computer locked: each dial that says `glass` turns its glass off. */
-  sleep(): Promise<void> { return this.turnGlass('sleep', 'lock') }
+  sleep(): Promise<void> { return this.turnGlass('sleep') }
   /** Sends `state` to every dial unless it repeats the last within GLASS_COALESCE_MS. The line counts the dials it
    *  reached and names none. */
-  private async turnGlass(state: 'wake' | 'sleep', cause: 'unlock' | 'lock'): Promise<void> {
+  private async turnGlass(state: 'wake' | 'sleep'): Promise<void> {
     const now = Date.now()
     const since = now - this.glass.at
     if (state === this.glass.state && since >= 0 && since < GLASS_COALESCE_MS) return
     this.glass = { state, at: now }
     const reached = (await this.each(state)).filter((sent) => sent === true).length
-    this.host.log(`cable: ${cause} ${state} · dials=${reached}`)
+    this.host.log(`cable: ${glassLine(state, `dials=${reached}`)}`)
   }
   /** The pet mapping changed: every live dial is brought in line, each on its own link. */
   petsChanged() { return this.send('petsChanged') }
