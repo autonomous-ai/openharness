@@ -390,7 +390,7 @@ describe('regradeLines', () => {
 
     const read = await regradeLines(flow, ['base'], { apply: true, at: AT, judge, capUsd: 1 })
 
-    expect(read.arms).toEqual([{ variant: 'base', rows: 1, calls: 0, skipped: 0, left: { 'hit read otherwise: run regrade-needs.ts first': 1 } }])
+    expect(read.arms).toEqual([{ variant: 'base', rows: 1, calls: 0, skipped: 0, left: { 'hit read otherwise: its run needs a rerun': 1 } }])
     expect(judge.calls).toEqual([])
     expect(fileOf('base')).toBe(before)
   })
