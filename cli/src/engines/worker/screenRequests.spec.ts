@@ -89,13 +89,14 @@ describe('read-only engine screen workers', () => {
 })
 
 describe('a queued question in a screen reading (#5520)', () => {
-  const line = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }
+  const line = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }
   const view = { title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL', 'Other'], of: { k: 1, n: 2 }, mainPrompt: 'S-Right' }
   const reading = (queued: unknown) => ({ ...answer, queued })
-  it('takes the line with or without a key Harness names, a queued message, an opened view and submitted titles', () => {
+  it('takes the line with or without a key Harness names, a queued message, an opened view, submitted and sent titles', () => {
     for (const queued of [line, { ...line, line: { key: null } }, { ...line, line: null, message: true },
       { ...line, line: null, view }, { ...line, line: null, view: { ...view, of: null, mainPrompt: null } },
-      { ...line, line: null, submitted: ['Which database should I use?', 'Ship it today?'] }, undefined]) {
+      { ...line, line: null, submitted: ['Which database should I use?', 'Ship it today?'] },
+      { ...line, line: null, sent: ['Which database should I use?', 'Ship it today?'] }, { ...line, line: null, view, sent: ['x'] }, undefined]) {
       expect(screenReading(reading(queued))).toBe(true)
     }
   })
@@ -105,7 +106,8 @@ describe('a queued question in a screen reading (#5520)', () => {
       null, 'queued', { ...line, view },
       { ...line, line: { key: 'Escape' } }, { ...line, line: { key: 'S-Left', extra: true } }, { ...line, line: {} }, { ...line, line: 'S-Left' },
       { ...line, message: 'yes' }, { ...line, submitted: 'Ship it today?' }, { ...line, extra: true },
-      { line: { key: 'S-Left' }, message: false, view: null },
+      { line: { key: 'S-Left' }, message: false, view: null, sent: [] }, { line: { key: 'S-Left' }, message: false, view: null, submitted: [] },
+      { ...line, sent: 'Ship it today?' }, { ...line, sent: Array.from({ length: 17 }, (_, i) => `title ${i}`) },
       { ...line, line: null, view: { ...view, mainPrompt: 'Escape' } },
       { ...line, line: null, view: { ...view, extra: true } }, { ...line, line: null, view: 'open' },
       { ...line, line: null, view: { ...view, options: Array.from({ length: 10 }, (_, i) => `option ${i}`) } },
@@ -116,7 +118,8 @@ describe('a queued question in a screen reading (#5520)', () => {
       ...controls.map(title => ({ ...line, line: null, view: { ...view, title } })),
       ...controls.map(option => ({ ...line, line: null, view: { ...view, options: [option] } })),
       ...controls.map(title => ({ ...line, submitted: [title] })),
-      { line: null, message: false, view: null, submitted: [] },
+      ...controls.map(title => ({ ...line, sent: [title] })),
+      { line: null, message: false, view: null, submitted: [], sent: [] },
     ]) expect(screenReading(reading(queued))).toBe(false)
   })
   it('refuses an opened view beside a stopping question: one pane is never both', () => {

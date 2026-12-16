@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QueuedReading } from '../facets/screen.js'
 import { stripAnsi } from '../kit/questionPane.js'
-import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SUBMITTED, QUEUED_TEXT } from '../worker/screenProtocol.js'
+import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, QUEUED_TEXT } from '../worker/screenProtocol.js'
 import { isQueuedView, readQueued } from './asyncQuestions.js'
 import { composerState } from './composer.js'
 import { paneModal, questionPane, screen } from './screen.js'
@@ -27,7 +27,7 @@ const DB = 'Which database should I use?'
 const SHIP = 'Ship it today?'
 const DB_OPTIONS = ['Postgres', 'SQLite', 'MySQL', 'Other']
 const SHIP_OPTIONS = ['Yes', 'No', 'Other']
-const NONE: QueuedReading = { line: null, message: false, view: null, submitted: [] }
+const NONE: QueuedReading = { line: null, message: false, view: null, submitted: [], sent: [] }
 const line = (submitted: string[] = []): QueuedReading => ({ ...NONE, line: { key: 'S-Left' }, submitted })
 const view = (title: string, of: { k: number; n: number } | null = null, submitted: string[] = [],
   mainPrompt: 'S-Right' | null = 'S-Right'): QueuedReading =>
@@ -49,7 +49,7 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'answered-first-view-left-on-second-0.175.0-windows-100x30': view(SHIP, null, [DB]),
   // 0.174.0 on Windows sent the first answer to the model at once (`↪ Re: …` above the working line): no title waits
   // under `Messages to be submitted…`, and the view, left on the other question, has lost its `1 of 2`.
-  'answered-first-delivered-view-on-second-0.174.0-windows-100x30': view(SHIP),
+  'answered-first-delivered-view-on-second-0.174.0-windows-100x30': { ...view(SHIP), sent: [DB] },
   'answered-second-view-left-on-first-0.175.0-100x30': view(DB, null, [SHIP]),
   'back-to-queued-line-0.174.0-100x30': line([DB]),
   'back-to-queued-line-0.175.0-100x30': line([DB]),
@@ -245,6 +245,41 @@ describe('a question queued while Codex works (#5520)', () => {
     expect(readQueued(capture)?.view).toMatchObject({ title: 'Use [secret]?', options: ['Postgres', '[secret]', 'MySQL', 'Other'] })
   })
 
+  describe('the titles Codex sent to the model at once (`↪ Re: <title>` above the working line)', () => {
+    const DELIVERED = 'answered-first-delivered-view-on-second-0.174.0-windows-100x30'
+    /** The delivered capture with its queued block gone: the answer sent, nothing else waiting. */
+    const alone = () => bare(DELIVERED).replace(/\n• Queued follow-up inputs\n[^]*$/, '\n')
+    const sentAs = (...titles: string[]) => (capture: string) =>
+      capture.replace(`↪ Re: ${DB}\n\n  SQLite\n`, titles.map((title) => `↪ Re: ${title}\n\n  SQLite\n\n`).join(''))
+
+    it('reads them alone, with no block, as the answer that went in', () => {
+      expect(readQueued(alone())).toEqual({ ...NONE, sent: [DB] })
+    })
+
+    it('reads them oldest first, and only the newest the core takes', () => {
+      expect(readQueued(sentAs(DB, SHIP)(alone()))).toEqual({ ...NONE, sent: [DB, SHIP] })
+      const many = Array.from({ length: QUEUED_SENT + 1 }, (_, i) => `Question ${i}?`)
+      expect(readQueued(sentAs(...many)(alone()))).toEqual({ ...NONE, sent: many.slice(1) })
+    })
+
+    it('reads only this turn\'s: none from over the prompt that started it, or a steer since', () => {
+      expect(readQueued(alone().replace(/(\n◦ Working)/, '\n› steer text\n$1'))).toBeUndefined()
+    })
+
+    it('reads none the captures never show: one with a line right under it', () => {
+      expect(readQueued(alone().replace(`↪ Re: ${DB}\n\n`, `↪ Re: ${DB}\n  and more\n\n`))).toBeUndefined()
+    })
+
+    it('reads none with a working line gone, as after the turn', () => {
+      expect(readQueued(alone().replace(/◦ Working[^\n]*\n/, ''))).toBeUndefined()
+    })
+
+    it('masks a key in one as the hook masks it', () => {
+      const key = `sk-${'a1B2c3D4'.repeat(3)}`
+      expect(readQueued(alone().replace(`↪ Re: ${DB}`, `↪ Re: Use ${key}?`))?.sent).toEqual(['Use [secret]?'])
+    })
+  })
+
   describe('the bounds the core takes (engines/worker/screenProtocol.ts)', () => {
     const titles = (count: number) => bare('answered-0.175.0-100x30').replace(`  ↳ > ${DB}`, Array(count).fill(`  ↳ > ${DB}`).join('\n'))
     const options = (count: number) => bare('opened-0.175.0-100x30').replace(/ {2}› 1\. Postgres\n(?: {4}\d\. .*\n)+/,
@@ -263,6 +298,8 @@ describe('a question queued while Codex works (#5520)', () => {
       ['submitted titles', () => titles(QUEUED_SUBMITTED + 1)],
       ['options', () => options(QUEUED_OPTIONS + 1)],
       ['a title\'s characters', () => titled('x'.repeat(QUEUED_TEXT + 1))],
+      ['a sent title\'s characters', () => bare('answered-first-delivered-view-on-second-0.174.0-windows-100x30')
+        .replace(`↪ Re: ${DB}`, `↪ Re: ${'x'.repeat(QUEUED_TEXT + 1)}`)],
       ['an option\'s characters', () => bare('opened-0.175.0-100x30').replace('2. SQLite', `2. ${'x'.repeat(QUEUED_TEXT + 1)}`)],
       ['the questions counted', () => counted(1, QUEUED_OF + 1)],
       ['the place counted', () => counted(3, 2)],
