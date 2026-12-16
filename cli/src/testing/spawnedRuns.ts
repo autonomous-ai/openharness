@@ -149,10 +149,10 @@ const described = (pids: readonly number[]): string[] => {
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
 
-/** Those of [pids] still running: alive by kill -0 and not a zombie. A zombie has exited and writes nothing more, yet
- *  answers kill -0 until its parent reaps it, and in a container with no init (the Codex hook trust workflow's, whose
- *  pid 1 is the npx that runs vitest) nobody ever does (#5584). One `ps` a call, for the pids kill -0 keeps. */
-function running(pids: readonly number[]): number[] {
+/** Those of [pids] still running: alive by kill -0 and not a zombie. A zombie has exited, yet answers kill -0 until its
+ *  parent reaps it, and in a container with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs
+ *  vitest) nobody ever does (#5584). One `ps` a call, for the pids kill -0 keeps. */
+export function running(pids: readonly number[]): number[] {
   const live = pids.filter(alive)
   const states = psOf(live, 'stat')
   return live.filter((pid) => !states.get(pid)?.startsWith('Z'))

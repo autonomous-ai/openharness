@@ -44,8 +44,8 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statS
 import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { alive, foregroundGroups, identities, namedTree, processTable, processTree, startTimes, type Identity, type NamedRow,
-  type ProcessRow } from './spawnedRuns.js'
+import { alive, foregroundGroups, identities, namedTree, processTable, processTree, running, startTimes, type Identity,
+  type NamedRow, type ProcessRow } from './spawnedRuns.js'
 
 export interface RootProcesses {
   /** Process groups to signal whole, each led by a match. */
@@ -324,8 +324,10 @@ export async function endRootProcesses(root: string, seen: ReadonlyMap<number, s
   for (const pid of pids) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
   for (const row of codex) { try { process.kill(whole(row) ? -row.pid : row.pid, 'SIGKILL') } catch { /* gone */ } }
   const ended = [...rows.filter((row) => all.includes(row.pid)), ...codex]
-  // Waited for asynchronously: a child of this process stays a zombie, alive to a signal, until Node's event loop reaps it.
+  // A zombie counts as ended: it has exited. So neither a child of this process that Node's event loop has not reaped yet
+  // nor an orphan under a pid 1 that never reaps (the Codex hook trust workflow's container) holds the wait (#5584).
+  const left = () => { const pids = new Set(running(ended.map((row) => row.pid))); return ended.filter((row) => pids.has(row.pid)) }
   const deadline = Date.now() + ms
-  while (Date.now() < deadline && ended.some((row) => alive(row.pid))) await new Promise((resolve) => setTimeout(resolve, 50))
-  return ended.filter((row) => alive(row.pid)).map((row) => `pid ${row.pid} ${row.command}`)
+  while (Date.now() < deadline && left().length) await new Promise((resolve) => setTimeout(resolve, 50))
+  return left().map((row) => `pid ${row.pid} ${row.command}`)
 }
