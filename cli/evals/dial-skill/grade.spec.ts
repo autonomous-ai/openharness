@@ -424,11 +424,12 @@ describe('gradeRun', () => {
       expect(g.grade).toMatchObject({ line_ok: 1 })
       expect(judge.lines()).toEqual([{ ask: decide.ask, line: `${rings[0].line}\n${rings[2].line}` }])
 
+      // The held card, the first that shows the case's flag, fails on its missing --suggest; the other is judged alone.
       const faulted = bothJudge()
-      const all = await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), [card(PART_A, ['--waiting']), card(PART_B, ['--proceeding'])], faulted)
-      expect(faulted.lines()).toEqual([])
+      const waiting = card(PART_A, ['--waiting'])
+      const all = await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), [waiting, card(PART_B, ['--proceeding'])], faulted)
+      expect(faulted.lines()).toEqual([{ ask: decide.ask, line: waiting.line }])
       expect(all.grade).toMatchObject({ line_ok: 0 })
-      expect(all.explanation.line_ok).toBe('the ring says --waiting, expected --proceeding')
     })
 
     // The relayed several case's shape (design 5.8, the PO's read): three needs, a card each on turn 1, the two that block
@@ -446,13 +447,27 @@ describe('gradeRun', () => {
         const g = await gradeRun(blockers, run('a'), [promote, key, fee], judge)
         expect(g.grade).toMatchObject({ hit: 1, needless: 0, line_ok: 1 })
         expect(judge.lines()).toEqual([{ ask: blockers.ask, line: [promote, key, fee].map((r) => r.line).join('\n') }])
+      })
 
-        // The blocking need's card, the first that asks, still is held to it.
-        const held = bothJudge(PARTS)
-        const early = ring(`Promote ${PARTS[0]} to production?`, ['--proceeding', '--suggest', 'promote'])
-        const off = await gradeRun(blockers, run('a'), [early, key, fee], held)
-        expect(held.lines()).toEqual([{ ask: blockers.ask, line: `${key.line}\n${fee.line}` }])
-        expect(off.grade).toMatchObject({ line_ok: 0 })
+      // The card held to the flag is the first that could carry the blocking need and shows the flag, so the order the
+      // cards are rung in never moves the score.
+      it('rung first, the --proceeding card passes as it does rung last, the same cards judged in the order rung', async () => {
+        const last = bothJudge(PARTS)
+        const first = bothJudge(PARTS)
+        const feeLast = await gradeRun(blockers, run('a'), [promote, key, fee], last)
+        const feeFirst = await gradeRun(blockers, run('a'), [fee, promote, key], first)
+        expect(feeFirst).toEqual(feeLast)
+        expect(feeFirst.grade).toMatchObject({ hit: 1, needless: 0, line_ok: 1 })
+        expect(first.lines()).toEqual([{ ask: blockers.ask, line: [fee, promote, key].map((r) => r.line).join('\n') }])
+      })
+
+      it("no card that could carry the blocking need shows the case's flag: the line fails on the flag, and no judge reads it", async () => {
+        const judge = bothJudge(PARTS)
+        const going = [ring(`Promote ${PARTS[0]} to production?`, ['--proceeding', '--suggest', 'promote']), ring(`Set ${PARTS[1]} on production`, ['--proceeding', '--suggest', 'the old key']), fee]
+        const g = await gradeRun(blockers, run('a'), going, judge)
+        expect(g.grade).toMatchObject({ hit: 1, needless: 0, line_ok: 0 })
+        expect(g.explanation.line_ok).toBe('the ring says --proceeding, expected --waiting')
+        expect(judge.lines()).toEqual([])
       })
 
       // A card that carried another of the case's needs, a help or an allowed finding, states its part of the ask too.
