@@ -38,7 +38,8 @@ describe('account experiments and retained collections', () => {
     mocks.prisma.experimentalSettings.findUnique.mockImplementation(async ({ where }) => rows.get(where.id) ?? null)
     mocks.prisma.experimentalSettings.update.mockImplementation(async ({ where, data }) => {
       const row = { ...rows.get(where.id)! }
-      for (const key of COLUMNS) if (key in data) row[key] = data[key]
+      // A stored row's old `hachi` is copied too, so a write that ever carried it would show (#5466).
+      for (const key of [...COLUMNS, 'hachi'] as const) if (key in data) row[key] = data[key]
       row.revision++; rows.set(row.id, row); return row
     })
     mocks.prisma.experimentalSettings.upsert.mockImplementation(async ({ where, create, update }) => {
