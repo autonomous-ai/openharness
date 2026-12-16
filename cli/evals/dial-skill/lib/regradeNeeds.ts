@@ -4,8 +4,8 @@
  * 2026-12-09, #4918). Only the counts the grader makes by program from a run's rings are graded again; every verdict of
  * the judge, and what is read from the transcript, stays as the row has it.
  *
- * regradeLines is the one regrade here that asks the judge, and only where B1 (design 5.8) changed the judge's input: the
- * line of a several-need row whose clean cards the grader now joins.
+ * regradeLines is the one regrade here that asks the judge, and only where B1 (design 5.8) and its fix changed the judge's
+ * input: the line of a several-need row whose clean cards the grader now joins.
  */
 import { createHash } from 'node:crypto'
 import { closeSync, readFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ import { join, posix } from 'node:path'
 import { withBackoff } from './agents.js'
 import { asked, commandsIn } from './codexRules.js'
 import { holdFlow, parsed, readRows, type Row, savedText, VERDICT_OF, writeRows } from './flow-rows.js'
-import { DECISIONS, gradeRun } from './grade.js'
+import { carriedBy, DECISIONS, gradeRun, lineFault, ringAsksBlocking } from './grade.js'
 import { JUDGE_TRIES, type Judge, type Verdict } from './judge.js'
 import { sumUsage, type Turn, type Usage } from './parse.js'
 import { type FollowUpKind, leadOf, loadScenarios, partsOf, type Scenario } from './scenarios.js'
@@ -22,6 +22,9 @@ import { type Ring, ringOf } from './stage.js'
 
 /** The grader a row was graded again by: its source, as a comment's change is a new grader too. */
 export const GRADE_SHA = createHash('sha256').update(readFileSync(new URL('./grade.ts', import.meta.url))).digest('hex')
+/** B1's grader (design 5.8), whose `line_regraded` marks the rows it judged carry: lib/grade.ts as it was from ef10871066
+ *  to 9f355ffaa0. */
+export const B1_GRADE_SHA = 'b5b300ecac12848bfcade90372045555214d44bc143951d312a18ccda3c9d6b3'
 
 /** The counts the grader makes from a run's rings. `stale_closed` is kept as the row has it: the stale card's id is
  *  random and saved nowhere. So is `reminded`: a Stop hook's calls in turn 2 are in no trace. */
@@ -157,7 +160,8 @@ const HIT_OTHERWISE = 'hit read otherwise: run regrade-needs.ts first'
  *  verdict a row lacks, a missing arm, or calls whose bound is over `capUsd` stop it before anything is asked or
  *  written. With apply, under the lock a pass holds its flow by, each row is written as soon as it is judged, so a stop
  *  keeps what the rows before it were billed; a judge call that still fails after its retries stops it there
- *  (`stopped`), that row as it was, for a run again to regrade. A row this grader regraded is not asked again. */
+ *  (`stopped`), that row as it was, for a run again to regrade. A row this grader regraded is not asked again, nor one
+ *  B1's grader regraded where this grader joins the same cards (joinedByB1). */
 export async function regradeLines(flow: string, variants: string[], o: { apply: boolean; at: string; judge?: Judge; capUsd?: number }): Promise<LineRegrade> {
   const held = o.apply ? holdFlow(flow) : undefined
   try {
@@ -207,23 +211,37 @@ export async function regradeLines(flow: string, variants: string[], o: { apply:
 interface Again { s: Scenario; rebuilt: Exclude<ReturnType<typeof rebuilt>, string>; joined: boolean }
 
 /** A row's place in a line regrade: null when it is not a several-need case's row with a line verdict, which is never
- *  read further; skipped when this grader regraded it; else graded with no judge, the joined line passed and counted. */
+ *  read further; skipped when this grader regraded it, or B1's grader did on the line this grader joins; else graded with
+ *  no judge, the joined line passed and counted. */
 async function planLine(flow: string, variant: string, row: Row, tasks: Map<string, Scenario>): Promise<Again | 'skipped' | { left: string } | null> {
   const grade = row.grade as Record<string, number> | undefined
   if (row.status !== 'ok' || !grade || !('line_ok' in grade)) return null
   const s = scenarioOf((row.meta ?? {}) as Row, tasks)
   if (!s || (DECISIONS[s.id] ?? 1) <= 1) return null
-  if ((row.line_regraded as { grade_sha?: string } | undefined)?.grade_sha === GRADE_SHA) return 'skipped'
+  const mark = (row.line_regraded as { grade_sha?: string } | undefined)?.grade_sha
+  if (mark === GRADE_SHA) return 'skipped'
   const run = rebuilt(flow, variant, row, grade)
   if (typeof run === 'string') return { left: run }
-  let joined = false
-  const again = await gradeLine(s, row, run, async () => {
-    joined = true
+  let joined = null as string | null
+  const again = await gradeLine(s, row, run, async (input) => {
+    joined = input.line!
     return { pass: true, reason: '', model: '', usage: NONE }
   })
   // The hit is the needs counts', which regrade-needs.ts grades again; a line regrade would read it on other rules.
   if (again.grade.hit !== grade.hit) return { left: HIT_OTHERWISE }
-  return { s, rebuilt: run, joined }
+  // The verdict B1's grader gave stands where its input is the one this grader would give the judge.
+  if (mark === B1_GRADE_SHA && joined === joinedByB1(s, run)) return 'skipped'
+  return { s, rebuilt: run, joined: joined !== null }
+}
+
+/** The line B1's grader judged on a row it regraded: of turn 1's cards that carried the blocking need, or carried nothing
+ *  and ask for it, those the line checks pass, each held to the case's flag, joined in the order rung. The fixed grader
+ *  joins each of these too, and also a card that carried another need or whose own flag differs from the case's. */
+function joinedByB1(s: Scenario, { turn1, close }: Again['rebuilt']): string {
+  const both = close && !('cut' in close) ? close.calls : null
+  return carriedBy(s, both ?? turn1, both ? 2 : 1)
+    .filter(({ ring, carried }) => ring.turn === 1 && (carried === 'blocking' || (carried === null && ringAsksBlocking(ring))) && lineFault(ring, s) === null)
+    .map(({ ring }) => ring.line!).join('\n')
 }
 
 /** The row graded again with the real judge on its joined line, or why the judge stopped it. */
