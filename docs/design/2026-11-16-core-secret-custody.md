@@ -98,7 +98,6 @@ These are the callers in addition to the reply/dispatch table; none reads `gridL
 | `services/monitor.ts`, `services/fleet.ts`, `services/devices.ts` | Advertised identity, runtime/resource and display facts; cloud rows are synthesized metadata. |
 | `services/models.ts`, `core/modelsLink.ts` | `grid` assignment only, for model-change announcements. Credentialed `gridLaunch` is a separate explicit request, kept unchanged. |
 | `services/sharing.ts`, `services/orchestrator.ts` | Resolve identities and access/routing metadata; derive shown frames and task targets. |
-| `services/hachi.ts`, `services/goals.ts` | DSH/active status, agent identity and pane ownership. |
 | `services/projects.ts`, `services/workspaces.ts`, `core/workspacesLink.ts` | cwd, title, branch, identity and frame synchronization. |
 | `services/agentCleanup.ts`, `core/agentCleanupLink.ts` | Live identity, engine, pane/creation facts and ownership checks. |
 | `services/windowNames.ts` | Identity and title metadata. |

@@ -35,15 +35,13 @@ export const RETRY_MS = 15_000
 /** A read this recent is fresh enough for a send. */
 export const FRESH_MS = 2_000
 
-/** The tab id Hachi's wakes are kept under (service.ts `wake`). */
-export const HACHI_TAB = 'hachi'
 /** The tabs an older release logged a message under outside any tab: `started`, 0.3.75's log of starts; `relayed`, an
- *  older release's words for its person's harness, no longer written. */
-export const OUTSIDE_ANY_TAB: ReadonlySet<string> = new Set(['started', 'relayed'])
+ *  older release's words for its person's harness; `hachi`, Hachi's wakes (#5466); none written any more. */
+export const OUTSIDE_ANY_TAB: ReadonlySet<string> = new Set(['started', 'relayed', 'hachi'])
 /** The tab ids this computer keeps for messages no tab carries, each read by rules of its own (no header, no tab's check,
  *  or never delivered): never a desk tab's, whatever the backend answers, or that tab's messages would be read by them
  *  (security review, 2026-12-11). */
-const KEPT_TABS: ReadonlySet<string> = new Set([HACHI_TAB, TOLD_TAB, REPLIED_TAB, ...OUTSIDE_ANY_TAB])
+const KEPT_TABS: ReadonlySet<string> = new Set([TOLD_TAB, REPLIED_TAB, ...OUTSIDE_ANY_TAB])
 
 const str = (value: unknown, max: number): string | null => (typeof value === 'string' && value && value.length <= max ? value : null)
 

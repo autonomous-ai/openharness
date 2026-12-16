@@ -4011,6 +4011,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       isLocalAgent: vi.fn(() => false),
       sendTurn: vi.fn(() => ({ ok: true as const })),
       lastRouted: vi.fn(() => ({ agentId: 'r1', agoMs: 5 })),
+      spokeTo: vi.fn(),
       stopTurn: vi.fn(),
       canSpeakQuestion: vi.fn(() => false),
       answerReviewed: vi.fn(async () => ({ ok: true as const, pending: true })),
@@ -4232,7 +4233,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const { host, fleet, w } = setup(paneSend)
       expect(await host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
       expect(await host.sendTurn('r1', 'and test it')).toEqual({ ok: true })
-      expect(paneSend.mock.calls).toEqual([['r1', 'ship it', 'card'], ['r1', 'and test it', 'plain']])
+      expect(paneSend.mock.calls).toStrictEqual([['r1', 'ship it', 'card', undefined], ['r1', 'and test it', 'plain', undefined]])
       expect(fleet.sendTurn).not.toHaveBeenCalled()
       expect(w.sendTurn).not.toHaveBeenCalled()
     })
@@ -4241,8 +4242,30 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const paneSend = vi.fn((): Promise<SendOutcome> | undefined => undefined)
       const { host, fleet } = setup(paneSend)
       expect(host.sendTurn('r1', 'ship it')).toEqual({ ok: true })
-      expect(paneSend).toHaveBeenCalledWith('r1', 'ship it', 'plain')
+      expect(paneSend).toHaveBeenCalledWith('r1', 'ship it', 'plain', undefined)
       expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
+    })
+
+    // Plain words to an agent with no card are answered at once and told later (#5497): paneSend has the device to tell,
+    // and its answer, not a Promise, is the dial's, so the reply is no slower than the router's.
+    it('gives paneSend the device to tell later, and its answer at once is the dial\'s', () => {
+      const tell = { device: 'dial-1', say: vi.fn() }
+      const paneSend = vi.fn((): SendOutcome | Promise<SendOutcome> | undefined => ({ ok: true }))
+      const { host, fleet } = setup(paneSend)
+      expect(host.sendTurn('r1', 'ship it', undefined, tell)).toStrictEqual({ ok: true })
+      expect(paneSend).toHaveBeenCalledWith('r1', 'ship it', 'plain', tell)
+      expect(fleet.sendTurn).not.toHaveBeenCalled()
+    })
+
+    // Who the person was just talking to leans the next voice task their way (routeVoiceTask): plain words the delivery
+    // takes are told to the router as its own send tells it. A card's words answer a question, and are not.
+    it('plain words paneSend takes are told to the router as spoken to; a card\'s words are not', async () => {
+      const paneSend = vi.fn((): SendOutcome | Promise<SendOutcome> | undefined => ({ ok: true }))
+      const { host, fleet } = setup(paneSend)
+      await host.sendTurn('r1', 'yes', 'card')
+      expect(fleet.spokeTo).not.toHaveBeenCalled()
+      host.sendTurn('r1', 'ship it')
+      expect(vi.mocked(fleet.spokeTo).mock.calls).toStrictEqual([['r1']])
     })
 
     it('an outside agent\'s words never ask paneSend', async () => {

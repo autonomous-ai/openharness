@@ -2604,11 +2604,11 @@ describe('cable session', () => {
     await session.stop()
   })
 
-  // OPENHARNES-18: Diego's dial got "Didn't catch that" on every turn spoken while it followed Hachi, and on none
-  // spoken while it followed an ordinary pane. Hachi is a hidden built-in: the window follows it, the dial has
+  // OPENHARNES-18: Diego's dial got "Didn't catch that" on every turn spoken while it followed a hidden built-in
+  // harness, and on none spoken while it followed an ordinary pane. The window follows a hidden built-in, the dial has
   // no tile for it, drops the focus and goes on naming its own tile. None of that may reach the transcriber.
-  it('hands the transcriber the same audio whether the window is on Hachi or on an ordinary agent', async () => {
-    const HACHI = '476fed00-hachi'
+  it('hands the transcriber the same audio whether the window is on a hidden built-in or on an ordinary agent', async () => {
+    const HIDDEN = '476fed00-hidden'
     // 400 ms, so the dial's voice gate hears it: a shorter clip it does not hear is never transcribed.
     const speech = Buffer.alloc(12_800)
     for (let i = 0; i < speech.length / 2; i++) speech.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2)
@@ -2616,7 +2616,7 @@ describe('cable session', () => {
       const calls: Array<{ pcm: Buffer; rate: number; lang: string }> = []
       const host = makeHost({
         appFocus: () => ({ machineId: 'mac-local', agentId: focused }),
-        knows: (id) => id !== HACHI,
+        knows: (id) => id !== HIDDEN,
         transcribe: async (pcm, rate, lang) => { calls.push({ pcm, rate, lang }); return 'what is on my plate' },
         route: vi.fn(),
       })
@@ -2632,11 +2632,11 @@ describe('cable session', () => {
         return calls
       } finally { await session.stop() }
     }
-    const hachi = await heard(HACHI, 'a1')
+    const hidden = await heard(HIDDEN, 'a1')
     const ordinary = await heard('a2', 'a2')
-    expect(hachi).toHaveLength(1)
-    expect(hachi).toEqual(ordinary)
-    expect(hachi[0].pcm.equals(speech)).toBe(true)
+    expect(hidden).toHaveLength(1)
+    expect(hidden).toEqual(ordinary)
+    expect(hidden[0].pcm.equals(speech)).toBe(true)
   })
 
   // A Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the

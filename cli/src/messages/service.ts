@@ -55,10 +55,10 @@ import { agentSettingsPath, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
+import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -70,8 +70,6 @@ import { createKeySend } from './keySend.js'
 import { checkKeys, KeyRate, keysError, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
-import { HACHI_ID } from '../dsh/builtinIds.js'
-import { wakeItems, wakeLine } from '../lib/hachiWake.js'
 import { type MessagesLine, messagesRpc, openMessagesLine, RefusedError, type Rpc } from './rpc.js'
 import { RequestStore } from './requestStore.js'
 import type { Roster } from './roster.js'
@@ -82,7 +80,7 @@ import { accountsIn, markerLabel, markerName, markerNameWithId, sharedTabsFor } 
 import { sharedTabIdOf } from './sharedTabsRoster.js'
 import { SharedTabs } from './sharedTabs.js'
 import { carries, checkHandedOver, cleanText, fitsRequest, RateCounter, statusCode, wireMessage, type TabContext } from './tabDelivery.js'
-import { Ledger, ledgerPath, parseHanded, parseStarted } from '../agentClient/ledger.js'
+import { Ledger, ledgerPath, parseStarted } from '../agentClient/ledger.js'
 import { watchSettingFile } from './settingWatch.js'
 import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from './tabActivity.js'
 import { cleanSummary } from '../lib/activitySummary.js'
@@ -189,8 +187,9 @@ export const SWEEP_AFTER_MS = 10 * 60_000
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
  *  it fails. */
 export const HELD_OUTSIDE_MS = 5 * 60_000
-export const HELD_OFF_REASON = 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails'
-export const HELD_LEFT_REASON = 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails'
+/** Why one of this computer's messages waits, held, to be handed over to a recipient no tab carries now (`carriedNow`):
+ *  NO_TAB_HELD's line, the words a receiving computer writes beside that code. */
+export const HELD_LEFT_REASON = deliveryLine('NO_TAB_HELD')
 /** The words the release before the account's rules refuses a delivery with by its tab rule, with no code: frozen, as
  *  that release no longer changes (`applyRemote`). */
 const OLD_TAB_REFUSALS = new Set(['it is not in a tab with the sender', 'it is no longer in a tab with the sender'])
@@ -212,8 +211,6 @@ const SHARE_ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 's
 export const WHO_WAIT_MS = 4_000
 /** How long `harness send` alone waits for the tasks before it gives the roster without them. */
 export const TASKS_WAIT_MS = 4_000
-/** Why a wake not typed yet is dropped. */
-export const HACHI_OFF_REASON = 'Hachi was turned off'
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
 export const SHARES_COALESCE_MS = 250
@@ -431,8 +428,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Whether a harness's starter may tell it more work (`agents-tell-agents`): read at each use, as few as they are, so
    *  a switch turned off stops what still waits at the mailbox's next look. */
   const tellOn = (): boolean => readAgentSettings(options.dataDir ?? core.dataDir).agentsTellAgents
-  /** Whether the account has Hachi on, which lets the Hachi harness tell the harnesses it started: read as `tellOn`. */
-  const hachiOn = (): boolean => readAgentSettings(options.dataDir ?? core.dataDir).hachi
   /** Whether a program acting for the person may reply to a harness here (`programs-reply`): read at each use, as `tellOn`. */
   const replyOn = (): boolean => readAgentSettings(options.dataDir ?? core.dataDir).programsReply
 
@@ -527,9 +522,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // a pane number tmux gives out again is another's. A Claude Code sub-agent says so itself (`agent_id`).
       return { pane: inboxPane(session), session: session.sessionId ?? '', available: session.active && core.agents.terminalAvailable(agentId) }
     },
-    // Hachi's wake is the daemon's, not the person's: the turn it starts makes no notice (core/api.ts `quiet`).
-    deliver: (agentId, text, deliveryId, message) => {
-      core.turns.deliver(agentId, text, deliveryId, ...(message.tabId === HACHI_TAB ? [{ quiet: true } as const] : []))
+    deliver: (agentId, text, deliveryId) => {
+      core.turns.deliver(agentId, text, deliveryId)
       options.changed?.()
     },
     refused: (delivery) => { const v = verdict(delivery); return v && 'refused' in v ? v.refused : null },
@@ -542,9 +536,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // More work from its starter: no tab, so no roster note, which would invite it to message its teammates.
       if (message.tabId === TOLD_TAB) return toldText(message)
 
-      // The person's words, as they would type them: no header, as `harness reply` to a cloud harness sends them. And
-      // Hachi's wake, a line built by code (lib/hachiWake.ts).
-      if (message.tabId === REPLIED_TAB || message.tabId === HACHI_TAB) return message.text
+      // The person's words, as they would type them: no header, as `harness reply` to a cloud harness sends them.
+      if (message.tabId === REPLIED_TAB) return message.text
       const roster = rosterOf(delivery.agentId)
       const text = rendered(message, account?.accountId, message.file && received.path(message.id, message.file), fromTabOf(message, delivery.agentId))
       return roster && store.state.noted[delivery.agentId] !== roster.signature && !noteHeld(delivery.agentId) ? `${roster.text}\n\n${text}` : text
@@ -560,9 +553,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * the directory is read too: the hook takes what waits in a pane's inbox without asking, and a directory that
    * cannot be read (signed out, the backend down) would otherwise leave it there to be taken.
    */
-  function forbidden(delivery: LocalDelivery): string | null {
+  function forbidden(delivery: LocalDelivery): Why | null {
     const tab = store.entry(delivery.messageId)?.message.tabId
-    return tab !== undefined && outsideAnyTab(tab) ? 'it was sent outside any tab' : null
+    // No code: only a release from before 2026-10-11 sent a message outside any tab.
+    return tab !== undefined && outsideAnyTab(tab) ? { reason: 'it was sent outside any tab' } : null
   }
 
   /** When the tabs stopped carrying each local delivery (`messageId agentId`), while they do not. */
@@ -614,23 +608,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * of the mouse and on again a minute later failed the message waiting in it (owner, 2026-10-12): held, it goes on
    * once it is carried again.
    */
-  function verdict(delivery: LocalDelivery): { refused: string } | { held: string } | null {
+  function verdict(delivery: LocalDelivery): { refused: Why } | { held: Why } | null {
     const entry = store.entry(delivery.messageId)
-    if (!entry) return { refused: 'the message is no longer kept' }
+    // No code: its status is in no history any more, so no other computer is told it.
+    if (!entry) return { refused: { reason: 'the message is no longer kept' } }
     const never = forbidden(delivery)
     if (never) return { refused: never }
     // Told by its starter: no tab carries it, so the tabs say nothing. The switch, and who started it as this machine
     // records it, are looked at again at each look: turned off meanwhile, it is refused at once. Whether the harness
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
-      const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
-      return refusal ? { refused: lineOf(MESSAGE_LINES, refusal.kind) } : null
+      const refusal = tellRefusal({ on: tellOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
+      // No code: a told message is kept on this computer alone. A computer that told it keeps no record of it, so no
+      // other computer reads its status (`applyRemote` takes only that computer's own messages').
+      return refusal ? { refused: { reason: lineOf(MESSAGE_LINES, refusal.kind) } } : null
     }
 
     // A program's reply for the person: the switch is looked at again at each look, as a tell's is.
-    if (entry.message.tabId === REPLIED_TAB) return replyOn() ? null : { refused: 'programs-reply was turned off' }
-    // Hachi's wake: none is typed once Hachi is off (docs/design/2026-11-12-hachi.md, "Turned off while Hachi runs").
-    if (entry.message.tabId === HACHI_TAB) return hachiOn() ? null : { refused: HACHI_OFF_REASON }
+    if (entry.message.tabId === REPLIED_TAB) return replyOn() ? null : { refused: { reason: 'programs-reply was turned off' } }
     if (!directory.current() && directory.on()) return null
     const key = `${delivery.messageId} ${delivery.agentId}`
     const recipient = { machineId: self(), agentId: delivery.agentId }
@@ -641,10 +636,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const since = outsideSince.get(key) ?? now()
     if (now() - since < HELD_OUTSIDE_MS) {
       outsideSince.set(key, since)
-      return { held: off ? HELD_OFF_REASON : HELD_LEFT_REASON }
+      return { held: why(off ? 'OFF_HELD' : 'NO_TAB_HELD') }
     }
     outsideSince.delete(key)
-    return { refused: off ? 'Agent Messages were turned off on its computer' : 'it is no longer in a tab the sender reaches' }
+    return { refused: why(off ? 'OFF_ENDED' : 'NO_TAB_ENDED') }
   }
 
   function localChanged(status: DeliveryStatus, delivery: LocalDelivery): void {
@@ -1121,26 +1116,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return { recorded: true }
   }
 
-  /**
-   * The Hachi harness on another of the owner's machines closed, and a harness it started here is the person's now
-   * (services/hachiHandOver.ts): kept in this machine's record, so this machine's idle cleanup never closes it and Hachi
-   * may no longer tell it. Only what this machine records that Hachi started, and only by that Hachi, whose computer is
-   * the relay's record; asked twice, once. That check comes before the answer to a hand-over already kept, which is
-   * Hachi's computer's alone.
-   */
-  function handed(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
-    const row = parseHanded(JSON.stringify(payload.row ?? null))
-    if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD')
-    fromAsker(row.from.machineId, asker)
-    if (lineage.handedAt(row.handed) !== null) return { handed: true }
-    const parent = lineage.parentOf(row.handed)
-    if (!parent?.by.hachi || parent.by.machineId !== row.from.machineId || parent.by.agentId !== row.from.agentId) {
-      throw new MessageError('not_hachis')
-    }
-    lineage.append({ ...row, at: Math.max(row.at, parent.at) })
-    return { handed: true }
-  }
-
   /** When each starter told, for the rate limit: the same 30 in 10 minutes a `harness send` sender has. */
   const toldAt = new Map<string, number[]>()
 
@@ -1173,7 +1148,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!agentId) throw new MessageError('tell_no_name')
     if (!text.trim()) throw new MessageError('tell_no_work')
     if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
-    const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
+    const refusal = tellRefusal({ on: tellOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
     if (refusal) throw new MessageError(refusal.kind)
     const key = `${from.machineId}/${from.agentId}`
     const times = (toldAt.get(key) ?? []).filter((t) => now() - t < LIMITS.window)
@@ -1237,36 +1212,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       from: { machineId: self(), agentId: PERSON_AGENT_ID, name: 'the person', engine: '', machine },
     }
     repliedAt.push(now())
-    store.record(message)
-    store.status({ messageId: message.id, machineId: self(), agentId, state: 'queued', at: now() })
-    mailbox.accept(message, agentId)
-    mailbox.resume()
-    saveQuietly()
-    const status = store.entry(message.id)?.statuses.find((s) => s.machineId === self() && s.agentId === agentId)
-    const reason = shownReason(status)
-    return { id: message.id, state: status?.state ?? 'queued', ...(reason ? { reason } : {}) }
-  }
-
-  /**
-   * Hachi's wake (docs/design/2026-11-12-hachi.md): a harness Hachi started needs the person, is done or stopped, and
-   * Hachi is told by one line in its mailbox, which types it only into an empty composer, never over the person's
-   * draft or a dialog, over a running turn only for an engine that takes typing then (Claude Code, Codex), and never
-   * twice. The line is built here, from names and states only (lib/hachiWake.ts): whatever else the request holds never
-   * reaches it. Asked on this machine only, for the Hachi harness here, while the account has Hachi on; kept under the
-   * pseudo-tab `hachi`, as a tell's are under `told`.
-   */
-  function wakeHachi(payload: Record<string, unknown>): Record<string, unknown> {
-    if (!hachiOn()) throw new MessageError('HACHI_OFF')
-    const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-    const session = localAgent(agentId)
-    if (session?.dsh !== HACHI_ID) throw new MessageError('NOT_HACHI')
-    const text = wakeLine(wakeItems(payload.items))
-    if (!text) throw new MessageError('wake_usage')
-    const message: Message = {
-      id: messageId(), tabId: HACHI_TAB, text, at: now(),
-      to: [{ machineId: self(), agentId, name: core.agents.displayName(session) || agentId.slice(0, 8) }],
-      from: { machineId: self(), agentId: PERSON_AGENT_ID, name: 'Harness', engine: '', machine: machineName(self()) },
-    }
     store.record(message)
     store.status({ messageId: message.id, machineId: self(), agentId, state: 'queued', at: now() })
     mailbox.accept(message, agentId)
@@ -2371,7 +2316,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * The tab a hand-over from another of the account's computers is logged and headed under: the one it names only where
    * that is one of its sender's own tabs or a tab its sender shares with a recipient here; else the first of those, its
    * sender's own first. The tab is the sender's word: it never names a tab its sender is not in, nor one this computer
-   * keeps for its own words (`hachi`, `replied`, `told`). Null for a sender in none of those tabs, which reaches no one
+   * keeps for its own words (`replied`, `told`). Null for a sender in none of those tabs, which reaches no one
    * here; and one an older release sent outside any tab never does, which fails under the tab it named.
    */
   function handedTab(message: Message): string | null {
@@ -2384,7 +2329,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** Why a hand-over's recipient here is not carried to it: Agent Messages off here, or no tab its sender reaches. */
-  const unreachedReason = (): string => (directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer')
+  const unreachedWhy = (): Why => why(directory.on() ? 'NO_TAB' : 'OFF_THERE')
 
   /** A hand-over that reaches no one here, answered as failed for each of its recipients here and kept nowhere; its file,
    *  begun or whole, is ended as a message taken ends it, and the sweep takes what stays. Only its own sender's: a file
@@ -2397,7 +2342,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     const at = now()
     return { statuses: message.to.filter((r) => r.machineId === self())
-      .map((r): DeliveryStatus => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: unreachedReason(), at })) }
+      .map((r): DeliveryStatus => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...unreachedWhy(), at })) }
   }
 
   /**
@@ -2564,7 +2509,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
         if (!carried(message.from, r, account)) {
-          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...ownReason(unreachedReason()), at: now() })
+          const { reason, code } = unreachedWhy()
+          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', ...ownReason(reason), code, at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
           mailbox.accept(message, r.agentId)
@@ -3196,8 +3142,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (!asker.owner) throw new MessageError('OWNER_REQUIRED')
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
-        const fromHere = ['send', 'keys', 'wake', 'resolve'].includes(String(payload.action))
-        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        const fromHere = ['send', 'keys', 'resolve'].includes(String(payload.action))
+        if (['send', 'keys', 'resolve', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -3219,7 +3165,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'status_changed': return statusChanged(payload, asker.machine?.machineId)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
-          case 'handed': return handed(payload, asker)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
           case 'tell': return tell(payload, asker)
           // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
@@ -3228,8 +3173,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'file_chunk': return asker.local ? fileChunk(payload) : receiveChunk(payload, { asker })
           // A program acting for the person, here or on another of the owner's machines (replyLocal.ts).
           case 'reply_local': return replyLocal(payload)
-          // The daemon's wake for Hachi (services/hachi.ts): a line built here from names and states.
-          case 'wake': return wakeHachi(payload)
           case 'history': return history(payload)
           // The windows' sidebar: every harness of a desk tab, shared or not, with its state and one line on what it does.
           case 'tab_activity': return tabActivity(String(payload.tabId))

@@ -19,6 +19,7 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
+#include "sys/ram_telemetry.h"
 
 #include "esp_chip_info.h"
 #include "esp_err.h"
@@ -50,6 +51,9 @@ void app_main(void)
 {
     const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
     board_max_hold_amp();   // the speaker off until a chime raises it; audio_beep_init checks the pin (max_audio.c)
+    // cJSON's nodes and strings in PSRAM first, before any task can parse a frame: with plain malloc each small one
+    // went to internal RAM, beside the DMA strips, and the RAM line's json_fb counted nothing (#5476).
+    ram_telemetry_init();
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
     board_max_describe(held);
     describe_chip();

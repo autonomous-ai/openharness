@@ -216,6 +216,7 @@ bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }
 void cable_link_set_log_framing(bool on) { (void)on; }   // the log stubs print nothing, so there is nothing to frame
 void cable_link_replug(void) {}   // the host's presence is the driver's (`host`)
+uint32_t cable_link_send_max_take(void) { return 0; }
 cable_link_stats_t cable_link_stats(void)
 {
     cable_link_stats_t s = {0};
@@ -312,6 +313,7 @@ bool config_load_muted(void) { return g_muted; }
 bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
+void config_store_tick(void) {}
 
 // No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)
@@ -331,14 +333,15 @@ bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
 void last_words_rx(uint32_t ms) { (void)ms; }
-void power_report(void) {}   // the sim has no AXP2101 to report
+void power_report(void) {}   // the sim has no AXP2101 to report, nor a supply to read
+void power_read_supply(void) {}
 esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a counter: the same run every time
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {.version = "0.0.0"}; return &d; }
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
 size_t heap_caps_get_free_size(unsigned caps) { (void)caps; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps; return 0; }
 void pro_frame_init(void) {}

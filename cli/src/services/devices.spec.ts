@@ -102,6 +102,7 @@ import {
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
+import { PANE_TOLD_MS, PANE_WAIT_MS } from '../cable/paneDelivery.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -13899,19 +13900,56 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · voice'])
         })
 
-        // It answers ok whatever came of the words: nothing says they reached it.
-        it('plain voice to it with no card on the dials goes by turns.send as before, and closes nothing', async () => {
-          const { listener, core } = paneRig({ transcribe: async () => 'run the tests' })
+        // With no card, by its delivery too (#5497): answered at once, as turns.send answered it, so the reply is no slower,
+        // and told later only when the core refused the words.
+        it('plain voice to it with no card on the dials is delivered once and answered before the core says anything', async () => {
+          const { listener, core, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+            expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID])
+            tell('delivered')
+            await vi.advanceTimersByTimeAsync(PANE_TOLD_MS)
+            expect(framed(dial, 'toast')).toEqual([])
+            expect(framed(dial, 'voice.error')).toEqual([])
+          })
+          expect(core.turns.deliver).toHaveBeenCalledTimes(1)
+          expect(core.turns.send).not.toHaveBeenCalled()
+          // The cable session tells it spoke after each send that went: a card rung since is not closed by it.
+          ring(listener, PROCEEDING, 's-h1')
+          seen.host.spoke!('h1')
+          expect(left(listener, 's-h1')).toEqual([PROCEEDING])
+        })
+
+        // paneAgent takes none whose engine stopped: there is no pane to deliver into, and the router sends them as before.
+        it('plain voice to it once its engine stopped goes by turns.send, never by a delivery', async () => {
+          const core = paned(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[],
+            () => ({ active: false }))
+          const { port } = withNeeds({ core, transcribe: async () => 'run the tests' })
+          port.swarms(null)
           await plugged([NEEDS], async ([dial]) => {
             dial.voice({ agentId: 'h1' })
             await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
           })
           expect(vi.mocked(core.turns.send).mock.calls).toEqual([['h1', 'run the tests']])
           expect(core.turns.deliver).not.toHaveBeenCalled()
-          // The cable session tells it spoke after each send that went: a card rung since is not closed by it.
-          ring(listener, PROCEEDING, 's-h1')
-          seen.host.spoke!('h1')
-          expect(left(listener, 's-h1')).toEqual([PROCEEDING])
+        })
+
+        it('plain voice to it with no card on the dials that the core refused is told by a toast, after its answer', async () => {
+          const { core, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+            expect(framed(dial, 'toast')).toEqual([])
+            expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID])
+            tell('queued')
+            await vi.advanceTimersByTimeAsync(PANE_WAIT_MS)
+            tell('rejected', 'draft_open')
+            await eventually(() => expect(framed(dial, 'toast')).toEqual([expect.objectContaining({ text: 'Not sent: Harness refused it.' })]))
+            expect(framed(dial, 'voice.error')).toEqual([])
+          })
+          expect(core.turns.deliver).toHaveBeenCalledTimes(1)
+          expect(core.turns.send).not.toHaveBeenCalled()
         })
 
         // Reply on an agent's quota stop (#5343): where its voice already goes, the person's words alone, typed once, and

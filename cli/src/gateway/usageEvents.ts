@@ -21,7 +21,7 @@ export function countUsage(event: UsageEvent, counter: (metric: ProductUsageMetr
   const { request } = event
   const source = productUsageSource(request.local, request.tool, request.role, request.phone ? { usageSurface: 'phone' } : undefined)
   const launching = (emit: (signal: ProductUsageLaunchSignal) => void) => productUsageLaunch(request.type, request.creationId, emit,
-    request.engine, request.agentStarted === true, request.hachiStarted === true)
+    request.engine, request.agentStarted === true)
   if (event.kind === 'request') {
     launching(launch)
     productUsageRequest(request.type, counter, Date.now, source, request.userAction === true)

@@ -246,6 +246,8 @@ describe('what the dial asks through the port', () => {
     expect(fleet.lastRouted()).toBeUndefined()
     fleet.sendTurn('a1', 'hello')
     expect(fleet.lastRouted()).toMatchObject({ agentId: 'a1' })
+    fleet.spokeTo('r9')
+    expect(fleet.lastRouted()).toMatchObject({ agentId: 'r9' })
     // The lane: there while signed in, held for a dial, and let go of.
     expect(fleet.hasLane()).toBe(true)
     expect(await fleet.online()).toEqual({ ok: true })

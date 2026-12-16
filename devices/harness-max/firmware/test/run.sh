@@ -24,7 +24,7 @@ python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 # link with have frames over the cap of their own.
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
-cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
@@ -51,7 +51,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gestu
 "$out/test_max_gesture"
 
 # The heartbeat's 10 s window, its frame maxima and the alive line with the cable numbers.
-cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
 "$out/test_max_beat"
 
 # The chime's PCM path over a fake output: the Pro's beep in blocks, the recorder's claim, a failed open or write. It
@@ -117,6 +117,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
 # The Max's faces from the Pro's baker, and its committed 104, 44 and 72 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
+python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 
 # The coprocessor hold and the board lines, on the Pro's host_esp stubs.
 cc "${cflags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -I"$pro/test/host_esp" -o "$out/test_board_max" \
