@@ -611,6 +611,20 @@ describe('the drive types only behind the queued line (#5520)', () => {
     expect(await t.answer('SQLite')).toEqual(STUCK)
   })
 
+  // The block also leaves the pane when the engine drops the answer: the turn ended or was interrupted, or the person sent
+  // a message (a skip and Esc leave it the same way). A view gone is no proof the answer went in (#5520 review, M1).
+  it.each([
+    ['turn-ended', MAC], ['steer', MAC], ['interrupted', MAC], ['interrupted', '0.175.0-80x24'],
+    ['interrupted', '0.175.0-windows-100x30'], ['interrupted', '0.174.0-windows-100x30'],
+  ])('a view gone with no sign of the answer (%s, %s) is STUCK, and nothing is claimed', async (pane, version) => {
+    const t = driving({ version, start: 'queued', held: held(A, Q1), moves: { queued: { 'S-Left': 'opened' }, opened: { '2': pane } } })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.captures).toEqual(['queued', 'opened', pane, pane, pane])
+    expect(t.codes()).toEqual(['stuck'])
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+  })
+
   const TWO = {
     'queued-two-in-one-call': { 'S-Left': 'opened-1-of-2' },
     'opened-1-of-2': { '2': 'answered-first-view-left-on-second' },
@@ -636,39 +650,87 @@ describe('the drive types only behind the queued line (#5520)', () => {
       expect(t.codes()).toEqual(['submitted', 'submitted'])
     })
 
-  // 0.174.0 on Windows sent the first of two to the model at once: no title waits under Messages, and the view, left on
-  // the other question, lost its `1 of 2`. What the main-prompt key shows there was not captured: the lone queued line of
-  // that version stands for it.
-  it('an answer the engine sends at once: its title left the view and the view\'s count fell', async () => {
-    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued-two-in-one-call', held: held(A, Q1), moves: {
+  // 0.174.0 on Windows sent the first of two to the model at once: no title waits under Messages, the transcript shows it
+  // sent (`↪ Re: <title>`), and the view, left on the other question, lost its `1 of 2`. What the main-prompt key shows
+  // there was not captured: the lone queued line of that version stands for it.
+  const DELIVERED = 'answered-first-delivered-view-on-second'
+  const SENT = `↪ Re: ${Q1.question}\n\n  SQLite\n`
+  /** Two from one call, the first answered with [after] the pane the digit leaves. */
+  const delivered = (after = DELIVERED, panes: Record<string, string> = {}) => driving({ version: '0.174.0-windows-100x30',
+    start: 'queued-two-in-one-call', held: held(A, Q1), panes, moves: {
       'queued-two-in-one-call': { 'S-Left': 'opened-1-of-2' },
-      'opened-1-of-2': { '2': 'answered-first-delivered-view-on-second' },
-      'answered-first-delivered-view-on-second': { 'S-Right': 'queued' },
+      'opened-1-of-2': { '2': after },
+      [after]: { 'S-Right': 'queued' },
     } })
+
+  it('an answer the engine sends at once: its title shown sent, the view moved on with its count fallen', async () => {
+    const t = delivered()
     expect(await t.answer('SQLite')).toEqual({ ok: true })
     expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+    expect(t.captures).toEqual(['queued-two-in-one-call', 'opened-1-of-2', DELIVERED, 'queued'])
     expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
     expect(t.codes()).toEqual(['submitted'])
   })
 
-  // The last question sent to the model at once: the engine closes its view and nothing of the block is left. Made from
-  // the capture above, its block taken off.
-  const delivered = fixture('answered-first-delivered-view-on-second-0.174.0-windows-100x30').split('\n')
-  const SENT_LAST = delivered.slice(0, delivered.findIndex((line) => line.includes('Queued follow-up inputs'))).join('\n')
+  it('the view moved on with its count fallen is the answer taken, with no sign of it sent', async () => {
+    const moved = plain(`${DELIVERED}-0.174.0-windows-100x30`).replace(SENT, '')
+    expect(moved).not.toContain('↪')
+    const t = delivered('moved', { moved })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+  })
 
-  it('the last answer sent at once: the view closed, read so twice, and nothing more is pressed', async () => {
+  // The last question sent to the model at once: the engine closes its view and only its title shown sent is left. Made
+  // from the capture above, its block taken off.
+  const SENT_LAST = plain(`${DELIVERED}-0.174.0-windows-100x30`).replace(/\n• Queued follow-up inputs\n[^]*$/, '\n')
+  const OPENED = plain('opened-0.174.0-windows-100x30')
+  /** A pane whose transcript shows [count] answers to the question sent at once, over its working line. */
+  const sentTimes = (pane: string, count: number) => pane.replace(/\n(◦ Working)/, `\n${`${SENT}\n`.repeat(count)}$1`)
+
+  it('the last answer sent at once: its title shown sent at the first read, and nothing more is pressed', async () => {
     const t = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1), panes: { closed: SENT_LAST },
       moves: { queued: { 'S-Left': 'opened' }, opened: { '2': 'closed' } } })
     expect(await t.answer('SQLite')).toEqual({ ok: true })
     expect(t.keys).toEqual(['S-Left', '2'])
-    expect(t.captures).toEqual(['queued', 'opened', 'closed', 'closed'])
+    expect(t.captures).toEqual(['queued', 'opened', 'closed'])
     expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+    expect(t.codes()).toEqual(['submitted'])
   })
 
-  it('a view gone for one read only is a repaint, not an answer', async () => {
-    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1), panes: { closed: SENT_LAST },
-      moves: { queued: { 'S-Left': 'opened' }, opened: { '2': ['closed', 'opened'] } } })
+  // Two calls can ask the same thing: an answer of that title sent before the digit is not this one.
+  it('a title shown sent counts only once more than before the digit', async () => {
+    const earlier = sentTimes(OPENED, 1)
+    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1), panes: { earlier, closed: SENT_LAST },
+      moves: { queued: { 'S-Left': 'earlier' }, earlier: { '2': 'closed' } } })
     expect(await t.answer('SQLite')).toEqual(STUCK)
+    expect(t.captures).toEqual(['queued', 'earlier', 'closed', 'closed', 'closed'])
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+    const u = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1),
+      panes: { earlier, closed: sentTimes(SENT_LAST.replace(SENT, ''), 2) }, moves: { queued: { 'S-Left': 'earlier' }, earlier: { '2': 'closed' } } })
+    expect(await u.answer('SQLite')).toEqual({ ok: true })
+    expect(u.captures).toEqual(['queued', 'earlier', 'closed'])
+    expect(u.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+  })
+
+  // An earlier answer of the same title, waiting to be submitted, goes to the model while the drive reads: the transcript
+  // draws it sent, as the released capture does, and it leaves the waiting ones. That move is not this answer.
+  it('an earlier answer of the title moving from waiting to sent is no sign of this one', async () => {
+    const WAITING = `• Messages to be submitted after next tool call (press esc to interrupt and send immediately)\n  ↳ > ${Q1.question}\n\n    Postgres\n\n`
+    const waiting = plain(`opened-${MAC}`).replace('• Queued follow-up inputs', `${WAITING}• Queued follow-up inputs`)
+    const sentOver = (pane: string) => pane.replace(/\n(◦ Working)/, `\n↪ Re: ${Q1.question}\n\n  Postgres\n\n$1`)
+    const moved = sentOver(plain(`answered-${MAC}`).replace(/• Messages to be submitted[^]*?SQLite[^\n]*\n/, ''))
+    const both = sentOver(plain(`answered-${MAC}`))
+    expect(screen.inspect(waiting).queued).toMatchObject({ view: { title: Q1.question }, submitted: [Q1.question], sent: [] })
+    expect(screen.inspect(moved).queued).toMatchObject({ submitted: [], sent: [Q1.question] })
+    expect(screen.inspect(both).queued).toMatchObject({ submitted: [Q1.question], sent: [Q1.question] })
+    const t = driving({ start: 'queued', held: held(A, Q1), panes: { waiting, moved }, moves: { queued: { 'S-Left': 'waiting' }, waiting: { '2': 'moved' } } })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+    // This answer waiting as the earlier one went: one more of the title.
+    const u = driving({ start: 'queued', held: held(A, Q1), panes: { waiting, both }, moves: { queued: { 'S-Left': 'waiting' }, waiting: { '2': 'both' } } })
+    expect(await u.answer('SQLite')).toEqual({ ok: true })
+    expect(u.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
   })
 
   it('a draft does not block', async () => {
