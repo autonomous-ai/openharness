@@ -51,6 +51,7 @@ code = r'''
 #include "home/ph.h"
 #include "pod/pod_card.h"
 #include "pod/pod_clock.h"
+#include "pod/pod_wake.h"
 #include "toast_lines.h"
 
 #include "esp_heap_caps.h"
@@ -83,7 +84,15 @@ static int LOCK_DEPTH;
 struct host_mutex { int unused; };
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void) { return calloc(1, sizeof(struct host_mutex)); }
 static uint32_t LOCK_WAIT_MS;   // a take waits this long: the field measures' lock wait (#5478)
-BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE; }
+// Another task that takes the lock first: run once at the next take, before it (a touch landing mid-step).
+static void (*BEFORE_TAKE)(void);
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) {
+    (void)m; (void)w;
+    void (*first)(void) = BEFORE_TAKE;
+    BEFORE_TAKE = NULL;
+    if (first) first();
+    now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE;
+}
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DEPTH > 0); LOCK_DEPTH--; return pdTRUE; }
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 // The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
@@ -2991,6 +3000,95 @@ static void rows_resent_after_relink_are_quiet(void) {
     CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
 }
 
+// The computer unlocked (#5553): the daemon's `wake` lights a dark glass with no beep, to the rest screen or the card
+// that is up, counted as an unlock; an awake glass, on the rest screen too, stays as it is and counts nothing.
+static void unlock_wakes_quietly(void) {
+    needs_setup();
+    field_measures_t m;
+    pro_app_sleep();
+    pro_app_host_wake();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_unlock == 1 && m.wakes_timed == 0 && m.wakes_touch == 0 && m.wakes_alert == 0);
+    pro_app_host_wake();   // lit, on the rest screen: no count
+    pro_app_field_measures(&m);
+    CHECK(pod_ui_resting(&U) && m.wakes_unlock == 1 && BEEPS == 0);
+    pro_app_button_press();   // a press ends the rest screen
+    CHECK(!pod_ui_resting(&U));
+    pro_app_host_wake();   // lit, no rest screen: no count
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && !pod_ui_resting(&U) && m.wakes_unlock == 1);
+    // It sleeps again on the usual rule: 5 min with no touch.
+    now += POD_SLEEP_AFTER_MS + 1;
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep());
+    // A card up when the glass went dark: the unlock lights it to the card, not the rest screen.
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_wake(PRO_WAKE_BUTTON);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    pro_app_sleep();
+    pro_app_host_wake();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_unlock == 2);
+}
+
+// The computer unlocked on an awake glass (#5553): the `wake` keeps it lit for the usual 5 minutes from the frame, with no
+// count, no beep and nothing on the screen changed: the rest screen stays the rest screen.
+static void host_wake_keeps_an_awake_glass_lit(void) {
+    needs_setup();
+    field_measures_t m;
+    pro_app_sleep();
+    now += POD_WAKE_EVERY_MS;
+    pro_app_glass_tick();   // the timer's wake: lit, on the rest screen
+    const uint32_t lit = now;
+    CHECK(!pro_app_asleep() && pod_ui_resting(&U));
+    now = lit + POD_SLEEP_AFTER_MS - 1000;   // almost 5 minutes idle
+    pro_app_host_wake();
+    const uint32_t frame = now;
+    now = lit + POD_SLEEP_AFTER_MS + 1;   // past the old 5-minute mark
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_resting(&U) && BEEPS == 0);
+    CHECK(m.wakes_unlock == 0 && m.wakes_timed == 1);
+    now = frame + POD_SLEEP_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    now = frame + POD_SLEEP_AFTER_MS + 1;   // 5 minutes after the frame
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep());
+}
+
+// A touch that lights the glass while a quiet wake waits for the lock: the touch's wake stands, with no rest screen
+// over it and no quiet wake counted, for the timer's wake and the unlock's alike. The quiet wake gets the lock 1 s after
+// the touch: the timer's leaves the touch's 5 minutes as they are (the timer never keeps the glass lit by itself), the
+// unlock's starts them again from its frame.
+static void touch_wakes(void) { pro_app_wake(PRO_WAKE_TOUCH); now += 1000; }
+static void touch_wins_over_a_quiet_wake(void) {
+    static void (*const quiet[])(void) = {pro_app_glass_tick, pro_app_host_wake};
+    for (unsigned i = 0; i < sizeof quiet / sizeof quiet[0]; i++) {
+        needs_setup();
+        field_measures_t m;
+        pro_app_sleep();
+        now += POD_WAKE_EVERY_MS;   // the timer's wake is due
+        const uint32_t touched = now;
+        BEFORE_TAKE = touch_wakes;
+        quiet[i]();
+        CHECK(BEFORE_TAKE == NULL);   // the quiet wake took the lock, after the touch
+        pro_app_field_measures(&m);
+        CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && !pod_ui_resting(&U) && BEEPS == 0);
+        CHECK(m.wakes_touch == 1 && m.wakes_timed == 0 && m.wakes_unlock == 0);
+        const bool host = quiet[i] == pro_app_host_wake;
+        now = touched + POD_SLEEP_AFTER_MS + 1;   // 5 minutes after the touch
+        pro_app_glass_tick();
+        CHECK(pro_app_asleep() == !host);
+        now = touched + 1000 + POD_SLEEP_AFTER_MS + 1;   // 5 minutes after the unlock's frame
+        pro_app_glass_tick();
+        CHECK(pro_app_asleep());
+    }
+}
+
 // A row that may take the screen takes it and lights a dark glass, at its frame or, held back, at the tick that clears it.
 static void take_wakes_asleep(void) {
     needs_setup();
@@ -3778,7 +3876,9 @@ int main(int argc, char **argv) {
         {"ota_notifications_quiet", ota_notifications_quiet}, {"notify_silent_until_confirmed", notify_silent_until_confirmed}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
-        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
+        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"unlock_wakes_quietly", unlock_wakes_quietly},
+        {"host_wake_keeps_an_awake_glass_lit", host_wake_keeps_an_awake_glass_lit},
+        {"touch_wins_over_a_quiet_wake", touch_wins_over_a_quiet_wake}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"toast_shows_as_the_notice", toast_shows_as_the_notice}, {"toast_waits_behind_a_card", toast_waits_behind_a_card},
