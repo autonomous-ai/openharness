@@ -2382,6 +2382,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const follows = event.queued === true && open !== undefined && open !== requestId
       // One that follows in place is held, never rung.
       if (!follows && cable.isConnected) rung((rings) => rings.waitRang(questionWait(agentId, requestId), agentId, 'remote', alreadyOnScreen(agentId)))
+      // The first was answered as the next took its place, its close never to come: its ring ends now.
+      if (follows) questionCloseRung(agentId, open)
       farQueued.delete(agentId)
       if (event.queued) {
         farQueued.set(agentId, requestId)
@@ -4406,7 +4408,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (said !== 'menu' && fresh) questionRang(agentId, requestId)
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
-      if (follows) questionAnswered(agentId, open!)
+      if (follows) {
+        questionCloseRung(agentId, open!)
+        questionAnswered(agentId, open!)
+      }
       questionAsked(agentId, requestId, follows)
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
