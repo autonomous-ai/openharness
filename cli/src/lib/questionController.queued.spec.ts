@@ -239,7 +239,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
   // They live only within their turn: a hook held past its turn's end must not stand for the next turn's question.
   it('a turn starting drops queued questions whose block never showed', async () => {
     const t = watching()
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     t.watcher.start('s1')
     t.watcher.noteTurnStart('s1')
@@ -268,7 +268,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
     // The drive holds the pane; the agent takes its answer before the drive's last key.
     t.state.driving = true
     await t.show(pane(VIEW(Q2, null)))
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
     t.watcher.start('s1')
     t.watcher.noteTurnStart('s1')
     t.watcher.queuedAnswered('s1', A)
@@ -293,7 +293,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
     await t.show(pane(LINE))
     before(t.watcher)
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
     t.watcher.start('s1')
     expect(t.calls).toEqual(calls)
     expect(t.onQuestion).toHaveBeenLastCalledWith('s1', calls[1][1], expect.any(Array), { permission: false, dialog: expect.any(String), queued: true })
@@ -331,7 +331,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
     t.watcher.forgetHookQuestions('s1')
     expect(() => t.watcher.start('s1')).not.toThrow()
     expect(t.calls).toEqual([['question', A]])
@@ -343,13 +343,15 @@ describe('a question queued while the turn goes on (#5520)', () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
     await t.show(pane(LINE))
-    t.watcher.stop('s1')
+    // The turn's end as the funnel tells it (core/turns/funnel.ts): the pane is read on for a window after it (#5326).
+    t.watcher.linger('s1', 'turn')
     expect(t.calls).toEqual([['question', A]])
     await vi.advanceTimersByTimeAsync(0)
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     expect(t.watcher.queuedQuestion('s1', A)).toBeUndefined()
-    // Nothing is left on the clock.
-    expect(vi.getTimerCount()).toBe(0)
+    // The window that reads on after the end says none of them again.
+    await t.show(pane(LINE))
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
   // The recaps decide a turn's done notice DONE_QUIET_MS after its end, and a question still open then is the person's
@@ -369,9 +371,9 @@ describe('a question queued while the turn goes on (#5520)', () => {
     watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await vi.advanceTimersByTimeAsync(POLL_MS + offset)
     expect(notifications.asking('s1')).toBe(true)
-    // Codex ends its turn and drops the question: the funnel stops the watcher, then the recaps hear the end.
+    // Codex ends its turn and drops the question: the funnel ends the watcher's turn (linger), then the recaps hear the end.
     shown = NONE
-    watcher.stop('s1')
+    watcher.linger('s1', 'turn')
     notifications.ended('s1')
     const told: unknown[] = []
     notifications.decide('s1', 'All done.', false, (notification, why) => told.push(notification ? notification.kind : why))
@@ -383,7 +385,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
     await vi.advanceTimersByTimeAsync(0)
     t.watcher.start('s1')
     t.watcher.noteTurnStart('s1')
@@ -392,33 +394,49 @@ describe('a question queued while the turn goes on (#5520)', () => {
     t.watcher.stopAll()
   })
   // One close a session: an end said again in the batch closes nothing more, and a session pushed out of the 64 held still
-  // closes its row. Nothing is left on the clock.
+  // closes its row. Nothing is put on the clock for it: the one there is the polls', which read on for the window.
   it('holds a turn\'s end for its batch alone, and closes its row once', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await t.show(pane(LINE))
-    t.watcher.stop('s1')
-    t.watcher.stop('s1')
+    t.watcher.linger('s1', 'turn')
+    t.watcher.linger('s1', 'turn')
     for (let s = 2; s <= 65; s++) t.watcher.noteQueuedQuestions(`s${s}`, 'c1', [Q1])
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1)
     await vi.advanceTimersByTimeAsync(0)
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
-  it('a turn\'s end closes at once what the block never showed, and a question that is not a queued one', async () => {
+  // What a turn's end holds is a queued row alone: the rest goes with the turn, and the window it reads on after the end
+  // (#5326) shows none of it. A stopping question in the slot is the turn's end's to read, as any question is.
+  it('a turn\'s end drops at once what the block never showed, and the queued questions behind a question that is not a queued one', async () => {
     const hookAlone = watching()
     hookAlone.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await hookAlone.show(NONE)
-    hookAlone.watcher.stop('s1')
-    expect(vi.getTimerCount()).toBe(0)
+    hookAlone.watcher.linger('s1', 'turn')
+    await hookAlone.show(pane(LINE), pane(LINE))
+    expect(hookAlone.calls).toEqual([])
     hookAlone.watcher.stopAll()
     const asking = watching()
     asking.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
     await asking.show(pane(LINE), ASK)
-    asking.watcher.stop('s1')
+    asking.watcher.linger('s1', 'turn')
+    await asking.show(pane(LINE), pane(LINE), pane(LINE))
     expect(asking.calls).toEqual([['question', A], ['question', Q], ['gone', Q]])
-    expect(vi.getTimerCount()).toBe(0)
     asking.watcher.stopAll()
+  })
+  // A turn cancelled through the daemon (core/turns/cancel.ts) or its agent removed: Codex drops what it queued as its
+  // turn is interrupted, and no turn takes the row over.
+  it('a turn cancelled, or its agent removed, closes its queued row at once and drops its questions', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
+    await t.show(pane(LINE))
+    t.watcher.stop('s1')
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
+    t.watcher.start('s1')
+    await t.show(pane(LINE), pane(LINE))
+    expect(t.calls).toEqual([['question', A], ['gone', A]])
+    t.watcher.stopAll()
   })
   it('a device joining has it said again under the same id', async () => {
     const t = watching()
