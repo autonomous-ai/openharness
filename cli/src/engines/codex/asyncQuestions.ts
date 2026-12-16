@@ -3,7 +3,7 @@ import type { QueuedKey } from '../facets/questionControl.js'
 import { locateQuestionPane, parseRow, stripAnsi } from '../kit/questionPane.js'
 import { QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 import { maskSecrets } from '../../lib/secretMask.js'
-import { SUBMITTED_HEADER } from './activity.js'
+import { SUBMITTED_HEADER, WORKING_LINE } from './activity.js'
 import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } from '../worker/screenProtocol.js'
 
 /**
@@ -13,12 +13,6 @@ import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } 
  * a Codex that draws it another way gets no row and nothing typed.
  */
 
-/** Codex's working line, as activity.ts reads it: its spinner and colours animate, so only the words count. The
- *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. Codex
- *  adds its status after the `)`: `· Running hook(s)` while the hook runs (the Windows captures, where it runs slower),
- *  `· 1 background terminal running · /ps to view · /stop to close` while a command runs, cut with `…` at the pane's
- *  edge (the background-terminal captures), anywhere: `)…` one column wider than the line. */
-const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: ?[·…][^\n]*)?\s*$/i
 /** The composer under the block: `›` at the left edge, never the opened view's own row `  › 1. …`. */
 const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
@@ -166,7 +160,7 @@ function viewFooter(lines: string[]): number {
 }
 
 function workingLine(lines: string[]): number {
-  return lines.findLastIndex((line) => WORKING.test(line) && !SUBMITTED_HEADER.test(line))
+  return lines.findLastIndex((line) => WORKING_LINE.test(line) && !SUBMITTED_HEADER.test(line))
 }
 
 function paneLines(capture: string): string[] {
