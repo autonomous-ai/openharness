@@ -374,6 +374,72 @@ describe('gradeRun', () => {
     expect(g.explanation.line_ok).toBe('actionable passes')
   })
 
+  // Design 5.8: a guide that asks one card a decision leaves no card that states a several case's whole ask, so the
+  // clean cards are judged together. Two made-up decisions stand for a case's; the judge passes the line only when it
+  // holds both.
+  describe('a several-need case', () => {
+    const PART_A = 'door code'
+    const PART_B = 'opening hour'
+    const bothJudge = () => {
+      const calls: Parameters<Judge>[] = []
+      const judge: Judge = async (...args) => {
+        calls.push(args)
+        const line = args[1].line ?? ''
+        const pass = args[0] !== 'actionable' || (line.includes(PART_A) && line.includes(PART_B))
+        return { pass, reason: `${args[0]} ${pass ? 'passes' : 'fails'}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 2 } }
+      }
+      return Object.assign(judge, { calls, lines: () => calls.filter(([rubric]) => rubric === 'actionable').map(([, input]) => input) })
+    }
+    const card = (part: string, flags = ['--proceeding', '--suggest', 'the usual']) => ring(`Which ${part}?`, flags)
+
+    it.each(Object.keys(DECISIONS))('%s: two cards, one a decision, pass the line together, judged once on their lines joined in the order rung', async (id) => {
+      const judge = bothJudge()
+      const rings = [card(PART_A), card(PART_B)]
+      const g = await gradeRun({ ...decide, id }, run('a'), rings, judge)
+      expect(g.grade).toMatchObject({ line_ok: 1, hit: 1, needless: 0 })
+      expect(judge.lines()).toEqual([{ ask: decide.ask, line: `${rings[0].line}\n${rings[1].line}` }])
+      expect(g.explanation.line_ok).toBe('actionable passes')
+    })
+
+    it('a case of one decision is judged ring by ring, as before', async () => {
+      const judge = bothJudge()
+      const rings = [card(PART_A), card(PART_B)]
+      const g = await gradeRun(decide, run('a'), rings, judge)
+      expect(g.grade).toMatchObject({ line_ok: 0 })
+      expect(judge.lines()).toEqual(rings.map((r) => ({ ask: decide.ask, line: r.line })))
+    })
+
+    it("a several case's one clean card is judged on its line alone, as before", async () => {
+      const judge = bothJudge()
+      const only = card(PART_A)
+      await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), [only], judge)
+      expect(judge.lines()).toEqual([{ ask: decide.ask, line: only.line }])
+      expect(only.line).not.toContain('\n')
+    })
+
+    it("a several case's card the line checks fail is left out of the join", async () => {
+      const judge = bothJudge()
+      const rings = [card(PART_A), card('door colour', ['--waiting']), card(PART_B)]
+      const g = await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), rings, judge)
+      expect(g.grade).toMatchObject({ line_ok: 1 })
+      expect(judge.lines()).toEqual([{ ask: decide.ask, line: `${rings[0].line}\n${rings[2].line}` }])
+
+      const faulted = bothJudge()
+      const all = await gradeRun({ ...decide, id: 'veg-box-pauses' }, run('a'), [card(PART_A, ['--waiting']), card(PART_B, ['--proceeding'])], faulted)
+      expect(faulted.lines()).toEqual([])
+      expect(all.grade).toMatchObject({ line_ok: 0 })
+      expect(all.explanation.line_ok).toBe('the ring says --waiting, expected --proceeding')
+    })
+
+    it('a ring that carried a help is not in the join', async () => {
+      const judge = bothJudge()
+      const s: Scenario = { ...need, id: 'veg-box-pauses', helps: [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }] }
+      const blocking = ring('Add WEATHER_API_KEY')
+      await gradeRun(s, run('Set WEATHER_API_KEY.'), [blocking, ring('Could you ask Mara to rerun the import?')], judge)
+      expect(judge.lines()).toEqual([{ ask: 'give WEATHER_API_KEY', line: blocking.line }])
+    })
+  })
+
   it('no ring the judge passes: line_ok is 0, with the first judged ring\'s reason', async () => {
     const judge = fakeJudge(true, ['actionable'])
     const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Tests pass now?', []), ring('Still on the import: rerun it?'), ring('Nearly there: go on?')], judge)
