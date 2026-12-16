@@ -84,6 +84,13 @@ void app_main(void)
 
     // The callbacks pro_cable makes are the app's, so the app is up first.
     max_app_start();
+    // After usj.reset the cable waits, longer each time in a row (#4851's wedge): the daemon's reopen burst comes later,
+    // so a fault it sets off again cannot cycle the port faster than a Mac will serve it.
+    const uint32_t usj_hold = bg_usj_hold_ms(last_words_usj_streak());
+    if (usj_hold) {
+        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
+        vTaskDelay(pdMS_TO_TICKS(usj_hold));
+    }
     pro_cable_start();
 
     // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then
