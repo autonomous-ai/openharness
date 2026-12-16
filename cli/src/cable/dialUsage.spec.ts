@@ -1800,6 +1800,25 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": a ring by dialog kind, with no id, agent, line or app.
+  it('counts each dialog ring by its kind alone, with no dial attached (#5479)', () => {
+    const { usage, added } = rig()
+    usage.needsDialog('trust')
+    usage.needsDialog('trust')
+    expect(added).toEqual(['dial_needs_dialog_trust', 'dial_needs_dialog_trust'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": the kind alone, with no id, command or
+  // session.
+  it('counts what ended each outside wait by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitCleared('process')
+    usage.waitCleared('transcript')
+    expect(added).toEqual(['dial_wait_cleared_process', 'dial_wait_cleared_transcript'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()

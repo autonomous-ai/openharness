@@ -4535,6 +4535,36 @@ describe('a question read of an agent stopped on its quota (#5343)', () => {
   })
 })
 
+// A dialog the engine waits on is a pane row with none to answer (#5479): the round dial opens it by this read, which answers
+// its fixed line, shown where a read failed, as a quota row's. A question open beside it is read.
+describe('a question read of an agent at a dialog (#5479)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const LINE = 'Choose a Claude account'
+  const dialog: NeedRow = { id: 'd0a1b2c3d', agentId: 'a1', engine: 'claude', text: LINE, at: 1, kind: 'pane', act: '', where: 'Harness', takes: true }
+
+  async function read(before?: (session: CableSession) => Promise<void>) {
+    const { session, port } = await connect(makeHost({ needRows: () => [dialog] }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await before?.(session)
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    return port.sent.find((m) => m.t === 'question.state')!
+  }
+
+  it('a dialog row is read as its line, shown with no answer (#5479)', async () => {
+    expect(await read()).toEqual({ t: 'question.state', agentId: 'a1', requestId: 'read-1', name: 'Fix login screen',
+      engine: 'claude', machine: '', ok: false, error: LINE })
+  })
+
+  it('a question open beside it is read', async () => {
+    const state = await read((session) => session.question('a1', 'q1', [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }]))
+    expect(state).toMatchObject({ ok: true, id: 'q1', questions: [{ q: 'Ship it?' }] })
+    expect(state).not.toHaveProperty('error')
+  })
+})
+
 // A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
 describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
   const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
@@ -11527,7 +11557,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         src = new ObservedSource({
           now, log,
           platform: 'darwin',
-          processes: async () => TABLE,
+          processes: async () => TABLE.map((p) => ({ ...p, args: '' })),
           alive: () => true,
           openSessions: { owners: async () => new Map(), busy: async () => true },
           sessionRows: { find: async () => new Map() },
@@ -11781,7 +11811,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         now: () => Date.now(),
         log: () => {},
         platform: 'linux',
-        processes: async () => [{ pid: 100, generation: 'g' }],
+        processes: async () => [{ pid: 100, ppid: 0, args: '', generation: 'g' }],
         alive: () => true,
         openSessions: { owners: async () => new Map(), busy: async () => true },
         sessionRows: { find: async () => new Map() },

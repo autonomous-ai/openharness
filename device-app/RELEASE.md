@@ -240,10 +240,10 @@ check tries again, but a version whose download, signature or install failed wai
 and a newer version is tried at once.
 
 On Windows the installer ends the app the moment it starts, so the app downloads and checks the update at once, then
-holds the install until nothing a relaunch waits for runs. The installer (NSIS, passive) replaces the app in its folder
-and starts it again; the login item's Run value stays, since the installer in update mode (`/UPDATE`) does not run the
-old uninstaller, so nothing deletes it. The app also sets it again at every launch when it is missing, after an
-uninstall and a reinstall or a hand deletion; one Startup Apps turned off stays off.
+holds the install until nothing a relaunch waits for runs. The installer (NSIS, quiet: `/S`, no window) replaces the app
+in its folder and starts it again; the login item's Run value stays, since the installer in update mode (`/UPDATE`) does
+not run the old uninstaller, so nothing deletes it. The app also sets it again at every launch when it is missing, after
+an uninstall and a reinstall or a hand deletion; one Startup Apps turned off stays off.
 
 Its log has one line per step, never a URL. The folder: `~/Library/Logs/ai.autonomous.harness.device/` on macOS,
 `%LOCALAPPDATA%\ai.autonomous.harness.device\logs\` on Windows, `~/.local/share/ai.autonomous.harness.device/logs/`

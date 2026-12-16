@@ -511,8 +511,8 @@ class TerminalPainter {
       line.getCellData(i, cellData);
       final end = _asciiRunEnd(line, i, cellData);
       if (end - i >= 2) {
-        _paintAsciiRun(canvas, offset.translate(i * cellWidth, 0), line, i, end,
-            cellData);
+        _paintAsciiRun(
+            canvas, offset.translate(i * cellWidth, 0), line, i, end, cellData);
         i = end;
         continue;
       }
@@ -590,16 +590,16 @@ class TerminalPainter {
   }) {
     return _textStyle
         .toTextStyle(
-          color: color,
-          bold: bold,
-          italic: italic,
-          underline: underline,
-        )
+      color: color,
+      bold: bold,
+      italic: italic,
+      underline: underline,
+    )
         .copyWith(fontFeatures: const [
-          FontFeature.disable('liga'),
-          FontFeature.disable('calt'),
-          FontFeature.disable('kern'),
-        ]);
+      FontFeature.disable('liga'),
+      FontFeature.disable('calt'),
+      FontFeature.disable('kern'),
+    ]);
   }
 
   /// Paints cells [start]..[end) of [line] — plain ASCII sharing one style, as

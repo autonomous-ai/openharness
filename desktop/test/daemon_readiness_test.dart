@@ -323,49 +323,43 @@ void main() {
 
   // `harness uninstall` holds its marker while it removes the CLI: a `harness auth status` run then starts a CLI out
   // of the files being removed, and on Windows holds them so the removal fails.
-  test(
-    'ensureCliDaemonReady runs no harness auth status while uninstall holds its marker, and asks again once the marker is gone',
-    () async {
-      var held = true;
-      final discovery = _ScriptedDiscovery([
-        const LocalCliProbe.down('connection refused'),
-      ], uninstalling: () => held);
-      final cli = _SignedInCli();
-      final notifier = _Notifier(discovery, cli: cli);
-      addTearDown(notifier.dispose);
+  test('ensureCliDaemonReady runs no harness auth status while uninstall holds its marker, and asks again once the marker is gone', () async {
+    var held = true;
+    final discovery = _ScriptedDiscovery([
+      const LocalCliProbe.down('connection refused'),
+    ], uninstalling: () => held);
+    final cli = _SignedInCli();
+    final notifier = _Notifier(discovery, cli: cli);
+    addTearDown(notifier.dispose);
 
-      await expectLater(
-        notifier.ensureCliDaemonReady(),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            'The local Harness daemon did not start. Try running `harness start` yourself, then reopen the app.',
-          ),
+    await expectLater(
+      notifier.ensureCliDaemonReady(),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'The local Harness daemon did not start. Try running `harness start` yourself, then reopen the app.',
         ),
-      );
-      expect(cli.checks, 0);
-      held = false;
-      await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
-      expect(cli.checks, 1);
-    },
-  );
+      ),
+    );
+    expect(cli.checks, 0);
+    held = false;
+    await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
+    expect(cli.checks, 1);
+  });
 
   // A flash holds the daemon down so esptool can have the port; the CLI is still there to answer.
-  test(
-    'ensureCliDaemonReady still asks harness auth status while a dial is being flashed',
-    () async {
-      final discovery = _ScriptedDiscovery([
-        const LocalCliProbe.down('connection refused'),
-      ], flashing: () => true);
-      final cli = _SignedInCli();
-      final notifier = _Notifier(discovery, cli: cli);
-      addTearDown(notifier.dispose);
+  test('ensureCliDaemonReady still asks harness auth status while a dial is being flashed', () async {
+    final discovery = _ScriptedDiscovery([
+      const LocalCliProbe.down('connection refused'),
+    ], flashing: () => true);
+    final cli = _SignedInCli();
+    final notifier = _Notifier(discovery, cli: cli);
+    addTearDown(notifier.dispose);
 
-      await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
-      expect(cli.checks, 1);
-    },
-  );
+    await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
+    expect(cli.checks, 1);
+  });
 
   test(
     'a daemon with no backend is READY: this computer works over the loopback',

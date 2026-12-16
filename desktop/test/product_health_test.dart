@@ -630,10 +630,9 @@ void main() {
     usage.agentBrowserOpened();
     await usage.flush();
     expect(totals()['agent_browser_opened'], 2);
-    expect(
-      totals().keys.where((k) => k.contains('browser')),
-      ['agent_browser_opened'],
-    );
+    expect(totals().keys.where((k) => k.contains('browser')), [
+      'agent_browser_opened',
+    ]);
   });
 
   test('the Layout palette\'s choice counts its name alone, once a CLI '

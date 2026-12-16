@@ -19,7 +19,9 @@ void main() {
     await windowManager.ensureInitialized();
     await windowManager.setSize(const Size(1280, 1000));
   });
-  testWidgets('native recovery test window has foreground focus', (tester) async {
+  testWidgets('native recovery test window has foreground focus', (
+    tester,
+  ) async {
     // Check a rendered window: AppKit activation is asynchronous, and this
     // fixture otherwise reaches the assertion before mounting its first frame.
     await tester.pumpWidget(

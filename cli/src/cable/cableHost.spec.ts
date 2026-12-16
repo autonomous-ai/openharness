@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
 import { hour24, localOffsetMin } from './dialClock.js'
-import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
+import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableQuestionFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
@@ -3925,6 +3925,24 @@ describe('cableEventFor', () => {
   })
 })
 
+
+// A dialog the engine waits on (#5479) comes as a question with none asked and the dialog's code: the devices make its row.
+describe('cableQuestionFor a dialog (#5479)', () => {
+  const frame = (payload: Record<string, unknown>) =>
+    ({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'd_1', questions: [], ...payload } })
+
+  it('carries a dialog the devices know', () => {
+    expect(cableQuestionFor(frame({ dialog: 'account' }))).toEqual({ agentId: 'a1', requestId: 'd_1', questions: [], dialog: 'account' })
+  })
+
+  it.each(['rewind', 'toString', 7, null])('takes nothing for a dialog they do not, %s', (dialog) => {
+    expect(cableQuestionFor(frame({ dialog }))).toBeNull()
+  })
+
+  it('a question has no dialog key', () => {
+    expect(cableQuestionFor(frame({}))).not.toHaveProperty('dialog')
+  })
+})
 
 describe('reviewed device answer receipts', () => {
   const answer = { agentId: 'review-local', requestId: 'question-1',

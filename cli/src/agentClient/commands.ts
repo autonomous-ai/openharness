@@ -25,6 +25,8 @@ import { NewUsageError, resolveNewMachine, type NewMachine, type NewOrigin } fro
 import { engineName, MessageError } from '../messages/model.js'
 import { machineListCachePath } from '../device/machineList.js'
 import { readAuthSession } from '../lib/authSession.js'
+import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
+import type { PersonDialog } from '../engines/facets/screen.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
@@ -172,6 +174,9 @@ const DEFAULT_INTERVAL_MS = 3_000
 const PUSHED_BACKSTOP_MS = 60_000
 /** How many harnesses `ps` asks what they are about; the rest list without it. */
 const ABOUT_MAX = 40
+/** How many live harnesses `ps` reads the screen of (#5479): twice the screen worker's 8 reads in flight, so two rounds
+ *  at most however many run. The rest list in their frame's state. */
+const INSPECT_MAX = 16
 /** How long `ps --machines` waits on each other machine: a read of every harness must not hang on one machine that is
  *  asleep. */
 const PS_MACHINES_ANSWER_MS = 5_000
@@ -509,14 +514,19 @@ export type Screen = 'working' | 'needs-input' | 'idle' | 'draft'
 /** What the screen says now (the windows' read, `agent_close` `inspect`); null when it cannot be read. `draft`:
  *  text waits in its box, the person's or a message being typed, so the agent is about to work. `background`: how many
  *  background commands an idle harness still runs; null when the daemon cannot say (an older one sends no field). */
-export async function inspect(t: { daemon: Daemon; frame: Frame }): Promise<{ screen: Screen | null; background: number | null }> {
+export async function inspect(t: { daemon: Daemon; frame: Frame }, waitMs?: number): Promise<{ screen: Screen | null; background: number | null; dialog: PersonDialog | null }> {
   const reply = await t.daemon.request('agent_close', {
     agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: 'inspect',
-  }).catch(() => ({} as Record<string, unknown>))
+  }, waitMs).catch(() => ({} as Record<string, unknown>))
   const screen = reply.activity === 'working' ? 'working' : reply.activity === 'needs_input' ? 'needs-input'
     : reply.activity === 'idle' ? 'idle' : reply.activity === 'draft' ? 'draft' : null
   const n = reply.backgroundCommands
-  return { screen, background: screen === 'idle' && Number.isInteger(n) && (n as number) >= 0 ? n as number : null }
+  return {
+    screen, background: screen === 'idle' && Number.isInteger(n) && (n as number) >= 0 ? n as number : null,
+    // The dialog the person must answer, by its code (#5479): one this client has no line for is none, and the state
+    // alone says the person is needed.
+    dialog: screen === 'needs-input' && isPersonDialog(reply.dialog) ? reply.dialog : null,
+  }
 }
 
 /** Whether the end of the work [screen] shows is pushed: working by the daemon's word, or by the screen in a turn the
@@ -775,11 +785,37 @@ export function formatRows(rows: Row[], now: number, on = 'this machine'): strin
   const lines = rows.map((r) => {
     const name = clip(r.name, width).padEnd(width)
     const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${tilde(r.folder)}${r.branch ? ` (${r.branch})` : ''}`
-    // Why it started nothing comes first: what it was about never ran.
-    const about = r.failure ? failedLine(r.failure) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
+    // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
+    const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
     return about ? `${line}\n${' '.repeat(2)}${clip(about.replace(/\s+/g, ' '), 200)}` : line
   })
   return [head, ...lines].join('\n')
+}
+
+/** A dialog that waits on the person, as `ps` and `show` say it (#5479). */
+const needsYouSaid = (line: string): string => `needs you · ${line}`
+
+/** Whether `ps` and `show` read [frame]'s screen: not a cloud harness, which has none, nor one held, starting, failed,
+ *  stopped or offline, which is that whatever its screen shows, nor one whose engine may be gone. */
+const screenRead = (frame: Frame): boolean => !['held', 'starting', 'failed', 'stopped', 'offline'].includes(listedStateOf(frame))
+  && frame.location !== 'cloud' && frame.engineLiveness !== 'unknown'
+
+/**
+ * What the screens of [rows]' live harnesses show, filled in place: `show`'s state, so a dialog or an open question
+ * reads needs-input and not the frame's idle (#5479). Only the first INSPECT_MAX in [rows]' order, the order they are
+ * shown in, each within 3 s: a read that fails or does not come keeps the frame's state.
+ */
+async function inspectRows(daemon: Daemon, rows: Row[], frames: readonly Frame[]): Promise<void> {
+  const byId = new Map(frames.map((f) => [f.id, f]))
+  const live = rows.flatMap((row) => {
+    const frame = byId.get(row.id)
+    return frame && (row.state === 'idle' || row.state === 'working') && screenRead(frame) ? [{ row, frame }] : []
+  })
+  await Promise.all(live.slice(0, INSPECT_MAX).map(async ({ row, frame }) => {
+    const { screen, dialog } = await inspect({ daemon, frame }, 3_000)
+    row.state = screen === 'draft' ? 'idle' : screen ?? row.state
+    if (dialog) row.needsYou = dialogLine(dialog)
+  }))
 }
 
 /** What each live one of [rows] is about: the person's last asks and the summaries the daemon keeps (no transcript
@@ -817,7 +853,9 @@ export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promi
         : { daemon: o.daemon, machineId: o.where.machineId, machine: o.machine }
       const frames = line ? await list(line, all, true) : o.frames
       const rows = rowsOf(frames, { machineId: on.machineId, machine: on.machine, caller: o.caller, ledger: o.ledger, now: s.now(), all })
-      await describeRows(on.daemon, rows)
+      const agent = !!o.caller || o.orphan
+      // An agent's own come first (forAgent): their screens are read first, so none of its own is past the cap.
+      await Promise.all([describeRows(on.daemon, rows), inspectRows(on.daemon, agent ? forAgent(rows, rows.length).shown : rows, frames)])
       // Asked for and not started yet: listed by the name it was given, and what it waits for.
       rows.unshift(...o.asked.filter((a) => !away || a.row.creation.machineId === away.machineId).map((a): Row => ({
         name: askedName(a), id: a.row.creation.creationId, agent: engineName(a.row.creation.engine),
@@ -826,7 +864,6 @@ export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promi
       })))
       // An agent is told where it is and what it may do before the list, and what to do next after it; a person's ps is
       // as it was.
-      const agent = !!o.caller || o.orphan
       const context = contextFor(s, o)
       const next = o.caller ? psNext(s.env, rows, !!context.canStart?.ok) : []
       // An agent reads its own first and at most AGENT_ROWS, unless it asked for all; programs and the person get every row.
@@ -1021,10 +1058,9 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const listed = listedStateOf(t.frame)
       // A cloud harness has no screen: its state is the cloud service's. A held, starting or failed one is that whatever
       // its screen shows.
-      const { screen, background } = ['held', 'starting', 'failed', 'stopped', 'offline'].includes(listed)
-        || t.frame.location === 'cloud' || t.frame.engineLiveness === 'unknown'
-        ? { screen: null, background: null } : await inspect(t)
+      const { screen, background, dialog } = screenRead(t.frame) ? await inspect(t) : { screen: null, background: null, dialog: null }
       const state: State = screen === 'draft' ? 'idle' : screen ?? listed
+      const needsYou = dialog ? dialogLine(dialog) : null
       const parent = o.ledger.parentOf({ machineId: t.machineId, agentId: t.frame.id })
       const startedBy = p ? 'program' : t.yours ? 'you' : parent ? parent.by.name : 'person'
       if (flags.has('--work')) {
@@ -1055,6 +1091,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ...(state === 'idle' ? { backgroundCommands: background } : {}),
         ...(named ? { namedState: named.sentence } : {}),
         ...(state === 'needs-input' || state === 'held' ? { needsPerson: true } : {}),
+        ...(needsYou ? { needsYou } : {}),
         ...(cloud ? { cloud } : {}),
         ...(failure ? { failure } : {}),
         ...(t.frame.cloud?.links?.length ? { links: t.frame.cloud.links } : {}),
@@ -1062,7 +1099,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
-        s.out(`${result.name} on ${result.machine}: ${stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
+        s.out(`${result.name} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
         s.out(`folder: ${tilde(result.folder)}${result.branch ? ` (${result.branch})` : ''}`)
         if (failure) s.out(failedLine(failure))

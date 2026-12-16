@@ -64,10 +64,6 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=y
 CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
 
-# --- Touch ---
-# Observe every contact the GT9271 reports (through the GT911 driver); extra fingers must cancel, never be truncated.
-CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
-
 # The console (boot log, panic, heartbeat) is the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: logs are
 # framed during a session and plain text when nobody listens (cable_link.h). Secondary is NONE because a console cannot
 # be its own mirror.

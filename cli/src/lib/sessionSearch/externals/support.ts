@@ -233,10 +233,11 @@ export function parseTtys(stdout: string): Map<number, string | null> {
 
 /** The machine's processes, as the daemon's own process scan reads them (it repairs rewritten rows);
  *  none when `ps` could not be read. `startMarker` is the Windows `w:<FILETIME>` start, kept so a parent walk
- *  ends at a reused pid. */
+ *  ends at a reused pid. `nativeArgv` is the PTY host's own `CommandLineToArgvW` split of a Windows command line,
+ *  which a reader of that line takes instead of splitting `args` again. */
 export async function listProcesses(
   read: typeof processRows = processRows,
-): Promise<Array<RunningProcess & { startMarker?: string }>> {
+): Promise<Array<RunningProcess & { startMarker?: string; nativeArgv?: readonly string[] }>> {
   const rows = await read()
   if (!rows) externalReadFailed(new Error('process table unavailable'), 'process table')
   return (rows ?? []).map((row) => {
@@ -248,6 +249,7 @@ export async function listProcesses(
       ...(row.commandPath !== undefined ? { commandPath: row.commandPath } : {}),
       ...(started !== undefined ? { started } : {}),
       ...(windowsStartTime(row.startMarker) !== null ? { startMarker: row.startMarker } : {}),
+      ...(row.nativeArgv ? { nativeArgv: row.nativeArgv } : {}),
       ...(generation !== undefined ? { generation } : {}) }
   })
 }

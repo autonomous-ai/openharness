@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     uint32_t up_s, heap_kb, heap_min_kb, psram_kb, psram_min_kb;
     int touch_addr;                                             // < 0: no touch controller
+    uint32_t touch_reads, touch_read_timeouts, touch_read_max_ms;   // touch_health_stats() (#5471)
     bool session;                                               // pro_cable_connected()
     uint32_t seq_gaps, corrupt, discarded, isr_rx, ring_drop;   // pro_cable_seq_gaps(), cable_link_stats()
     // Talks from boot: started, sent, cancelled (✕ or a tap before the mic opened), cut by the 10 s silence rule, and
@@ -24,10 +25,14 @@ typedef struct {
     uint32_t talk, sent, cancel, silent, vfail;
     bool ppa;           // max_display_ppa(): the PPA turns the strips; false once the CPU does
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely
+    uint32_t dropped_logs;   // cable_link_stats(): log lines the busy port dropped, from boot
+    // cable_link_sender_max_take(): the longest send call per task since the last line, µs (#5475). The Max has no button.
+    uint32_t touch_send_max_us, render_send_max_us, voice_send_max_us, tx_send_max_us;
     bool die_ok;          // the die temperature read (#5473, ram_telemetry_die_tenths): die= on the line, else none
     int32_t die_tenths;   // tenths of a degree, clamped on the line to ±99.9 (sys/ram_telemetry.h die_text)
 } max_vitals_t;
-// The caller's line buffer: every number at UINT32_MAX fits.
+// The caller's line buffer: every number at UINT32_MAX fits, and so does the log's prefix under the cable's cut of a
+// log line (cable_link.h CABLE_LOG_LINE_MAX, 512; test_max_beat.c checks it).
 #define MAX_BEAT_LINE 448
 // A present that pushed pixels: its raster and whole-frame times.
 void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us);
@@ -36,3 +41,7 @@ bool max_beat_due(max_beat_t *b, uint32_t now_ms);
 // The `alive ...` line into out (cap bytes, NUL-terminated); every number at UINT32_MAX fits in MAX_BEAT_LINE. False: it did
 // not fit and was cut. The maxima restart either way.
 bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap);
+// The `sends ...` line logged beside it (#5475): the send times, on their own so neither line passes the cable's cut.
+bool max_beat_sends(const max_vitals_t *v, char *out, size_t cap);
+// The `reads ...` line beside them (#5471): the touch reads, on their own for the same reason.
+bool max_beat_reads(const max_vitals_t *v, char *out, size_t cap);

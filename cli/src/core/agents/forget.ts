@@ -58,6 +58,9 @@ export interface ForgetDeps {
 export interface ForgetOptions {
   force?: boolean
   keepAgent?: boolean
+  /** Removed and archived, but no client is told it was deleted: the caller announces it as saved, so the windows keep
+   *  their views of it and Open it there (an agent whose terminal server ended, core/agents/discovery.ts). */
+  keepViews?: boolean
   agentId?: string
   captured?: RegisteredSession
   authority?: RegistryAuthority
@@ -108,7 +111,7 @@ export function createForgetSession({
     }
     console.log(opts.keepAgent
       ? `[agent] ${sid(announceId)} released session ${sid(sessionId)}`
-      : `[agent] ${sid(announceId)} forgotten`)
+      : opts.keepViews ? `[agent] ${sid(announceId)} saved, its views kept` : `[agent] ${sid(announceId)} forgotten`)
     // No longer running, its last record may still hold a conversation another harness took meanwhile: the
     // save keeps a known one through an unbound row (StoppedAgentStore.save). One owner each from here on.
     if (!opts.keepAgent && doomed) {
@@ -137,7 +140,7 @@ export function createForgetSession({
     input.forget(announceId)
     deviceInput.forget(announceId)
     if (!opts.keepAgent) { ended(announceId); onRemoved?.(announceId); prompts.delete(announceId) }
-    if (opts.keepAgent) return
+    if (opts.keepAgent || opts.keepViews) return
     clients.send({ type: 'agent_deleted', payload: { agentId: announceId, retained: !!doomed } }) // web tab
     clients.sendCommander({ type: 'agent_deleted', payload: { agentId: announceId } })
   }

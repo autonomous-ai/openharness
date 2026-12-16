@@ -102,17 +102,37 @@ describe('closing agents no window shows', () => {
 
   describe('what an agent is doing', () => {
     it('uses the registry and turn holds when the core has no separate native recovery gate', async () => {
-      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toBe('idle')
+      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toEqual({ activity: 'idle', dialog: null })
     })
 
     it('reads its newest lines first, then its screen, its turn and whether it is asking', async () => {
       const { deps, close } = setup()
-      expect(await close.activity(row())).toBe('idle')
+      expect(await close.activity(row())).toEqual({ activity: 'idle', dialog: null })
       expect(deps.watcher.pollSession).toHaveBeenCalledWith('s1')
       expect(deps.captureTerminal).toHaveBeenCalledWith('a1', 80)
       expect(deps.sessionTurnState).toHaveBeenCalledWith('s1')
       expect(deps.openQuestions.has).toHaveBeenCalledWith('s1')
       expect(inspectCloseActivity).toHaveBeenCalledWith(row(), screenFor('claude').inspect('screen'), false, false)
+    })
+
+    it('names the dialog its screen shows, and no dialog otherwise (#5479)', async () => {
+      // The real rule, once a call: the module mock answers 'idle' for every other test here.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      const reading = screenFor('claude').inspect('screen')
+      const at = (over: Partial<ClosingDeps>) => {
+        vi.mocked(inspectCloseActivity).mockImplementationOnce(real)
+        return setup(over).close.activity(row())
+      }
+      // A dialog inside an open turn: the turn waits on the person, not on the engine.
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'trust' as const })), sessionTurnState: vi.fn(() => true) }))
+        .toEqual({ activity: 'needs_input', dialog: 'trust' })
+      // A question waits on the person too, and is answered as one: no dialog. Nor with no screen read at all.
+      expect(await at({ openQuestions: { has: vi.fn(() => true) } })).toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ readScreen: vi.fn(async () => null), openQuestions: { has: vi.fn(() => true) } }))
+        .toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ sessionTurnState: vi.fn(() => true) })).toEqual({ activity: 'working', dialog: null })
+      // A screen with no composer it knows is unknown, and still no dialog.
+      expect(await at({})).toEqual({ activity: 'unknown', dialog: null })
     })
 
     it('with no session yet, has no lines to read', async () => {
@@ -127,7 +147,7 @@ describe('closing agents no window shows', () => {
       const pollSession = vi.fn().mockRejectedValueOnce(Object.assign(new Error(code), { code })).mockResolvedValue(undefined)
       const session = row({ engine: 'codex' })
       const { deps, close } = setup({ watcher: { pollSession } as unknown as ClosingDeps['watcher'] }, [], session)
-      expect(await close.activity(session)).toBe('idle')
+      expect(await close.activity(session)).toEqual({ activity: 'idle', dialog: null })
       expect(deps.engineReady).toHaveBeenCalledWith('codex', CLOSE_READ_RECONNECT_MS)
       expect(pollSession).toHaveBeenCalledTimes(2)
     })

@@ -2,6 +2,8 @@
 // bookkeeping around two frames — `commander_question` and its close — which is
 // what decides whether a row can lie: a question that outlives its dialog, a
 // wait clock that resets itself, a stale close wiping a live question.
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
@@ -124,6 +126,87 @@ void main() {
       // pane-derived dialog; kept so a client that answers has the key.
       expect(question.answerKey, 'Which colour theme do you want?');
     });
+
+    test('a dialog payload is a wait with no words (#5479)', () {
+      PendingQuestion? shape(Map<String, dynamic> payload) =>
+          PendingQuestion.fromPayload(
+            machineId: 'm1',
+            agentId: 'a1',
+            payload: payload,
+            now: DateTime(2026),
+          );
+      final dialog = shape({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      })!;
+      expect(dialog.dialog, 'account');
+      expect(dialog.prompt, '');
+      expect(dialog.answerKey, '');
+      expect(dialog.options, isEmpty);
+      expect(dialog.multi, isFalse);
+      // A reconnect's re-announce keeps the clock and the kind.
+      expect(dialog.withSince(DateTime(2027)).dialog, 'account');
+      // A question is not a dialog.
+      expect(shape(asked()['payload'] as Map<String, dynamic>)!.dialog, isNull);
+      for (final payload in <Map<String, dynamic>>[
+        {'requestId': 'd_1', 'questions': <dynamic>[]},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': ''},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': 'Not a code'},
+        {'questions': <dynamic>[], 'dialog': 'account'},
+      ]) {
+        expect(shape(payload), isNull, reason: '$payload');
+      }
+    });
+
+    // The daemon's devices write the same five lines (cli/src/cable/dialogLines.ts):
+    // a dial shows one dialog in one set of words, whichever way it heard of it.
+    test('a dialog\'s lines are the CLI\'s, word for word (#5479)', () {
+      final table = File('../cli/src/cable/dialogLines.ts').readAsStringSync();
+      final body = RegExp(r'DIALOG_LINES[^{]*\{([^}]*)\}')
+          .firstMatch(table)!
+          .group(1)!;
+      final cli = {
+        for (final m in RegExp(r"(\w+): '([^']*)'").allMatches(body))
+          m.group(1)!: m.group(2)!,
+      };
+      expect(cli, hasLength(5));
+      expect(dialogLines, cli);
+    });
+
+    test(
+      'a wait\'s line is its words, a dialog\'s line, or Needs you (#5479)',
+      () {
+        PendingQuestion shape(Map<String, dynamic> payload) =>
+            PendingQuestion.fromPayload(
+              machineId: 'm1',
+              agentId: 'a1',
+              payload: payload,
+              now: DateTime(2026),
+            )!;
+        expect(
+          shape(asked()['payload'] as Map<String, dynamic>).line,
+          'Which colour theme do you want?',
+        );
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'trust',
+          }).line,
+          'Trust this folder?',
+        );
+        // A kind a newer daemon knows and this window does not: never blank.
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'later',
+          }).line,
+          'Needs you',
+        );
+      },
+    );
 
     test('refuses a payload with nothing to draw', () {
       for (final payload in <Map<String, dynamic>>[

@@ -1,5 +1,5 @@
 import { sessionBinding as identity } from './sessionBinding.js'
-import type { ScreenReading } from '../../engines/facets/screen.js'
+import type { PaneAsk, ScreenReading } from '../../engines/facets/screen.js'
 import type { AgentEngine } from '../../engines/types.js'
 import { screenCapture } from '../../engines/worker/screenProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
@@ -28,10 +28,11 @@ export function createScreens(deps: ScreenDeps) {
   }
   return {
     read,
-    async question(session: RegisteredSession, capture: string) {
+    /** The question watcher's read: a question, and the dialog the person waits on (#5479), from one reading. */
+    async question(session: RegisteredSession, capture: string): Promise<PaneAsk> {
       const screen = await read(session, capture)
       if (!screen) throw new EngineReadError('ENGINE_UNAVAILABLE')
-      return screen.question
+      return { question: screen.question, dialog: screen.dialog }
     },
   }
 }

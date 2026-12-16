@@ -12,6 +12,7 @@ import '../measurement/product_connections.dart';
 import '../core/crash_log.dart';
 import '../core/first_task.dart';
 import '../core/guest_folders.dart';
+import '../core/other_copies.dart';
 import '../measurement/desktop_setup_report.dart';
 import 'attached_task_delivery.dart';
 import 'task_route.dart';
@@ -1001,6 +1002,7 @@ class AppNotifier extends ChangeNotifier {
           ownPid: pid,
           // An uninstall at work as well: this restart is a `harness stop` and a start beside it.
           paused: _discovery.spawnHeld,
+          otherCopies: () => OtherCopies.current?.pids ?? const {},
           restart: () async {
             final probe = await _discovery.restart();
             return probe.ready ? probe.pid : null;
@@ -5373,7 +5375,7 @@ class AppNotifier extends ChangeNotifier {
             'text':
                 machineStates[mark.machineId]
                     ?.blockedAgents[mark.agentId]
-                    ?.prompt ??
+                    ?.line ??
                 '',
         },
     ];
@@ -12394,9 +12396,8 @@ class AppNotifier extends ChangeNotifier {
       return {'error': 'UNAVAILABLE'};
     }
     try {
-      return await _conn(
-        machineId,
-      ).request('os_device', payload: payload, timeout: timeout);
+      return await _conn(machineId)
+          .request('os_device', payload: payload, timeout: timeout);
     } on WsRequestFailure catch (failure) {
       final message = failure.payload['message'] ?? failure.detail;
       return {

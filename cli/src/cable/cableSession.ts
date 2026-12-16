@@ -37,7 +37,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { DIALOG_ROW_ID, NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -2352,13 +2352,14 @@ export class CableSession {
         const state = this.questionInbox.read(agentId)
         if (state.ok && !this.host.canSpeakQuestion?.(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
-        // The round dial opens a pane row by this read, and a quota stop's row is one with no question (#5343): its line
-        // is the answer, shown where a read failed. A question open beside it is read, as the answer acts on it alone.
-        const quota = state.ok || !this.needs ? undefined
-          : this.host.needRows!().find((row) => row.agentId === agentId && QUOTA_ROW_ID.test(row.id))
+        // The round dial opens a pane row by this read, and a quota stop's row (#5343) or a dialog's (#5479) is one with no
+        // question: its line is the answer, shown where a read failed. A question open beside it is read, as the answer
+        // acts on it alone.
+        const lined = state.ok || !this.needs ? undefined : this.host.needRows!().find((row) => row.agentId === agentId &&
+          (QUOTA_ROW_ID.test(row.id) || DIALOG_ROW_ID.test(row.id)))
         const { name, engine, machine } = this.whoIs(agentId)
         await this.send({ t: 'question.state', agentId, requestId, name, engine, machine,
-          ...(quota ? { ok: false, error: quota.text } : state) })
+          ...(lined ? { ok: false, error: lined.text } : state) })
         return
       }
       case 'answer.reviewed': {

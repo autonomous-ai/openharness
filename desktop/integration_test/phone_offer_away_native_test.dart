@@ -179,7 +179,10 @@ void main() {
 
   testWidgets('returning account gets a card, never a dialog', (tester) async {
     final app = working()
-      ..currentUser = const CurrentUserProfile(id: 'returning', email: 'fixture@example.test');
+      ..currentUser = const CurrentUserProfile(
+        id: 'returning',
+        email: 'fixture@example.test',
+      );
     addTearDown(app.dispose);
     await app.offerPhoneForTest(atLaunch: true);
     await mount(tester, app, Brightness.dark);

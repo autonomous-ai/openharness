@@ -14,11 +14,13 @@
  * core and both engine workers (the workers without PERF_READERS' history pages), the master by `ps`, answer
  * latency and errors, and compares every answer sent with the one the engine's transcript recorded.
  * PERF_QUESTION_SECONDS (default PERF_SECONDS) is that window's length.
+ * PERF_PS=1 times the bundle's `harness ps` against the core 20 times, one after another, once the desk is warm and
+ * before the populated-idle window (#5479: `ps` reads up to 16 live screens), and reports `ps_ms_p50` and `ps_ms_p95`.
  * PERF_BUNDLE_SOURCE identifies an externally built baseline bundle; its bytes are hashed either way.
  * On macOS the run's bundle carries the process-image helper a release embeds (harness/processImages.ts), and the
  * report says whether the bundle measured carries it.
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os'
@@ -91,6 +93,16 @@ function hookProcesses(log: string, from: number, to: number, completedTurns: nu
   return { ...hookSpread(all), perTurn: completedTurns ? all.length / completedTurns : null,
     byEvent: Object.fromEntries(Object.entries(byEvent).map(([event, runs]) => [event, hookSpread(runs)])) }
 }
+/** How many times PERF_PS runs `harness ps`. */
+const PS_RUNS = 20
+/** A `harness` command from [bundle] as an agent's shell runs it, in the daemon's environment. */
+const harness = (bundle: string, env: NodeJS.ProcessEnv, args: string[]) => new Promise<{ code: number | null; out: string; err: string }>((done) => {
+  const child = spawn(process.execPath, [bundle, ...args], { env: { ...env, TMUX_PANE: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = '', err = ''
+  child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
+  child.stderr.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
+  child.once('close', code => done({ code, out, err }))
+})
 function knob(name: string, fallback: number, min: number, max: number): number {
   const n = Number(process.env[name] ?? fallback)
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be an integer from ${min} to ${max}`)
@@ -161,6 +173,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
     const measureReaders = process.env.PERF_READERS === '1'
     const measureControls = process.env.PERF_MODEL_CONTROLS === '1'
     const measureQuestions = process.env.PERF_QUESTIONS === '1'
+    const measurePs = process.env.PERF_PS === '1'
     const questionSeconds = knob('PERF_QUESTION_SECONDS', seconds, 10, 900)
     const questionAgents = knob('PERF_QUESTION_AGENTS', agents, 2, agents)
     // The engine workers' probes: with history pages (PERF_READERS), or for the question window, without.
@@ -186,7 +199,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         dirty: Boolean(git('status', '--porcelain')), bundleSource: process.env.PERF_BUNDLE_SOURCE ?? git('rev-parse', 'HEAD'), bundleSha256: sha(bundle), preloadSha256: sha(preload) },
       machine: { platform: platform(), release: release(), node: process.version, logicalCpus: cpus().length,
         cpu: cpus()[0]?.model, ramBytes: totalmem(), tmux: execFileSync('tmux', ['-V'], { encoding: 'utf8', timeout: 5_000 }).trim() },
-      workload: { modelControls: measureControls,
+      workload: { modelControls: measureControls, psRuns: measurePs ? PS_RUNS : 0,
         questions: measureQuestions ? { agents: questionAgents, seconds: questionSeconds, kinds: QUESTION_KINDS, answeredThrough: 'question_response from a local window, as the desktop app answers', retries: 0 } : null,
         readerPageEveryMs: measureReaders ? 2000 : null, agents, active, windows: 2, terminalStreams: 4, seconds, warmup, historyMiB,
         turnDelayMs: '5000 + a unique round offset; none for a Claude Code agent\'s every fourth turn, which starts and finishes a background subagent (!bgagent)', inventoryEveryMs: 60_000, heartbeatEveryMs: 5_000, ackEveryMs: 16 },
@@ -404,6 +417,24 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         }
       }
       await sleep(warmup * 1000)
+      if (measurePs) {
+        // As a person types it: a new process from the bundle measured, so its start is in every run (#5479).
+        const psMs: number[] = []
+        for (let i = 0; i < PS_RUNS; i++) {
+          const at = performance.now()
+          const run = await harness(bundle, d.env, ['ps'])
+          psMs.push(performance.now() - at)
+          expect(run.code, run.err).toBe(0)
+        }
+        const listed = JSON.parse((await harness(bundle, d.env, ['ps', '--json'])).out).harnesses as unknown[]
+        expect(listed.length).toBeGreaterThanOrEqual(agents)
+        psMs.sort((a, b) => a - b)
+        report.psRuns = psMs.length
+        report.ps_ms_p50 = psMs[Math.floor(psMs.length * .5)]
+        report.ps_ms_p95 = psMs[Math.floor(psMs.length * .95)]
+        expect(report.psRuns).toBe(PS_RUNS)
+        expect(Number.isFinite(report.ps_ms_p50) && Number.isFinite(report.ps_ms_p95)).toBe(true)
+      }
       await phase('populated-idle', false)
       await phase('active', true)
       if (measureControls) await phase('model-control', false, true)

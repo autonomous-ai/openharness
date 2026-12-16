@@ -612,10 +612,11 @@ PR_READS = {
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
         "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
         "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
-        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/gt911.c", "main/display/gt911.h",
+        "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
         "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
-        "main/display/terminal.h",
+        "main/display/terminal.h", "main/display/touch_health.c", "main/display/touch_health.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
         "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pets_xmas.c", "main/pod/pod_apps.c",
         "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
@@ -662,6 +663,8 @@ PR_READS = {
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
+                # pending_question_test.dart holds the Desktop's account-dialog lines to the devices' (#5479).
+                "cli/src/cable/dialogLines.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",

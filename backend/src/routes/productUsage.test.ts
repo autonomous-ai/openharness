@@ -478,6 +478,13 @@ it('takes the dial skill\'s names', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
+it('takes the dialog rings\' names (#5479)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+    'dial_needs_dialog_update', 'dial_needs_dialog_model'].map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
 it('takes the waiting cards\' names', async () => {
   const every = ['installation_days', 'shown', 'answered_under_30s', 'answered_30s_to_2m', 'answered_2m_to_10m',
@@ -524,6 +531,18 @@ it('takes the stops heard', async () => {
   const counters = { dial_stop_claude_installation_days: 1, dial_stop_claude: 1, dial_stop_claude_ask: 1,
     dial_stop_claude_ask_rang: 1, dial_stop_codex_installation_days: 1, dial_stop_codex: 1, dial_stop_codex_ask: 1,
     dial_stop_codex_ask_rang: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-16-passing-states-capacity-design.md, "The names": written out from it, not from the lists.
+it('takes the rings and passing states', async () => {
+  const counters = Object.fromEntries([
+    ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
+    ...['harness', 'hook', 'herdr_core', 'listing', 'remote']
+      .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
+    ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days',
+  ].map((name) => [name, 1]))
+  expect(Object.keys(counters)).toHaveLength(20)
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })

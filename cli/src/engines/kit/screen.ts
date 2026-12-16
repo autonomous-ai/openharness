@@ -1,12 +1,15 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
-import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, ScreenReading } from '../facets/screen.js'
+import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
 import { claudeWindowsComposer, inspectPane } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
-  update: 'update_prompt_open', model: 'model_prompt_open', sign_in: 'sign_in_open', permission: 'permission_open', menu: 'menu_open',
+  update: 'update_prompt_open', model: 'model_prompt_open', sign_in: 'sign_in_open', account: 'account_open', permission: 'permission_open', menu: 'menu_open',
 }
+/** The takeovers that wait on the person, named on the reading so a client can say Needs you (#5479). Rewind, a
+ *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
+const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 'trust', 'sign_in', 'update', 'model'])
 /** What a TUI at work shows under its spinner or in its footer. */
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
@@ -23,7 +26,8 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i.test(footer)
     || (typesWhileBusy && pane.idle && !question && ESC_TO_INTERRUPT.test(footer))
-  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal }
+  const dialog = !question && modal && PERSON_DIALOGS.has(modal) ? modal as PersonDialog : null
+  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog }
 }
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'
@@ -56,7 +60,7 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
 /** A pane with no capture, as the core reads it for a session whose screen it reads in its own process. */
 export function uncapturedScreen(): ScreenReading {
   return { pane: { idle: false, plan: false, dialog: false, draft: false }, question: null, messageHold: null,
-    teamHold: 'team_waiting_unavailable', activity: null, busy: false, stoppedGoal: false }
+    teamHold: 'team_waiting_unavailable', activity: null, busy: false, stoppedGoal: false, dialog: null }
 }
 /**
  * The terminal's screen: a shell no engine draws, read with the kit alone. It is the reading the other engines'

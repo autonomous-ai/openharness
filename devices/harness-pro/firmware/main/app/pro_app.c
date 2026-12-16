@@ -21,6 +21,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
 #include "pod/pod_wake.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
@@ -168,7 +169,7 @@ static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
 static void voice_abort(void);
 static void voice_reached(const char *agent);
-static void clarify_effect(const char *agent, const char *row);
+static bool clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
 // An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
@@ -185,21 +186,22 @@ static void alert_locked(void)
     }
 }
 
-static void perform(const pod_out_t *o)
+// False: a person's action the link was too busy to take (#5475), which leave() shows as "Not sent": an open, an app
+// pick, a ✕, a Clarify (whose buttons also come back). Voice says its own failure.
+static bool perform(const pod_out_t *o)
 {
     switch (o->fx) {
-    case POD_FX_AGENT_OPEN:   // agent.open, as the desktop's button (P3)
-        pro_cable_send_open(o->agent, o->row, o->swipe);
-        break;
+    case POD_FX_AGENT_OPEN: return pro_cable_send_open(o->agent, o->row, o->swipe);   // agent.open, as the desktop's button (P3)
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: voice_abort(); break;
-    case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
-    case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
-    // One that does not go changes nothing more: the row stays gone on this Pro until the next frame.
-    case POD_FX_NEEDS_IGNORE: pro_cable_needs_ignore(o->row); break;
+    case POD_FX_APP_PICK: return pro_cable_send_app_pick(o->agent);
+    case POD_FX_CLARIFY: return clarify_effect(o->agent, o->row);
+    // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
+    case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
     case POD_FX_NONE: break;
     }
+    return true;
 }
 
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
@@ -221,9 +223,12 @@ static void leave(void)
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
     pro_app_unlock();
-    for (int i = 0; i < n; i++) perform(&q[i]);
-    for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
-    for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
+    bool sent = true;
+    for (int i = 0; i < n; i++) sent &= perform(&q[i]);
+    if (!sent) pro_app_notice("Not sent");   // never a person's action lost quietly (#5475)
+    // Read receipts and whole-text asks are no action: a full queue drops them (the text is asked again), unsaid.
+    for (int i = 0; i < read_n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
+    for (int i = 0; i < ask_n; i++) (void)pro_cable_needs_text(asks[i]);
     if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass so its banner is seen
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
@@ -653,7 +658,8 @@ void pro_app_needs_text(const char *id, const char *text)
 
 // A Clarify press: a fresh request each, in the round's form. The card marks its send before the press goes, since the
 // answer may land before the send returns; a send that did not go ends that mark, its buttons on again.
-static void clarify_effect(const char *agent, const char *row)
+// False: the press did not go, which leave() says as "Not sent" (#5475).
+static bool clarify_effect(const char *agent, const char *row)
 {
     char request[24];
     snprintf(request, sizeof request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
@@ -661,11 +667,12 @@ static void clarify_effect(const char *agent, const char *row)
     const bool marked = pod_ui_clarify(&s_pod, row, agent, request, ms());
     if (marked) change();
     leave();
-    if (!marked || pro_cable_clarify(row, request)) return;   // not marked: its page went meanwhile, the press is for nothing
+    if (!marked || pro_cable_clarify(row, request)) return true;   // not marked: its page went meanwhile, the press is for nothing
     pro_app_lock();
     pod_ui_clarify_unsent(&s_pod, row, request);
     change();
     leave();
+    return false;
 }
 
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
@@ -989,8 +996,33 @@ void pro_app_field_measures(field_measures_t *out)
         .wakes_alert = wakes[PRO_WAKE_ALERT],
         .wakes_update = wakes[PRO_WAKE_UPDATE],
         .wakes_timed = wakes[PRO_WAKE_TIMED],
+        .wakes_unlock = wakes[PRO_WAKE_UNLOCK],
     };
 }
+
+// The glass lighting by itself, with no beep: the timer's wake and the unlock's share this one way, so they look and
+// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen. Awake, the
+// rest screen included, it counts nothing and changes no screen; the unlock keeps the glass lit for the usual 5 minutes
+// (the person is back), the timer does not (it would keep itself lit). Asleep or not is decided under the lock with the
+// wake, so a touch that lit the glass first is never covered by a rest screen.
+static void pro_app_wake_quiet(pro_wake_t why)
+{
+    pro_app_lock();
+    if (!pro_app_asleep()) {
+        if (why == PRO_WAKE_UNLOCK) pro_app_bump_activity();
+        pro_app_unlock();
+        return;
+    }
+    pro_app_wake(why);
+    pod_ui_timed_wake(&s_pod);
+    change();
+    const bool rest = pod_ui_resting(&s_pod);
+    pro_app_unlock();
+    ESP_LOGI(TAG, "glass: %s wake (%s)", why == PRO_WAKE_UNLOCK ? "unlock" : "timed", rest ? "rest" : "card");
+}
+
+// The computer unlocked (pro_app_api.h, #5553).
+void pro_app_host_wake(void) { pro_app_wake_quiet(PRO_WAKE_UNLOCK); }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once, as the round dial's ui_boot_pressed did for Pod: it wakes a sleeping screen (and does nothing
@@ -1144,14 +1176,7 @@ void pro_app_glass_tick(void)
             if (pod_wake_due(false, ms(), atomic_load(&s_last_activity), 0) == POD_WAKE_SLEEP) pro_app_sleep();
             pro_app_unlock();
             break;
-        case POD_WAKE_TIMED:
-            pro_app_wake(PRO_WAKE_TIMED);
-            pro_app_lock();
-            pod_ui_timed_wake(&s_pod);
-            change();
-            pro_app_unlock();
-            ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");
-            break;
+        case POD_WAKE_TIMED: pro_app_wake_quiet(PRO_WAKE_TIMED); break;
         case POD_WAKE_STAY: break;
     }
 }
@@ -1168,7 +1193,12 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     last = now;
     pro_touch_stats_t touch;
     pro_touch_stats(&touch);
+    touch_health_watch(now);
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
     const cable_link_stats_t link = cable_link_stats();
+    uint32_t send_max_us[CABLE_SENDERS];   // the longest send call per task since the last line (#5475)
+    cable_link_sender_max_take(send_max_us);
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
@@ -1184,6 +1214,13 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
              (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
+    // On their own line: on the alive line they would push its tail past the cable's 511-byte cut of a log line.
+    ESP_LOGI(TAG, "sends touch_send_max_us=%lu render_send_max_us=%lu button_send_max_us=%lu voice_send_max_us=%lu tx_send_max_us=%lu",
+             (unsigned long)send_max_us[CABLE_SENDER_TOUCH], (unsigned long)send_max_us[CABLE_SENDER_RENDER],
+             (unsigned long)send_max_us[CABLE_SENDER_BUTTON], (unsigned long)send_max_us[CABLE_SENDER_VOICE],
+             (unsigned long)send_max_us[CABLE_SENDER_TX]);
+    ESP_LOGI(TAG, "reads touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu", (unsigned long)reads.reads,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms);   // #5471, on its own for the same reason
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
@@ -1206,6 +1243,7 @@ static void render_task(void *arg)
     // Under the task watchdog: a render task that stops turning (a blocked panel call) is a reboot whose reason and
     // last log lines come back over the cable (last_words.c), not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_RENDER);
     int front = 0;
     bool painted = false, panel_on = true;
     uint32_t frames = 0, raster_max_us = 0, frame_max_us = 0;
