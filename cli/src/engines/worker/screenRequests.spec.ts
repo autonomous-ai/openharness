@@ -87,3 +87,36 @@ describe('read-only engine screen workers', () => {
     expect(screenReading({ ...account, question, messageHold: 'question_open', dialog: null })).toBe(true)
   })
 })
+
+describe('a queued question in a screen reading (#5520)', () => {
+  const line = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }
+  const view = { title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL', 'Other'], of: { k: 1, n: 2 }, mainPrompt: 'S-Right' }
+  const reading = (queued: unknown) => ({ ...answer, queued })
+  it('takes the line with or without a key Harness names, a queued message, an opened view and submitted titles', () => {
+    for (const queued of [line, { ...line, line: { key: null } }, { ...line, line: null, message: true },
+      { ...line, line: null, view }, { ...line, line: null, view: { ...view, of: null, mainPrompt: null } },
+      { ...line, line: null, submitted: ['Which database should I use?', 'Ship it today?'] }, undefined]) {
+      expect(screenReading(reading(queued))).toBe(true)
+    }
+  })
+  it('refuses a queued part no reader draws, keys outside the closed list and unbounded or control-laden text', () => {
+    const controls = ['Ship\u0007 it?', 'Ship\u009b it?', 'x'.repeat(4097), '']
+    for (const queued of [
+      null, 'queued', { ...line, view },
+      { ...line, line: { key: 'Escape' } }, { ...line, line: { key: 'S-Left', extra: true } }, { ...line, line: {} }, { ...line, line: 'S-Left' },
+      { ...line, message: 'yes' }, { ...line, submitted: 'Ship it today?' }, { ...line, extra: true },
+      { line: { key: 'S-Left' }, message: false, view: null },
+      { ...line, line: null, view: { ...view, mainPrompt: 'Escape' } },
+      { ...line, line: null, view: { ...view, extra: true } }, { ...line, line: null, view: 'open' },
+      { ...line, line: null, view: { ...view, options: Array.from({ length: 10 }, (_, i) => `option ${i}`) } },
+      { ...line, line: null, view: { ...view, options: 'Postgres' } },
+      { ...line, submitted: Array.from({ length: 17 }, (_, i) => `title ${i}`) },
+      ...[{ k: 3, n: 2 }, { k: 0, n: 2 }, { k: 1, n: 100 }, { k: 1.5, n: 2 }, { k: 1, n: 2, extra: 1 }, { k: '1', n: 2 }, 'one']
+        .map(of => ({ ...line, line: null, view: { ...view, of } })),
+      ...controls.map(title => ({ ...line, line: null, view: { ...view, title } })),
+      ...controls.map(option => ({ ...line, line: null, view: { ...view, options: [option] } })),
+      ...controls.map(title => ({ ...line, submitted: [title] })),
+      { line: null, message: false, view: null, submitted: [] },
+    ]) expect(screenReading(reading(queued))).toBe(false)
+  })
+})
