@@ -10555,7 +10555,7 @@ describe('ObservedSource and a waiting prompt', () => {
 // while its transcript says nothing until the command ends, minutes on (#5548). That child, matched exactly, ends the
 // wait. Every child line here is a captured one (__fixtures__/approved-command), or one of its builders around it.
 describe('ObservedSource and the approved command\'s process', () => {
-  type Row = Pick<RunningProcess, 'pid' | 'ppid' | 'args' | 'started' | 'generation'> & { nativeArgv?: readonly string[] }
+  type Row = Awaited<ReturnType<ObservedDeps['processes']>>[number]
   /** A start as `ps` gives it: to the second. */
   const sec = (t: number): number => Math.floor(t / 1000) * 1000
   // Joined at run time, as deviceClaude/asked.spec.ts joins its key: no key-shaped literal in the source.
@@ -10567,7 +10567,7 @@ describe('ObservedSource and the approved command\'s process', () => {
   /** An outside session of process 100, Claude Code's unless [ask] names another engine, waiting since `since` on the
    *  prompt [ask] changes, over a process table the test holds; its transcript never grows unless a test says so. */
   async function waiting(deps: Partial<ObservedDeps> = {}, ask: Partial<ObservedAsked> = {}) {
-    const table: Row[] = [{ pid: 100, ppid: 1, args: 'claude', started: 0 }]
+    const table: Row[] = [{ pid: 100, ppid: 1, executable: 'claude', args: 'claude', started: 0 }]
     const processes = vi.fn(async (): Promise<Row[]> => table)
     const s = setup({ processes, ...deps })
     s.src.ingest(s.ev('turn-start', { engine: ask.engine ?? 'claude', transcriptPath: '/t/s.jsonl' }))
@@ -10586,7 +10586,7 @@ describe('ObservedSource and the approved command\'s process', () => {
   type Waiting = Awaited<ReturnType<typeof waiting>>
   /** The approved command's process as the engine starts it: a direct child of the agent, after the prompt. */
   const approved = (w: Waiting, row: ChildLine = child('macos-claude-bash')): Row =>
-    ({ pid: 501, ppid: 100, ...row, started: sec(w.since) + 1_000 })
+    ({ pid: 501, ppid: 100, executable: '/bin/zsh', ...row, started: sec(w.since) + 1_000 })
 
   it('an approved Bash command\'s own process clears its wait within one check, the transcript not grown', async () => {
     const w = await waiting()
@@ -10634,7 +10634,7 @@ describe('ObservedSource and the approved command\'s process', () => {
   })
 
   it('reads no table while no hook-told shell wait is open, and one a check however many wait', async () => {
-    const table: Row[] = [100, 200, 300].map((pid) => ({ pid, ppid: 1, args: 'claude', started: 0 }))
+    const table: Row[] = [100, 200, 300].map((pid) => ({ pid, ppid: 1, executable: 'claude', args: 'claude', started: 0 }))
     const processes = vi.fn(async (): Promise<Row[]> => table)
     const { src, clock, ev } = setup({ processes })
     src.ingest(ev('turn-start', { transcriptPath: '/t/s.jsonl' }))
@@ -10647,7 +10647,7 @@ describe('ObservedSource and the approved command\'s process', () => {
     clock.t += 10_000
     for (const [sessionId, callerPid] of sessions) {
       src.ingest(asked({ sessionId }))
-      table.push({ pid: 500 + callerPid / 100, ppid: callerPid, ...child('macos-claude-bash'), started: sec(clock.t) + 1_000 })
+      table.push({ pid: 500 + callerPid / 100, ppid: callerPid, executable: '/bin/zsh', ...child('macos-claude-bash'), started: sec(clock.t) + 1_000 })
     }
     clock.t += 3_000
     await src.checkWorking()
@@ -10807,7 +10807,10 @@ describe('ObservedSource and the approved command\'s process', () => {
   /** On Windows, a Claude Code session in process 100 asked Git Bash's command and a Codex one in process 200, with no
    *  server, asked PowerShell's, each command's process given by [row], and one check. */
   async function onWindows(row: (name: CapturedName) => ChildLine) {
-    const table: Row[] = [{ pid: 100, ppid: 1, args: 'claude.exe', started: 0 }, { pid: 200, ppid: 1, args: 'codex.exe', started: 0 }]
+    const table: Row[] = [
+      { pid: 100, ppid: 1, executable: 'claude.exe', args: 'claude.exe', started: 0 },
+      { pid: 200, ppid: 1, executable: 'codex.exe', args: 'codex.exe', started: 0 },
+    ]
     const s = setup({
       platform: 'win32', processes: vi.fn(async (): Promise<Row[]> => table),
       served: vi.fn(async (asks: readonly ServedAsk[]) => asks.map(() => undefined)),
@@ -10819,7 +10822,8 @@ describe('ObservedSource and the approved command\'s process', () => {
     s.src.ingest(asked({ summary: RAN.gitBash }))
     s.src.ingest(asked({ engine: 'codex', sessionId: 'c1', summary: RAN.codexWindows }))
     const started = sec(s.clock.t) + 1_000
-    table.push({ pid: 501, ppid: 100, ...row('windows-claude-gitbash'), started }, { pid: 502, ppid: 200, ...row('windows-codex'), started })
+    table.push({ pid: 501, ppid: 100, executable: 'bash.exe', ...row('windows-claude-gitbash'), started },
+      { pid: 502, ppid: 200, executable: 'powershell.exe', ...row('windows-codex'), started })
     s.clock.t += 3_000
     await s.src.checkWorking()
     return { ...s, states: () => s.src.list().map((a) => a.state) }

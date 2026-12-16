@@ -912,7 +912,7 @@ describe.skipIf(process.platform === 'win32')('the scan\'s process read', () => 
     const src = new ObservedSource({
       now: () => 0,
       platform: 'darwin',
-      processes: async () => [...owners.values()].map(({ pid }) => ({ pid, ppid: 0, args: '', generation: `g${pid}` })),
+      processes: async () => [...owners.values()].map(({ pid }) => ({ pid, ppid: 1, executable: 'claude', args: 'claude', generation: `g${pid}` })),
       alive: () => true,
       openSessions: { owners: async () => new Map(owners), busy: async () => false } as unknown as ObservedDeps['openSessions'],
       sessionRows: {

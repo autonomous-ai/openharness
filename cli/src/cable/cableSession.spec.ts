@@ -11581,7 +11581,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         src = new ObservedSource({
           now, log,
           platform: 'darwin',
-          processes: async () => TABLE.map((p) => ({ ...p, args: '' })),
+          processes: async () => TABLE.map(({ pid, executable }) => ({ pid, ppid: 1, executable, args: executable })),
           alive: () => true,
           openSessions: { owners: async () => new Map(), busy: async () => true },
           sessionRows: { find: async () => new Map() },
@@ -11835,7 +11835,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         now: () => Date.now(),
         log: () => {},
         platform: 'linux',
-        processes: async () => [{ pid: 100, ppid: 0, args: '', generation: 'g' }],
+        processes: async () => [{ pid: 100, ppid: 1, executable: 'claude', args: 'claude', generation: 'g' }],
         alive: () => true,
         openSessions: { owners: async () => new Map(), busy: async () => true },
         sessionRows: { find: async () => new Map() },
