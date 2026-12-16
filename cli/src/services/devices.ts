@@ -2528,7 +2528,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('notices', () => { sounds = notices.sounds(told, STOPPED_LINE) })
       return sounds
     }
-    const said = needs.stopped(key, { engine, where: place, rings })
+    const dropped = (): void => { log('[device] stopped · closed · kept') }
+    const said = needs.stopped(key, { engine, where: place, rings, dropped })
     if (said === 'same') return
     log(`[device] stopped · ${engine} · ${where} · ${said}`)
     tally('alert', 'rule:stopped', 'stopped', 0)

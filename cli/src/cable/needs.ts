@@ -84,8 +84,8 @@ export const STOPPED_KEPT = 64
 
 /** A turn whose engine died with no end (#5545). [where]: the name of the place it ran in, as the row shows it, since
  *  its agent is gone from every list. [rings]: whether it may sound now (Notices.sounds), which counts it, so it is asked
- *  only for a new row with a dial attached. */
-export interface StoppedAsk { engine: string; where: string; rings(): boolean }
+ *  only for a new row with a dial attached. [dropped]: the oldest row went to make room for it (STOPPED_KEPT). */
+export interface StoppedAsk { engine: string; where: string; rings(): boolean; dropped(): void }
 
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
@@ -220,6 +220,7 @@ export class Needs {
     for (const old of this.stops.keys()) {
       if (this.stops.size <= STOPPED_KEPT) break
       this.stops.delete(old)
+      ask.dropped()
     }
     return newAt === undefined ? 'quiet' : 'rang'
   }
