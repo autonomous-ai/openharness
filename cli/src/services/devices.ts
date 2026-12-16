@@ -32,7 +32,7 @@ import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, D
 import { CableSession, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
-import { createRingCounts, ringRemote, type RingCounts } from '../cable/ringCounts.js'
+import { createRingCounts, failedKindOf, ringRemote, type OutsideRing, type RingCounts } from '../cable/ringCounts.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { DialUsageFile } from '../cable/dialUsageFile.js'
 import type { HostAdapter, Pane } from '../cable/hosts/adapter.js'
@@ -286,8 +286,9 @@ const unrouted = (reason: string): RouteAnswer => ({ agentId: '', machineId: '',
 const sid = (id: string): string => id.slice(0, 8)
 /** A card for the dial, and the machine it came from when another machine sent it (services/fleet.ts). [quota]: the line
  *  of the quota stop its turn ended on (#5343): its agent's Needs you row stands for it on a dial that says `needs`, and one
- *  whose firmware is older is told the failed turn in those words. */
-type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string; quota?: string }
+ *  whose firmware is older is told the failed turn in those words. [from]: an outside agent's failure, its source and
+ *  whether the person was with it, for the ring counts (failedRing). */
+type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string; quota?: string; from?: OutsideRing }
 /** What a dial made of a local follow, by its cause, or the settle's that asked it as an attach: the outcome only, never
  *  the app or the agent. Only a thread report says the agent was already shown: each report gets one outcome line, which
  *  the ChatGPT app's eval (X4) waits on; any other cause repeats as a stuck engine repeats its event, and would flood the
@@ -2057,9 +2058,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return entry.engine
   }
 
-  /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. */
-  const announced = (agentId: string, tier: Tier): void => {
-    if (tier !== 'silent') count((usage) => usage.turnAnnounced(agentId))
+  /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. A failed one so
+   *  told rang, its tier decided here or upstream (the ring counts). */
+  const announced = (event: DialEvent, tier: Tier): void => {
+    if (tier === 'silent') return
+    count((usage) => usage.turnAnnounced(event.agentId))
+    if (event.failed === true) failedRing(event)
+  }
+  /** A failed turn told a dial, for the ring counts (cable/ringCounts.ts): from where its card came, of the kind its words
+   *  say. One that carries its quota stop is that row's ring, counted where the row is made (quotaStopped): it names the
+   *  kind alone, so a quiet row rings nothing. */
+  const failedRing = (event: DialEvent): void => {
+    if (!cable.isConnected) return
+    const { agentId } = event
+    if (event.quota !== undefined) return rung((rings) => rings.failedKind(agentId, 'quota'))
+    const source = ringRemote(agentId, event.machineId) ? 'remote' : event.from?.source ?? 'harness'
+    rung((rings) => rings.failedRang(agentId, source, failedKindOf(event.text, Date.now()), event.from?.present ?? alreadyOnScreen(agentId)))
   }
   /** One card for the dial, in its four calls. A remote machine's and this computer's are the same calls,
    *  so a new kind of card lands on both the day it lands on either. [notice]: its agent held a card as the card came
@@ -2145,7 +2159,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         else if (lowered) tally('silent', 'rule:needs-you', 'needs-you', 0)
         else tally(event.tier, 'recaps', 'decided upstream', 0)
         const tier = held || lowered ? 'silent' : event.tier
-        announced(agentId, tier)
+        announced(event, tier)
         void summaryTold(event, recap, tier).then(() => cardBack(agentId, tier))
         return
       }
@@ -2158,7 +2172,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           const held = earlier && decided === 'list'
           if (held) noted('silent', 'notice')
           const tier = held ? 'silent' : decided
-          announced(agentId, tier)
+          announced(event, tier)
           void summaryTold(event, recap, tier).then(() => cardBack(agentId, tier))
         })
     }
@@ -2167,6 +2181,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       stats.take(event.agentId) // a failed turn's sums must not leak into the next turn
       starts.delete(event.agentId)
       tally('alert', 'rule:failed', 'turn.error', 0)
+      failedRing(event)
       count((usage) => usage.turnAnnounced(event.agentId))
       // On a quota stop each dial that says `needs` has its agent's Needs you row as the turn's one entry and ends the turn
       // with no card; one whose firmware is older is told the failed turn in the row's words (#5343).
@@ -2787,6 +2802,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         }
         continue
       }
+      // Its listed state left error with no turn start (an unchanged one went on above): the failed turn it rang is over.
+      if (was?.state === 'error' && !busy(entry)) rung((rings) => rings.errorLeft(agent.id))
       told.set(agent.id, { state: agent.state, line, answer: agent.lastAnswer })
       if (!was && entry.source === opencode) {
         const held: DialEvent[] = []
@@ -2804,7 +2821,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const ended = was !== undefined || entry.source === observed
       if (busy(entry)) tellOf(agent.id, started(entry))
       else if (ended && agent.state === 'done') tellOf(agent.id, { ...card, kind: 'done' })
-      else if (ended && agent.state === 'error') tellOf(agent.id, { ...card, kind: 'error' })
+      // With its source and whether the person was with it, for the ring counts: the entry is at hand here.
+      else if (ended && agent.state === 'error') tellOf(agent.id, { ...card, kind: 'error', from: { source: entry.source === observed ? 'hook' : entry.source === hcSource ? 'herdr_core' : 'listing', present: outsidePresent(entry) } })
     }
     if (fresh.size) part.call('dial', () => check(fresh))
     count((usage) => usage.agentsPresent(outsideRunning(entries)))
@@ -3930,6 +3948,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const said = needs.quota(agentId, { line, host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
+    // Its turn's one ring, from where the agent runs, so the order of this and its turn's card cannot change it; a quiet
+    // row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4).
+    if (said === 'rang') rung((rings) => rings.failedRang(agentId, host === 'harness' ? 'harness' : 'hook', 'quota', presentIn(rowEntries.get(agentId), agentId)))
+    else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
     if (said === 'same') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring
