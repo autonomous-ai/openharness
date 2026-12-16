@@ -259,12 +259,9 @@ export class Needs {
    *  is over, and its prompt stays live where it is asked. Looked for among [kind]'s alone, the kind of the row the dial
    *  was sent. Whether it was hidden now: not when no such entry is open or it is hidden already, so once only. */
   ignore(id: string, kind: 'wait' | 'pane'): boolean {
-    // A quota or stopped row goes for good: nothing is left open where it was asked, and the agent's next stop is a row
-    // again.
+    // A quota row goes for good: nothing is left open where it was asked, and the agent's next stop is a row again.
     if (kind === 'pane') {
       for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotas.delete(agentId)
-      const key = this.stoppedKey(id)
-      if (key !== undefined) return this.stops.delete(key)
     }
     for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
       if (entry.id !== id || entry.hidden) continue

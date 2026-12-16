@@ -915,14 +915,13 @@ describe("a stopped turn's row (#5545)", () => {
     expect(needs.rows()).toEqual([first])
   })
 
-  it('✕ removes it for good, true once', () => {
+  it('✕ (stoppedClosed by its key and id) removes it for good, true once', () => {
     const { needs, row } = plugged()
     needs.stopped('sh1', ask())
     const { id } = row()
-    expect(needs.ignore(id, 'wait')).toBe(false)
-    expect(needs.ignore(id, 'pane')).toBe(true)
+    expect(needs.stoppedClosed('sh1', id)).toBe(true)
     expect(needs.rows()).toEqual([])
-    expect(needs.ignore(id, 'pane')).toBe(false)
+    expect(needs.stoppedClosed('sh1', id)).toBe(false)
     expect(needs.stopped('sh1', ask())).toBe('rang')
     expect(row().id).not.toBe(id)
   })
