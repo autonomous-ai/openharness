@@ -4565,6 +4565,33 @@ describe('a question read of an agent at a dialog (#5479)', () => {
   })
 })
 
+// A stopped turn's row is a pane row with no question either (#5545): a round dial that still lists its agent opens it by
+// this read, which answers its line, as a quota row's or a dialog's. Of the same agent, a quota or dialog row is still
+// asked and is read first: a shell taken again by an engine at a dialog keeps the stop's row until a list reads it.
+describe('a question read of an agent that stopped mid-turn (#5545)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const stopped: NeedRow = { id: 's0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Stopped mid-turn', at: 1, kind: 'pane', act: '', where: 'Tim', takes: true }
+  const dialog: NeedRow = { ...stopped, id: 'd0a1b2c3d', text: 'Choose a Claude account', at: 2 }
+
+  async function read(rows: NeedRow[]) {
+    const { session, port } = await connect(makeHost({ needRows: () => rows }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    return port.sent.find((m) => m.t === 'question.state')!
+  }
+
+  it('a stopped row is read as its line, shown with no answer', async () => {
+    expect(await read([stopped])).toMatchObject({ agentId: 'a1', requestId: 'read-1', ok: false, error: 'Stopped mid-turn' })
+  })
+
+  it('a dialog row of its agent is read before it', async () => {
+    expect(await read([stopped, dialog])).toMatchObject({ ok: false, error: 'Choose a Claude account' })
+  })
+})
+
 // An agent that stopped mid-turn with no end is a Needs you row; a dial older than `needs` is told it as one failed turn
 // in the row's words (#5545).
 describe('stoppedMidTurn', () => {
