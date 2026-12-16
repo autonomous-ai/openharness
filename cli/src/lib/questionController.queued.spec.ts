@@ -274,11 +274,32 @@ describe('a question queued while the turn goes on (#5520)', () => {
     t.watcher.queuedAnswered('s1', A)
     t.state.driving = false
     await t.show(pane(LINE), pane(LINE))
-    expect(t.calls).toEqual([['question', A], ['question', B]])
+    // Said again as the turn took it over, then the next in its place.
+    expect(t.calls).toEqual([['question', A], ['question', A], ['question', B]])
     expect(t.watcher.queuedQuestion('s1', B)).toEqual({ requestId: B, callId: 'c1', index: 1, ...Q2 })
     // The pane still decides: the block gone for two reads closes the row.
     await t.show(NONE, NONE)
-    expect(t.calls).toEqual([['question', A], ['question', B], ['gone', B]])
+    expect(t.calls).toEqual([['question', A], ['question', A], ['question', B], ['gone', B]])
+    t.watcher.stopAll()
+  })
+  // The devices keep a queued row through a turn's start only when its computer said it again (services/devices.ts): a
+  // row a lost close left open, which no core says again, goes at the next start (core review M1). So the turn that
+  // takes the row over says it at once, in the batch, before the recaps tell that start: the oldest kept, under its id.
+  it.each<[string, (watcher: QuestionWatcher) => void, Array<[string, string]>]>([
+    ['the one held, under its id', () => {}, [['question', A], ['question', A]]],
+    ['the next in its place, the one held answered before', (watcher) => watcher.queuedAnswered('s1', A), [['question', A], ['question', B]]],
+  ])('a turn that takes the row over says it again at once: %s', async (_name, before, calls) => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
+    await t.show(pane(LINE))
+    before(t.watcher)
+    t.watcher.stop('s1')
+    t.watcher.start('s1')
+    expect(t.calls).toEqual(calls)
+    expect(t.onQuestion).toHaveBeenLastCalledWith('s1', calls[1][1], expect.any(Array), { permission: false, dialog: expect.any(String), queued: true })
+    // Said once: the next read is a repaint.
+    await t.show(pane(LINE))
+    expect(t.calls).toEqual(calls)
     t.watcher.stopAll()
   })
   it('a turn that ends with none starting in its batch closes the row as the batch ends, and forgets the session\'s queued questions', async () => {

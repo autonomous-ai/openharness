@@ -10859,15 +10859,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(asks()).toEqual([['h1', 'r1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
-    // Not one it queued while it works (#5520): an answer sent back at once starts the next turn while the agent still
-    // holds its questions, and the core's watcher closes its row, or the next takes it.
-    it('a queued question open as the next turn starts holds its notice back until its close', () => {
+    // Not one it queued while it works (#5520) that the core says again as the next turn starts: an answer sent back at
+    // once starts the next turn while the agent still holds its questions, and the core's watcher, taking the row over,
+    // says it again, then closes it, or the next takes it.
+    it('a queued question the core says again as the next turn starts holds its notice back until its close', () => {
+      const { port, listener } = devices({ core: bound() })
+      const asked = { type: 'commander_question', agentId: 'h1', payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } }
+      port.card(asked)
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+      port.card(asked)
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      expect(asks()).toEqual([['h1', 'qu_1'], ['h1', 'qu_1']])
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'qu_1' } })
+      expect(asks()).toEqual([['h1', 'qu_1'], ['h1', 'qu_1'], ['h1', expect.stringMatching(/^shown:/)]])
+    })
+
+    // One the core did not say again: its close was lost, with a core that went (core review M1).
+    it('a queued question the core did not say again as the next turn starts lets its notice out then', () => {
       const { port, listener } = devices({ core: bound() })
       port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } })
       expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
-      expect(asks()).toEqual([['h1', 'qu_1']])
-      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'qu_1' } })
       expect(asks()).toEqual([['h1', 'qu_1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
@@ -17275,6 +17287,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.card(closed('r1'))
         }],
         ['a dialog that took the slot', (port) => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })],
+        // Its close lost, with a core that went: no core says it again as the next turn starts (core review M1).
+        ['its turn\'s end and the next\'s start, the core not saying it again', (port) => {
+          port.card(ended())
+          port.card(started())
+        }],
       ])('after %s, the next rings as a new row and counts', async (_, between) => {
         const counts = await aQueue(async (port, [, needs]) => {
           port.card(queued('qu_1'))
@@ -17298,7 +17315,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       // Codex sends an answer back at once, between tool calls (measured on 0.175.0 with a command running): its turn ends
       // and the next starts in one batch while Codex still holds the call's next question. The core's watcher holds the
-      // row through that and owns its close (lib/questionController.ts stop), so the next still takes the row in place.
+      // row through that, says it again as the turn takes it over, before the recaps tell that start, and owns its close
+      // (lib/questionController.ts stop, start), so the next still takes the row in place.
       it('the next after its turn\'s end and the next\'s start, in one batch, takes the row in place', async () => {
         const counts = await aQueue(async (port, [round, needs]) => {
           port.card(queued('qu_1'))
@@ -17306,6 +17324,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const [{ id }] = rows()
           const rung = rang(needs)
           await vi.advanceTimersByTimeAsync(1_000)
+          port.card(queued('qu_1'))
           port.card(ended())
           port.card(started())
           await vi.advanceTimersByTimeAsync(1_500)
@@ -17316,11 +17335,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(rang(needs)).toEqual(rung)
           expect(framed(round, 'question').map(({ id: asked }) => asked)).toEqual(['qu_1'])
         })
-        expect(calls('question').map(([, id]) => id)).toEqual(['qu_1'])
+        expect(calls('question').map(([, id]) => id)).toEqual(['qu_1', 'qu_1'])
         expect(calls('hold')).toEqual([['h1', 'qu_2', [NEXT], true]])
         expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
-        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · kept'])
-        expect(alerts()).toHaveLength(1)
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · same', '[device] question queued · kept'])
+        expect(alerts()).toHaveLength(2)
+      })
+
+      // Said again in one turn is no word for the next: each start keeps the row only when the core said it again since the
+      // last (core review M1), so a lost close outlives one turn at most.
+      it('a row said again keeps its place through one turn\'s start, not the next', async () => {
+        await aQueue(async (port) => {
+          port.card(queued('qu_1'))
+          port.card(queued('qu_1'))
+          port.card(started())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ text: FIRST.q })])
+          port.card(ended())
+          port.card(started())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+        })
       })
 
       // The hold is the queued row's alone: a stopping question in the slot is its turn's, and goes at the next's start.
@@ -17399,6 +17434,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it.each<[string, (port: DevicesPort) => void]>([
         ['', () => {}],
         [', a turn\'s end and the next\'s start between', (port) => {
+          port.card(queued('qu_1'))
           port.card(ended())
           port.card(started())
         }],
@@ -17455,6 +17491,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         it.each<[string, () => void]>([
           ['its close', () => tell({ machineId: 'm2', kind: 'questionClosed', agentId: 'b1', requestId: 'qu_1' })],
           ['a question not queued', () => tell(far('r1', FIRST, false))],
+          // Its close lost on the way: its computer does not say it again as the next turn starts (core review M1).
+          ['its next turn\'s start, its computer not saying it again', () => {
+            tell({ machineId: 'm2', kind: 'done', agentId: 'b1', text: 'done', recap: '' })
+            tell({ machineId: 'm2', kind: 'processing', agentId: 'b1', text: 'go', recap: '' })
+          }],
         ])('after %s, the next rings', async (_, between) => {
           start()
           tell(far('qu_1'))
@@ -17464,17 +17505,32 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(calls('hold')).toEqual([])
         })
 
-        // Its own computer's watcher holds its row through an answer that restarts the turn, as this one's does.
+        // Its own computer's watcher holds its row through an answer that restarts the turn, as this one's does, and says it
+        // again as the turn takes it over.
         it('the next after its turn\'s end and the next\'s start is held in its place', async () => {
           start()
+          tell(far('qu_1'))
           tell(far('qu_1'))
           tell({ machineId: 'm2', kind: 'done', agentId: 'b1', text: 'done', recap: '' })
           tell({ machineId: 'm2', kind: 'processing', agentId: 'b1', text: 'go', recap: '' })
           tell(far('qu_2', NEXT))
-          await eventually(() => expect([...calls('question'), ...calls('hold')]).toHaveLength(2))
-          expect(calls('question').map(([, id]) => id)).toEqual(['qu_1'])
+          await eventually(() => expect([...calls('question'), ...calls('hold')]).toHaveLength(3))
+          expect(calls('question').map(([, id]) => id)).toEqual(['qu_1', 'qu_1'])
           expect(calls('hold')).toEqual([['b1', 'qu_2', [NEXT], true]])
-          expect(alerts()).toHaveLength(1)
+          expect(alerts()).toHaveLength(2)
+        })
+
+        it('said again, its place is kept through one turn\'s start, not the next', async () => {
+          start()
+          tell(far('qu_1'))
+          tell(far('qu_1'))
+          for (let turn = 0; turn < 2; turn++) {
+            tell({ machineId: 'm2', kind: 'done', agentId: 'b1', text: 'done', recap: '' })
+            tell({ machineId: 'm2', kind: 'processing', agentId: 'b1', text: 'go', recap: '' })
+          }
+          tell(far('qu_2', NEXT))
+          await eventually(() => expect(calls('question').map(([, id]) => id)).toEqual(['qu_1', 'qu_1', 'qu_2']))
+          expect(calls('hold')).toEqual([])
         })
       })
 
@@ -25889,6 +25945,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         await attach(port)
         port.card(queued('q1'))
         await vi.advanceTimersByTimeAsync(1_000)
+        port.card(queued('q1'))
         port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
         port.card(turnStart())
         await vi.advanceTimersByTimeAsync(1_000)
@@ -25901,6 +25958,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         seen.host.watching!(true)
         seen.fleet!.events!(far('r1'))
         await vi.advanceTimersByTimeAsync(1_000)
+        seen.fleet!.events!(far('r1'))
         seen.fleet!.events!({ machineId: 'mac-mini', kind: 'done', agentId: 'far', text: 'done', recap: '' })
         seen.fleet!.events!({ machineId: 'mac-mini', kind: 'processing', agentId: 'far', text: 'go', recap: '' })
         await vi.advanceTimersByTimeAsync(1_000)
