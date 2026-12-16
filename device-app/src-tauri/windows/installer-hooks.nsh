@@ -158,7 +158,7 @@ Var HarnessLogLine
       IntOp $R9 $2 * 4
       System::Alloc $R9
       Pop $R0
-      System::Call 'kernel32::K32EnumProcesses(p R0, i R9, *i 0 .r3) i .r1'
+      System::Call 'kernel32::K32EnumProcesses(p R0, i R9, *i .r3) i .r1'
       ${If} $1 <> 0
       ${AndIf} $3 < $R9
         ${Break}
@@ -195,7 +195,7 @@ Var HarnessLogLine
         ${If} $7 P<> 0
           StrCpy $1 0
           ; STILL_ACTIVE (259): a process that has exited, still open somewhere, runs nothing.
-          System::Call 'kernel32::GetExitCodeProcess(p r7, *i 0 .R9) i .R8'
+          System::Call 'kernel32::GetExitCodeProcess(p r7, *i .R9) i .R8'
           ${If} $R8 <> 0
           ${AndIf} $R9 = 259
             System::Call 'kernel32::QueryFullProcessImageNameW(p r7, i 0, w .r9, *i ${NSIS_MAX_STRLEN}) i .r1'
