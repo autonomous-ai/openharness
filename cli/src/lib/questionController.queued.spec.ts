@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '../engines/codex/screen.js'
 import type { PaneAsk, QuestionView, QueuedReading } from '../engines/facets/screen.js'
 import { stripAnsi } from '../engines/kit/questionPane.js'
+import { AgentNotifications } from './agentNotifications.js'
 import type { QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
 import { AskQuestionController, QuestionWatcher, dialogRequestId, queuedRequestId, questionRequestId, sameTitle,
@@ -291,6 +292,33 @@ describe('a question queued while the turn goes on (#5520)', () => {
     // Nothing is left on the clock.
     expect(vi.getTimerCount()).toBe(0)
     t.watcher.stopAll()
+  })
+  // The recaps decide a turn's done notice DONE_QUIET_MS after its end, and a question still open then is the person's
+  // news instead (lib/agentNotifications.ts). A row the turn's end holds must close before that, or no done is told.
+  it.each([0, 700, 1_499])('a turn that ends with its queued question open, no turn after, is still told done (its end %i ms after a read)', async (offset) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const notifications = new AgentNotifications()
+    const current = { agentId: 'a1', sessionId: 's1', engine: 'codex', active: true } as RegisteredSession
+    let shown = pane(LINE)
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => 'pane', hasDevice: () => true,
+      readPane: async () => shown, isDriving: () => false,
+      onQuestion: (s, id) => { notifications.asked(s, id) },
+      onQuestionGone: (s, id) => notifications.answered(s, id) })
+    notifications.started('s1')
+    watcher.start('s1')
+    watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await vi.advanceTimersByTimeAsync(POLL_MS + offset)
+    expect(notifications.asking('s1')).toBe(true)
+    // Codex ends its turn and drops the question: the funnel stops the watcher, then the recaps hear the end.
+    shown = NONE
+    watcher.stop('s1')
+    notifications.ended('s1')
+    const told: unknown[] = []
+    notifications.decide('s1', 'All done.', false, (notification, why) => told.push(notification ? notification.kind : why))
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS)
+    expect(told).toEqual(['done'])
+    watcher.stopAll()
   })
   it('a turn that starts only after two ticks finds the session\'s queued questions gone', async () => {
     const t = watching()
