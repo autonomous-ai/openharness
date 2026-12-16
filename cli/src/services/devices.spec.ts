@@ -17372,6 +17372,37 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // A queued question comes only from Codex's hook, so words like Claude Code's usage-limit menu are an ordinary
+      // question there: no menu to pick, no quota stop counted (#5520 review L1).
+      const MENU_WORDS = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+        options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+      const failedRings = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_ring_failed_')))
+
+      it('worded as Claude Code\'s usage-limit menu, it is an ordinary queued row: no menu, no quota stop', async () => {
+        const counts = await aQueue(async (port) => {
+          port.card(queued('qu_1', MENU_WORDS))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', act: '', text: MENU_WORDS.q })])
+          expect(host().needsPick(rows()[0].id, 'wait')).toBe(false)
+        })
+        expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
+        expect(failedRings(counts)).toEqual({})
+        expect(said()).toEqual(['[device] question queued · rang'])
+      })
+
+      it('the next that follows one worded as the menu carries no picks', async () => {
+        await aQueue(async (port) => {
+          port.card(queued('qu_1', MENU_WORDS))
+          await vi.advanceTimersByTimeAsync(0)
+          port.card(queued('qu_2', NEXT))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', act: '', text: NEXT.q })])
+          expect(host().needsPick(rows()[0].id, 'stop')).toBe(false)
+        })
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · kept'])
+      })
+
       it('said again, it rings and counts nothing', async () => {
         expect(rings(await aQueue(async (port, [, needs]) => {
           port.card(queued('qu_1'))
