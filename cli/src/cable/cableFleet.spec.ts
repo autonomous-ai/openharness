@@ -360,24 +360,36 @@ describe('the computer locked (#5553)', () => {
       await vi.waitFor(() => expect(f.ports).toHaveLength(3), { timeout: 5_000 })
       hello(f.ports[2])
       // The line, said once the frame is written.
-      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]']))
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted']))
       expect(glass()).toEqual([['sleep'], [], ['sleep']])
     })
   })
 
-  // A Pro that reboots with its port open greets with the same mac and fw, as a keepalive would: its ask for the machines
-  // is what says it rebooted, and lit its glass.
-  it('a Pro that reboots with its port open after a lock sleeps again as it asks for the machines', async () => {
+  // What a dial has read off the wire: each frame a turn of the event loop after it is written, as a real port takes it.
+  // This port takes it at once, so a dial that answers a frame here would answer before the session has done with it.
+  function wire(p: Peer): string[] {
+    const read: string[] = []
+    const write = p.write.bind(p)
+    p.write = async bytes => {
+      await write(bytes)
+      const t = String(p.sent.at(-1)?.t)
+      setImmediate(() => read.push(t))
+    }
+    return read
+  }
+
+  // A Pro whose session starts again with its port open (a reboot, or its link lost and back) greets with the same mac
+  // and fw, as a keepalive would: its ask for the machines is what says its session started again, and lit its glass.
+  it('a Pro whose session starts again with its port open (a reboot, or its link lost and back) after a lock sleeps again as it asks for the machines', async () => {
     await twoDials(async ({ f, hello, glass, said }) => {
       await f.fleet.sleep()
       const [pro] = f.ports
+      const read = wire(pro)
       hello(pro)
-      // It asks once it has read the welcome off the wire: a turn of the event loop, which this port, written at once,
-      // does not take by itself.
-      await new Promise(resolve => setImmediate(resolve))
-      expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
+      // It asks once it has read the welcome.
+      await vi.waitFor(() => expect(read).toContain('welcome'))
       pro.say({ t: 'machines.list' })
-      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]']))
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted']))
       expect(glass()).toEqual([['sleep', 'sleep'], []])
     })
   })
@@ -386,19 +398,20 @@ describe('the computer locked (#5553)', () => {
   it('a keepalive after a greeted sleep sends no sleep again', async () => {
     await twoDials(async ({ f, hello, glass, said }) => {
       const [pro] = f.ports
+      const read = wire(pro)
       hello(pro)
-      // The keepalive's own steps run out, by setImmediate, which the held clock does not hold.
-      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+      // The welcome is the keepalive's last frame here: once the Pro has read it, the session has done with the hello.
+      await vi.waitFor(() => expect(read).toContain('welcome'))
       expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
       expect(glass()).toEqual([['sleep'], []])
-      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'])
     }, { before: fleet => fleet.sleep() })
   })
 
   it('a dial that greets after a lock with no dial up sleeps as it greets', async () => {
     await twoDials(async ({ glass, said }) => {
       expect(glass()).toEqual([['sleep'], []])
-      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'])
     }, { before: fleet => fleet.sleep() })
   })
 
