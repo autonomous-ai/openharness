@@ -3041,6 +3041,7 @@ static void touch_wins_over_a_quiet_wake(void) {
         now += POD_WAKE_EVERY_MS;   // the timer's wake is due
         BEFORE_TAKE = touch_wakes;
         quiet[i]();
+        CHECK(BEFORE_TAKE == NULL);   // the quiet wake took the lock, after the touch
         pro_app_field_measures(&m);
         CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && !pod_ui_resting(&U) && BEEPS == 0);
         CHECK(m.wakes_touch == 1 && m.wakes_timed == 0 && m.wakes_unlock == 0);
