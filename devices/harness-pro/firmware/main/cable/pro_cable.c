@@ -1372,6 +1372,7 @@ void pro_cable_tick(void *ctx)
     last_words_phase(LW_CABLE, fw_update_active() ? "ota" : "cable.read");
     last_words_rx((uint32_t)(s_last_rx_us / 1000));
     fw_update_tick((uint32_t)(esp_timer_get_time() / 1000));
+    config_store_tick();   // a brightness held back by its bound, once its second is up (#5477)
     link_resync();
     replug_tick(esp_timer_get_time());
     const int64_t now = esp_timer_get_time();

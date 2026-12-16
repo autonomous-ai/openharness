@@ -21,7 +21,7 @@ const servers: Server[] = []
  * at its deadline (testing/spawnedRuns.ts). Twelve `cli.ts start` runs of this file that never exited
  * were found nine hours later, one spinning a core: tsx runs the CLI in a child of its own, a dev-mode
  * start becomes the daemon, and nothing killed either when a test timed out. The daemon a run's pid
- * file names counts as the run's while that pid started in the run's time.
+ * file names counts as the run's when the run wrote the file and that pid started in the run's time.
  */
 const runs = new SpawnedRuns()
 // A worker that exits with a run still going (a cancelled run) takes the run's group with it.

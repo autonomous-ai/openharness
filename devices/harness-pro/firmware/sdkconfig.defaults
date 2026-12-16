@@ -25,6 +25,11 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Keep bootloader generation compatible with the installed 0x8000 table.
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
+# --- Reproducible build (#5524) ---
+# No build date or time in the app or the bootloader, and IDF's, the project's and the build folder's paths mapped to
+# fixed names: one commit builds one image, so a release publishes only the sha256 its dry run showed.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
 

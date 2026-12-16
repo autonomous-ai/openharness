@@ -111,8 +111,9 @@ export interface CableHostWiring {
   /** Deliver text into an agent. The SAME path the web and the WiFi device use — see cli.ts. */
   sendTurn: (agentId: string, text: string) => void
   /** Words to a Harness agent by the core's delivery, which says whether they reached its pane (cable/paneDelivery.ts);
-   *  undefined when it takes none, and the router sends them. Absent, the router sends every one. */
-  paneSend?: (agentId: string, text: string, what: SendKind) => Promise<SendOutcome> | undefined
+   *  undefined when it takes none, and the router sends them. Absent, the router sends every one. [tell]: the device told
+   *  later what came of plain words it answered at once (#5497). */
+  paneSend?: (agentId: string, text: string, what: SendKind, tell?: DeviceTell) => SendOutcome | Promise<SendOutcome> | undefined
   stopTurn: (agentId: string) => void
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
@@ -1539,10 +1540,13 @@ export class DaemonCableHost implements CableHost {
         .finally(answered)
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
-    // The router's send answers nothing of the pane, so a card could not close on "reached" (#4829). Words that go by the
-    // delivery leave the router's lastRouted untold, as an outside agent's do.
-    const pane = this.wiring.paneSend?.(agentId, text, what ?? 'plain')
-    if (pane) return pane
+    // The router's send answers nothing of the pane, so a card could not close on "reached" (#4829). Plain words that go by
+    // the delivery are told to the router as spoken to, as its own send tells it (#5497); a card's answer a question.
+    const pane = this.wiring.paneSend?.(agentId, text, what ?? 'plain', tell)
+    if (pane) {
+      if ((what ?? 'plain') === 'plain') this.viaFleet((r) => r.spokeTo(agentId))
+      return pane
+    }
     return this.viaFleet((r) => r.sendTurn(agentId, text))
   }
 

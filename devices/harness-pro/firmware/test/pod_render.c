@@ -528,6 +528,9 @@ int main(int argc, char **argv)
     bool notice = false, notice_bad = false;
     const char *notice_text = "Didn't catch that";
     int ota_pct = -1;   // ota:<pct> | ota:restart (the update screen, the mockup's 0.1.2 -> 0.1.3); restart is -2
+    // rest | rest:nosync | rest:0 | rest:linkdown: the rest screen a timed wake shows (#5465), over the demo (fw, ota, be,
+    // web and cur work), the wall at 10:42 UTC on Wed 9 Dec; nosync: before the clock frame; 0: nobody working.
+    bool rest = false;
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
     if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
@@ -630,6 +633,11 @@ int main(int argc, char **argv)
             notice_bad = !strcmp(suffix, "failed");
             notice_text = notice_bad ? "Update failed \xc2\xb7 trying again later" : "Updated to 0.1.3";
         }
+    } else if (!strcmp(screen, "rest") || !strncmp(screen, "rest:", 5)) {
+        rest = true;
+        if (strcmp(screen, "rest:nosync")) pod_model_wall(&M, 1796812920u, 0, 0);
+        if (!strcmp(screen, "rest:0"))
+            for (unsigned i = 0; i < sizeof AGENTS / sizeof AGENTS[0]; i++) pod_model_turn(&M, AGENTS[i].id, "done", NULL, 0, T0);
     } else if (!strncmp(screen, "ota:", 4)) {
         ota_pct = !strcmp(screen + 4, "restart") ? -2 : atoi(screen + 4);
     } else if (!strncmp(screen, "notice:", 7)) {   // the Tabs screen with the glue's pill: notice:updated | notice:failed | notice:queued
@@ -647,7 +655,9 @@ int main(int argc, char **argv)
     if (strstr(screen, "linkdown")) pod_model_link(&M, false);   // e.g. tabs:linkdown
     F.banner = banner;
     F.mic_level = strstr(screen, "quiet") ? 0 : 3;
-    if (ota_pct != -1) {
+    if (rest) {
+        ph_view_rest(&F, &M, now);
+    } else if (ota_pct != -1) {
         ph_view_ota(&F, "0.1.1", "0.1.2", ota_pct < 0 ? 100 : ota_pct, ota_pct == -2);
     } else {
         pod_render(&F, &N, &M, now);

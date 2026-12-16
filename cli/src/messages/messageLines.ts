@@ -14,7 +14,7 @@ export type MessageCodeKind = SharedTabCode
   | 'CANCELLED' | 'REQUEST_TOO_LARGE' | 'NO_PEER_LINK' | 'DISCONNECTED' | 'MACHINE_UNAVAILABLE' | 'ONE_DIGIT'
   | 'NOT_IN_ACCOUNT' | 'NOT_YOURS' | 'DIRECTORY_UNAVAILABLE' | 'MESSAGES_OFF' | 'FILE_LOST' | 'FILE_CORRUPT'
   | 'FILE_NOT_BEGUN' | 'INVALID_MESSAGE' | 'TELL_OFF' | 'NOT_RUNNING' | 'REPLY_OFF' | 'NOT_IDLE' | 'UNKNOWN_ACTION'
-  | 'NOT_SHARED' | 'NOT_A_TAB' | 'INVALID_RECORD' | 'UNKNOWN_HARNESS' | 'MAILBOX_FULL' | 'HACHI_OFF' | 'NOT_HACHI'
+  | 'NOT_SHARED' | 'NOT_A_TAB' | 'INVALID_RECORD' | 'UNKNOWN_HARNESS' | 'MAILBOX_FULL'
   | 'NO_TEAMMATES' | 'TOO_LARGE' | 'FILE_INCOMPLETE' | 'DISK_FULL' | 'RECEIVED_UNWRITABLE' | 'INVALID_FILE'
   | 'ACCOUNT_UNAVAILABLE' | 'OWNER_REQUIRED' | 'LOCAL_ONLY' | 'REMOTE_ONLY' | 'SHARES_UNAVAILABLE' | 'INVALID_HARNESS'
   | 'ROSTER_INVALID' | 'NOT_OWNER' | 'SHARE_ID_MISMATCH' | 'PEER_AWAY' | 'SHARED_TABS_UNSUPPORTED' | 'SHARED_ELSEWHERE'
@@ -42,9 +42,9 @@ const CODE_OF = {
   tab_sender_machine: 'REFUSED', tab_own_account: 'REFUSED', tab_other_tab: 'REFUSED', tab_sender_not_in_tab: 'REFUSED',
   tab_sender_other_account: 'REFUSED', tab_no_harness_here: 'REFUSED', tab_recipient_other_account: 'REFUSED',
   tab_recipient_not_put: 'NOT_IN_TAB',
-  not_hachis: 'NOT_YOURS', tell_not_a_pane: 'NOT_A_HARNESS', tell_no_from: 'INVALID_REQUEST', tell_from_pane: 'NOT_FROM_THERE',
+  tell_not_a_pane: 'NOT_A_HARNESS', tell_no_from: 'INVALID_REQUEST', tell_from_pane: 'NOT_FROM_THERE',
   tell_no_name: 'USAGE', tell_no_work: 'USAGE', too_long: 'TOO_LONG', tell_rate_limited: 'RATE_LIMITED', reply_no_name: 'USAGE',
-  reply_no_words: 'USAGE', reply_rate_limited: 'RATE_LIMITED', wake_usage: 'USAGE', send_not_a_pane: 'NOT_A_HARNESS',
+  reply_no_words: 'USAGE', reply_rate_limited: 'RATE_LIMITED', send_not_a_pane: 'NOT_A_HARNESS',
   send_unknown_pane: 'NOT_A_HARNESS', send_no_name: 'USAGE', send_no_text: 'USAGE', too_many_recipients: 'TOO_MANY_RECIPIENTS',
   messages_off_not_sent: 'MESSAGES_OFF', not_in_tab_not_sent: 'NOT_IN_TAB', too_old_not_sent: 'TOO_OLD', show_no_name: 'USAGE',
   send_rate_limited: 'RATE_LIMITED', mailbox_full_here: 'MAILBOX_FULL', too_large_not_sent: 'TOO_LARGE',
@@ -234,7 +234,6 @@ Use --json for structured output.`,
   NOT_A_TAB: 'That tab is not on your desk.',
   INVALID_RECORD: 'That is not a harness another machine started here.',
   UNKNOWN_HARNESS: 'No such harness on this machine.',
-  not_hachis: 'That harness was not started by that Hachi, as this machine records it.',
   tell_not_a_pane: 'Run harness tell from the pane of the harness that started it.',
   tell_no_from: 'Say which harness tells it.',
   tell_from_pane: 'A harness on this machine tells from its pane, not over the relay.',
@@ -246,9 +245,6 @@ Use --json for structured output.`,
   reply_no_name: 'Name the harness to reply to.',
   reply_no_words: 'Give the words: harness reply <name> -- <words>',
   reply_rate_limited: 'Programs replied to your harnesses {count} times in 10 minutes. Wait for their answers first.',
-  HACHI_OFF: 'Hachi is off for this account.',
-  NOT_HACHI: 'Only the Hachi harness here is woken.',
-  wake_usage: 'Name a harness, its machine, and a state that wakes Hachi.',
   send_not_a_pane: 'Run harness send from a harness pane.',
   send_unknown_pane: 'This pane is not a harness Harness knows. Run harness send from an agent\'s pane.',
   NO_TEAMMATES: 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.',

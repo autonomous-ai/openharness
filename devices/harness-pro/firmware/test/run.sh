@@ -148,12 +148,19 @@ done
 # hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
 cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
 "$out/test_hello_pace"
+# config_store: the settings held in RAM and their NVS commits coalesced, on a fake NVS that counts them (#5477).
+# Its fake NVS is in host_nvs/, not host_esp/: the Eye's builds take host_esp/ for theirs, and read no NVS.
+cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
+"$out/test_config_store"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.
 cc "${cc_flags[@]}" -I"$fw/main/sys" -Wframe-larger-than=1024 -c -o "$out/cable_link.o" "$cable/cable_link.c"
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_cable_link" "$here/test_cable_link.c" "$cable/cable_frame.c"
 "$out/test_cable_link"
+# The RAM line and its field measures: each saturates and the longest line fits the cable's log line bound (#5478).
+cc "${cc_flags[@]}" -o "$out/test_ram_line" "$here/test_ram_line.c"
+"$out/test_ram_line"
 
 # fw_update: the OTA receiver over an in-memory partition (host_esp has the esp_ota_ops / partition / sha256 stand-ins;
 # the cable and UI hooks are recorded by the test). Stack-capped like the rest of the cable task's code.
@@ -169,7 +176,8 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_crash_record" "$here/test_cra
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_pc_hook.c" "$fw/bootloader_components/wdt_pc/wdt_pc.c"
 "$out/test_wdt_pc_hook"
 
-# Board V3. axp2101: the AXP2101's chargers switched off, on a fake register file.
+# Board V3. axp2101: the AXP2101's chargers switched off, its input limits set, its supply read and the supply's minute
+# line, on a fake register file.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
 "$out/test_axp2101"
 # beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges) against the spec's sine, block by block.
@@ -185,10 +193,21 @@ cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 # The V3 pin map and the board table.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_board_v3" "$here/test_board_v3.c" "$fw/main/board/board_pro.c"
 "$out/test_board_v3"
-# power_pro.c: the pins it touches (never GPIO1 as an output) and the chargers off through the real I2C adapter.
-cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
-   "$fw/main/board/power_pro.c" "$fw/main/board/axp2101.c"
-"$out/test_power_pins"
+# power_pro.c: the pins it touches (never GPIO1 as an output), the chargers off, the limits and the supply's minute line
+# through the real I2C adapter. Three times: as the board answers with one limit refused, as it answers with every limit
+# held (limits_set=1 on the minute line), and with another chip's id (0x00) at the AXP2101's address, which is never
+# written and never read for the supply.
+for variant in "" clean id0x00; do
+    flags=()
+    case "$variant" in
+        clean) flags=(-DAXP_TEST_CLEAN) ;;
+        id0x00) flags=(-DAXP_TEST_ID=0x00) ;;
+    esac
+    cc "${cc_flags[@]}" ${flags[@]+"${flags[@]}"} -DHOST_ESP_LOG_HOOK -I"$fw/main/board" \
+       -o "$out/test_power_pins$variant" "$here/test_power_pins.c" "$fw/main/board/power_pro.c" \
+       "$fw/main/board/axp2101.c"
+    "$out/test_power_pins$variant"
+done
 # c5_hold: the bootloader hook that holds the ESP32-C5 in reset, on recording pad stubs.
 cc "${cc_flags[@]}" -o "$out/test_c5_hold" "$here/test_c5_hold.c" "$fw/bootloader_components/c5_hold/c5_hold.c"
 "$out/test_c5_hold"
