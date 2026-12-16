@@ -6,6 +6,9 @@ describe('terminalActivity', () => {
   it.each([
     ['codex', '◦ Working (27m 18s • esc to interrupt)', 'Working'],
     ['codex', '• Thinking (1s • esc to interrupt)', 'Thinking'],
+    // Codex's status after the `)`: a hook still running (Windows), a command running, cut at the pane's edge (#5520).
+    ['codex', '• Working (0s • esc to interrupt) · Running hook', 'Working'],
+    ['codex', '• Working (45s • esc to interrupt) · 1 background terminal running · /ps to vie…', 'Working'],
     ['claude', '✻ Coalescing… (1m 7s · ↓ 2.2k tokens)', 'Coalescing...'],
     ['claude', '\x1b[33m✳ Boogieing...\x1b[0m', 'Boogieing...'],
     ['claude', '✢ Crunching…', 'Crunching...'],
@@ -50,6 +53,7 @@ describe('elapsedSecondsOf', () => {
     ['codex', '• Working (15m 31s • esc to interrupt)', 931],
     ['claude', '✻ Coalescing… (1h 11m 34s · ↓ 31.2k tokens)', 4294],
     ['codex', '• Working (0s • esc to interrupt)', 0],
+    ['codex', '• Working (1m 46s • esc to interrupt) · 1 background terminal running · /ps to …', 106],
   ])('reads the native %s timer: %s', (engine, screen, seconds) => {
     expect(elapsedSecondsOf(terminalActivityReading(engine, screen)?.indicator)).toBe(seconds)
   })
