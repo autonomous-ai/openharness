@@ -1630,9 +1630,9 @@ function Full-Disk-Checks {
 }
 
 # A Harness Device that hangs while it is updated: it still runs from harness-device.exe when the hook's wait ends, so
-# the installer ends it itself, moves the file aside and installs (#5444). Restart Manager did not list a suspended
-# Harness Device on the Windows runner. Another program named harness-device.exe, from another folder, runs all along:
-# the installer ends only a process whose image is the installed file, by identity, never one by its name.
+# the installer ends it itself, moves the file aside and installs (#5444). Another program named harness-device.exe,
+# from another folder, runs all along: the installer ends only a process whose image is the installed file, by
+# identity, never one by its name.
 function Hung-Checks([string]$sameNameExe) {
   $script:phase = 'update-hung'
   $script:mark = (Log-Text).Length
