@@ -887,16 +887,26 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.holdsStops()).toBe(false)
   })
 
-  it('a kept stop forgotten, as its row was opened or cleared, is kept no more and its place\'s end tells nothing; another id forgets nothing', async () => {
-    const s = midTurn()
+  // The devices forget it as they close its row, before the tap that opened the row reaches the source.
+  it('a kept stop forgotten, as its row was opened or cleared, is watched no more: a tap on its way still reaches it, and the next look drops it, reading no process table and telling nothing; another id forgets nothing', async () => {
+    const { actions } = fakeActions()
+    const s = midTurn({ deps: { actions } })
+    s.hook('turn-start', { hostHints: { TERM_PROGRAM: 'ghostty' } })
     await killed(s)
     s.src.forgetStop(observedAgentId('claude', 'other'))
-    expect(s.src.kept(s.id)).toMatchObject({ id: s.id })
+    expect(s.src.holdsStops()).toBe(true)
     s.src.forgetStop(s.id)
-    expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.holdsStops()).toBe(false)
+    const kept = s.src.kept(s.id)!
+    expect(kept).toMatchObject({ id: s.id })
+    expect(await s.src.focus(kept, latestTap)).toBe(true)
+    expect(s.src.windowOf(s.id)).toEqual({ pid: 60, app: kept.app })
     s.rows.delete(60)
+    s.processes.mockClear()
     await s.src.tick()
+    expect(s.processes).not.toHaveBeenCalled()
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(await s.src.focus(kept, latestTap)).toBe(false)
     expect(s.stopClosed).not.toHaveBeenCalled()
   })
 
