@@ -271,7 +271,7 @@ describe('createDialPluginSetup', () => {
     const mended = rig(fakeClaude({ installed: entry('16a92abfab3f') }))
     expect(await mended.setup.pass()).toBe(false)
     expect(existsSync(join(mended.marketplace, '.claude-plugin', 'marketplace.json'))).toBe(true)
-    expect(mended.counted).toEqual([['current']])
+    expect(mended.counted).toEqual([])
 
     const claude = fakeClaude({ installed: entry('16a92abfab3f') })
     const { setup, state, counted, marketplace } = rig(claude)
@@ -286,13 +286,14 @@ describe('createDialPluginSetup', () => {
     expect(state.lookups).toBe(1)
   })
 
-  it('a plugin already on at the first setup is recorded and counts current', async () => {
+  // The first setup leaves it at whatever version it is, so it says nothing of whether a CLI release moved it (#5562).
+  it('a plugin already on at the first setup is recorded and counts nothing', async () => {
     const claude = fakeClaude({ installed: entry('16a92abfab3f') })
     const { setup, state, counted } = rig(claude)
     expect(await setup.pass()).toBe(false)
     expect(claude.writes()).toEqual([])
     expect(state.recorded).toBe('0.6.59')
-    expect(counted).toEqual([['current']])
+    expect(counted).toEqual([])
   })
 
   // A computer with a dial and no Claude Code looks at every scan: a login shell that fails is started, and logged, once
