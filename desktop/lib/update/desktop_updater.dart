@@ -12,6 +12,7 @@ import '../core/runtime_platform.dart';
 import '../core/app_version.dart';
 import '../core/staging_build.dart';
 import '../logging/app_log.dart';
+import 'helper_script.dart';
 import 'tauri_signature.dart';
 import 'update_signature.dart';
 import 'windows_update_swap.dart';
@@ -36,17 +37,23 @@ const _metadataUrlOverride = String.fromEnvironment(
 /// build will poll the real one and offer to replace itself with a release.
 const _forceUpdateChecks = bool.fromEnvironment('DESKTOP_UPDATE_FORCE');
 
-/// The macOS build every Mac can run, rendered on Skia: what an Intel Mac installs, what every install
-/// from before the Intel/Apple Silicon split polls on either CPU, and what the website download
-/// serves. Must match the `intel` row of scripts/publish-macos-variant.sh — RELEASE.md, "Two macOS
-/// builds", has the why.
-const _otaKeyMacOS = 'desktop-macos';
+/// Tim's keys alone. The old desktop-* keys, which installs from before Tim read, stay frozen at the
+/// bridge release that moved them to Tim (RELEASE.md, "Tim: the bridge release").
+///
+/// The macOS build every Mac can run, rendered on Skia: what an Intel Mac installs and what the
+/// website download serves. Must match the `intel` row of scripts/publish-macos-variant.sh —
+/// RELEASE.md, "Two macOS builds", has the why.
+const _otaKeyMacOS = 'tim-macos';
 
 /// The Apple Silicon build, rendered on Impeller. Must match the `apple-silicon` row of
 /// scripts/publish-macos-variant.sh.
-const _otaKeyMacOSArm64 = 'desktop-macos-arm64';
-const _otaKeyWindowsX64 = 'desktop-windows-x64';
-const _otaKeyWindowsArm64 = 'desktop-windows-arm64';
+const _otaKeyMacOSArm64 = 'tim-macos-arm64';
+const _otaKeyWindowsX64 = 'tim-windows-x64';
+const _otaKeyWindowsArm64 = 'tim-windows-arm64';
+
+/// The bundle at the top of Tim's macOS zip. Its executable stays Contents/MacOS/Harness, so the
+/// swap below finds it whether the install it replaces is Tim.app or a Harness.app not moved yet.
+const _macBundle = 'Tim.app';
 
 /// `arm64` or `x64` for the CPU this process runs on: which Linux artifact to fetch, and whether the
 /// Apple Silicon macOS build is on offer. An Apple Silicon Mac running this under Rosetta reports x64
@@ -84,7 +91,7 @@ class UpdateInfo {
 
 /// Refuses a staged update with [UpdateRefused] unless its signer is the
 /// running app's: [staged] is the macOS bundle or the Windows version folder,
-/// [launcher] the staged Windows `Harness.exe`, [version] the manifest's,
+/// [launcher] the staged Windows launcher, [version] the manifest's,
 /// which a staged Windows app must also say it is.
 typedef UpdateSignatureCheck = Future<void> Function(
   String staged, {
@@ -116,7 +123,7 @@ class DesktopUpdateCheck {
 class StagedUpdate {
   final String version;
 
-  /// On macOS: `.../Harness.app` inside [stagingDirPath], unpacked and version-confirmed. On
+  /// On macOS: `.../Tim.app` inside [stagingDirPath], unpacked and version-confirmed. On
   /// Linux: the downloaded `.AppImage` file itself (already made executable), directly inside
   /// [stagingDirPath] — there is nothing to unpack.
   final String bundlePath;
@@ -232,12 +239,23 @@ String? currentBundlePath({
 }
 
 Future<void> _defaultLaunchDetached(String command) async {
-  await Process.start(RuntimePlatform.isLinux ? '/bin/bash' : '/bin/zsh', [
-    '-l',
-    '-c',
-    command,
-  ], mode: ProcessStartMode.detached);
+  final argv = updaterHelperCommand(command, isLinux: RuntimePlatform.isLinux);
+  await Process.start(
+    argv.first,
+    argv.sublist(1),
+    mode: ProcessStartMode.detached,
+  );
 }
+
+/// The command that runs the swap helper [script]: from a file, so the
+/// relaunch check below cannot find the helper's own shell (helper_script.dart).
+@visibleForTesting
+List<String> updaterHelperCommand(String script, {required bool isLinux}) =>
+    helperScriptCommand(
+      script,
+      shell: isLinux ? '/bin/bash' : '/bin/zsh',
+      options: const ['-l'],
+    );
 
 /// Checks the public GCS manifest for a newer desktop build than the one currently running,
 /// downloads + verifies it, and — once the caller applies it — swaps it into place and relaunches.
@@ -367,7 +385,7 @@ class DesktopUpdater {
           ? const [_otaKeyWindowsArm64, _otaKeyWindowsX64]
           : const [_otaKeyWindowsX64];
     }
-    if (_isLinux) return ['desktop-linux-$_architecture'];
+    if (_isLinux) return ['tim-linux-$_architecture'];
     // An Intel Mac reads only the Skia build: the arm64 one renders on Impeller, which is exactly
     // what it must not get, however new.
     if (_architecture != 'arm64') return const [_otaKeyMacOS];
@@ -414,7 +432,7 @@ class DesktopUpdater {
 
   /// The newest of this host's [_otaKeys] entries, an earlier key winning a tie — so on Apple Silicon
   /// a release that published both macOS builds installs the Impeller one, while a release that only
-  /// moved `desktop-macos` still reaches it instead of hiding behind an older arm64 entry.
+  /// moved `tim-macos` still reaches it instead of hiding behind an older arm64 entry.
   UpdateInfo? _newestEntry(Map<String, dynamic>? manifest) {
     UpdateInfo? newest;
     for (final key in _otaKeys) {
@@ -575,8 +593,7 @@ class DesktopUpdater {
       }
 
       if (_isLinux) {
-        final appImagePath =
-            '${stagingDir.path}/Harness-linux-$_architecture.AppImage';
+        final appImagePath = '${stagingDir.path}/$_appImageName';
         await File(appImagePath).writeAsBytes(bytes, flush: true);
         await Process.run('/bin/chmod', ['+x', appImagePath]);
         return StagedUpdate(
@@ -586,7 +603,7 @@ class DesktopUpdater {
         );
       }
 
-      final archivePath = '${stagingDir.path}/Harness-macos.zip';
+      final archivePath = '${stagingDir.path}/Tim-macos.zip';
       await File(archivePath).writeAsBytes(bytes, flush: true);
 
       final unpack = await Process.run('/usr/bin/ditto', [
@@ -601,10 +618,10 @@ class DesktopUpdater {
         return null;
       }
 
-      final bundlePath = '${stagingDir.path}/Harness.app';
+      final bundlePath = '${stagingDir.path}/$_macBundle';
       if (!Directory(bundlePath).existsSync()) {
         debugPrint(
-          'DesktopUpdater: no Harness bundle inside the downloaded archive',
+          'DesktopUpdater: no $_macBundle inside the downloaded archive',
         );
         await stagingDir.delete(recursive: true);
         return null;
@@ -644,6 +661,11 @@ class DesktopUpdater {
     }
   }
 
+  /// Tim's AppImage for this architecture: the file name its signature must
+  /// name. The bridge release signed the same bytes as Harness's file too, for
+  /// installs from before Tim; that signature is refused here.
+  String get _appImageName => 'Tim-linux-$_architecture.AppImage';
+
   /// Refuses [bytes] unless Harness signed them as this architecture's
   /// AppImage of [info]'s version. The sha256 they matched proves nothing on
   /// its own: the manifest that names it sits in the same bucket.
@@ -651,7 +673,7 @@ class DesktopUpdater {
     try {
       await checkTauriSignature(
         info.signature,
-        fileName: 'Harness-linux-$_architecture.AppImage',
+        fileName: _appImageName,
         versionField: 'desktop-version:${info.version}',
         digest: () => blake2b512OfBytes(bytes),
         publicKey: _tauriPublicKey,
@@ -671,7 +693,7 @@ class DesktopUpdater {
   }
 
   /// Hands off to a detached helper that waits for THIS process (pid [selfPid]) to exit, backs the
-  /// running bundle up as `Harness.app.prev`, swaps [staged] into place, relaunches it, and restores
+  /// running bundle up as `<bundle>.prev` (`Tim.app.prev`), swaps [staged] into place, relaunches it, and restores
   /// the backup if the relaunch doesn't stay alive a few seconds later. Returns as soon as the helper
   /// has been spawned — the caller owns actually quitting (e.g. `exit(0)`) right after; this never
   /// exits the app itself, and never touches anything if [runningBundlePath] can't be resolved.
@@ -710,7 +732,7 @@ class DesktopUpdater {
         await swap.relaunch(selfPid);
       } catch (error) {
         throw WindowsPartialUpdateException(
-          'The new Harness files were installed, but the launcher could not start: $error',
+          'The new Tim files were installed, but the launcher could not start: $error',
           launcherNeedsRepair: swap.launcherNeedsRepair,
         );
       }

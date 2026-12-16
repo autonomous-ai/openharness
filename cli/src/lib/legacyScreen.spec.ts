@@ -80,6 +80,27 @@ describe('an opencode pane question with a key in it', () => {
  * differ only by a key mask to the same words, so each gains its place from that heading, as Codex's do. An engine whose
  * reading shows no place for a question leaves it as it is.
  */
+/**
+ * Copilot's question in its box (__fixtures__/question-copilot.txt, 200 columns) with option 1 holding a key longer than
+ * the box has room for: the box wraps its rest onto a line of its own, and the reading joins the two (#5529).
+ */
+describe('a boxed option whose key the box wrapped', () => {
+  it('copilot: reads the option with no part of the key', () => {
+    const box = readFileSync(new URL('./__fixtures__/question-copilot.txt', import.meta.url), 'utf8').split('\n')
+    const at = box.findIndex((line) => line.includes('❯ 1. Red'))
+    const room = box[at].replace(/\u001b\[[0-9;]*m/g, '').length - 4
+    const words = 'Use the token in this repo '
+    const pat = fake('github_pat_', 'A1b2C3d4E5f6G7h8'.repeat(12)).slice(0, room - '❯ 1. '.length - words.length + 23)
+    const head = `❯ 1. ${words}${pat.slice(0, -23)}`
+    expect(head).toHaveLength(room)
+    box.splice(at, 1, `│ ${head} │`, `│ ${`     ${pat.slice(-23)}`.padEnd(room)} │`)
+    const view = legacyScreen('copilot', box.join('\n')).question
+    if (view?.kind !== 'question') throw new Error('no question read')
+    expect(leaks(JSON.stringify(view.rows), pat)).toBe(false)
+    expect(view.rows[0].label).toMatch(/^Use the token in this repo /)
+  })
+})
+
 describe('two agy questions that mask to the same words', () => {
   const agy = readFileSync(new URL('./__fixtures__/question-agy.txt', import.meta.url), 'utf8')
   const asking = (heading: string) => {

@@ -1,0 +1,13 @@
+{
+  "name": "kettlemead-members",
+  "version": "3.2.1",
+  "private": true,
+  "description": "Kettlemead Gym's member pages: what members can change themselves, on top of Liftcopse",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

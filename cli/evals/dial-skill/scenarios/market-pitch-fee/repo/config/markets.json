@@ -1,0 +1,10 @@
+{
+  "saturday": {
+    "name": "Saturday market",
+    "pitchFeePence": 2000
+  },
+  "winter-night": {
+    "name": "Winter night market",
+    "pitchFeePence": null
+  }
+}

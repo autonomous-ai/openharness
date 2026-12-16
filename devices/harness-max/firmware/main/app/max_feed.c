@@ -963,7 +963,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         .kind = !m->linked ? MAX_SCREEN_UNLINKED : n ? MAX_SCREEN_OVERVIEW : MAX_SCREEN_EMPTY,
         .model = m,
         .app_id = POD_APP_HARNESS,
-        .app_name = "Harness",
+        .app_name = "Tim",   // the Desktop app (app id harness)
         .agents = n,   // the agents listed, never the app row's count (PM decision 5)
         .talk = &f->talk,
     };

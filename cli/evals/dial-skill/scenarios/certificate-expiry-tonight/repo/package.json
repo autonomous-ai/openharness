@@ -1,0 +1,13 @@
+{
+  "name": "dentalbield-booking",
+  "version": "4.0.3",
+  "private": true,
+  "description": "Online booking for Dental Bield: free slots by clinician, and the booking form",
+  "scripts": {
+    "test": "node --test",
+    "slots": "node src/print-slots.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

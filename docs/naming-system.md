@@ -21,12 +21,20 @@ applicable design system, including the [desktop Design System](../desktop/desig
 | Software product | **Harness** | The shared name across its interfaces. |
 | Full Linux installation | **Harness** | Write “the Harness operating system” when the distinction matters. |
 | Terminal interface | **Harness** | “Open Harness in your terminal.” Its command is `hn`. |
-| Desktop, web, and mobile interfaces | **Harness** | Use descriptors such as “the Harness desktop app” or “Harness on your phone.” |
+| Desktop and phone apps | **Tim** | The app a person opens on a computer or a phone. “Open Tim.” “Tim 1.4 is available.” |
+| Web interface | **Harness** | Use descriptors such as “Harness in your browser.” |
 | Compute hardware | **Autonomous Computer** | The physical computer. “Personal AI computer” can describe it. |
 | Optional companion controller | **Harness device** | The input and status device connected to the computer. |
-| Menu-bar app for the round dial | **Harness Device** | The small app in the menu bar that keeps the dial's line to Harness: its status, sign-in, Sound, Notifications and Voice language. It is named Harness Device everywhere a person sees it, since the desktop app is Harness; its code name is `device-app`. On Windows and Linux it sits in the tray. In its copy the hardware is the **device**; outside the app, as on the website, it is the **Harness device**. |
+| Menu-bar app for the round dial | **Harness Device** | The small app in the menu bar that keeps the dial's line to Harness: its status, sign-in, Sound, Notifications and Voice language. It is named Harness Device everywhere a person sees it, and its menu opens the desktop app as **Open Tim**; its code name is `device-app`. On Windows and Linux it sits in the tray. In its copy the hardware is the **device**; outside the app, as on the website, it is the **Harness device**. |
 | Optional inference network | **Grid** | Routes model requests to the computers serving them. |
 | Open source project and repository | **OpenHarness** | Use for the source project and repository identity; the product interface says Harness. |
+
+**The app is Tim; the product and the CLI are Harness.** Copy that names the app a
+person opens on a computer or a phone says Tim: its window, menus, About, updates,
+notifications and the dial's name for it. Copy that names the product, the account,
+the servers, the daemon, the CLI or one agent session says Harness. The app's files,
+folders, bundle and package ids keep the Harness name until the install itself
+moves, so installed copies keep updating.
 
 Use **Harness** in prose. Wordmarks and ASCII artwork may use their established
 lettering. `hn` and `harness` are commands, and `harnessd` is the name of the
@@ -50,7 +58,8 @@ and **Browser**. Technical documentation may still call the terminal interface a
 | --- | --- | --- |
 | **Agent** | The agent software chosen, or the AI doing the work. | Choose Codex; the agent is running tests. |
 | **Model** | The model an agent uses. | Change the model while keeping the agent and project. |
-| **Harness** in product copy | The software product. | Open Harness. |
+| **Harness** in product copy | The software product. | Sign in to Harness. |
+| **Tim** in product copy | The desktop or phone app. | Open Tim. |
 | **A harness** in a tab | A running agent session with its own conversation and working context. | Start three Codex harnesses. |
 | **A harness** in the Store | A reusable setup containing agent instructions, tools, and an optional viewer. | Install the Blender harness. |
 | **Tab** | A group of harnesses in the window. | Frontend and Backend tabs. |

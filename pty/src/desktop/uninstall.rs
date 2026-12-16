@@ -1,7 +1,7 @@
 //! Per-user desktop removal, retaining accepted physical paths before effects.
 //! CLI/daemon/agent data stays. The final script requires positive launcher absence.
 use super::system::System;
-use super::{DISPLAY_NAME, EXIT_FAILED, EXIT_OK, Paths, registry};
+use super::{EXIT_FAILED, EXIT_OK, LEGACY, NAMES, Paths, registry};
 use crate::harness_home::harness_roots;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
@@ -54,7 +54,7 @@ fn link(meta: &Metadata) -> bool {
     }
 }
 
-fn batch_path(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn batch_path(path: &Path) -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -251,12 +251,13 @@ fn install_identity(install: &Path, profile: &Path) -> Result<(ResolvedPath, Pat
     if !install.is_absolute() {
         return Err(format!("{} is not a full path", install.display()));
     }
-    if !install
-        .file_name()
-        .and_then(OsStr::to_str)
-        .is_some_and(|n| n.eq_ignore_ascii_case(DISPLAY_NAME))
-    {
-        return Err("the install is not a folder named Harness".into());
+    if !install.file_name().and_then(OsStr::to_str).is_some_and(|n| {
+        n.eq_ignore_ascii_case(NAMES.folder) || n.eq_ignore_ascii_case(LEGACY.folder)
+    }) {
+        return Err(format!(
+            "the install is not a folder named {} or {}",
+            NAMES.folder, LEGACY.folder
+        ));
     }
     match fs::symlink_metadata(install) {
         Ok(meta) if link(&meta) => return Err("the install is a link to another folder".into()),
@@ -521,7 +522,7 @@ fn removal_script(
         lines.extend([
             format!(":{label}"),
             "set problem=1".into(),
-            format!(">{l} echo Harness left {} because {reason}.", echoed(&root)),
+            format!(">{l} echo Tim left {} because {reason}.", echoed(&root)),
             "goto done".into(),
         ]);
     }
@@ -582,7 +583,12 @@ fn schedule_at(
 ) -> Result<(), String> {
     check_chain(install, false)?;
     check_chain(&place.temp, false)?;
-    let stamp = format!("{}-{}", system.pid(), system.now_ms());
+    // The folder's name too: an uninstall removes a Tim and a legacy folder within the same millisecond.
+    let folder = install
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| format!("{} has no folder name", install.display()))?;
+    let stamp = format!("{}-{}-{folder}", system.pid(), system.now_ms());
     let script = place
         .temp
         .join(format!("harness-desktop-uninstall-{stamp}.cmd"));
@@ -651,16 +657,28 @@ fn run_steps(
     check_chain(&paths.install, !install_exists)?;
     system
         .quit_app(&paths.install, QUIT_WAIT)
-        .map_err(|e| format!("Harness could not quit the desktop app: {e}"))?;
+        .map_err(|e| format!("could not quit Tim: {e}"))?;
     let mut problems = Vec::new();
-    let shortcut =
-        check_chain(&paths.programs, true).and_then(|_| match fs::remove_file(paths.shortcut()) {
+    // The install's own: Harness.lnk for one from before the app was Tim, Tim.lnk for Tim's. Another app may have a
+    // Harness.lnk.
+    let link = if paths
+        .install
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(LEGACY.folder))
+    {
+        LEGACY.link
+    } else {
+        NAMES.link
+    };
+    let shortcut = check_chain(&paths.programs, true).and_then(|_| {
+        match fs::remove_file(paths.programs.join(link)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.to_string()),
-        });
+        }
+    });
     if let Err(e) = shortcut {
-        problems.push(format!("the Start Menu shortcut stayed ({e})"));
+        problems.push(format!("the Start Menu shortcut {link} stayed ({e})"));
     }
     for key in [
         registry::protocol_key(registry::SCHEME),
@@ -694,28 +712,60 @@ fn finish_removal(prepared: &Prepared, system: &mut impl System, problems: &mut 
     }
 }
 pub fn main(paths: &Paths, system: &mut impl System) -> i32 {
-    main_at(paths, &ScriptPlace::current(), system)
+    main_at(&targets(paths), &ScriptPlace::current(), system)
 }
-fn main_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 {
-    match prepare(paths, place).and_then(|prepared| run_steps(prepared, system)) {
+
+/// What an uninstall removes, from whichever of the two it runs: the Tim install, and a legacy install beside it
+/// (one that never moved, one mid-move, or what is left of one being removed), each with its own shortcut. A legacy
+/// install alone is the only one.
+pub fn targets(paths: &Paths) -> Vec<Paths> {
+    let legacy = super::legacy::leftover(paths);
+    let mut targets = Vec::new();
+    if legacy.is_none() || paths.install.is_dir() {
+        targets.push(paths.clone());
+    }
+    targets.extend(legacy.map(|legacy| Paths {
+        install: legacy,
+        ..paths.clone()
+    }));
+    targets
+}
+/// Every target is checked before any is touched, and the person is told once.
+fn main_at(targets: &[Paths], place: &ScriptPlace, system: &mut impl System) -> i32 {
+    let steps = targets
+        .iter()
+        .map(|paths| prepare(paths, place))
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|all| {
+            all.into_iter()
+                .map(|prepared| run_steps(prepared, system))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map(|steps| {
+            let (prepared, problems): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+            (prepared, problems.concat())
+        });
+    match steps {
         Ok((prepared, mut problems)) => {
             let good = problems.is_empty();
             let text = if good {
-                "The Harness desktop app will finish uninstalling after this window closes."
+                "Tim will finish uninstalling after this window closes."
                     .to_owned()
             } else {
                 format!(
-                    "The Harness desktop app could not be fully removed: {}.",
+                    "Tim could not be fully removed: {}.",
                     problems.join("; ")
                 )
             };
             // MessageBox may stay open indefinitely; start the bounded launcher wait only after it closes.
             system.say(&format!("{text}\n\n{FINAL_MESSAGE}"));
             let prior = problems.len();
-            finish_removal(&prepared, system, &mut problems);
+            for prepared in &prepared {
+                finish_removal(prepared, system, &mut problems);
+            }
             if problems.len() > prior {
                 system.say(&format!(
-                    "The Harness desktop app could not be fully removed: {}.\n\n{FINAL_MESSAGE}",
+                    "Tim could not be fully removed: {}.\n\n{FINAL_MESSAGE}",
                     problems[prior..].join("; ")
                 ));
             }
@@ -801,7 +851,7 @@ mod tests {
             dialog_dismissed: false,
             script_attempted: false,
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_OK);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_OK);
         assert!(system.script_attempted);
         assert_eq!(system.fake.said.len(), 1);
     }
@@ -817,7 +867,7 @@ mod tests {
             dialog_dismissed: false,
             script_attempted: false,
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_FAILED);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_FAILED);
         assert!(system.script_attempted);
         assert_eq!(system.fake.said.len(), 2);
         assert!(system.fake.said[1].contains("Windows did not start the step"));
@@ -860,7 +910,7 @@ mod tests {
             fail_delete: true,
             ..Fake::default()
         };
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_FAILED);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_FAILED);
         assert!(system.said[0].contains("HKEY_CURRENT_USER"));
         assert!(system.said[0].ends_with(FINAL_MESSAGE));
     }
@@ -948,7 +998,7 @@ mod tests {
         fs::remove_dir_all(&paths.install).unwrap();
         let mut system = Fake::default();
         assert!(run(&paths, &place, &mut system).unwrap().is_empty());
-        assert!(!paths.shortcut().exists());
+        assert!(!paths.programs.join("Harness.lnk").exists());
         assert!(!paths.profile.join(".harness/desktop-app").exists());
         assert_eq!(
             fs::read(paths.profile.join(".harness/cli/state.json")).unwrap(),
@@ -979,7 +1029,7 @@ mod tests {
         let World { _dir, paths, place } = world();
         let script = place
             .temp
-            .join("harness-desktop-uninstall-4242-1001000.cmd");
+            .join("harness-desktop-uninstall-4242-1001000-Harness.cmd");
         fs::write(&script, b"keep").unwrap();
         assert!(schedule_final_removal(&paths.install, &place, &mut Fake::default()).is_err());
         assert_eq!(fs::read(script).unwrap(), b"keep");
@@ -1451,10 +1501,13 @@ mod tests {
             .join("Nguyễn Văn A' & 100% !x");
         let install = profile.join("Programs").join("Harness");
         fs::create_dir_all(install.join("app").join("1.2.3")).unwrap();
+        fs::write(install.join("app").join("1.2.3").join("harness-desktop.exe"), b"").unwrap();
         fs::write(install.join("Harness.exe"), b"").unwrap();
+        super::super::pointer::write(&install.join("current"), "1.2.3").unwrap();
         let programs = profile.join("Start Menu");
         fs::create_dir_all(&programs).unwrap();
         fs::write(programs.join("Harness.lnk"), b"").unwrap();
+        fs::write(programs.join("Tim.lnk"), b"").unwrap();
         for entry in ["desktop-app", "desktop-app-v2", "cli", "runtime"] {
             fs::create_dir_all(profile.join(".harness").join(entry)).unwrap();
             fs::write(
@@ -1476,6 +1529,8 @@ mod tests {
             programs,
             registry: r"Software\HarnessTest".into(),
             profile,
+            pinned: Vec::new(),
+            desktop: None,
         };
         World {
             _dir: dir,
@@ -1499,7 +1554,7 @@ mod tests {
             system.quit,
             vec![batch_path(&fs::canonicalize(&paths.install).unwrap()).unwrap()]
         );
-        assert!(!paths.shortcut().exists());
+        assert!(!paths.programs.join("Harness.lnk").exists());
         assert_eq!(
             system.deleted,
             vec![
@@ -1546,7 +1601,7 @@ mod tests {
     fn main_ends_with_the_line_about_the_cli() {
         let World { _dir, paths, place } = world();
         let mut system = Fake::default();
-        assert_eq!(main_at(&paths, &place, &mut system), EXIT_OK);
+        assert_eq!(main_at(&[paths.clone()], &place, &mut system), EXIT_OK);
         assert!(system.said[0].ends_with(FINAL_MESSAGE), "{:?}", system.said);
     }
 
@@ -1650,7 +1705,7 @@ mod tests {
         assert!(text.contains("if errorlevel 2 goto unknown\r\nif errorlevel 1 goto remove"));
         assert!(text.contains("if %tries% GEQ 120 goto waiting"));
         assert!(text.contains(r#"rmdir /s /q "C:\Users\Nguyễn Văn A' & 100%% !x (2)\AppData\Local\Programs\Harness" 2>nul"#));
-        assert!(text.contains(r#"echo Harness left C:\Users\Nguyễn Văn A' ^& 100%% !x ^(2^)\AppData\Local\Programs\Harness because"#));
+        assert!(text.contains(r#"echo Tim left C:\Users\Nguyễn Văn A' ^& 100%% !x ^(2^)\AppData\Local\Programs\Harness because"#));
         assert!(text.contains(r#"for %%A in ("C:\Users\Nguyễn Văn A' & 100%% !x (2)\AppData\Local\Programs\Harness") do set "attr=%%~aA""#));
         assert!(text.ends_with("(goto) 2>nul & del \"%~f0\"\r\n"));
         assert!(
@@ -1662,6 +1717,98 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn uninstall_takes_a_tim_or_a_legacy_folder_and_only_its_own_shortcut() {
+        let World { _dir, paths, place } = world();
+        assert!(check_install(&paths.install.with_file_name("Tim"), &paths.profile).is_ok());
+        assert!(check_install(&paths.install, &paths.profile).is_ok());
+        assert!(
+            check_install(&paths.install.with_file_name("Timmy"), &paths.profile)
+                .unwrap_err()
+                .contains("named Tim or Harness")
+        );
+        // The legacy install's is Harness.lnk; a Tim.lnk is the Tim install's.
+        run(&paths, &place, &mut Fake::default()).unwrap();
+        assert!(!paths.programs.join("Harness.lnk").exists());
+        assert!(paths.programs.join("Tim.lnk").exists());
+        // A Tim install's is Tim.lnk; a Harness.lnk there may be another app's.
+        let tim = paths.install.with_file_name("Tim");
+        fs::create_dir_all(&tim).unwrap();
+        fs::write(paths.programs.join("Harness.lnk"), b"").unwrap();
+        let paths = Paths {
+            own: tim.clone(),
+            install: tim,
+            ..paths
+        };
+        run(&paths, &place, &mut Fake::default()).unwrap();
+        assert!(!paths.programs.join("Tim.lnk").exists());
+        assert!(paths.programs.join("Harness.lnk").exists());
+    }
+
+    #[test]
+    fn an_uninstall_run_from_a_legacy_install_that_never_moved_removes_that_one() {
+        let World { _dir, paths, place: _ } = world();
+        // The legacy install runs it, from its Settings entry; the Tim install would go beside it.
+        let tim = Paths {
+            install: paths.install.with_file_name("Tim"),
+            ..paths.clone()
+        };
+        let installs = |paths: &Paths| -> Vec<PathBuf> {
+            targets(paths).into_iter().map(|target| target.install).collect()
+        };
+        assert_eq!(installs(&tim), vec![paths.install.clone()]);
+        // A Tim install alone, from itself: the Tim install.
+        let alone = Paths {
+            own: tim.install.clone(),
+            ..tim.clone()
+        };
+        fs::remove_dir_all(&paths.install).unwrap();
+        fs::create_dir_all(&tim.install).unwrap();
+        assert_eq!(installs(&alone), vec![tim.install.clone()]);
+    }
+
+    #[test]
+    fn an_uninstall_mid_move_removes_both_installs_and_their_entries() {
+        let World { _dir, paths, place } = world();
+        // The legacy install runs it while a Tim install is beside it, the move not finished.
+        let tim = paths.install.with_file_name("Tim");
+        fs::create_dir_all(tim.join("app").join("1.2.3")).unwrap();
+        fs::write(tim.join("Tim.exe"), b"").unwrap();
+        for own in [paths.install.clone(), tim.clone()] {
+            let paths = Paths {
+                own,
+                install: tim.clone(),
+                ..paths.clone()
+            };
+            // Each run's own temp folder: a fresh Fake's steps are named as the last one's were.
+            let place = ScriptPlace {
+                temp: place.temp.join(paths.own.file_name().unwrap()),
+                system_root: place.system_root.clone(),
+            };
+            fs::create_dir_all(&place.temp).unwrap();
+            fs::write(paths.programs.join("Harness.lnk"), b"").unwrap();
+            fs::write(paths.programs.join("Tim.lnk"), b"").unwrap();
+            let mut system = Fake::default();
+            let code = main_at(&targets(&paths), &place, &mut system);
+            assert_eq!(code, EXIT_OK, "{:?}", system.said);
+            let physical = |path: &Path| batch_path(&fs::canonicalize(path).unwrap()).unwrap();
+            let legacy = paths.install.with_file_name("Harness");
+            assert_eq!(system.quit, vec![physical(&tim), physical(&legacy)]);
+            assert!(!paths.programs.join("Tim.lnk").exists());
+            assert!(!paths.programs.join("Harness.lnk").exists());
+            assert!(system.deleted.contains(&(
+                paths.registry.clone(),
+                registry::UNINSTALL_KEY.to_owned()
+            )));
+            assert_eq!(system.scripts.len(), 2, "each folder goes");
+            for folder in [&tim, &legacy] {
+                let removal = format!("rmdir /s /q \"{}\"", physical(folder).display()).replace('%', "%%");
+                assert!(system.scripts.iter().any(|(_, text)| text.contains(&removal)));
+            }
+            assert_eq!(system.said.len(), 1, "{:?}", system.said);
+        }
     }
 
     #[test]

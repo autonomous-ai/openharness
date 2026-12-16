@@ -3679,6 +3679,19 @@ class CrossReadTests(unittest.TestCase):
         planner.NOT_READS["backend/src/fixture.test.ts"] = ("test data: owned paths", {"cli/", "desktop/"})
         self.assertEqual(planner.undeclared_reads(self.root, "backend"), [("backend/src/fixture.test.ts", "cli/src/lib/a.ts")])
 
+    def test_an_exact_entry_covers_its_own_string_and_no_other_read_of_the_folder(self):
+        # A string naming no file there (a bucket path, a temp folder's name) is trimmed to its folder; an entry naming
+        # the string itself covers it and leaves a real read of that folder's files flagged.
+        self.write("pty/src/t.rs", 'dir.join("desktop/My Harness.lnk"); let real = "desktop/lib/devices/x.dart";')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        planner.NOT_READS["pty/src/t.rs"] = ("test data: a temp folder's name", {"desktop/My"})
+        self.assertEqual(planner.undeclared_reads(self.root, "pty"), [("pty/src/t.rs", "desktop/lib/devices/x.dart")])
+
+    def test_the_tim_moves_strings_are_declared_exactly_never_as_all_of_desktop(self):
+        self.assertEqual(planner.NOT_READS["cli/scripts/upload-install-ps1.sh"][1], {"desktop/metadata.json"})
+        self.assertEqual(planner.NOT_READS["pty/src/desktop/shortcut.rs"][1], {"desktop/My"})
+
     def test_every_cross_read_in_this_repository_is_declared(self):
         # The merge helper runs this scan too, on its own full checkout, before accepting reuse.
         repository = REPOSITORY

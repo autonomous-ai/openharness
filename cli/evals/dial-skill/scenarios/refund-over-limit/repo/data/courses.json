@@ -1,0 +1,5 @@
+[
+  { "id": "THU-WHEEL", "name": "Thursday evening wheel", "weeks": 6, "price": 285, "places": 8 },
+  { "id": "SAT-HAND", "name": "Saturday handbuilding", "weeks": 4, "price": 180, "places": 10 },
+  { "id": "TASTER", "name": "Wheel taster", "weeks": 1, "price": 45, "places": 6 }
+]

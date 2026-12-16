@@ -221,6 +221,42 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('if ($App -or $HarnessInstallApp) {')
   })
 
+  // The desktop app is Tim; the CLI the rest of the script installs stays Harness. harness-install.exe says the
+  // same lines (installer/src/flow.rs).
+  it('names the desktop app Tim in -App, and only there', () => {
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    for (const line of [
+      'Write-Host "Installing Tim $version for $platform"',
+      "$step = 'Downloading Tim'",
+      "$step = 'Unpacking Tim'",
+      "$step = 'Installing Tim'",
+      'Write-Host "Tim could not be installed. The step that failed: $step."',
+      "Write-Host '  Tim was installed and can be used.'",
+      'Write-Host "Tim $version is installed, and it is opening now."',
+    ]) {
+      expect(app).toContain(line)
+    }
+    expect(app).not.toMatch(/Harness desktop app/)
+    expect(source).toContain('Write-Host "Harness could not be installed. The step that failed: $step."')
+  })
+
+  // Tim's zips are on tim-*, their launcher Tim.exe. A manifest with none of them for this PC is one from before the
+  // bridge release (desktop/RELEASE.md): its old desktop-windows-* keys hold Harness's package, whose Harness.exe
+  // installs an app that moves itself to Tim. So a CLI released before the bridge still installs the app.
+  // harness-install.exe chooses the same (installer/src/model.rs, the shared entry vectors).
+  it('-App reads the tim-* keys, and the old keys with their Harness.exe only when there is none of Tim\'s', () => {
+    const select = source.match(/^function Select-HarnessAppEntry[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(select).toContain("@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain("@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain('launcher = $launcher')
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(app).toContain('$launcher = Join-Path $folder $entry.launcher')
+    expect(app).toContain('throw "The download has no $($entry.launcher), so it is not the Tim app."')
+    // In the folder its launcher installs: Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+    expect(app).toContain("$installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)")
+    expect(app).toContain('Its log is launch.log, in Programs\\$installs under $env:LOCALAPPDATA.')
+  })
+
   it('waits for the extracted launcher only, not the installed app it starts', () => {
     const start = source.match(/^function Start-HarnessAppInstall[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(start).toContain('$process.WaitForExit()')
@@ -1021,13 +1057,34 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     return { command, calls: () => { try { return readFileSync(log, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) } catch { return [] } } }
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
+  /**
+   * Restart-HarnessDaemon over [harness]: its answer, and why it answered so, for a failure's message to name (#5527).
+   * For this one call, Start-Process hands back the process it starts, so its exit code is read; the restart is timed
+   * whole. (Each call has a runspace of its own, so the stand-in goes with it.) Why: the fake never ran `start` (no such
+   * line in its log), the call threw before it said, `start` exited non-zero (its own code), or `start` exited 0 and the
+   * status after it said safe mode.
+   */
+  async function restart(harness: { command: string; calls: () => string[] }) {
+    const run = await ps(`function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $answer = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'
+      "start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms"
+      $answer`)
+    const calls = harness.calls()
+    const start = run.stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
+    const code = start && /exit (\S+);/.exec(start)?.[1]
+    const why = !calls.includes('start') ? 'the fake never ran start'
+      : !code ? 'the call threw before it said how start ended'
+        : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
+    return { run, answer: last(run.stdout), why, message: `${why}; ${start ?? 'no start line'}; calls ${calls.join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}` }
+  }
   /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
   const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
 
   it('restarts a running daemon once when the version changed: stop, then start', async () => {
     const harness = fakeHarness('running - backend connected')
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    const { run, answer, message } = await restart(harness)
+    expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness from 1.0.0 to 1.0.1')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
@@ -1073,16 +1130,18 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('says so when Harness does not start again on the new build', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 3')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
   })
 
   // The row's glyph reads as other characters in the console's code page.
   it.each(['safe mode - the core kept crashing', '\u25cd safe mode \u00b7 the core could not start (EPERM)'])('says so when Harness starts again and cannot work, whatever `harness start` answers: %s', async (state) => {
     const harness = fakeHarness(state)
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 0, then safe mode')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })

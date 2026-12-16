@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AUDIT_FINAL_SEED, AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, auditStands, finalDir, finalRowsOf, finalVerdict, finalVerdictFile, type Item,
-  itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile,
+  isOutName, itemsOf, outDir, outVerdict, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile,
 } from './lib/audit.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
 import { RUBRICS, rubricShaOf } from './lib/judge.js'
@@ -241,6 +241,30 @@ describe('auditStands', () => {
     expect(auditStands(tmp, 'claude')).toBe(false)
     expect(finalVerdict(tmp, 'claude')).toEqual(final)
     expect(finalVerdict(tmp, 'codex')).toBeNull()
+  })
+
+  it('outVerdict reads its own folder alone', () => {
+    expect(outDir(tmp, 'claude', 'relayed')).toBe(join(tmp, 'audit', 'claude', 'relayed'))
+    // The climb's and the final verdicts stand; neither is an --out audit's.
+    write('claude', verdictOf('claude'))
+    mkdirSync(finalDir(tmp, 'claude'), { recursive: true })
+    writeFileSync(finalVerdictFile(tmp, 'claude'), JSON.stringify(verdictOf('claude')))
+    expect(outVerdict(tmp, 'claude', 'relayed')).toBeNull()
+
+    mkdirSync(outDir(tmp, 'claude', 'relayed'), { recursive: true })
+    const relayed = { ...verdictOf('claude', { stands: false }), rows: ['flow-relayed/v3', 'flow-relayed/hand'] }
+    writeFileSync(join(outDir(tmp, 'claude', 'relayed'), 'verdict.json'), JSON.stringify(relayed))
+
+    expect(outVerdict(tmp, 'claude', 'relayed')).toEqual(relayed)
+    expect(outVerdict(tmp, 'claude', 'other')).toBeNull()
+    expect(outVerdict(tmp, 'codex', 'relayed')).toBeNull()
+    // A climb proposes under its own verdict, whatever an --out audit says.
+    expect(auditStands(tmp, 'claude')).toBe(true)
+  })
+
+  it('takes a folder word for --out, never final', () => {
+    for (const out of ['relayed', 'r', 'relayed-2', 'a1']) expect(isOutName(out)).toBe(true)
+    for (const out of ['final', '', 'Relayed', '1x', '-x', 'a_b', 'a/b', '..', '../x', 'relayed ']) expect(isOutName(out)).toBe(false)
   })
 })
 

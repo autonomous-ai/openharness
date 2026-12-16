@@ -1,0 +1,10 @@
+{
+  "name": "tinheapford-volunteers",
+  "version": "0.7.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "rota": "node src/build-rota.js"
+  }
+}

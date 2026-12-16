@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import '../auth/sign_in_provider.dart';
+import '../core/build_identity.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../state/app_state.dart';
 import '../widgets/approval_sign_in_panel.dart';
@@ -94,7 +95,7 @@ class LoginScreen extends StatelessWidget {
                   Image.asset('assets/app_icon.png', width: 28, height: 28),
                   if (MediaQuery.sizeOf(context).width >= 480) ...[
                     const SizedBox(width: 12),
-                    Text('Harness', style: grid.AppType.heading()),
+                    Text(desktopAppName, style: grid.AppType.heading()),
                   ],
                   const Spacer(),
                   if (!browserHasAppStore()) const WebDownloadButton(),

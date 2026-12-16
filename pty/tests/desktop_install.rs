@@ -175,7 +175,7 @@ mod windows {
                 .join("AppData")
                 .join("Local")
                 .join("Programs")
-                .join("Harness"),
+                .join("Tim"),
             programs: profile.join("Start Menu").join("Programs"),
             temp: profile.join("Temp"),
             registry: format!(r"Software\HarnessTest\{id}"),
@@ -259,7 +259,7 @@ mod windows {
         world.owned.allow(exe).unwrap();
         world
             .owned
-            .allow(&world.install.join("Harness.exe"))
+            .allow(&world.install.join("Tim.exe"))
             .unwrap();
         for root in [exe.parent().unwrap(), world.install.as_path()] {
             if let Ok(version) = harness_pty::desktop::pointer::read(&root.join("current")) {
@@ -347,8 +347,8 @@ mod windows {
 
     fn installs_registers_and_opens() {
         let world = installed();
-        let launcher = world.install.join("Harness.exe");
-        assert!(launcher.is_file() && world.install.join("Harness.ico").is_file());
+        let launcher = world.install.join("Tim.exe");
+        assert!(launcher.is_file() && world.install.join("Tim.ico").is_file());
         assert_eq!(
             fs::read_to_string(world.install.join("current")).unwrap(),
             "1.2.3\r\n"
@@ -363,17 +363,17 @@ mod windows {
         );
         assert_eq!(
             value(&world, r"Classes\harness", ""),
-            Some("URL:Harness".into())
+            Some("URL:Tim".into())
         );
         let key = r"Microsoft\Windows\CurrentVersion\Uninstall\Harness";
         for (name, want) in [
-            ("DisplayName", "Harness".into()),
+            ("DisplayName", "Tim".into()),
             ("DisplayVersion", "1.2.3".into()),
             ("Publisher", "Autonomous".into()),
             ("InstallLocation", world.install.to_str().unwrap().into()),
             (
                 "DisplayIcon",
-                format!("{},0", world.install.join("Harness.ico").display()),
+                format!("{},0", world.install.join("Tim.ico").display()),
             ),
             (
                 "UninstallString",
@@ -386,7 +386,7 @@ mod windows {
             (number(&world, "NoModify"), number(&world, "NoRepair")),
             (1, 1)
         );
-        let (target, aumid) = shortcut::read(&world.programs.join("Harness.lnk")).unwrap();
+        let (target, aumid) = shortcut::read(&world.programs.join("Tim.lnk")).unwrap();
         // COM may expand an 8.3 alias; it must still target this exact installed file.
         assert!(
             same(&target, &launcher),
@@ -402,7 +402,7 @@ mod windows {
             b"keep",
         )
         .unwrap();
-        fs::remove_file(world.programs.join("Harness.lnk")).unwrap();
+        fs::remove_file(world.programs.join("Tim.lnk")).unwrap();
         win::delete_key(&world.registry, r"Classes\harness").unwrap();
         win::delete_key(&world.registry, registry::UNINSTALL_KEY).unwrap();
         let (_, app) = run(
@@ -416,7 +416,7 @@ mod windows {
             fs::read(world.install.join("app").join("1.2.3").join("keep")).unwrap(),
             b"keep"
         );
-        assert!(world.programs.join("Harness.lnk").is_file());
+        assert!(world.programs.join("Tim.lnk").is_file());
         assert_eq!(
             value(&world, registry::UNINSTALL_KEY, "DisplayVersion"),
             Some("1.2.3".into())
@@ -452,7 +452,7 @@ mod windows {
         let (output, app) = run(&world, &older.join("Harness.exe"), &["--install"], "older");
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("version 1.0.0, older than the Harness 1.2.3")
+                .contains("version 1.0.0, older than the Tim 1.2.3")
         );
         assert_app(&world, &app, "1.2.3", &[]);
         assert!(!world.install.join("app").join("1.0.0").exists());
@@ -473,7 +473,7 @@ mod windows {
         );
         let (_, app) = run(
             &world,
-            &world.install.join("Harness.exe"),
+            &world.install.join("Tim.exe"),
             &["harness://healed"],
             "healed",
         );
@@ -482,13 +482,13 @@ mod windows {
             value(&world, r"Classes\harness\shell\open\command", ""),
             Some(format!(
                 "\"{}\" \"%1\"",
-                world.install.join("Harness.exe").display()
+                world.install.join("Tim.exe").display()
             ))
         );
         let before = fs::read(world.install.join("launch.log")).unwrap();
         run(
             &world,
-            &world.install.join("Harness.exe"),
+            &world.install.join("Tim.exe"),
             &[],
             "already-right",
         );
@@ -552,7 +552,7 @@ mod windows {
             }
             if config.env["HARNESS_DESKTOP_REGISTRY_ROOT"]
                 != format!(r"Software\HarnessTest\{}", config.id)
-                || Path::new(&config.env["HARNESS_DESKTOP_INSTALL_ROOT"]).join("Harness.exe")
+                || Path::new(&config.env["HARNESS_DESKTOP_INSTALL_ROOT"]).join("Tim.exe")
                     != config.launcher
             {
                 return Err("bootstrap installation identity does not match".into());
@@ -633,7 +633,7 @@ mod windows {
         let config = BootstrapConfig {
             id: world.id.clone(),
             exe: exe.clone(),
-            launcher: world.install.join("Harness.exe"),
+            launcher: world.install.join("Tim.exe"),
             identity: identity.clone(),
             env: environment(world, &out),
             hang_before_report: false,
@@ -965,7 +965,7 @@ mod windows {
         for folder in ["desktop-app", "desktop-app-v2"] {
             fs::write(harness.join(folder).join("state.json"), b"desktop").unwrap();
         }
-        let launcher = world.install.join("Harness.exe");
+        let launcher = world.install.join("Tim.exe");
         world.owned.allow(&launcher).unwrap();
         let started = Instant::now();
         let output = bounded_output_observed(
@@ -995,7 +995,7 @@ mod windows {
             unrelated.try_wait().unwrap().is_none(),
             "sibling install was stopped"
         );
-        assert!(!world.programs.join("Harness.lnk").exists());
+        assert!(!world.programs.join("Tim.lnk").exists());
         assert_eq!(
             value(&world, r"Classes\harness\shell\open\command", ""),
             None

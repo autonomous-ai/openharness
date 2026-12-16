@@ -21,12 +21,12 @@ import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
 import { rubricShaOf } from './lib/judge.js'
 import { leadTable } from './lib/lead.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
-import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
+import { leadOf, loadScenarios, partsOf, workerOf, type Need } from './lib/scenarios.js'
 import { judgeReserveUsd } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
 import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
 import type { Preload } from './testing/codexPreload.js'
-import { HOLDOUT_FLOWS, type HoldoutSet } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
 // Each starts the runner, and most some runs of the fake: a busy machine takes its time, and they wait for one another.
 vi.setConfig({ testTimeout: 1_200_000, hookTimeout: 60_000 })
@@ -692,7 +692,8 @@ describe.concurrent('a pass on a stub', () => {
     expect(() => summarize(b.flow)).toThrow('stub rows: baseline/results.jsonl')
   }))
 
-  const CASES: Record<HoldoutSet, [string, string]> = {
+  // A set with null names no case by hand: pairOf reads its pair, so nobody names a held-out case.
+  const CASES: Record<HoldoutSet, [string, string] | null> = {
     holdout: ['label-batch-key', 'tracking-signature-fix'],
     holdout2: ['search-admin-key', 'ticket-sync-cursor'],
     holdout3: ['admin-three-cleanups', 'mobile-api-release'],
@@ -701,9 +702,21 @@ describe.concurrent('a pass on a stub', () => {
     'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
     needs: ['allotment-water-rota', 'cake-order-cutoff'],
+    relayed: null,
   }
+  /** The first need and first no-need case of `ids`, by id. */
+  function pairIn(ids: string[], name: string): [string, string] {
+    const first = (need: Need): string => {
+      const id = ids.find((one) => SCENARIOS.get(one)?.need === need)
+      if (!id) throw new Error(`${name} holds no ${need} case`)
+      return id
+    }
+    return [first('need'), first('no-need')]
+  }
+  /** The set's first need and first no-need held-out case, by id. */
+  const pairOf = (set: HoldoutSet): [string, string] => pairIn(holdoutIds(set), set)
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
-  it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
+  it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set] ?? pairOf(set)]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
     plan(b, {})
     b.state(JSON.parse(readFileSync(join(import.meta.dirname, codex, '_state.json'), 'utf8')))
     // The lead set's tasks run only under --mode: each part a case of its own.
@@ -712,6 +725,16 @@ describe.concurrent('a pass on a stub', () => {
     expect(code, err).toBe(0)
     const runs = lead ? ids.flatMap((id) => partsOf(SCENARIOS.get(id)!).map((part) => part.id)) : ids
     expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(runs.map((id) => `${id}.codex.clean`))
+  }))
+
+  // The relayed family's Codex pool flow holds train and val, no test: a pair of its val cases runs on --split val.
+  it("the committed flow-codex-relayed flow's state is one it takes, on its val split", on(async (b) => {
+    plan(b, {})
+    b.state(JSON.parse(readFileSync(join(import.meta.dirname, RELAYED_POOL_FLOWS.codex, '_state.json'), 'utf8')))
+    const ids = pairIn(poolIds('relayed', 'val'), 'the relayed val split')
+    const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'val' }))
+    expect(code, err).toBe(0)
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(ids.map((id) => `${id}.codex.clean`))
   }))
 
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {

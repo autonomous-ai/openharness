@@ -1,0 +1,8 @@
+{
+  "name": "festival-weekend",
+  "version": "0.5.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

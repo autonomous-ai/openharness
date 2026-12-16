@@ -7,6 +7,20 @@ direction is the authority: refine one system, then use it everywhere.
 Product names, meanings, and action labels follow the
 [Naming System](../../docs/naming-system.md), shared across the OS, apps, and device.
 
+## The app's name and icon
+
+The app is **Tim** wherever a person reads its name: the window title, the app
+menu (`About Tim`, `Quit Tim`), About, the setup tour (`Welcome to Tim`,
+`Opening Tim…`), update copy (`Tim 1.4.0 is available`) and the system's
+notification and privacy settings on macOS and Linux. Windows lists the app's
+notifications under its Start Menu shortcut, `Harness`, until the install moves,
+so the Windows hint names Harness. Its icon is the T turned on its side, one green shape on a navy tile
+(`docs/branding/tim/`), at every size the platforms draw. Copy that names the product, the account, the daemon, the CLI or
+one agent session stays Harness: `Sign in to Harness`, `Update Harness on <machine>`,
+`New Harness`, `Harness Store`. The app's files, folders, bundle and ids keep
+the Harness name (`Harness.app`, `Harness.exe`, `Programs\Harness`) until the
+install itself moves, so every installed copy keeps updating.
+
 ## Character
 
 A calm, precise Mac workspace. Content supplies the personality: an agent's
@@ -1138,7 +1152,7 @@ The menu, top to bottom:
   Notifications ▸
   Voice language ▸
 ──────────
-  Open Harness
+  Open Tim
   Export logs
   Saved to ~/Desktop/harness-logs-20261118-1030.zip
   About

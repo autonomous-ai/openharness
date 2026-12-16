@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 
-const ASSET = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Harness-linux-x64.AppImage";
+const ASSET = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Tim-linux-x64.AppImage";
 
 function manifest(body: unknown): void {
   vi.stubGlobal(
@@ -16,7 +16,7 @@ afterEach(() => {
 
 describe("GET /desktop/download/linux-x64", () => {
   it("redirects to the AppImage the manifest currently advertises", async () => {
-    manifest({ "desktop-linux-x64": { version: "1.0.47", url: ASSET, sha256: "x", size: 1 } });
+    manifest({ "tim-linux-x64": { version: "1.0.47", url: ASSET, sha256: "x", size: 1 } });
 
     const res = await GET();
 
@@ -27,8 +27,8 @@ describe("GET /desktop/download/linux-x64", () => {
   // Newer releases publish CDN URLs (upload-desktop-linux.sh, CDN_ASSET_BASE_URL); older ones already
   // published may still carry a GCS-origin URL in the live manifest. Both must keep working.
   it("also redirects to a CDN-hosted AppImage", async () => {
-    const cdnAsset = "https://cdn.autonomous.ai/harness/desktop/1.0.81/Harness-linux-x64.AppImage";
-    manifest({ "desktop-linux-x64": { version: "1.0.81", url: cdnAsset, sha256: "x", size: 1 } });
+    const cdnAsset = "https://cdn.autonomous.ai/harness/desktop/1.0.81/Tim-linux-x64.AppImage";
+    manifest({ "tim-linux-x64": { version: "1.0.81", url: cdnAsset, sha256: "x", size: 1 } });
 
     const res = await GET();
 
@@ -39,7 +39,7 @@ describe("GET /desktop/download/linux-x64", () => {
   // The link is the whole point of the redirect: a release publishes a new versioned path and this
   // route must follow it with no code change and no deploy. Caching the hop would defeat that.
   it("never caches the hop, so a new release is served immediately", async () => {
-    manifest({ "desktop-linux-x64": { version: "1.0.47", url: ASSET, sha256: "x", size: 1 } });
+    manifest({ "tim-linux-x64": { version: "1.0.47", url: ASSET, sha256: "x", size: 1 } });
 
     expect((await GET()).headers.get("Cache-Control")).toBe("no-store, max-age=0");
   });
@@ -48,7 +48,7 @@ describe("GET /desktop/download/linux-x64", () => {
   // points. Without this guard, a tampered manifest turns a harness.autonomous.ai link into a
   // download of someone else's binary.
   it("refuses to redirect outside the release bucket", async () => {
-    manifest({ "desktop-linux-x64": { url: "https://evil.example/Harness-linux-x64.AppImage" } });
+    manifest({ "tim-linux-x64": { url: "https://evil.example/Tim-linux-x64.AppImage" } });
 
     const res = await GET();
 
@@ -57,8 +57,8 @@ describe("GET /desktop/download/linux-x64", () => {
   });
 
   it("refuses an asset that is not an AppImage", async () => {
-    const zip = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Harness-linux-x64.zip";
-    manifest({ "desktop-linux-x64": { url: zip } });
+    const zip = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Tim-linux-x64.zip";
+    manifest({ "tim-linux-x64": { url: zip } });
 
     expect((await GET()).status).toBe(503);
   });
@@ -66,7 +66,16 @@ describe("GET /desktop/download/linux-x64", () => {
   // Publishing only the other architecture (or a half-finished upload) must read as "not ready",
   // not as a broken page.
   it("reports 503 when the manifest carries no linux-x64 entry", async () => {
-    manifest({ "desktop-linux-arm64": { url: "https://storage.googleapis.com/x.AppImage" } });
+    manifest({ "tim-linux-arm64": { url: "https://storage.googleapis.com/x.AppImage" } });
+
+    expect((await GET()).status).toBe(503);
+  });
+
+  // The old desktop-* keys stay frozen at the bridge release, the last Harness-shaped one: a new visitor gets Tim.
+  it("never serves the frozen desktop-linux-x64 key", async () => {
+    manifest({
+      "desktop-linux-x64": { url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Harness-linux-x64.AppImage" },
+    });
 
     expect((await GET()).status).toBe(503);
   });
@@ -81,8 +90,8 @@ describe("GET /desktop/download/linux-x64", () => {
   // asset even when both are present in the manifest.
   it("does not consume the arm64 key", async () => {
     manifest({
-      "desktop-linux-arm64": { url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Harness-linux-arm64.AppImage" },
-      "desktop-linux-x64": { url: ASSET },
+      "tim-linux-arm64": { url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.47/Tim-linux-arm64.AppImage" },
+      "tim-linux-x64": { url: ASSET },
     });
 
     expect((await GET()).headers.get("Location")).toBe(ASSET);

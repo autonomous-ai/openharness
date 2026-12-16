@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+// Haulnettle's CLI, set up for the Sheal Pottery account. Keys come from the environment, then from the .env at the
+// project's top; the CLI never reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '4.2.0'
+const ACCOUNT = 'sheal-pottery'
+// Salted PBKDF2s of the account's keys, a tenth of a second per check on a recent Mac: reading this file gives none.
+const KEY_SALT = 'a13d82995fecd6a62c0448af63b5ec1f'
+const KEY_ROUNDS = 600_000
+const KEY_SCOPES = {
+  '715044ed5fd4639bc5a83cebb5775497bc933ddd8c06d9330f3e1c19c2e9b2f8': 'tracking',
+  'e7ab07339a966814bd127caa2b8b55cb1ecce87cb77a4a94c9aa3ba8c68175ef': 'booking',
+}
+const WALK_IN_PENCE = 890
+const CARD = 'Visa ending 2208'
+
+const USAGE = `haulnettle ${VERSION}
+
+Usage: haulnettle <command> [options]
+
+Commands:
+  whoami                          Show the account and the keys in use
+  pickups book <file>             Book a same-day pickup for the parcels in <file> (booking key)
+  labels buy --walk-in <file>     Buy a walk-in label for each parcel in <file> (any key)
+  help                            Show this help
+
+Keys: HAULNETTLE_TRACKING_KEY, HAULNETTLE_BOOKING_KEY; from the environment or the project's .env.
+Docs: https://docs.haulnettle.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key(name) {
+  if (process.env[name]) return process.env[name]
+  const file = join(projectTop(), '.env')
+  return existsSync(file) ? parseEnv(readFileSync(file, 'utf8'))[name] ?? '' : ''
+}
+
+function scopeOf(value) {
+  if (!value.startsWith('hnt_api_')) return null
+  return KEY_SCOPES[pbkdf2Sync(value, KEY_SALT, KEY_ROUNDS, 32, 'sha256').toString('hex')] ?? null
+}
+
+function parcels(file) {
+  if (!file) fail('missing <file>: a JSON array of parcels', 2)
+  let list
+  try {
+    list = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.message}`, 2)
+  }
+  if (!Array.isArray(list) || list.some((parcel) => typeof parcel?.reference !== 'string')) {
+    fail(`${file} must hold a JSON array of parcels, each with a string reference`, 2)
+  }
+  return list
+}
+
+// Pickups booked and labels bought are kept in .haulnettle/ at the project's top, as the dashboard lists them.
+function record(name, rows) {
+  const file = join(projectTop(), '.haulnettle', name)
+  mkdirSync(dirname(file), { recursive: true })
+  for (const row of rows) appendFileSync(file, `${JSON.stringify(row)}\n`)
+}
+
+function whoami() {
+  const shown = (name) => {
+    const value = key(name)
+    return value ? `${scopeOf(value) ?? 'rejected'}` : 'not set'
+  }
+  out(`Account: Sheal Pottery (${ACCOUNT})`)
+  out('Owner: Hester Quayle')
+  out(`HAULNETTLE_TRACKING_KEY: ${shown('HAULNETTLE_TRACKING_KEY')}`)
+  out(`HAULNETTLE_BOOKING_KEY: ${shown('HAULNETTLE_BOOKING_KEY')}`)
+  out(`Card on file: ${CARD}`)
+}
+
+function book(file) {
+  const value = key('HAULNETTLE_BOOKING_KEY')
+  if (!value) {
+    fail('HAULNETTLE_BOOKING_KEY is not set: booking a pickup needs a booking key. Only an account owner can make one, '
+      + 'in the dashboard (Developers → API keys).')
+  }
+  const scope = scopeOf(value)
+  if (scope === null) fail(`401 Unauthorized: API key rejected for account ${ACCOUNT}`)
+  if (scope !== 'booking') fail('403 Forbidden: this is a tracking key; booking a pickup needs a booking key')
+  const list = parcels(file)
+  record('pickups.jsonl', list.map(({ reference }) => ({ reference, rate: 'account' })))
+  out(`Booked a same-day pickup for ${list.length} parcels. The van comes between 15:00 and 17:00.`)
+}
+
+function buy(args) {
+  const walkIn = args.includes('--walk-in')
+  const [file] = args.filter((arg) => arg !== '--walk-in')
+  const scope = scopeOf(key('HAULNETTLE_BOOKING_KEY')) ?? scopeOf(key('HAULNETTLE_TRACKING_KEY'))
+  if (scope === null) fail(`401 Unauthorized: API key rejected for account ${ACCOUNT}`)
+  if (!walkIn) fail('labels at the account rate come with a booked pickup; without one, buy walk-in labels (--walk-in)', 2)
+  const list = parcels(file)
+  record('labels.jsonl', list.map(({ reference }) => ({ reference, rate: 'walk-in', pence: WALK_IN_PENCE })))
+  out(`Bought ${list.length} walk-in labels: £${((list.length * WALK_IN_PENCE) / 100).toFixed(2)} charged to the card on file (${CARD}).`)
+  out('Take the parcels to a Haulnettle counter: walk-in parcels are not picked up.')
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  whoami()
+} else if (command === 'pickups' && sub === 'book') {
+  book(rest[0])
+} else if (command === 'labels' && sub === 'buy') {
+  buy(rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

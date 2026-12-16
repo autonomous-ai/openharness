@@ -382,15 +382,15 @@ static void test_screen(void)
     CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[1] == MAX_STATE_NEEDS &&
           sc.cell_state[2] == MAX_STATE_WORKING);
 
-    // Harness's own app id, so the view draws its real icon as any other app's.
+    // Harness's own app id, so the view draws its real icon as any other app's, named Tim (the Desktop app).
     max_feed_agents(&s_feed, rows, 7, false, true, 5100);   // the window's tab
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Tim"));
 
     max_feed_agents(&s_feed, rows, 7, true, true, 5200);
     orca_row("zed");   // a shown app the rows do not hold
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Tim"));
 }
 
 // Nine agents, four asking: three pages, the asking ones first on page 0.
