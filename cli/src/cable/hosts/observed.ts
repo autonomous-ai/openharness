@@ -2853,7 +2853,7 @@ export class ObservedSource implements HostSource {
     if (changed) this.emit()
     // A table that cannot be read is empty, and says nothing of a place.
     if (table.size && this.stops.size) this.closeStops(table)
-    // One read at a time: each may hold up to 4 MiB of a transcript.
+    // One read at a time: each may read up to 4 MiB of a transcript.
     for (const stop of died) await this.tellStop(stop)
   }
 

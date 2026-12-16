@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claudeTurnOpenFromRawLines, foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
+import { claudeTurnMark, foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
 
 const userPrompt = (text: string): string =>
   JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })
@@ -134,33 +134,27 @@ describe('an interrupted turn', () => {
   })
 })
 
-// The devices read a transcript once when its engine died, to tell a turn it left open from one it ended (#5545).
-describe('claudeTurnOpenFromRawLines', () => {
-  it('a prompt with nothing after it is open', () => {
-    expect(claudeTurnOpenFromRawLines([userPrompt('do a long thing'), assistantText('starting')])).toBe(true)
+// The devices read a transcript newest first when its engine died, to tell a turn it left open from one it ended (#5545):
+// the newest record with a word is the turn's state (lastAnswer.spec.ts readTurnOpen).
+describe('claudeTurnMark', () => {
+  it('a real prompt opens a turn', () => {
+    expect(claudeTurnMark(userPrompt('do a long thing'))).toBe(true)
   })
 
-  it('the interrupt line after it, and its "for tool use" form, end it', () => {
+  it('the interrupt line, and its "for tool use" form, end it', () => {
     for (const marker of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
-      expect(claudeTurnOpenFromRawLines([userPrompt('do a long thing'), assistantText('starting'), userPrompt(marker)])).toBe(false)
+      expect(claudeTurnMark(userPrompt(marker))).toBe(false)
     }
   })
 
-  it('a prompt after an interrupt is open again', () => {
-    expect(claudeTurnOpenFromRawLines([
-      userPrompt('first'), userPrompt('[Request interrupted by user]'), userPrompt('second'),
-    ])).toBe(true)
-  })
-
-  it('neither in the lines: null', () => {
-    expect(claudeTurnOpenFromRawLines([])).toBeNull()
-    expect(claudeTurnOpenFromRawLines([assistantText('an answer', 'end_turn'), 'not json'])).toBeNull()
+  it('an answer, or a line that is not JSON: nothing', () => {
+    expect(claudeTurnMark(assistantText('an answer', 'end_turn'))).toBeNull()
+    expect(claudeTurnMark('not json')).toBeNull()
   })
 
   it('a /compact line or a !command is no prompt', () => {
-    const bash = userPrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>')
-    expect(claudeTurnOpenFromRawLines([userPrompt('/compact'), bash])).toBeNull()
-    expect(claudeTurnOpenFromRawLines([userPrompt('go'), userPrompt('[Request interrupted by user]'), userPrompt('/compact'), bash])).toBe(false)
+    expect(claudeTurnMark(userPrompt('/compact'))).toBeNull()
+    expect(claudeTurnMark(userPrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>'))).toBeNull()
   })
 })
 

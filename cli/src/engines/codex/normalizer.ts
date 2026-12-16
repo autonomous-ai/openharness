@@ -689,14 +689,11 @@ export function codexTaskBoundary(line: string): 'begins' | 'ends' | null {
   return type === 'task_started' ? 'begins' : type === 'task_complete' || type === 'turn_aborted' ? 'ends' : null
 }
 
-/** Whether the rollout's last task was left open, read once when Codex died (#5545): the latest task boundary, a
- *  beginning (open) or an end (over). null when the lines hold neither. */
-export function codexTurnOpenFromLines(lines: string[]): boolean | null {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const boundary = codexTaskBoundary(lines[i])
-    if (boundary) return boundary === 'begins'
-  }
-  return null
+/** A record's word on the rollout's last task, read newest first once Codex died (#5545): a beginning opens it (true),
+ *  an end closes it (false), any other record says nothing (null). The newest record with a word is the task's state. */
+export function codexTurnMark(line: string): boolean | null {
+  const boundary = codexTaskBoundary(line)
+  return boundary === null ? null : boundary === 'begins'
 }
 
 /** The objective a `/goal` turn opener carries, or null. Whether that turn reads as the submission or a

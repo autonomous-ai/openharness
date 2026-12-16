@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inChild } from '../../testing/inChild.js'
+import { scanRecordsBackward } from '../../lib/transcriptTail.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES } from './lastAnswer.js'
 
@@ -123,6 +124,8 @@ describe('readLastAnswer', () => {
 // The devices' final read of a transcript whose engine died: did its last turn end (#5545)?
 describe('readTurnOpen', () => {
   const claudePrompt = (text: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: text } })
+  const claudeAnswer = (text: string) =>
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
   const codexEvent = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } })
   const write = (name: string, lines: string[]) => {
     const f = join(root, name)
@@ -130,14 +133,14 @@ describe('readTurnOpen', () => {
     return f
   }
   const turnOpts = (extra: object = {}) => opts({ maxBytes: TURN_OPEN_MAX_BYTES, ...extra })
-  // Records each read, so a refused path shows it was never opened.
+  // Records each walk, so a refused path shows it was never opened.
   const recording = () => {
     const reads: string[] = []
-    const tail = async (p: string) => {
+    const walk: typeof scanRecordsBackward = async (p) => {
       reads.push(p)
-      return { lines: [claudePrompt('go')] }
+      return true
     }
-    return { reads, tail }
+    return { reads, walk }
   }
 
   it('reads at most 4 MiB, Codex\'s own busy window', () => {
@@ -153,16 +156,46 @@ describe('readTurnOpen', () => {
     expect(await readTurnOpen('claude', f, turnOpts())).toBe(false)
   })
 
+  it('the newest mark is the word: a prompt after an interrupt is open again, a /compact or a !command after it says nothing', async () => {
+    const again = write('again.jsonl', [claudePrompt('first'), claudePrompt('[Request interrupted by user]'), claudePrompt('second')])
+    expect(await readTurnOpen('claude', again, turnOpts())).toBe(true)
+    const bash = claudePrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>')
+    const ended = write('ended.jsonl', [claudePrompt('go'), claudePrompt('[Request interrupted by user]'), claudePrompt('/compact'), bash])
+    expect(await readTurnOpen('claude', ended, turnOpts())).toBe(false)
+  })
+
   it('an open and an aborted Codex turn: true and false', async () => {
     expect(await readTurnOpen('codex', write('open.jsonl', [codexEvent('task_started')]), turnOpts())).toBe(true)
     const aborted = write('aborted.jsonl', [codexEvent('task_started'), codexEvent('turn_aborted')])
     expect(await readTurnOpen('codex', aborted, turnOpts())).toBe(false)
   })
 
+  it('Codex\'s newest task boundary is the word: a task started after one completed is open, an abort and then a message over', async () => {
+    const again = write('again.jsonl', [codexEvent('task_started'), codexEvent('task_complete'), codexEvent('task_started')])
+    expect(await readTurnOpen('codex', again, turnOpts())).toBe(true)
+    const aborted = write('aborted.jsonl', [codexEvent('task_started'), codexEvent('turn_aborted'), codexEvent('agent_message')])
+    expect(await readTurnOpen('codex', aborted, turnOpts())).toBe(false)
+  })
+
   it('a tail with no mark: true', async () => {
-    const f = write('s.jsonl', [JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'mid-way' }] } })])
+    const f = write('s.jsonl', [claudeAnswer('mid-way')])
     expect(await readTurnOpen('claude', f, turnOpts())).toBe(true)
     expect(await readTurnOpen('codex', write('r.jsonl', [codexEvent('agent_message')]), turnOpts())).toBe(true)
+  })
+
+  it('reads back from the end only to the newest mark', async () => {
+    const f = write('s.jsonl', [claudePrompt('old'), ...Array(5).fill(claudeAnswer('before')), claudePrompt('go'),
+      ...Array(3).fill(claudeAnswer('mid-way'))])
+    const judged: boolean[] = []
+    const walk: typeof scanRecordsBackward = (path, end, visit, ...rest) =>
+      scanRecordsBackward(path, end, (record, offset) => {
+        const stop = visit(record, offset) === true
+        judged.push(stop)
+        return stop
+      }, ...rest)
+    expect(await readTurnOpen('claude', f, turnOpts({ walk }))).toBe(true)
+    // The three answers after the prompt, then the prompt, which ends the walk.
+    expect(judged).toEqual([false, false, false, true])
   })
 
   // Each doubt says why it could not tell, so the source can say it in fixed words; none is a stop.
@@ -170,23 +203,41 @@ describe('readTurnOpen', () => {
     const f = join(outside, 's.jsonl')
     writeFileSync(f, claudePrompt('go') + '\n')
     symlinkSync(f, join(root, 'link.jsonl'))
-    const { reads, tail } = recording()
-    expect(await readTurnOpen('claude', f, turnOpts({ tail }))).toBe('outside')
-    expect(await readTurnOpen('claude', join(root, 'link.jsonl'), turnOpts({ tail }))).toBe('outside')
+    const { reads, walk } = recording()
+    expect(await readTurnOpen('claude', f, turnOpts({ walk }))).toBe('outside')
+    expect(await readTurnOpen('claude', join(root, 'link.jsonl'), turnOpts({ walk }))).toBe('outside')
     expect(reads).toEqual([])
   })
 
   it('a read that stalls past the deadline: late', async () => {
     const f = write('s.jsonl', [claudePrompt('go')])
-    const never = () => new Promise<{ lines: string[] }>(() => {})
+    const never = () => new Promise<boolean>(() => {})
     const t0 = Date.now()
-    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, tail: never }))).toBe('late')
+    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, walk: never }))).toBe('late')
     expect(Date.now() - t0).toBeLessThan(500)
   })
 
-  it('a missing file, and a read that fails: unread', async () => {
+  // So the next stop's read never runs beside one given up on.
+  it('a walk past the deadline: late, and the walk ends at its next record', async () => {
+    const f = write('s.jsonl', [claudeAnswer('mid-way')])
+    let ended!: (stopped: boolean) => void
+    const stopped = new Promise<boolean>((resolve) => { ended = resolve })
+    const walk: typeof scanRecordsBackward = async (_path, end, visit) => {
+      // One record, then a wait past the deadline, as a slow share gives.
+      const first = visit(Buffer.from(claudeAnswer('mid-way')), end - 1) === true
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      ended(!first && visit(Buffer.from(claudeAnswer('mid-way')), end - 2) === true)
+      return true
+    }
+    expect(await readTurnOpen('claude', f, turnOpts({ deadlineMs: 30, walk }))).toBe('late')
+    expect(await stopped).toBe(true)
+  })
+
+  it('a missing file, a read that fails, and a file that shrank under the walk: unread', async () => {
     expect(await readTurnOpen('claude', join(root, 'none.jsonl'), turnOpts())).toBe('unread')
-    const failing = async (): Promise<{ lines: string[] }> => { throw new Error('EIO') }
-    expect(await readTurnOpen('claude', write('s.jsonl', [claudePrompt('go')]), turnOpts({ tail: failing }))).toBe('unread')
+    const f = write('s.jsonl', [claudePrompt('go')])
+    const failing = async (): Promise<boolean> => { throw new Error('EIO') }
+    expect(await readTurnOpen('claude', f, turnOpts({ walk: failing }))).toBe('unread')
+    expect(await readTurnOpen('claude', f, turnOpts({ walk: async () => false }))).toBe('unread')
   })
 })
