@@ -28,7 +28,8 @@ import { createHerdrAppAdapter } from './herdrApp.js'
 import type { HerdrPrompt } from './herdrClient.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { type Delivery, Inbox } from './inbox.js'
-import { askedLine, CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, countWord, cutAnswer, observedAgentId, type ObservedActions, ObservedSource, type ObservedDeps, OUTER_FRESH_WAIT_MS, type PromptSource, REPORT_WAIT_MS } from './observed.js'
+import { enginePlace, type PlaceRow } from './enginePlace.js'
+import { askedLine, CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, countWord, cutAnswer, observedAgentId, type ObservedActions, ObservedSource, type ObservedDeps, OUTER_FRESH_WAIT_MS, type PromptSource, REPORT_WAIT_MS, STOPS_KEPT } from './observed.js'
 import type { OpenTarget } from './open.js'
 import { createOrcaAdapter, MAX_TEXT, type OrcaDeps } from './orca.js'
 import { createOrcaChatAdapter } from './orcaChat.js'
@@ -44,12 +45,15 @@ import { createVscodeAdapter, createVscodeClientAdapter } from './vscode.js'
 import { createWeztermAdapter } from './wezterm.js'
 import { createZellijAdapter } from './zellij.js'
 
+/** A process of the table the tick reads, launchd's child: it ran in no place a stop is judged by (enginePlace.ts). */
+const proc = (pid: number, generation?: string): PlaceRow => ({ pid, ppid: 1, executable: `p${pid}`, args: `p${pid}`, generation })
+
 function setup(over: Partial<ObservedDeps> = {}) {
   const clock = { t: 1_000_000 }
   const gens = new Map<number, string | null>()
   // The machine's processes: every pid below 1000 runs, as `g<pid>`, but one `gens` says is gone (null) or another.
-  const procs = vi.fn(async (): Promise<{ pid: number; ppid: number; args: string; generation?: string }[]> => Array.from({ length: 1000 }, (_, pid) => pid)
-    .filter((pid) => gens.get(pid) !== null).map((pid) => ({ pid, ppid: 0, args: '', generation: gens.get(pid) ?? `g${pid}` })))
+  const procs = vi.fn(async (): Promise<PlaceRow[]> => Array.from({ length: 1000 }, (_, pid) => pid)
+    .filter((pid) => gens.get(pid) !== null).map((pid) => proc(pid, gens.get(pid) ?? `g${pid}`)))
   const alive = vi.fn((_pid: number) => true)
   const open = new Map<string, 'terminal' | 'app' | 'harness' | 'maybe'>()
   // An owner's record path is its session id unless one is given, and it runs on no terminal unless one is given.
@@ -116,6 +120,13 @@ const graced = (): Promise<unknown> => vi.advanceTimersByTimeAsync(STOP_HOOK_GRA
 vi.mock('../../lib/secretMask.js', async (real: () => Promise<typeof import('../../lib/secretMask.js')>) => {
   const actual = await real()
   return { ...actual, maskSecrets: vi.fn(actual.maskSecrets) }
+})
+
+// The real walk to the place an engine ran in, watched: each one looks the engines up on PATH, so a look takes it once a
+// process, never at each tick.
+vi.mock('./enginePlace.js', async (real: () => Promise<typeof import('./enginePlace.js')>) => {
+  const actual = await real()
+  return { ...actual, enginePlace: vi.fn(actual.enginePlace) }
 })
 
 /** Every answer a read was given has reached the source. */
@@ -429,12 +440,12 @@ describe('ObservedSource removal', () => {
   it('a session first heard of while the process table is read is not judged by that table', async () => {
     const { src, procs, ev } = setup()
     src.ingest(ev('session-start'))
-    let read!: (rows: { pid: number; ppid: number; args: string; generation?: string }[]) => void
+    let read!: (rows: PlaceRow[]) => void
     procs.mockImplementationOnce(() => new Promise((resolve) => { read = resolve }))
     const ticking = src.tick()
     // Its process started after the read began, so the table cannot hold it.
     src.ingest(ev('session-start', { sessionId: 's2', callerPid: 5000 }))
-    read([{ pid: 100, ppid: 0, args: '', generation: 'g100' }])
+    read([proc(100, 'g100')])
     await ticking
     expect(src.list().map((a) => a.sessionId)).toEqual(['s1', 's2'])
   })
@@ -442,12 +453,12 @@ describe('ObservedSource removal', () => {
   it('a session that moves to a new process while the process table is read is not judged by that table', async () => {
     const { src, procs, ev } = setup()
     src.ingest(ev('session-start'))
-    let read!: (rows: { pid: number; ppid: number; args: string; generation?: string }[]) => void
+    let read!: (rows: PlaceRow[]) => void
     procs.mockImplementationOnce(() => new Promise((resolve) => { read = resolve }))
     const ticking = src.tick()
     // Its app brought it back in a process that started after the read began, so the table cannot hold it.
     src.ingest(ev('session-start', { callerPid: 5000 }))
-    read([{ pid: 100, ppid: 0, args: '', generation: 'g100' }])
+    read([proc(100, 'g100')])
     await ticking
     expect(src.list()).toHaveLength(1)
   })
@@ -498,6 +509,366 @@ describe('ObservedSource removal', () => {
     src.ingest(ev('session-start', { sessionId: 'new', callerPid: 999 }))
     expect(src.list()).toHaveLength(50)
     expect(src.list().some((a) => a.sessionId === 'new')).toBe(false)
+  })
+})
+
+// An outside Claude Code or Codex whose process died mid-turn, with no Stop and no SessionEnd, while the place it ran in
+// lives: the tick tells it once, after one last read of its transcript, and keeps it unlisted until that place closes or
+// is taken again (docs/plans/2026-12-16-turn-without-end-design.md).
+describe('ObservedSource and a turn without end (#5545)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  const TRANSCRIPT = '/t/s1.jsonl'
+  /** A process of the machine's table, its start its generation. */
+  const row = (pid: number, ppid: number, executable: string, args = executable): PlaceRow =>
+    ({ pid, ppid, executable, args, generation: `g${pid}` })
+
+  /**
+   * A session of [engine] at pid 100 in zsh (60) in Terminal (50), its turn under way by its hooks unless [turn] is
+   * false, its transcript named unless [transcript] is false; `rows` is the machine's table, which a test changes. No
+   * look has noted its process yet.
+   */
+  function midTurn({ engine = 'claude', deps = {}, turn = true, transcript = true }:
+    { engine?: ObservedHookEvent['engine']; deps?: Partial<ObservedDeps>; turn?: boolean; transcript?: boolean } = {}) {
+    const rows = new Map<number, PlaceRow>([
+      [50, row(50, 1, '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal')],
+      [60, row(60, 50, '-zsh')],
+      [100, row(100, 60, engine)],
+    ])
+    const processes = vi.fn(async (): Promise<PlaceRow[]> => [...rows.values()])
+    const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean> => true)
+    const stopped = vi.fn((_agent: HostAgent) => {})
+    const stopClosed = vi.fn((_agentId: string) => {})
+    const t = setup({ processes, turnOpen, stopped, stopClosed, ...deps })
+    const hook = (event: ObservedHookEvent['event'], more: Partial<ObservedHookEvent> = {}): void => {
+      t.src.ingest(t.ev(event, { engine, ...(transcript ? { transcriptPath: TRANSCRIPT } : {}), ...more }))
+    }
+    hook('session-start')
+    if (turn) hook('turn-start')
+    return { ...t, rows, processes, turnOpen, stopped, stopClosed, hook, id: observedAgentId(engine, 's1') }
+  }
+  type MidTurn = ReturnType<typeof midTurn>
+
+  /** Its first look, which notes its process and the place it runs in; then [pids] gone (its own by default), and a look. */
+  async function killed(s: MidTurn, ...pids: number[]): Promise<void> {
+    await s.src.tick()
+    for (const pid of pids.length ? pids : [100]) s.rows.delete(pid)
+    await s.src.tick()
+  }
+
+  /** The next transcript read, held: `asked` once it is asked, answered by `read`. */
+  function heldRead(s: MidTurn): { asked: Promise<void>; read: (open: boolean) => void } {
+    let read!: (open: boolean) => void
+    const asked = new Promise<void>((called) => {
+      s.turnOpen.mockImplementationOnce(() => {
+        called()
+        return new Promise((resolve) => { read = resolve })
+      })
+    })
+    return { asked, read: (open) => { read(open) } }
+  }
+
+  /** Nothing told, nothing kept. */
+  function silent(s: MidTurn): void {
+    expect(s.stopped).not.toHaveBeenCalled()
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(s.src.holdsStops()).toBe(false)
+  }
+
+  it('working, its process gone, its place running with its generation: told once as stopped, after the read; unlisted; kept', async () => {
+    const s = midTurn()
+    const { asked, read } = heldRead(s)
+    await s.src.tick()
+    s.rows.delete(100)
+    const ticking = s.src.tick()
+    await asked
+    // Unlisted at once, as any agent whose process went; told only once its transcript shows no end of the turn.
+    expect(s.src.list()).toEqual([])
+    expect(s.turnOpen.mock.calls).toEqual([['claude', TRANSCRIPT]])
+    expect(s.stopped).not.toHaveBeenCalled()
+    read(true)
+    await ticking
+    expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, engine: 'claude', state: 'working' })]])
+    expect(s.src.list()).toEqual([])
+    expect(s.src.kept(s.id)).toMatchObject({ id: s.id, engine: 'claude', sessionId: 's1' })
+    expect(s.src.holdsStops()).toBe(true)
+    await s.src.tick()
+    expect(s.stopped).toHaveBeenCalledTimes(1)
+    expect(s.turnOpen).toHaveBeenCalledTimes(1)
+    expect(s.stopClosed).not.toHaveBeenCalled()
+  })
+
+  it('waiting on a permission prompt mid-turn (needs-you): the same', async () => {
+    const s = midTurn()
+    s.hook('needs-input')
+    await killed(s)
+    expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, state: 'needs-you' })]])
+    expect(s.src.kept(s.id)).toMatchObject({ id: s.id })
+  })
+
+  it('a native Codex killed under its npm launcher, its shell alive: told', async () => {
+    const s = midTurn({ engine: 'codex' })
+    s.rows.set(90, row(90, 60, 'node', 'node /opt/homebrew/bin/codex'))
+    s.rows.set(100, row(100, 90, 'codex',
+      '/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex'))
+    // Its launcher exits with it, in the same table.
+    await killed(s, 100, 90)
+    expect(s.turnOpen.mock.calls).toEqual([['codex', TRANSCRIPT]])
+    expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, engine: 'codex' })]])
+  })
+
+  it.each([
+    ['its place gone in the same table', (s: MidTurn) => killed(s, 100, 60)],
+    ['its place another process by the same pid', async (s: MidTurn) => {
+      await s.src.tick()
+      s.rows.delete(100)
+      s.rows.set(60, { ...row(60, 50, '-zsh'), generation: 'reused' })
+      await s.src.tick()
+    }],
+    ['session-end heard first', async (s: MidTurn) => {
+      s.hook('session-end')
+      await killed(s)
+    }],
+  ])('%s: nothing, and no read', async (_, given) => {
+    const s = midTurn()
+    await given(s)
+    expect(s.src.list()).toEqual([])
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it.each([
+    ['in its grace', (s: MidTurn) => { s.hook('turn-stop') }],
+    ['waiting for its report', async (s: MidTurn) => {
+      // Its first stop's report marks the session: its next stop waits for its own.
+      s.hook('turn-stop')
+      s.src.stopReported(s.id, false)
+      await graced()
+      s.hook('turn-start')
+      s.hook('turn-stop')
+    }],
+    ['held by a yes before it', (s: MidTurn) => {
+      expect(s.src.stopReported(s.id, true)).toBe(true)
+      s.hook('turn-stop')
+    }],
+    ['of a lead whose subagents run', (s: MidTurn) => {
+      s.hook('subagent-start')
+      s.hook('turn-stop')
+    }],
+  ])('a turn-stop heard, %s: nothing, and no read', async (_, given) => {
+    const s = midTurn()
+    await given(s)
+    expect(s.src.list()[0].state).toBe('working')
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it('a yes whose stop is still to come holds the turn: nothing, and no read', async () => {
+    const s = midTurn()
+    expect(s.src.stopReported(s.id, true)).toBe(true)
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it.each([
+    ['idle, no turn heard', { turn: false }, async () => {}],
+    ['done', {}, async (s: MidTurn) => {
+      s.hook('turn-stop')
+      await graced()
+    }],
+    ['error', {}, (s: MidTurn) => { s.hook('turn-error') }],
+    ['after turn-aborted', { engine: 'codex' }, (s: MidTurn) => { s.hook('turn-aborted') }],
+    ['read idle by its owner', {}, async (s: MidTurn) => {
+      s.open.set('s1', 'terminal')
+      s.owners.set('s1', { pid: 100, engine: 'claude' })
+      s.working.set('s1', false)
+      s.clock.t += 2_000
+      await s.src.checkWorking()
+    }],
+  ] as const)('%s: nothing, and no read', async (_, options, given) => {
+    const s = midTurn(options)
+    await given(s)
+    expect(s.src.list()[0].state).not.toMatch(/^(working|needs-you)$/)
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it.each([
+    ['says the turn is over', async () => false],
+    ['fails', async (): Promise<boolean> => { throw new Error('EACCES /Users/someone/.claude/projects/x.jsonl') }],
+  ])('the final read %s: nothing, and nothing logged', async (_, answer) => {
+    const s = midTurn()
+    s.turnOpen.mockImplementation(answer)
+    await killed(s)
+    expect(s.turnOpen).toHaveBeenCalledTimes(1)
+    expect(s.src.list()).toEqual([])
+    silent(s)
+    expect(s.logs).toEqual([])
+  })
+
+  it.each([
+    ['no transcript path', { transcript: false }, () => {}],
+    ['no generation at its first look', {}, (s: MidTurn) => { s.rows.set(100, { ...s.rows.get(100)!, generation: undefined }) }],
+    ['a parent launchd holds', {}, (s: MidTurn) => { s.rows.set(100, row(100, 1, 'claude')) }],
+    ['no read to ask', { deps: { turnOpen: undefined } }, () => {}],
+  ] as const)('%s: nothing, and no read', async (_, options, given) => {
+    const s = midTurn(options)
+    given(s)
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    expect(s.src.list()).toEqual([])
+    silent(s)
+  })
+
+  it.each(['cursor', 'grok'] as const)('another engine (%s): nothing, and no read', async (engine) => {
+    const s = midTurn({ engine })
+    expect(s.src.list()[0].state).toBe('working')
+    await killed(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it('listed again while the read runs (a resume in a new process): nothing', async () => {
+    const s = midTurn()
+    const { asked, read } = heldRead(s)
+    await s.src.tick()
+    s.rows.delete(100)
+    const ticking = s.src.tick()
+    await asked
+    s.rows.set(200, row(200, 60, 'claude'))
+    s.hook('session-start', { callerPid: 200 })
+    read(true)
+    await ticking
+    expect(s.src.list().map(({ id }) => id)).toEqual([s.id])
+    silent(s)
+  })
+
+  it('moved to a new process that is gone before a look saw it: nothing, as the place it ran in is not known', async () => {
+    const s = midTurn()
+    await s.src.tick()
+    // Brought back in another terminal's shell, its first process gone: the first shell still runs.
+    s.rows.set(70, row(70, 50, '-zsh'))
+    s.rows.set(200, row(200, 70, 'claude'))
+    s.hook('session-start', { callerPid: 200 })
+    s.hook('turn-start', { callerPid: 200 })
+    s.rows.delete(100)
+    s.rows.delete(200)
+    await s.src.tick()
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
+  it('the place is read once, at the first look that sees its process\'s generation, and again once the session moved to a new process', async () => {
+    const s = midTurn()
+    vi.mocked(enginePlace).mockClear()
+    s.rows.set(100, { ...s.rows.get(100)!, generation: undefined })
+    await s.src.tick()
+    expect(enginePlace).not.toHaveBeenCalled()
+    s.rows.set(100, row(100, 60, 'claude'))
+    await s.src.tick()
+    await s.src.tick()
+    expect(vi.mocked(enginePlace).mock.calls).toEqual([[100, expect.any(Map), 'claude']])
+    // Brought back in a new process in another terminal's shell, the first shell closed with its old process.
+    s.rows.set(70, row(70, 50, '-zsh'))
+    s.rows.set(200, row(200, 70, 'claude'))
+    s.hook('session-start', { callerPid: 200 })
+    s.hook('turn-start', { callerPid: 200 })
+    s.rows.delete(100)
+    s.rows.delete(60)
+    await s.src.tick()
+    s.rows.delete(200)
+    await s.src.tick()
+    expect(vi.mocked(enginePlace).mock.calls.map(([pid]) => pid)).toEqual([100, 200])
+    expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id })]])
+  })
+
+  it('a kept stop whose place is gone at a later tick is closed once; a table that cannot be read closes nothing', async () => {
+    const s = midTurn()
+    await killed(s)
+    s.processes.mockResolvedValueOnce([])
+    await s.src.tick()
+    expect(s.stopClosed).not.toHaveBeenCalled()
+    expect(s.src.holdsStops()).toBe(true)
+    s.rows.delete(60)
+    await s.src.tick()
+    await s.src.tick()
+    expect(s.stopClosed.mock.calls).toEqual([[s.id]])
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(s.src.holdsStops()).toBe(false)
+  })
+
+  it('a kept stop is closed at the tick after a session-start from a process under its place; another place\'s start, or a session already there, closes nothing', async () => {
+    const s = midTurn()
+    // A session started in that shell before the stop, still running (a job in the background).
+    s.rows.set(150, row(150, 60, 'claude'))
+    s.hook('session-start', { sessionId: 'before', callerPid: 150 })
+    await killed(s)
+    expect(s.src.holdsStops()).toBe(true)
+    // Another terminal's shell starts a session.
+    s.rows.set(70, row(70, 50, '-zsh'))
+    s.rows.set(300, row(300, 70, 'claude'))
+    s.hook('session-start', { sessionId: 's3', callerPid: 300 })
+    // A turn in the session that was there before.
+    s.hook('turn-start', { sessionId: 'before', callerPid: 150 })
+    await s.src.tick()
+    expect(s.stopClosed).not.toHaveBeenCalled()
+    // Its own shell starts one.
+    s.rows.set(200, row(200, 60, 'claude'))
+    s.hook('session-start', { sessionId: 's2', callerPid: 200 })
+    expect(s.stopClosed).not.toHaveBeenCalled()
+    await s.src.tick()
+    await s.src.tick()
+    expect(s.stopClosed.mock.calls).toEqual([[s.id]])
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(s.src.holdsStops()).toBe(false)
+  })
+
+  it('a tap reaches a kept entry: focus calls actions.open with its target, and windowOf answers for it; never listed, never sent words, no capabilities', async () => {
+    const { actions } = fakeActions()
+    const s = midTurn({ deps: { actions } })
+    s.hook('turn-start', { hostHints: { TERM_PROGRAM: 'ghostty' } })
+    await killed(s)
+    const kept = s.src.kept(s.id)!
+    expect(await s.src.focus(kept, latestTap)).toBe(true)
+    expect(actions.open.mock.calls).toEqual([[s.id, { bundle: 'com.mitchellh.ghostty' }]])
+    // Its own process is gone: the window a raise brings forward is the shell's it ran in.
+    expect(s.src.windowOf(s.id)).toEqual({ pid: 60, app: kept.app })
+    expect(s.src.list()).toEqual([])
+    expect(s.src.capabilities(kept)).toEqual({ status: true, voice: false, focus: false, answer: false })
+    expect(await s.src.send(kept, 'go on')).toMatchObject({ ok: false })
+    expect(actions.toMod).not.toHaveBeenCalled()
+    expect(s.src.tabTty(s.id)).toBeUndefined()
+    // Once its place is gone, a tap reaches nothing.
+    s.rows.delete(60)
+    await s.src.tick()
+    expect(await s.src.focus(kept, latestTap)).toBe(false)
+    expect(s.src.windowOf(s.id)).toBeUndefined()
+    expect(actions.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps at most STOPS_KEPT, the oldest first out, and closes none of them for it', async () => {
+    const s = midTurn()
+    await killed(s)
+    for (let i = 0; i < STOPS_KEPT; i++) {
+      const shell = 1000 + i
+      const pid = 2000 + i
+      s.rows.set(shell, row(shell, 50, '-zsh'))
+      s.rows.set(pid, row(pid, shell, 'claude'))
+      s.hook('session-start', { sessionId: `k${i}`, callerPid: pid })
+      s.hook('turn-start', { sessionId: `k${i}`, callerPid: pid })
+      await s.src.tick()
+      s.rows.delete(pid)
+      await s.src.tick()
+    }
+    expect(s.stopped).toHaveBeenCalledTimes(STOPS_KEPT + 1)
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(s.src.kept(observedAgentId('claude', 'k0'))).toMatchObject({ sessionId: 'k0' })
+    expect(s.src.kept(observedAgentId('claude', `k${STOPS_KEPT - 1}`))).toMatchObject({ sessionId: `k${STOPS_KEPT - 1}` })
+    expect(s.stopClosed).not.toHaveBeenCalled()
   })
 })
 
@@ -8790,7 +9161,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     let read!: () => void
     t.procs.mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => { read = resolve })
-      return [{ pid: 900, ppid: 0, args: '', generation: 'g900' }]
+      return [proc(900, 'g900')]
     })
     const ticked = t.src.tick()
     // Resumed meanwhile in a TUI in iTerm2, started after the table was read.
