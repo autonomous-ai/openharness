@@ -72,6 +72,9 @@ describe('enginePlace', () => {
     ['pwsh that runs VS Code\'s shell integration and stays (-NoExit)', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`,
       String.raw`C:\Program Files\PowerShell\7\pwsh.exe -noexit -command try { . "c:\vscode\shellIntegration.ps1" } catch {}`],
     ['Windows PowerShell', String.raw`C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`, 'powershell.exe -ExecutionPolicy Bypass'],
+    // Windows' table names a process by its image alone (harness-pty ps), and a line may name it unquoted with a space.
+    ['pwsh by its image, its path unquoted', 'pwsh.exe', String.raw`C:\Program Files\PowerShell\7\pwsh.exe -NoLogo`],
+    ['Git Bash by its image, its path unquoted', 'bash.exe', String.raw`C:\Program Files\Git\usr\bin\bash.exe --login -i`],
   ])('an interactive shell is the place: %s', (_, executable, args, more?: Partial<PlaceRow>) => {
     const shell = row(200, 100, executable, args, more)
     expect(enginePlace(300, table(terminal, shell, row(300, 200, 'claude')), 'claude')).toEqual({ pid: 200, generation: 'g200' })
@@ -97,6 +100,7 @@ describe('enginePlace', () => {
     ['a cmd.exe whose /c runs another command', String.raw`C:\WINDOWS\system32\cmd.exe`, String.raw`C:\WINDOWS\system32\cmd.exe /c C:\work\start.bat`],
     ['pwsh -File', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`, String.raw`pwsh.exe -NoProfile -File C:\work\run.ps1`],
     ['pwsh -Command', 'pwsh', 'pwsh -c claude -p go'],
+    ['pwsh by its image, its path unquoted, -File', 'pwsh.exe', String.raw`C:\Program Files\PowerShell\7\pwsh.exe -File C:\work\run.ps1`],
     ['a script run by pwsh on Linux', '/usr/bin/pwsh', '/usr/bin/pwsh /home/u/run.ps1'],
     ['a script run by Windows PowerShell', 'powershell.exe', String.raw`powershell.exe .\run.ps1`],
     // A process may be named anything: a name an object holds by its prototype is no shell.
