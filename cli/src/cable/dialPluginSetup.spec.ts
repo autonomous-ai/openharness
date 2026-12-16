@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
-import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type DialSetupCount, type Read } from '../devices/dialSkillFiles.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { createDialPluginSetup, type DialPluginSetupDeps } from './dialPluginSetup.js'
 
@@ -124,7 +124,7 @@ function rig(claude: ReturnType<typeof fakeClaude> | null = fakeClaude(), over: 
     /** dial-skill.json's list, which `harness device claude enable` writes. */
     command: { homes: [] } as Read<{ homes: string[] }>,
   }
-  const counted: Array<[SetupCount] | [SetupCount, string]> = []
+  const counted: Array<[DialSetupCount] | [DialSetupCount, string]> = []
   const setup = createDialPluginSetup({
     platform: 'darwin',
     version: '0.6.59',

@@ -10,7 +10,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ownDirectory, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
-import { DIAL_SKILL_FILE, MAX_HOMES, listable, readSetup, readWritten, writeSetup, type DialEngine, type DialRemoved, type DialSetupRecord, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import { DIAL_SKILL_FILE, MAX_HOMES, listable, readSetup, readWritten, writeSetup, type DialEngine, type DialRemoved, type DialSetupCount, type DialSetupRecord, type Read } from '../devices/dialSkillFiles.js'
 import { rolloutHome, takesOwner, type RolloutOwner } from './codexRolloutHome.js'
 import { samePath, underRoot, type TemporaryRoots } from './codexTemporaryHome.js'
 
@@ -36,7 +36,7 @@ export interface DialHomeSetupDeps {
   /** A monotonic clock in ms. */
   now(): number
   /** One event in the day's tally; [reason] a fixed word, never a path. */
-  count(engine: DialEngine, kind: SetupCount, reason?: string): void
+  count(engine: DialEngine, kind: DialSetupCount, reason?: string): void
   log(line: string): void
 }
 

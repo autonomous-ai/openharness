@@ -13,7 +13,7 @@ import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { claudeDisable, claudeHomeDisable, claudeHomeEnable, claudeSetUp, claudeUpdate, failureWords, type ClaudeDeps, type ClaudePluginFiles, type ClaudePluginSource, type ClaudeRun, type ClaudeSetup } from '../devices/claudePlugin.js'
 import { claudePluginState, claudePluginTurnedOff } from '../devices/dialSkill.js'
-import { listable, MAX_HOMES, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import { listable, MAX_HOMES, type DialSetupCount, type Read } from '../devices/dialSkillFiles.js'
 
 export interface DialPluginSetupDeps {
   platform: NodeJS.Platform
@@ -40,7 +40,7 @@ export interface DialPluginSetupDeps {
   recorded(): string | undefined
   record(version: string): boolean
   now(): number
-  count(kind: SetupCount, reason?: string): void
+  count(kind: DialSetupCount, reason?: string): void
 }
 
 /** One pass at a time; never rejects. true: this pass installed or updated the plugin. [attached]: a dial attached this
@@ -53,7 +53,7 @@ const RETRY_MS = 3_600_000
 const SHELL_MS = 600_000
 /** What a pass counts of each outcome: a plugin an update found as it should be counts current, so the day's tally tells
  *  a CLI release that moved the plugin from one that did not (#5562). */
-const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], SetupCount> =
+const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], DialSetupCount> =
   { installed: 'set up', updated: 'updated', absent: 'left removed', current: 'current' }
 
 export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetup {
@@ -80,7 +80,7 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
   }
 
   /** This CLI's version saved as the one that set the plugin up; [kind] is counted once it is saved. */
-  const recordAs = (kind?: SetupCount): void => {
+  const recordAs = (kind?: DialSetupCount): void => {
     if (!deps.record(deps.version)) failed('save')
     else if (kind) deps.count(kind)
   }

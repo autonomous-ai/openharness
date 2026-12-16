@@ -111,7 +111,7 @@ import { carriedClaudePlugin, claudeFound, type ClaudePluginSource, type ClaudeR
 import { codexFound } from '../devices/codexPlugin.js'
 import { codexTurnAges } from '../devices/codexRunning.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
-import { readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
+import { DIAL_SETUP_COUNTS, readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
 import { createOrcaPluginSetup, orcaPluginParts } from '../cable/orcaPluginSetup.js'
@@ -997,7 +997,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     claudeAgents: () => deps.agentsRead?.() === false ? 'unknown'
       : core.agents.advertised().some(({ engine }) => engine === 'claude') ? 'listed' : 'none',
     now: monotonic,
-    count: createEngineTally('[device] dial setup', ['claude', 'codex'], SETUP_COUNTS, log),
+    count: createEngineTally('[device] dial setup', ['claude', 'codex'], DIAL_SETUP_COUNTS, log),
     log,
     claude: deps.claude ?? claudeFound,
     codex: deps.codexFound ?? codexFound,
