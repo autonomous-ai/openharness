@@ -68,9 +68,9 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'opened-1-of-2-0.174.0-100x30': view(DB, { k: 1, n: 2 }),
   'opened-1-of-2-0.175.0-100x30': view(DB, { k: 1, n: 2 }),
   'opened-1-of-2-0.175.0-80x24': view(DB, { k: 1, n: 2 }),
+  'opened-1-of-2-0.175.0-windows-100x30': view(DB, { k: 1, n: 2 }),
   // Its working line ends `· Running hook`: the hook still runs as the view opens.
   'opened-1-of-2-0.174.0-windows-100x30': view(DB, { k: 1, n: 2 }),
-  'opened-1-of-2-0.175.0-windows-100x30': view(DB, { k: 1, n: 2 }),
   // Review Focus 1: `2 of 2`'s footer `⇧→ prev question` is never the `main prompt` key.
   'opened-2-of-2-0.175.0-100x30': view(SHIP, { k: 2, n: 2 }, [], null),
   'opened-other-0.175.0-100x30': view(DB),
@@ -158,6 +158,12 @@ describe('a question queued while Codex works (#5520)', () => {
   it('reads a main prompt key Harness cannot name as none', () => {
     expect(readQueued(plain('opened-0.175.0-100x30').replace('⇧→ main prompt', '⌥m main prompt')))
       .toEqual(view(DB, null, [], null))
+  })
+
+  it('reads the working line while Codex runs several hooks (`· Running hooks`, in the 0.175.0 binary)', () => {
+    const capture = plain('queued-two-in-one-call-0.175.0-windows-100x30')
+    expect(capture).toContain('to interrupt) · Running hook\n')
+    expect(readQueued(capture.replace('· Running hook\n', '· Running hooks\n'))).toEqual(line())
   })
 
   it('reads nothing when the working line is gone: a layout no capture shows fails closed', () => {
