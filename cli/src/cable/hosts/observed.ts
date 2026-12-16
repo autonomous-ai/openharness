@@ -5,7 +5,7 @@ import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core
 import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
-import type { DialOtherApp } from '../../lib/dialUsageContract.js'
+import type { DialOtherApp, DialWaitCleared } from '../../lib/dialUsageContract.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
@@ -16,6 +16,7 @@ import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
 import { clarifies } from '../noticeRules.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
+import { approves, hasCapturedForm, wholeSummary } from './approvedCommand.js'
 import { homeOf } from './claudeRenderer.js'
 import { type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
@@ -149,8 +150,10 @@ export interface ObservedDeps {
   now(): number
   /** Only macOS gives a process an inherited bundle id (__CFBundleIdentifier): elsewhere the hook works it out (ownHints). */
   platform: NodeJS.Platform
-  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable. */
-  processes(): Promise<readonly Pick<RunningProcess, 'pid' | 'generation'>[]>
+  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable.
+   *  The 3 s check reads their parents, command lines (on Windows the PTY host's argv of each) and starts too, only while
+   *  an agent waits on a shell prompt its own hook told of (clearByProcess). */
+  processes(): Promise<readonly (Pick<RunningProcess, 'pid' | 'ppid' | 'args' | 'started' | 'generation'> & { nativeArgv?: readonly string[] })[]>
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
@@ -404,6 +407,14 @@ interface Entry {
   servedPane?: Pane
   /** What the permission prompt it waits on asks, from its hook (deviceClaude/asked.ts): '' when it names nothing. */
   asked?: string
+  /** The tool of that prompt, from its hook: only a `Bash` prompt's approved command runs as a process that can say the
+   *  person answered it (clearByProcess). */
+  askedTool?: string
+  /** That prompt was asked while an earlier one still waited (parallel subagents): the person may answer either first,
+   *  so a process cannot be told for this one (clearByProcess). */
+  askedOverOpen?: true
+  /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
+  cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
   codexAsks?: Set<string>
   /** The name the session gives itself, from its session-start or turn-start, or, for a session the scan found, the one
@@ -606,6 +617,15 @@ export class ObservedSource implements HostSource {
   /** Whether the prompt the agent waits on was asked in Clarify's turn: until that prompt is over, whatever the turn does. */
   askedQuietly(agentId: string): boolean {
     return this.entries.get(agentId)?.askedQuiet === true
+  }
+
+  /** How the 3 s check ended the agent's last wait, its approved command's process or its transcript, once: the mark goes
+   *  as it is taken. None when a hook or its agent's leaving ended it. */
+  takeCleared(agentId: string): DialWaitCleared | undefined {
+    const entry = this.entries.get(agentId)
+    const cleared = entry?.cleared
+    if (entry) entry.cleared = undefined
+    return cleared
   }
 
   /**
@@ -2235,7 +2255,12 @@ export class ObservedSource implements HostSource {
     // A new prompt, though the agent may still read needs-you for the last one: what was written before is not its answer.
     entry.since = now
     entry.agent.lastActivityAt = now
+    // Only the newer prompt is kept: an earlier one still waiting may be the one the person answers.
+    entry.askedOverOpen = entry.asked !== undefined || undefined
     entry.asked = e.summary || e.tool || ''
+    entry.askedTool = e.tool
+    // A new wait: how an earlier one ended is not this one's.
+    entry.cleared = undefined
     // Counts only: never the prompt, the tool or the session.
     this.deps.log('[observed] waiting prompt · shown')
     this.emit()
@@ -2253,12 +2278,15 @@ export class ObservedSource implements HostSource {
     return false
   }
 
-  /** The prompt it waited on is over. */
-  private clearAsked(entry: Entry): void {
+  /** The prompt it waited on is over; [byProcess] when its approved command's process said so (clearByProcess). */
+  private clearAsked(entry: Entry, byProcess = false): void {
     if (entry.asked === undefined) return
     entry.asked = undefined
+    entry.askedTool = undefined
+    entry.askedOverOpen = undefined
     entry.askedQuiet = undefined
-    this.deps.log('[observed] waiting prompt · cleared')
+    // Fixed words: never the prompt, its command or its process.
+    this.deps.log(byProcess ? '[observed] waiting prompt · cleared · by process' : '[observed] waiting prompt · cleared')
   }
 
   private setState(entry: Entry, state: HostAgentState, now: number): void {
@@ -2742,11 +2770,11 @@ export class ObservedSource implements HostSource {
   }
 
   /**
-   * The turns no hook moves, every 3 s. A person who answers a prompt in their own terminal sends no hook: the transcript
-   * growing past the moment the agent began waiting says the turn goes on. An older Codex sends no end-of-turn hook, and a
-   * turn stopped with Esc gets no Stop: the owner's record reading idle says each is over. A Stop held (its grace, its
-   * report, a yes's hold), and a lead's subagents, are the hooks' word that the turn goes on, whatever the record reads.
-   * One pass at a time.
+   * The turns no hook moves, every 3 s. A person who answers a prompt in their own terminal sends no hook: the approved
+   * shell command's process starting (clearByProcess), or the transcript growing past the moment the agent began waiting,
+   * says the turn goes on. An older Codex sends no end-of-turn hook, and a turn stopped with Esc gets no Stop: the
+   * owner's record reading idle says each is over. A Stop held (its grace, its report, a yes's hold), and a lead's
+   * subagents, are the hooks' word that the turn goes on, whatever the record reads. One pass at a time.
    */
   checkWorking(): Promise<void> {
     this.checking ??= this.checkOnce().finally(() => { this.checking = null })
@@ -2755,6 +2783,7 @@ export class ObservedSource implements HostSource {
 
   private async checkOnce(): Promise<void> {
     const all = [...this.entries.values()]
+    await this.clearByProcess(all)
     // A prompt its hook told of writes a line of its own as it asks.
     const answeredAfter = (e: Entry): number => e.since + (e.asked === undefined ? 0 : ASK_SETTLE_MS)
     const by = this.deps.now() + STAMP_WAIT_MS
@@ -2764,6 +2793,8 @@ export class ObservedSource implements HostSource {
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
       const now = this.deps.now()
+      // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
+      if (e.asked !== undefined) e.cleared = 'transcript'
       this.setState(e, 'working', now)
       e.agent.lastActivityAt = now
       this.emit()
@@ -2799,6 +2830,56 @@ export class ObservedSource implements HostSource {
       this.emit()
       await this.readAnswer(e)
     }
+  }
+
+  /**
+   * A shell prompt its hook told of, answered yes in the person's own terminal: the engine starts the approved command
+   * as a child of its process about 1 s later, while its transcript says nothing until that command ends, minutes on for
+   * a long one (#5548). That child, matched exactly (approvedCommand.ts), ends the wait as the transcript would. The table
+   * is read once for every such wait, and only while one is open; nothing read is kept or logged.
+   */
+  private async clearByProcess(all: readonly Entry[]): Promise<void> {
+    const waits = this.processWaits(all).map((e) => ({ e, pid: e.pid, asked: e.asked!, since: e.since }))
+    if (!waits.length) return
+    let table: Awaited<ReturnType<ObservedDeps['processes']>>
+    try {
+      table = await this.deps.processes()
+    } catch {
+      // Nothing is cleared: the transcript pass runs, and the next check reads again.
+      return
+    }
+    // A direct child alone: every captured command is one. Deeper processes may repeat its line (a pipeline's subshells,
+    // Git Bash's launcher fork), and one under another child is no answer to this prompt.
+    const pids = new Set(waits.map(({ pid }) => pid))
+    const children = table.filter((row) => pids.has(row.ppid))
+    // Each wait as it is now: during the read a hook may have asked a new prompt (the first's child is no answer to it),
+    // ended it, or moved the session, or another session may have come to its process.
+    const still = new Set(this.processWaits(this.entries.values()))
+    for (const { e, pid, asked, since } of waits) {
+      if (!still.has(e) || e.pid !== pid || e.asked !== asked || e.since !== since) continue
+      // Started surely at or after the prompt: a child started before it answered an earlier one. `ps` gives a start as
+      // its second's first moment, so a child of the prompt's own second may be before it, an earlier approval's
+      // process of the same words; Windows gives the millisecond.
+      if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= since
+        && approves(e.agent.engine, this.deps.platform, row, asked))) continue
+      const now = this.deps.now()
+      e.cleared = 'process'
+      this.clearAsked(e, true)
+      this.setState(e, 'working', now)
+      e.agent.lastActivityAt = now
+      this.emit()
+    }
+  }
+
+  /** The live entries waiting on a whole shell prompt their hook told of, its session's one prompt open, of an engine
+   *  and platform whose approved command's line was captured, each in a process of its own: a session a server runs,
+   *  or may (servedBy), and two live sessions in one process cannot tell their children from another session's. */
+  private processWaits(entries: Iterable<Entry>): Entry[] {
+    const live = [...entries].filter((e) => this.live(e))
+    return live.filter((e) => e.agent.state === 'needs-you' && e.askedTool === 'Bash' && e.asked !== undefined
+      && !e.askedOverOpen && wholeSummary(e.asked) && hasCapturedForm(e.agent.engine, this.deps.platform)
+      && !this.servedBy(e)
+      && !live.some((other) => other !== e && other.pid === e.pid))
   }
 
   markSeen(agentId: string): void {

@@ -109,6 +109,15 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
         Err(error) => log.line(&format!("instance: no lock ({})", error.kind())),
     }
+    // The old harness-device.exe an update moved aside, which the installer could not delete as something held it.
+    // After the instance check, so a second launch, which leaves, never tries.
+    #[cfg(windows)]
+    if let Some(line) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| harness_device::update::remove_moved_aside(exe.parent()?))
+    {
+        log.line(&line);
+    }
     let state = Arc::new(JsonStateFile::new(paths.app_data_dir()?, log.clone()));
     let saved = state.load();
     let doors = Doors {
@@ -208,13 +217,15 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
     }
 
-    let (app, first) = App::new(
+    let (mut app, mut first) = App::new(
         saved,
         runner.find_cli(),
         SystemDesktopApp.installed(),
         clock.now(),
         harness_device::update::install_exits_app(),
     );
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    first.extend(app.launched(&args, &handle.package_info().version.to_string()));
     let looping = handle.clone();
     thread::spawn(move || run_loop(&looping, &log, app, &runner, first, queue));
 

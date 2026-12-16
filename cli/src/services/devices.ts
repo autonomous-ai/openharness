@@ -2342,7 +2342,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (waits.has(agentId)) continue
       outsideWaits.delete(agentId)
       const listed = entries.some(({ agent }) => agent.id === agentId && running(agent))
-      count((usage) => usage.waitEnded(`outside:${agentId}`, listed ? 'answered' : 'gone'))
+      // Taken as the wait ends, never inside the count, whose part may be off: a mark left behind is no later wait's end.
+      const cleared = observed!.takeCleared(agentId)
+      count((usage) => {
+        usage.waitEnded(`outside:${agentId}`, listed ? 'answered' : 'gone')
+        if (listed && cleared) usage.waitCleared(cleared)
+      })
     }
     for (const agentId of waits) {
       if (outsideWaits.has(agentId)) continue
