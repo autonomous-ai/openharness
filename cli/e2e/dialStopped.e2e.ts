@@ -12,8 +12,9 @@
  *   closes it;
  * - outside, Ctrl-C twice mid-turn, a tab closed mid-turn, a quit at the prompt, Esc and then a SIGKILL (Codex's of a
  *   release with no Interrupt hook, so its transcript alone tells the stop), and (Claude Code) a SIGKILL while its
- *   background subagent runs past the lead's Stop: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native
- *   child is SIGKILLed under its npm launcher: the same as in a pane, the row closing when the tab's shell goes.
+ *   background subagent runs past the lead's Stop and a Claude Code that tmux runs with no shell between, killed with its
+ *   pane: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native child is SIGKILLed under its npm launcher:
+ *   the same as in a pane, the row closing when the tab's shell goes.
  * Nothing is read as absent by waiting: each case that rings nothing ends with a control, an agent killed mid-turn after
  * its quits, whose row comes after anything they could have made. In a pane, the test sees each quit's `agent_deleted`
  * before it kills the control, and the devices service reads the core's frames on one link, in the order the core sent
@@ -37,6 +38,7 @@ import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 import { closeTab, gone, killTab, openTab, typeInto, type Tab } from './harness/outsideAgent.js'
+import { InOwnTmux, tabClient } from './harness/ownTmux.js'
 
 type Engine = 'claude' | 'codex'
 type Row = Record<string, unknown>
@@ -102,6 +104,8 @@ describe('a turn whose engine died with no end', () => {
   let backend: FakeBackend | undefined
   let window: LocalClient | undefined
   const tabs: InTab[] = []
+  /** What else a test opened, closed before its daemon. */
+  const closing: Array<() => Promise<void>> = []
   afterEach(async () => {
     // Every step runs whatever an earlier one threw, so nothing of a failed test outlives it; the first fault is thrown.
     const faults: unknown[] = []
@@ -115,6 +119,7 @@ describe('a turn whose engine died with no end', () => {
       killEngine(agent)
       await closeTab(agent.tab, agent.id)
     })
+    for (const close of closing.splice(0)) await step(close)
     await step(() => window?.close())
     await step(() => desk?.close())
     await step(() => daemon?.close())
@@ -270,6 +275,24 @@ describe('a turn whose engine died with no end', () => {
     await listed(dial, agent.id)
     return agent
   }
+  /**
+   * Claude Code that tmux runs itself, with no shell between (`tmux new-window claude`), in a window of a session the
+   * person opened on the daemon's private server and attached from a Ghostty tab, so its first hook finds that client:
+   * the session's first window keeps the session and the server after its pane goes. Its turn under way and listed on
+   * the dial.
+   */
+  const inTmuxWindow = async (d: IsolatedDaemon, dial: FakeDial): Promise<InOwnTmux> => {
+    await d.tmux.run('new-session', '-d', '-s', 'person', '-c', d.projectsDir, '/bin/sh')
+    const client = await tabClient(d, 'person', 'ghostty')
+    // Before the server goes with the daemon.
+    closing.push(() => client.close())
+    const agent = await InOwnTmux.startIn(d, 'person', 'tmux-window')
+    expect(Number(await d.tmux.run('display-message', '-p', '-t', agent.pane, '#{pane_pid}')), 'tmux runs Claude Code itself').toBe(agent.pid)
+    await listed(dial, agent.id)
+    await agent.type('!hold')
+    await until('claude\'s turn under way', () => ran(d, 'claude', 'UserPromptSubmit', agent.sessionId) || null, TURN_MS, 50)
+    return agent
+  }
   /** Typed into the tab, as a person types it. */
   const keys = (agent: InTab, text: string): void => typeInto(agent.tab.process, text)
   /** A turn under way that the engine never ends by itself (`!hold`), its prompt hook heard. */
@@ -423,7 +446,7 @@ describe('a turn whose engine died with no end', () => {
       ...(again ? [again] : []))
   }, 240_000)
 
-  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, Esc then a SIGKILL, and (Claude Code) a SIGKILL while its background subagent runs ring nothing; a SIGKILL mid-turn rings once on its agent, the older dial one turn.error, its count, and the row closes when the tab\'s shell goes', async (engine) => {
+  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, Esc then a SIGKILL, and (Claude Code) a SIGKILL while its background subagent runs and a tmux pane that runs it with no shell between closed mid-turn ring nothing; a SIGKILL mid-turn rings once on its agent, the older dial one turn.error, its count, and the row closes when the tab\'s shell goes', async (engine) => {
     const { d, dial, old } = await fresh()
     const twice = await inTab(d, dial, engine, `twice-${engine}`)
     const closed = await inTab(d, dial, engine, `closed-${engine}`)
@@ -438,6 +461,8 @@ describe('a turn whose engine died with no end', () => {
     }
     const escaped = await inTab(d, dial, engine, `escaped-${engine}`, escapedFrom)
     const spawned = engine === 'claude' ? await inTab(d, dial, engine, 'spawn') : undefined
+    // No interactive shell holds it: tmux's server started it and outlives its pane, and a place is an interactive shell.
+    const windowed = engine === 'claude' ? await inTmuxWindow(d, dial) : undefined
     const control = await inTab(d, dial, engine, `control-${engine}`)
     for (const agent of [twice, closed, escaped, control]) await underWay(d, agent)
     await finished(d, quit, 'a finished turn')
@@ -467,6 +492,10 @@ describe('a turn whose engine died with no end', () => {
       process.kill(spawned.pid, 'SIGKILL')
       await ended(engine, spawned.pid)
     }
+    if (windowed) {
+      await d.tmux.run('kill-pane', '-t', windowed.pane)
+      await ended(engine, windowed.pid)
+    }
 
     process.kill(control.pid, 'SIGKILL')
     await looked(d, dial)
@@ -487,6 +516,6 @@ describe('a turn whose engine died with no end', () => {
     expect(rings(dial, row.id)).toBe(1)
     expect(stoppedErrors(old)).toHaveLength(1)
     writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
-    logHolds(d, ...[twice, closed, quit, escaped, control, ...(spawned ? [spawned] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
+    logHolds(d, ...[twice, closed, quit, escaped, control, ...(spawned ? [spawned] : []), ...(windowed ? [windowed] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
   }, 240_000)
 })
