@@ -526,6 +526,18 @@ describe('regrade-line', () => {
     }
   })
 
+  it('a variant named twice is a usage error: exit 2, nothing asked or written', async () => {
+    put('base', arm())
+    const before = fileOf('base')
+    for (const args of [[flow, 'base', 'base'], [flow, 'base', 'base', '--apply', '--spend-cap-usd', '1']]) {
+      const { code, err, made } = await run(args)
+      expect(code, args.join(' ')).toBe(2)
+      expect(err, args.join(' ')).toEqual(['base is named twice: each variant is regraded once'])
+      expect(made, args.join(' ')).toBe(0)
+    }
+    expect(fileOf('base')).toBe(before)
+  })
+
   // The check Leader01 asked for before the paid regrade (open question 1): the rubric reads "one line", and a several
   // case now gives it two. Its gating is tested here; the judge only where it is run by hand.
   describe('--check-lines', () => {
