@@ -737,7 +737,9 @@ The rules. The tests below pin each one:
     stopping question or a dialog confirmed gone while the block shows drops none.
   - When the held question is dropped as answered (by `queuedAnswered`, or its title under `submitted`) and none is
     left, close it at once, as after the drive (plan Q3).
-  - `stop` closes and forgets everything of the session.
+  - `stop` closes and forgets everything of the session, except queued questions whose block showed: they are held two
+    ticks, taken on by a turn that starts then (a queued answer Codex sends at once ends the turn and starts the next),
+    and closed otherwise.
 - **`reset`** re-announces under the same id.
 
 - [ ] **Step 1: Write the failing tests.** `lib/questionController.queued.spec.ts`,
@@ -766,7 +768,8 @@ The rules. The tests below pin each one:
   | `a stopping question takes the slot, and the queued one comes back as a new row after it went` | hook `c1 [Q1]`; LINE; a question view; LINE ×3 | question `A`; question `q_…`; gone `q_…` at the second LINE; question `A` at the third |
   | `a one-tick repaint of a stopping question closes nothing, and keeps the queued questions` | hook `c1 [Q1]`; a question view; LINE; a question view | question `q_…` once; no gone; `queuedQuestion` later finds `A` once announced |
   | `a dialog takes the slot` | hook `c1 [Q1]`; LINE; `dialog: 'trust'`; LINE ×3 | question `A`; gone `A`; dialog `d_…`; gone `d_…`; question `A` |
-  | `stop closes it and forgets the session's queued questions` | hook `c1 [Q1]`; LINE; `stop('s1')`; `start('s1')`; LINE | gone `A`; nothing after |
+  | `a turn that ends and starts again keeps the queued questions whose block showed` | hook `c1 [Q1,Q2]`; LINE; answer Q1; `stop('s1')`; `start('s1')`; LINE | question `A`; question `B` in place; no gone between |
+  | `a turn that ends with no start closes them within two ticks` | hook `c1 [Q1]`; LINE; `stop('s1')`; 2 ticks | gone `A`; no timer left |
   | `a device joining has it said again under the same id` | hook `c1 [Q1]`; LINE; `reset()`; LINE | question `A` twice |
   | `holds 16 a session and 64 sessions, and logs a drop with no words` | 17 questions in calls `c1`..`c5` for `s1`; then hooks for 65 sessions | the 17th never announced; the log line holds no title; `s1`'s questions gone after the 65th session |
   | `names the held question only while it is held` | after `A`: `queuedQuestion('s1', A)`; `queuedQuestion('s1', B)`; after `queuedAnswered(A)`: `queuedQuestion('s1', A)` | `Q1` with `A`; undefined; undefined |
@@ -953,8 +956,8 @@ Effort: high. `services/devices.ts` is under the `cli-core` gate.
     `newAt`, takes the new request and text, loses `hidden`, and the call returns `'kept'`;
   - in `services/devices.ts`, a set of agents whose open question is queued, `queuedOpen`:
     - `follows = queued && queuedOpen.has(agentId) && questionsOpen.has(agentId) && questionsOpen.get(agentId) !== requestId`;
-    - a queued frame adds its agent; any other question, the open question's close, the turn's start and the agent's
-      deletion remove it;
+    - a queued frame adds its agent; any other question, the open question's close and the agent's deletion remove it
+      (a turn's start doesn't: the watcher closes a queued row itself);
     - with `follows`, the cable gets `cable.hold(agentId, requestId, questions)` (a question read when its row is
       opened, never asked) in place of `cable.question(…)`, and no alert tally;
     - `count(usage => usage.needsQuestion('queued'))` only when `Needs.pane` answers `'rang'` for a queued frame and
@@ -979,7 +982,7 @@ Effort: high. `services/devices.ts` is under the `cli-core` gate.
       The cable gets `hold` for it, not `question`. The log says `kept`;
     - after the open question's close, a queued frame rings as a new row and counts;
     - after a stopping question took the slot and closed, a queued frame rings as a new row;
-    - after the turn's start, a queued frame rings;
+    - after a turn ends and the next starts, the next queued frame takes the row in place, with no ring;
     - the same request again counts nothing (`same`), and a frame within the 5 s after the first dial attaches counts
       nothing (`quiet`);
     - no log line holds a question's words.
