@@ -1,10 +1,11 @@
-# Passing states on the dial: the counts (#5547, Part 1) Implementation Plan
+# Passing states on the dial: the counts, then Codex's failed turns (#5547) Implementation Plan
 
 > **For agentic workers:** run this plan with docs/joining/phases.md phase 3. Steps use checkbox (`- [ ]`) syntax for
 > tracking.
 
-**Goal:** fixed-name day counts of every wait and failed turn the devices ring, by source and kind, and how many cleared
-on their own within 5 s, read by the daily dial review. Nothing that rings, or when, changes.
+**Goal (Part 1; Part 2's is in its section):** fixed-name day counts of every wait and failed turn the devices ring,
+by source and kind, and how many cleared on their own within 5 s, read by the daily dial review. Nothing that rings, or
+when, changes.
 
 **Architecture:** a new unit, `cli/src/cable/ringCounts.ts`, holds one short record per ring in memory (a wait for at
 most 5 s, a failed turn for at most 30 s, at most 64 of each) and adds the fixed names to the devices' usage sink
@@ -15,8 +16,8 @@ names with no code change. The backend's daily review gets one block.
 
 **Tech Stack:** TypeScript, vitest (fake timers), Fastify and zod (backend route), Prisma/Mongo (review read).
 
-**Spec:** `docs/plans/2026-12-16-passing-states-capacity-design.md` (approved). Part 1 only; Part 2 is a short section
-at the end and gets its tasks once #5545 merges.
+**Spec:** `docs/plans/2026-12-16-passing-states-capacity-design.md` (approved). Part 1 is Tasks 1-5 (merged, #5556).
+Part 2 is Tasks 6-10, in "Part 2" below, from `main` at `069ce953cc` (#5545 merged).
 
 ## Global Constraints
 
@@ -395,25 +396,339 @@ Wiring (`services/devices.ts`):
 
 ---
 
-## Part 2 (planned after #5545 merges)
+## Part 2: the outside Codex failed turn (Tasks 6-10)
 
-No tasks yet. It starts from `main` once #5545 is in, after one real Codex run (spec, Part 2).
+**Goal:** an outside Codex turn that ends on an error (capacity, a usage limit, any other) rings as a failed turn under
+Needs you, a usage limit as a quota stop, counted under the new source `rollout`. No text in any count or log.
 
-Files it will touch: `cli/src/cable/hosts/observed.ts` (`checkOnce`: an owner that reads idle and a rollout whose last
-boundary is `task_complete` with `error.message` makes the agent `error`, its text kept on the entry until its next
-turn start, leaving or session end; the guard for a Stop after it), `cli/src/lib/sessionSearch/externals/codex.ts`
-(`codexTurnOpen`) or #5545's `readTurnOpen` in `cli/src/cable/hosts/lastAnswer.ts` and `codexTaskBoundary` in
-`cli/src/engines/codex/normalizer.ts`, `cli/src/services/devices.ts` (the outside error card carries the text, its
-`from.source` `rollout`; `quotaStop()` on it goes to `quotaStopped`), `cli/src/cable/ringCounts.ts` (`OutsideRing` gains
-`rollout`), both contract copies (`DIAL_RING_FAILED_SOURCES` gains `rollout`: two names), the review (its rows follow
-the list), `docs/product-measurement.md`, and `cli/e2e/harness/fakeEngine.mjs` if it can write such a rollout.
+**Architecture:** the 3 s check (`checkOnce`) ends an outside Codex turn when its owner reads idle. It now makes one read
+more there: `readCodexFailure` (`cable/hosts/lastAnswer.ts`). That reader uses #5545's walk, factored out of
+`readTurnOpen`, and gives the error Codex wrote on the rollout's newest task boundary.
+- The observed source makes that agent `error` and keeps the text in memory (`failureOf`).
+- The devices tell it as the outside error card's words, from source `rollout`; a quota stop goes through
+  `quotaStopped`.
+- Two names join the contract; the review's rows follow the list.
 
-Open points: #5545's final names and where its reader returns the error; whether the text is cut to `QUOTA_TEXT_MAX`
-before or after it is kept; whether `rollout` replaces `hook` for every outside Codex agent whose end the rollout told
-or only for errored ones; the Stop-after-error guard's key (no `turn-start` since the error); whether the fake engine
-can write `task_complete` with `error`, else why the end-to-end check is left out.
+Spec: "Part 2", with its "After #5545" note. Branch `fix/5547-codex-failed-turn` from `main` at `069ce953cc`.
+
+### Terms Part 2's tasks share
+
+- **Failure**: the `error.message` of a `task_complete` that is the rollout's newest task boundary (`codexTaskBoundary`
+  not null), trimmed and not empty (`codexTaskError`). A newer `task_started` or a `turn_aborted` means no failure.
+- **Kept**: the failure as the observed source holds it. It is whole when at most `QUOTA_TEXT_MAX` (400) characters
+  long. A longer one is its first 400 characters, then `…`. With the mark it stays past the bound, so `quotaStop` and
+  `failedKindOf` read it as the whole would read: neither a quota stop nor capacity.
+- **CAPACITY**, **USAGE**: the `QUOTA_CASES` texts of the rows 'Codex selected model at capacity' and 'Codex no time'
+  (the first, with no clock in it); USAGE's dial line is 'Usage limit reached'.
+
+### Review Focus (Part 2)
+
+1. **A turn-start heard while the failure is read** (the read may take up to 1 s). Expected: the new turn stays
+   working, no error is set, and the old failure is not kept. Pinned in Task 8.
+2. **A Stop for the failed turn after its error** (no turn-start since). Expected: still error, no done told. Pinned in
+   Task 8.
+3. **Codex quit at its prompt after a failed turn, its shell alive.** Expected: no Stopped row (#5545); the failed turn
+   rang once. Pinned in Task 8 (unit) and Task 10 (end to end).
+4. **A failure over 400 characters that starts with the usage-limit or capacity sentence.** Expected: kept cut and
+   marked, read as neither, as the whole would be. Pinned in Task 8.
+5. **A failure that carries a key.** Expected: masked before any dial gets it, as a pane's error card is. Pinned in
+   Task 9.
+
+Accepted limits (spec, After #5545):
+- A Codex that exits before the 3 s check reads its failure rings nothing, as today.
+- Should Codex one day run its Stop before it writes a failed `task_complete`, that Stop would tell the turn done.
+  Codex 0.175 runs none.
+
+### Task 6: The `rollout` source in the contract, the review and the measures doc
+
+**Effort:** medium. **Depends on:** none. **Shares files with:** none.
+
+**Files:**
+- Modify: `cli/src/lib/dialUsageContract.ts`, `backend/src/types/dialUsage.ts` (the same bytes)
+- Modify: `backend/src/analytics/dailyDialReview.ts`
+- Modify: `docs/product-measurement.md` (the row "Do passing states ring?")
+- Test: `cli/src/lib/dialUsageContract.spec.ts`, `backend/src/routes/productUsage.test.ts`,
+  `backend/src/analytics/dailyDialReview.test.ts`
+
+**Interfaces:**
+- Produces: `DIAL_RING_FAILED_SOURCES = ['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout']`, so
+  `DialRingFailedSource` takes `'rollout'` (Task 9) and `DIAL_DEVICE_METRICS` gains `dial_ring_failed_rollout` and
+  `dial_ring_failed_rollout_cleared_5s` after `dial_ring_failed_remote_cleared_5s`. Nothing is renamed. The block's
+  comment names Part 2.
+- `RING_SOURCE_LABELS` gains `rollout: "an outside Codex's rollout"`. It is needed: the map `satisfies
+  Record<DialRingFailedSource, string>`, so the backend does not typecheck without it. The rows and the limit line
+  are otherwise unchanged.
+
+- [ ] **Step 1: Write the failing tests**, the names written out from the spec, not from the lists:
+  - `dialUsageContract.spec.ts`: 'names the rings and passing states: twenty names, one computer flag' becomes
+    '... twenty-two names, one computer flag'. Its written-out failed sources gain `'rollout'`, and the count becomes
+    `toHaveLength(22)`.
+  - `productUsage.test.ts` 'takes the rings and passing states': the same 22 names, `toHaveLength(22)`.
+  - `dailyDialReview.test.ts`: 'reads the twenty ring names, the team's too' becomes 'reads the twenty-two ...', with
+    `rollout`.
+  - `dailyDialReview.test.ts`, a new `it('shows the failed turns an outside Codex\'s rollout told')`:
+    - rows `dial_ring_installation_days` 6, `dial_ring_failed_rollout` 3, `dial_ring_failed_rollout_cleared_5s` 1;
+    - the section's row names are exactly `["Failed turns rang, from an outside Codex's rollout", "Failed turns from an
+      outside Codex's rollout, cleared on their own within 5 s"]`;
+    - `[computers, events]` are `[[all(6), all(3)], [all(6), all(1)]]`.
+- [ ] **Step 2: Run them to see them fail:**
+  - `cd cli && npx vitest run src/lib/dialUsageContract.spec.ts`: no `rollout` name.
+  - `cd backend && npx vitest run src/routes/productUsage.test.ts src/analytics/dailyDialReview.test.ts`: 400 (two
+    unknown names), and no such row.
+- [ ] **Step 3: Change the lists, the label and the doc:**
+  - Append `'rollout'` in the CLI copy, then `cp cli/src/lib/dialUsageContract.ts backend/src/types/dialUsage.ts`.
+  - Add the label.
+  - In the doc row: `rollout` joins the failed sources' `<…>` list, with "`rollout` an outside Codex's turn whose error
+    its rollout told (Codex runs no hook for such a turn)", and "`rollout` from the CLI that brings #5547 Part 2; the
+    backend takes the names first".
+- [ ] **Step 4: Run them again, with the byte check, the 8 KiB test and both typechecks:** the tests of Step 2 plus
+  `backend/src/types/dialUsage.test.ts`; `npm run typecheck` in `cli/` and in `backend/`. All pass.
+- [ ] **Step 5: Commit** the seven files, with the trailer.
+
+### Task 7: One read of a rollout's failure (`readCodexFailure`)
+
+**Effort:** medium. **Depends on:** none. **Shares files with:** none.
+
+**Files:**
+- Modify: `cli/src/cable/hosts/lastAnswer.ts`
+- Test: `cli/src/cable/hosts/lastAnswer.spec.ts`
+
+**Interfaces:**
+- Consumes: `codexTaskBoundary` and `codexTaskError` (`engines/codex/normalizer.ts`), unchanged.
+- Produces:
+  - `readCodexFailure(path: string, opts: LastAnswerOptions): Promise<string | null | TurnUnread>`.
+    - It gives the failure of the rollout's newest task boundary.
+    - It gives `null` when that boundary has none (a clean `task_complete`, a `turn_aborted`, a `task_started`) or when
+      no boundary lies within `opts.maxBytes`.
+    - On any doubt it gives a `TurnUnread`, as `readTurnOpen` does.
+    - It reads only inside `opts.roots`, within `opts.deadlineMs` (`judged`).
+  - The walk, factored out of `readTurnOpen` once and used by both readers: `newestMark<T>(real: string, opts:
+    LastAnswerOptions, late: () => boolean, mark: (line: string) => T | null): Promise<T | null | 'unread'>`. It is the
+    newest record's word, read back one record at a time; `null` when there is none within the bound; `'unread'` for a
+    file that shrank under the walk. `readTurnOpen` keeps its behavior exactly.
+
+- [ ] **Step 1: Write the failing spec**, a `describe('readCodexFailure')` beside `readTurnOpen`'s, on temp rollouts in
+  `root`. Records are built as `{ type: 'event_msg', payload: { type, ...extra } }` lines. A failed end is `task_complete`
+  with `last_agent_message: null, error: { message, codex_error_info }`, as the probe saw it:
+  - `it.each` CAPACITY (`server_overloaded`) and USAGE (`usage_limit_exceeded`): `task_started`, then the failed end, then
+    a `token_count` record gives exactly the message.
+  - 'a clean end, an abort, and a new turn's start after a failure: null' (three files).
+  - 'an earlier turn's failure under a clean end: null' (the newest boundary is the word).
+  - 'a failure past the bound: null' (`maxBytes` smaller than what follows it).
+  - 'outside the roots, past the deadline, a missing file: outside, late, unread' (as `readTurnOpen`'s three).
+- [ ] **Step 2: Run it to see it fail:** `cd cli && npx vitest run src/cable/hosts/lastAnswer.spec.ts -t readCodexFailure`
+  (not exported).
+- [ ] **Step 3: Factor `newestMark` out of `readTurnOpen`, and write `readCodexFailure` on it.** Its mark is
+  `(line) => codexTaskBoundary(line) === null ? null : codexTaskError(line) ?? ''`; then `''` gives `null`. Header
+  comment: why a second reader (the owner's busy read gives a yes or no alone).
+- [ ] **Step 4: Run the whole `src/cable/hosts/lastAnswer.spec.ts`:** all pass, `readTurnOpen`'s unchanged.
+- [ ] **Step 5: Commit** the two files, with the trailer.
+
+### Task 8: The observed source ends a failed outside Codex turn as `error`
+
+**Effort:** high (async order: the reads, a turn start between them, a Stop after). **Depends on:** none (its read is a
+dep, faked in its spec). **Shares files with:** none.
+
+**Files:**
+- Modify: `cli/src/cable/hosts/observed.ts`
+- Modify: `cli/AGENTS.md` (the devices row: one clause)
+- Test: `cli/src/cable/hosts/observed.spec.ts`
+
+**Interfaces:**
+- Consumes: `QUOTA_TEXT_MAX` (`cable/quotaStop.ts`), `TurnUnread` (`./lastAnswer.js`).
+- Produces:
+  - `ObservedDeps.turnFailure?(path: string): Promise<string | null | TurnUnread>`: Codex's failure on its rollout's
+    newest task end (`lastAnswer.ts` `readCodexFailure`), read once as its owner reads a turn over. When it is absent, no
+    failure is read.
+  - `ObservedSource.failureOf(agentId: string): string | undefined`: the kept failure while that agent is listed `error`
+    by it; `undefined` otherwise.
+  - `Entry.failure?: string`.
+
+Behavior:
+- **In `checkOnce`'s loop over `turns`:**
+  - Note `begun = e.begun` before the owner's read.
+  - Once `busy` says over, a Codex entry with a `transcriptPath` reads `turnFailure` (`.catch` gives `'unread'`).
+  - A `TurnUnread` logs `[observed] turn failure · not read · <why>` and goes on as today.
+  - After the reads: `if (!ownerEnds(e) || this.entries.get(e.agent.id) !== e || e.begun !== begun) continue`. This is
+    Review Focus 1, and it covers today's idle and done too.
+  - A failure: `e.failure` = kept, `e.turnUnderWay = undefined`, `setState(e, 'error', now)`, `lastActivityAt = now`,
+    emit. No answer is read; `unseenDone` is untouched, as at `turn-error`.
+  - No failure: as today.
+- **In `ingest`:**
+  - `turn-start` and `session-end` drop `failure`.
+  - `turn-stop` while `failure` is kept changes nothing: a `break` before its lines, with a comment saying why (Codex
+    runs no Stop for a turn that fails; one for it is no second end).
+- **The text** is never logged, counted or put on `HostAgent`.
+
+- [ ] **Step 1: Write the failing tests**
+  - A new `describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)')` after 'ObservedSource codex
+    and open sessions', on fake timers as #5545's describe is.
+    - It uses `setup({ turnFailure })`, with `turnFailure = vi.fn(async (_path: string) => failures.get(_path) ?? null)`
+      over a `failures` map.
+    - The helper `ending()` sets up Codex session `c1` with transcript `/c/r.jsonl`: open in a terminal, owner pid 100, a
+      `turn-start`, then `clock.t += 3_000` and `working.set('c1', false)`.
+  - `it.each([['capacity', CAPACITY], ['a usage limit', USAGE]])` 'a Codex turn whose owner reads idle and whose
+    rollout ends on %s is error, its failure kept, no answer read':
+    - after `checkWorking()`, `list()[0]` matches `{ state: 'error', unseenDone: false }`;
+    - `failureOf(id)` is the text, `turnFailure.mock.calls` is `[['/c/r.jsonl']]`, and the `lastAnswer` dep was not
+      called;
+    - a second `checkWorking()` reads nothing more.
+  - 'a clean end is done with its answer as today, and idle once its session sent a Stop' (`null`).
+  - 'a read that cannot tell ends it as today and says why in fixed words': `'late'` gives `done`; `logs` contains
+    `'[observed] turn failure · not read · late'`, and no log line holds `/c/r.jsonl`.
+  - 'Claude Code's turn is not read for a failure': `turnFailure` not called, `idle` as today.
+  - 'a Stop for the failed turn changes nothing': after `ingest(turn-stop)`, 2 s on (past the Stop's 1.5 s grace) and a
+    `checkWorking()`, it is still `error` with its failure kept and no `lastAnswer`.
+  - 'its failure goes at its next turn start, and at its session's end'.
+  - 'a failure past 400 characters is kept as its first 400 and …':
+    - for `CAPACITY + ' ' + 'x'.repeat(500)`: `failureOf` has length 401 and ends with `…`, and `failedKindOf(kept,
+      clock.t)` (`cable/ringCounts.ts`) is `'other'`;
+    - for `USAGE + ' ' + 'x'.repeat(500)`: `quotaStop(kept, clock.t)` is `null`.
+  - 'a turn started while its failure is read stays working, with none kept': the read is held, `ingest(turn-start)`
+    comes, and then it answers CAPACITY.
+  - In 'ObservedSource and a turn without end (#5545)': 'a Codex whose rollout told its turn failed, then gone with
+    its place alive: no stop told, its transcript not read again (#5547)':
+    - `midTurn({ engine: 'codex', deps: { turnFailure } })`, with `open`, `owners` and `working` set as above;
+    - `checkWorking()` makes it `error`;
+    - after `killed(s)`, `silent(s)` holds and `s.turnOpen` was not called.
+- [ ] **Step 2: Run them to see them fail:** `cd cli && npx vitest run src/cable/hosts/observed.spec.ts -t "failed"`.
+- [ ] **Step 3: Add the dep, `failure`, `failureOf`, the read, the `begun` check and the Stop guard**
+- [ ] **Step 4: Run the whole `src/cable/hosts/observed.spec.ts`, then `npm run typecheck` in `cli/`:** all pass, no
+  existing assertion changed.
+- [ ] **Step 5: Add the clause to `cli/AGENTS.md`'s devices row**, after "the agents outside a pane (from their hooks,
+  `cable/hosts/observed.ts`)": "with an outside Codex's failed turn's words from its rollout, one per agent, 401
+  characters at most, in memory until its next turn start, its leaving or its session's end".
+- [ ] **Step 6: Commit** the three files, with the trailer.
+
+### Task 9: The devices tell it, from source `rollout`
+
+**Effort:** high. **Depends on:** Task 6 (`'rollout'` in `DialRingFailedSource`), Task 7 (`readCodexFailure`), Task 8
+(`turnFailure`, `failureOf`). **Shares files with:** none.
+
+**Files:**
+- Modify: `cli/src/services/devices.ts`, `cli/src/cable/ringCounts.ts` (one type)
+- Test: `cli/src/services/devices.spec.ts`
+
+**Interfaces:**
+- Consumes: the above; `maskSecrets`, `quotaStop` (imported already).
+- Produces: `OutsideRing.source` gains `'rollout'`. `quotaStopped(agentId, stop, engine, host, session, card, ring:
+  DialRingFailedSource)` takes its ring's source from its caller.
+
+Wiring (`services/devices.ts`):
+- **`observedSource(...)`**, beside `turnOpen`: `turnFailure: (path) => readCodexFailure(path, { roots:
+  answerRoots.codex(), maxBytes: TURN_OPEN_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS })`, commented as `turnOpen`
+  is.
+- **`outsideTurn`'s error branch:**
+  - `failure = entry.source === observed ? observed.failureOf(agent.id) : undefined`. With none, it is told as today.
+  - With one: `text = maskSecrets(failure).text`, then `stop = quotaStop(text, Date.now())`.
+  - With a stop: `quota = quotaStopped(agent.id, stop, 'codex', agent.host, \`codex:${agent.sessionId}\`, !heldOnTab(),
+    'rollout')`. The card is told next, unless the tab holds the dials.
+  - Told as `{ ...card, kind: 'error', text, ...(quota !== undefined && { quota }), from: { source: 'rollout', present:
+    outsidePresent(entry) } }`.
+- **`quotaStopped`**: `ring` in place of `host === 'harness' ? 'harness' : 'hook'`. `quotaReported` passes
+  `caller.host === 'harness' ? 'harness' : 'hook'`; `codexQuota` passes `'harness'`.
+
+- [ ] **Step 1: Write the failing tests**
+  - The spec's `lastAnswer.js` mock gains `readCodexFailure: readers.failure`, with `readers.failures` (path to text)
+    cleared where the other readers are. The failure reader is `vi.fn(async (path: string) => readers.failures.get(path)
+    ?? null)`.
+  - In 'failed turns', the helper `codexFails(failure, over = {})`:
+    - session `cx-1`, rollout `R = '/codex/sessions/r-cx-1.jsonl'`;
+    - `hook('session-start', { engine: 'codex', sessionId: 'cx-1', transcriptPath: R })`, attach, then `turn-start`
+      likewise;
+    - `readers.known`, `owners` (`{ engine: 'codex', pid: 4242 }`) and `working` (`false`) for `cx-1`;
+    - `readers.failures.set(R, failure)`, then `advanceTimersByTimeAsync(3_000)`.
+
+    `CX = observedAgentId('codex', 'cx-1')`.
+  - 'an outside Codex turn its rollout says failed on capacity is a failed turn in Codex's words, of kind capacity,
+    from its rollout':
+    - `calls('turnError')` is `[[CX, CAPACITY]]`;
+    - `rings(port)` is `{ dial_ring_failed_rollout: 1, dial_ring_failed_kind_capacity: 1, ...F }`;
+    - no log line holds `'Selected model'`.
+  - 'on its usage limit, a dial that says needs attached: its quota row and one ring of kind quota, from its rollout'
+    (`needs = true`):
+    - `logs` contains `'[device] quota · codex · usage · rang'`;
+    - `calls('turnError')` is `[[CX, USAGE, 'Usage limit reached']]`;
+    - `rings(port)` is `{ dial_ring_failed_rollout: 1, dial_ring_failed_kind_quota: 1, ...F }`.
+  - 'another failure is told in its words, of kind other' (`'stream disconnected before completion'`).
+  - 'a key in its failure reaches no dial' (Review Focus 5): ``key sk-${'F4keKey0'.repeat(4)} here`` is told as `'key
+    [secret] here'`.
+  - 'its next turn, started by nothing of the person's at 3 s, cleared it': a relayed `turn-start` of `cx-1` at 3 s
+    gives `{ dial_ring_failed_rollout: 1, dial_ring_failed_rollout_cleared_5s: 1, dial_ring_failed_kind_capacity: 1,
+    ...F }`.
+- [ ] **Step 2: Run them to see them fail:** `cd cli && npx vitest run src/services/devices.spec.ts -t "rollout"`.
+- [ ] **Step 3: Add the wiring above**
+- [ ] **Step 4: Run the whole `src/services/devices.spec.ts` and `src/cable/ringCounts.spec.ts`, then `npm run
+  typecheck` and `npx tsx scripts/gen-core-specs.ts` in `cli/`:** all pass, no existing assertion changed, the core
+  spec list unchanged.
+- [ ] **Step 5: Commit** the three files, with the trailer.
+
+### Task 10: End to end: an outside Codex turn that fails, beside a stop mid-turn
+
+**Effort:** high. **Depends on:** Task 9. **Shares files with:** none.
+
+**Files:**
+- Modify: `cli/e2e/harness/fakeEngine.mjs` (`!fail` takes `capacity` or `usage`)
+- Test: `cli/e2e/dialStopped.e2e.ts` (one case, one line in its header)
+
+The fake engine can write such a rollout: `!fail` already writes `task_complete` with `error` and runs no Stop. With
+`directive[2]`:
+- `capacity` writes CAPACITY with `codex_error_info: 'server_overloaded'`;
+- `usage` writes USAGE with `'usage_limit_exceeded'`;
+- anything else writes today's `'stream disconnected before completion'`.
+
+The texts are written out with a comment naming their `QUOTA_CASES` rows. `hookStatus.e2e.ts`'s plain `!fail` is
+unchanged.
+
+- [ ] **Step 1: Write the case, and the fake's two texts it types.** In `describe('a turn whose engine died with no
+  end')`: `it('codex outside: a turn that fails on capacity and one on its usage limit each ring once as a failed turn,
+  from its rollout; quit at its prompt then, neither rings a stop; a control SIGKILLed mid-turn rings once')`. Steps,
+  with the file's helpers (`fresh`, `inTab`, `keys`, `ran`, `ctrlCTwice`, `ended`, `looked`, `underWay`, `stoppedRow`,
+  `stoppedIds`, `countedAs`, `logHolds`):
+  1. Three Codex tabs: `fail-capacity`, `fail-usage` and `control-codex`.
+  2. `keys(capacity, '!fail capacity\r')`. The needs dial and the older one each get a `turn.error` `{ agentId:
+     capacity.id, message: CAPACITY }`.
+  3. `keys(usage, '!fail usage\r')`.
+     - The needs dial gets a `needs` frame with a row whose `id` matches `QUOTA_ROW_ID`, of `agentId: usage.id`, with
+       `text: 'Usage limit reached'` and a `ring`.
+     - The older dial gets a `turn.error` `{ agentId: usage.id, message: 'Usage limit reached' }`.
+  4. Neither ran a Stop hook.
+  5. Each is quit at its prompt (Ctrl-C twice) and ended; then a `looked`.
+  6. The control is made `underWay`, its native Codex SIGKILLed as the outside case does it, and `looked`. Its
+     `stoppedRow` comes, and `stoppedIds(dial)` is `[control.id]`.
+  7. Counts:
+     - `countedAs(d, 'dial_ring_failed_rollout', 2)`;
+     - `countedAs(d, 'dial_ring_failed_kind_capacity')` and `countedAs(d, 'dial_ring_failed_kind_quota')`;
+     - `countedAs(d, 'dial_stopped_codex_outside')`: the control's alone.
+  8. Logs: `d.log()` contains neither `'Selected model'` nor `'hit your usage limit'`, and `logHolds(d, ...)` holds none
+     of the three ids and sessions.
+- [ ] **Step 2: Run it to see it fail** with Task 9's `turnFailure` line taken out of `observedSource(...)`. It fails
+  at its step 2: no `turn.error` for the capacity agent.
+  `cd cli && HARNESS_TEST_WORKERS=4 npx vitest run --config vitest.e2e.config.ts e2e/dialStopped.e2e.ts -t "fails on
+  capacity"`
+- [ ] **Step 3: Put the line back** (`git diff cli/src/services/devices.ts` shows nothing), **and run the case, the
+  whole file, and `e2e/hookStatus.e2e.ts -t "ends in an error"`:** all pass, on the Mac Studio. It uses fake engines
+  and throwaway homes, and needs no window server: the tabs are a Python pty.
+- [ ] **Step 4: Commit** the two files, with the trailer.
+
+**Longest chain (Part 2):** Task 8, Task 9, Task 10, with Tasks 6 and 7 also before Task 9. Tasks 6, 7 and 8 run apart.
+
+### Decided (Part 2's open points)
+
+1. **Where the reader returns the error:** a second reader, `readCodexFailure`, on #5545's walk. `readTurnOpen` and the
+   owner's busy read both give a yes or no alone.
+2. **The cut:** the observed source keeps the trimmed text whole up to 400 characters, else 400 characters and `…`.
+   The text is cut before it is kept, and the mark makes `quotaStop` and `failedKindOf` read it as they would read the
+   whole.
+3. **`rollout` versus `hook`:** `rollout` is only a failed turn its rollout told. A Codex turn that ends clean is no
+   failed turn and counts nothing. An outside Codex's other failed turns keep their source.
+4. **The Stop guard's key:** the kept failure. It is set only at the rollout's error and dropped at the next
+   `turn-start`, which is the spec's "no `turn-start` since the error".
+5. **The fake engine can write it** (`!fail`); the end-to-end check is Task 10.
 
 ## Verification
+
+### Part 1 (Tasks 1-5, merged)
 
 **Local gates** (`python3 scripts/local-checks.py --list cli/src/services/devices.ts cli/src/services/devices.spec.ts
 cli/src/cable/ringCounts.ts cli/src/cable/ringCounts.spec.ts cli/src/lib/dialUsageContract.ts
@@ -447,7 +762,56 @@ static closure did not grow.
 **Release order:** the backend first, then the CLI (a report whose names are all new is refused whole by an older
 backend, and the gateway drops that report).
 
-## Decided questions (the leader took each assumed answer, 2026-12-16)
+### Part 2 (Tasks 6-10)
+
+**Local gates.** `python3 scripts/local-checks.py --list` over Part 2's paths names `cli-core` alone. The paths are the
+two contract copies, `dailyDialReview.ts`, `docs/product-measurement.md`, `cable/hosts/lastAnswer.ts`,
+`cable/hosts/observed.ts`, `services/devices.ts`, `cable/ringCounts.ts`, `cli/AGENTS.md`, `e2e/harness/fakeEngine.mjs`
+and `e2e/dialStopped.e2e.ts`.
+- `npm run test:core` in `cli/`, on macOS: `services/devices.ts` is in its area, and the specs of `lastAnswer`,
+  `observed`, `devices` and the contract are core specs.
+- `python3 scripts/local-checks.py --run` from a clean tree at the final commit, its receipt in the PR body.
+- `npx tsx scripts/gen-core-specs.ts` leaves the list unchanged.
+
+**What PR CI runs and must be green:**
+- The CLI unit suite.
+- `backend-desk`: the route, the review, the byte check, the typecheck.
+- `backend-integration`: `dialUsageReview.test.ts` with 22 × 3 names in its `$in`, still `IXSCAN { dayUtc: 1, metric: 1 }`
+  with `docsExamined` equal to `nreturned`.
+- `linux-e2e`:
+  - the branch's own `dialStopped.e2e.ts`;
+  - the files the plan adds for `services/devices.ts` and `cable/hosts/`: `deviceNotify`, `dialNeeds`, `dialUsage`,
+    `deviceStopLook`, `hardwareWatch` and the dial app eval's six;
+  - the canary, for the change under `cli/e2e/harness/`.
+
+**End to end:**
+1. **`cli/e2e/dialStopped.e2e.ts` on Linux (PR CI) and on the Mac Studio** (`HARNESS_TEST_WORKERS=4`, Task 10's
+   command, then the whole file). Fake engines, throwaway homes, a fake backend, no account, no real Codex. Seen:
+   - the capacity turn: one `turn.error` in Codex's words on both dials;
+   - the usage limit: the needs dial's quota row that rings, and the older dial's `turn.error` "Usage limit reached";
+   - no Stopped row for either once quit at its prompt, the control's one;
+   - the `rollout` counts; no log line with Codex's words.
+2. **The full CLI end-to-end suite, once, on the final head:** Actions → CLI end to end → Run workflow on the branch
+   (`.github/workflows/cli-e2e.yml`). `checkOnce` ends every outside Claude Code and Codex turn its hooks do not, and
+   the fake's `!fail` changed: flows that `hookStatus`, `deviceCodex` and `identityHoldVisible` test.
+3. **Windows: no end-to-end check.** No harness runs a hooked outside agent there (`outsideAgent.ts` is a Python pty, as
+   #5545's check 4 says). The reader goes through the same `judged` (roots, deadline, `platform`) as `readTurnOpen`, and
+   the rest is the same TypeScript. Found, not done: as #5545's, a Windows outside-agent harness.
+
+**Measures (idle daemon work, numbers before and after for the PR body):** a throwaway script in the scratchpad times
+`readCodexFailure`, median of 5 runs, Node 24, Mac Studio. It reads a 4 MiB rollout whose failure is its last record,
+and one whose newest boundary lies 4 MiB back (the bound). Before: no read. The bounds:
+- one read per outside Codex turn its owner reads over, never per 3 s check;
+- none while no such turn ends;
+- 4 MiB and 1 s at most.
+
+**Platforms:** macOS, Linux and Windows, the same TypeScript in the devices service. No platform branch is added.
+
+**Release order:** the backend that takes `dial_ring_failed_rollout` and `_cleared_5s` first, then the CLI.
+
+None of these needs the user, a real dial, a real account or production.
+
+## Decided questions, Part 1 (the leader took each assumed answer, 2026-12-16)
 
 1. **"A Harness agent's turn start within 120 s of the person's prompt to it."** The devices never hear the person's
    prompt to a Harness pane ("who started that turn only the core knows", `services/devices.ts`); the 120 s is

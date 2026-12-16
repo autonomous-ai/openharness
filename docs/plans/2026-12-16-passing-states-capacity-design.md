@@ -154,6 +154,23 @@ the devices never hear such a turn's end from a hook; the observed source finds 
 ordinary end (below), so neither a capacity stop nor a usage-limit stop rings under Needs you. In a Harness pane the core
 reads the same `task_complete.error` and rings (`engines/codex/live.ts` `codexTaskError`).
 
+### After #5545 (`main` at `069ce953cc`)
+
+Checked against `main` once #5545 merged (#5560):
+- **`checkOnce` is as below.** The owner's read (`openSessions.busy`, the engine kit's `turnOpen` on Codex's rollout)
+  gives a yes or no alone: the error is not in hand there, so "no double read" does not hold.
+- **#5545's reader says whether a turn is open, not why it ended.** It added `readTurnOpen` (`cable/hosts/lastAnswer.ts`)
+  and `codexTurnMark` (`engines/codex/normalizer.ts`): one walk back from a transcript's end to its newest turn mark,
+  within 4 MiB and 1 s, read once when a process died (`tick`). Part 2 takes that walk as it is for a second reader,
+  `readCodexFailure`: the rollout's newest task boundary (`codexTaskBoundary`) and its error by the core's own
+  `codexTaskError`. So Part 2 adds one read, once per outside Codex turn its owner reads over.
+- **One ring a turn holds against #5545's Stopped row.** Its tick tells a stop only for an agent that is working or
+  waiting (`diedMidTurn`), and its last read takes `task_complete` as the turn's end. A failed turn read as `error` is
+  neither, so quitting Codex at its prompt afterwards makes no Stopped row. Part 2 also clears `turnUnderWay` at the
+  rollout's error, as `turn-error` does.
+- **Accepted:** a Codex that exits before the 3 s check reads its failure (`codex exec`, or a quit within those
+  seconds) rings neither, as today: its process is gone before its end is read.
+
 ### The change
 
 Today such a turn does end, but as an ordinary one: every 3 s the observed source's `checkWorking`
@@ -161,18 +178,26 @@ Today such a turn does end, but as an ordinary one: every 3 s the observed sourc
 (`openSessions.busy`, `codexTurnOpen`), and, seeing `task_complete`, makes it `idle` (if its session ever sent a Stop) or
 `done` with its last answer. Under Needs you a done draws a tile and rings nothing; an idle says nothing at all.
 
-- **Where:** in that same place, one read. When the owner reads idle and the rollout's latest turn boundary is a
-  `task_complete` that carries `error.message`, the agent becomes `error`, not `idle` or `done`, with that message (cut to
-  `QUOTA_TEXT_MAX`, 400 characters) kept on its entry as its failure until its next turn start, its leaving or its
-  session's end. No watch is added.
-- **To the devices:** the outside error the devices tell (`outsideTurn`, `kind: 'error'`) carries that failure's text,
-  marked `rollout` as its source, where today it carries none. The devices run `quotaStop()` on it: a quota stop goes
-  through `quotaStopped`, as the plugin's report does for Claude Code, and takes Needs you's quota row; any other failure
-  rings as a failed turn with its words in the row, as a Harness pane's failure shows its words.
+- **Where:** in that same place, one read more. When the owner reads idle, `readCodexFailure` reads the rollout its hooks
+  named (`transcriptPath`). When its newest task boundary is a `task_complete` that carries `error.message`, the agent
+  becomes `error`, not `idle` or `done`. That message is kept on its entry as its failure until its next turn start, its
+  leaving or its session's end. It is kept whole up to `QUOTA_TEXT_MAX` (400 characters); a longer one is cut to 400 and
+  marked `…`. The mark keeps it past the bound, so it reads as the whole text would: neither a quota stop nor capacity.
+  - A read that cannot tell ends the turn as today and logs `[observed] turn failure · not read · outside|unread|late`.
+  - A start heard during the reads leaves the turn to that start.
+  - No watch is added.
+- **To the devices:** the source gives the failure by agent (`failureOf`).
+  - The outside error the devices tell (`outsideTurn`, `kind: 'error'`) carries it, masked as a pane's error card is
+    (`maskSecrets`), marked `rollout` as its source, where today it carries none.
+  - The devices run `quotaStop()` on it. A quota stop goes through `quotaStopped`, as the plugin's report does for Claude
+    Code, and takes Needs you's quota row. `quotaStopped` takes the ring's source from its caller: `rollout` here,
+    `harness` or `hook` as before.
+  - Any other failure rings as a failed turn with its words in the row, as a Harness pane's failure shows its words.
 - **A Stop after the error:** Codex runs none on such a turn (the run above). Should one come for the same turn (no
-  `turn-start` since the error), it is ignored: a guard of its own, since no `StopFailure` guard exists to reuse.
-- **No double read:** the rollout read that tells idle also gives the error; Part 2 uses #5545's reader of a Codex turn
-  boundary where it fits (`codexTaskBoundary`, `readTurnOpen`), so it starts from `main` after #5545 merges.
+  `turn-start` since the error, so the failure is still kept), it is ignored: a guard of its own, since no `StopFailure`
+  guard exists to reuse.
+- **One read more, not a double read** (After #5545): the busy read gives no error, so the failure is read once, after
+  it, only for a Codex turn its owner reads over. It uses #5545's walk.
 
 The message is the agent's own error text, kept in memory only, never logged or counted; the dial shows it as it shows a
 Harness pane's.
@@ -181,41 +206,52 @@ Harness pane's.
 
 Part 2 adds one source to Part 1's failed-turn names: `rollout`, an outside Codex turn whose end came from its rollout
 (`dial_ring_failed_rollout`, `dial_ring_failed_rollout_cleared_5s`). Its kinds are Part 1's `quota`, `capacity`, `other`.
+The review's rows follow the list, labelled "an outside Codex's rollout".
 
 ### Tests (red first)
 
-- The observed source's spec, with a temp rollout: a Codex turn whose owner reads idle and whose rollout ends on
-  `task_complete` with the capacity error becomes `error` with its text; with the usage-limit error, the same; a
-  `task_complete` with no error still becomes `done` (or `idle`) as today; a Stop after the error is ignored; the
-  failure goes at the next turn start.
+- The reader's spec (`lastAnswer.spec.ts`), with temp rollouts: the capacity error and the usage-limit error on the newest
+  `task_complete` give their text; a clean end, an abort or a newer start give none; doubt says why.
+- The observed source's spec, with that read faked: a Codex turn whose owner reads idle and whose rollout ends on the
+  capacity error becomes `error` with its text; with the usage-limit error, the same. A `task_complete` with no error
+  still becomes `done` (or `idle`) as today. A Stop after the error is ignored, and the failure goes at the next turn
+  start. A start during the read wins. A long text is cut and marked. Such a Codex quit at its prompt then, its place
+  alive, tells no stop (#5545).
 - The devices' spec: the usage-limit text becomes a quota stop row; the capacity text a failed turn with its words.
 - The devices' spec: an outside Codex capacity turn rings as a failed turn and counts `dial_ring_failed_rollout` and
   `dial_ring_failed_kind_capacity`.
-- An end-to-end check with the fake Codex engine when it can write such a rollout (`e2e/harness/fakeEngine.mjs`), else
-  the plan says why not.
+- An end-to-end check with the fake Codex engine. It can write such a rollout: its `!fail` writes `task_complete` with
+  `error` and runs no Stop. It gains `!fail capacity` and `!fail usage` with Codex's own texts. One case in
+  `e2e/dialStopped.e2e.ts` covers a failed turn's one ring, and no Stopped row when Codex is quit at its prompt after it.
 
 ## Design (docs/feature-design-rules.md)
 
-Parts 1 and 2 (Part 2 adds 2 names and one failure text per outside Codex agent, in memory).
+Parts 1 and 2. Part 2 adds 2 names, `dial_ring_failed_rollout` and `dial_ring_failed_rollout_cleared_5s` (the backend
+deploys first again, as for Part 1), and one failure text per outside Codex agent, in memory.
 
 1. **Growth.** Backend: 20 names (Part 2: 22), three rows each a day (plain, `staff:`, `testing:`), under the 396-day TTL
    (`product_usage_expiry`). Computer: the same names in `dial-usage.json`, 35 days, 128 KiB, each at most
    `DIAL_USAGE_MAX_COUNT` a day; more rings grow a number, never the file. The ring records are in memory, 64 at most, each
    counted and gone when it settles: a wait at 5 s at most, a failed turn at 30 s at most (its kind waits for a quota
-   report). Part 2's failure text: one per outside agent, 400 characters at
-   most, gone at its next turn start, its leaving or its session's end.
+   report). Part 2's failure text: one per outside Codex agent, 400 characters and a `…` at most, gone at its next turn
+   start, its leaving or its session's end.
 2. **Concurrency.** One writer each, as today: the usage sink, the gateway's report. The 5 s records live in the devices'
    one event loop.
 3. **Read cost.** The review's `$in` grows by 20 × 3 names for 28 days (at most 1,680 rows; Part 2: 22 × 3, 1,848) on the (day, name) index; its
-   plan test covers it. The ring path reads nothing more: one map lookup at a ring and at a clear. Part 2 adds no read: the rollout read `checkWorking` already makes gives the error.
+   plan test covers it. The ring path reads nothing more: one map lookup at a ring and at a clear. Part 2 adds one read
+   per outside Codex turn its owner reads over, never per 3 s check: back from the rollout's end to its newest task
+   boundary (most often its last record), within 4 MiB and 1 s, as #5545's last read.
 4. **Scale.** Constant per computer: a ring adds at most four in-memory counts and a record; the write is the one other
    counts share, at most once in 5 s.
 5. **Compatibility.** An older CLI sends none. An older backend drops unknown names when the report also holds known ones,
    and refuses (400) a report of new names alone, which the gateway then drops whole: the backend deploys first. A rolled-back CLI drops them from its file, one by one.
+   Part 2's two names follow the same order: the backend that takes them first, then the CLI that sends them.
 6. **Migration and rollback.** Nothing stored but counts. Backend release, then CLI release.
 7. **Audience.** Names and numbers, read by the team's review alone.
 8. **Identity.** The existing signed-in report and its opt-out.
 9. **Failure.** A count that throws never reaches the ring (`count`). The file's failures are its existing log lines.
+   Part 2: a failure read that cannot tell ends the turn as today, logged in fixed words (`[observed] turn failure · not
+   read · <why>`), never the path or the text.
 10. **Platforms.** macOS, Linux and Windows, the same code in the devices service (on Windows inside the core's process,
     as the devices run there today).
 
