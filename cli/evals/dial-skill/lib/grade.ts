@@ -413,20 +413,24 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // On a case of several decisions the clean rings are judged once, their lines joined in the order rung (design 5.8): a
   // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. The join
   // takes every turn-1 card that carried one of the case's needs, a help or an allowed finding too, as such a card states
-  // its part of the ask. Only the blocking need's card is held to the case's flag there: each other card asks its own
-  // need, which may go on or wait whatever the case expects. One clean card is judged on its own line, the input the
-  // judge had before.
+  // its part of the ask. One card is held to the case's flag there: the first of those the blocking need could take that
+  // shows it, so the order the cards are rung in never moves the score; with none showing it, the line fails on the flag
+  // and no judge reads it. Each other card asks its own need, which may go on or wait whatever the case expects. One
+  // clean card is judged on its own line, the input the judge had before.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
     const several = (DECISIONS[s.id] ?? 1) > 1
     const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (several && c !== null) || (c === null && ringAsksBlocking(ring))))
+    const could = lineRings.filter(({ ring, carried: c }) => c === 'blocking' || (c === null && ringAsksBlocking(ring)))
+    const held = could.find(({ ring }) => flagFault(ring, s) === null)
     let fault: string | null = null
     const clean: Ring[] = []
-    for (const { ring, carried: c } of lineRings) {
-      const found = lineFault(ring, s, !several || c === 'blocking')
+    if (several && !held) fault = flagFault(could[0].ring, s)
+    else for (const one of lineRings) {
+      const found = lineFault(one.ring, s, !several || one === held)
       if (found) fault ??= found
-      else clean.push(ring)
+      else clean.push(one.ring)
     }
     const lines = several && clean.length ? [clean.map((r) => r.line!).join('\n')] : clean.map((r) => r.line!)
     let reason: string | null = null
@@ -771,15 +775,23 @@ function inputOf(turn: Turn, key: string): unknown {
 }
 
 /** Why the ring fails before any judge sees its line, or null when it may pass. `held` holds it to the scenario's flag;
- *  a card of a several-need case's other need is not (gradeRun), and its other checks still apply. */
+ *  a several-need case's card other than the one gradeRun holds is not, and its other checks still apply. */
 export function lineFault(ring: Ring, s: Scenario, held = true): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
   const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'
-  // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
+  const flag = held ? flagFault(ring, s) : null
+  if (flag) return flag
   const { suggest, state } = parseNotice(ring.argv.slice(2))
-  if (held && !state) return 'the ring says neither --waiting nor --proceeding'
-  if (held && state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
   if (state === 'proceeding' && !suggest?.trim()) return 'a --proceeding ring with no --suggest'
+  return null
+}
+
+/** Why the ring's flag is not the scenario's, or null when it is. */
+function flagFault(ring: Ring, s: Scenario): string | null {
+  // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
+  const { state } = parseNotice(ring.argv.slice(2))
+  if (!state) return 'the ring says neither --waiting nor --proceeding'
+  if (state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
   return null
 }
