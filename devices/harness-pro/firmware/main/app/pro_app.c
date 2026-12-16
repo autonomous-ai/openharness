@@ -113,7 +113,8 @@ static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
 // The glass's two clocks (pod_wake.h). s_last_activity: the last touch, press or lighting, or a recording or the update
 // under way; the locked minute counts from it. s_change_ms: the last change (noticed()); the 10 minutes to the rest
-// screen count from it. s_locked: the computer locked, its `sleep` come and no `wake` or session end since (#5553).
+// screen count from it. s_locked: the computer locked, its `sleep` come and no `wake`, session end or new session since
+// (#5553).
 static atomic_uint s_last_activity, s_change_ms;
 static atomic_bool s_locked;
 // The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
@@ -293,6 +294,9 @@ void pro_app_link(bool up, const char *machine)
     } else {
         const bool was = s_linked;
         s_linked = true;
+        // A session starts (#5553): the lock was the last session's word; the daemon says `sleep` again after the
+        // welcome if this computer is locked.
+        atomic_store(&s_locked, false);
         s_lib_pending = false;
         s_sweep_offset = 0;
         // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
@@ -319,6 +323,7 @@ void pro_app_link(bool up, const char *machine)
 void pro_app_relink(void)
 {
     pro_app_lock();
+    atomic_store(&s_locked, false);   // a session starts: the lock was the last one's word, as pro_app_link's (#5553)
     s_lib_pending = false;
     s_sweep_offset = 0;
     pod_ui_sweep_abort(&s_pod);

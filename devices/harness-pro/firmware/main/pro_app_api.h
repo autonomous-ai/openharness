@@ -24,11 +24,11 @@
 // ---- link ----
 // The session came up (`welcome`) or went down (cable gone, 15 s of silence). `machine` is the cabled computer's name
 // (never NULL when up; NULL when down). Called on the transition, and again if a welcome names another computer: that
-// one forgets the last computer's apps.
+// one forgets the last computer's apps. Either way up, the computer's lock is forgotten (#5553).
 // A drop clears everything the daemon told us: pro_app must forget busy agents, abort a sweep and a recording.
 void pro_app_link(bool up, const char *machine);
 // The same computer back inside the screen's 15 s hold: what the link knew stays, but the library request the unplug
-// dropped is gone, so the next tick asks for the library again.
+// dropped is gone, so the next tick asks for the library again. A new session: the computer's lock is forgotten.
 void pro_app_relink(void);
 // What the first screen tells a person while no session is up: POD_HINT_NO_COMPUTER with no USB host on the cable for
 // 300 ms, POD_HINT_OPEN_APP once a host has gone 5 s with no welcome, else POD_HINT_NONE. Called only on a change.
@@ -139,8 +139,8 @@ void pro_app_wall(uint32_t epoch_s, int offset_min);
 // the rest screen, ready to be glanced at; a lit one stays as it is, with no count. Only inside a session.
 void pro_app_host_wake(void);
 // A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
-// one stays dark. Until the next `wake` or the session's end, a glass lit again goes dark after 1 min with no touch.
-// Only inside a session.
+// one stays dark. Until the next `wake`, the session's end or a new session, a glass lit again goes dark after 1 min
+// with no touch. Only inside a session.
 void pro_app_host_sleep(void);
 
 // ---- voice ----
