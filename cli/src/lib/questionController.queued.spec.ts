@@ -222,6 +222,19 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual([['question', A], ['gone', A], ['dialog', D], ['gone', D], ['question', A]])
     t.watcher.stopAll()
   })
+  // The block's misses are reads in a row without it, as a question's are: what shows between two of them breaks the run.
+  it.each([
+    ['a stopping question', ASK, [['question', A], ['question', Q], ['gone', Q], ['question', A]]],
+    ['a dialog', { question: null, dialog: 'trust' }, [['question', A], ['gone', A], ['dialog', dialogRequestId('s1', 'trust')],
+      ['gone', dialogRequestId('s1', 'trust')], ['question', A]]],
+    ['a question cut off at its top', { question: { ...drink, partial: true }, dialog: null }, [['question', A], ['question', A]]],
+  ] as Array<[string, PaneAsk, Array<[string, string]>]>)('%s between two misses of the block keeps the queued questions', async (_name, between, calls) => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(pane(LINE), NONE, between, NONE, pane(LINE), pane(LINE))
+    expect(t.calls).toEqual(calls)
+    t.watcher.stopAll()
+  })
   it('stop closes it and forgets the session\'s queued questions', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
