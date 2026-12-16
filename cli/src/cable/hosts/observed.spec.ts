@@ -614,6 +614,61 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.kept(s.id)).toMatchObject({ id: s.id })
   })
 
+  // The 3 s check that ends a shell wait by its approved command's process (#5548) and this 30 s judgement share the
+  // agent's state and the process table: neither misreads the other's.
+  describe('beside the 3 s check of an approved command\'s process', () => {
+    /** Its first look; then its hook asks the shell prompt the fixtures captured, and the command's process, a child of
+     *  the agent started after the prompt. */
+    async function askedShell(s: MidTurn) {
+      await s.src.tick()
+      s.clock.t += 10_000
+      s.src.ingest({ engine: 'claude', sessionId: 's1', event: 'asked', tool: 'Bash', summary: RAN.posix })
+      expect(s.src.waitingOn(s.id)).toBe(RAN.posix)
+      return { ...row(501, 100, '/bin/zsh'), ...child('macos-claude-bash'), started: s.clock.t + 1_000 }
+    }
+
+    it('a wait its process cleared, then its process gone: one stop, as working; the check reads no table for it kept', async () => {
+      const s = midTurn()
+      const command = await askedShell(s)
+      s.rows.set(501, command)
+      s.clock.t += 3_000
+      await s.src.checkWorking()
+      expect(s.src.list()).toEqual([expect.objectContaining({ id: s.id, state: 'working' })])
+      // Its engine dies under the command, which the system hands to init.
+      s.rows.delete(100)
+      s.rows.set(501, { ...command, ppid: 1 })
+      await s.src.tick()
+      expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, state: 'working' })]])
+      s.processes.mockClear()
+      s.clock.t += 3_000
+      await s.src.checkWorking()
+      expect(s.processes).not.toHaveBeenCalled()
+      expect(s.src.kept(s.id)).toMatchObject({ state: 'working' })
+      await s.src.tick()
+      expect(s.stopped).toHaveBeenCalledTimes(1)
+    })
+
+    it('its process gone while the check reads a table that still holds the command: one stop, as needs-you, which the check leaves as it was', async () => {
+      const s = midTurn()
+      const command = await askedShell(s)
+      // The check's table is read before the engine dies; the look's after.
+      let read!: (rows: PlaceRow[]) => void
+      s.processes.mockImplementationOnce(() => new Promise((resolve) => { read = resolve }))
+      s.clock.t += 3_000
+      const checking = s.src.checkWorking()
+      const before = [...s.rows.values(), command]
+      s.rows.delete(100)
+      await s.src.tick()
+      expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, state: 'needs-you' })]])
+      s.changes.mockClear()
+      read(before)
+      await checking
+      expect(s.src.kept(s.id)).toMatchObject({ state: 'needs-you' })
+      expect(s.changes).not.toHaveBeenCalled()
+      expect(s.logs.filter((l) => l.includes('by process'))).toEqual([])
+    })
+  })
+
   it('a native Codex killed under its npm launcher, its shell alive: told', async () => {
     const s = midTurn({ engine: 'codex' })
     s.rows.set(90, row(90, 60, 'node', 'node /opt/homebrew/bin/codex'))
