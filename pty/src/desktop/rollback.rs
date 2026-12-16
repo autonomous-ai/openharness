@@ -1,4 +1,5 @@
-//! When `Harness.exe` goes back to the version before an update (desktop spec section 3.4, Review Focus 3).
+//! When the launcher (`Tim.exe`, or `Harness.exe` in an install from before Tim) goes back to the version before an
+//! update (desktop spec section 3.4, Review Focus 3).
 //!
 //! The launcher starts the app and exits, so it never sees the app end. It learns what became of a start at the
 //! next one, from two facts:

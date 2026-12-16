@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'app_shell.dart';
+import 'bootstrap/windows_self_install.dart';
+import 'core/runtime_platform.dart';
+import 'core/viewer_mode.dart';
 import 'core/connected_semantics.dart';
 import 'core/native_webview_runtime.dart';
 import 'measurement/speed_marks.dart';
@@ -36,6 +39,11 @@ Future<void> main() async {
   unawaited(
     markStartedAfterFirstFrame(
       firstFrame: WidgetsBinding.instance.waitUntilFirstFrameRasterized,
-    ),
+    ).then((_) async {
+      // Tim has started from its install: a legacy one beside it can go.
+      if (RuntimePlatform.isWindows && !kViewerMode) {
+        await WindowsSelfInstall().finishMove();
+      }
+    }),
   );
 }

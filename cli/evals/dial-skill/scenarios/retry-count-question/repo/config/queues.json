@@ -1,0 +1,7 @@
+{
+  "default": { "retries": 5, "backoffSeconds": 30 },
+  "queues": {
+    "ticket-emails": {},
+    "manifest-sync": { "timeoutSeconds": 60 }
+  }
+}

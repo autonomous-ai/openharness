@@ -1,0 +1,10 @@
+{
+  "name": "seedlingcoe-shop",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build-prices": "node src/build-prices.js"
+  }
+}

@@ -117,12 +117,12 @@ void main() {
   testWidgets('Escape closes the panel', (tester) async {
     await pumpCompact(tester);
     await tap(tester, 'app-menu-button');
-    expect(find.byKey(const Key('app-menu-section-harness')), findsOneWidget);
+    expect(find.byKey(const Key('app-menu-section-tim')), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('app-menu-section-harness')), findsNothing);
+    expect(find.byKey(const Key('app-menu-section-tim')), findsNothing);
   });
 
   testWidgets('draws one button and no menu strip', (tester) async {
@@ -131,8 +131,8 @@ void main() {
     expect(find.byKey(const Key('app-menu-button')), findsOneWidget);
     // None of the strip's menu buttons or section names is on screen until the
     // panel opens.
-    expect(find.byKey(const Key('menu-bar-harness')), findsNothing);
-    expect(find.byKey(const Key('app-menu-section-harness')), findsNothing);
+    expect(find.byKey(const Key('menu-bar-tim')), findsNothing);
+    expect(find.byKey(const Key('app-menu-section-tim')), findsNothing);
   });
 
   // Windows' only way into the inbox: its caption has no bell, and the Desktop
@@ -154,28 +154,21 @@ void main() {
     await pumpCompact(tester);
     await tap(tester, 'app-menu-button');
 
-    for (final section in [
-      'Harness',
-      'File',
-      'Edit',
-      'View',
-      'History',
-      'Help',
-    ]) {
+    for (final section in ['Tim', 'File', 'Edit', 'View', 'History', 'Help']) {
       expect(find.text(section), findsOneWidget, reason: 'section $section');
     }
     // The window's own caption buttons are this section's rows.
     expect(find.text('Window'), findsNothing);
     // Each name is a tab over the rows the strip drew for it.
-    await tap(tester, 'app-menu-section-harness');
-    expect(find.text('About Harness'), findsOneWidget);
+    await tap(tester, 'app-menu-section-tim');
+    expect(find.text('About Tim'), findsOneWidget);
     expect(find.text('Settings…'), findsOneWidget);
   });
 
   testWidgets('an app row dispatches its action string', (tester) async {
     await pumpCompact(tester);
     await tap(tester, 'app-menu-button');
-    await tap(tester, 'app-menu-section-harness');
+    await tap(tester, 'app-menu-section-tim');
     await tap(tester, 'menu-bar-about');
 
     expect(appActions, ['showAbout']);
@@ -197,10 +190,10 @@ void main() {
   testWidgets('a second press closes the panel', (tester) async {
     await pumpCompact(tester);
     await tap(tester, 'app-menu-button');
-    expect(find.byKey(const Key('app-menu-section-harness')), findsOneWidget);
+    expect(find.byKey(const Key('app-menu-section-tim')), findsOneWidget);
 
     await tap(tester, 'app-menu-button');
-    expect(find.byKey(const Key('app-menu-section-harness')), findsNothing);
+    expect(find.byKey(const Key('app-menu-section-tim')), findsNothing);
   });
 
   testWidgets('every switcher on the strip still uses the same strings', (
@@ -225,7 +218,7 @@ void main() {
     await pumpCompact(tester);
     await tap(tester, 'app-menu-button');
 
-    final tab = find.byKey(const Key('app-menu-section-harness'));
+    final tab = find.byKey(const Key('app-menu-section-tim'));
     final first = find.byKey(const Key('menu-bar-about'));
     // It opens on a tab, with its rows already there and nothing to point at.
     expect(first, findsOneWidget);

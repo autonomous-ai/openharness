@@ -1,4 +1,5 @@
 import 'core/app_version.dart';
+import 'core/build_identity.dart';
 
 import 'dart:async';
 
@@ -55,6 +56,7 @@ import 'widgets/new_device_notice.dart';
 import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
+import 'update/install_move.dart';
 import 'sharing/shared_agent_location.dart';
 import 'sharing/shared_agent_page.dart';
 import 'viewer/viewer_link_incomplete.dart';
@@ -102,6 +104,9 @@ Future<void> startHarness({
   installFileLogs();
   CrashLog.install();
   appLog.info('app', 'launched');
+  // A Harness-named install becomes Tim's before anything is drawn, and this
+  // copy quits for the renamed one (desktop only; the phone has no install).
+  await moveInstallBeforeFirstFrame();
   final keymap = AppKeymap(store: kIsWeb ? null : AppKeymap.fileStore());
   // Keyboard configuration has its own file and watchers. It can load beside
   // the appearance, but both must be ready before the window becomes usable.
@@ -162,7 +167,7 @@ class HarnessApp extends StatelessWidget {
     // the deferred shell) would set it, and a light palette must not flash dark.
     grid.AppTheme.brightness.value = prefs.palette.brightness;
     return MaterialApp(
-      title: 'Harness',
+      title: desktopAppName,
       // OAuth callback paths are consumed by the sign-in adapter during boot.
       initialRoute: '/',
       themeAnimationDuration: Duration.zero,
@@ -441,7 +446,7 @@ class _RootShellState extends ConsumerState<RootShell>
         await _menuDialog(
           () async => showAboutDialog(
             context: context,
-            applicationName: 'Harness',
+            applicationName: desktopAppName,
             applicationVersion: version,
           ),
         );

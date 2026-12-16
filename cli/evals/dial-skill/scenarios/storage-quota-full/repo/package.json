@@ -1,0 +1,12 @@
+{
+  "name": "trigwhitton-routes",
+  "version": "2.7.0",
+  "private": true,
+  "description": "The Trig Whitton Walkers' route library: members' GPX routes and walk photos",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

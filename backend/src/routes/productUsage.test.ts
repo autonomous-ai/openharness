@@ -51,6 +51,20 @@ it('an older CLI\'s report naming not_leader or leads_tab keeps its known counte
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { agent_keys_sent: 1, health_cli_report_unknown_metric: 1 } })
 })
+it('keeps an older client\'s report minus its Hachi counters, and refuses one made of them alone', async () => {
+  // Gone with Hachi (#5466): a Desktop or CLI from before still counts them, and its report is not refused for it.
+  const desktop = { surface: 'desktop', release: '0.7.40', platform: 'macos', channel: 'production' }
+  expect((await submit({ ...good, context: desktop, counters: { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: desktop, counters: { ui_desktop_sign_in_ok: 1, health_desktop_report_unknown_metric: 1 } })
+  const cli = { surface: 'cli', release: '0.7.40', platform: 'linux', channel: 'production' }
+  expect((await submit({ ...good, context: cli, counters: { hachi_turns_person: 2, launch_hachi_started_claude: 1, turns_started: 3 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: cli, counters: { turns_started: 3, health_cli_report_unknown_metric: 1 } })
+  // Hachi's names alone are refused as any report of unknown names alone is: it loses nothing but Hachi's counts.
+  expect((await submit({ ...good, context: cli, counters: { hachi_goal_done: 1 } })).statusCode).toBe(400)
+  expect(methods.ingestProductUsage).toHaveBeenCalledTimes(2)
+})
 it('keeps a setup report with a name this backend does not know yet, without that name', async () => {
   const setup = { schemaVersion: 1, id: good.id, day: good.day, sharing: 'default',
     counters: { setup_desktop_sign_in_started: 1, setup_desktop_PRIVATE_CANARY: 1 } }

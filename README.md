@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="desktop/assets/app_icon.png" width="88" alt="">
+  <img src="docs/branding/app-logo/harness-app-icon-256.png" width="88" alt="">
 </p>
 
 <h1 align="center">Harness like a boss.</h1>

@@ -226,7 +226,7 @@ String _codePairingError(String code, String name) {
     'CONNECTION_ERROR' =>
       'Couldn’t reach $name. Check your connection, then scan again.',
     'SELECT_FAILED' =>
-      'Couldn’t find $name, or it’s offline. Make sure Harness is open there, then scan again.',
+      'Couldn’t find $name, or it’s offline. Make sure Tim is open there, then scan again.',
     'PAIR_REFUSED' || 'PAIR_FAILED' =>
       '$subject didn’t finish pairing. Open Add Phone… on it again and scan the new code.',
     'PROTOCOL_ERROR' =>

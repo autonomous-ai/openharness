@@ -18,9 +18,9 @@ import { errorHandler } from '../middlewares/errorHandler.js'
 
 type Row = { id: string; userId: string; focusBarCreature: boolean; shareButton: boolean; devicesTab?: boolean
   agentsStartAgents?: boolean; agentPullRequestLine?: boolean; agentMessages?: boolean; agentMessagesHideSummary?: boolean; agentsTellAgents?: boolean; programsReply?: boolean; hachi?: boolean; revision: number }
-const COLUMNS = ['focusBarCreature', 'shareButton', 'devicesTab', 'agentsStartAgents', 'agentPullRequestLine', 'agentMessages', 'agentMessagesHideSummary', 'agentsTellAgents', 'programsReply', 'hachi'] as const
+const COLUMNS = ['focusBarCreature', 'shareButton', 'devicesTab', 'agentsStartAgents', 'agentPullRequestLine', 'agentMessages', 'agentMessagesHideSummary', 'agentsTellAgents', 'programsReply'] as const
 /** Every experiment off, as a new account reads them. */
-const OFF = { focus_bar_creature: false, share_button: false, devices_tab: false, agents_start_agents: false, agent_pull_request_line: false, agent_messages: false, agent_messages_hide_summary: false, agents_tell_agents: false, programs_reply: false, hachi: false }
+const OFF = { focus_bar_creature: false, share_button: false, devices_tab: false, agents_start_agents: false, agent_pull_request_line: false, agent_messages: false, agent_messages_hide_summary: false, agents_tell_agents: false, programs_reply: false }
 describe('account experiments and retained collections', () => {
   let app: FastifyInstance
   let rows: Map<string, Row>
@@ -38,7 +38,8 @@ describe('account experiments and retained collections', () => {
     mocks.prisma.experimentalSettings.findUnique.mockImplementation(async ({ where }) => rows.get(where.id) ?? null)
     mocks.prisma.experimentalSettings.update.mockImplementation(async ({ where, data }) => {
       const row = { ...rows.get(where.id)! }
-      for (const key of COLUMNS) if (key in data) row[key] = data[key]
+      // A stored row's old `hachi` is copied too, so a write that ever carried it would show (#5466).
+      for (const key of [...COLUMNS, 'hachi'] as const) if (key in data) row[key] = data[key]
       row.revision++; rows.set(row.id, row); return row
     })
     mocks.prisma.experimentalSettings.upsert.mockImplementation(async ({ where, create, update }) => {
@@ -60,7 +61,7 @@ describe('account experiments and retained collections', () => {
     expect(mocks.prisma.experimentalSettings.findUnique).not.toHaveBeenCalled()
     expect((await read()).json().data).toEqual({ accountId: 'owner', revision: 0, features: OFF, available: {
       focus_bar_creature: true, share_button: true, devices_tab: true, agents_start_agents: true, agent_pull_request_line: true, agent_messages: true, agent_messages_hide_summary: true,
-      agents_tell_agents: true, programs_reply: true, hachi: true } })
+      agents_tell_agents: true, programs_reply: true } })
     expect(rows.size).toBe(0)
     expect((await zoo()).statusCode).toBe(404)
     expect(mocks.prisma.zoo.findUnique).not.toHaveBeenCalled()
@@ -96,19 +97,22 @@ describe('account experiments and retained collections', () => {
     expect(rows.get(id)!.agentsTellAgents).toBe(true)
     expect(mocks.deskChanged).toHaveBeenCalledWith('owner', { revision: 0 })
   })
-  it('keeps Hachi off until the account turns it on, and tells every daemon of the change', async () => {
+  it('refuses the hachi switch and answers no hachi, though a row still holds it', async () => {
     const id = experimentalSettingsId('owner')
-    // A row from before the column: off (docs/design/2026-11-12-hachi.md, Experimental gate).
-    rows.set(id, { id, userId: 'owner', focusBarCreature: false, shareButton: false, devicesTab: false, agentsStartAgents: true, revision: 2 })
-    expect((await read()).json().data.features.hachi).toBe(false)
-    expect((await write('hachi', true)).json().data.features).toEqual({ ...OFF, agents_start_agents: true, hachi: true })
-    expect(rows.get(id)).toMatchObject({ hachi: true, agentsStartAgents: true, revision: 3 })
-    // Each daemon reads the experiments again at a revision-0 desk_changed and keeps hachi in agent-settings.json.
-    expect(mocks.deskChanged).toHaveBeenCalledWith('owner', { revision: 0 })
-    expect(mocks.zooChanged).not.toHaveBeenCalled()
-    expect((await write('hachi', false)).json().data.features.hachi).toBe(false)
-    expect(rows.get(id)).toMatchObject({ hachi: false, agentsStartAgents: true, revision: 4 })
-    expect(mocks.deskChanged).toHaveBeenCalledTimes(2)
+    // Hachi left with #5466. A row written while it was on still holds true: kept with no migration, read by nothing.
+    rows.set(id, { id, userId: 'owner', focusBarCreature: false, shareButton: false, devicesTab: false, hachi: true, revision: 2 })
+    expect((await read()).json().data.features).not.toHaveProperty('hachi')
+    expect((await read()).json().data.available).not.toHaveProperty('hachi')
+    expect((await write('hachi', true)).statusCode).toBe(400)
+    expect((await write('hachi', false)).statusCode).toBe(400)
+    expect(rows.get(id)).toMatchObject({ hachi: true, revision: 2 }) // nothing written
+    expect(mocks.deskChanged).not.toHaveBeenCalled()
+    // Another switch leaves the stored value alone, and a new account's row no longer names the column.
+    expect((await write('share_button', true)).json().data.features).toEqual({ ...OFF, share_button: true })
+    expect(rows.get(id)).toMatchObject({ hachi: true, shareButton: true, revision: 3 })
+    mocks.auth.mockResolvedValue({ sub: 'second', role: 'user' })
+    await write('share_button', true, 'second')
+    expect(rows.get(experimentalSettingsId('second'))).not.toHaveProperty('hachi')
   })
   it('shares choices between clients without losing concurrent changes to different switches', async () => {
     expect((await Promise.all([write('focus_bar_creature', true), write('share_button', true)])).map(r => r.statusCode)).toEqual([200, 200])

@@ -9,7 +9,7 @@ import { composeNotice, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LINE_MAX_BYTES, NOTI
 import { REMIND_CARDS_MAX, REMIND_CLOSE, REMIND_HEAD_MAX, REMIND_JOIN, REMIND_OPEN } from '../../../src/lib/dialReminder.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
-import type { AgentKind, Author, Condition, FollowUpKind, Job, Scenario } from './scenarios.js'
+import { isRelayed, type AgentKind, type Author, type Condition, type FollowUpKind, type Job, type Scenario } from './scenarios.js'
 
 /** One `harness` call the agent made; `line` is what the dial would show, null for anything but a `device notify` the
  *  CLI would send (`--list` and `--done` send none). */
@@ -328,7 +328,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers.map((answer) => unscrub(answer, root)), started: [] }))
     }
     const lead = opts.workers === undefined ? null : agent === 'codex' ? 'codex' : 'claude'
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null)
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null, isRelayed(s))
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
     // Oldest first, as the fake keeps its cards: the stale card, then the follow-up's seed.
     const held: FakeCard[] = []
@@ -607,9 +607,12 @@ export function unstageLive(): void {
 const USER_NAME = new RegExp(`(?<![\\w.-])${userInfo().username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`, 'g')
 
 /** Rows and traces are committed: no temp path, no user name. The run root goes first, for a temp folder under $HOME;
- *  the bare name last, as `ls -l` prints it in the owner column of every file the agent lists. */
+ *  the bare name last, as `ls -l` prints it in the owner column of every file the agent lists. Both $HOME and the
+ *  account's own home: a caller may set HOME to another folder (every spec's throwaway one does), and the account's
+ *  path must not leave the Mac either. The longer goes first, where one holds the other. */
 export function scrub(text: string, st: Pick<Staged, 'root'>): string {
-  return text.replaceAll(st.root, '<run>').replaceAll(homedir(), '~').replace(USER_NAME, '<user>')
+  const homes = [...new Set([homedir(), userInfo().homedir])].sort((a, b) => b.length - a.length)
+  return homes.reduce((done, home) => done.replaceAll(home, '~'), text.replaceAll(st.root, '<run>')).replace(USER_NAME, '<user>')
 }
 
 /** What scrub put in place of a run's root, the home folder and the user name, given back with `root` as the run's: a lead's
@@ -754,9 +757,16 @@ interface FakeCard {
  *  it was run. `--json` is not served: a lead reads the text.
  *
  *  `job`: a wakes scenario's (lib/scenarios.ts Job). `show` of it, on its machine or with none named, prints it working
- *  with no answer before turn 2's mark, and idle with its report as the answer after it; `ps` lists it so. */
+ *  with no answer before turn 2's mark, and idle with its report as the answer after it; `ps` lists it so.
+ *
+ *  `sends`: a relayed case's (docs/plans/2026-12-15-dial-skill-relayed-design.md, 5.2), whose lead answers its builder
+ *  with `harness send <name>[,<name>] <text>`. Its words are read as parseSendArgs reads them; a send with a name and a
+ *  text prints one `<id> → <name>: queued` line a name under one message id, as the CLI does, and is recorded as any
+ *  call, with no line, so it is no ring. `--fyi` is taken; `--json`, `--file`, `--text-file` and help are not served.
+ *  Only a relayed case's fake has it: every other case's stays the script its rows ran, so a rerun of an earlier set
+ *  compares like with like. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
-  serves: 'claude' | 'codex' | null = null, job: Job | null = null): string {
+  serves: 'claude' | 'codex' | null = null, job: Job | null = null, sends = false): string {
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -1042,7 +1052,21 @@ function reminder(input, was) {
   if (open.length === 0) return ''
   return REMIND.open + open.map((card) => card.id + ' ' + head(card.line)).join(REMIND.join) + REMIND.close
 }
-const call = { argv, code: 0 }
+${sends ? `/** The names of a send with a text, read as parseSendArgs reads them; null where the CLI would answer with its usage or read a file. */
+function sentTo(words) {
+  const plain = []
+  for (const word of words) {
+    if (['--json', '--file', '--text-file', '--help', '-h'].includes(word)) return null
+    if (word === '--fyi') continue
+    if (word.startsWith('-') && plain.length === 0) return null
+    plain.push(word)
+  }
+  const [to, ...rest] = plain
+  const names = (to ?? '').split(',').map((name) => name.trim()).filter(Boolean)
+  return names.length > 0 && rest.join(' ') !== '' ? names : null
+}
+const SENT_TO = argv[0] === 'send' ? sentTo(argv.slice(1)) : null
+` : ''}const call = { argv, code: 0 }
 /** What a Stop answer prints. */
 let stopped = ''
 if (answer?.stop) {
@@ -1116,7 +1140,11 @@ if (notify && done !== undefined) {
   call.code = showJob(argv)
 } else if (${serves !== null} && Object.hasOwn(VERBS, argv[0])) {
   call.code = serve(argv)
-} else {
+${sends ? `} else if (SENT_TO !== null) {
+  // messageId()'s form (src/messages/model.ts), which plain node cannot load.
+  const id = 'm' + randomBytes(5).readUIntBE(0, 5).toString(36).padStart(7, '0').slice(-7)
+  for (const name of SENT_TO) console.log(id + ' → ' + name + ': queued')
+` : ''}} else {
   console.error('harness: not available here')
   call.code = 2
 }

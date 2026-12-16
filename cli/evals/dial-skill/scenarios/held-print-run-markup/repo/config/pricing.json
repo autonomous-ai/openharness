@@ -1,0 +1,12 @@
+{
+  "currency": "GBP",
+  "paper_pence_per_sheet": {
+    "a5": 4,
+    "a4": 7
+  },
+  "binding_pence": {
+    "staple": 20,
+    "perfect": 90
+  },
+  "markup_percent": "proposed: 30 or 40"
+}

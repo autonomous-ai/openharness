@@ -80,6 +80,10 @@ describe('who asked for the sign-in to go', () => {
   it.each([
     ['darwin', '/Applications/Harness.app/Contents/MacOS/Harness', true],
     ['darwin', '/Users/me/build/Harness Dev.app/Contents/MacOS/Harness Dev', true],
+    // After the move the bundle is Tim.app; its executable stays Contents/MacOS/Harness.
+    ['darwin', '/Applications/Tim.app/Contents/MacOS/Harness', true],
+    ['darwin', '/Users/me/Applications/Tim 2.app/Contents/MacOS/Harness', true],
+    ['darwin', '/Applications/Timer.app/Contents/MacOS/Timer', false],
     ['darwin', '/Users/me/.local/bin/harness logout', false],
     ['win32', '"C:\\Program Files\\Harness\\harness-desktop.exe"', true],
     ['win32', 'C:\\Users\\me\\.harness\\bin\\harness.exe logout', false],

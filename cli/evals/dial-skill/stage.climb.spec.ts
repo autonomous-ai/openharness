@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { HOOK_FILES, readState, stageBest, stopAnswers } from './lib/climbFlows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
@@ -35,6 +35,20 @@ function staging(text?: string): Staged {
 const skillFile = (st: Staged): string => readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')
 
 describe('a given skill text', () => {
+  // The kit's setup clears the engine variables, so a Claude stage gets a throwaway session profile of its own.
+  let profile: string
+
+  beforeEach(() => {
+    profile = realpathSync(mkdtempSync(join(tmpdir(), 'stage-climb-profile-')))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', profile)
+  })
+
+  afterEach(() => {
+    for (const st of staged.splice(0)) unstage(st)
+    vi.unstubAllEnvs()
+    rmSync(profile, { recursive: true, force: true })
+  })
+
   it('stages a given text as written, for claude', () => {
     const st = staging(TEXT)
     expect(skillFile(st)).toBe(TEXT)

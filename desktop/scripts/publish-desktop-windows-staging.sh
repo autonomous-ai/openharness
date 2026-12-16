@@ -61,7 +61,8 @@ for i in 0 1; do
     echo "error: the $arch zip must be named $name, not $(basename "$zip")" >&2
     exit 1
   }
-  python3 "$REPO/desktop/scripts/check-windows-zip.py" "$zip" "$VERSION"
+  # Tim's shape on Tim's keys: a staging build's updater reads only tim-windows-* and installs only Tim.exe.
+  python3 "$REPO/desktop/scripts/check-windows-zip.py" "$zip" "$VERSION" Tim
   object="${STAGING_PREFIX}/desktop/${VERSION}/${name}"
   url="${CDN_ASSET_BASE_URL%/}/${object}"
   size="$(wc -c < "$zip" | tr -d ' ')"
@@ -69,7 +70,7 @@ for i in 0 1; do
   OBJECTS+=("$object")
   SIZES+=("$size")
   HASHES+=("$hash")
-  node "$REPO/cli/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "desktop-windows-${arch}" "$VERSION" "$url" "$hash" "$size"
+  node "$REPO/cli/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "tim-windows-${arch}" "$VERSION" "$url" "$hash" "$size"
 done
 
 # harness-install.exe: one x64 program for every PC, built for the staging manifest (installer spec §2.4).
@@ -84,7 +85,7 @@ ZIPS+=("$INSTALLER")
 OBJECTS+=("${STAGING_PREFIX}/desktop/${VERSION}/harness-install.exe")
 SIZES+=("$(wc -c < "$INSTALLER" | tr -d ' ')")
 HASHES+=("$(sha256_of "$INSTALLER")")
-node "$REPO/cli/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" desktop-windows-installer "$VERSION" \
+node "$REPO/cli/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" tim-windows-installer "$VERSION" \
   "${CDN_ASSET_BASE_URL%/}/${OBJECTS[2]}" "${HASHES[2]}" "${SIZES[2]}"
 
 if [ "$DRY_RUN" = 1 ]; then
