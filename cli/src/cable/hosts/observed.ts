@@ -459,6 +459,9 @@ interface Entry {
   begun: number
   /** `begun` at its latest session-start: a kept stop's place is taken again by a session started there after it. */
   startSeq?: number
+  /** The starts heard (ObservedSource.begins) by the latest look that saw its process run with its generation: a session
+   *  started under its place after them came after its stop, should it die before the next look. */
+  seenSeq?: number
   /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
   heard: number
   /** The prompts its hook asked (asked), the same one again too: a new one brings back a wait the dial's ✕ hid. Not
@@ -513,7 +516,8 @@ function running({ pid, generation }: ServedClient | RanIn, table: ReadonlyMap<n
   return generation === undefined || now === undefined || now === generation
 }
 
-/** An outside agent kept unlisted for its stop mid-turn, the place that outlived it, and the starts heard by then. */
+/** An outside agent kept unlisted for its stop mid-turn, the place that outlived it, and the starts heard by the last
+ *  look that saw it run (Entry.seenSeq). */
 interface Stop {
   entry: Entry
   place: RanIn
@@ -2819,12 +2823,14 @@ export class ObservedSource implements HostSource {
     let changed = false
     for (const [id, e, pid, outer, clients] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
-      // Its process's generation, and the place it runs in, noted at the first look that sees one.
+      // Its process's generation, and the place it runs in, noted at the first look that sees one; the starts heard, at
+      // each look that sees it run.
       const gen = table.get(e.pid)?.generation
       if (gen && e.generation === undefined) {
         e.generation = gen
         if (e.agent.engine === 'claude' || e.agent.engine === 'codex') e.place = enginePlace(e.pid, table, e.agent.engine)
       }
+      if (gen && gen === e.generation) e.seenSeq = this.begins
       let gone: boolean
       // Its process's end seen in the table: only such an end may be a stop mid-turn.
       let dead = false
@@ -2835,7 +2841,8 @@ export class ObservedSource implements HostSource {
       else gone = !this.deps.alive(e.pid) || now - e.agent.lastActivityAt >= NO_GENERATION_TTL_MS
       if (gone) {
         // Judged by the table its death was seen in, before its Stop held is dropped with it.
-        if (dead && this.diedMidTurn(e, table)) died.push({ entry: e, place: e.place!, seq: this.begins })
+        // seenSeq is noted at the look that noted its place.
+        if (dead && this.diedMidTurn(e, table)) died.push({ entry: e, place: e.place!, seq: e.seenSeq! })
         this.remove(e)
         changed = true
       } else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
@@ -2856,20 +2863,25 @@ export class ObservedSource implements HostSource {
    * it), and its owner's record did not read it over (checkWorking): it works or waits on a prompt. Only Claude Code and
    * Codex have a place; one with no transcript to read last, or no read to ask, is no stop. Nor is a Codex session its
    * daemon serves, or may serve while its ask runs (servedBy): the process judged is the daemon, whose parents are the
-   * first TUI's, any of its sessions' place.
+   * first TUI's, any of its sessions' place. Nor is one whose place a session took since a look last saw it run: the
+   * person went on in that shell between its death and the look that sees it.
    */
   private diedMidTurn(e: Entry, table: ReadonlyMap<number, PlaceRow>): boolean {
     const { state } = e.agent
     return this.deps.turnOpen !== undefined && e.turnUnderWay === true && e.heldStop === undefined
       && (state === 'working' || state === 'needs-you') && e.transcriptPath !== undefined && !this.servedBy(e)
-      && e.place !== undefined && running(e.place, table)
+      && e.place !== undefined && running(e.place, table) && !this.takenSince(e.place, e.seenSeq!, table)
+  }
+
+  /** Whether a session started under [place] once [seq] starts were heard (Entry.startSeq): the place is taken again. */
+  private takenSince(place: RanIn, seq: number, table: ReadonlyMap<number, PlaceRow>): boolean {
+    return [...this.entries.values()].some((e) => e.startSeq !== undefined && e.startSeq > seq && underPlace(e.pid, table, place))
   }
 
   /** Each kept stop whose place closed, or was taken again by a session started under it since the stop, is over. */
   private closeStops(table: ReadonlyMap<number, PlaceRow>): void {
-    const started = [...this.entries.values()].filter((e) => e.startSeq !== undefined)
     for (const [id, { place, seq }] of this.stops) {
-      if (running(place, table) && !started.some((e) => e.startSeq! > seq && underPlace(e.pid, table, place))) continue
+      if (running(place, table) && !this.takenSince(place, seq, table)) continue
       this.stops.delete(id)
       this.deps.stopClosed?.(id)
     }
