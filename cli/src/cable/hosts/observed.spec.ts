@@ -10368,6 +10368,25 @@ describe('ObservedSource and the approved command\'s process', () => {
     expect(w.src.waitingOn(w.agent().id)).toBe(RAN.posix)
   })
 
+  // Parallel subagents: one session asks again while its earlier prompt still waits, and the person may answer either.
+  it.each([
+    ['in the same words', [RAN.posix]],
+    ['after another command', ['npm test', RAN.posix]],
+  ])('a prompt asked while another still waits (%s) is not cleared by process; its transcript clears it', async (_, again) => {
+    const w = await waiting()
+    for (const command of again) {
+      w.clock.t += 1_000
+      w.src.ingest(asked({ summary: askedSummary('Bash', { command }) }))
+    }
+    // The first prompt's approved command, started after the last prompt: it cannot be told from the last one's.
+    w.table.push({ ...approved(w), started: sec(w.clock.t) + 1_000 })
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    w.stamps.set('/t/s.jsonl', w.clock.t + 1)
+    await w.check()
+    expect(w.agent().state).toBe('working')
+  })
+
   it('a session that comes to its process while the table is read stops the clear', async () => {
     const w = await waiting()
     const release = holdRead(w, approved(w))
