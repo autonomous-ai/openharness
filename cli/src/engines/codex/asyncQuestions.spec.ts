@@ -168,6 +168,15 @@ describe('a question queued while Codex works (#5520)', () => {
     expect(readQueued(capture.replace('· Running hook\n', '· Running hooks\n'))).toEqual(line())
   })
 
+  it('reads a view whose footer shows none of its own segments as the queued view, never a stopping question too', () => {
+    // A pane too narrow for the footer's other hints: the view is still the one under the queued header.
+    const capture = bare('opened-0.175.0-100x30').replace('  enter submit   ⌃] skip   ⇧→ main prompt', '  enter submit')
+    expect(readQueued(capture)).toEqual(view(DB, null, [], null))
+    expect(isQueuedView(capture)).toBe(true)
+    expect(questionPane(capture)).toBeNull()
+    expect(screen.inspect(capture).question).toBeNull()
+  })
+
   it('reads nothing when the working line is gone: a layout no capture shows fails closed', () => {
     const capture = plain('queued-0.175.0-100x30').split('\n').filter((row) => !row.includes('Working (')).join('\n')
     expect(readQueued(capture)).toBeUndefined()

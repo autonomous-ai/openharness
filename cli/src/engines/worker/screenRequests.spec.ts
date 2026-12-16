@@ -119,4 +119,10 @@ describe('a queued question in a screen reading (#5520)', () => {
       { line: null, message: false, view: null, submitted: [] },
     ]) expect(screenReading(reading(queued))).toBe(false)
   })
+  it('refuses an opened view beside a stopping question: one pane is never both', () => {
+    const question = { kind: 'question', question: view.title, rows: [{ number: '1', label: 'Postgres', checked: false }], multi: false, typeRow: null }
+    const asked = { ...answer, question, messageHold: 'question_open' }
+    expect(screenReading({ ...asked, queued: line })).toBe(true)
+    expect(screenReading({ ...asked, queued: { ...line, line: null, view } })).toBe(false)
+  })
 })
