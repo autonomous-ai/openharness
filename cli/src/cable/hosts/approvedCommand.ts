@@ -7,7 +7,7 @@
  * Linux and Windows), and any other line, a wrapper an engine update changed among them, gives nothing: the card then
  * clears by the transcript, as before. The match is the hook's own summary computed again from the command read here.
  */
-import { askedSummary, MAX_SUMMARY_BYTES } from '../../deviceClaude/asked.js'
+import { askedSummary, MAX_SUMMARY_BYTES } from '../../lib/askedSummary.js'
 import { programName } from '../../lib/processTable.js'
 
 /** A process table row's two readings of its command line: as printed, and on Windows as the PTY host splits it. */

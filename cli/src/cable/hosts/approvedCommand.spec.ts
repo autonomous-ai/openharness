@@ -3,7 +3,7 @@
  * ran, any other line gives nothing, and only a whole summary equal to the prompt's approves it.
  */
 import { describe, expect, it } from 'vitest'
-import { askedSummary } from '../../deviceClaude/asked.js'
+import { askedSummary } from '../../lib/askedSummary.js'
 import { approvedCommand, approves, hasCapturedForm, wholeSummary } from './approvedCommand.js'
 import {
   argv, child, CODEX_LINUX, CODEX_MAC, CODEX_WIN, GIT_BASH, LINUX, line, MAC, NAMES, RAN, type CapturedName,
