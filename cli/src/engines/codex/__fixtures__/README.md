@@ -9,6 +9,9 @@ the stub's own.
 
 - `async-question-<state>-0.175.0-100x30.txt`, `-80x24.txt`: codex-cli 0.175.0 (`codex --no-daemon`), the pane captured
   with its escapes after each step; the reader strips them.
+- `async-question-queued-two-in-one-call-background-terminal-*-0.175.0-80x24.txt`: codex-cli 0.175.0 under Harness,
+  the same stub running `sleep` while its two questions wait, the pane captured as text, with no escapes: the working
+  line ends `· 1 background terminal running · /ps to …`, cut at the pane's edge.
 - `async-question-<state>-0.174.0-100x30.txt`: codex-cli 0.174.0 from npm, the same stub and steps (scenarios
   `twoInOne` and `one`).
 - `async-question-hook-{pre,post}-*-0.175.0.json`: one PreToolUse or PostToolUse stdin each, as Codex 0.175.0 passed it

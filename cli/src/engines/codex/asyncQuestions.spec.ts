@@ -92,6 +92,9 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'queued-two-in-one-call-0.174.0-100x30': line(),
   'queued-two-in-one-call-0.175.0-100x30': line(),
   'queued-two-in-one-call-0.175.0-80x24': line(),
+  // Codex runs a command: its working line ends `· 1 background terminal running · /ps to …`, cut at the pane's edge.
+  'queued-two-in-one-call-background-terminal-0.175.0-80x24': line(),
+  'queued-two-in-one-call-background-terminal-minutes-0.175.0-80x24': line(),
   'queued-two-in-one-call-0.174.0-windows-100x30': line(),
   // Its working line ends `· Running hook`.
   'queued-two-in-one-call-0.175.0-windows-100x30': line(),
@@ -159,9 +162,10 @@ describe('a question queued while Codex works (#5520)', () => {
 
   it.each(CAPTURES)('%s keeps the composer and dialog readings it had before the queued reader', (name) => {
     // Recorded on the base before any change: no dialog, and the composer `absent` under the opened view alone
-    // (COMPOSER_ABSENT).
+    // (COMPOSER_ABSENT). The composer is read by its bold, so a capture saved as text, with no escapes, has none to
+    // read: the background-terminal ones.
     const capture = fixture(name)
-    expect(composerState(capture)).toBe(COMPOSER_ABSENT.has(name) ? 'absent' : 'ready')
+    if (capture.includes('\x1b')) expect(composerState(capture)).toBe(COMPOSER_ABSENT.has(name) ? 'absent' : 'ready')
     expect(paneModal(capture)).toBeNull()
   })
 
@@ -182,6 +186,19 @@ describe('a question queued while Codex works (#5520)', () => {
     const capture = plain('queued-two-in-one-call-0.175.0-windows-100x30')
     expect(capture).toContain('to interrupt) · Running hook\n')
     expect(readQueued(capture.replace('· Running hook\n', '· Running hooks\n'))).toEqual(line())
+  })
+
+  it.each([
+    '· 1 background terminal running · /ps to view · /stop to close',
+    '· 2 background terminals running · /ps to view · /stop to close',
+    '· 1 background terminal running · /ps to vie…',
+    '· 1 backgr…',
+    '·…',
+    '…',
+  ])('reads the working line with Codex\'s status after it, whole or cut: %s', (status) => {
+    const capture = bare('queued-0.175.0-100x30')
+    expect(capture).toContain('esc to interrupt)\n')
+    expect(readQueued(capture.replace('esc to interrupt)\n', `esc to interrupt) ${status}\n`))).toEqual(line())
   })
 
   it('reads a view whose footer shows none of its own segments as the queued view, never a stopping question too', () => {
