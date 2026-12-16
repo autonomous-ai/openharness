@@ -10,6 +10,7 @@ describe('terminalActivity', () => {
     // Codex's status after the `)`: a hook still running (Windows), a command running, cut at the pane's edge (#5520).
     ['codex', '• Working (0s • esc to interrupt) · Running hook', 'Working'],
     ['codex', '• Working (45s • esc to interrupt) · 1 background terminal running · /ps to vie…', 'Working'],
+    ['codex', '• Working (45s • esc to interrupt)…', 'Working'],
     ['claude', '✻ Coalescing… (1m 7s · ↓ 2.2k tokens)', 'Coalescing...'],
     ['claude', '\x1b[33m✳ Boogieing...\x1b[0m', 'Boogieing...'],
     ['claude', '✢ Crunching…', 'Crunching...'],

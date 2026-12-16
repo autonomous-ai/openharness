@@ -188,17 +188,19 @@ describe('a question queued while Codex works (#5520)', () => {
     expect(readQueued(capture.replace('· Running hook\n', '· Running hooks\n'))).toEqual(line())
   })
 
+  // Cut at the pane's edge anywhere: one column wider than the working line, Codex draws `)…`.
   it.each([
-    '· 1 background terminal running · /ps to view · /stop to close',
-    '· 2 background terminals running · /ps to view · /stop to close',
-    '· 1 background terminal running · /ps to vie…',
-    '· 1 backgr…',
-    '·…',
+    ' · 1 background terminal running · /ps to view · /stop to close',
+    ' · 2 background terminals running · /ps to view · /stop to close',
+    ' · 1 background terminal running · /ps to vie…',
+    ' · 1 backgr…',
+    ' ·…',
+    ' …',
     '…',
-  ])('reads the working line with Codex\'s status after it, whole or cut: %s', (status) => {
+  ])('reads the working line with Codex\'s status after it, whole or cut: `)%s`', (status) => {
     const capture = bare('queued-0.175.0-100x30')
     expect(capture).toContain('esc to interrupt)\n')
-    expect(readQueued(capture.replace('esc to interrupt)\n', `esc to interrupt) ${status}\n`))).toEqual(line())
+    expect(readQueued(capture.replace('esc to interrupt)\n', `esc to interrupt)${status}\n`))).toEqual(line())
   })
 
   it('reads a view whose footer shows none of its own segments as the queued view, never a stopping question too', () => {
