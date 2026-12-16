@@ -127,7 +127,9 @@ void main() {
     expect(find.text('on studio-mac'), findsOneWidget);
   });
 
-  testWidgets('a device nobody confirmed elsewhere says nothing of it', (tester) async {
+  testWidgets('a device nobody confirmed elsewhere says nothing of it', (
+    tester,
+  ) async {
     final notifier = DevicesApp();
     addTearDown(notifier.dispose);
     await pump(tester, notifier, app());

@@ -56,20 +56,16 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
-  testWidgets(
-    'Android composes with suggestions on and rewrites nothing with '
-    'autocorrection off',
-    (tester) async {
-      final config = await attachedConfig(tester);
+  testWidgets('Android composes with suggestions on and rewrites nothing with '
+      'autocorrection off', (tester) async {
+    final config = await attachedConfig(tester);
 
-      // `enableSuggestions: false` reaches Android as
-      // TYPE_TEXT_FLAG_NO_SUGGESTIONS, which takes the composing region — and
-      // with it Telex — away entirely.
-      expect(config['enableSuggestions'], isTrue);
-      expect(config['autocorrect'], isFalse);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+    // `enableSuggestions: false` reaches Android as
+    // TYPE_TEXT_FLAG_NO_SUGGESTIONS, which takes the composing region — and
+    // with it Telex — away entirely.
+    expect(config['enableSuggestions'], isTrue);
+    expect(config['autocorrect'], isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets(
     'a desktop keyboard composes through marked text and keeps the strict '
@@ -83,18 +79,22 @@ void main() {
     variant: TargetPlatformVariant.desktop(),
   );
 
-  testWidgets(
-    'quotes and dashes stay straight on every platform',
-    (tester) async {
-      final config = await attachedConfig(tester);
+  testWidgets('quotes and dashes stay straight on every platform', (
+    tester,
+  ) async {
+    final config = await attachedConfig(tester);
 
-      // `"` and `--flag` are syntax at a prompt. Both of these default to
-      // enabled, and iOS acts on them the moment autocorrect goes on.
-      expect(config['smartDashesType'], SmartDashesType.disabled.index.toString());
-      expect(config['smartQuotesType'], SmartQuotesType.disabled.index.toString());
-    },
-    variant: TargetPlatformVariant.all(),
-  );
+    // `"` and `--flag` are syntax at a prompt. Both of these default to
+    // enabled, and iOS acts on them the moment autocorrect goes on.
+    expect(
+      config['smartDashesType'],
+      SmartDashesType.disabled.index.toString(),
+    );
+    expect(
+      config['smartQuotesType'],
+      SmartQuotesType.disabled.index.toString(),
+    );
+  }, variant: TargetPlatformVariant.all());
 
   testWidgets(
     'Return submits once, and the newline iOS appends after it is not typed '
@@ -239,112 +239,105 @@ void main() {
     variant: TargetPlatformVariant.all(),
   );
 
-  testWidgets(
-    'an undeclared content type is refused before Dart sees it',
-    (tester) async {
-      final config = await attachedConfig(tester);
+  testWidgets('an undeclared content type is refused before Dart sees it', (
+    tester,
+  ) async {
+    final config = await attachedConfig(tester);
 
-      // Empty is Flutter's default, and it is what makes Gboard answer a
-      // clipboard image with "the current app does not allow pasting images
-      // here" — in the keyboard, with nothing reaching `insertContent` at all.
-      expect(config['contentCommitMimeTypes'], isEmpty);
-    },
-    variant: TargetPlatformVariant.all(),
-  );
+    // Empty is Flutter's default, and it is what makes Gboard answer a
+    // clipboard image with "the current app does not allow pasting images
+    // here" — in the keyboard, with nothing reaching `insertContent` at all.
+    expect(config['contentCommitMimeTypes'], isEmpty);
+  }, variant: TargetPlatformVariant.all());
 
-  testWidgets(
-    'a declared type is offered and its bytes reach the host',
-    (tester) async {
-      KeyboardInsertedContent? received;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SizedBox(
-              width: 400,
-              height: 320,
-              child: TerminalView(
-                newTerminal(),
-                autofocus: true,
-                allowedMimeTypes: const ['image/png'],
-                onContentInserted: (content) => received = content,
-              ),
+  testWidgets('a declared type is offered and its bytes reach the host', (
+    tester,
+  ) async {
+    KeyboardInsertedContent? received;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 320,
+            child: TerminalView(
+              newTerminal(),
+              autofocus: true,
+              allowedMimeTypes: const ['image/png'],
+              onContentInserted: (content) => received = content,
             ),
           ),
         ),
-      );
-      await tester.pump();
+      ),
+    );
+    await tester.pump();
 
-      expect(
-        tester.testTextInput.setClientArgs!['contentCommitMimeTypes'],
-        ['image/png'],
-      );
+    expect(tester.testTextInput.setClientArgs!['contentCommitMimeTypes'], [
+      'image/png',
+    ]);
 
-      // What the engine sends once the keyboard hands an image over. Delivered
-      // on the platform channel rather than through `testTextInput`, which has
-      // no helper for content.
-      final bytes = <int>[137, 80, 78, 71];
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'flutter/textinput',
-        const JSONMethodCodec().encodeMethodCall(
-          MethodCall('TextInputClient.performAction', <Object?>[
-            -1,
-            'TextInputAction.commitContent',
-            <String, dynamic>{
-              'mimeType': 'image/png',
-              'data': bytes,
-              'uri': 'content://clip/1',
-            },
-          ]),
+    // What the engine sends once the keyboard hands an image over. Delivered
+    // on the platform channel rather than through `testTextInput`, which has
+    // no helper for content.
+    final bytes = <int>[137, 80, 78, 71];
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'flutter/textinput',
+      const JSONMethodCodec().encodeMethodCall(
+        MethodCall('TextInputClient.performAction', <Object?>[
+          -1,
+          'TextInputAction.commitContent',
+          <String, dynamic>{
+            'mimeType': 'image/png',
+            'data': bytes,
+            'uri': 'content://clip/1',
+          },
+        ]),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+
+    expect(received?.mimeType, 'image/png');
+    expect(received?.data, bytes);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets("the keyboard's own dictation lands as what was finally heard", (
+    tester,
+  ) async {
+    final terminal = newTerminal();
+    final outbound = <String>[];
+    terminal.onOutput = outbound.add;
+    await pumpTerminal(tester, terminal);
+
+    // Voice input on the phone IS the keyboard's mic. Dictation streams its
+    // guesses into the buffer and then rewrites them — here the capital, the
+    // accents and the question it first misheard — with no composing range
+    // to hold any of it back from the pty.
+    for (final guess in const [
+      'hom nay',
+      'hom nay la thu may',
+      'Hôm nay là thứ mấy?',
+    ]) {
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: guess,
+          selection: TextSelection.collapsed(offset: guess.length),
         ),
-        (_) {},
       );
       await tester.pump();
+    }
 
-      expect(received?.mimeType, 'image/png');
-      expect(received?.data, bytes);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
-
-  testWidgets(
-    "the keyboard's own dictation lands as what was finally heard",
-    (tester) async {
-      final terminal = newTerminal();
-      final outbound = <String>[];
-      terminal.onOutput = outbound.add;
-      await pumpTerminal(tester, terminal);
-
-      // Voice input on the phone IS the keyboard's mic. Dictation streams its
-      // guesses into the buffer and then rewrites them — here the capital, the
-      // accents and the question it first misheard — with no composing range
-      // to hold any of it back from the pty.
-      for (final guess in const [
-        'hom nay',
-        'hom nay la thu may',
-        'Hôm nay là thứ mấy?',
-      ]) {
-        tester.testTextInput.updateEditingValue(
-          TextEditingValue(
-            text: guess,
-            selection: TextSelection.collapsed(offset: guess.length),
-          ),
-        );
-        await tester.pump();
+    // The prompt sees every revision as rubbing out and retyping, so what it
+    // ends up holding is the line a readline-style editor would.
+    final line = <int>[];
+    for (final chunk in outbound) {
+      // DEL — the keytab's plain Backspace, one per rune rubbed out.
+      if (chunk == '\x7f') {
+        line.removeLast();
+      } else {
+        line.addAll(chunk.runes);
       }
-
-      // The prompt sees every revision as rubbing out and retyping, so what it
-      // ends up holding is the line a readline-style editor would.
-      final line = <int>[];
-      for (final chunk in outbound) {
-        // DEL — the keytab's plain Backspace, one per rune rubbed out.
-        if (chunk == '\x7f') {
-          line.removeLast();
-        } else {
-          line.addAll(chunk.runes);
-        }
-      }
-      expect(String.fromCharCodes(line), 'Hôm nay là thứ mấy?');
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+    }
+    expect(String.fromCharCodes(line), 'Hôm nay là thứ mấy?');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

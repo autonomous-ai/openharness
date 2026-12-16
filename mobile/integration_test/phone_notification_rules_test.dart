@@ -41,7 +41,6 @@ void main() {
     );
     await plugin.cancelAll();
 
-
     final agents = AgentAnnouncer(
       system: notices,
       chime: () async {},

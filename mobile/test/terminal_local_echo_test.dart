@@ -38,8 +38,9 @@ void main() {
     return (terminal: terminal, sent: sent, keyboard: _Keyboard(tester));
   }
 
-  String drawn(WidgetTester tester) =>
-      tester.state<TerminalViewState>(find.byType(TerminalView)).debugPredictedText;
+  String drawn(WidgetTester tester) => tester
+      .state<TerminalViewState>(find.byType(TerminalView))
+      .debugPredictedText;
 
   /// The machine echoing [text] back, as a terminal does: written at the cursor.
   Future<void> echo(WidgetTester tester, Terminal terminal, String text) async {
@@ -271,19 +272,20 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
     });
 
-    testWidgets('a wide character deleted puts the input point two cells back', (
-      tester,
-    ) async {
-      final t = await echoing(tester);
-      await t.keyboard.type('中');
-      await echo(tester, t.terminal, '中');
-      await t.keyboard.backspace();
-      await echo(tester, t.terminal, '\b\b  \b\b');
-      await t.keyboard.type('c');
-      expect(drawn(tester), 'c');
-      await echo(tester, t.terminal, 'c');
-      expect(drawn(tester), '');
-    });
+    testWidgets(
+      'a wide character deleted puts the input point two cells back',
+      (tester) async {
+        final t = await echoing(tester);
+        await t.keyboard.type('中');
+        await echo(tester, t.terminal, '中');
+        await t.keyboard.backspace();
+        await echo(tester, t.terminal, '\b\b  \b\b');
+        await t.keyboard.type('c');
+        expect(drawn(tester), 'c');
+        await echo(tester, t.terminal, 'c');
+        expect(drawn(tester), '');
+      },
+    );
 
     testWidgets('a word retyped right after its deletes is never drawn ahead', (
       tester,

@@ -83,9 +83,7 @@ AppNotifier pagerApp(
     authSession: session,
     configStore: null,
     connectionForTest: (_) => conn,
-    paneLayoutStore: storage == null
-        ? null
-        : PaneLayoutStore(storage: storage),
+    paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
     viewer: ViewerServices(
       config: AppConfig.dev,
       session: session,

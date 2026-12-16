@@ -406,7 +406,9 @@ class _DevicesPageState extends State<DevicesPage> {
                       key: const Key('account-devices-error'),
                       // Amber when the person has something to act on (another account, a list that moved):
                       // the same severity as the desktop. A failure is red.
-                      style: tty.style(color: _errorWarns ? tty.yellow : tty.red),
+                      style: tty.style(
+                        color: _errorWarns ? tty.yellow : tty.red,
+                      ),
                     ),
                   ],
                   if (listing != null && _unused(listing).isNotEmpty) ...[
@@ -417,12 +419,14 @@ class _DevicesPageState extends State<DevicesPage> {
                           key: const Key('account-devices-unused'),
                           title:
                               '${_unused(listing).length} app${_unused(listing).length == 1 ? '' : 's'} not used in 90 days',
-                          detail: 'Most likely a browser whose data was cleared.',
+                          detail:
+                              'Most likely a browser whose data was cleared.',
                           value: _removingUnused ? 'Removing…' : 'Remove',
                           destructive: true,
                           onTap: _removingUnused
                               ? null
-                              : () => unawaited(_removeUnused(_unused(listing))),
+                              : () =>
+                                    unawaited(_removeUnused(_unused(listing))),
                         ),
                       ],
                     ),

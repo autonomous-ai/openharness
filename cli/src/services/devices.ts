@@ -341,8 +341,8 @@ const ATTACH_ECHO_MS = 2_000
 const FAILED_KEPT = 64
 /** herdr's panes with no session whose shell is asked or known at once (placeInHerdr): a bound on what one herdr costs. */
 const HERDR_SHELLS_MAX = 16
-/** The person is with an agent whose own prompt, or a Harness agent's turn, began at most this long ago: the usage counts'
- *  own edge (docs/plans/2026-11-26-needs-you-right-design.md, Part 2). */
+/** The person is with an outside agent whose own prompt came at most this long ago: read for its ordinary turn end alone
+ *  (rule:present), never for a need (Ken, 2026-12-15, #5489). */
 const PRESENT_MS = 120_000
 /** The outside agents whose person's last prompt is kept: a bound on the ids hooks name, as a session a Harness agent
  *  holds is on no outside row and never goes as it leaves. */
@@ -1872,7 +1872,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   type Reading = { input?: number; cached?: number; output?: number } | null
   /** Each agent's reading from when its turn started, until the turn ends. */
   const starts = new Map<string, Promise<Reading>>()
-  /** When each agent's turn began (the first `processing`), for the summary's duration and whether the person is with it. */
+  /** When each agent's turn began (the first `processing`), for the summary's duration. */
   const began = new Map<string, number>()
   /** The turn that just ended, kept for the `summary` that follows its `done`. */
   const ended = new Map<string, { durationS: number | null; stats: TierInput['stats'] }>()
@@ -1901,25 +1901,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── whether the person is with an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) ────────────
   //
-  // Read from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
+  // Read for an outside agent's ordinary turn end alone (rule:present), never for a need (Ken, 2026-12-15, #5489). Read
+  // from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
   /** Each outside agent's last prompt by the person, or by the dial for them, on the monotonic clock, oldest first. */
   const prompted = new Map<string, number>()
-  /** At most PRESENT_MS before [now], and not after it: a wall clock set back since reads not present. */
+  /** At most PRESENT_MS before [now], and not after it. */
   const recent = (at: number | undefined, now: number): boolean => at !== undefined && at <= now && now - at <= PRESENT_MS
   /** The person prompted it lately, its own app is known and is the one in front, and the dial that moved last shows it:
    *  of five agents in one app, only the one the person is on. */
   const outsidePresent = ({ agent }: HostEntry): boolean => recent(prompted.get(agent.id), monotonic())
     && !agent.appPending && agent.app !== UNKNOWN_APP && cableHost.latestFront() === agent.app
     && cableHost.shownAgentId() === agent.id
-  /** Its turn began lately and its tile is on the window in front: who started that turn only the core knows. Not from a
-   *  yes to its stop until its continuation ends (Part 5, nudgeHolds). [at]: that turn's start, the one under way's unless
-   *  given (presentAtStop). */
-  const harnessPresent = (agentId: string, at = began.get(agentId)): boolean =>
-    !nudgeHolds(agentId) && recent(at, Date.now()) && alreadyOnScreen(agentId)
-  /** Whether the person is with that agent now, whose outside row is [entry]. An id no outside row holds takes the Harness
-   *  rule, so a caller no list holds, with no turn and no tile, never is. */
-  const presentIn = (entry: HostEntry | undefined, agentId: string): boolean =>
-    entry ? outsidePresent(entry) : harnessPresent(agentId)
 
   // ── whether an agent rang the dial in this turn (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────
   //
@@ -1993,15 +1985,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   //
   // A yes holds that agent's next one back until the person's next prompt to it (an outside agent's prompt by the person
   // or the dial, never a relayed one), it leaves, or NUDGE_ONCE_MS: an engine or version that does not set
-  // `stop_hook_active` on the continuation is still stopped once. A Harness agent reads as away from the yes until its
-  // continuation ends: `began` alone cannot tell, as the continuation's first card starts a new one, and who started a
-  // Harness agent's turn only the core knows. Its continuation's cards are told by phase: `asked` at the yes, `continuing`
-  // from its next card, `over` at that one's end, when the once rule alone still holds. The phase is bounded as the
-  // outside hold is (observed.ts holdOn): a block the engine never took (its hook killed at its timeout) starts no
-  // continuation, so `asked` is over with no card CONTINUE_QUIET_MS after the yes, or after a done heard since (Codex ends
-  // its turn after its Stop hook), and no continuation lasts past CONTINUE_MAX_MS from the yes. Whether the person is with
-  // a Harness agent at its stop is read from its turn under way, or from the one just ended: Claude Code's reader ends the
-  // turn at end_turn, before its Stop hook runs, and the report comes after that done (lastBegan).
+  // `stop_hook_active` on the continuation is still stopped once. A Harness agent's continuation is told by phase, for its
+  // rang count (rangInContinuation): `asked` at the yes, `continuing` from its next card, `over` at that one's end, when
+  // the once rule alone still holds. The phase is bounded as the outside hold is (observed.ts holdOn): a block the engine
+  // never took (its hook killed at its timeout) starts no continuation, so `asked` is over with no card CONTINUE_QUIET_MS
+  // after the yes, or after a done heard since (Codex ends its turn after its Stop hook), and no continuation lasts past
+  // CONTINUE_MAX_MS from the yes.
   /** At most this many agents, the oldest out first. */
   const NUDGED_MAX = 64
   /** How long a yes holds the next one back with no prompt of the person's. */
@@ -2027,7 +2016,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** The person's next prompt to it, or it left: its next ask may get a yes. */
   const clearNudged = (agentId: string): void => { nudgedAgents.delete(agentId) }
-  /** From a yes until its Harness continuation ends: the person reads as away. */
+  /** From a yes until its Harness continuation ends: a notice it rings then is that yes's ring. */
   const nudgeHolds = (agentId: string): boolean => {
     const phase = nudgeOf(agentId)?.phase
     return phase === 'asked' || phase === 'continuing'
@@ -2037,7 +2026,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const entry = nudgeOf(agentId)
     if (entry?.phase === 'asked' && !outside(agentId)) entry.phase = 'continuing'
   }
-  /** Its continuation's end: the person reads as before from here. Still asked, it is the stop's own done: the
+  /** Its continuation's end: a notice from here is no longer that yes's ring. Still asked, it is the stop's own done: the
    *  continuation's first card may still come. */
   const nudgeOver = (agentId: string): void => {
     const entry = nudgeOf(agentId)
@@ -2050,18 +2039,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!entry?.counts || !nudgeHolds(agentId)) return undefined
     entry.counts = false
     return entry.engine
-  }
-  /** The start of each Harness agent's turn that ended, from its done until its next turn's first card or it leaves. */
-  const lastBegan = new Map<string, number>()
-  const noteEnded = (agentId: string, at: number): void => {
-    lastBegan.delete(agentId)
-    lastBegan.set(agentId, at)
-    if (lastBegan.size > NUDGED_MAX) lastBegan.delete(lastBegan.keys().next().value as string)
-  }
-  /** Whether the person is with the agent that stopped. */
-  const presentAtStop = (agentId: string): boolean => {
-    const entry = outside(agentId)
-    return entry ? outsidePresent(entry) : harnessPresent(agentId, began.get(agentId) ?? lastBegan.get(agentId))
   }
 
   /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. */
@@ -2088,7 +2065,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       else latestUpdate.delete(event.agentId)
       if (!began.has(event.agentId)) {
         began.set(event.agentId, Date.now())
-        lastBegan.delete(event.agentId)
         // A Harness agent's turn marks: an outside agent's are its prompts (port.observed).
         if (!outside(event.agentId)) {
           clearRang(event.agentId)
@@ -2102,8 +2078,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const fields = stats.take(event.agentId)
       const at = began.get(event.agentId)
       if (!event.subagent) nudgeOver(event.agentId)
-      // Its Stop hook's report comes after this done (presentAtStop).
-      if (at !== undefined && !outside(event.agentId)) noteEnded(event.agentId, at)
       began.delete(event.agentId)
       ended.set(event.agentId, { durationS: at === undefined ? null : Math.round((Date.now() - at) / 1000),
         stats: { testsPassed: fields.testsPassed, testsFailed: fields.testsFailed, commits: fields.commits } })
@@ -2416,7 +2390,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     else void Promise.all(behind).then(() => part.call('notices', replace))
   }
   /** The agents outside a pane as the Needs you rows are read: merged once for all of them, as a dial reads them each
-   *  second, and each row asks whether the person is with its agent, where it is and its engine. */
+   *  second, and each row asks where its agent is and its engine. */
   let rowEntries: ReadonlyMap<string, HostEntry> = new Map()
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
   const needs: Needs = new Needs({
@@ -2432,7 +2406,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const entry = rowEntries.get(card.agentId)
       return entry !== undefined && entry.agent.ended !== true
     },
-    present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
     // A Harness pane takes a card's words by the core's delivery, which tells whether they reached it (#4829).
     voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
     clarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(rowEntries.get(agentId)),
@@ -2643,21 +2616,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── a second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ───────────────────────
   //
   // `harness device claude stop` and `codex stop` report each stop of a session whose dial skill is on, and whether its
-  // answer's tail asks the person something. An ask gets a yes only when the spec's four conditions hold: a dial attached,
-  // the skill on, no notice rung in this turn, the person not with the agent. The skill being on is the hook's to read,
-  // as only it knows its session's home (decision 4). A report that does not ask only releases the stop the observed
-  // source holds for it: every stop sends one, so its end need not wait out the grace (decision 18). An agent said yes to
-  // is not stopped again until the once rule ends (nudgedAgents).
-  const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
+  // answer's tail asks the person something. An ask gets a yes only when the spec's three conditions hold: a dial attached,
+  // the skill on, no notice rung in this turn; whoever is with the agent (Ken, 2026-12-15, #5489). The skill being on is
+  // the hook's to read, as only it knows its session's home (decision 4). A report that does not ask only releases the
+  // stop the observed source holds for it: every stop sends one, so its end need not wait out the grace (decision 18). An
+  // agent said yes to is not stopped again until the once rule ends (nudgedAgents).
+  const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'nudged'], log)
   /** The tally's word for each reason a no held: Clarify's turn and the once rule read as nudged, as they did. */
-  const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', present: 'present', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
+  const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
   /** Whether that agent's ask gets a second look. Each ask is counted with whether its agent rang as the answer reads it
    *  (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
   const askedYes = (engine: NudgeAsk['engine'], agentId: string): boolean => {
     const rang = rangThisTurn.has(agentId)
     // The first reason that held, read once in the answer's own order: it is both the answer and the no's count, so the
     // count changes no answer.
-    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang' : presentAtStop(agentId) ? 'present'
+    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang'
       // Clarify's turn gets none (Diego, 2026-12-01): an agent asked to ask again in its own app is not pushed to ring. By its
       // caller, as its notice: one a Harness pane holds is nudged.
       : observed?.clarifyLook(agentId) ? 'clarify' : nudgeOf(agentId) ? 'cooldown' : null
@@ -4163,7 +4136,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])

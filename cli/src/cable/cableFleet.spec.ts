@@ -183,7 +183,7 @@ describe('one dial failing', () => {
   })
 
   it('keeps its own fault when what it sends throws as it is read, and the process goes on', async () => {
-    class ThrowingLog extends DialLog { device(): void { throw new Error('the log could not be written') } }
+    class ThrowingLog extends DialLog { device(): boolean { throw new Error('the log could not be written') } }
     const f = fixture({ dropBackoffMs: 60_000 }, ThrowingLog)
     try {
       await f.start()

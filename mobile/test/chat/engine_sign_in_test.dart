@@ -20,19 +20,19 @@ class _Machine {
 
   EngineSignIn signIn({String engine = 'claude', String? folder}) =>
       EngineSignIn(
-    engine: engine,
-    folder: folder,
-    ask: (payload) async {
-      asked.add(payload);
-      return answers.length > 1 ? answers.removeAt(0) : answers.first;
-    },
-    open: (url, deliver) async {
-      opened = url;
-      this.deliver = deliver;
-    },
-    signedIn: () async => signedIn++,
-    pause: Duration.zero,
-  );
+        engine: engine,
+        folder: folder,
+        ask: (payload) async {
+          asked.add(payload);
+          return answers.length > 1 ? answers.removeAt(0) : answers.first;
+        },
+        open: (url, deliver) async {
+          opened = url;
+          this.deliver = deliver;
+        },
+        signedIn: () async => signedIn++,
+        pause: Duration.zero,
+      );
 }
 
 void main() {
@@ -80,7 +80,10 @@ void main() {
       expect(signIn.error, isNull);
       expect(signIn.done, isTrue);
       expect(machine.signedIn, 1);
-      expect(machine.asked.last['operationId'], machine.asked.first['operationId']);
+      expect(
+        machine.asked.last['operationId'],
+        machine.asked.first['operationId'],
+      );
     });
 
     test('takes the code from Claude\'s page when the machine had no localhost page', () async {
@@ -196,29 +199,33 @@ void main() {
 
   // Pixel, 2026-11-26: a new harness on a new computer showed Continue for ten seconds, then Sign in, while the
   // machine was still being asked.
-  testWidgets('offers neither Sign in nor Continue while the machine is still asked', (
-    tester,
-  ) async {
-    setPhone(tester, largePhone);
-    await tester.pumpWidget(
-      phoneApp(
-        Scaffold(
-          body: EngineSignInPanel(
-            signIn: _Machine([
-              {'ok': true, 'state': 'done'},
-            ]).signIn(),
-            setup: true,
-            checking: true,
-            engineName: 'Claude Code',
-            machineName: 'Harness-BD19',
+  testWidgets(
+    'offers neither Sign in nor Continue while the machine is still asked',
+    (tester) async {
+      setPhone(tester, largePhone);
+      await tester.pumpWidget(
+        phoneApp(
+          Scaffold(
+            body: EngineSignInPanel(
+              signIn: _Machine([
+                {'ok': true, 'state': 'done'},
+              ]).signIn(),
+              setup: true,
+              checking: true,
+              engineName: 'Claude Code',
+              machineName: 'Harness-BD19',
+            ),
           ),
         ),
-      ),
-    );
-    expect(find.text('Checking Claude Code on Harness-BD19…'), findsOneWidget);
-    expect(find.byType(FilledButton), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+      );
+      expect(
+        find.text('Checking Claude Code on Harness-BD19…'),
+        findsOneWidget,
+      );
+      expect(find.byType(FilledButton), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'Chat UI shows Sign in in the middle while the engine is signed out',
