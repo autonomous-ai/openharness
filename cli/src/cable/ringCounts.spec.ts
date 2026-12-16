@@ -94,6 +94,19 @@ describe('ring counts', () => {
     expect(counts).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
   })
 
+  // Its source closed it and asked a new one before the close's task ended: two waits, each its own ring.
+  it('counts a wait asked again for its key after its close, before that close was decided, as a second ring', () => {
+    const { rings, counts } = rig()
+    rings.waitRang('q1', 'a', 'hook', false)
+    vi.advanceTimersByTime(1_000)
+    rings.waitClosed('q1')
+    rings.waitRang('q1', 'a', 'hook', false)
+    vi.advanceTimersByTime(0)
+    expect(counts).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
+    vi.advanceTimersByTime(RING_CLEAR_MS)
+    expect(counts).toEqual({ dial_ring_wait_hook: 2, dial_ring_wait_hook_cleared_5s: 1, ...F })
+  })
+
   it('counts a failed turn whose agent\'s next turn starts at 3 s as cleared, at once', () => {
     const { rings, counts } = rig()
     rings.failedRang('a', 'harness', 'other', false)
