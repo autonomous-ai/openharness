@@ -98,6 +98,9 @@ describe('enginePlace', () => {
     ['pwsh -Command', 'pwsh', 'pwsh -c claude -p go'],
     ['a script run by pwsh on Linux', '/usr/bin/pwsh', '/usr/bin/pwsh /home/u/run.ps1'],
     ['a script run by Windows PowerShell', 'powershell.exe', String.raw`powershell.exe .\run.ps1`],
+    // A process may be named anything: a name an object holds by its prototype is no shell.
+    ['a program named constructor', '/usr/local/bin/constructor', '/usr/local/bin/constructor'],
+    ['a program named __proto__', '/usr/local/bin/__proto__', '/usr/local/bin/__proto__'],
   ])('%s: none', (_, executable, args) => {
     const parent = row(200, 100, executable, args)
     expect(enginePlace(300, table(terminal, parent, row(300, 200, 'claude')), 'claude')).toBeUndefined()
