@@ -10859,6 +10859,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(asks()).toEqual([['h1', 'r1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
+    // Not one it queued while it works (#5520): an answer sent back at once starts the next turn while the agent still
+    // holds its questions, and the core's watcher closes its row, or the next takes it.
+    it('a queued question open as the next turn starts holds its notice back until its close', () => {
+      const { port, listener } = devices({ core: bound() })
+      port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } })
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      expect(asks()).toEqual([['h1', 'qu_1']])
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'qu_1' } })
+      expect(asks()).toEqual([['h1', 'qu_1'], ['h1', expect.stringMatching(/^shown:/)]])
+    })
+
     it('or one left by a deleted agent', () => {
       const { port, listener } = devices({ core: bound() })
       port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: QUESTIONS } })
@@ -17202,6 +17214,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const queued = (requestId: string, q = FIRST) =>
         ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [q], queued: true } })
       const started = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      const ended = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
       /** The queued ring alone. */
       const rings = (counts: Record<string, number>) =>
         Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_question_')))
@@ -17261,7 +17274,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.card(question('r1'))
           port.card(closed('r1'))
         }],
-        ['its turn\'s start', (port) => port.card(started())],
         ['a dialog that took the slot', (port) => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })],
       ])('after %s, the next rings as a new row and counts', async (_, between) => {
         const counts = await aQueue(async (port, [, needs]) => {
@@ -17282,6 +17294,47 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(calls('hold')).toEqual([])
         expect(rings(counts)).toEqual({ dial_needs_question_queued: 2 })
         expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · rang'])
+      })
+
+      // Codex sends an answer back at once, between tool calls (measured on 0.175.0 with a command running): its turn ends
+      // and the next starts in one batch while Codex still holds the call's next question. The core's watcher holds the
+      // row through that and owns its close (lib/questionController.ts stop), so the next still takes the row in place.
+      it('the next after its turn\'s end and the next\'s start, in one batch, takes the row in place', async () => {
+        const counts = await aQueue(async (port, [round, needs]) => {
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          const rung = rang(needs)
+          await vi.advanceTimersByTimeAsync(1_000)
+          port.card(ended())
+          port.card(started())
+          await vi.advanceTimersByTimeAsync(1_500)
+          expect(rows()).toEqual([expect.objectContaining({ id, text: FIRST.q })])
+          port.card(queued('qu_2', NEXT))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', text: NEXT.q })])
+          expect(rang(needs)).toEqual(rung)
+          expect(framed(round, 'question').map(({ id: asked }) => asked)).toEqual(['qu_1'])
+        })
+        expect(calls('question').map(([, id]) => id)).toEqual(['qu_1'])
+        expect(calls('hold')).toEqual([['h1', 'qu_2', [NEXT], true]])
+        expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · kept'])
+        expect(alerts()).toHaveLength(1)
+      })
+
+      // The hold is the queued row's alone: a stopping question in the slot is its turn's, and goes at the next's start.
+      it('a stopping question that took a queued one\'s slot still goes at its turn\'s start', async () => {
+        await aQueue(async (port) => {
+          port.card(queued('qu_1'))
+          port.card(question('r1'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ text: 'Deploy now?' })])
+          port.card(ended())
+          port.card(started())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+        })
       })
 
       it('said again, it rings and counts nothing', async () => {
@@ -17341,11 +17394,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
-      // The first is answered as the next takes its row; the next never rang, so its answer is no ring answered.
-      it('the dial\'s waits end the first as the next takes its row, and the next\'s is quiet', async () => {
+      // The first is answered as the next takes its row; the next never rang, so its answer is no ring answered. A turn's
+      // end and the next's start between, as an answer sent back at once makes them, end neither.
+      it.each<[string, (port: DevicesPort) => void]>([
+        ['', () => {}],
+        [', a turn\'s end and the next\'s start between', (port) => {
+          port.card(ended())
+          port.card(started())
+        }],
+      ])('the dial\'s waits end the first as the next takes its row, and the next\'s is quiet%s', async (_, between) => {
         const counts = await aQueue(async (port) => {
           port.card(queued('qu_1'))
           await vi.advanceTimersByTimeAsync(3 * 60_000)
+          between(port)
+          await vi.advanceTimersByTimeAsync(1_500)
           port.card(queued('qu_2', NEXT))
           await vi.advanceTimersByTimeAsync(10_000)
           port.card(closed('qu_2'))
@@ -17393,10 +17455,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         it.each<[string, () => void]>([
           ['its close', () => tell({ machineId: 'm2', kind: 'questionClosed', agentId: 'b1', requestId: 'qu_1' })],
           ['a question not queued', () => tell(far('r1', FIRST, false))],
-          ['its next turn\'s start', () => {
-            tell({ machineId: 'm2', kind: 'done', agentId: 'b1', text: 'done', recap: '' })
-            tell({ machineId: 'm2', kind: 'processing', agentId: 'b1', text: 'go', recap: '' })
-          }],
         ])('after %s, the next rings', async (_, between) => {
           start()
           tell(far('qu_1'))
@@ -17404,6 +17462,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           tell(far('qu_2', NEXT))
           await eventually(() => expect(calls('question').map(([, id]) => id)).toContain('qu_2'))
           expect(calls('hold')).toEqual([])
+        })
+
+        // Its own computer's watcher holds its row through an answer that restarts the turn, as this one's does.
+        it('the next after its turn\'s end and the next\'s start is held in its place', async () => {
+          start()
+          tell(far('qu_1'))
+          tell({ machineId: 'm2', kind: 'done', agentId: 'b1', text: 'done', recap: '' })
+          tell({ machineId: 'm2', kind: 'processing', agentId: 'b1', text: 'go', recap: '' })
+          tell(far('qu_2', NEXT))
+          await eventually(() => expect([...calls('question'), ...calls('hold')]).toHaveLength(2))
+          expect(calls('question').map(([, id]) => id)).toEqual(['qu_1'])
+          expect(calls('hold')).toEqual([['b1', 'qu_2', [NEXT], true]])
+          expect(alerts()).toHaveLength(1)
         })
       })
 
@@ -25810,6 +25881,31 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         await vi.advanceTimersByTimeAsync(after)
         seen.fleet!.events!(far('r2'))
         expect(await rings(port)).toEqual({ ...counts, ...F })
+      })
+
+      // An answer sent back at once ends the turn and starts the next in one batch, and the next still takes its place.
+      it('of a Harness pane, after its turn\'s end and the next\'s start, is the first\'s one ring', async () => {
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(port)
+        port.card(queued('q1'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
+        port.card(turnStart())
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card(queued('q2'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+      })
+
+      it('of another computer\'s agent, after its turn\'s end and the next\'s start, is the first\'s one ring', async () => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        seen.fleet!.events!(far('r1'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        seen.fleet!.events!({ machineId: 'mac-mini', kind: 'done', agentId: 'far', text: 'done', recap: '' })
+        seen.fleet!.events!({ machineId: 'mac-mini', kind: 'processing', agentId: 'far', text: 'go', recap: '' })
+        await vi.advanceTimersByTimeAsync(1_000)
+        seen.fleet!.events!(far('r2'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_remote: 1, dial_ring_wait_remote_cleared_5s: 1, ...F })
       })
     })
 
