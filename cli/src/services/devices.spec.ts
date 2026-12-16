@@ -17282,7 +17282,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · rang'])
       })
 
-      it('said again, or heard within the settle, counts nothing', async () => {
+      it('said again, it rings and counts nothing', async () => {
         expect(rings(await aQueue(async (port, [, needs]) => {
           port.card(queued('qu_1'))
           await vi.advanceTimersByTimeAsync(0)
@@ -17291,17 +17291,32 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(rang(needs)).toHaveLength(1)
         }))).toEqual({ dial_needs_question_queued: 1 })
         expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · same'])
-        logs.length = 0
-        const settling = devices({ core: bound() })
-        settling.port.swarms(null)
+      })
+
+      it('heard within the settle, it counts nothing', async () => {
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
         await plugged([NEEDS], async ([needs]) => {
-          settling.port.card(queued('qu_1'))
+          port.card(queued('qu_1'))
           await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
           expect(rows()).toEqual([expect.objectContaining({ text: FIRST.q })])
           expect(rang(needs)).toEqual([])
         })
-        expect(rings(await counted(settling.port))).toEqual({})
+        expect(rings(await counted(port))).toEqual({})
         expect(said()).toEqual(['[device] question queued · quiet'])
+      })
+
+      // A round dial alone has no row to ring.
+      it('with no dial that says needs, it counts nothing', async () => {
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([ROUND], async () => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(rings(await counted(port))).toEqual({})
+        expect(said()).toEqual(['[device] question queued · rang'])
       })
 
       it('no log line holds a question\'s words', async () => {

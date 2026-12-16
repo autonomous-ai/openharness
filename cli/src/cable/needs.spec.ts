@@ -950,7 +950,7 @@ describe("the usage-limit menu's row (#5326)", () => {
     return d
   }
   const menu = (d = plugged()) => {
-    d.needs.pane('a1', 'r1', LINE, 'question', MENU)
+    d.needs.pane('a1', 'r1', LINE, 'question', { menu: MENU })
     return { ...d, id: d.needs.rows().find(({ act }) => act === 'm')!.id }
   }
   const STOP = { line: 'Usage limit reached', host: 'harness', rings: () => true }
@@ -1035,7 +1035,7 @@ describe("the usage-limit menu's row (#5326)", () => {
     const quota = d.row()
     d.advance(2_000)
     // That stop's need, told already: the devices count no second ring for it.
-    expect(d.needs.pane('a1', 'r1', LINE, 'question', MENU)).toBe('same')
+    expect(d.needs.pane('a1', 'r1', LINE, 'question', { menu: MENU })).toBe('same')
     expect(of(d.needs.rows(), 'm')).toMatchObject({ newAt: quota.newAt, replaces: quota.id })
     expect(of(d.needs.rows(), 'm').id).not.toBe(quota.id)
     // The quota row is as it was, for a dial that does not pick.
