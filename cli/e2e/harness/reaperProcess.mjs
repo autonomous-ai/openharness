@@ -442,8 +442,9 @@ function panePids(socket) {
   } catch { return [] }
 }
 
-/** Those of [panes] still running: existing by kill -0 and not a zombie, which has exited and writes nothing more, yet
- *  exists until its parent reaps it: in a container with no init (vitest as pid 1) nobody does (#5584). */
+/** Those of [panes] still running: existing by kill -0 and not a zombie. A zombie has exited and writes nothing more, yet
+ *  exists until its parent reaps it, and in a container with no init, whose pid 1 is the npx that runs vitest, nobody
+ *  does (#5584). */
 function running(panes) {
   const live = panes.filter(exists)
   const states = psOf(live, 'stat')

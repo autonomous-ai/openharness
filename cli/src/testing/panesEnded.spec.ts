@@ -16,12 +16,21 @@ afterEach(async () => {
 
 const state = (pid: number) => spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
 
-// The Codex hook trust workflow's container runs vitest as pid 1 with no init, which never reaps an orphan: a codex
-// pane that ended stayed a zombie, which still answers kill -0, and teardown failed waiting for it (#5584).
+// A parent that never reaps its child: Node reaps only on its event loop, and Atomics.wait holds that loop until the
+// parent is killed, 60 s at most. A shell's `sleep 0 & exec sleep 60` left no zombie whenever the sleep ended before
+// the exec: the shell reaped it then, macOS's bash and Debian's dash alike.
+const NEVER_REAPS = `
+const child = require('node:child_process').spawn('true', { stdio: 'ignore' })
+require('node:fs').writeSync(1, child.pid + '\\n')
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)
+`
+
+// The Codex hook trust workflow's container has no init, and its pid 1, the npx that runs vitest, never reaps an
+// orphan: a codex pane that ended stayed a zombie, which still answers kill -0, and teardown failed waiting for it
+// (#5584).
 it('a zombie pane counts as ended', async () => {
-  // The background sleep exits at once, and its parent is then `sleep 60`, which never waits for a child: it outlives
-  // PANES_END_MS, so only a zombie counted as ended passes.
-  parent = spawn('sh', ['-c', 'sleep 0 & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] })
+  // The zombie lasts as long as its parent, past PANES_END_MS: only a zombie counted as ended passes.
+  parent = spawn(process.execPath, ['-e', NEVER_REAPS], { stdio: ['ignore', 'pipe', 'ignore'] })
   const [line] = await once(createInterface({ input: parent.stdout! }), 'line') as [string]
   const zombie = Number(line)
   expect(Number.isSafeInteger(zombie) && zombie > 1, line).toBe(true)
