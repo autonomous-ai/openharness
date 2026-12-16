@@ -910,6 +910,18 @@ describe('discovery', () => {
       expect(run.deps.publishStoppedAgent).toHaveBeenCalledOnce()
     })
 
+    it('keeps it saved when the saved announcement fails, and says so', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => row()), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
+        publishStoppedAgent: vi.fn(async () => { throw new Error('fixture') }) })
+      await expect(run.handlers.onRemoved(row(), 'terminal server gone')).resolves.toBeUndefined()
+      await settle()
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.send).not.toHaveBeenCalled()
+      expect(run.deps.sendCommander).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, not announced · Error')
+    })
+
     it.each(['missing', 'unreadable'] as const)('closes its views as before when its saved record is %s', async (fault) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const get = vi.fn(() => { if (fault === 'unreadable') throw new Error('fixture'); return null })
