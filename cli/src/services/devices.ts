@@ -1173,9 +1173,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // first parent past the shells; its read that failed gives no rows, which readWindowsPtyOwner turns into a rejection.
   apps.platform === 'win32' ? (pid) => readWindowsPtyOwner(pid, listProcesses)
     : async (pid) => readPtyOwner(pid, await readProcessNames(), readTtyName), nesting(), {
-    // Only Claude Code and Codex are told (observed.ts tick): its row where it ran, until its place goes (#5545).
+    // Only Claude Code and Codex are told (observed.ts tick): its row where it ran, until its place goes or it is the
+    // oldest past the stops kept (#5545).
     stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
-    stopClosed: (agentId) => { stoppedGone(agentId, 'place') },
+    stopClosed: (agentId, why) => { stoppedGone(agentId, why) },
   }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
@@ -2547,7 +2548,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** That key's stopped row goes ([id]: only while it is that row), for [why], in fixed words as its making is. Whether
    *  it went. */
-  const stoppedGone = (key: string, why: 'opened' | 'ignored' | 'place', id?: string): boolean => {
+  const stoppedGone = (key: string, why: 'opened' | 'ignored' | 'place' | 'kept', id?: string): boolean => {
     if (!needs.stoppedClosed(key, id)) return false
     // An outside agent's stop kept past its row would have the 30 s look read the process table for as long as its shell
     // lives, with no agent listed (#5545). A pane's shell has none kept.

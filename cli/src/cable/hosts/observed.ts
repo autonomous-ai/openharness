@@ -165,8 +165,9 @@ export interface ObservedDeps {
   turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
   /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
   stopped?(agent: HostAgent): void
-  /** A stop kept for that agent is over: its place closed, or a session started under it. */
-  stopClosed?(agentId: string): void
+  /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
+   *  past STOPS_KEPT (`kept`). */
+  stopClosed?(agentId: string, why: 'place' | 'kept'): void
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
@@ -2900,7 +2901,7 @@ export class ObservedSource implements HostSource {
     for (const [id, { place, seq }] of this.stops) {
       if (running(place, table) && !this.takenSince(place, seq, table)) continue
       this.stops.delete(id)
-      this.deps.stopClosed?.(id)
+      this.deps.stopClosed?.(id, 'place')
     }
   }
 
@@ -2919,7 +2920,13 @@ export class ObservedSource implements HostSource {
     if (!open || this.entries.has(agent.id)) return
     this.stops.delete(agent.id)
     this.stops.set(agent.id, stop)
-    if (this.stops.size > STOPS_KEPT) this.stops.delete(this.stops.keys().next().value!)
+    // The oldest's row goes with it: kept, it would stay with nothing a tap reaches and no place's end to close it. Before
+    // the new one is told, so Needs you has its room and drops no other row for it.
+    if (this.stops.size > STOPS_KEPT) {
+      const oldest = this.stops.keys().next().value!
+      this.stops.delete(oldest)
+      this.deps.stopClosed?.(oldest, 'kept')
+    }
     this.deps.stopped?.({ ...agent })
   }
 
