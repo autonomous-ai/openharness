@@ -13,8 +13,9 @@ import { maskSecrets } from '../../lib/secretMask.js'
 
 /** Codex's working line, as activity.ts reads it: its spinner and colours animate, so only the words count. The
  *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. While
- *  the hook still runs, Codex adds `· Running hook` (the Windows captures, where it runs slower). */
-const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: · Running hook)?\s*$/i
+ *  the hook still runs, Codex adds `· Running hook` (the Windows captures, where it runs slower), or `· Running hooks`
+ *  for several (in the 0.175.0 binary). */
+const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: · Running hooks?)?\s*$/i
 /** The composer under the block: `›` at the left edge, never the opened view's own row `  › 1. …`. */
 const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
