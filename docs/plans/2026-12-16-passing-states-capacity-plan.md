@@ -355,7 +355,8 @@ Wiring (`services/devices.ts`):
 - **A failed summary**: in both places that call `announced(agentId, tier)` (the upstream tier and `tierOf`'s), also
   `if (event.failed === true && tier !== 'silent') failedRing(event)`.
 - **`quotaStopped`**, after `said`: `'rang'` gives `failedRang(agentId, host === 'harness' ? 'harness' : 'hook',
-  'quota', presentIn(rowEntries.get(agentId), agentId))`; `'quiet'` gives `failedKind(agentId, 'quota')`; `'same'`
+  'quota', <its row entry> ? outsidePresent(entry) : alreadyOnScreen(agentId))`, the person with it as at the error's
+  ring; `'quiet'` gives `failedKind(agentId, 'quota')`; `'same'`
   nothing. The source is where the agent runs, so the order of the plugin's report and the core's card cannot change it
   (Question 4).
 - **Its state left `error`**, in `outsideTurn` before `told.set`: `was?.state === 'error' && agent.state !== 'error' &&

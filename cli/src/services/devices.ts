@@ -3948,10 +3948,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const said = needs.quota(agentId, { line, host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
-    // Its turn's one ring, from where the agent runs, so the order of this and its turn's card cannot change it; a quiet
-    // row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4).
-    if (said === 'rang') rung((rings) => rings.failedRang(agentId, host === 'harness' ? 'harness' : 'hook', 'quota', presentIn(rowEntries.get(agentId), agentId)))
-    else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
+    // Its turn's one ring, from where the agent runs, so the order of this and its turn's card cannot change it, and the
+    // person with it as at its error's ring (failedRing): an outside agent's rule, else its tile on the window in front. A
+    // quiet row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4).
+    if (said === 'rang') {
+      const entry = rowEntries.get(agentId)
+      rung((rings) => rings.failedRang(agentId, host === 'harness' ? 'harness' : 'hook', 'quota', entry ? outsidePresent(entry) : alreadyOnScreen(agentId)))
+    } else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
     if (said === 'same') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring
