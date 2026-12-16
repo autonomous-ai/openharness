@@ -22,7 +22,8 @@ describe('Codex screens no message is typed into', () => {
 })
 
 // Real captures, 100x30 (2026-12-16, #5572): Codex 0.174+ frames its composer with a rule row of `─` above and below; 0.172
-// drew none. `idle-harness-flags` is launched as Harness launches it (`-c tui.fullscreen_transcript=false`).
+// drew none. `idle-harness-flags` is launched as Harness launches it (`-c tui.fullscreen_transcript=false`), and
+// `draft-paragraphs` is a message in paragraphs pasted into it as Harness types one.
 describe('Codex composer framed by its rules', () => {
   const versions = ['0.175.0', '0.177.4', '0.178.0']
   const capture = (version: string, screenName: string) => fixture(`codex-${version}-${screenName}-100x30`)
@@ -40,14 +41,10 @@ describe('Codex composer framed by its rules', () => {
     expect(reading.teamHold).toBe('team_waiting_draft')
   })
 
-  // Derived from the draft capture: a message in paragraphs, as 0.172 draws one, ends at the rule under it, not at its last
-  // blank row.
+  // A blank row between its paragraphs: the draft ends at the rule under it, not at its last blank row.
   it.each(versions)('reads %s with a draft in paragraphs between its rules as a ready composer with a draft', (version) => {
-    const rows = capture(version, 'draft').split('\n')
-    const composer = rows.findIndex((row) => stripAnsi(row).startsWith('›'))
-    const paragraphs = rows.toSpliced(composer + 1, 0, '', '  second paragraph', '', '  third', '  and fourth').join('\n')
-    expect(composerState(paragraphs)).toBe('ready')
-    const reading = screen.inspect(paragraphs)
+    expect(composerState(capture(version, 'draft-paragraphs'))).toBe('ready')
+    const reading = screen.inspect(capture(version, 'draft-paragraphs'))
     expect(reading.messageHold).toBeNull()
     expect(reading.teamHold).toBe('team_waiting_draft')
   })
@@ -68,11 +65,14 @@ describe('Codex composer framed by its rules', () => {
     const draft = screen.inspect(capture('0.172.0', 'draft'))
     expect(draft.messageHold).toBeNull()
     expect(draft.teamHold).toBe('team_waiting_draft')
+    expect(composerState(capture('0.172.0', 'slash-popup'))).toBe('popup')
+    expect(screen.inspect(capture('0.172.0', 'slash-popup')).messageHold).toBe('popup_open')
+    expect(screen.inspect(capture('0.172.0', 'approval')).messageHold).toBe('permission_open')
   })
 
   // Only the rule counts as the separator a blank row is: anything else above the composer still reads 'absent'.
-  it('reads the row above the composer as a separator only when blank or the rule', () => {
-    const rows = capture('0.175.0', 'idle').split('\n')
+  it.each(versions)('reads the row above %s\'s composer as a separator only when blank or the rule', (version) => {
+    const rows = capture(version, 'idle').split('\n')
     const above = rows.findIndex((row) => stripAnsi(row).startsWith('›')) - 1
     expect(stripAnsi(rows[above])).toMatch(/^─+$/)
     const withAbove = (row: string) => rows.with(above, row).join('\n')
