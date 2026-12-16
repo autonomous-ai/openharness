@@ -40,6 +40,18 @@ describe('Codex composer framed by its rules', () => {
     expect(reading.teamHold).toBe('team_waiting_draft')
   })
 
+  // Derived from the draft capture: a message in paragraphs, as 0.172 draws one, ends at the rule under it, not at its last
+  // blank row.
+  it.each(versions)('reads %s with a draft in paragraphs between its rules as a ready composer with a draft', (version) => {
+    const rows = capture(version, 'draft').split('\n')
+    const composer = rows.findIndex((row) => stripAnsi(row).startsWith('›'))
+    const paragraphs = rows.toSpliced(composer + 1, 0, '', '  second paragraph', '', '  third', '  and fourth').join('\n')
+    expect(composerState(paragraphs)).toBe('ready')
+    const reading = screen.inspect(paragraphs)
+    expect(reading.messageHold).toBeNull()
+    expect(reading.teamHold).toBe('team_waiting_draft')
+  })
+
   it.each(versions)('reads %s\'s slash menu above the rule as a popup', (version) => {
     expect(composerState(capture(version, 'slash-popup'))).toBe('popup')
     expect(screen.inspect(capture(version, 'slash-popup')).messageHold).toBe('popup_open')
