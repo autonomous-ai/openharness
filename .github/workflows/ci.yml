@@ -332,6 +332,18 @@ jobs:
         env:
           DESKTOP_SHARD: ${{ matrix.shard }}
         run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
+      # After the tests, so a format failure hides no test result.
+      # The plan job's record of the PR's changed paths: this checkout has no history to diff.
+      - uses: actions/download-artifact@v4
+        if: matrix.shard == 1
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
+      - name: Changed Desktop Dart files are formatted
+        if: matrix.shard == 1
+        env:
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
+        run: python3 -I scripts/check-dart-format.py desktop
       - name: Preserve complete test logs and receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -967,6 +979,16 @@ jobs:
           TZ=America/Los_Angeles flutter test --no-pub test/product_measurement_test.dart
           TZ=Asia/Ho_Chi_Minh flutter test --no-pub test/product_measurement_test.dart
         working-directory: mobile
+      # After the tests, so a format failure hides no test result.
+      # The plan job's record of the PR's changed paths: this checkout has no history to diff.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
+      - name: Changed mobile Dart files are formatted
+        env:
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
+        run: python3 -I scripts/check-dart-format.py mobile
 
   daemons-checks:
     concurrency:
