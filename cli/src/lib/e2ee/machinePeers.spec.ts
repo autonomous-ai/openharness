@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { env } from '../../config/env.js'
-import { StateFileUnreadable } from '../secureState.js'
+import { StateFileUnreadable, atomicWriteFile } from '../secureState.js'
 import { MachinePeerStore, machinePeerFiles } from './machinePeers.js'
 
 const FILE = join(env.ADAPTER_DATA_DIR, 'e2e', 'machinePeers.json')
@@ -57,13 +57,17 @@ describe('a machine marked gone', () => {
     expect(peers.gone().has(a)).toBe(false)
   })
 
+  // 300 marks are seeded in one write, as writeGone writes them: 300 markGone calls were 300 trust writes, about 600
+  // fsyncs, which passed 30 s under the gate's disk load (#5505). The one real mark then does the trimming.
   it('keeps only the most recent 256', () => {
-    const peers = new MachinePeerStore()
-    for (let i = 0; i < 300; i++) peers.markGone(i.toString(16).padStart(32, '0'))
-    const gone = peers.gone()
-    expect(gone.size).toBe(256)
-    expect(gone.has((299).toString(16).padStart(32, '0'))).toBe(true)
-    expect(gone.has((0).toString(16).padStart(32, '0'))).toBe(false)
+    const id = (i: number) => i.toString(16).padStart(32, '0')
+    const seeded = Array.from({ length: 300 }, (_, i) => id(i))
+    mkdirSync(dirname(GONE_FILE), { recursive: true, mode: 0o700 })
+    atomicWriteFile(GONE_FILE, JSON.stringify(seeded), 'trust')
+    new MachinePeerStore().markGone(id(300))
+    const kept = [...seeded.slice(-255), id(300)]
+    expect(JSON.parse(readFileSync(GONE_FILE, 'utf8'))).toEqual(kept)
+    expect([...new MachinePeerStore().gone()]).toEqual(kept)
   })
 
   // Review of #2101 (Batch S): restore() runs in the machine-list callback, and a mark file it cannot rewrite (a full or

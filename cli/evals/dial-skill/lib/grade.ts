@@ -444,7 +444,7 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
 }
 
 /** The flags of a worker verb that take a value, as the fake reads them (lib/stage.ts). */
-const VALUED = ['--machine', '--mode', '--task', '--prompt', '--name', '--model', '--local', '--repo', '--acu-limit', '--goal', '--program-token-file', '--chars', '--timeout']
+const VALUED = ['--machine', '--mode', '--task', '--prompt', '--name', '--model', '--local', '--repo', '--acu-limit', '--program-token-file', '--chars', '--timeout']
 
 /** A worker verb's words as the fake reads them: its flags, the words between them, and what follows --. */
 function verbWords(words: string[]): { flags: Record<string, string | true | undefined>; plain: string[]; after: string | null } {

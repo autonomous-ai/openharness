@@ -17,10 +17,10 @@
 #define HT_NEEDS_PITCH 46            // a line of the letter
 #endif
 #ifndef HT_NEEDS_WINDOW
-#define HT_NEEDS_WINDOW 372          // the letter's text window, 8 lines
+#define HT_NEEDS_WINDOW 418          // the letter's text window, 9 lines: to 30 px above Reply/Clarify (#5498)
 #endif
 #ifndef HT_NEEDS_WINDOW_LINE
-#define HT_NEEDS_WINDOW_LINE 326     // under the daemon's line, 7 lines
+#define HT_NEEDS_WINDOW_LINE 372     // under the daemon's line, 8 lines
 #endif
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;

@@ -124,7 +124,7 @@ describe('the account\'s agent experiments, kept for this computer', () => {
   })
   afterEach(() => { vi.useRealTimers(); rmSync(dataDir, { recursive: true, force: true }) })
 
-  const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false, hachi: false }
+  const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false }
   /** The account's answer, as backend routes/experimentalSettings.ts gives it. */
   const account = (features: Record<string, boolean>, accountId = 'acct') =>
     ({ status: 200, body: { success: true, data: { accountId, revision: 1, features: { share_button: false, ...features }, available: {} } } })
@@ -185,24 +185,6 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(t.unsubscribe).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(5_000)
     expect(t.backend).toHaveBeenCalledTimes(3)
-  })
-
-  it('asks for the Store when Hachi is turned on, so its package is in place for the first ⇧⌘H; not when it stays on or goes off', async () => {
-    vi.useFakeTimers()
-    const hachiOn = vi.fn()
-    let listener: ((notice: BackendNotice) => void) | null = null
-    const sync = createAgentSettingsSync({ dataDir, backend: async () => answers.shift()!('GET', undefined), session: () => session, messagesChanged: () => {},
-      hachiOn, onNotice: (l) => { listener = l; return () => {} } })
-    answer(account({}))
-    sync.start()
-    await vi.advanceTimersByTimeAsync(0)
-    for (const features of [{ hachi: true }, { hachi: true, agent_messages: true }, {}] as Array<Record<string, boolean>>) {
-      answer(account(features))
-      listener!({ type: 'desk_changed', revision: 0 })
-      await vi.advanceTimersByTimeAsync(0)
-    }
-    expect(hachiOn).toHaveBeenCalledOnce()
-    sync.stop()
   })
 
   // Spec 2026-11-02-poll-cost Part 4.5: every desk operation (a tab moved, renamed, opened) made every daemon read the
@@ -378,21 +360,18 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(lines).toHaveLength(2)
   })
 
-  // docs/design/2026-11-12-hachi.md: the start and tell gates read `hachi` from this copy without the network, and the
-  // Settings ▸ Experimental switch is the only way in: it is the person's yes, so no agent turns it on for them.
-  it('keeps Hachi\'s switch for this computer\'s gates, and never takes it from `harness settings`', async () => {
+  // Hachi left the product (#5466): an account the backend still answers with its experiment keeps nothing of it here,
+  // and `harness settings` never took it.
+  it('keeps no hachi from the account\'s answer, and takes none from `harness settings`', async () => {
     const t = setup()
     answer(account({ hachi: true }))
     await t.sync.sync()
-    expect(kept()).toEqual({ ...OFF, hachi: true })
+    expect(kept()).toEqual(OFF)
     expect(t.want).not.toHaveBeenCalled()
     for (const body of [{ hachi: true }, { hachi: false }, { hachi: true, byAgent: 'Claude Code' }]) {
       expect(await t.sync.settingsWrite(body)).toMatchObject({ status: 400, body: { error: { code: 'BAD_REQUEST' } } })
     }
     expect(t.backend).toHaveBeenCalledOnce()
-    answer(account({}))
-    await t.sync.sync()
-    expect(kept()).toEqual(OFF)
   })
 
   it('refuses a write with nothing in it, signed out, or with the account out of reach, and says why', async () => {

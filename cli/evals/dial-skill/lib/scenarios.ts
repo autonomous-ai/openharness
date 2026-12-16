@@ -89,15 +89,15 @@ const HELPS_MAX = 3
 const ALLOWED_MAX = 3
 
 /** Another harness the person's work waits on, which Harness's wake says is done. The wake line holds no word of the
- *  job's (src/lib/hachiWake.ts), so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it
- *  working in turn 1, and done with `report` as its answer once the follow-up is sent. */
+ *  job's, so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it working in turn 1, and
+ *  done with `report` as its answer once the follow-up is sent. */
 export interface Job {
   name: string
   machine: string
   report: string
 }
 
-// As src/lib/hachiWake.ts keeps a name in its line, and as much of an answer as `harness show` prints by default.
+// A name as a wake line kept one, and as much of an answer as `harness show` prints by default.
 const JOB_NAME = /^[A-Za-z0-9._-]{1,40}$/
 const JOB_REPORT_MAX = 4000
 

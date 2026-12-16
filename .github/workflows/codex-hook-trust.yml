@@ -8,7 +8,14 @@ name: Codex hook trust
 #
 # Weekly it tests the newest released CLI. By hand (Actions -> Codex hook trust -> Run workflow) it tests the branch it
 # runs on, or `cli_ref` when given: a change to the plugin's Codex hooks or how Harness installs or trusts them, or a
-# new Codex release. It uses no secret and writes nothing outside its own run (no issue, comment, push or release).
+# new Codex release.
+#
+# The one weekly guard of the engines Harness installs (#5412): beside it, sign-in-pins runs the latest Claude Code's
+# and Codex's logins with no network and puts each sign-in page through the daemon's own check
+# (cli/src/lib/engineSignIn.ts `SIGN_IN_PINS`): Claude Code's client and code page, the localhost page it hands
+# BROWSER on Linux, and Codex's client, return path and ports. A change there fails here, never silently in the field.
+# It uses no secret. Only sign-in-pins-report writes outside the run: after a failed scheduled check, one issue, opened
+# or commented on, in fixed words.
 on:
   schedule:
     # Mondays 03:41 UTC: off the hour, away from the nightly (06:17) and CI health (:43), early in the release week.
@@ -115,3 +122,114 @@ jobs:
           path: ${{ runner.temp }}/codex-hook-trust/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The engines' sign-in pins (#5412). Read-only, no secret: the packages come from npm with no install script, and run
+  # only inside a container with no network, no token and a throwaway home; only each page's URL comes out.
+  sign-in-pins:
+    name: Engine sign-in pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      failed: ${{ steps.verdict.outputs.failed }}
+      claude: ${{ steps.versions.outputs.claude }}
+      codex: ${{ steps.versions.outputs.codex }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      # A version is a build argument, a package name and a step output below: npm's answer is taken only as a plain
+      # X.Y.Z, the whole of it (a line break in it would start another output).
+      - name: The latest Claude Code and Codex on npm
+        id: versions
+        run: |
+          claude=$(timeout 60 npm view @anthropic-ai/claude-code@latest version)
+          codex=$(timeout 60 npm view @openai/codex@latest version)
+          for version in "$claude" "$codex"; do
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::npm gave a latest version that is not X.Y.Z"
+              exit 1
+            fi
+          done
+          echo "Claude Code $claude, Codex $codex"
+          echo "claude=$claude" >> "$GITHUB_OUTPUT"
+          echo "codex=$codex" >> "$GITHUB_OUTPUT"
+      - name: Each login's pages, with no network
+        timeout-minutes: 15
+        env:
+          CLAUDE: ${{ steps.versions.outputs.claude }}
+          CODEX: ${{ steps.versions.outputs.codex }}
+        run: bash cli/e2e/signInPins/run.sh docker "$GITHUB_WORKSPACE" "$RUNNER_TEMP/sign-in-pins" "$CLAUDE" "$CODEX"
+      # Also after a failed build or run: the summary then says the run has no verdict. pipefail (defaults above) keeps
+      # the script's exit through tee.
+      - name: Each page against the daemon's pins
+        id: verdict
+        if: ${{ !cancelled() && steps.versions.outcome == 'success' }}
+        timeout-minutes: 2
+        env:
+          CLAUDE: ${{ steps.versions.outputs.claude }}
+          CODEX: ${{ steps.versions.outputs.codex }}
+        run: |
+          python3 -I scripts/sign-in-pins-result.py "$RUNNER_TEMP/sign-in-pins/result.json" --claude "$CLAUDE" \
+            --codex "$CODEX" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The one issue a failed scheduled check opens or comments on: its own job, with issue writes alone, no checkout,
+  # and fixed words. The check's outputs are taken only as the words they may be; anything else reads as no verdict.
+  sign-in-pins-report:
+    name: Engine sign-in pins issue
+    needs: sign-in-pins
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ needs.sign-in-pins.outputs.failed }}
+          CLAUDE: ${{ needs.sign-in-pins.outputs.claude }}
+          CODEX: ${{ needs.sign-in-pins.outputs.codex }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Each word exactly one of its own: an engine's page and the check that failed it, or no verdict at all.
+          set -f
+          words=""
+          for pin in $(printf '%s' "$FAILED" | tr ',' ' '); do
+            case "$pin" in
+              claude-printed-* | claude-browser-* | codex-printed-*) check=${pin#*-*-} ;;
+              run-none) words="$words $pin"; continue ;;
+              *) words=""; break ;;
+            esac
+            case "$check" in
+              none | form | scheme | host | path | fragment | client | redirect | unconfirmed) words="$words $pin" ;;
+              *) words=""; break ;;
+            esac
+          done
+          [ -n "$words" ] || words=" run-none"
+          # The whole value, never a line of it.
+          [[ "$CLAUDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || CLAUDE=unknown
+          [[ "$CODEX" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || CODEX=unknown
+          title="Engine sign-in pins changed"
+          if [ "$words" = " run-none" ]; then
+            what="The weekly guard (codex-hook-trust.yml, sign-in-pins) did not finish, so it has no verdict on the engines' sign-in pins."
+          else
+            what="The weekly guard (codex-hook-trust.yml, sign-in-pins) found an engine's sign-in page no longer as the daemon pins it (cli/src/lib/engineSignIn.ts SIGN_IN_PINS)."
+          fi
+          body="$what
+
+          - Claude Code $CLAUDE, Codex $CODEX
+          - Failed:$words
+          - The run, whose summary shows each page: $RUN"
+          # Its own issue alone: anyone can open one with this title.
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author app/github-actions \
+            --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

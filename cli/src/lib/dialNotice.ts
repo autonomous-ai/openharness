@@ -11,6 +11,8 @@ export const NOTICE_LINE_MAX_BYTES = 239
 export const NOTICE_FULL_MAX_CHARS = 480
 export const NOTICE_FULL_MAX_BYTES = 956
 export const NOTICE_SUGGEST_MAX = 40
+/** The whole text's suggestion: twice the line's, so a dial that shows the whole text reads it whole (#5498). */
+export const NOTICE_FULL_SUGGEST_MAX = 80
 export const NOTICE_FOLDER_MAX = 64
 export const NOTICE_SESSION = /^[A-Za-z0-9._-]{1,128}$/
 
@@ -39,20 +41,20 @@ const ROWS: Record<NoticeKind, { opening: string; label: string }> = {
   plain: { opening: '', label: ' · Suggest: ' },
 }
 
-export interface NoticeSize { chars: number; bytes: number }
-export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES }
-export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES }
+export interface NoticeSize { chars: number; bytes: number; suggest: number }
+export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES, suggest: NOTICE_SUGGEST_MAX }
+export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES, suggest: NOTICE_FULL_SUGGEST_MAX }
 
 /** The text of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
- *  suggestion 40 letters at most, then the question cut so the text is [size]'s letters and bytes at most, the line's
- *  by default. '' when the question is empty. */
+ *  suggestion [size]'s letters at most (the line's 40, the whole text's 80), then the question cut so the text is
+ *  [size]'s letters and bytes at most, the line's by default. '' when the question is empty. */
 export function composeNotice(question: string, suggest?: string, state?: NoticeState, size: NoticeSize = NOTICE_LINE): string {
   const q = clean(question)
   if (q.length === 0) return ''
   const row = ROWS[state ?? 'plain']
   const s = clean(suggest ?? '')
   const tail = s.length === 0 ? ''
-    : `${row.label}${s.length > NOTICE_SUGGEST_MAX ? `${s.slice(0, NOTICE_SUGGEST_MAX - 1).join('').trimEnd()}…` : s.join('')}`
+    : `${row.label}${s.length > size.suggest ? `${s.slice(0, size.suggest - 1).join('').trimEnd()}…` : s.join('')}`
   const fixed = row.opening + tail
   const room = size.chars - [...fixed].length
   const bytes = size.bytes - Buffer.byteLength(fixed)

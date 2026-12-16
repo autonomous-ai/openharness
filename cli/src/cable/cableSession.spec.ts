@@ -2604,11 +2604,11 @@ describe('cable session', () => {
     await session.stop()
   })
 
-  // OPENHARNES-18: Diego's dial got "Didn't catch that" on every turn spoken while it followed Hachi, and on none
-  // spoken while it followed an ordinary pane. Hachi is a hidden built-in: the window follows it, the dial has
+  // OPENHARNES-18: Diego's dial got "Didn't catch that" on every turn spoken while it followed a hidden built-in
+  // harness, and on none spoken while it followed an ordinary pane. The window follows a hidden built-in, the dial has
   // no tile for it, drops the focus and goes on naming its own tile. None of that may reach the transcriber.
-  it('hands the transcriber the same audio whether the window is on Hachi or on an ordinary agent', async () => {
-    const HACHI = '476fed00-hachi'
+  it('hands the transcriber the same audio whether the window is on a hidden built-in or on an ordinary agent', async () => {
+    const HIDDEN = '476fed00-hidden'
     // 400 ms, so the dial's voice gate hears it: a shorter clip it does not hear is never transcribed.
     const speech = Buffer.alloc(12_800)
     for (let i = 0; i < speech.length / 2; i++) speech.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2)
@@ -2616,7 +2616,7 @@ describe('cable session', () => {
       const calls: Array<{ pcm: Buffer; rate: number; lang: string }> = []
       const host = makeHost({
         appFocus: () => ({ machineId: 'mac-local', agentId: focused }),
-        knows: (id) => id !== HACHI,
+        knows: (id) => id !== HIDDEN,
         transcribe: async (pcm, rate, lang) => { calls.push({ pcm, rate, lang }); return 'what is on my plate' },
         route: vi.fn(),
       })
@@ -2632,11 +2632,11 @@ describe('cable session', () => {
         return calls
       } finally { await session.stop() }
     }
-    const hachi = await heard(HACHI, 'a1')
+    const hidden = await heard(HIDDEN, 'a1')
     const ordinary = await heard('a2', 'a2')
-    expect(hachi).toHaveLength(1)
-    expect(hachi).toEqual(ordinary)
-    expect(hachi[0].pcm.equals(speech)).toBe(true)
+    expect(hidden).toHaveLength(1)
+    expect(hidden).toEqual(ordinary)
+    expect(hidden[0].pcm.equals(speech)).toBe(true)
   })
 
   // A Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
@@ -8953,6 +8953,121 @@ describe('hello capabilities', () => {
       const [line] = linkLines(log)
       expect(line).toMatch(/corrupt 1 · discarded \d+ B · non-frame text \d+ chars/)
       expect(line).not.toContain('SECRET')
+    })
+
+    // #5469: the device's own plain lines (a boot loop's, a panic's) go into its log, redacted and bounded; a broken
+    // frame's words never do.
+    const plainLines = (log: DialLog) => readFileSync(log.currentPath, 'utf8').split('\n').filter((l) => l.includes('[daemon] |') || l.includes('plain text from the dial'))
+
+    it('writes the device\'s own plain lines into its log at close, and no word of a broken frame', async () => {
+      const log = tmpLog()
+      const logged = vi.fn()
+      const { session, port } = await connect(makeHost({ log: logged }), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.raw(Buffer.from('rst:0xc (SW_CPU_RESET),boot:0x30f\r\n\x1b[0;32mI (2510) boot: reset reason: software\x1b[0m\r\n'))
+        port.raw(Buffer.from("Guru Meditation Error: Core  0 panic'ed (Load access fault) at /home/dev/build/x.c\r\n"))
+        const sent = encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ t: 'turn.send', agentId: 'a1', text: 'SECRET-TEXT-MARKER' }), 'utf8'))
+        port.raw(Buffer.from(sent.subarray(0, sent.length - 1)))
+        port.raw(Buffer.from([sent[sent.length - 1] ^ 0xff, 0x0a]))
+        await settle()
+        await port.close('unplugged')
+        await log.flush()
+      } finally { await session.stop() }
+      const lines = plainLines(log)
+      expect(lines[0]).toMatch(/\[daemon\] plain text from the dial, last 3 lines:$/)
+      expect(lines.slice(1).map((l) => l.replace(/^.*\[daemon\] \| /, ''))).toEqual([
+        'rst:0xc (SW_CPU_RESET),boot:0x30f',
+        'I (2510) boot: reset reason: software',
+        "Guru Meditation Error: Core  0 panic'ed (Load access fault) at <path>",
+      ])
+      const all = readFileSync(log.currentPath, 'utf8')
+      expect(all).not.toContain('SECRET')
+      expect(all).not.toContain('/home/dev')
+      expect(all.split('\n').find((l) => l.includes('link at close'))).toContain(' · plain lines 3')
+      // The dial's log alone: the devices process's log has the link line, not the device's text.
+      expect(JSON.stringify(logged.mock.calls)).toContain('link at close')
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('Guru Meditation')
+    })
+
+    it('writes the plain lines of a dial that greeted, then came back sending only a boot loop\'s text, as it lets it go', async () => {
+      const log = tmpLog()
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(makeHost(), log, async (onData, onClosed) => {
+        const next = new LoopbackPort(onData, onClosed)
+        ports.push(next)
+        return next
+      })
+      try {
+        session.start()
+        await vi.waitFor(() => expect(ports).toHaveLength(1))
+        ports[0].say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(ports[0].types()).toContain('agents.end'))
+        await ports[0].close('unplugged')
+        await vi.waitFor(() => expect(ports).toHaveLength(2), NEXT_TICKS)
+        vi.useFakeTimers({ toFake: ['Date'] })
+        ports[1].raw(Buffer.from('ESP-ROM:esp32p4-eco2-20240710\r\nE (2440) cable: owner dev@example.com token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123\r\n'))
+        await settle()
+        vi.setSystemTime(Date.now() + 13_000)
+        await vi.waitFor(async () => {
+          await log.flush()
+          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+        }, NEXT_TICKS)
+      } finally { vi.useRealTimers(); await session.stop() }
+      await log.flush()
+      const lines = plainLines(log)
+      expect(lines.map((l) => l.replace(/^.*\[daemon\] (\| )?/, ''))).toEqual([
+        'plain text from the dial, last 2 lines:',
+        'ESP-ROM:esp32p4-eco2-20240710',
+        'E (2440) cable: owner <email> token <token>',
+      ])
+    })
+
+    it('writes the boot loop\'s lines from a new session for a dial that greeted in an earlier one, as the fleet makes one each time', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cable-'))
+      const first = await connect(makeHost(), new DialLog(dir))
+      try {
+        first.port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(first.port.types()).toContain('agents.end'))
+      } finally { await first.session.stop() }
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const log = new DialLog(dir)
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.raw(Buffer.from('Guru Meditation Error: Core  0 panic\'ed (Load access fault)\r\n'))
+        await settle()
+        vi.setSystemTime(Date.now() + 13_000)
+        await vi.waitFor(async () => {
+          await log.flush()
+          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+        }, NEXT_TICKS)
+      } finally { vi.useRealTimers(); await session.stop() }
+      await log.flush()
+      expect(plainLines(log).map((l) => l.replace(/^.*\[daemon\] (\| )?/, ''))).toEqual([
+        'plain text from the dial, last 1 lines:',
+        "Guru Meditation Error: Core  0 panic'ed (Load access fault)",
+      ])
+    })
+
+    it('keeps no plain text of a port that never greeted, and none of it reaches the process log', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const log = tmpLog()
+      const logged = vi.fn()
+      const { session, port } = await connect(makeHost({ log: logged }), log)
+      try {
+        port.raw(Buffer.from('I (1) other: another product\'s line\r\n'))
+        await settle()
+        vi.setSystemTime(Date.now() + 13_000)
+        await vi.waitFor(async () => {
+          await log.flush()
+          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+        }, NEXT_TICKS)
+      } finally { vi.useRealTimers(); await session.stop() }
+      await log.flush()
+      expect(readFileSync(log.currentPath, 'utf8')).not.toContain('another product')
+      expect(logged).toHaveBeenCalled()
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('another product')
     })
 
     it('logs once a minute while connected, with the size of the text', async () => {

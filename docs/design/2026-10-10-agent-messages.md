@@ -333,7 +333,10 @@ returns; a start sweeps old files nothing waits on.
 
 States: **queued**, **delivered** (claimed by the hook, or typed; "unconfirmed" when the core could not say),
 **failed** (the recipient left the tab, Agent Messages were turned off on its computer, or it waited 7 days), each
-with the time, the route and a reason.
+with the time, the route and a reason. The recipient's computer writes each reason beside its code, one of a closed
+list both computers share (`DELIVERY_CODES`), and the sender shows its own line for that code, the same words; it
+never shows another computer's words. A code outside the list reads "That computer refused it." when failed and
+nothing while it waits, and a status with no code, an older computer's, shows no reason (#5446, #5463).
 
 A message ends at 7 days on the machine that holds it. The recipient's daemon fails a delivery still queued 7 days
 after it took it, and the sender's fails a text message still in its outbox 7 days after it was sent (its receiver

@@ -187,8 +187,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
       stop: (agentId) => tell('stop', { agentId }),
       recent: async (agentId, n) => ((await ask('recent', { agentId, n })).turns ?? []) as RecentTurn[],
       asks: async (agentId) => strings((await ask('asks', { agentId })).asks),
-      // A Needs you card's words, and plain words to a Harness agent with a card on the dials, go to its pane by delivery
-      // under ids of the devices' own (`dial:`), so the dial hears whether they reached it (#4829); any other turn is `send`.
+      // A Needs you card's words, and plain words to a Harness agent, go to its pane by delivery under ids of the devices'
+      // own (`dial:`), so the dial hears whether they reached it (#4829, #5497); any other turn is `send`.
       ...deliveries,
     },
     questions: {

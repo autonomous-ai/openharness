@@ -224,6 +224,7 @@ class KeymapConfig {
       // `swarm.previous_unread` and `swarm.find_in_chat` went with the Swarm
       // (2026-11-14), and so does a binding `when` its `swarmChat`.
       // Make leader and Remove leader went with the tab leader (#5165).
+      // Open Hachi went with Hachi (#5466).
       if (const {
             'picker.preview',
             'navigation.quick_open',
@@ -236,6 +237,7 @@ class KeymapConfig {
             'swarm.find_in_chat',
             'agent_messages.make_leader',
             'agent_messages.remove_leader',
+            'hachi.open',
           }.contains(command) &&
           !commands.contains(command)) {
         continue;

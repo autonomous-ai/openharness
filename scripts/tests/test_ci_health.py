@@ -15,7 +15,7 @@ TRUST_RUNS = "actions/workflows/codex-hook-trust.yml/runs?event=schedule&status=
 E2E_RUNS = "actions/workflows/cli-e2e.yml/runs?branch=main&status=success&per_page=100"
 RUN_7 = {"id": 7, "conclusion": "failure", "event": "schedule", "html_url": ".../runs/7",
          "updated_at": "2026-12-07T03:50:00Z"}
-JOB = {"name": "Codex hook trust", "steps": [
+JOB = {"name": "Codex hook trust", "conclusion": "failure", "steps": [
     {"name": "Set up job", "conclusion": "success"},
     {"name": "Build the CLI at v0.7.27_cli", "conclusion": "success"}]}
 
@@ -54,6 +54,15 @@ class CodexHookTrustTests(unittest.TestCase):
         self.assertGreater(trust["age_minutes"], 0)
         self.assertIn("Last scheduled [Codex hook trust](.../runs/7): **failure**", self.summary)
         self.assertIn("CLI `v0.7.27_cli`", self.summary)
+
+    def test_the_trust_jobs_result_not_the_runs(self):
+        # The run failed on the sign-in pins' job (#5412); the hook trust itself passed.
+        pins = {"name": "Engine sign-in pins", "conclusion": "failure", "steps": [
+            {"name": "Build the CLI at v9.9.9_cli", "conclusion": "success"}]}
+        report = self.run_health(trust_runs=[RUN_7], jobs={7: [pins, dict(JOB, conclusion="success")]})
+        trust = report["last_codex_hook_trust"]
+        self.assertEqual((trust["conclusion"], trust["cli"]), ("success", "v0.7.27_cli"))
+        self.assertIn("Last scheduled [Codex hook trust](.../runs/7): **success**", self.summary)
 
     def test_shows_none_before_the_first_scheduled_run(self):
         # Only runs by hand exist: the scheduled query answers an empty list.

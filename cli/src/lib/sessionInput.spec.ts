@@ -2894,7 +2894,7 @@ describe('delivery correlation', () => {
 // and Codex take typing mid-turn as a person's message does. A delivery to them goes at once; the holds that stay are a
 // delivery's paste under way, a control held, a cancel pressing, and a dialog on the pane. One typed into a running turn is
 // written, and its own turn is never seen (Codex steers the running turn with it): `unknown`, never `started`, which says
-// the turn running is its own. Said `started`, a quiet line (an agent browser's ready, Hachi's wake) made that turn, the
+// the turn running is its own. Said `started`, a quiet line (an agent browser's ready or stopped) made that turn, the
 // person's, end with no recap and no notification (core/deliveries.ts `quietStarted`).
 describe('a delivery sent while the agent works', () => {
   afterEach(() => vi.useRealTimers())

@@ -12,5 +12,7 @@ describe('SERVICE_METRICS', () => {
     }
     // Gone with the tab leader (#5165): the contract names them no more, so no service counts them.
     for (const name of ['agent_keys_refused_not_leader', 'agent_keys_refused_leads_tab']) expect(SERVICE_METRICS.has(name), name).toBe(false)
+    // Gone with Hachi (#5466): no service counts a Hachi name.
+    expect([...SERVICE_METRICS].filter(name => name.includes('hachi'))).toEqual([])
   })
 })

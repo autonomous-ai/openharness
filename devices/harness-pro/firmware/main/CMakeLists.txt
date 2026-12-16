@@ -45,6 +45,7 @@ idf_component_register(
         "pod/home/ph_ota.c"
         "pod/home/ph_overview.c"
         "pod/home/ph_recap.c"
+        "pod/home/ph_rest.c"
         "pod/home/ph_talk.c"
         "pod/home/ph_toast.c"
         "pod/home/ph_view.c"
@@ -58,6 +59,7 @@ idf_component_register(
         "pod/pod_apps.c"
         "pod/pod_card.c"
         "pod/pod_clock.c"
+        "pod/pod_wake.c"
         "pod/pod_draw.c"
         "pod/pod_model.c"
         "pod/pod_time.c"
@@ -88,6 +90,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_i2s
         esp_driver_ledc
+        esp_driver_tsens
         esp_driver_usb_serial_jtag
         esp_lcd
         esp_lcd_touch

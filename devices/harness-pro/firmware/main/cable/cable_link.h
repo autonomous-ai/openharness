@@ -32,6 +32,10 @@
 
 #include "cable_frame.h"
 
+// The longest log line the link frames (a longer one is cut): what each periodic line must stay under, the alive and
+// RAM lines among them (test_ram_line.c).
+#define CABLE_LOG_LINE_MAX 512
+
 // Install the USB-Serial-JTAG driver and start the reader task.
 //
 // `cb` is invoked once per decoded frame, ON THE READER TASK, with the payload pointing into the
@@ -58,6 +62,15 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx);
 // the next magic — that recovery is exactly what the CRC-plus-magic-scan exists for, so a bad moment
 // costs one message rather than the link.
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t payload_len);
+
+// On the reader task (the frame and tick callbacks) both are queued instead, so the reader goes back to reading at once
+// (#5472); the cable_tx task writes them in order. true there means queued. A reply the daemon waits on is never shed:
+// with the queue full of them it waits at most 200 ms for room, then is dropped and counted (tx_dropped).
+
+// The same for an update: a re-ask the device makes again (agents.list on agent.updated). On the reader it may be shed
+// for room, oldest first (tx_shed), and one already queued with the same payload stands for it. Elsewhere it is
+// cable_link_send.
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t payload_len);
 
 // The same, for a sender that must not stall (the render and touch tasks): it gives up at once when another task is
 // sending, and waits at most 10 ms for the port's buffer, then returns false; the caller treats that as a lost
@@ -90,7 +103,7 @@ void cable_link_replug(void);
 
 // Whether part of a frame is in and the rest is still due: a link that is alive, mid-message. The reader hands the
 // tick at most one read (256 B) at a time, so a longer frame (a welcome) spans ticks. Bounded: the reader drops a
-// partial after 300 ms without bytes. Reader task only, like cable_link_reset_decoder.
+// partial after 300 ms of reads without bytes. Reader task only, like cable_link_reset_decoder.
 bool cable_link_rx_pending(void);
 
 // Framing health, cumulative since boot. The RATE is the diagnosis, not the totals: a handful of discarded bytes
@@ -105,10 +118,16 @@ typedef struct {
     uint32_t corrupt_frames;    // a frame whose CRC or length failed
     uint32_t discarded_bytes;   // bytes stepped over between frames
     uint32_t dropped_logs;      // logs skipped because the transport was busy or stalled
-    uint32_t expired;           // partial frames dropped after 300 ms with no read (counted in corrupt_frames too)
-    uint32_t expired_late;      // of those, dropped as a read brought bytes: the reader was away, not the host
+    uint32_t expired;           // partial frames dropped after 300 ms of reads with no bytes (counted in corrupt_frames too)
+    uint32_t expired_late;      // of those, dropped as a read brought bytes: the host paused 300 ms mid-frame
+    uint32_t tx_shed;           // updates the reader's send queue shed for room
+    uint32_t tx_dropped;        // awaited replies dropped after 200 ms with the queue full of them
+    uint32_t away_max_ms;       // the reader's longest time away from reading in the last whole minute
 } cable_link_stats_t;
 cable_link_stats_t cable_link_stats(void);
+// The minute's longest send (cable_link_send or _nowait), from asking for the TX lock to the write done or given up, in
+// µs; then the next minute from 0 (#5478).
+uint32_t cable_link_send_max_take(void);
 void cable_link_counters(uint32_t *corrupt_frames, uint32_t *discarded_bytes);
 
 // Drop any half-received frame. For the layer above to call when it decides a session has ended and a

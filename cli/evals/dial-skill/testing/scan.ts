@@ -187,7 +187,7 @@ const IMPORTS = /(^|\.)(import|require|importActual|importMock|mock|doMock)$/
 /** What any file may load: the rest of Node, and every other package, is for who is listed. */
 const MODULES = /^((node:)?(child_process|crypto|events|fs|fs\/promises|http|net|os|path|readline|stream|url|util)|smol-toml|typescript|vitest|vitest\/config)$/
 /** What lies beside this folder, by its path from here, that any file may load. */
-const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder|hachiWake))\.[jt]s$/
+const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder))\.[jt]s$/
 /** What a spec, or RELAYED, may load beside that: Agent Messages' words, which the relayed family renders its deliveries
  *  through. They load config/env.ts, which moves files under the person's real ~/.harness outside vitest's guard, so no
  *  runner may, nor another file of testing/: a runner loads some of those (codex-check.ts, checks/). */

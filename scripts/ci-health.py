@@ -12,6 +12,7 @@ import time
 # The Codex hook trust job names this step with the CLI ref it built; a step's
 # name, unlike a job's, can carry a step output.
 CLI_STEP = "Build the CLI at "
+TRUST_JOB = "Codex hook trust"
 
 
 def api(path):
@@ -58,10 +59,13 @@ def main():
     trust_run = next(iter(api("actions/workflows/codex-hook-trust.yml/runs?event=schedule&status=completed&per_page=1")["workflow_runs"]), None)
     trust = None
     if trust_run:
-        steps = [s for j in api(f"actions/runs/{trust_run['id']}/jobs?per_page=100")["jobs"] for s in j.get("steps", [])]
-        cli = next((s["name"][len(CLI_STEP):] for s in steps
+        # The trust job's own result, not the run's: the same workflow also guards the engines' sign-in pins (#5412),
+        # whose failure is not the hook trust's.
+        job = next((j for j in api(f"actions/runs/{trust_run['id']}/jobs?per_page=100")["jobs"]
+                    if j.get("name") == TRUST_JOB), {})
+        cli = next((s["name"][len(CLI_STEP):] for s in job.get("steps", [])
                     if s["name"].startswith(CLI_STEP) and s["conclusion"] != "skipped"), None)
-        trust = dict(url=trust_run["html_url"], conclusion=trust_run["conclusion"], cli=cli,
+        trust = dict(url=trust_run["html_url"], conclusion=job.get("conclusion"), cli=cli,
                      completed_at=trust_run["updated_at"],
                      age_minutes=round((now-stamp(trust_run["updated_at"])).total_seconds()/60, 1))
     report = dict(schema=1, measured_at=now.isoformat(), sample_runs=len(runs), validation_runs=len(measured),

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { endRootProcesses, seenNow, underRoot } from './rootProcesses.js'
 import { writeExecutable } from './executableFixture.js'
-import { namedTree, processTable, processTree, SpawnedRuns, type Run } from './spawnedRuns.js'
+import { namedTree, processTable, processTree, SpawnedRuns, type PidFileSeen, pidFileOf, type Run } from './spawnedRuns.js'
 
 /**
  * The harness reads of the machine's processes each one's pid, parent and group, and nothing more of any but the test's
@@ -444,23 +444,24 @@ describe('a spec run\'s processes (SpawnedRuns)', () => {
   const GROUP = P(210), MEMBER = P(211), ITS_CHILD = P(212), DAEMON = P(200), DAEMONS_CHILD = P(201), NAMES_ROOT = P(300)
 
   /**
-   * A run that began at 10:00:00 and has exited, its group and a daemon its pid file names, written at 10:00:30; its own
-   * process started when `ps` says [leaderStarted].
+   * A run that began at 10:00:00 and has exited, its group and a daemon its pid file names, written at [written] ms
+   * (10:00:30); its own process started when `ps` says [leaderStarted], and its pid file was [before] as it started:
+   * none, the file as written here (the test's own, the run never touched it), or another.
    */
-  function exitedRun(daemonStarted: Date, started = at(0).getTime(), leaderStarted = at(0)): Run {
+  function exitedRun(daemonStarted: Date, leaderStarted = at(0), written = at(30).getTime(), before: PidFileSeen | 'as written' | null = null): Run {
     const root = mkdtempSync(join(tmpdir(), 'spawned-runs-'))
     folders.push(root)
     mkdirSync(join(root, 'data'))
     const file = join(root, 'data', 'adapter.pid')
     writeFileSync(file, `${DAEMON}\n`)
-    utimesSync(file, at(30), at(30))
+    utimesSync(file, written / 1000, written / 1000)
     machine.rows = [
       made(MEMBER, 1, GROUP, 'node member'), made(ITS_CHILD, MEMBER, ITS_CHILD, 'node child'),
       made(DAEMON, 1, DAEMON, 'node daemon', '/repo', lstart(daemonStarted)), made(DAEMONS_CHILD, DAEMON, DAEMON, 'node its child'),
       made(NAMES_ROOT, 1, NAMES_ROOT, `vim ${root}/notes.txt`),
     ]
     const child = { exitCode: 0, signalCode: null } as unknown as ChildProcess
-    return { child, pgid: GROUP, root, label: 'leaky', started, leaderStarted: leaderStarted.getTime(), exited: Promise.resolve(0), stdout: '', stderr: '' }
+    return { child, pgid: GROUP, root, label: 'leaky', pidFileBefore: before === 'as written' ? pidFileOf(root) : before, leaderStarted: leaderStarted.getTime(), exited: Promise.resolve(0), stdout: '', stderr: '' }
   }
 
   it('are its group, what descends from it, and the daemon its pid file names while that pid started in its time', () => {
@@ -475,9 +476,31 @@ describe('a spec run\'s processes (SpawnedRuns)', () => {
     expect(beyond([MEMBER, ITS_CHILD], [DAEMON])).toEqual([])
   })
 
-  it("take the daemon whose `ps` start is the second before the run's clock, as Linux's can be, while no sooner than the run's own process", () => {
+  it("take the daemon that started in the run's own process's `ps` second", () => {
     // Linux's lstart is the boot time truncated to the second plus the process's age, truncated again.
-    const run = exitedRun(at(-1), at(0).getTime() + 400, at(-1))
+    const run = exitedRun(at(-1), at(-1))
+    expect(new SpawnedRuns().belonging(run).map((row) => row.pid).sort()).toEqual([DAEMON, DAEMONS_CHILD, MEMBER, ITS_CHILD].sort())
+  })
+
+  it('leave out the daemon a pid file names that was there before the run and is as it was: the test wrote it', () => {
+    // #5527: cliCommand.spec's stand-in daemon, seeded by the test and left alone by `start`, was reported as the run's
+    // leak: its pid file written in the millisecond the run started, the stand-in started in the run's `ps` second.
+    const run = exitedRun(at(0), at(0), at(0).getTime() + 0.5, 'as written')
+    expect(new SpawnedRuns().belonging(run).map((row) => row.pid).sort()).toEqual([MEMBER, ITS_CHILD].sort())
+  })
+
+  it('take the daemon a pid file names that the run wrote over one there before it', () => {
+    const run = exitedRun(at(5), at(0), at(30).getTime(), { written: at(-60).getTime(), text: `${P(199)}\n` })
+    expect(new SpawnedRuns().belonging(run).map((row) => row.pid).sort()).toEqual([DAEMON, DAEMONS_CHILD, MEMBER, ITS_CHILD].sort())
+  })
+
+  it("take the daemon a pid file names that the run wrote over one there before it in the same kernel tick: Linux's mtime is coarse", () => {
+    const run = exitedRun(at(5), at(0), at(30).getTime(), { written: at(30).getTime(), text: `${P(199)}\n` })
+    expect(new SpawnedRuns().belonging(run).map((row) => row.pid).sort()).toEqual([DAEMON, DAEMONS_CHILD, MEMBER, ITS_CHILD].sort())
+  })
+
+  it('take the daemon a pid file names that the run wrote again with the pid it named before, a pid given again', () => {
+    const run = exitedRun(at(5), at(0), at(30).getTime(), { written: at(-60).getTime(), text: `${DAEMON}\n` })
     expect(new SpawnedRuns().belonging(run).map((row) => row.pid).sort()).toEqual([DAEMON, DAEMONS_CHILD, MEMBER, ITS_CHILD].sort())
   })
 

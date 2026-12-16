@@ -882,24 +882,24 @@ static void scroll_by_id(void)
     ht_needs_replace(&n, r, 3, 3, 14000);
     assert(scroll_of("a") == 0 && scroll_of("b") == 200);
 }
-// 46 px a line; the window is 372 px, 326 px under the daemon's line.
+// 46 px a line; the window is 418 px, 372 px under the daemon's line (#5498: nine lines, eight under a line).
 static void scroll_clamp(void)
 {
-    assert(ht_needs_scroll_end(0, HT_NEEDS_WINDOW) == 0 && ht_needs_scroll_end(8, HT_NEEDS_WINDOW) == 0);
-    assert(ht_needs_scroll_end(9, HT_NEEDS_WINDOW) == 42);
-    assert(ht_needs_scroll_end(20, HT_NEEDS_WINDOW) == 548 && ht_needs_scroll_end(20, HT_NEEDS_WINDOW_LINE) == 594);
-    assert(ht_needs_scroll_end(7, HT_NEEDS_WINDOW_LINE) == 0 && ht_needs_scroll_end(8, HT_NEEDS_WINDOW_LINE) == 42);
+    assert(ht_needs_scroll_end(0, HT_NEEDS_WINDOW) == 0 && ht_needs_scroll_end(9, HT_NEEDS_WINDOW) == 0);
+    assert(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 42);
+    assert(ht_needs_scroll_end(20, HT_NEEDS_WINDOW) == 502 && ht_needs_scroll_end(20, HT_NEEDS_WINDOW_LINE) == 548);
+    assert(ht_needs_scroll_end(8, HT_NEEDS_WINDOW_LINE) == 0 && ht_needs_scroll_end(9, HT_NEEDS_WINDOW_LINE) == 42);
     start("a");
     assert(ht_needs_open(&n, "a", false, 11000));
     ht_needs_scroll(&n, 0, 700, 20, HT_NEEDS_WINDOW);
-    assert(scroll_of("a") == 548);
+    assert(scroll_of("a") == 502);
     ht_needs_scroll(&n, 0, -50, 20, HT_NEEDS_WINDOW);
     assert(scroll_of("a") == 0);
     ht_needs_scroll(&n, 100, -50, 20, HT_NEEDS_WINDOW);
     assert(scroll_of("a") == 50);
     ht_needs_scroll(&n, 0, 700, 20, HT_NEEDS_WINDOW_LINE);
-    assert(scroll_of("a") == 594);
-    ht_needs_scroll(&n, 0, 100, 8, HT_NEEDS_WINDOW);   // eight lines fit the window
+    assert(scroll_of("a") == 548);
+    ht_needs_scroll(&n, 0, 100, 9, HT_NEEDS_WINDOW);   // nine lines fit the window
     assert(scroll_of("a") == 0);
     start("");
     ht_needs_scroll(&n, 0, 100, 20, HT_NEEDS_WINDOW);   // no page, nothing to scroll

@@ -39,6 +39,7 @@ SOURCE_INPUTS = {
     # fake-store test runs the signed-list check both Node publishers share, lib/verify-node-shasums.sh (#5422).
     # test_workflow_checkouts.py walks what every sparse-checkout release job loads, so each script on those chains:
     # release.yml's pty signature check and the install.ps1 it loads, and release-device.yml's scripts.
+    # test_sign_in_pins.py reads the sign-in pin guard's Containerfile and runs its run.sh with a fake docker (#5412).
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
                 "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
                 "cli/scripts/lib/verify-node-shasums.sh", ".node-version", "cli/scripts/publish-node-runtime-windows.sh", "cli/scripts/windows-cli-e2e/fake-cdn.sh",
@@ -48,7 +49,8 @@ SOURCE_INPUTS = {
                 "device-app/scripts/device-manifest.py", "device-app/scripts/release-build.sh",
                 "device-app/scripts/release-check.sh", "device-app/scripts/release-setup.sh",
                 "device-app/scripts/windows-sign.ps1", "website/scripts/device-install.sh",
-                "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile"),
+                "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile",
+                "cli/e2e/signInPins/Containerfile", "cli/e2e/signInPins/run.sh"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork
     # (docs/images posters too); the Hub's publication rules that desktop/lib/community/hub_contract.dart mirrors and
     # its usage counters that desktop/lib/measurement/hub_usage.dart sends (test/hub_usage_contract_test.dart); the
