@@ -143,8 +143,18 @@ describe('readTurnOpen', () => {
     return { reads, walk }
   }
 
-  it('reads at most 4 MiB, Codex\'s own busy window', () => {
-    expect(TURN_OPEN_MAX_BYTES).toBe(4 * 1024 * 1024)
+  it('reads at most 4 MiB from the end, Codex\'s own busy window: a mark past it is not read', async () => {
+    // The interrupt that ended the turn, then more than 4 MiB of answers with no mark.
+    const filler = claudeAnswer('x'.repeat(1000))
+    const f = write('big.jsonl', [claudePrompt('go'), claudePrompt('[Request interrupted by user]'),
+      ...Array<string>(Math.ceil(TURN_OPEN_MAX_BYTES / filler.length) + 1).fill(filler)])
+    const seen: (number | undefined)[] = []
+    const walk: typeof scanRecordsBackward = (path, end, visit, maxRecordBytes, passed) => {
+      seen.push(maxRecordBytes)
+      return scanRecordsBackward(path, end, visit, maxRecordBytes, passed)
+    }
+    expect(await readTurnOpen('claude', f, turnOpts({ walk }))).toBe(true)
+    expect(seen).toEqual([4 * 1024 * 1024])
   })
 
   it('an open Claude Code turn inside the root: true', async () => {
