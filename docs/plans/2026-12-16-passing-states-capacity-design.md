@@ -55,7 +55,7 @@ A **ring** is a wait or a failed turn the devices tell a dial that is attached (
 (a quiet ask, a quiet quota row under the notify limits, a summary lowered to silent: none of them rang):
 - a **wait**: a question the devices ask a dial: an outside agent's prompt waiting on the person, from its hook's
   `needs-input` (`showWaits`, an ask that is not `quiet` and not covered by the window's tab); a Harness pane's question
-  (`rule:question`); a question of another machine's or a cloud agent's that this dial rings;
+  (`rule:question`), and a dialog a Harness pane waits on, as a pane question rings it (#5513); a question of another machine's or a cloud agent's that this dial rings;
 - a **failed turn**, at each place one rings: a `turn.error` (`rule:failed` in the error branch); a summary that carries
   `failed: true` and rings (its tier not silent, decided here or upstream); a quota stop that rings through
   `quotaStopped` (Claude Code's from the plugin's report, and Part 2's outside Codex).
