@@ -302,6 +302,43 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual(calls)
     t.watcher.stopAll()
   })
+  // A start told while the watcher already watches: the open turn's start told again at a re-attach mid-turn, after its
+  // transcript was rewritten in place or rebound (core/transcripts/attach.ts, `resumed`). The recaps tell that start to
+  // the devices too, which keep the row only when it was said again since the last, so it is said again here as well.
+  it('a start told again mid-turn says the row held again, under its id', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
+    await t.show(pane(LINE))
+    t.watcher.start('s1')
+    expect(t.calls).toEqual([['question', A], ['question', A]])
+    expect(t.onQuestion).toHaveBeenLastCalledWith('s1', A, expect.any(Array), { permission: false, dialog: Q1.question, queued: true })
+    // Said once: the next read is a repaint.
+    await t.show(pane(LINE))
+    expect(t.calls).toEqual([['question', A], ['question', A]])
+    t.watcher.stopAll()
+  })
+  it('a start told again mid-turn says nothing when no queued row is held', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(ASK)
+    t.watcher.start('s1')
+    expect(t.calls).toEqual([['question', Q]])
+    t.watcher.stopAll()
+  })
+  // The funnel tells the start from its turn-start handling: a row held through the end whose questions went before it
+  // (the session forgotten) is said by none, and the start goes on.
+  it('a turn that takes over a row whose questions are gone says nothing and still watches', async () => {
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(pane(LINE))
+    t.watcher.stop('s1')
+    t.watcher.forgetHookQuestions('s1')
+    expect(() => t.watcher.start('s1')).not.toThrow()
+    expect(t.calls).toEqual([['question', A]])
+    await t.show(ASK)
+    expect(t.calls.at(-1)).toEqual(['question', Q])
+    t.watcher.stopAll()
+  })
   it('a turn that ends with none starting in its batch closes the row as the batch ends, and forgets the session\'s queued questions', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
