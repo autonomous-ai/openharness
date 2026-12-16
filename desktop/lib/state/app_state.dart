@@ -12396,9 +12396,8 @@ class AppNotifier extends ChangeNotifier {
       return {'error': 'UNAVAILABLE'};
     }
     try {
-      return await _conn(
-        machineId,
-      ).request('os_device', payload: payload, timeout: timeout);
+      return await _conn(machineId)
+          .request('os_device', payload: payload, timeout: timeout);
     } on WsRequestFailure catch (failure) {
       final message = failure.payload['message'] ?? failure.detail;
       return {
