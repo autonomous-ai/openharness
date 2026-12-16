@@ -704,6 +704,8 @@ export interface CableHost {
    */
   onDialAttached?(): void | Promise<void>
   onDialGone?(): void
+  /** The computer is locked: the last glass state sent to the dials is `sleep` (the fleet's). Absent: never. */
+  locked?(): boolean
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -1940,6 +1942,8 @@ export class CableSession {
           this.greetWaits = true
           this.questionInbox.forget()
           this.needsDial.greeted(performance.now())
+          // Before the push, which leaves the frame in line ahead of the lists.
+          await this.sleepIfLocked()
           try {
             const reads = this.host.onDialAttached?.()
             if (reads) await this.awaitAttachReads(reads)
@@ -2018,7 +2022,10 @@ export class CableSession {
         // after a keepalive-looking hello, this is its reboot, and a list in flight stops. Not after a greeting anew, whose
         // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
         // without a begin: the one torn list the Pro then resyncs.
-        if (this.seqOn && this.keptAlive) this.epoch++
+        if (this.seqOn && this.keptAlive) {
+          this.epoch++
+          await this.sleepIfLocked()
+        }
         // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
         if (this.greeting && this.greetWaits) return
         this.machinesAnswered = true
@@ -4127,6 +4134,15 @@ export class CableSession {
   async sleep(): Promise<boolean> {
     if (!this.glassOn || !this.isConnected) return false
     return this.send({ t: 'sleep' })
+  }
+
+  /** A dial that has just lit its glass, greeting anew or a Pro rebooted with its port open, while the computer is
+   *  locked: a glass dial has no idle sleep, so it would stay lit all night. Never at a keepalive, which comes every
+   *  15 s and would cut short the firmware's minute awake on a touch while locked. This dial alone: the fleet's last
+   *  state and its 5 s stay the lock's. */
+  private async sleepIfLocked(): Promise<void> {
+    if (!this.glassOn || !this.host.locked?.()) return
+    if (await this.sleep()) this.log('cable: lock sleep · greeted')
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────

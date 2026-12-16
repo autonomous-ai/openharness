@@ -355,9 +355,9 @@ describe('the computer locked (#5553)', () => {
       await vi.waitFor(() => expect(f.ports).toHaveLength(3), { timeout: 5_000 })
       const back = f.ports[2]
       back.say({ t: 'hello', product: 'harness', mac: back.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
-      await vi.waitFor(() => expect(back.sent.filter(m => m.t === 'sleep')).toHaveLength(1))
+      // The line, said once the frame is written.
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]']))
       expect(glass()).toEqual([['sleep'], [], ['sleep']])
-      expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted'])
     })
   })
 
@@ -373,9 +373,8 @@ describe('the computer locked (#5553)', () => {
       await new Promise(resolve => setImmediate(resolve))
       expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
       pro.say({ t: 'machines.list' })
-      await vi.waitFor(() => expect(pro.sent.filter(m => m.t === 'sleep')).toHaveLength(2))
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]']))
       expect(glass()).toEqual([['sleep', 'sleep'], []])
-      expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]'])
     })
   })
 
@@ -402,7 +401,7 @@ describe('the computer locked (#5553)', () => {
 
   it('a dial that greets after a lock with no dial up sleeps as it greets', async () => {
     expect(await greetAfter(fleet => fleet.sleep(), { wake: 'v1', glass: 'v1' })).toEqual({
-      glass: [['sleep'], []], said: ['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'] })
+      glass: [['sleep'], []], said: ['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'] })
   })
 
   it('a dial that greets after a lock and an unlock is sent nothing', async () => {
