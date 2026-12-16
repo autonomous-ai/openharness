@@ -2851,9 +2851,10 @@ export class ObservedSource implements HostSource {
     const still = new Set(this.processWaits(this.entries.values()))
     for (const { e, pid, asked, since } of waits) {
       if (!still.has(e) || e.pid !== pid || e.asked !== asked || e.since !== since) continue
-      // `ps` gives a start to the second: a child started before the prompt answered an earlier one.
-      const from = Math.floor(since / 1000) * 1000
-      if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= from
+      // Started surely at or after the prompt: a child started before it answered an earlier one. `ps` gives a start as
+      // its second's first moment, so a child of the prompt's own second may be before it, an earlier approval's
+      // process of the same words; Windows gives the millisecond.
+      if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= since
         && approves(e.agent.engine, this.deps.platform, row, asked))) continue
       const now = this.deps.now()
       e.cleared = 'process'

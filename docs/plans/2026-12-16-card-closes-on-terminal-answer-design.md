@@ -96,8 +96,8 @@ The change fails, even if it works, when:
 
   A platform, engine or tool whose form has not been captured keeps today's transcript-only behavior.
 - **Bounded.** The process table is read once per 3 s check, and only while at least one outside entry waits on a
-  hook-told shell prompt. Only that entry's direct children are looked at (every capture's command is a direct child), started at or after the prompt (`entry.since`,
-  to the second, as `ps` gives starts). The table read uses what the observed source already uses
+  hook-told shell prompt. Only that entry's direct children are looked at (every capture's command is a direct child), started surely at or after the prompt (`entry.since`:
+  `ps` gives a start as its second's first moment, so a child of the prompt's own second is passed over). The table read uses what the observed source already uses
   (`lib/sessionSearch/externals/support.ts` `listProcesses`: pid, ppid, args, started, on macOS, Linux and Windows,
   plus the Windows argument list the PTY host gives, which `listProcesses` keeps on its own return type).
 
@@ -124,7 +124,7 @@ The change fails, even if it works, when:
     - the engine and platform have a captured form;
     - the `pid` is known and serves no other live session (`servedBy`, and no second live entry on that pid).
   - With none, nothing is read.
-  - Otherwise, read the process table once and take each entry's direct children started at or after the prompt's second.
+  - Otherwise, read the process table once and take each entry's direct children started surely at or after the prompt.
   - For each, the engine's parser takes the command out of its args, or gives nothing when the form does not match.
   - A command whose summary equals `entry.asked` clears the wait as the transcript does: the state becomes `working`,
     `lastActivityAt` is now, and `emit()` runs. The clearing is marked as by process.
