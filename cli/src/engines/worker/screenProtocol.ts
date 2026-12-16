@@ -88,4 +88,6 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
     && queuedReading(value.queued)
+    // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
+    && !(value.question && (value.queued as QueuedReading | undefined)?.view)
 }

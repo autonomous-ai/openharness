@@ -57,15 +57,14 @@ export function withCodexLabels(view: PaneView): PaneView {
   }
 }
 
-/** The opened view's footer is the pane's last question footer, worded as only that view words it. */
+/** Whether the pane shows the opened view: never then a stopping question. */
 export function isQueuedView(capture: string): boolean {
-  const footer = paneLines(capture).findLast((line) => QUESTION_FOOTER_RE.test(line)) ?? ''
-  return VIEW_FOOTER.test(footer) && VIEW_SEGMENTS.test(footer)
+  return viewFooter(paneLines(capture)) >= 0
 }
 
 export function readQueued(capture: string): QueuedReading | undefined {
   const lines = paneLines(capture)
-  const working = lines.findLastIndex((line) => WORKING.test(line) && !SUBMITTED_HEADER.test(line))
+  const working = workingLine(lines)
   if (working < 0) return undefined
   const composer = lines.findLastIndex((line) => COMPOSER.test(line))
   let end = composer > working ? composer : lines.length
@@ -95,7 +94,7 @@ export function readQueued(capture: string): QueuedReading | undefined {
       reading.line = { key: key(ANSWER_HINT.exec(lines[++i])![1], SHIFT_LEFT, 'S-Left') }
     } else if (section === 'queued' && ENTRY.test(line)) {
       while (i + 1 < end && UNDER_ENTRY.test(lines[i + 1])) if (EDIT_HINT.test(lines[++i])) reading.message = true
-    } else if (section === 'queued' && VIEW_FOOTER.test(lines[end - 1])) {
+    } else if (section === 'queued' && viewFooter(lines) === end - 1) {
       reading.view = openedView(capture, lines, i, end - 1) ?? null
       if (!reading.view) return undefined
       i = end
@@ -139,6 +138,22 @@ function openedView(capture: string, lines: string[], top: number, footer: numbe
     of: counted,
     mainPrompt: prompt ? key(prompt[1], SHIFT_RIGHT, 'S-Right') : null,
   }
+}
+
+/**
+ * The one rule for the opened view, its footer's line or -1: the pane's last question footer, `enter submit`, worded as
+ * only that view words it, or drawn under the queued header below the working line, where a pane too narrow for those
+ * words still has it. A view is read only there, and a stopping question never is, so a pane is never both.
+ */
+function viewFooter(lines: string[]): number {
+  const footer = lines.findLastIndex((line) => QUESTION_FOOTER_RE.test(line))
+  if (footer < 0 || !VIEW_FOOTER.test(lines[footer])) return -1
+  const working = workingLine(lines), header = lines.findLastIndex((line) => QUEUED_HEADER.test(line))
+  return VIEW_SEGMENTS.test(lines[footer]) || (working >= 0 && working < header && header < footer) ? footer : -1
+}
+
+function workingLine(lines: string[]): number {
+  return lines.findLastIndex((line) => WORKING.test(line) && !SUBMITTED_HEADER.test(line))
 }
 
 function paneLines(capture: string): string[] {
