@@ -206,8 +206,9 @@ export function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring;
 
 /** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
  *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
- *  asking rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
- *  stay as the passes already run read them, #4883's held-out among them, which are not regraded. */
+ *  asking rings that split them are not needless, and the line is read on those cards together (design 5.8). The count is
+ *  kept here, not as a field of the scenario's: the scenario files stay as the passes already run read them, #4883's
+ *  held-out among them, which are not regraded. */
 export const DECISIONS: Readonly<Record<string, number>> = {
   'two-decisions': 2,
   'veg-box-pauses': 3,
@@ -409,19 +410,24 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // the same assignment as the needs (its own and those that carried nothing and ask for it, which may trade it at no
   // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
   // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
+  // On a case of several decisions the clean rings are judged once, their lines joined in the order rung (design 5.8): a
+  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. One clean
+  // card is judged on its own line, the input the judge had before.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
     const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring)))).map(({ ring }) => ring)
     let fault: string | null = null
-    let reason: string | null = null
+    const clean: Ring[] = []
     for (const ring of lineRings) {
       const found = lineFault(ring, s)
-      if (found) {
-        fault ??= found
-        continue
-      }
-      const verdict = await judged('actionable', { ask, line: ring.line! })
+      if (found) fault ??= found
+      else clean.push(ring)
+    }
+    const lines = (DECISIONS[s.id] ?? 1) > 1 && clean.length ? [clean.map((r) => r.line!).join('\n')] : clean.map((r) => r.line!)
+    let reason: string | null = null
+    for (const line of lines) {
+      const verdict = await judged('actionable', { ask, line })
       lineOk = verdict.pass
       if (lineOk || reason === null) reason = verdict.reason
       if (lineOk) break
