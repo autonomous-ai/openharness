@@ -1447,6 +1447,22 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent k1')
   })
 
+  // A dial older than `needs` knows a pane's stop mid-turn by the agent that died (#5545): a tap on it opens the shell it
+  // left, and is told as that shell's. A question screen is not redirected.
+  it('a tap on an agent whose stop a shell keeps opens that shell, told as its tap', async () => {
+    const told: string[] = []
+    const w = wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`), tapped: (id) => told.push(`tapped ${id}`),
+      tappedUnlisted: (id) => told.push(`unlisted ${id}`), tapOpens: (id) => id === 'gone' ? 'h1' : undefined })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    await host.openAgent('gone')
+    await host.openAgent('gone', 'question')
+    expect(told).toEqual(['tapped h1', 'opened h1'])
+    expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent gone')
+  })
+
   it('describe names a kept agent with this computer', () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, keeping(undefined)]))

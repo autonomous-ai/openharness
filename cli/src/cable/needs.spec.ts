@@ -878,7 +878,8 @@ describe("a stopped turn's row (#5545)", () => {
     d.needs.attached(true)
     return d
   }
-  const ask = (rings = vi.fn(() => true), engine = 'codex', where = 'Harness', dropped = vi.fn()) => ({ engine, where, rings, dropped })
+  const ask = (rings = vi.fn(() => true), engine = 'codex', where = 'Harness', dropped = vi.fn(), agent = 'h1') =>
+    ({ engine, where, rings, dropped, agent })
 
   it('a stopped row: kind pane, no button, its line, engine and where as asked, its id s and 8 hex, new once with a dial attached', () => {
     const { needs } = plugged()
@@ -950,6 +951,15 @@ describe("a stopped turn's row (#5545)", () => {
     expect(needs.stoppedKey(of('a9'))).toBe('a9')
     expect(needs.stoppedKey(of('a1'))).toBeUndefined()
     expect(needs.stoppedKeys()).toEqual(['sh1', 'a9'])
+  })
+
+  it('stoppedOf: the key of the row its stopped agent is told by, while it is open', () => {
+    const { needs } = plugged()
+    needs.stopped('sh1', ask(undefined, undefined, undefined, undefined, 'h1'))
+    needs.stopped('a9', ask(undefined, undefined, undefined, undefined, 'a9'))
+    expect([needs.stoppedOf('h1'), needs.stoppedOf('a9'), needs.stoppedOf('sh1')]).toEqual(['sh1', 'a9', undefined])
+    needs.stoppedClosed('sh1')
+    expect(needs.stoppedOf('h1')).toBeUndefined()
   })
 
   it('past STOPPED_KEPT the oldest goes, and the new row\'s ask is told so', () => {

@@ -13292,6 +13292,22 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(Object.keys(await counted(port)).filter((name) => name.startsWith('dial_wait_'))).toEqual([])
       })
 
+      // An older dial knows the stop by the agent that died, whose turn.error it was told: its tap opens the shell.
+      it('an older dial\'s tap on the agent that stopped opens the shell and closes the row as opened', async () => {
+        const { core, port } = devices({ core: exited('claude') })
+        port.swarms(TAB)
+        await plugged([ROUND], async ([older]) => {
+          port.card(stoppedIn())
+          await eventually(() => expect(framed(older, 'turn.error')).toHaveLength(1))
+          older.say({ t: 'agent.open', agentId: 'h1' })
+          await vi.advanceTimersByTimeAsync(0)
+          const opens = vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame).filter((frame) => frame.type === 'dial_open')
+          expect(opens).toEqual([{ type: 'dial_open', payload: { machineId: 'machine-1', agentId: 't1' } }])
+          expect(rows()).toEqual([])
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · opened'])
+      })
+
       it('✕ closes it as ignored, on every dial, and counts dial_needs_ignored_pane', async () => {
         const { port } = devices({ core: exited('claude') })
         port.swarms(null)
