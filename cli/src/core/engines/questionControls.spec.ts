@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { EngineQuestionControl, QuestionControlHost, QuestionStep } from '../../engines/facets/questionControl.js'
 import { engineQuestionControlRequests } from '../../engines/worker/questionControlRequests.js'
+import { createQuestionControl as codex } from '../../engines/codex/questionControl.js'
 import { QUESTION_CONTROL_CAPABILITIES, QUESTION_CONTROL_HOST, QUESTION_CONTROL_IN_FLIGHT, QUESTION_CONTROL_WAIT_MS } from '../../engines/worker/questionControlProtocol.js'
 import { createQuestionControls } from './questionControls.js'
 
@@ -71,6 +72,13 @@ describe('question-control authority', () => {
     expect(await s.port().apply(step)).toBe(false)
     expect(s.controls.forSession({ ...s.session(), engine: 'cursor' })).toBeUndefined()
     expect(s.controls.answer(s.service, 'live', {})).toBeNull()
+  })
+
+  it('lets an inline Codex control press Shift+Right once, as a step of its own (#5520)', async () => {
+    const s = setup('codex', false)
+    s.deps.inline.mockReturnValue(codex(async () => {}))
+    expect(await s.port().apply({ kind: 'press', key: 'S-Right' })).toBe(true)
+    expect(s.deps.key.mock.calls).toEqual([['agent', 'S-Right', expect.any(Function)]])
   })
 
   it.each(['version', 'engine', 'questionControl', 'extra'])('rejects an incompatible %s capability before any write', async field => {
