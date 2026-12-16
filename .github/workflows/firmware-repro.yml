@@ -1,9 +1,11 @@
 name: Firmware reproducibility
 
 # Builds each device's firmware (Pro, Max, the round dial) twice from one commit, at two checkout paths of different
-# lengths, the way its release script builds it, and fails when the two app images differ (#5526). The builds are
-# reproducible since #5524: CONFIG_APP_REPRODUCIBLE_BUILD, SOURCE_DATE_EPOCH, the Max's own prefix map and release
-# scripts that build from real paths. A path, a clock or a new tool that leaks into the image again turns this red.
+# lengths, with its release script's folders and flags, and fails when the two app images differ (#5526). The builds
+# are reproducible since #5524: CONFIG_APP_REPRODUCIBLE_BUILD, SOURCE_DATE_EPOCH, the Max's own prefix map and release
+# scripts that build from real paths. A checkout path or a clock that leaks into the image again turns this red.
+# It does not prove CI builds what a release builds: both copies share HOME, IDF_PATH, the tools and the host, so a
+# difference between hosts never shows here. The Pro bakes Helvetica on a Mac but Liberation Sans here (#5525).
 #
 # Nightly, not per pull request: six ESP-IDF builds are too slow for every change, and the publish check of #5524
 # already refuses a changed image at upload. This is the early warning, before a release finds it.
@@ -62,14 +64,21 @@ jobs:
           # Each board's folder, image and build folder as its upload-firmware.sh has them. Pro and Max pass the
           # version; the dial reads its tracked version.txt and names its chip.
           case "$DEVICE" in
-            pro) folder=devices/harness-pro/firmware; image=harness_pro.bin; out=build-release; args=(-DPROJECT_VER=0.0.99) ;;
-            max) folder=devices/harness-max/firmware; image=harness_max.bin; out=build-release; args=(-DPROJECT_VER=0.0.99) ;;
-            dial) folder=devices/harness-device/firmware; image=interns_commander.bin; out=build-prod; args=(-DIDF_TARGET=esp32s3) ;;
+            pro)
+              folder=devices/harness-pro/firmware; image=harness_pro.bin; out=build-release
+              args=(-DPROJECT_VER=0.0.99) ;;
+            max)
+              folder=devices/harness-max/firmware; image=harness_max.bin; out=build-release
+              args=(-DPROJECT_VER=0.0.99) ;;
+            dial)
+              folder=devices/harness-device/firmware; image=interns_commander.bin; out=build-prod
+              args=(-DIDF_TARGET=esp32s3) ;;
             *) echo "::error::Unknown device"; exit 1 ;;
           esac
           . "$IDF_PATH/export.sh" > /dev/null
-          # The font generator needs Pillow; the image's system python3 has no pip, so it goes in the IDF environment.
-          python -m pip install pillow==12.1.1
+          # Pro and Max bake their text fonts at build time with Pillow; the dial's are committed. The image's system
+          # python3 has no pip, so it goes in the IDF environment.
+          case "$DEVICE" in pro|max) python -m pip install pillow==12.1.1 ;; esac
           mkdir -p images
           # A real absolute path, as each release resolves its own, and a fresh config from sdkconfig.defaults.
           build() {

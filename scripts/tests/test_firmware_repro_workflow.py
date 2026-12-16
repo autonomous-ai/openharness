@@ -1,6 +1,9 @@
 """The nightly firmware reproducibility check (#5526): each device's firmware built twice from one commit, at two
-checkout paths of different lengths, and the app images compared. Its shape is held here, and its two scripts run as
-the runner runs them: the compare step's verdict line, and the report job's one issue, against a fake gh."""
+checkout paths of different lengths, and the app images compared. Its shape is held here, and its scripts run as the
+runner runs them: the build against a fake idf.py, the compare step's verdict line, and the report job's one issue
+against a fake gh, from artifact files laid out as the download step lays them out."""
+import fnmatch
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -41,6 +44,36 @@ def runner_shell():
     if re.search(r"(?m)^defaults:\n  run:\n    shell: bash$", text()):
         return ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
     return ["bash", "-e", "-c"]
+
+
+def download_step():
+    found = [s for s in steps(workflow_jobs()["report"]) if "uses: actions/download-artifact@" in s]
+    if len(found) != 1:
+        raise AssertionError(f"report has {len(found)} download-artifact steps")
+    return found[0]
+
+
+def download_inputs():
+    """The download step's `with:` inputs, each a plain `key: value` line."""
+    return dict(re.findall(r"(?m)^          ([\w-]+): (.+)$", download_step().split("        with:\n", 1)[1]))
+
+
+def download(temp, artifacts):
+    """Lays these artifacts ({name: repro.txt content}) out under the runner's temp folder as actions/download-artifact
+    does with the workflow's inputs: only the names its pattern matches, each in a folder of its own name, unless
+    merge-multiple puts every file in the one path, the last over the others."""
+    inputs = download_inputs()
+    if set(inputs) - {"pattern", "path", "merge-multiple"}:
+        raise AssertionError(f"download inputs this fake does not lay out: {inputs}")
+    prefix = "${{ runner.temp }}/"
+    if not inputs["path"].startswith(prefix):
+        raise AssertionError(f"download path outside the runner's temp folder: {inputs['path']}")
+    path = temp / inputs["path"][len(prefix):]
+    for name, content in artifacts.items():
+        if fnmatch.fnmatchcase(name, inputs.get("pattern", "*")):
+            folder = path if inputs.get("merge-multiple") == "true" else path / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "repro.txt").write_text(content)
 
 
 def script(job, name):
@@ -94,14 +127,6 @@ class ShapeTests(unittest.TestCase):
         self.assertIn("      fail-fast: false\n", build)
         self.assertIn(f"        device: [{', '.join(DEVICES)}]\n", build)
         self.assertIn("    runs-on: ubuntu-24.04\n", build)
-        compiled = script("build", "Build both copies as a release does")
-        for device, folder, image in (("pro", "devices/harness-pro/firmware", "harness_pro.bin"),
-                                      ("max", "devices/harness-max/firmware", "harness_max.bin"),
-                                      ("dial", "devices/harness-device/firmware", "interns_commander.bin")):
-            with self.subTest(device=device):
-                self.assertRegex(compiled, rf"(?m)^  {device}\) folder={re.escape(folder)}; image={re.escape(image)};")
-        self.assertIn("-DIDF_TARGET=esp32s3", compiled)
-        self.assertIn("python -m pip install pillow==12.1.1", compiled)
 
     def test_it_checks_out_twice_at_paths_of_different_lengths_and_builds_and_compares_both(self):
         build = workflow_jobs()["build"]
@@ -111,11 +136,8 @@ class ShapeTests(unittest.TestCase):
         self.assertNotEqual(len(paths[0]), len(paths[1]))
         for checkout in checkouts:
             self.assertIn("persist-credentials: false\n", checkout)
-        compiled = script("build", "Build both copies as a release does")
-        self.assertIn('SOURCE_DATE_EPOCH="$(git -c safe.directory=\'*\' -C a log -1 --format=%ct)"', compiled)
-        for path, side in zip(paths, ("a", "b")):
-            self.assertRegex(compiled, rf"(?m)^build {re.escape(path)} {side}$")
-        self.assertIn('here="$(realpath "$1/$folder")"', compiled)
+        # The build tests run the build over these two paths.
+        self.assertEqual(paths, list(CHECKOUTS))
         compare = step(build, "Compare the app images")
         self.assertIn("        if: always()\n", compare)
         self.assertIn("          BUILT: ${{ steps.build.outcome }}\n", compare)
@@ -124,11 +146,110 @@ class ShapeTests(unittest.TestCase):
             self.assertIn(line, upload)
         self.assertRegex(upload, r"retention-days: [1-7]\n")
 
+    def test_the_report_downloads_every_verdict_each_to_its_own_folder_and_goes_on_without_one(self):
+        self.assertIn("        continue-on-error: true\n", download_step())
+        self.assertEqual(download_inputs(), {"pattern": "repro-*", "path": "${{ runner.temp }}/repro"})
+
     def test_values_reach_the_scripts_only_through_env(self):
         for name, job in workflow_jobs().items():
             for run in run_blocks(job):
                 with self.subTest(job=name):
                     self.assertNotIn("${{", run)
+
+
+# Each device's folder, image, build folder and flags as its upload-firmware.sh has them, and whether it bakes its text
+# fonts at build time with Pillow (Pro and Max; the dial's are committed).
+RELEASES = {
+    "pro": ("devices/harness-pro/firmware", "harness_pro.bin", "build-release", ["-DPROJECT_VER=0.0.99"], True),
+    "max": ("devices/harness-max/firmware", "harness_max.bin", "build-release", ["-DPROJECT_VER=0.0.99"], True),
+    "dial": ("devices/harness-device/firmware", "interns_commander.bin", "build-prod", ["-DIDF_TARGET=esp32s3"], False),
+}
+CHECKOUTS = ("a", "b/build-twice")
+COMMIT_TIME = "1765843200"
+RECORD = r'''printf '%s\0' "$@" > "$CALLS/$(ls "$CALLS" | wc -l | tr -d ' ')-$(basename "$0")"'''
+# Each fake records its call, NUL-separated, after the environment the build gave it. The fake idf.py writes an image
+# whose bytes are its build folder, so a folder both copies share, or one image kept twice, compares as the same.
+FAKES = {
+    "git": f'{RECORD}\necho "$COMMIT_TIME"\n',
+    "realpath": 'cd "$1" && pwd -P\n',
+    "python": f'set -- "$IDF_EXPORTED" "$@"\n{RECORD}\n',
+    "idf.py": f'set -- "$IDF_CCACHE_ENABLE" "$SOURCE_DATE_EPOCH" "$@"\n{RECORD}\n'
+              'while [ $# -gt 0 ]; do if [ "$1" = -B ]; then out="$2"; shift; fi; shift; done\n'
+              'mkdir -p "$out" && printf %s "$out" > "$out/$IMAGE"\n',
+}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class BuildTests(unittest.TestCase):
+    def build(self, device):
+        """Runs the build step's script, then the compare step's, as the runner does, for this device, over the two
+        checkouts reached through links, with fake tools. Returns the folder the links lead to, each tool's calls in
+        order, the two kept images and the verdict line."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(os.path.realpath(folder.name))
+        for checkout in CHECKOUTS:
+            (root / "real" / checkout / RELEASES[device][0]).mkdir(parents=True)
+        work, calls, bin_dir, idf = root / "work", root / "calls", root / "bin", root / "idf"
+        for made in (work, calls, bin_dir, idf):
+            made.mkdir()
+        # A real path differs from the one the build is given: the build must resolve it as a release does.
+        for side in ("a", "b"):
+            (work / side).symlink_to(root / "real" / side)
+        for name, body in FAKES.items():
+            (bin_dir / name).write_text("#!/bin/sh\n" + body)
+            (bin_dir / name).chmod(0o755)
+        (idf / "export.sh").write_text("export IDF_EXPORTED=yes\n")
+        env = {key: value for key, value in os.environ.items() if key not in ("IDF_CCACHE_ENABLE", "SOURCE_DATE_EPOCH")}
+        env.update({"PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls), "DEVICE": device,
+                    "BUILT": "success", "IDF_PATH": str(idf),"IMAGE": RELEASES[device][1], "COMMIT_TIME": COMMIT_TIME,
+                    "GITHUB_STEP_SUMMARY": str(root / "summary.md")})
+        built = subprocess.run([*runner_shell(), script("build", "Build both copies as a release does")], cwd=work,
+                               capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        subprocess.run([*runner_shell(), script("build", "Compare the app images")], cwd=work, capture_output=True,
+                       timeout=60, env=env)
+        made = {}
+        for call in sorted(calls.iterdir(), key=lambda path: int(path.name.split("-", 1)[0])):
+            made.setdefault(call.name.split("-", 1)[1], []).append(call.read_text().split("\0")[:-1])
+        images = {side: (work / "images" / f"{side}.bin").read_bytes() for side in ("a", "b") if
+                  (work / "images" / f"{side}.bin").exists()}
+        return root, made, images, (work / "repro.txt").read_text()
+
+    def test_each_copy_builds_at_its_own_real_path_into_its_own_folder_as_its_release_does(self):
+        for device, (folder, _, out, args, _) in RELEASES.items():
+            with self.subTest(device=device):
+                root, made, _, _ = self.build(device)
+                self.assertEqual(len(made["idf.py"]), 2)
+                for call, checkout in zip(made["idf.py"], CHECKOUTS):
+                    here = f"{root}/real/{checkout}/{folder}"
+                    self.assertEqual(call[2:], ["-C", here, "-B", f"{here}/{out}",
+                                                f"-DSDKCONFIG={here}/{out}/sdkconfig.release", *args, "build"])
+
+    def test_every_build_compiles_every_object_at_the_commits_time(self):
+        _, made, _, _ = self.build("max")
+        self.assertEqual(made["git"], [["-c", "safe.directory=*", "-C", "a", "log", "-1", "--format=%ct"]])
+        for call in made["idf.py"]:
+            # IDF_CCACHE_ENABLE=0, then SOURCE_DATE_EPOCH.
+            self.assertEqual(call[:2], ["0", COMMIT_TIME])
+
+    def test_each_copys_image_is_kept_under_its_own_name_and_the_two_compared(self):
+        for device, (folder, _, out, _, _) in RELEASES.items():
+            with self.subTest(device=device):
+                root, _, images, line = self.build(device)
+                self.assertEqual(images, {side: f"{root}/real/{checkout}/{folder}/{out}".encode()
+                                          for side, checkout in zip(("a", "b"), CHECKOUTS)})
+                self.assertEqual(line, f"{device} differ {sha(images['a'])} {sha(images['b'])}\n")
+
+    def test_only_the_boards_that_bake_fonts_install_pillow_into_the_idf_environment(self):
+        for device, (*_, fonts) in RELEASES.items():
+            with self.subTest(device=device):
+                _, made, _, _ = self.build(device)
+                self.assertEqual(made.get("python", []),
+                                 [["yes", "-m", "pip", "install", "pillow==12.1.1"]] if fonts else [])
 
 
 class CompareTests(unittest.TestCase):
@@ -168,13 +289,13 @@ class CompareTests(unittest.TestCase):
 
 class ReportTests(unittest.TestCase):
     def report(self, verdicts, issue=""):
-        """Runs the report job's script as the runner does, with these artifact files ({folder: content}) and a gh that
-        records each call and lists the given open issue; returns each call's arguments."""
+        """Runs the report job's script as the runner does, with these artifacts ({name: repro.txt content}) laid out as
+        its download step lays them out, and a gh that records each call and lists the given open issue; returns each
+        call's arguments."""
         with tempfile.TemporaryDirectory() as folder:
             temp = Path(folder) / "temp"
-            for name, content in verdicts.items():
-                (temp / "repro" / name).mkdir(parents=True)
-                (temp / "repro" / name / "repro.txt").write_text(content)
+            temp.mkdir()
+            download(temp, verdicts)
             calls = Path(folder) / "calls"
             calls.mkdir()
             bin_dir = Path(folder) / "bin"
