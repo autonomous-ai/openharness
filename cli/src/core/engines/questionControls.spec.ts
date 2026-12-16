@@ -81,6 +81,26 @@ describe('question-control authority', () => {
     expect(s.deps.key.mock.calls).toEqual([['agent', 'S-Right', expect.any(Function)]])
   })
 
+  // A press opens or leaves a queued question's view (#5520): its grant is for that one key, once, and no other step's
+  // grant is for a shifted key, so a worker handed a press cannot press Enter or a digit, nor one handed a select open a view.
+  it('lets a press write its own key once and nothing else, and no other step a shifted key (#5520)', async () => {
+    const s = setup('codex')
+    const writes = async (approved: QuestionStep, keys: string[]) => {
+      const replies: unknown[] = []
+      s.native.apply = vi.fn(async () => { for (const key of keys) replies.push(await s.request({ kind: 'key', key })); return true })
+      s.deps.key.mockClear()
+      const applied = await s.port().apply(approved)
+      return { applied, replies, typed: s.deps.key.mock.calls.map(call => call[1]) }
+    }
+    const press: QuestionStep = { kind: 'press', key: 'S-Left' }
+    const ok = { version: 1, value: true }
+    expect(await writes(press, ['S-Left'])).toEqual({ applied: true, replies: [ok], typed: ['S-Left'] })
+    for (const other of ['Enter', '2', 'Down', 'Tab', 'S-Right']) expect(await writes(press, [other])).toEqual({ applied: false, replies: [denied], typed: [] })
+    expect(await writes(press, ['S-Left', 'S-Left'])).toEqual({ applied: false, replies: [ok, denied], typed: ['S-Left'] })
+    for (const shifted of ['S-Left', 'S-Right']) expect(await writes(step, ['2', shifted])).toEqual({ applied: false, replies: [ok, denied], typed: ['2'] })
+    expect(await writes(step, ['2', 'Enter'])).toEqual({ applied: true, replies: [ok, ok], typed: ['2', 'Enter'] })
+  })
+
   it.each(['version', 'engine', 'questionControl', 'extra'])('rejects an incompatible %s capability before any write', async field => {
     const s = setup()
     s.deps.call.mockResolvedValueOnce({ version: 1, engine: 'claude', questionControl: 1, [field]: 'wrong' })
