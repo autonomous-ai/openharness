@@ -1012,8 +1012,8 @@ export class CableSession {
   /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
    *  unlocks, and wakes if it sleeps. */
   private wakeOn = false
-  /** `hello.glass` is `v1` (#5553): its glass turns off only when the computer locks, so it is sent a bare `sleep` then. A
-   *  Pro without it keeps its own idle sleep and is sent nothing. */
+  /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
+   *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
@@ -1843,7 +1843,8 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
-        this.glassOn = str('glass') === 'v1'
+        // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
+        this.glassOn = str('glass') === 'v1' && this.wakeOn
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
