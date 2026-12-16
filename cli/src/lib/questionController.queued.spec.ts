@@ -441,7 +441,8 @@ describe('the drive types only behind the queued line (#5520)', () => {
   const plain = (name: string) => stripAnsi(fixture(name))
 
   it('one question: the hint\'s key, the option\'s digit, done when its title waits under Messages', async () => {
-    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1) })
+    // With the controller's own wait: a pane that took the answer at the first read is waited on for nothing.
+    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1), deps: { wait: undefined } })
     expect(await t.answer('SQLite')).toEqual({ ok: true })
     expect(t.keys).toEqual(['S-Left', '2'])
     expect(t.captures).toEqual(['queued', 'opened', 'answered'])

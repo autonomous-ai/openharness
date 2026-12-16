@@ -7,7 +7,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 6: docs/design/2026-10-03-harnessd.md).
  * The socket's two handlers stay bound there: `answer` (question_response) and `monitorActivity`.
  */
-import { AskQuestionController, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult } from '../lib/questionController.js'
+import { AskQuestionController, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult, type QueuedQuestion } from '../lib/questionController.js'
 import type { AutonomousDeviceInput } from './deviceInput.js'
 import { sid } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -61,6 +61,11 @@ export function createQuestions({
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
     // What lets a turn's end close a dialog answered here but still drawn, and leave one still waiting open.
     onAnswered: (sessionId, requestId) => questionWatcher.noteAnswered(sessionId, requestId),
+    // A question queued while the turn goes on (#5520) is typed behind the pane's queued part, for the question the
+    // watcher holds, which the drive's answer then drops. Read as heldRequestId is.
+    readPane: readQuestion,
+    queuedQuestion: (sessionId, requestId): QueuedQuestion | undefined => questionWatcher.queuedQuestion(sessionId, requestId),
+    queuedAnswered: (sessionId, requestId): void => questionWatcher.queuedAnswered(sessionId, requestId),
   })
   // Command Code ENDS its turn in order to ask (its Stop hook fires, the dialog goes up, and the answer
   // opens a NEW turn). With the turn closed the device tile falls back to the PREVIOUS task's recap — so

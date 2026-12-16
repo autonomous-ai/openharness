@@ -266,6 +266,25 @@ export function sameTitle(shown: string, asked: string): boolean {
   return fold(shown) === fold(asked)
 }
 
+/**
+ * The place among a queued question's own options of the one answer given (#5520), or -1. Exactly one answer, its value
+ * one of the options exactly: never the row the engine adds, which is answered on the computer. A reviewed answer
+ * carries that question alone, its words and options as announced, and no text answer: none is typed into it.
+ */
+function queuedOption(asked: QueuedQuestion, answers: Record<string, string>, payload: QuestionAnswerPayload): number {
+  const values = Object.values(answers)
+  const reviewed = payload.expectedQuestions
+  if (values.length !== 1 || payload.freeTextKeys?.length || (reviewed && (reviewed.length !== 1
+    || reviewed[0].q !== asked.question || JSON.stringify(reviewed[0].options) !== JSON.stringify(asked.options)))) return -1
+  return asked.options.indexOf(values[0])
+}
+
+/** The one line an answer to a queued question leaves (#5520): what became of it by its code, and the keys pressed. */
+function logQueued(sessionId: string, requestId: string, code: QueuedCode, keys: readonly string[], result: QuestionAnswerResult): QuestionAnswerResult {
+  console.log(`[question] ${sid(sessionId)} queued answer · ${code} · keys ${keys.join(',') || 'none'} (req=${requestId})`)
+  return result
+}
+
 /** Why an answer was not keyed. Sent back to the client as `question_response_result.error`. */
 export type QuestionAnswerError = 'STALE_QUESTION' | 'AGENT_NOT_FOUND' | 'ANSWER_BUSY' | 'ANSWER_FAILED'
 
@@ -278,6 +297,16 @@ const KEYS_FAILED = failed('The answer could not be typed into the agent\'s term
 const STUCK = failed('The question did not take the answer.')
 // Nothing was typed: the engine's worker had no room for the step, or was not there to take it.
 const BUSY: QuestionAnswerResult = { ok: false, error: 'ANSWER_BUSY', detail: 'The agent could not take the answer just now. Nothing was typed. Try again.' }
+// An answer to a queued question the drive would not type, or stopped typing (#5520): the person answers it in the agent's
+// terminal, where its row stays.
+const ON_COMPUTER: QuestionAnswerResult = failed('Answer it on the computer.')
+
+/** What became of an answer to a queued question (#5520): the one word its log line says, never the question's. */
+type QueuedCode = 'submitted' | 'view_left_open' | 'no_line' | 'queued_message' | 'no_key' | 'view_open' | 'not_opened'
+  | 'wrong_title' | 'not_an_option' | 'stuck' | 'keys_failed' | 'busy'
+
+/** A queued question an answer is for, the session the watcher holds it under, and the option's place among its own. */
+interface QueuedAnswer { owner: string; asked: QueuedQuestion; option: number }
 
 export interface AskQuestionDeps {
   questionControlFor: QuestionControlFor
@@ -294,6 +323,12 @@ export interface AskQuestionDeps {
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
   /** An answer went in: the question it answered, by each id the watcher could hold it under (QuestionWatcher.noteAnswered). */
   onAnswered?: (sessionId: string, requestId: string) => void
+  /** The pane's whole reading, its queued part with it: what an answer to a queued question is typed behind (#5520). */
+  readPane?(session: RegisteredSession, capture: string): PaneAsk | Promise<PaneAsk>
+  /** The queued question the watcher holds under this id for this session (QuestionWatcher.queuedQuestion, #5520). */
+  queuedQuestion?(sessionId: string, requestId: string): QueuedQuestion | undefined
+  /** The drive's answer to it went in (QuestionWatcher.queuedAnswered, #5520). */
+  queuedAnswered?(sessionId: string, requestId: string): void
   /** Injected for tests. */
   wait?: (ms: number) => Promise<void>
 }
@@ -369,6 +404,24 @@ export class AskQuestionController {
       const owner = this.deps.getSession(remembered)
       if ((owner?.agentId || owner?.sessionId) !== terminalTarget) return STALE_CHANGED
     }
+    // The ids the watcher could have announced this dialog under: the session it was remembered for, and
+    // the session as the registry knows it now.
+    const owners = [...new Set([remembered, session?.sessionId].filter((id): id is string => !!id))]
+    // A question queued while the turn goes on (#5520) is answered while the watcher holds it, and only with one of its
+    // own options. Read once: nothing awaits from here to the drive's first capture, so the watcher cannot drop it between.
+    let queued: QueuedAnswer | undefined
+    if (requestId.startsWith(QUEUED_ID)) {
+      const held = owners.flatMap((owner) => {
+        const asked = this.deps.queuedQuestion?.(owner, requestId)
+        return asked ? [{ owner, asked }] : []
+      })[0]
+      if (!held) {
+        console.log(`[question] ${sessionId.slice(0, 8)} answered from device · refused · STALE_QUESTION, nothing typed (req=${requestId})`)
+        return STALE_GONE
+      }
+      queued = { ...held, option: queuedOption(held.asked, answers, payload) }
+      if (queued.option < 0) return logQueued(held.owner, requestId, 'not_an_option', [], ON_COMPUTER)
+    }
     if (this.driving.has(terminalTarget)) {
       console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · already driving this dialog`)
       return { ok: false, error: 'ANSWER_BUSY', detail: 'Another answer is already being entered for this harness.' }
@@ -381,9 +434,6 @@ export class AskQuestionController {
       console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · terminal control unavailable`)
       return { ok: false, error: 'ANSWER_BUSY', detail: 'The agent\'s terminal is busy. Try again.' }
     }
-    // The ids the watcher could have announced this dialog under: the session it was remembered for, and
-    // the session as the registry knows it now.
-    const owners = [...new Set([remembered, session?.sessionId].filter((id): id is string => !!id))]
     this.driving.add(terminalTarget)
     try {
       // Inside the protected region: the lease is held from here, and a control port or a reviewed snapshot
@@ -396,9 +446,13 @@ export class AskQuestionController {
         console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · ${errorKind(error)}`)
         return failed('The answer could not be prepared. Nothing was typed.')
       }
-      const result = await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, { requestId, owners }, reviewed, native)
+      const result = queued
+        ? await this.driveQueued(terminalTarget, session!, requestId, queued, native)
+        : await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, { requestId, owners }, reviewed, native)
       this.pending.delete(requestId)
       if (result.ok) for (const owner of owners) this.deps.onAnswered?.(owner, requestId)
+      // A queued answer's line is the drive's own, by its code (logQueued).
+      if (queued) return result
       const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? 'refused · STALE_QUESTION, nothing typed' : 'FAILED'
       console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome} (req=${requestId || 'none'})`)
       return result
@@ -426,13 +480,7 @@ export class AskQuestionController {
     native?: QuestionControlSession,
   ): Promise<QuestionAnswerResult> {
     const wait = this.deps.wait ?? sleep
-    // 'uncertain': a key had gone to the terminal before the engine's worker failed. The pane decides on the next
-    // read (the dialog gone: the answer went in); nothing is typed again, since the port stays bound to that worker.
-    const apply = async (step: QuestionStep): Promise<'done' | 'failed' | QuestionStepFailure> => {
-      if (!native) return await this.applyLegacyStep(terminalTarget, engine, step, wait) ? 'done' : 'failed'
-      if (await native.apply(step).catch(() => false)) return 'done'
-      return native.failure?.() ?? 'failed'
-    }
+    const apply = (step: QuestionStep) => this.applyStep(terminalTarget, engine, step, wait, native)
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
       outcome === 'refused' ? BUSY : outcome === 'failed' ? KEYS_FAILED : null
     let submitUncertain = false
@@ -578,6 +626,118 @@ export class AskQuestionController {
       if (typed) return typed
     }
     return STUCK
+  }
+
+  /**
+   * Key the answer to a question queued while the turn goes on (#5520), only behind its own queued line: open it with
+   * the hint's key, check the view that opened is this question's, press its option's digit, and read that the pane took
+   * it. Any mismatch types nothing more, and the answer says to answer it on the computer, where its row stays.
+   * - Never Esc: once the view closes, Esc in the composer interrupts the turn.
+   * - Never Enter: the digit selects and submits at once, and an Enter after it would land in the composer.
+   * - A view to close (not this question's, or one the engine left open on the next) is closed by its footer's own
+   *   main-prompt key, read from the pane as the hint's key is: the leader's call on the spec's Decision 5, step 3.
+   */
+  private async driveQueued(
+    target: string,
+    session: RegisteredSession,
+    requestId: string,
+    { owner, asked, option }: QueuedAnswer,
+    native?: QuestionControlSession,
+  ): Promise<QuestionAnswerResult> {
+    const wait = this.deps.wait ?? sleep
+    const keys: string[] = []
+    const end = (code: QueuedCode, result: QuestionAnswerResult) => logQueued(owner, requestId, code, keys, result)
+    // A pane that cannot be read is no reading: nothing is typed on it.
+    const look = async (): Promise<PaneAsk | null> => {
+      try {
+        const capture = await this.deps.capture(target, CAPTURE_LINES)
+        return capture === null || !this.deps.readPane ? null : await this.deps.readPane(session, capture)
+      } catch {
+        return null
+      }
+    }
+    // A key the port refused typed nothing (busy). One that failed may have gone in (keys_failed): nothing more is typed,
+    // and the pane decides the row from then on.
+    const press = async (step: QuestionStep, key: string): Promise<'busy' | 'keys_failed' | null> => {
+      const outcome = await this.applyStep(target, session.engine, step, wait, native)
+      if (outcome === 'done' || outcome === 'uncertain') keys.push(key)
+      return outcome === 'done' ? null : outcome === 'refused' ? 'busy' : 'keys_failed'
+    }
+    const stopped = (code: 'busy' | 'keys_failed') => end(code, code === 'busy' ? BUSY : KEYS_FAILED)
+
+    // 1. Only from the queued line, with its own hint's key Harness can name: never into a view already open (the
+    //    person's, or one left open), never behind a queued message, whose hint the same key would edit, and never under
+    //    a question or a dialog. A draft in the composer does not block: the view hides it and gives it back whole.
+    const first = await look()
+    const reading = first?.queued
+    if (reading?.view) return end('view_open', ON_COMPUTER)
+    if (reading?.message) return end('queued_message', ON_COMPUTER)
+    if (!reading?.line || first?.question || first?.dialog) return end('no_line', ON_COMPUTER)
+    const hint = reading.line.key
+    if (!hint) return end('no_key', ON_COMPUTER)
+    let failure = await press({ kind: 'press', key: hint }, hint)
+    if (failure) return stopped(failure)
+
+    // 2. The view it opened must be this question's: its title whole, never a start of it, so one the pane cut is
+    //    another (Review Focus 3), and its options this question's own, then the one row the engine adds.
+    const opened = (await look())?.queued
+    if (!opened?.view) return end('not_opened', ON_COMPUTER)
+    const view = opened.view
+    if (!sameTitle(view.title, asked.question) || view.options.length !== asked.options.length + 1
+      || asked.options.some((label, i) => !sameTitle(view.options[i], label))) {
+      failure = view.mainPrompt ? await press({ kind: 'press', key: view.mainPrompt }, view.mainPrompt) : null
+      return failure ? stopped(failure) : end('wrong_title', ON_COMPUTER)
+    }
+
+    // 3. The option's digit, its place among the question's own options: never the row the engine adds.
+    const digit = String(option + 1)
+    failure = await press({ kind: 'select', row: { number: digit, label: asked.options[option], checked: false }, enterSubmits: false }, digit)
+    if (failure) return stopped(failure)
+
+    // 4. Taken, judged against the view read just before the digit:
+    //    (a) its title joined those waiting to be submitted, counted, as two calls can ask the same thing;
+    //    (b) it went to the model at once, as 0.174.0 did on Windows: the view moved on to another question with its count
+    //        fallen (moving between the questions keeps the count, and a view left on one reads like a lone one), or it
+    //        closed, as after the last answer, with no queued line or message back, read so twice in a row so a repaint is
+    //        not taken for it.
+    //    Else, after two more reads, the stopping drive's STUCK, and the pane decides the row from then on.
+    const titled = (titles: readonly string[]) => titles.filter((title) => sameTitle(title, asked.question)).length
+    const waiting = titled(opened.submitted)
+    const count = view.of?.n ?? 1
+    let after: QueuedReading | undefined
+    for (let read = 1, closed = 0; ; read++) {
+      const pane = await look()
+      after = pane?.queued
+      const moved = !!after?.view && !sameTitle(after.view.title, asked.question) && (after.view.of?.n ?? 1) < count
+      closed = pane && !pane.question && !pane.dialog && !after?.view && !after?.line && !after?.message ? closed + 1 : 0
+      if (titled(after?.submitted ?? []) > waiting || moved || closed === 2) break
+      if (read === 3) return end('stuck', STUCK)
+      await wait(STEP_MS)
+    }
+
+    // 5. The answer is in. A view left open on another question is closed by its main-prompt key, so the next answer
+    //    starts from the queued line again. One that stays is left for the person, and the next answer finds no queued
+    //    line and types nothing.
+    let code: QueuedCode = 'submitted'
+    if (after?.view) {
+      const prompt = after.view.mainPrompt
+      const back = !!prompt && !await press({ kind: 'press', key: prompt }, prompt) && !!(await look())?.queued?.line
+      code = back ? 'submitted' : 'view_left_open'
+    }
+    this.deps.queuedAnswered?.(owner, requestId)
+    return end(code, { ok: true })
+  }
+
+  /**
+   * One approved step, through the engine's worker when it has a control. 'uncertain': a key had gone to the terminal
+   * before the engine's worker failed. The pane decides on the next read (the dialog gone: the answer went in); nothing
+   * is typed again, since the port stays bound to that worker.
+   */
+  private async applyStep(target: string, engine: AgentEngine, step: QuestionStep, wait: (ms: number) => Promise<void>,
+    native?: QuestionControlSession): Promise<'done' | 'failed' | QuestionStepFailure> {
+    if (!native) return await this.applyLegacyStep(target, engine, step, wait) ? 'done' : 'failed'
+    if (await native.apply(step).catch(() => false)) return 'done'
+    return native.failure?.() ?? 'failed'
   }
 
   /** Other engines keep their existing navigation until their migration batch. */

@@ -181,8 +181,11 @@ describe('questions', () => {
     expect(heard).toHaveBeenCalledWith('asked', 's1', 'qu_1')
     expect(deps.deviceInput.setUserAction).toHaveBeenCalledWith('a1', true)
     expect(log.mock.calls.at(-1)?.[0]).toMatch(/\[question\] .* asking the user · queued question 14 chars · req=qu_1$/)
-    // An answer that names only the request goes to the agent that asked it.
+    // An answer that names only the request goes to the agent that asked it, while the watcher holds it.
+    const held = vi.spyOn(asking.questionWatcher, 'queuedQuestion')
+      .mockReturnValue({ requestId: 'qu_1', callId: 'c1', index: 0, question: 'Ship it today?', options: ['Yes', 'No'] })
     await asking.answer({ requestId: 'qu_1', answers: { 'Ship it today?': 'Yes' } })
+    expect(held).toHaveBeenCalledWith('s1', 'qu_1')
     expect(deps.acquireTerminalControl).toHaveBeenCalledWith('a1', { forAnswer: true })
   })
 
