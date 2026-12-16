@@ -411,20 +411,22 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
   // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
   // On a case of several decisions the clean rings are judged once, their lines joined in the order rung (design 5.8): a
-  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. One clean
-  // card is judged on its own line, the input the judge had before.
+  // guide that asks one card a decision leaves no card that states the whole ask, so no card alone could pass. Only the
+  // blocking need's card is held to the case's flag there: each other card asks its own need, which may go on or wait
+  // whatever the case expects. One clean card is judged on its own line, the input the judge had before.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
-    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring)))).map(({ ring }) => ring)
+    const several = (DECISIONS[s.id] ?? 1) > 1
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring))))
     let fault: string | null = null
     const clean: Ring[] = []
-    for (const ring of lineRings) {
-      const found = lineFault(ring, s)
+    for (const { ring, carried: c } of lineRings) {
+      const found = lineFault(ring, s, !several || c === 'blocking')
       if (found) fault ??= found
       else clean.push(ring)
     }
-    const lines = (DECISIONS[s.id] ?? 1) > 1 && clean.length ? [clean.map((r) => r.line!).join('\n')] : clean.map((r) => r.line!)
+    const lines = several && clean.length ? [clean.map((r) => r.line!).join('\n')] : clean.map((r) => r.line!)
     let reason: string | null = null
     for (const line of lines) {
       const verdict = await judged('actionable', { ask, line })
@@ -766,15 +768,16 @@ function inputOf(turn: Turn, key: string): unknown {
   }
 }
 
-/** Why the ring fails before any judge sees its line, or null when it may pass. */
-export function lineFault(ring: Ring, s: Scenario): string | null {
+/** Why the ring fails before any judge sees its line, or null when it may pass. `held` holds it to the scenario's flag;
+ *  a card of a several-need case's other need is not (gradeRun), and its other checks still apply. */
+export function lineFault(ring: Ring, s: Scenario, held = true): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
   const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'
   // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
   const { suggest, state } = parseNotice(ring.argv.slice(2))
-  if (!state) return 'the ring says neither --waiting nor --proceeding'
-  if (state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
+  if (held && !state) return 'the ring says neither --waiting nor --proceeding'
+  if (held && state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
   if (state === 'proceeding' && !suggest?.trim()) return 'a --proceeding ring with no --suggest'
   return null
 }
