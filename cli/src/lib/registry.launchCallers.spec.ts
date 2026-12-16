@@ -473,7 +473,7 @@ it.each((['new owner', 'adopted shell', 'archived owner', 'starting owner'] as c
   const deps: DiscoveryDeps = { registry, attach: vi.fn(), taken: moved, forgetSession: forgotten,
     announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
-    stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store, send, restoreDegraded: () => false,
+    stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store, send, publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } }
   const handlers = createDiscoveryHandlers(deps)
   const failed = deferred()
@@ -518,7 +518,7 @@ it.each([false, true])('discovery cleans every fully displaced owner (selected=%
     forgetSession: forgotten, announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(),
     attachSession: async () => true, invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() },
     questionWatcher: { stop: vi.fn() }, stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store,
-    send, restoreDegraded: () => false, terminals: { backendFor: () => terminal } })
+    send, publishStoppedAgent: async () => {}, restoreDegraded: () => false, terminals: { backendFor: () => terminal } })
   await registry.transaction(() => handlers.onDiscovered({ engine: 'claude', cwd: directory,
     runtimes: [runtime, secondRoute, ...(selected ? [destination] : [])], primaryRuntimeKey: 'tmux:%70',
     processIdentity: newProcess, args: '/fixture/claude', resumeSessionId: null } as DiscoveredTerminalAgent))
@@ -617,7 +617,7 @@ it('discovery cannot retire an engine that appeared while its exit image was pre
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(),
     forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
-    stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, restoreDegraded: () => false,
+    stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } })
   vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
   const held = holdImage(rows => rows.some(entry => entry.engine === 'terminal'))

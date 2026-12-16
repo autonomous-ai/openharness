@@ -79,7 +79,8 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
 }
 
 export type TmuxPaneInventory =
-  | { ok: true; panes: TmuxPaneSnapshot[] }
+  /** `noServer`: none because no server runs, not because the server has none of this daemon's. */
+  | { ok: true; panes: TmuxPaneSnapshot[]; noServer?: true }
   | { ok: false; error: string }
 
 /**
@@ -94,7 +95,7 @@ export type TmuxPaneInventory =
  */
 export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER_DATA_DIR)): Promise<TmuxPaneInventory> {
   // No server, as tmux said under a minute ago, and still no socket: no panes, without starting tmux (lib/tmux.ts).
-  if (noTmuxServerYet()) return { ok: true, panes: [] }
+  if (noTmuxServerYet()) return { ok: true, panes: [], noServer: true }
   // Printable delimiters survive tmux's POSIX-locale output sanitiser (see PANE_FORMAT).
   const format = paneFormat((await tmuxFeatures()).paneOptions)
   const read = () => execText('tmux', ['list-panes', '-a', '-F', format], 2_000)
@@ -107,7 +108,7 @@ export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER
     // A server does not exist until the first Harness agent (or a user) opens
     // a tmux session. Treating this as unavailable made a clean WSL install
     // look broken even though create() can start that server normally.
-    if (isNoTmuxServerError(result.error)) return { ok: true, panes: [] }
+    if (isNoTmuxServerError(result.error)) return { ok: true, panes: [], noServer: true }
     return result
   }
   // A running server has a pane at the least (it exits with its last session): a listing with no bytes

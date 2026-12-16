@@ -16,6 +16,7 @@ import { RESUME_ENV } from '../harnessd/reexec.js'
 import { PLATFORM_ENV } from '../harnessd/platform.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
+import { killServer } from '../testing/spawnedRuns.js'
 import { DEFAULT_HOST_THEME } from './hostTheme.js'
 
 /**
@@ -483,7 +484,7 @@ esac
     ['a stale socket', 'no server running on /tmp/tmux-1000/default'],
     // What `kill-server`, a tmux crash and a reboot leave: the socket file itself gone.
     ['no socket', 'error connecting to /nonexistent/tmux-1000/default (No such file or directory)'],
-  ])('treats no tmux server (%s) as an available empty inventory', async (_name, message) => {
+  ])('treats no tmux server (%s) as an available empty inventory that says the server is gone', async (_name, message) => {
     const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-no-server-'))
     dirs.push(dir)
     const tmux = join(dir, 'tmux')
@@ -499,6 +500,7 @@ fi
     await expect(new TmuxBackend().inventory()).resolves.toEqual({
       state: 'available',
       roots: [],
+      serverGone: true,
     })
   })
 
@@ -1198,5 +1200,48 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('session variables on a real tmux 
       .toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(await written(second)).toBe(tricky)
     expect(await showing(token)).toEqual([])
+  })
+})
+
+/**
+ * The tmux server holding every agent ended (#5407), and its panes with it. The inventory says so, so discovery can
+ * tell every pane ending with its server from one pane closed while the server runs.
+ */
+describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', () => {
+  let tmux: IsolatedTmux
+
+  beforeEach(async () => {
+    tmux = await isolatedTmux()
+    // The backend's own bare `tmux` reaches this private server and no other, with no ~/.tmux.conf.
+    vi.stubEnv('HOME', tmux.root)
+    vi.stubEnv('ZDOTDIR', tmux.root)
+    vi.stubEnv('TMUX', undefined)
+    vi.stubEnv('TMUX_PANE', undefined)
+    vi.stubEnv('TMUX_TMPDIR', tmux.root)
+  })
+
+  afterEach(async () => {
+    await tmux?.close()
+    vi.unstubAllEnvs()
+  })
+
+  it('says the server is gone once it ended, and nothing of the old panes once a new one runs', async () => {
+    const backend = new TmuxBackend(undefined, () => 'daemon-a', () => {})
+    const first = await backend.create({ label: 'harness-gone-first', command: ['/bin/sleep', '300'] })
+    if (first.state !== 'succeeded') throw new Error(first.reason)
+    const live = await backend.inventory()
+    expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }] })
+    expect(live).not.toHaveProperty('serverGone')
+
+    await killServer(tmux.run)
+    expect(await backend.inventory()).toEqual({ state: 'available', roots: [], serverGone: true })
+
+    // The next agent starts a new server.
+    const next = await backend.create({ label: 'harness-gone-next', command: ['/bin/sleep', '300'] })
+    if (next.state !== 'succeeded') throw new Error(next.reason)
+    const back = await backend.inventory()
+    expect(back).toMatchObject({ state: 'available', roots: [{ runtime: next.runtime }] })
+    expect(back.state === 'available' && back.roots).toHaveLength(1)
+    expect(back).not.toHaveProperty('serverGone')
   })
 })

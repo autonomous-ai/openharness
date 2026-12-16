@@ -46,7 +46,9 @@ export interface TerminalRootObservation {
 }
 
 export type TerminalInventoryResult =
-  | { state: 'available'; roots: readonly TerminalRootObservation[] }
+  /** `serverGone`: no server runs (tmux's "no server"), so there are no panes, and every pane it had ended with it:
+   *  nobody closed them (#5407). */
+  | { state: 'available'; roots: readonly TerminalRootObservation[]; serverGone?: true }
   | { state: 'unavailable'; reason: string }
   | { state: 'incompatible'; reason: string }
 

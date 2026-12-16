@@ -577,6 +577,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
         rootPid: pane.rootPid,
         cwd: pane.cwd,
       })),
+      ...(result.noServer ? { serverGone: true as const } : {}),
     }
   }
 

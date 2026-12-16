@@ -75,6 +75,7 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     retainExitedSession: vi.fn(async () => ({ state: 'confirmed' as const, entry: null })),
     stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => null), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
     send: vi.fn(),
+    publishStoppedAgent: vi.fn(async () => {}),
     restoreDegraded: (agentId) => restoreDegraded(agentId),
     terminals: { backendFor: vi.fn(() => paneBackend) },
     ...over,
@@ -845,6 +846,28 @@ describe('discovery', () => {
     expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
     expect(run.deps.registry.setActive).toHaveBeenCalledWith('a1', false)
     expect(run.deps.announceSession).toHaveBeenCalled()
+  })
+
+  // The tmux server holding every agent ended (#5407). Retired as closed, every agent's `agent_deleted` closed every
+  // tab's panes on the desk. Each is saved instead, and the windows told so: the pane says Stopped, with Open.
+  it('saves a row whose pane ended with its terminal server, and tells the windows it is saved, not deleted', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const saved = { ...row(), active: false }
+    const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+    expect(run.deps.stoppedAgents.get).toHaveBeenCalledWith('a1')
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
+    expect(run.deps.send).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('[discovery] a1 saved · terminal server gone')
+    // A held launch and a row restore never rebuilt stay as they are, whatever took the pane.
+    const held = row({ launch: { state: 'held', service: 'store', detail: 'Waiting for preparation.' } })
+    await run.handlers.onRemoved(held, 'terminal server gone')
+    run.degrade()
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledTimes(1)
+    log.mockRestore()
   })
 
   it('keeps only the rows restore could not look at, and retires any other whose pane is gone', () => {

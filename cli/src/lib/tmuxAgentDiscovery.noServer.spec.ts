@@ -42,9 +42,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
 
 describe('the tmux panes with no tmux server', () => {
+  // Says there is no server, the asked answer and the held one alike: every pane ended with it (#5407).
   it('asks tmux once, then answers none until the socket it named is there', async () => {
-    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [] })
-    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [] })
+    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [], noServer: true })
+    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [], noServer: true })
     expect(listings()).toBe(1)
 
     // A server starts (this daemon's first agent, or the person's own tmux): its socket is there at once.
@@ -67,7 +68,7 @@ describe('the tmux panes with no tmux server', () => {
 
   it('holds off the pane titles the same way', async () => {
     expect(await listPaneTitles()).toEqual(new Map())
-    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [] })
+    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [], noServer: true })
     expect(await listPaneTitles()).toEqual(new Map())
     expect(listings()).toBe(1)
 
