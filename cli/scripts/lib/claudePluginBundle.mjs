@@ -81,7 +81,10 @@ function readPlugin(root, plugin) {
     .sort()
   const texts = paths.map((path) => [path, readText(root, `${plugin}/${path}`)])
   const versioned = texts.filter(([path]) => !UNVERSIONED.includes(`${plugin}/${path}`))
-    .map(([path, text]) => [path, path === MANIFEST ? JSON.stringify(unversioned(text)) : text])
+    // A Windows checkout's CRLF (core.autocrlf) must not move the version (#5562): only the hash reads LF, the carried
+    // text is the checkout's.
+    .map(([path, text]) => [path,
+      path === MANIFEST ? JSON.stringify(unversioned(text)) : text.replaceAll('\r\n', '\n')])
   return { texts, version: `0.0.0+${createHash('sha256').update(JSON.stringify(versioned)).digest('hex').slice(0, 8)}` }
 }
 
@@ -94,7 +97,8 @@ export function pluginVersions(root = REPO_ROOT) {
 
 /** Writes each plugin's version into the repository's `.claude-plugin/plugin.json`, the bundle's text, and returns
  *  pluginVersions. A GitHub marketplace (`known_marketplaces.json`: github, autonomous-ai/openharness) installs the
- *  repository's file as it is: with no version Claude Code took the commit's, an update at each commit to main (#5562). `npm run plugin-versions` runs it; claudePluginBundle.spec.ts fails until a change is followed by it. */
+ *  repository's file as it is: with no version Claude Code took the commit's, an update at each commit to main
+ *  (#5562). `npm run plugin-versions` runs it; claudePluginBundle.spec.ts fails until a change is followed by it. */
 export function writePluginVersions(root = REPO_ROOT) {
   const versions = pluginVersions(root)
   for (const [plugin, version] of Object.entries(versions)) {
