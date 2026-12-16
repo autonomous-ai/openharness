@@ -176,20 +176,6 @@ static void voice_reached(const char *agent);
 static bool clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
-// An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
-// POD_BEEP_COALESCE_MS. Quiet over the update: the Inbox has it.
-static void alert_locked(void)
-{
-    if (pod_ui_updating(&s_pod)) return;
-    s_wakeq = true;
-    const uint32_t now = ms();
-    if (!s_beep_set || (int32_t)(now - s_beep_ms) >= POD_BEEP_COALESCE_MS) {
-        s_beep_set = true;
-        s_beep_ms = now;
-        s_beepq = true;
-    }
-}
-
 // Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
 // (pod_wake.h) and ends the rest screen that is up. A change is something new for the person: a new Needs you row, a
 // card taking the screen, an alert, a turn starting or ending, a touch, the button; and the glass lighting, which one
@@ -201,6 +187,22 @@ static void noticed(void)
     if (!pod_ui_resting(&s_pod)) return;
     pod_ui_rest_end(&s_pod);
     change();
+}
+
+// An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
+// POD_BEEP_COALESCE_MS. Quiet over the update: the Inbox has it. A change, noticed under this lock: a touch that takes
+// the lock before the wake must not find the clock still over the banner.
+static void alert_locked(void)
+{
+    if (pod_ui_updating(&s_pod)) return;
+    noticed();
+    s_wakeq = true;
+    const uint32_t now = ms();
+    if (!s_beep_set || (int32_t)(now - s_beep_ms) >= POD_BEEP_COALESCE_MS) {
+        s_beep_set = true;
+        s_beep_ms = now;
+        s_beepq = true;
+    }
 }
 
 // False: a person's action the link was too busy to take (#5475), which leave() shows as "Not sent": an open, an app
@@ -689,7 +691,10 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
     if (pod_ui_needs(&s_pod, s_need_rows, count, total, now)) alert_locked();
     if (needs_new_row(list, held, held_n)) noticed();
-    if (pod_ui_needs_take(&s_pod, now)) s_wakeq = true;
+    if (pod_ui_needs_take(&s_pod, now)) {
+        noticed();   // under the lock that puts the card up, as alert_locked
+        s_wakeq = true;
+    }
     settle((pod_out_t){0});
     leave();
 }
@@ -1009,7 +1014,9 @@ bool pro_app_sleep(pro_sleep_t why)
 void pro_app_wake(pro_wake_t why)
 {
     pro_app_lock();
-    noticed();   // a wake by a person, an alert, the update or the unlock, the glass already lit or not
+    // A wake by a person, the update or the unlock, the glass already lit or not, is a change. An alert's was noticed
+    // under the lock that brought it (alert_locked, a card taking the screen): once per change.
+    if (why != PRO_WAKE_ALERT) noticed();
     // The locked minute counts from here, the glass already lit or not: an alert's banner gets its minute to be seen.
     // Under the lock that lights it, never from the touch before it went dark.
     pro_app_bump_activity();
@@ -1187,6 +1194,7 @@ void pro_app_tick(void)
                         !(pod_ui_replying(&s_pod) && pod_ui_card_up(&s_pod));
     // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
     if (pod_ui_needs_take(&s_pod, now)) {
+        noticed();   // under the lock that puts the card up, as alert_locked
         s_wakeq = true;
         change();
     }
