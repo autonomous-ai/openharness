@@ -13,10 +13,11 @@ import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } 
  */
 
 /** Codex's working line, as activity.ts reads it: its spinner and colours animate, so only the words count. The
- *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. While
- *  the hook still runs, Codex adds `· Running hook` (the Windows captures, where it runs slower), or `· Running hooks`
- *  for several (in the 0.175.0 binary). */
-const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: · Running hooks?)?\s*$/i
+ *  `Messages to be submitted…` header also ends `(press esc to interrupt …)`, and is never the working line. Codex
+ *  adds its status after the `)`: `· Running hook(s)` while the hook runs (the Windows captures, where it runs slower),
+ *  `· 1 background terminal running · /ps to view · /stop to close` while a command runs, cut with `…` at the pane's
+ *  edge (the background-terminal captures). */
+const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: [·…][^\n]*)?\s*$/i
 /** The composer under the block: `›` at the left edge, never the opened view's own row `  › 1. …`. */
 const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
