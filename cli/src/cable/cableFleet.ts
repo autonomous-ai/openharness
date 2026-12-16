@@ -160,8 +160,9 @@ export class CableFleet {
   /** The glass's last state sent to the dials, and when, by Date.now(): the wall clock, as everywhere in cable/, since
    *  performance.now() stops while the computer sleeps, which is when an unlock comes. A clock set back makes it seem
    *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it.
-   *  A dial that lights its glass while it is `sleep` is put to sleep too (the session's sleepIfLocked). Held in memory only: a devices process that
-   *  restarts while locked starts with none, and the Desktop posts the state to it again (#5553 PR 3). */
+   *  A glass dial that lights its glass is sent it again (the session's replayGlass): a lock or an unlock it missed while
+   *  its link was down. Held in memory only: a devices process that restarts starts with none, and the Desktop posts the
+   *  state to it again (#5553 PR 3). */
   private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
@@ -398,9 +399,10 @@ export class CableFleet {
         get: (target, key) => {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
-          if (key === 'locked') return () => this.glass.state === 'sleep'
+          if (key === 'glassState') return () => this.glass.state
           // A count, untagged: the proxied log would name the dial by its chip's MAC.
-          if (key === 'sleptLocked') return () => this.host.log('cable: lock sleep · greeted')
+          if (key === 'glassReplayed') return (state: 'wake' | 'sleep') =>
+            this.host.log(`cable: ${state === 'sleep' ? 'lock' : 'unlock'} ${state} · greeted`)
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
             if (board) return this.silentP4(id, entry, board)

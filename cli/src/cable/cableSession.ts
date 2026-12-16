@@ -704,10 +704,10 @@ export interface CableHost {
    */
   onDialAttached?(): void | Promise<void>
   onDialGone?(): void
-  /** The computer is locked: the last glass state sent to the dials is `sleep` (the fleet's). Absent: never. */
-  locked?(): boolean
-  /** This dial was put to sleep as it lit its glass while locked: counted by the fleet with no dial's id. */
-  sleptLocked?(): void
+  /** The last glass state sent to the dials (the fleet's): `sleep` after a lock, `wake` after an unlock. Absent: none. */
+  glassState?(): 'wake' | 'sleep' | undefined
+  /** This dial was sent the last glass state as it lit its glass: counted by the fleet with no dial's id. */
+  glassReplayed?(state: 'wake' | 'sleep'): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -1945,7 +1945,7 @@ export class CableSession {
           this.questionInbox.forget()
           this.needsDial.greeted(performance.now())
           // Before the push, which leaves the frame in line ahead of the lists.
-          await this.sleepIfLocked()
+          await this.replayGlass()
           try {
             const reads = this.host.onDialAttached?.()
             if (reads) await this.awaitAttachReads(reads)
@@ -2027,10 +2027,10 @@ export class CableSession {
         // written between that welcome and this ask land without a begin: the one torn list the Pro then resyncs.
         if (this.seqOn && this.keptAlive) {
           this.epoch++
-          // Its new session lit its glass. A glass already dark takes the sleep again harmlessly; one a person lit by a
-          // touch while locked may be cut short when the link comes back, which is accepted: the unlock follows and
-          // lights it.
-          await this.sleepIfLocked()
+          // Its new session lit its glass, which takes the last state again: a lit glass the wake and a dark one the sleep
+          // harmlessly. One a person lit by a touch while locked may be cut short when the link comes back, which is
+          // accepted: the unlock follows and lights it.
+          await this.replayGlass()
         }
         // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
         if (this.greeting && this.greetWaits) return
@@ -4142,16 +4142,20 @@ export class CableSession {
     return this.send({ t: 'sleep' })
   }
 
-  /** A dial that has just lit its glass while the computer is locked, greeting anew or a Pro whose session starts again
-   *  with its port open (a reboot, or its link lost and back): a glass dial has no idle sleep, so it would stay lit all
-   *  night. Never at a keepalive, which comes every 15 s and would cut short the firmware's minute awake on a touch
-   *  while locked. This dial alone: the fleet's last state and its 5 s stay the lock's. The fleet counts it with no
-   *  dial's id; the dial's own log keeps its trace. */
-  private async sleepIfLocked(): Promise<void> {
-    if (!this.glassOn || !this.host.locked?.()) return
-    if (!await this.sleep()) return
-    this.dialLog.daemon('lock sleep · greeted')
-    this.host.sleptLocked?.()
+  /** A glass dial that has just lit its glass, greeting anew or a Pro whose session starts again with its port open (a
+   *  reboot, or its link lost and back), is sent the fleet's last glass state: a lock or an unlock it missed while its
+   *  link was down. A glass dial has no idle sleep and never lights on its own, so it would stay lit all night after a
+   *  lock, or dark after an unlock until touched. A wake to a lit glass is a no-op. Accepted: a glass the person turned
+   *  off with the button lights again when its link comes back while unlocked (rare; the Desktop's re-post on each new
+   *  devices connection, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short
+   *  the firmware's minute awake on a touch while locked. This dial alone: the fleet's last state and its 5 s stay as
+   *  they are. The fleet counts it with no dial's id; the dial's own log keeps its trace. */
+  private async replayGlass(): Promise<void> {
+    const state = this.glassOn ? this.host.glassState?.() : undefined
+    if (!state) return
+    if (!await (state === 'sleep' ? this.sleep() : this.wake())) return
+    this.dialLog.daemon(`${state === 'sleep' ? 'lock' : 'unlock'} ${state} · greeted`)
+    this.host.glassReplayed?.(state)
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
