@@ -149,11 +149,13 @@ describe('dailyDialReview', () => {
     const rings = names.indexOf('Rings and passing states (computer-days that rang; rings)')
     expect(rings).toBe(names.findIndex(n => n.startsWith('Value from the dial')) + 1)
     const section = review.outsideTeam[rings]!.rows
+    // A source's cleared row stands beside its rang row at 0 too: none cleared is what the 5 s decision reads.
     expect(section.map(r => r.name)).toEqual(["Waits rang, from an outside agent's hook",
       "Waits from an outside agent's hook, cleared on their own within 5 s", 'Failed turns rang, from a Harness pane',
-      'Failed turns: model at capacity'])
+      'Failed turns from a Harness pane, cleared on their own within 5 s', 'Failed turns: model at capacity'])
     const all = (n: number) => ({ day: n, d7: n, d28: n })
-    expect(section.map(r => [r.computers, r.events])).toEqual([[all(6), all(10)], [all(6), all(4)], [all(6), all(3)], [all(6), all(2)]])
+    expect(section.map(r => [r.computers, r.events]))
+      .toEqual([[all(6), all(10)], [all(6), all(4)], [all(6), all(3)], [all(6), all(0)], [all(6), all(2)]])
   })
 
   it('hides the rings under five computers that rang, by the largest day', () => {
@@ -163,6 +165,7 @@ describe('dailyDialReview', () => {
     const hidden = { day: '<5', d7: '<5', d28: '<5' }
     const section = review.outsideTeam.find(s => s.name.startsWith('Rings and passing states'))!.rows
     expect(section.map(r => r.name)).toEqual(['Waits rang, from a Harness pane',
+      'Waits from a Harness pane, cleared on their own within 5 s',
       'Failed turns from another computer or the cloud, cleared on their own within 5 s', 'Failed turns: a usage limit'])
     for (const r of section) expect([r.computers, r.events], r.name).toEqual([hidden, hidden])
   })
