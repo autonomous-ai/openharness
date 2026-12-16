@@ -1058,31 +1058,33 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
   /**
-   * Around one call: Start-Process hands back the process it starts, and the call is timed (#5527, #5559). START_LINE
-   * then says how `start` ended. (Each call has a runspace of its own, so the stand-in goes with it.)
+   * Around one call: Start-Process hands back the process it starts, and the call is timed (#5527, #5559). START_LINE,
+   * in the call's finally, then says how `start` ended and whether the call threw: the call sets $returned as its last
+   * statement. (Each call has a runspace of its own, so the stand-in goes with it.)
    */
   const STARTS = `function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
-      $clock = [Diagnostics.Stopwatch]::StartNew()`
-  const START_LINE = `"start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms"`
+      $clock = [Diagnostics.Stopwatch]::StartNew(); $returned = $false`
+  const START_LINE = `"start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
   /**
    * Why a restart over [harness] answered as it did, for a failure's message to name: the fake never ran `start` (no
-   * such line in its log), the call threw before it said, `start` ran but not through the stand-in, `start` exited
-   * non-zero (its own code), or `start` exited 0 and the status after it said safe mode.
+   * such line in its log), `start` ran but not through the stand-in, `start` exited N and the call then threw, `start`
+   * exited non-zero (its own code), or `start` exited 0 and the status after it said safe mode.
    */
   function named(harness: { calls: () => string[] }, stdout: string, stderr: string) {
     const calls = harness.calls()
     const start = stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
     const code = start && /exit (\S+);/.exec(start)?.[1]
     const why = !calls.includes('start') ? 'the fake never ran start'
-      : !code ? 'the call threw before it said how start ended'
+      : !code ? 'no start line'
         : code === 'none' ? 'start ran, but not through the stand-in for Start-Process'
-          : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
+          : start.endsWith('; it threw') ? `start exited ${code}, then the call threw`
+            : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
     return { why, message: `${why}; ${start ?? 'no start line'}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
   }
   /** Restart-HarnessDaemon over [harness] with [args]: its answer, and why it answered so. */
   async function restart(harness: { command: string; calls: () => string[] }, args = `-Before '1.0.0' -After '1.0.1'`) {
     const run = await ps(`${STARTS}
-      try { $answer = Restart-HarnessDaemon -Command '${harness.command}' ${args} } finally { ${START_LINE} }
+      try { $answer = Restart-HarnessDaemon -Command '${harness.command}' ${args}; $returned = $true } finally { ${START_LINE} }
       $answer`)
     return { run, answer: last(run.stdout), ...named(harness, run.stdout, run.stderr) }
   }
@@ -1108,8 +1110,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
       // The holder keeps whatever handles it was given, so these go to files: a pipe would not reach end of file
       // until the holder ended, and this test would wait on it as well.
       const text = `$ErrorActionPreference = 'Stop'; . '${installer}'; ${STARTS}
-      try { $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1' } finally { ${START_LINE} }
-      "took $($clock.ElapsedMilliseconds)"; $moved`
+      try { $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'; $returned = $true } finally { ${START_LINE} }
+      $moved`
       const outPath = join(dirname(harness.command), 'out.txt')
       const errPath = join(dirname(harness.command), 'err.txt')
       const out = openSync(outPath, 'w')
@@ -1121,7 +1123,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
       } finally { closeSync(out); closeSync(err) }
       const run = { stdout: readFileSync(outPath, 'utf8').trim(), stderr: readFileSync(errPath, 'utf8') }
       expect(last(run.stdout), named(harness, run.stdout, run.stderr).message).toBe('True')
-      expect(Number(/took (\d+)/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
+      expect(Number(/the restart took (\d+) ms/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
       expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
     } finally {
       // End the holder (the cmd that started the ping, and the ping under it), so nothing outlives the test.
@@ -1267,7 +1269,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
    */
   const redirected = async (call: string, timed?: { calls: () => string[] }) => {
     const run = await ps(timed ? `${STARTS}
-      try { @(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" } } finally { ${START_LINE} }`
+      try { @(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }; $returned = $true } finally { ${START_LINE} }`
       : `@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
     expect(run.status, timed ? named(timed, run.stdout, run.stderr).message : run.stderr).toBe(0)
     const lines = run.stdout.split(/\r?\n/).map((line) => line.trim())
