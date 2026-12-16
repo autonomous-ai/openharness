@@ -935,6 +935,8 @@ export class QuestionWatcher {
   private readonly unjoined = new Map<string, string>()
   /** sessionId → what its agent queued while its turn goes on, from its hook (noteQueuedQuestions, #5520). */
   private readonly queued = new Map<string, Queued>()
+  /** sessionId → the clock's ticks since its turn ended holding queued questions whose block showed (stop, #5520). */
+  private readonly ending = new Map<string, number>()
 
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
@@ -961,9 +963,10 @@ export class QuestionWatcher {
   noteTurnStart(sessionId: string): void {
     this.preTurn.delete(sessionId)
     this.cancelPending(sessionId)
-    // Queued questions live only within their turn (#5520), and stop drops them as it ends. Ones whose block never
-    // showed came from a hook held past that end, and would stand for this turn's (core review L5). A hook of this turn
-    // that lands before its start is seen goes too: no row and nothing typed, as with no hook at all.
+    // Queued questions live only within their turn (#5520), and stop drops them as it ends, but for those whose block
+    // showed, held for an answer that restarts the turn (stop says why). Ones whose block never showed came from a hook
+    // held past that end, and would stand for this turn's (core review L5). A hook of this turn that lands before its
+    // start is seen goes too: no row and nothing typed, as with no hook at all.
     if (this.queued.get(sessionId)?.seen === false) this.queued.delete(sessionId)
     // The daemon typed this turn's prompt, and read the pane as it did: what was on it then is the turns
     // before's, and nothing drawn since is (notePrompt says why).
@@ -1026,7 +1029,8 @@ export class QuestionWatcher {
     this.noClient.delete(sessionId)
     // The last turn's end read is the last turn's: this turn owns its question now (readAtTurnEnd).
     this.cancelTurnEndRead(sessionId)
-    this.watch(sessionId)
+    // A turn that starts while the last one's end holds its queued questions takes them on (#5520, stop says why).
+    if (this.watch(sessionId)) this.ending.delete(sessionId)
   }
 
   /**
@@ -1170,12 +1174,19 @@ export class QuestionWatcher {
     if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
     this.watching.add(sessionId)
     this.unread.delete(sessionId)
-    // One clock also starts the reads in one event-loop turn, allowing the tmux
-    // backend to batch them without delaying polls or caching terminal content.
+    this.clock()
+    return true
+  }
+
+  /**
+   * One clock also starts the reads in one event-loop turn, allowing the tmux backend to batch them without delaying
+   * polls or caching terminal content. It counts the turns' ends held for their queued questions too (#5520).
+   */
+  private clock(): void {
     this.timer ??= setInterval(() => {
       for (const id of this.watching) void this.tick(id)
+      for (const id of this.ending.keys()) this.endTick(id)
     }, POLL_MS)
-    return true
   }
 
   /**
@@ -1264,6 +1275,14 @@ export class QuestionWatcher {
    * Its callers are a turn cancelled and an agent removed: neither can answer, so whatever we announced is
    * definitively not waiting for anybody any more, and no confirmation is wanted. A turn that ends closes its
    * question the same way (linger, endTurn).
+   *
+   * Queued questions whose block showed are the one exception (#5520): the daemon's turn is not their lifetime. An
+   * agent can send an answer back at once, between tool calls, as a message, and the daemon reads that as its turn
+   * ending and the next starting, in one batch, while the agent still holds the call's other questions. Measured on a
+   * real agent running a command: the first was answered, its reply ended and restarted the turn, and the next stood
+   * in the pane for over 60 s with no row. So they and their row are held for the two ticks a miss is confirmed in: a
+   * turn that starts within them takes them on and the pane decides (start), and with none they close then (endTick).
+   * Once a session, on the one clock: an end said again in the window extends nothing.
    */
   stop(sessionId: string): void {
     this.unwatch(sessionId)
@@ -1272,9 +1291,18 @@ export class QuestionWatcher {
     this.told.delete(sessionId)
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
     this.hooks.delete(sessionId)
-    // So are its queued questions (#5520): they live only within their turn.
-    this.queued.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
+    // A queued question held as the row: its block showed, and the questions it leads are the session's still (closeQueued
+    // closes the row once none is left). A stopping question or a dialog in the slot closes now, and they go with it.
+    if (this.queued.has(sessionId) && requestId?.startsWith(QUEUED_ID)) {
+      if (!this.ending.has(sessionId)) this.ending.set(sessionId, 0)
+      this.clock()
+      return
+    }
+    this.ending.delete(sessionId)
+    // Otherwise its queued questions go with the turn: they live only within it.
+    this.queued.delete(sessionId)
+    if (!this.watching.size && !this.ending.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
     this.forget(sessionId)
     if (requestId) this.deps.onQuestionGone?.(sessionId, requestId)
   }
@@ -1287,7 +1315,16 @@ export class QuestionWatcher {
     this.cancelPending(sessionId)
     this.blocked.delete(sessionId)
     this.watching.delete(sessionId)
-    if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
+    if (!this.watching.size && !this.ending.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
+  }
+
+  /** A clock's tick for a turn's end held for its queued questions (stop): with no turn started in two, they close. */
+  private endTick(sessionId: string): void {
+    const ticks = this.ending.get(sessionId)! + 1
+    if (ticks < GONE_TICKS) { this.ending.set(sessionId, ticks); return }
+    this.ending.delete(sessionId)
+    this.queued.delete(sessionId)
+    this.stop(sessionId)
   }
 
   stopAll(): void {
@@ -1311,6 +1348,7 @@ export class QuestionWatcher {
     this.told.clear()
     this.hooks.clear()
     this.queued.clear()
+    this.ending.clear()
     this.last.clear()
     this.unjoined.clear()
     this.lastId.clear()
