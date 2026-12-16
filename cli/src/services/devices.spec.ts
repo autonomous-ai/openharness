@@ -49,7 +49,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
+import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { RING_SETTLE_MS } from '../cable/ringCounts.js'
@@ -179,6 +179,7 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     summary = recorder('summary')
     turnError = recorder('turnError')
     quotaReplaced = recorder('quotaReplaced')
+    stoppedMidTurn = recorder('stoppedMidTurn')
     petsChanged = recorder('petsChanged')
     viewChanged = recorder('viewChanged')
     wants = true
@@ -11956,7 +11957,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     ) => {
       const sessions: CableSession[] = []
       const ends: Array<() => Promise<void>> = []
-      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', ...also] as const) {
+      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', 'stoppedMidTurn', ...also] as const) {
         const fake = seen.cable as unknown as Record<string, (...args: unknown[]) => Promise<void>>
         const record = fake[name].bind(fake)
         fake[name] = async (...args) => {
@@ -13083,6 +13084,221 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             for (const dial of [needs, pro]) expect(toldOf(dial, 'h1')).toEqual({ card: [], rang: 1, seen: 0 })
           }, ['turnError', 'turnDone', 'summary'])
         })
+      })
+    })
+
+    // An engine in a Harness pane that died mid-turn, its pane alive: the core names the shell that keeps the pane on its
+    // agent_deleted (`stoppedIn`), and that shell has the row until it is opened, cleared, or its place goes or is taken.
+    describe('a turn without end (#5545)', () => {
+      /** What t1, the shell h1's pane is now, runs as the core lists it: undefined when the core lists no t1. */
+      let shell: string | undefined
+      /** Whether the core still lists h1 live, as it did before its exit. */
+      let live: boolean
+      beforeEach(() => {
+        shell = 'terminal'
+        live = true
+      })
+      /** A core whose h1, an agent of [engine] in a pane, just exited: among its stopped agents unless not [kept], its pane
+       *  now t1. */
+      const exited = (engine: string, kept = true) => fakeCore({ dataDir, agents: {
+        all: vi.fn(() => kept ? [{ agentId: 'h1', registeredAt: 1, engine, sessionId: 's-h1', active: false, runtimes: [] }] as unknown as AgentView[] : []),
+        advertised: vi.fn(() => live ? [{ agentId: 'h1', registeredAt: 1, engine, sessionId: 's-h1' }] as RegisteredSession[] : []),
+        byAgent: vi.fn((agentId: string) => agentId === 't1' && shell !== undefined
+          ? { agentId: 't1', registeredAt: 2, engine: shell, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] } as unknown as AgentView
+          : undefined),
+      } })
+      /** The core's agent_deleted of h1, whose engine left t1 mid-turn. */
+      const stoppedIn = (shellId: unknown = 't1') =>
+        ({ type: 'agent_deleted', payload: { agentId: 'h1', retained: true, successor: 't1', stoppedIn: shellId } })
+      const stoppedLines = () => logs.filter((line) => line.startsWith('[device] stopped'))
+      const stops = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_stopped_')))
+      const TAB = { active: 'tab', swarms: [{ id: 'tab', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
+
+      it.each(['claude', 'codex'] as const)(
+        'a %s pane agent deleted with stoppedIn is one ringing row on the shell, Stopped mid-turn, with no button, counted once', async (engine) => {
+          const { port } = devices({ core: exited(engine) })
+          port.swarms(null)
+          await plugged([NEEDS], async ([needs]) => {
+            port.card(stoppedIn())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: 't1', engine,
+              text: STOPPED_LINE, kind: 'pane', act: '', where: 'Tim' })])
+            await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id]))
+            // A list read that lists the shell as a terminal, or does not list it, leaves it.
+            await host().listAgentSnapshot()
+            shell = undefined
+            await host().listAgentSnapshot()
+            expect(rows()).toHaveLength(1)
+          })
+          expect(stoppedLines()).toEqual([`[device] stopped · ${engine} · pane · rang`])
+          expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_pane`]: 1 })
+        })
+
+      // In the devices' own process the core lists no stopped agent: the engine is the one the dial's list last read.
+      it('an agent the core keeps no more is read by the engine the dial\'s list gave it', async () => {
+        const { port } = devices({ core: exited('codex', false) })
+        port.swarms(null)
+        await host().listAgentSnapshot()
+        live = false
+        port.card(stoppedIn())
+        expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex' })])
+      })
+
+      it.each<[string, () => CoreApi, Record<string, unknown>]>([
+        ['another engine\'s', () => exited('opencode'), stoppedIn()],
+        ['an agent no list holds', () => {
+          live = false
+          return exited('claude', false)
+        }, stoppedIn()],
+        ['a pane closed, a Stop or a delete: no stoppedIn', () => exited('claude'), { type: 'agent_deleted', payload: { agentId: 'h1', retained: false } }],
+        ['a stoppedIn that names no shell', () => exited('claude'), stoppedIn(7)],
+      ])('%s agent_deleted is no row and no count', (_, core, frame) => {
+        const { port } = devices({ core: core() })
+        cable().needs = true
+        const added = vi.spyOn(DialUsageFile.prototype, 'add')
+        port.card(frame)
+        expect(rows()).toEqual([])
+        expect(calls('stoppedMidTurn')).toEqual([])
+        expect(stoppedLines()).toEqual([])
+        expect(added.mock.calls.filter(([name]) => name.startsWith('dial_stopped_'))).toEqual([])
+        added.mockRestore()
+      })
+
+      it('a dial older than needs is told one turn.error in the row\'s words for the deleted agent, and the needs dial beside it none', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: STOPPED_LINE }]))
+          expect([framed(older, 'needs'), framed(needs, 'turn.error')]).toEqual([[], []])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 't1', kind: 'pane', text: STOPPED_LINE, ring: true })])
+        })
+      })
+
+      it('the same frame twice is one row, one ring and one count', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toHaveLength(1)
+          await eventually(() => expect(rang(needs)).toHaveLength(1))
+          expect(framed(older, 'turn.error')).toHaveLength(1)
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang'])
+        expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 1 })
+      })
+
+      it('past the notify limits it is shown quiet and counted, and the older dial is told nothing', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(1_000)
+          // Its agent's next stop within its minute, in another pane.
+          port.card(stoppedIn('t2'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows().map(({ agentId }) => agentId)).toEqual(['t1', 't2'])
+          await eventually(() => expect(items(framed(needs, 'needs').at(-1))).toHaveLength(2))
+          expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id])
+          expect(framed(older, 'turn.error')).toHaveLength(1)
+        })
+        expect(stoppedLines()).toEqual(['rang', 'quiet'].map((said) => `[device] stopped · claude · pane · ${said}`))
+        expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 2 })
+      })
+
+      it('with no dial attached it is kept quiet, and shown with no ring once a dial attaches', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        port.card(stoppedIn())
+        expect(calls('stoppedMidTurn')).toEqual([])
+        await plugged([NEEDS], async ([needs]) => {
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 't1', text: STOPPED_LINE })])
+          expect(rang(needs)).toEqual([])
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet'])
+      })
+
+      it('a tap on its row at once opens the shell in the window before any list read, and closes it as opened with no wait answered', async () => {
+        const { core, port } = devices({ core: exited('claude') })
+        port.swarms(TAB)
+        await plugged([NEEDS], async ([needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          needs.say({ t: 'agent.open', agentId: 't1', id })
+          await vi.advanceTimersByTimeAsync(0)
+          const opens = vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame).filter((frame) => frame.type === 'dial_open')
+          expect(opens).toEqual([{ type: 'dial_open', payload: { machineId: 'machine-1', agentId: 't1' } }])
+          expect(rows()).toEqual([])
+          await eventually(() => expect(items(framed(needs, 'needs').at(-1))).toEqual([]))
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · opened'])
+        expect(Object.keys(await counted(port)).filter((name) => name.startsWith('dial_wait_'))).toEqual([])
+      })
+
+      it('the window\'s look at the shell closes it as opened', () => {
+        const { port } = devices({ core: exited('claude') })
+        port.card(stoppedIn())
+        port.seen('t1', 'tok')
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet', '[device] stopped · closed · opened'])
+      })
+
+      it('✕ closes it as ignored, on every dial, and counts dial_needs_ignored_pane', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([NEEDS, NEEDS], async (dials) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          dials[0].say({ t: 'needs.ignore', id })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          for (const dial of dials) await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([]))
+          expect(host().needsIgnore(id, 'pane')).toBe(false)
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · ignored'])
+        expect(await counted(port)).toMatchObject({ dial_needs_ignored_pane: 1 })
+      })
+
+      it.each<[string, (port: DevicesPort) => void | Promise<unknown>]>([
+        ['the shell\'s agent_deleted', (port) => port.card({ type: 'agent_deleted', payload: { agentId: 't1', retained: false } })],
+        ['the shell\'s first processing card', (port) => port.card({ type: 'commander_event', agentId: 't1', payload: { kind: 'processing', text: 'Working' } })],
+        ['the shell\'s first listing as an agent', () => {
+          shell = 'claude'
+          return host().listAgentSnapshot()
+        }],
+      ])('%s closes it as place', async (_, taken) => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        port.card(stoppedIn())
+        await taken(port)
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet', '[device] stopped · closed · place'])
+      })
+
+      it('the deleted agent\'s failure and question go as before', async () => {
+        const { port } = devices({ core: exited('claude') })
+        cable().needs = true
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'stream disconnected' } })
+        port.card(question())
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['h1'])
+        expect(host().failedRows({ needs: false })).toEqual([{ agentId: 'h1', text: 'stream disconnected' }])
+        port.card(stoppedIn())
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['t1'])
+        expect(host().failedRows({ needs: false })).toEqual([])
+      })
+
+      it('no log line holds an id', () => {
+        const { port } = devices({ core: exited('codex') })
+        port.card(stoppedIn())
+        port.seen('t1', 'tok')
+        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place))$/)
+        expect(stoppedLines()).toHaveLength(2)
       })
     })
 
