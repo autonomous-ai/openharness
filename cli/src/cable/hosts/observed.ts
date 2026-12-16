@@ -6,6 +6,7 @@ import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
 import type { DialOtherApp, DialWaitCleared } from '../../lib/dialUsageContract.js'
+import { agentCommandOwnershipSnapshot, type AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
@@ -21,9 +22,10 @@ import { homeOf } from './claudeRenderer.js'
 import { type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
 import type { Served, ServedAsk, ServedClient } from './codexServed.js'
+import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
-import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import { answerEngine, type AnswerEngine, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -73,6 +75,9 @@ const STAMP_WAIT_MS = 1_000
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
 const CODEX_ASKS_KEPT = 64
+/** The outside agents kept unlisted for their stop mid-turn, so a tap on its row reaches their place: past it, the oldest
+ *  goes, as Needs you keeps at most as many stopped rows (FAILED_KEPT, #5545). */
+export const STOPS_KEPT = 64
 /** The firmware's activity line, `activity[100]` (ui_habitat.c), less its terminating zero: it cuts a longer one there. */
 const LINE_BYTES = 99
 /** A tty read that failed (`ps` timed out under load, or did not run) is tried again on a later event, no sooner than this:
@@ -150,10 +155,19 @@ export interface ObservedDeps {
   now(): number
   /** Only macOS gives a process an inherited bundle id (__CFBundleIdentifier): elsewhere the hook works it out (ownHints). */
   platform: NodeJS.Platform
-  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable.
-   *  The 3 s check reads their parents, command lines (on Windows the PTY host's argv of each) and starts too, only while
-   *  an agent waits on a shell prompt its own hook told of (clearByProcess). */
-  processes(): Promise<readonly (Pick<RunningProcess, 'pid' | 'ppid' | 'args' | 'started' | 'generation'> & { nativeArgv?: readonly string[] })[]>
+  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable. Each
+   *  one's parent and command line tell the place an engine ran in (enginePlace.ts), never kept or logged. The 3 s check
+   *  reads their parents, command lines (on Windows the PTY host's argv of each) and starts too, only while an agent waits
+   *  on a shell prompt its own hook told of (clearByProcess). */
+  processes(): Promise<readonly (PlaceRow & Pick<RunningProcess, 'started'> & { nativeArgv?: readonly string[] })[]>
+  /** Whether a transcript shows its last turn under way (lastAnswer.ts readTurnOpen), read once for a Claude Code or Codex
+   *  whose process died mid-turn by its hooks, or why it could not tell. Absent, no stop is told. */
+  turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
+  /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
+  stopped?(agent: HostAgent): void
+  /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
+   *  past STOPS_KEPT (`kept`). */
+  stopClosed?(agentId: string, why: 'place' | 'kept'): void
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
@@ -423,6 +437,11 @@ interface Entry {
    *  says none. */
   title?: string
   generation?: string
+  /** The place its process ran in (enginePlace.ts), for Claude Code and Codex: read with that process's generation, at the
+   *  first look that saw one, as each read looks the engines up on PATH. Whether it outlived the process tells a stop. */
+  place?: RanIn
+  /** By its hooks a turn is under way: a turn-start heard, and no turn-stop, turn-error, turn-aborted or session-end since. */
+  turnUnderWay?: true
   endAt?: number
   /** Its Stop, waiting out the grace before it is told as done and its answer is read, or waiting for its report, or
    *  held for the turn a yes keeps going (secondLook). */
@@ -440,6 +459,11 @@ interface Entry {
   /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
    *  yet is before every one. */
   begun: number
+  /** `begun` at its latest session-start: a kept stop's place is taken again by a session started there after it. */
+  startSeq?: number
+  /** The starts heard (ObservedSource.begins) by the latest look that saw its process run with its generation: a session
+   *  started under its place after them came after its stop, should it die before the next look. */
+  seenSeq?: number
   /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
   heard: number
   /** The prompts its hook asked (asked), the same one again too: a new one brings back a wait the dial's ✕ hid. Not
@@ -485,17 +509,31 @@ export interface PaneName {
   renamed: boolean
 }
 
-/** A Codex TUI still runs while the table holds its pid with the start it had then: Windows gives a freed pid to a later
- *  process soon. A start the table could not read this time tells nothing, as the session's own does not (tick). */
-function running({ pid, generation }: ServedClient, table: ReadonlyMap<number, string | undefined>): boolean {
+/** A Codex TUI, or the place an engine ran in, still runs while the table holds its pid with the start it had then:
+ *  Windows gives a freed pid to a later process soon. A start the table could not read this time tells nothing, as the
+ *  session's own does not (tick). */
+function running({ pid, generation }: ServedClient | RanIn, table: ReadonlyMap<number, PlaceRow>): boolean {
   if (!table.has(pid)) return false
-  const now = table.get(pid)
+  const now = table.get(pid)!.generation
   return generation === undefined || now === undefined || now === generation
+}
+
+/** An outside agent kept unlisted for its stop mid-turn, the place that outlived it, and the starts heard by the last
+ *  look that saw it run (Entry.seenSeq). */
+interface Stop {
+  entry: Entry
+  place: RanIn
+  seq: number
+  /** Its row closed (forgetStop): watched no more, and gone at the next look. */
+  forgotten?: true
 }
 
 export class ObservedSource implements HostSource {
   readonly id = 'observed'
   private readonly entries = new Map<string, Entry>()
+  /** The agents that died mid-turn, unlisted, by agent id, oldest first: kept until their place closes or a session
+   *  starts under it, at most STOPS_KEPT (#5545). */
+  private readonly stops = new Map<string, Stop>()
   private readonly listeners = new Set<() => void>()
   /** Each adapter's names for its panes, by pane id, as its app shows them, and the pane its caller placed each agent
    *  with none of that adapter's at, by agent id. */
@@ -544,6 +582,33 @@ export class ObservedSource implements HostSource {
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** An agent that died mid-turn, listed no more, kept while its place lives so a tap on its Needs you row reaches it
+   *  (#5545). Never listed, sent words or given capabilities: its process is gone. */
+  kept(agentId: string): HostAgent | undefined {
+    const stop = this.stops.get(agentId)
+    return stop && { ...stop.entry.agent }
+  }
+
+  /** A kept stop whose Needs you row the person opened or cleared (#5545): its place is watched no more and its end tells
+   *  nothing, as the row is gone already. It goes at the next look, not now: the devices close a row as its tap comes,
+   *  before that tap reaches it here (cableHost.ts openAgent). */
+  forgetStop(agentId: string): void {
+    const stop = this.stops.get(agentId)
+    if (stop) stop.forgotten = true
+  }
+
+  /** Whether a stop is watched: the tick watches its place, with no agent listed too. */
+  holdsStops(): boolean {
+    return [...this.stops.values()].some((stop) => !stop.forgotten)
+  }
+
+  /** What a tap reaches: a listed agent whose session lives, or one kept for its stop. */
+  private reachable(agentId: string): Entry | undefined {
+    const e = this.entries.get(agentId)
+    if (e) return this.live(e) ? e : undefined
+    return this.stops.get(agentId)?.entry
   }
 
   capabilities(agent?: HostAgent): Caps {
@@ -1137,14 +1202,14 @@ export class ObservedSource implements HostSource {
 
   async focus(agent: HostAgent, latest: () => boolean): Promise<boolean | 'superseded'> {
     ++this.acted
-    const e = this.entries.get(agent.id)
+    const e = this.reachable(agent.id)
     const actions = this.deps.actions
-    if (!e || !actions || !this.live(e)) return false
+    if (!e || !actions) return false
     const waiting = this.waitFresh(e)
     if (waiting) {
       await waiting
       if (!latest()) return 'superseded'
-      if (!this.live(e)) return false
+      if (this.reachable(agent.id) !== e) return false
     }
     const target = this.target(e)
     if (!actions.canOpen(e.agent.id, target)) return false
@@ -1154,7 +1219,7 @@ export class ObservedSource implements HostSource {
       // line says so, by the adapter's fixed id alone. A refusal its adapter has logged.
       if ((await tab.adapter.focus(tab.pane)) === false) this.deps.log(`[observed] open · ${tab.adapter.id} · placed pane not shown`)
       if (!latest()) return 'superseded'
-      if (!this.live(e)) return false
+      if (this.reachable(agent.id) !== e) return false
     }
     const opened = await actions.open(e.agent.id, target)
     if (opened) await this.raiseAfter(agent)
@@ -1177,13 +1242,14 @@ export class ObservedSource implements HostSource {
    *  it: one shown only while its app is in front would be skipped while the front report lags the open. Its placed tab
    *  in an app that switches before its own was switched to before the open (placedTab). */
   private async raiseAfter(agent: HostAgent): Promise<void> {
-    const e = this.entries.get(agent.id)
-    if (e?.outer && this.live(e)) {
+    const e = this.reachable(agent.id)
+    if (!e) return
+    if (e.outer) {
       const tab = this.shownOnly(e).find(({ adapter, pane }) => adapter.tap === 'after' && adapter.canFocus(pane))
       if (tab) await tab.adapter.focus(tab.pane)
       return
     }
-    const tab = this.shown(agent).find(({ adapter }) => adapter.tap === 'after')
+    const tab = this.restPanes(e).find(({ adapter }) => adapter.tap === 'after')
     if (tab?.adapter.canFocus(tab.pane)) await tab.adapter.focus(tab.pane)
   }
 
@@ -1287,7 +1353,11 @@ export class ObservedSource implements HostSource {
    *  a watch comes and goes. */
   private shown(agent: HostAgent): Located[] {
     const e = this.entries.get(agent.id)
-    if (!e || !this.live(e)) return []
+    return e && this.live(e) ? this.restPanes(e) : []
+  }
+
+  /** shown's panes of [e], whether it lives or not. */
+  private restPanes(e: Entry): Located[] {
     const panes = this.shownOnly(e).filter(({ adapter, pane }) => rest(adapter, pane))
     if (!e.outer) return panes.slice(0, 1)
     const tab = panes.find(({ adapter }) => adapter.tap === 'after')
@@ -1426,12 +1496,14 @@ export class ObservedSource implements HostSource {
    *  the pid is the outer answer's: only such a pid is raised on Windows (open.ts), as the agent's own process there is
    *  under herdr's server. */
   windowOf(agentId: string): { pid: number; app: string; outer?: true } | undefined {
-    const e = this.entries.get(agentId)
-    if (!e || !this.live(e)) return undefined
+    const e = this.reachable(agentId)
+    if (!e) return undefined
     const client = e.outer?.pid ?? e.outerPid
     if (client !== undefined) return { pid: client, app: e.agent.app, outer: true }
     // A Codex server's window is whichever TUI's started it, or none: never its session's.
-    return this.servedBy(e) ? undefined : { pid: e.caller ?? e.pid, app: e.agent.app }
+    if (this.servedBy(e)) return undefined
+    // A kept stop's process is gone: the window is the one holding the place it ran in.
+    return { pid: this.entries.has(agentId) ? e.caller ?? e.pid : this.stops.get(agentId)!.place.pid, app: e.agent.app }
   }
 
   /** A live agent's tab, the tty byTab reads: its own in a tab app, its multiplexer client's when nested (a hook's
@@ -1944,6 +2016,7 @@ export class ObservedSource implements HostSource {
     if (e.transcriptPath) entry.transcriptPath = e.transcriptPath
     if (e.event === 'session-end') {
       entry.endAt = now
+      entry.turnUnderWay = undefined
       // No turn goes on in an ended session: one whose Stop waits out the grace (`claude -p` ends at once), a lead's whose
       // subagents ran, or one cut short, at its prompt too, is over, told as nothing. One left waiting would read working
       // once the interrupt reached its transcript (checkWorking).
@@ -1966,6 +2039,8 @@ export class ObservedSource implements HostSource {
     if (e.callerPid !== entry.pid && (e.event === 'session-start' || !this.deps.alive(entry.pid))) {
       entry.pid = e.callerPid
       entry.generation = undefined
+      // The place the old one ran in is not this one's: read again with its generation.
+      entry.place = undefined
     }
     if (!served && !nested) this.learnTty(entry, e.callerPid)
     let source: PromptSource | undefined
@@ -1973,6 +2048,7 @@ export class ObservedSource implements HostSource {
       case 'session-start':
         this.clarifyTurns.over(a.id)
         entry.begun = ++this.begins
+        entry.startSeq = entry.begun
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
@@ -1981,6 +2057,7 @@ export class ObservedSource implements HostSource {
       case 'turn-start':
         entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
+        entry.turnUnderWay = true
         this.dropStop(entry)
         this.setState(entry, 'working', now)
         a.unseenDone = false
@@ -2003,16 +2080,20 @@ export class ObservedSource implements HostSource {
         // Claude Code sends it in a Stop's place, which nothing reports: one after Clarify's Stop is of what came since.
         this.clarifyTurns.wentOn(a.id)
         this.clarifyTurns.reported(a.id)
+        entry.turnUnderWay = undefined
         this.dropStop(entry)
         this.setState(entry, 'error', now)
         break
       case 'turn-aborted':
         // Codex's Interrupt: the person stopped the turn, and nothing is told as done, as a Claude turn stopped with Esc.
+        entry.turnUnderWay = undefined
         this.dropStop(entry)
         this.setState(entry, 'idle', now)
         a.unseenDone = false
         break
       case 'turn-stop':
+        // Its end heard, though the Stop may yet be held (its grace, its report, a yes) or a lead's subagents run.
+        entry.turnUnderWay = undefined
         entry.sentStop = true
         entry.movedAt = now
         this.clarifyTurns.stopped(a.id)
@@ -2736,9 +2817,12 @@ export class ObservedSource implements HostSource {
    *  it is asked again (askServed), as the daemon runs on. One placed at an app by several TUIs there leaves that app
    *  once one of them exited, as that one may have been its client (Entry.servedClients). One whose TUI runs in tmux or
    *  herdr leaves its app once either the TUI or the multiplexer's client exited: a detach, or a re-attach in another
-   *  app, is seen, not left on the app's page with a dead tty. Called every 30 s by the owner. */
+   *  app, is seen, not left on the app's page with a dead tty. A Claude Code or Codex whose process died mid-turn while the
+   *  place it ran in lives is told as stopped and kept unlisted (#5545), and each stop kept is watched for its place's
+   *  end. Called every 30 s by the owner. */
   async tick(): Promise<void> {
-    if (!this.entries.size) return
+    for (const [id, stop] of this.stops) if (stop.forgotten) this.stops.delete(id)
+    if (!this.entries.size && !this.stops.size) return
     // Only the sessions known as the read begins, each in the process it ran in then, and at the client it had then: one
     // first heard of, brought back in a new process (ingest) or at a client found while `ps` runs may have a process it
     // did not see.
@@ -2746,27 +2830,104 @@ export class ObservedSource implements HostSource {
       [id, e, e.pid, e.outer, [...(e.outer?.pid !== undefined ? [{ pid: e.outer.pid }] : []), ...(e.servedClients ?? [])]] as const)
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
-    const table = new Map((await this.deps.processes()).map((p) => [p.pid, p.generation]))
+    const table = new Map((await this.deps.processes()).map((p) => [p.pid, p]))
     const now = this.deps.now()
+    const died: Stop[] = []
     let changed = false
+    // The engines on PATH, which a place's walk tells the launchers by: read once a look, and only when a place is to be
+    // read, as each read walks PATH (7.7 ms on a Mac, 2026-12-16: 50 sessions first seen at once blocked the loop 385 ms).
+    let ownership: AgentCommandOwnershipSnapshot | undefined
     for (const [id, e, pid, outer, clients] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
-      // Its process's generation, noted at the first look that sees it.
-      const gen = table.get(e.pid)
-      if (gen) e.generation ??= gen
+      // Its process's generation, and the place it runs in, noted at the first look that sees one; the starts heard, at
+      // each look that sees it run.
+      const gen = table.get(e.pid)?.generation
+      if (gen && e.generation === undefined) {
+        e.generation = gen
+        if (e.agent.engine === 'claude' || e.agent.engine === 'codex') {
+          e.place = enginePlace(e.pid, table, e.agent.engine, ownership ??= agentCommandOwnershipSnapshot())
+        }
+      }
+      if (gen && gen === e.generation) e.seenSeq = this.begins
       let gone: boolean
+      // Its process's end seen in the table: only such an end may be a stop mid-turn.
+      let dead = false
       if (e.endAt !== undefined && now - e.endAt >= END_DELAY_MS) gone = true
-      else if (table.size && !table.has(e.pid)) gone = true
-      else if (gen) gone = gen !== e.generation
+      else if (table.size && !table.has(e.pid)) gone = dead = true
+      else if (gen) gone = dead = gen !== e.generation
       // No generation to tell a reused pid by: running, and heard from in the last 12 h.
       else gone = !this.deps.alive(e.pid) || now - e.agent.lastActivityAt >= NO_GENERATION_TTL_MS
-      if (gone) { this.remove(e); changed = true }
-      else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
+      if (gone) {
+        // Judged by the table its death was seen in, before its Stop held is dropped with it.
+        // seenSeq is noted at the look that noted its place.
+        if (dead && this.diedMidTurn(e, table)) died.push({ entry: e, place: e.place!, seq: e.seenSeq! })
+        this.remove(e)
+        changed = true
+      } else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
         this.placeServed(e, {})
         changed = true
       }
     }
     if (changed) this.emit()
+    // A table that cannot be read is empty, and says nothing of a place.
+    if (table.size && this.stops.size) this.closeStops(table)
+    // One read at a time: each may read up to 4 MiB of a transcript.
+    for (const stop of died) await this.tellStop(stop)
+  }
+
+  /**
+   * Whether a session whose process the table saw end was mid-turn, with the place it ran in still running (#5545). By
+   * its hooks a turn was under way (session-end clears it), no Stop of it held (its grace, its report, a yes before
+   * it), and its owner's record did not read it over (checkWorking): it works or waits on a prompt. Only Claude Code and
+   * Codex have a place; one with no transcript to read last, or no read to ask, is no stop. Nor is a Codex session its
+   * daemon serves, or may serve while its ask runs (servedBy): the process judged is the daemon, whose parents are the
+   * first TUI's, any of its sessions' place. Nor is one whose place a session took since a look last saw it run: the
+   * person went on in that shell between its death and the look that sees it.
+   */
+  private diedMidTurn(e: Entry, table: ReadonlyMap<number, PlaceRow>): boolean {
+    const { state } = e.agent
+    return this.deps.turnOpen !== undefined && e.turnUnderWay === true && e.heldStop === undefined
+      && (state === 'working' || state === 'needs-you') && e.transcriptPath !== undefined && !this.servedBy(e)
+      && e.place !== undefined && running(e.place, table) && !this.takenSince(e.place, e.seenSeq!, table)
+  }
+
+  /** Whether a session started under [place] once [seq] starts were heard (Entry.startSeq): the place is taken again. */
+  private takenSince(place: RanIn, seq: number, table: ReadonlyMap<number, PlaceRow>): boolean {
+    return [...this.entries.values()].some((e) => e.startSeq !== undefined && e.startSeq > seq && underPlace(e.pid, table, place))
+  }
+
+  /** Each kept stop whose place closed, or was taken again by a session started under it since the stop, is over. */
+  private closeStops(table: ReadonlyMap<number, PlaceRow>): void {
+    for (const [id, { place, seq }] of this.stops) {
+      if (running(place, table) && !this.takenSince(place, seq, table)) continue
+      this.stops.delete(id)
+      this.deps.stopClosed?.(id, 'place')
+    }
+  }
+
+  /** One last read of its transcript, as its hooks may not tell its turn's end (Codex sends none for Ctrl-C twice): a turn
+   *  it shows open is told and kept, unless the session was listed again meanwhile, resumed in a new process. A read that
+   *  could not tell tells nothing, and says why in the log. */
+  private async tellStop(stop: Stop): Promise<void> {
+    const { agent, transcriptPath } = stop.entry
+    // Only Claude Code's and Codex's sessions have a place (tick).
+    const open = await this.deps.turnOpen!(agent.engine as 'claude' | 'codex', transcriptPath!).catch((): TurnUnread => 'unread')
+    if (typeof open === 'string') {
+      // Fixed words alone: never the path, the session or the error, whose text names the account.
+      this.deps.log(`[observed] stop · not told · ${open}`)
+      return
+    }
+    if (!open || this.entries.has(agent.id)) return
+    this.stops.delete(agent.id)
+    this.stops.set(agent.id, stop)
+    // The oldest's row goes with it: kept, it would stay with nothing a tap reaches and no place's end to close it. Before
+    // the new one is told, so Needs you has its room and drops no other row for it.
+    if (this.stops.size > STOPS_KEPT) {
+      const oldest = this.stops.keys().next().value!
+      this.stops.delete(oldest)
+      this.deps.stopClosed?.(oldest, 'kept')
+    }
+    this.deps.stopped?.({ ...agent })
   }
 
   /**

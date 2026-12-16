@@ -1412,6 +1412,63 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(openEnded).not.toHaveBeenCalled()
   })
 
+  // A Needs you row of an outside agent that stopped mid-turn outlives its listing (#5545): a tap on that row still
+  // reaches its place, through the source that keeps it. Nothing else reaches a kept agent.
+  const keeping = (focus: HostSource['focus']): HostSource => ({ ...observed([]), focus,
+    kept: (id) => id === 'k1' ? observedAgent({ id: 'k1', engine: 'codex', host: 'warp', app: 'warp' }) : undefined })
+
+  it("a tap on a row of an agent a source keeps unlisted opens it through that source's focus, counted as a tap", async () => {
+    const tapped = vi.fn()
+    const tappedUnlisted = vi.fn()
+    const openEnded = vi.fn()
+    const focus = vi.fn(async (_agent: HostAgent, _latest: () => boolean) => true)
+    const host = new DaemonCableHost(wiring({ sessions, opened: vi.fn(), tapped, tappedUnlisted, openEnded }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, keeping(focus)]))
+    onTab(host, ['h1'])
+    expect(await host.openAgent('k1', undefined, 's1a2b3c4d')).toBeUndefined()
+    expect(focus.mock.calls.map(([agent]) => agent.id)).toEqual(['k1'])
+    expect(tapped.mock.calls).toEqual([['k1', 's1a2b3c4d']])
+    expect(tappedUnlisted).not.toHaveBeenCalled()
+    expect(openEnded.mock.calls).toEqual([['k1', { outcome: 'ok' }]])
+  })
+
+  it('a swipe, a question and a tap with no row on it open nothing', async () => {
+    const tappedUnlisted = vi.fn()
+    const focus = vi.fn(async (_agent: HostAgent, _latest: () => boolean) => true)
+    const w = wiring({ sessions, opened: vi.fn(), tappedUnlisted })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, keeping(focus)]))
+    onTab(host, ['h1'])
+    await host.openAgent('k1', undefined, 's1a2b3c4d', true)
+    await host.openAgent('k1', 'question', 's1a2b3c4d')
+    await host.openAgent('k1')
+    expect(focus).not.toHaveBeenCalled()
+    expect(tappedUnlisted.mock.calls).toEqual([['k1', undefined]])
+    expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent k1')
+  })
+
+  // A dial older than `needs` knows a pane's stop mid-turn by the agent that died (#5545): a tap on it opens the shell it
+  // left, and is told as that shell's. A question screen is not redirected.
+  it('a tap on an agent whose stop a shell keeps opens that shell, told as its tap', async () => {
+    const told: string[] = []
+    const w = wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`), tapped: (id) => told.push(`tapped ${id}`),
+      tappedUnlisted: (id) => told.push(`unlisted ${id}`), tapOpens: (id) => id === 'gone' ? 'h1' : undefined })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    await host.openAgent('gone')
+    await host.openAgent('gone', 'question')
+    expect(told).toEqual(['tapped h1', 'opened h1'])
+    expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent gone')
+  })
+
+  it('describe names a kept agent with this computer', () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, keeping(undefined)]))
+    expect(host.describe('k1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+  })
+
   it('an agent no list holds is described by its notice', async () => {
     const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
     const host = new DaemonCableHost(wiring({ sessions, noticeFrom }), fleetOf([]))

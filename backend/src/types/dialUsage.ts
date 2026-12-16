@@ -75,6 +75,10 @@ export const DIAL_NEEDS_DIALOG_KINDS = ['account', 'trust', 'sign_in', 'update',
  *  command's process started, or its transcript grew past the prompt
  *  (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md). */
 export const DIAL_WAIT_CLEARED = ['process', 'transcript'] as const
+/** Where an engine stopped mid-turn with no end: in a Harness pane, or outside one
+ *  (docs/plans/2026-12-16-turn-without-end-design.md). */
+export const DIAL_STOPPED_WHERE = ['pane', 'outside'] as const
+export type DialStoppedWhere = typeof DIAL_STOPPED_WHERE[number]
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
@@ -164,6 +168,9 @@ export const DIAL_DEVICE_METRICS = [
   // Each outside wait the devices' 3 s check ended, by what ended it alone
   // (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures").
   ...DIAL_WAIT_CLEARED.map(k => `dial_wait_cleared_${k}` as const),
+  // Each stop mid-turn with no end a dial was told of, by its engine and place
+  // (docs/plans/2026-12-16-turn-without-end-design.md).
+  ...DIAL_SKILL_ENGINES.flatMap(e => DIAL_STOPPED_WHERE.map(w => `dial_stopped_${e}_${w}` as const)),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

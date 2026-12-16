@@ -76,10 +76,16 @@ dial with `turn.done` in place of `turn.error` and a `silent` summary in place o
 that turn told first, within 30 s, is taken off by `notif.seen`, and the row does not ring where it rang. A dial whose
 firmware is older than `needs` gets no row: it is told the stop as one `turn.error` whose `message` is the row's line,
 which rings under both Notifications settings and is its drawer's failed row; a card of that turn told first, within
-30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in), and
+30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in),
 each dialog an engine in a Harness pane waits on the person in (#5479: Harness's own line for it, such as `Choose a
 Claude account`, `kind: "pane"`, `act: ""`; no `question` frame goes to any dial for it, and a `question.read` of its
-agent answers that line as its `error`) is a row of its own in one frame, `needs`,
+agent answers that line as its `error`), and each turn of Claude Code or Codex whose engine died mid-turn with no end,
+in a Harness pane or outside one (#5545: `Stopped mid-turn`, `kind: "pane"`, `act: ""`, its `agentId` the shell its
+pane left or the outside agent, its `where` the app it ran in; it rings once within the notify limits and stays, its
+agent gone, until a tap on it opens that place, a ✕ clears it, or that place closes or runs an engine again; a
+`question.read` of its agent answers that line as its `error`; a dial whose firmware is older than `needs` gets no row:
+when the row rings it is told one `turn.error` whose `message` is that line, for the agent that stopped, and its tap on
+that agent opens the shell a pane's stop left) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
@@ -93,7 +99,7 @@ among them), depending on the host, under the 16 its firmware reads.
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
 | `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
-| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex |
+| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex; a stopped turn: `s` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
 | `.engine` | string | 11 B | |
@@ -103,7 +109,7 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
-| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card (D1), a wait, a pane question and a quota stop take it whoever is with their agent (#5489), a proceeding card never. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card (D1), a wait, a pane question, a pane dialog, a quota stop and a stopped turn take it whoever is with their agent (#5489), a proceeding card never. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
@@ -160,7 +166,8 @@ The person knows, and wants the row gone without sending the agent anything.
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
 has it. A wait, a pane question or a pane dialog is hidden from every dial's `needs` until its prompt is over; a new prompt shows
-again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again. The
+again, even with the same text. A quota stop's row goes for good, and the agent's next stop is a row again; a stopped
+turn's row goes for good too. The
 prompt stays live in its app or pane, and so does its `question` frame: a round
 dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
 where it is shown. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or

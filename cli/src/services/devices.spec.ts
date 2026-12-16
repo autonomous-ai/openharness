@@ -49,7 +49,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
+import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { RING_SETTLE_MS } from '../cable/ringCounts.js'
@@ -179,6 +179,7 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     summary = recorder('summary')
     turnError = recorder('turnError')
     quotaReplaced = recorder('quotaReplaced')
+    stoppedMidTurn = recorder('stoppedMidTurn')
     petsChanged = recorder('petsChanged')
     viewChanged = recorder('viewChanged')
     wants = true
@@ -11956,7 +11957,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     ) => {
       const sessions: CableSession[] = []
       const ends: Array<() => Promise<void>> = []
-      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', ...also] as const) {
+      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', 'stoppedMidTurn', ...also] as const) {
         const fake = seen.cable as unknown as Record<string, (...args: unknown[]) => Promise<void>>
         const record = fake[name].bind(fake)
         fake[name] = async (...args) => {
@@ -13082,6 +13083,441 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await eventually(() => expect(needs.heard.filter((m) => m.agentId === 'h1').map(({ t }) => t)).toContain('summary'))
             for (const dial of [needs, pro]) expect(toldOf(dial, 'h1')).toEqual({ card: [], rang: 1, seen: 0 })
           }, ['turnError', 'turnDone', 'summary'])
+        })
+      })
+    })
+
+    // An engine in a Harness pane that died mid-turn, its pane alive: the core names the shell that keeps the pane on its
+    // agent_deleted (`stoppedIn`), and that shell has the row until it is opened, cleared, or its place goes or is taken.
+    describe('a turn without end (#5545)', () => {
+      /** What t1, the shell h1's pane is now, runs as the core lists it: undefined when the core lists no t1. */
+      let shell: string | undefined
+      /** Whether the core still lists h1 live, as it did before its exit. */
+      let live: boolean
+      beforeEach(() => {
+        shell = 'terminal'
+        live = true
+      })
+      /** A core whose h1, an agent of [engine] in a pane, just exited: among its stopped agents unless not [kept], its pane
+       *  now t1. */
+      const exited = (engine: string, kept = true) => fakeCore({ dataDir, agents: {
+        all: vi.fn(() => kept ? [{ agentId: 'h1', registeredAt: 1, engine, sessionId: 's-h1', active: false, runtimes: [] }] as unknown as AgentView[] : []),
+        advertised: vi.fn(() => live ? [{ agentId: 'h1', registeredAt: 1, engine, sessionId: 's-h1' }] as RegisteredSession[] : []),
+        byAgent: vi.fn((agentId: string) => agentId === 't1' && shell !== undefined
+          ? { agentId: 't1', registeredAt: 2, engine: shell, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] } as unknown as AgentView
+          : undefined),
+      } })
+      /** The core's agent_deleted of h1, whose engine left t1 mid-turn. */
+      const stoppedIn = (shellId: unknown = 't1') =>
+        ({ type: 'agent_deleted', payload: { agentId: 'h1', stoppedIn: shellId } })
+      const stoppedLines = () => logs.filter((line) => line.startsWith('[device] stopped'))
+      const stops = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_stopped_')))
+      const TAB = { active: 'tab', swarms: [{ id: 'tab', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
+
+      it.each(['claude', 'codex'] as const)(
+        'a %s pane agent deleted with stoppedIn is one ringing row on the shell, Stopped mid-turn, with no button, counted once', async (engine) => {
+          const { port } = devices({ core: exited(engine) })
+          port.swarms(null)
+          await plugged([NEEDS], async ([needs]) => {
+            port.card(stoppedIn())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: 't1', engine,
+              text: STOPPED_LINE, kind: 'pane', act: '', where: 'Tim' })])
+            await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id]))
+            // A list read that lists the shell as a terminal, or does not list it, leaves it.
+            await host().listAgentSnapshot()
+            shell = undefined
+            await host().listAgentSnapshot()
+            expect(rows()).toHaveLength(1)
+          })
+          expect(stoppedLines()).toEqual([`[device] stopped · ${engine} · pane · rang`])
+          expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_pane`]: 1 })
+        })
+
+      // In the devices' own process the core lists no stopped agent: the engine is the one the dial's list last read.
+      it('an agent the core keeps no more is read by the engine the dial\'s list gave it', async () => {
+        const { port } = devices({ core: exited('codex', false) })
+        port.swarms(null)
+        await host().listAgentSnapshot()
+        live = false
+        port.card(stoppedIn())
+        expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex' })])
+      })
+
+      // With no dial the core's view is read only as a window builds a list, and holds live agents alone: the engine is
+      // the one the view gave at the agent's turn start, one read asked then for an agent it did not list.
+      it('with no dial and no list built, the engine is the one the core\'s view gave at its turn start: one quiet row and one count', async () => {
+        let view: AgentView[] = []
+        const core = fakeCore({ dataDir, agents: {
+          all: vi.fn(() => view),
+          advertised: vi.fn(() => view as unknown as RegisteredSession[]),
+          byAgent: vi.fn((agentId: string) => view.find((agent) => agent.agentId === agentId)),
+        } })
+        const refresh = vi.fn(async () => {
+          view = live ? [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 's-h1', active: true, runtimes: [] }] as unknown as AgentView[] : []
+        })
+        const { port } = devices({ core, refresh })
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        await vi.advanceTimersByTimeAsync(0)
+        // Its next turn reads the view it is in now.
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        expect(refresh).toHaveBeenCalledTimes(1)
+        // Its engine exits; the view read after lists it no more.
+        live = false
+        await refresh()
+        port.card(stoppedIn())
+        expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex', text: STOPPED_LINE })])
+        expect(stoppedLines()).toEqual(['[device] stopped · codex · pane · quiet'])
+        expect(stops(await counted(port))).toEqual({ dial_stopped_codex_pane: 1 })
+      })
+
+      it('the engines of the 64 newest turn starts are kept', () => {
+        let view = Array.from({ length: 65 }, (_, n) => ({ agentId: `h${n}`, registeredAt: 1, engine: 'claude', active: true, runtimes: [] })) as unknown as AgentView[]
+        const core = fakeCore({ dataDir, agents: { all: vi.fn(() => []), byAgent: vi.fn((agentId: string) => view.find((agent) => agent.agentId === agentId)) } })
+        const { port } = devices({ core })
+        for (const { agentId } of view) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started' } })
+        view = []
+        port.card({ type: 'agent_deleted', payload: { agentId: 'h0', stoppedIn: 't0' } })
+        port.card({ type: 'agent_deleted', payload: { agentId: 'h1', stoppedIn: 't1' } })
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['t1'])
+        expect(stoppedLines()).toEqual(['[device] stopped · pane · engine unknown', '[device] stopped · claude · pane · quiet'])
+      })
+
+      it('an engine nothing gave is said in fixed words, with no row and no count', () => {
+        live = false
+        const { port } = devices({ core: exited('claude', false) })
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        port.card(stoppedIn())
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · pane · engine unknown'])
+      })
+
+      it.each<[string, () => CoreApi, Record<string, unknown>]>([
+        ['another engine\'s', () => exited('opencode'), stoppedIn()],
+        ['a pane closed, a Stop or a delete: no stoppedIn', () => exited('claude'), { type: 'agent_deleted', payload: { agentId: 'h1' } }],
+        ['a stoppedIn that names no shell', () => exited('claude'), stoppedIn(7)],
+      ])('%s agent_deleted is no row and no count', (_, core, frame) => {
+        const { port } = devices({ core: core() })
+        cable().needs = true
+        const added = vi.spyOn(DialUsageFile.prototype, 'add')
+        port.card(frame)
+        expect(rows()).toEqual([])
+        expect(calls('stoppedMidTurn')).toEqual([])
+        expect(stoppedLines()).toEqual([])
+        expect(added.mock.calls.filter(([name]) => name.startsWith('dial_stopped_'))).toEqual([])
+        added.mockRestore()
+      })
+
+      it('a dial older than needs is told one turn.error in the row\'s words for the deleted agent, and the needs dial beside it none', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: STOPPED_LINE }]))
+          expect([framed(older, 'needs'), framed(needs, 'turn.error')]).toEqual([[], []])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 't1', kind: 'pane', text: STOPPED_LINE, ring: true })])
+        })
+      })
+
+      it('the same frame twice is one row, one ring and one count', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toHaveLength(1)
+          await eventually(() => expect(rang(needs)).toHaveLength(1))
+          expect(framed(older, 'turn.error')).toHaveLength(1)
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang'])
+        expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 1 })
+      })
+
+      // A dialog its engine waited on goes with its agent (#5479): the stop's row on the shell is the need left, and rings.
+      it('an agent at a dialog that stops mid-turn: the dialog\'s row goes, the shell\'s row rings once, each counted once', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+          await vi.advanceTimersByTimeAsync(0)
+          const [dialog] = rows()
+          expect(dialog).toMatchObject({ id: expect.stringMatching(DIALOG_ROW_ID), agentId: 'h1' })
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: 't1', text: STOPPED_LINE })])
+          await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([dialog.id, rows()[0].id]))
+        })
+        const counts = await counted(port)
+        expect([stops(counts), counts.dial_needs_dialog_account]).toEqual([{ dial_stopped_claude_pane: 1 }, 1])
+      })
+
+      it('past the notify limits it is shown quiet and counted, and the older dial is told nothing', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([older, needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(1_000)
+          // Its agent's next stop within its minute, in another pane.
+          port.card(stoppedIn('t2'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows().map(({ agentId }) => agentId)).toEqual(['t1', 't2'])
+          await eventually(() => expect(items(framed(needs, 'needs').at(-1))).toHaveLength(2))
+          expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id])
+          expect(framed(older, 'turn.error')).toHaveLength(1)
+        })
+        expect(stoppedLines()).toEqual(['rang', 'quiet'].map((said) => `[device] stopped · claude · pane · ${said}`))
+        expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 2 })
+      })
+
+      it('past the rows kept the oldest closes, said in fixed words', () => {
+        const { port } = devices({ core: exited('claude') })
+        for (let n = 0; n <= STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
+        expect(rows()).toHaveLength(STOPPED_KEPT)
+        expect(rows().some(({ agentId }) => agentId === 't0')).toBe(false)
+        expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
+      })
+
+      it('with no dial attached it is kept quiet, and shown with no ring once a dial attaches', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        port.card(stoppedIn())
+        expect(calls('stoppedMidTurn')).toEqual([])
+        await plugged([NEEDS], async ([needs]) => {
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 't1', text: STOPPED_LINE })])
+          expect(rang(needs)).toEqual([])
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet'])
+      })
+
+      it('a tap on its row at once opens the shell in the window before any list read, and closes it as opened with no wait answered', async () => {
+        const { core, port } = devices({ core: exited('claude') })
+        port.swarms(TAB)
+        await plugged([NEEDS], async ([needs]) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          needs.say({ t: 'agent.open', agentId: 't1', id })
+          await vi.advanceTimersByTimeAsync(0)
+          const opens = vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame).filter((frame) => frame.type === 'dial_open')
+          expect(opens).toEqual([{ type: 'dial_open', payload: { machineId: 'machine-1', agentId: 't1' } }])
+          expect(rows()).toEqual([])
+          await eventually(() => expect(items(framed(needs, 'needs').at(-1))).toEqual([]))
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · opened'])
+        expect(Object.keys(await counted(port)).filter((name) => name.startsWith('dial_wait_'))).toEqual([])
+      })
+
+      // An older dial knows the stop by the agent that died, whose turn.error it was told: its tap opens the shell.
+      it('an older dial\'s tap on the agent that stopped opens the shell and closes the row as opened', async () => {
+        const { core, port } = devices({ core: exited('claude') })
+        port.swarms(TAB)
+        await plugged([ROUND], async ([older]) => {
+          port.card(stoppedIn())
+          await eventually(() => expect(framed(older, 'turn.error')).toHaveLength(1))
+          older.say({ t: 'agent.open', agentId: 'h1' })
+          await vi.advanceTimersByTimeAsync(0)
+          const opens = vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame).filter((frame) => frame.type === 'dial_open')
+          expect(opens).toEqual([{ type: 'dial_open', payload: { machineId: 'machine-1', agentId: 't1' } }])
+          expect(rows()).toEqual([])
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · opened'])
+      })
+
+      it('✕ closes it as ignored, on every dial, and counts dial_needs_ignored_pane', async () => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        await plugged([NEEDS, NEEDS], async (dials) => {
+          port.card(stoppedIn())
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          dials[0].say({ t: 'needs.ignore', id })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          for (const dial of dials) await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([]))
+          expect(host().needsIgnore(id, 'pane')).toBe(false)
+        })
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · closed · ignored'])
+        expect(await counted(port)).toMatchObject({ dial_needs_ignored_pane: 1 })
+      })
+
+      it.each<[string, (port: DevicesPort) => void | Promise<unknown>]>([
+        ['the shell\'s agent_deleted', (port) => port.card({ type: 'agent_deleted', payload: { agentId: 't1' } })],
+        ['the shell\'s first processing card', (port) => port.card({ type: 'commander_event', agentId: 't1', payload: { kind: 'processing', text: 'Working' } })],
+        ['the shell\'s first listing as an agent', () => {
+          shell = 'claude'
+          return host().listAgentSnapshot()
+        }],
+      ])('%s closes it as place', async (_, taken) => {
+        const { port } = devices({ core: exited('claude') })
+        port.swarms(null)
+        port.card(stoppedIn())
+        await taken(port)
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet', '[device] stopped · closed · place'])
+      })
+
+      it('the deleted agent\'s failure and question go as before', async () => {
+        const { port } = devices({ core: exited('claude') })
+        cable().needs = true
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'stream disconnected' } })
+        port.card(question())
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['h1'])
+        expect(host().failedRows({ needs: false })).toEqual([{ agentId: 'h1', text: 'stream disconnected' }])
+        port.card(stoppedIn())
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['t1'])
+        expect(host().failedRows({ needs: false })).toEqual([])
+      })
+
+      it('no log line holds an id', () => {
+        const { port } = devices({ core: exited('codex') })
+        port.card(stoppedIn())
+        host().needsIgnore(rows()[0].id, 'pane')
+        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place|kept)|pane · engine unknown)$/)
+        expect(stoppedLines()).toHaveLength(2)
+      })
+
+      // An engine outside a pane whose process died mid-turn by its hooks, the shell it ran in alive: the observed source
+      // judges it at its 30 s look, after one last read of its transcript, and its agent has the row until the shell closes
+      // or a session starts in it.
+      describe('outside a pane', () => {
+        const TICK_MS = 30_000
+        /** The look the devices take at the processes a second after a session's start or end. */
+        const GONE_MS = 1_000
+        const SHELL = 4000
+        const SESSIONS = { claude: 'sess-1', codex: 'cx-1' } as const
+        /** The machine's processes: Terminal, its shell, and the engine at 4242 in it with [also], less [gone]. */
+        const table = (engine: string, gone: number[] = [], also: Array<RunningProcess & { startMarker?: string }> = []) => [
+          { pid: 3900, ppid: 1, executable: 'Terminal', args: 'Terminal', generation: 'g3900' },
+          { pid: SHELL, ppid: 3900, executable: '-zsh', args: '-zsh', generation: `g${SHELL}` },
+          { pid: 4242, ppid: SHELL, executable: engine, args: engine, generation: 'g4242' },
+          ...also,
+        ].filter(({ pid }) => !gone.includes(pid))
+        /** The folders the transcripts were written in, removed after each test. */
+        const made: string[] = []
+        afterEach(() => { for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true }) })
+        /** [session]'s transcript of [engine], whose last turn began and never ended, in its engine's own folders unless
+         *  [folder] is given. */
+        const transcript = (engine: 'claude' | 'codex', session: string = SESSIONS[engine], folder = engine === 'claude'
+          ? join(env.CLAUDE_PROJECTS_DIR, '-work-stopped') : join(env.CODEX_HOME, 'sessions', '2026', '12', '16')): string => {
+          mkdirSync(folder, { recursive: true })
+          made.push(folder)
+          const path = join(folder, `${session}.jsonl`)
+          writeFileSync(path, `${JSON.stringify(engine === 'claude'
+            ? { type: 'user', uuid: 'u1', message: { role: 'user', content: 'Fix the build' } }
+            : { type: 'event_msg', payload: { type: 'task_started' } })}\n`)
+          return path
+        }
+        /** [engine]'s session, its turn begun in the shell; the first look notes its process and the shell, and the next
+         *  finds its process gone. */
+        const killed = async (port: DevicesPort, engine: 'claude' | 'codex' = 'claude', over: Partial<ObservedHookEvent> = {}) => {
+          readers.listProcesses.mockResolvedValue(table(engine))
+          port.observed(hook('turn-start', { engine, sessionId: SESSIONS[engine], transcriptPath: transcript(engine),
+            hostHints: { TERM_PROGRAM: 'ghostty' }, ...over }))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          readers.listProcesses.mockResolvedValue(table(engine, [4242]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+        }
+
+        it.each(['claude', 'codex'] as const)(
+          'a %s whose process died mid-turn, its shell alive, is one ringing row on its agent, where its app, counted once', async (engine) => {
+            const id = observedAgentId(engine, SESSIONS[engine])
+            const { port } = devices()
+            port.swarms(null)
+            await plugged([ROUND, NEEDS], async ([older, needs]) => {
+              await killed(port, engine)
+              await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(STOPPED_ROW_ID),
+                agentId: id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Ghostty' })]))
+              await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id]))
+              await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: id, message: STOPPED_LINE }]))
+              expect((await host().listAgentSnapshot()).agents.map((agent) => agent.id)).not.toContain(id)
+            })
+            expect(stoppedLines()).toEqual([`[device] stopped · ${engine} · outside · rang`])
+            expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_outside`]: 1 })
+          })
+
+        it('its shell gone at a later look closes the row as place', async () => {
+          const { port } = devices()
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          readers.listProcesses.mockResolvedValue(table('claude', [4242, SHELL]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          expect(rows()).toEqual([])
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet', '[device] stopped · closed · place'])
+        })
+
+        it('a session started in its shell closes the row as place within a second, not at the next 30 s look', async () => {
+          const { port } = devices()
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          readers.listProcesses.mockResolvedValue(table('claude', [4242], [{ pid: 4343, ppid: SHELL, executable: 'claude', args: 'claude', generation: 'g4343' }]))
+          port.observed(hook('session-start', { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }))
+          await vi.advanceTimersByTimeAsync(GONE_MS)
+          expect(rows()).toEqual([])
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet', '[device] stopped · closed · place'])
+        })
+
+        it('a tap on its row brings its terminal forward through the source\'s focus, and closes it as opened', async () => {
+          const { port } = devices({ orca: { ...orca, platform: 'darwin' as const } })
+          port.swarms(null)
+          await plugged([NEEDS], async ([needs]) => {
+            await killed(port, 'claude', { hostHints: { TERM_PROGRAM: 'WarpTerminal' } })
+            await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: ID, where: 'Warp' })]))
+            const [{ id }] = rows()
+            needs.say({ t: 'agent.open', agentId: ID, id })
+            await eventually(() => expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'dev.warp.Warp-Stable'], 10_000]]))
+            expect(rows()).toEqual([])
+          })
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · rang', '[device] stopped · closed · opened'])
+        })
+
+        // Its stop kept past its row would have the 30 s look read the process table for as long as the shell lives.
+        it.each([
+          ['a tap', 'agent.open', 'opened'],
+          ['✕', 'needs.ignore', 'ignored'],
+        ] as const)('%s on its row forgets its stop: the next looks read no process table', async (_, t, why) => {
+          const { port } = devices()
+          port.swarms(null)
+          await plugged([NEEDS], async ([needs]) => {
+            await killed(port)
+            await eventually(() => expect(rows()).toHaveLength(1))
+            const [{ id }] = rows()
+            needs.say(t === 'agent.open' ? { t, agentId: ID, id } : { t, id })
+            await eventually(() => expect(rows()).toEqual([]))
+            readers.listProcesses.mockClear()
+            await vi.advanceTimersByTimeAsync(2 * TICK_MS)
+            expect(readers.listProcesses).not.toHaveBeenCalled()
+          })
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · rang', `[device] stopped · closed · ${why}`])
+        })
+
+        it('its row gone past the rows kept forgets its stop: the next looks read no process table', async () => {
+          const { port } = devices({ core: exited('claude') })
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          for (let n = 0; n < STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
+          expect(rows().some(({ agentId }) => agentId === ID)).toBe(false)
+          readers.listProcesses.mockClear()
+          await vi.advanceTimersByTimeAsync(2 * TICK_MS)
+          expect(readers.listProcesses).not.toHaveBeenCalled()
+          expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
+        })
+
+        // A hook can name any path: read in the engine's own folders alone, a transcript elsewhere tells no stop.
+        it('the transcript\'s last read is asked inside the engine\'s own folders: one outside them is no row', async () => {
+          const { port } = devices()
+          readers.listProcesses.mockResolvedValue(table('claude', [], [{ pid: 4343, ppid: SHELL, executable: 'claude', args: 'claude', generation: 'g4343' }]))
+          // sess-1's transcript lies outside Claude Code's folders, sess-2's inside; both die in the same look, sess-1 read first.
+          port.observed(hook('turn-start', { transcriptPath: transcript('claude', 'sess-1', join(dataDir, 'elsewhere')) }))
+          port.observed(hook('turn-start', { ...SESS_2, transcriptPath: transcript('claude', 'sess-2') }))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          readers.listProcesses.mockResolvedValue(table('claude', [4242]))
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          await eventually(() => expect(rows().map(({ agentId }) => agentId)).toEqual([ID_2]))
+          expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · quiet'])
         })
       })
     })

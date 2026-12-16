@@ -100,4 +100,14 @@ export class HostRegistry {
     }
     return undefined
   }
+
+  /** The agent a source other than Harness keeps unlisted by this id, with that source: the first that answers. */
+  kept(agentId: string): HostEntry | undefined {
+    for (const source of this.ordered) {
+      if (source.id === 'harness') continue
+      const agent = source.kept?.(agentId)
+      if (agent) return { agent, source }
+    }
+    return undefined
+  }
 }

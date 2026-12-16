@@ -4565,6 +4565,57 @@ describe('a question read of an agent at a dialog (#5479)', () => {
   })
 })
 
+// A stopped turn's row is a pane row with no question either (#5545): a round dial that still lists its agent opens it by
+// this read, which answers its line, as a quota row's or a dialog's. Of the same agent, a quota or dialog row is still
+// asked and is read first: a shell taken again by an engine at a dialog keeps the stop's row until a list reads it.
+describe('a question read of an agent that stopped mid-turn (#5545)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const stopped: NeedRow = { id: 's0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Stopped mid-turn', at: 1, kind: 'pane', act: '', where: 'Tim', takes: true }
+  const dialog: NeedRow = { ...stopped, id: 'd0a1b2c3d', text: 'Choose a Claude account', at: 2 }
+
+  async function read(rows: NeedRow[]) {
+    const { session, port } = await connect(makeHost({ needRows: () => rows }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    return port.sent.find((m) => m.t === 'question.state')!
+  }
+
+  it('a stopped row is read as its line, shown with no answer', async () => {
+    expect(await read([stopped])).toMatchObject({ agentId: 'a1', requestId: 'read-1', ok: false, error: 'Stopped mid-turn' })
+  })
+
+  it('a dialog row of its agent is read before it', async () => {
+    expect(await read([stopped, dialog])).toMatchObject({ ok: false, error: 'Choose a Claude account' })
+  })
+})
+
+// An agent that stopped mid-turn with no end is a Needs you row; a dial older than `needs` is told it as one failed turn
+// in the row's words (#5545).
+describe('stoppedMidTurn', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const errors = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'turn.error')
+
+  async function told(hello: Record<string, unknown>) {
+    const { session, port } = await connect(makeHost({ needRows: () => [] }))
+    onTestFinished(() => session.stop())
+    port.say(hello)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await settle()
+    await session.stoppedMidTurn('a1', 'Stopped mid-turn')
+    await settle()
+    return port
+  }
+
+  it('an older round dial gets one turn.error in the line for that agent, a dial that says needs gets none', async () => {
+    expect(errors(await told(ROUND))).toEqual([{ t: 'turn.error', agentId: 'a1', message: 'Stopped mid-turn' }])
+    expect(errors(await told(NEEDS))).toEqual([])
+  })
+})
+
 // A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
 describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
   const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
@@ -11557,7 +11608,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         src = new ObservedSource({
           now, log,
           platform: 'darwin',
-          processes: async () => TABLE.map((p) => ({ ...p, args: '' })),
+          processes: async () => TABLE.map(({ pid, executable }) => ({ pid, ppid: 1, executable, args: executable })),
           alive: () => true,
           openSessions: { owners: async () => new Map(), busy: async () => true },
           sessionRows: { find: async () => new Map() },
@@ -11811,7 +11862,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         now: () => Date.now(),
         log: () => {},
         platform: 'linux',
-        processes: async () => [{ pid: 100, ppid: 0, args: '', generation: 'g' }],
+        processes: async () => [{ pid: 100, ppid: 1, executable: 'claude', args: 'claude', generation: 'g' }],
         alive: () => true,
         openSessions: { owners: async () => new Map(), busy: async () => true },
         sessionRows: { find: async () => new Map() },
