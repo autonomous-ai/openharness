@@ -2,7 +2,7 @@
 
 send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs that record each key and value, so this
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
-appCards, needs, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
+appCards, needs, needsPick, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
 A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=1: its hello names its board, offers
 the update path, and is otherwise the Pro's, the clock included (#5339)."""
@@ -101,6 +101,7 @@ assert pairs == [
     ("mac", "aa"),
     ("settings", "{"),
     ("needs", "v1"),
+    ("needsPick", "v1"),   # beside needs: the dial picks a row of Claude Code's usage-limit menu (#5326)
     ("clock", "v1"),
     ("wake", "v1"),
     ("glass", "v1"),
@@ -114,4 +115,4 @@ for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "se
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock wake glass, and no round-dial keys; Max hello: the same with board=max")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs needsPick clock wake glass, and no round-dial keys; Max hello: the same with board=max")

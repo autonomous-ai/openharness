@@ -2460,6 +2460,61 @@ static void needs_row_ignores_app(void)
     free(with); free(without); free(old); free(old_app);
 }
 
+// Claude Code's usage-limit menu (#5326): a pane row with act `m` and three whole opts is a menu, its choices in order.
+// Any other opts (none, too many, an unknown key, a label of 0 or 42 B, not objects) leave the pane row it is without
+// them, its act 0: today's "Tap to open". So does `m` on a card.
+#define MENU_ROW(kind, act, opts) "{\"id\":\"u1\",\"agentId\":\"a1\",\"text\":\"Usage limit reached\",\"ageS\":0," \
+                                  "\"kind\":\"" kind "\",\"act\":\"" act "\"" opts "}"
+#define MENU_OPTS ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop and wait\"},{\"key\":\"wait\",\"label\":" \
+                  "\"Wait, then continue at Dec 17 12:50 PM\"},{\"key\":\"upgrade\",\"label\":\"Upgrade\"}]"
+static void needs_menu_rows(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    feed("{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", MENU_OPTS) "]}");
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 1);
+    const ht_need_t *r = rec_needs;
+    CHECK(r->kind == HT_NEED_PANE && r->act == HT_NEED_PICK && r->opts == 3 && !r->pick);
+    CHECK(r->opt[0].key == HT_PICK_STOP && !strcmp(r->opt[0].label, "Stop and wait"));
+    CHECK(r->opt[1].key == HT_PICK_WAIT && !strcmp(r->opt[1].label, "Wait, then continue at Dec 17 12:50 PM"));
+    CHECK(r->opt[2].key == HT_PICK_UPGRADE && !strcmp(r->opt[2].label, "Upgrade"));
+    // Fewer choices are a menu too; a label at its 41 B is kept whole.
+    char *label41 = repeat("l", 41), *label42 = repeat("l", 42), *frame = NULL;
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", ",\"opts\":[{\"key\":\"upgrade\",\"label\":\"%s\"}]")
+          "]}", label41);
+    CHECK(nev == 1 && rec_needs[0].act == HT_NEED_PICK && rec_needs[0].opts == 1 && strlen(rec_needs[0].opt[0].label) == 41);
+    // Malformed: the row lands as the pane row it is, with no choice.
+    char *long_label = NULL;
+    CHECK(asprintf(&long_label, ",\"opts\":[{\"key\":\"stop\",\"label\":\"%s\"}]", label42) > 0);
+    const char *const bad[] = {
+        "", ",\"opts\":[]", ",\"opts\":{}", ",\"opts\":\"stop\"", ",\"opts\":[1]", ",\"opts\":[{\"key\":\"stop\"}]",
+        ",\"opts\":[{\"label\":\"Stop\"}]", ",\"opts\":[{\"key\":\"later\",\"label\":\"Later\"}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"\"}]", ",\"opts\":[{\"key\":\"stop\",\"label\":7}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop\"},{\"key\":\"wait\",\"label\":\"Wait\"},"
+        "{\"key\":\"upgrade\",\"label\":\"Upgrade\"},{\"key\":\"stop\",\"label\":\"Stop\"}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop\"},{\"key\":\"wait\",\"label\":\"\"}]", long_label,
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        reset();
+        CHECK(asprintf(&frame, "{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", "%s") "]}", bad[i]) > 0);
+        feed(frame);
+        free(frame);
+        r = rec_needs;
+        CHECK(nev == 1 && evs[0].n1 == 1 && r->kind == HT_NEED_PANE && !r->act && !r->opts);
+        for (int k = 0; k < HT_NEED_OPTS; k++) CHECK(!r->opt[k].label[0]);
+    }
+    // `m` on a card is no menu; opts without `m` are none; other letters beside it keep theirs.
+    reset();
+    feed("{\"t\":\"needs\",\"total\":3,\"items\":[" MENU_ROW("card", "m", MENU_OPTS) ","
+         "{\"id\":\"u2\",\"agentId\":\"a1\",\"text\":\"t\",\"ageS\":0,\"kind\":\"pane\",\"act\":\"\"" MENU_OPTS "},"
+         "{\"id\":\"u3\",\"agentId\":\"a1\",\"text\":\"t\",\"ageS\":0,\"kind\":\"pane\",\"act\":\"vm\"" MENU_OPTS "}]}");
+    CHECK(nev == 1 && evs[0].n1 == 3);
+    CHECK(!rec_needs[0].act && !rec_needs[0].opts && !rec_needs[1].act && !rec_needs[1].opts);
+    CHECK(rec_needs[2].act == (HT_NEED_VOICE | HT_NEED_PICK) && rec_needs[2].opts == 3);
+    free(label41); free(label42); free(long_label);
+}
+
 // The guard's refusal line (`W: frame refused by the guard: <clock|other> · <reason> · <n> B`) since log_clear:
 // the last one, NULL with none.
 static const char *guard_line(void)
@@ -2888,6 +2943,25 @@ static void sends_needs(void)
 #undef IGNORE_WELCOME
     for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.ignore"));
 
+    // needs.pick: Send on a menu row, to any daemon that said needs (it names no feature: one that sends an `m` row takes
+    // the pick), exactly {t, id, key}; an id of 1..15 B and a key the menu has, else nothing (#5326).
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_needs_pick("u1", "wait") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"needs.pick\",\"id\":\"u1\",\"key\":\"wait\"}"));
+    CHECK(pro_cable_needs_pick("0123456789abcde", "stop") && pro_cable_needs_pick("u1", "upgrade") && nsent == 3);
+    CHECK(!strcmp(sent[2], "{\"t\":\"needs.pick\",\"id\":\"u1\",\"key\":\"upgrade\"}"));
+    CHECK(!pro_cable_needs_pick(NULL, "stop") && !pro_cable_needs_pick("", "stop") &&
+          !pro_cable_needs_pick("0123456789abcdef", "stop"));
+    CHECK(!pro_cable_needs_pick("u1", NULL) && !pro_cable_needs_pick("u1", "") && !pro_cable_needs_pick("u1", "later"));
+    CHECK(nsent == 3);
+    welcome();   // a daemon without needs: none
+    reset();
+    CHECK(!pro_cable_needs_pick("u1", "wait") && nsent == 0);
+    feed(NEEDS_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_pick("u1", "wait") && nsent == 0);
+
     feed(NEEDS_WELCOME);
     reset();
     CHECK(pro_cable_voice_begin("a1", "en", 16000, "up1", "0a1b2c3d") && nsent == 1);
@@ -3039,6 +3113,7 @@ int main(void)
     needs_rows();
     needs_worst_case();
     needs_row_ignores_app();
+    needs_menu_rows();
     guard_refusal_names_clock_and_tokens();
     parse_failure_names_the_type();
     hello_says_clock_not_recents();

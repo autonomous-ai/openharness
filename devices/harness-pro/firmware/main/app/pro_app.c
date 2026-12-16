@@ -174,6 +174,7 @@ static void voice_end_effect(void);
 static void voice_abort(void);
 static void voice_reached(const char *agent);
 static bool clarify_effect(const char *agent, const char *row);
+static bool pick_effect(const char *row, const char *key);
 static void send_library(uint32_t request, int offset);
 
 // Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
@@ -206,7 +207,7 @@ static void alert_locked(void)
 }
 
 // False: a person's action the link was too busy to take (#5475), which leave() shows as "Not sent": an open, an app
-// pick, a ✕, a Clarify (whose buttons also come back). Voice says its own failure.
+// pick, a ✕, a Clarify or a menu's Send (whose buttons also come back). Voice says its own failure.
 static bool perform(const pod_out_t *o)
 {
     switch (o->fx) {
@@ -218,6 +219,7 @@ static bool perform(const pod_out_t *o)
     case POD_FX_CLARIFY: return clarify_effect(o->agent, o->row);
     // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
     case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
+    case POD_FX_NEEDS_PICK: return pick_effect(o->row, o->agent);
     case POD_FX_NONE: break;
     }
     return true;
@@ -725,6 +727,19 @@ static bool clarify_effect(const char *agent, const char *row)
     change();
     leave();
     return false;
+}
+
+// A menu's Send (#5326): the card marked it on its way under the lock that took the tap. A list that comes while the
+// frame waits on a busy link is not its answer: once it went, the next list is. One that did not go ends that mark, its
+// Send on again for the same pick.
+static bool pick_effect(const char *row, const char *key)
+{
+    const bool went = pro_cable_needs_pick(row, key);
+    pro_app_lock();
+    pod_ui_pick_sent(&s_pod, row, went);
+    if (!went) change();
+    leave();
+    return went;
 }
 
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)

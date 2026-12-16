@@ -13,7 +13,8 @@
 //       widest count, #5440);
 //     overview-long-name: page 1 under an app whose name is wider than the column, cut with "..." (#5440);
 //     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
-//     card-not-sent, card-reply-talk, toast, bell-2, bell-12 (the bell with 2 and 12 waiting);
+//     card-not-sent, card-reply-talk, card-menu, card-menu-picked, card-menu-sending, card-menu-upgrade,
+//     card-menu-closed, toast, bell-2, bell-12 (the bell with 2 and 12 waiting);
 //     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
 //     apps-none, no app with agents;
@@ -177,13 +178,37 @@ static const char *needs(const char *name)
                                 "l\xe1\xba\xa1i v\xc3\xa0 b\xc3\xa1o l\xe1\xba\xa1i sau khi \xc4\x91o "
                                 "\xc4\x91\xc6\xb0\xe1\xbb\xa3" "c th\xc3\xaam m\xe1\xbb\x99t tu\xe1\xba\xa7n "
                                 "n\xe1\xbb\xaf\xe2\x80\xa6");
-    if (!strcmp(name, "card-viet")) max_feed_needs(&f, &viet, 1, 1, T_TAKE);
+    // Claude Code's usage-limit menu (#5326) on a pane row, as the daemon words it (cli limitMenu.ts).
+    ht_need_t menu = need("u1", "firmware-pro", "claude", HT_NEED_PANE, HT_NEED_PICK, "",
+                          "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    for (int i = 0; i < 3; i++) {
+        menu.opt[i].key = (uint8_t)i;
+        strcpy(menu.opt[i].label, labels[i]);
+    }
+    menu.opts = 3;
+    const bool menu_card = !strncmp(name, "card-menu", 9);
+    if (menu_card) max_feed_needs(&f, &menu, 1, 1, T_TAKE);
+    else if (!strcmp(name, "card-viet")) max_feed_needs(&f, &viet, 1, 1, T_TAKE);
     else if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, 1, T_TAKE);
     else if (!strcmp(name, "card-answer-in")) max_feed_needs(&f, &perm, 1, 1, T_TAKE);
     else if (!strcmp(name, "card-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, perm}, 3, 3, T_TAKE);
     else max_feed_needs(&f, &fix, 1, 1, T_TAKE);
     if (!max_feed_card_tick(&f, T_TAKE)) return "the card did not take the glass";
     if (!strcmp(name, "card-kn") && !max_feed_card_turn(&f, +1, T_PRESS)) return "no second page";
+    if (menu_card && strcmp(name, "card-menu")) {   // a pick (Upgrade's for its line, else Wait), then its Send
+        const bool upgrade = !strcmp(name, "card-menu-upgrade");
+        if (!max_feed_card_pick(&f, "u1", upgrade ? HT_PICK_UPGRADE : HT_PICK_WAIT, T_PRESS)) return "nothing picked";
+        pod_out_t out;
+        if (strcmp(name, "card-menu-picked") &&
+            !(max_feed_card_act(&f, POD_A_NEED_SEND, "u1", T_PRESS + 500, &out) && out.fx == POD_FX_NEEDS_PICK))
+            return "the Send did not go out";
+        if (strcmp(name, "card-menu-picked")) max_feed_pick_sent(&f, "u1", true);   // its frame went
+        if (upgrade || !strcmp(name, "card-menu-closed")) {   // the list that answers it
+            strcpy(menu.text, upgrade ? "Upgrade on your computer." : "Not sent: the menu closed on your computer.");
+            max_feed_needs(&f, &menu, 1, 1, T_PRESS + 1000);
+        }
+    }
     if (!strcmp(name, "card-sending") && !clarify()) return "the Clarify did not go out";
     if (!strcmp(name, "card-not-sent")) {
         if (!clarify()) return "the Clarify did not go out";
@@ -277,7 +302,8 @@ int main(int argc, char **argv)
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
-        {"card-viet", NULL},
+        {"card-viet", NULL}, {"card-menu", NULL}, {"card-menu-picked", NULL}, {"card-menu-sending", NULL},
+        {"card-menu-upgrade", NULL}, {"card-menu-closed", NULL},
         {"toast", NULL}, {"bell-2", NULL}, {"bell-12", NULL},
         {"overview-1", NULL}, {"overview-3", NULL}, {"overview-7", NULL}, {"overview-ghostty", NULL},
         {"overview-99", NULL}, {"overview-long-name", NULL},

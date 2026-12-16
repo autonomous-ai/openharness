@@ -666,6 +666,122 @@ static void page_again_sending(void)
     CHECK(text_run("Clarify") && !text_run("Sending"));
 }
 
+// Claude Code's usage-limit menu (#5326): its line in the letter, its choices on the card and Send.
+static const char *const MENU_LABELS[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+static void menu_row(void)
+{
+    R[0] = row_of("u1", "a1", "fix-login", "claude", HT_NEED_PICK, HT_NEED_PANE, "", "Usage limit reached \xc2\xb7 Resets 15:40");
+    for (int i = 0; i < 3; i++) {
+        R[0].opt[i].key = (uint8_t)i;
+        snprintf(R[0].opt[i].label, sizeof R[0].opt[i].label, "%s", MENU_LABELS[i]);
+    }
+    R[0].opts = 3;
+}
+static const pod_hit_t *pick_hit(int opt)
+{
+    for (int i = 0; i < F.hit_count; i++)
+        if (F.hits[i].action == POD_A_NEED_PICK && F.hits[i].arg == opt) return &F.hits[i];
+    return NULL;
+}
+static void page_menu(void)
+{
+    menu_row();
+    rows(1, 1, 0);
+    draw_page();
+    // Three choices down the card, each its label centred; nothing picked: Send dimmed, with no hit. No other button.
+    for (int i = 0; i < 3; i++) {
+        CHECK(hit_is(pick_hit(i), 40, 270 + 92 * i, 640, 80) && !strcmp(pick_hit(i)->id, "u1"));
+        CHECK(centred(text_run(MENU_LABELS[i]), &ph_sb_26, PH_INK, 270 + 92 * i, 350 + 92 * i));
+    }
+    CHECK(centred(text_run("Send"), &ph_sb_32, ph_mix(0x3EE05B, PH_AGENT_BG, 40), 604, 688) && !hit_of(POD_A_NEED_SEND));
+    CHECK(no_buttons() && !text_run("Tap to open") && x_is("u1", 0));
+    const pod_hit_t *letter = NULL;   // the letter's open, above the choices
+    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_NEED_OPEN && F.hits[i].y == 100) letter = &F.hits[i];
+    CHECK(letter && letter->x == 40 && letter->w == 640 && letter->y + letter->h <= 270);
+    // A pick: its choice green, Send on.
+    M.needs.row[0].pick = 2;
+    draw_page();
+    CHECK(text_run(MENU_LABELS[1])->fg == ht_rgb(0x3EE05B) && text_run(MENU_LABELS[0])->fg == ht_rgb(PH_INK));
+    CHECK(hit_is(hit_of(POD_A_NEED_SEND), 215, 604, 290, 84) && text_run("Send")->fg == ht_rgb(0x3EE05B));
+    CHECK(!strcmp(hit_of(POD_A_NEED_SEND)->id, "u1"));
+    // On its way: Sending, every choice dimmed, no hit but the letter's and ✕.
+    CHECK(ht_needs_send(&M.needs, "u1", HT_NEED_PICK, "", 2000));
+    draw_page();
+    CHECK(text_run("Sending") && !text_run("Send") && !hit_of(POD_A_NEED_SEND));
+    CHECK(!pick_hit(0) && !pick_hit(1) && !pick_hit(2));
+    CHECK(text_run(MENU_LABELS[0])->fg == ht_rgb(ph_mix(PH_INK, PH_AGENT_BG, 40)));
+    // The link down: the same, with Send.
+    CHECK(ht_needs_pick_sent(&M.needs, "u1", false));
+    pod_model_link(&M, false);
+    draw_page();
+    CHECK(text_run("Send") && !hit_of(POD_A_NEED_SEND) && !pick_hit(1));
+    pod_model_link(&M, true);
+    // The row's text is what the daemon says came of it: the letter draws it.
+    snprintf(R[0].text, sizeof R[0].text, "Not sent: the menu closed on your computer.");
+    rows(1, 1, 0);
+    draw_page();
+    bool closed = false;   // in the letter's two lines
+    for (int i = 0; i < S.count; i++) closed |= S.runs[i].pro_kind == K_TEXT && !strncmp(S.runs[i].text, "Not sent: the menu", 18);
+    CHECK(closed && pick_hit(0) && !hit_of(POD_A_NEED_SEND));
+    // No answer in 10 s: the page says so between the choices and Send; the letter stays where it is.
+    snprintf(M.needs.line_id, sizeof M.needs.line_id, "u1");
+    snprintf(M.needs.line, sizeof M.needs.line, "No answer. Check your computer.");
+    draw_page();
+    const ht_run_t *said = text_run("No answer. Check your computer.");
+    CHECK(said && said->pro_font == &ph_sb_26 && abs(said->x + said->w / 2 - 360) <= 2);
+    CHECK(said->y + said->pro_height / 2 > 534 && said->y + said->pro_height / 2 < 604);
+    for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].action != POD_A_NEED_OPEN || F.hits[i].y == 24 || F.hits[i].y == 100);
+}
+
+// An `m` row whose opts did not parse (act 0): today's pane row, "Tap to open", no choice and no Send.
+static void page_menu_malformed(void)
+{
+    menu_row();
+    R[0].act = 0;
+    R[0].opts = 0;
+    memset(R[0].opt, 0, sizeof R[0].opt);
+    rows(1, 1, 0);
+    draw_page();
+    CHECK(centred(text_run("Tap to open"), &ph_sb_32, 0x8F8790, 604, 688));
+    CHECK(!pick_hit(0) && !text_run("Send") && !hit_of(POD_A_NEED_SEND) && !text_run(MENU_LABELS[0]));
+}
+
+// The copy fits the Pro's line (#5325's 600 px cut, ph_sb_26): every label the daemon sends, its wait row at every reset
+// it can name (cli/src/cable/quotaStop.ts resetWhen), whole within 600 px, as is every line the menu row's text takes (its
+// quota line, Upgrade's and the closed menu's) and the page's own after 10 s with no answer. Each of those lines also
+// lays out in the menu's two letter lines, and Send and Sending fit their button.
+static void menu_copy_fits(void)
+{
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *const times[] = {"12:58 PM", "10:00 AM", "23:58", "8:00 AM"};
+    char when[64][24];
+    int nwhen = 0;
+    for (int t = 0; t < 4; t++) {
+        snprintf(when[nwhen++], sizeof when[0], "%s", times[t]);
+        for (int d = 0; d < 7; d++) snprintf(when[nwhen++], sizeof when[0], "%s %s", days[d], times[t]);
+    }
+    for (int m = 0; m < 12; m++) snprintf(when[nwhen++], sizeof when[0], "%s 28 12:58 PM", months[m]);
+    int widest = 0, widest_line = 0;
+    char label[64], line[96];
+    for (int i = 0; i < nwhen + 3; i++) {
+        if (i < nwhen) snprintf(label, sizeof label, "Wait, then continue at %s", when[i]);
+        else snprintf(label, sizeof label, "%s", (const char *[]){"Stop and wait", "Wait, then continue", "Upgrade"}[i - nwhen]);
+        const int w = ht_pro_width(&ph_sb_26, label);
+        CHECK(strlen(label) <= 41 && w <= 600);
+        if (w > widest) widest = w;
+        if (i < nwhen) snprintf(line, sizeof line, "Usage limit reached \xc2\xb7 Resets %s", when[i]);
+        else snprintf(line, sizeof line, "%s", (const char *[]){"Usage limit reached", "Upgrade on your computer.",
+                                                                 "Not sent: the menu closed on your computer."}[i - nwhen]);
+        const int lw = ht_pro_width(&ph_sb_26, line);
+        CHECK(lw <= 600 && ph_need_layout(line, L, 48) <= 2);
+        if (lw > widest_line) widest_line = lw;
+    }
+    CHECK(ht_pro_width(&ph_sb_32, "Send") <= 290 - 40 && ht_pro_width(&ph_sb_32, "Sending") <= 290 - 40);
+    CHECK(ht_pro_width(&ph_sb_26, "No answer. Check your computer.") <= 600);
+    printf("menu copy: widest label %d px, widest line %d px, of the Pro's 600 (ph_sb_26)\n", widest, widest_line);
+}
+
 static void page_whole_text(void)
 {
     page_rows();
@@ -815,6 +931,9 @@ int main(void)
     page_line_cut_at_space();
     page_offline();
     page_again_sending();
+    page_menu();
+    page_menu_malformed();
+    menu_copy_fits();
     page_whole_text();
     page_reply_scene();
     card_over_stack();

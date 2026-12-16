@@ -8,6 +8,8 @@
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   need:ignored|ignored:last (need:short's ✕: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
+//   need:menu|menu:picked|menu:sending|menu:upgrade|menu:closed (Claude Code's usage-limit menu alone, #5326: its choices, Wait
+//   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
@@ -310,7 +312,8 @@ static bool need_screen(const char *screen)
     static const struct { const char *page, *row; } PAGES[] = {
         {"short", "n1"}, {"long", "n1"}, {"long:mid", "n1"}, {"long:end", "n1"}, {"one", "n2"}, {"answerin", "n3"}, {"pane", "n5"},
         {"proceed", "n6"}, {"line", "n1"}, {"offline", "n1"}, {"again", "n1"}, {"sending", "n1"}, {"reply", "n1"},
-        {"ignored", "n1"}, {"ignored:last", "n1"},
+        {"ignored", "n1"}, {"ignored:last", "n1"}, {"menu", "u1"}, {"menu:picked", "u1"}, {"menu:sending", "u1"},
+        {"menu:upgrade", "u1"}, {"menu:closed", "u1"},
     };
     const char *page = screen + 5, *id = NULL;
     for (size_t i = 0; i < sizeof PAGES / sizeof PAGES[0]; i++)
@@ -320,7 +323,33 @@ static bool need_screen(const char *screen)
         const ht_need_t one = M.needs.row[0];
         pod_model_needs(&M, &one, 1, 1, T0);
     }
+    const bool menu = !strncmp(page, "menu", 4);
+    ht_need_t u = need_row("u1", "fw", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "",
+                           "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    if (menu) {   // a frame with the menu alone: the daemon's three choices, as it words them (cli limitMenu.ts)
+        static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+        for (int i = 0; i < 3; i++) {
+            u.opt[i].key = (uint8_t)i;
+            snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
+        }
+        u.opts = 3;
+        pod_model_needs(&M, &u, 1, 1, T0);
+    }
     if (!ht_needs_open(&M.needs, id, false, T0)) return false;
+    if (menu) {
+        N.card.up = true;
+        if (strcmp(page, "menu")) ht_needs_pick(&M.needs, id, !strcmp(page, "menu:upgrade") ? HT_PICK_UPGRADE : HT_PICK_WAIT);
+        if (strcmp(page, "menu") && strcmp(page, "menu:picked")) {   // Send, its frame gone
+            ht_needs_send(&M.needs, id, HT_NEED_PICK, "", T0);
+            ht_needs_pick_sent(&M.needs, id, true);
+        }
+        if (!strcmp(page, "menu:upgrade") || !strcmp(page, "menu:closed")) {   // the list that answers the Send
+            snprintf(u.text, sizeof u.text, "%s", !strcmp(page, "menu:upgrade") ? "Upgrade on your computer."
+                                                                                 : "Not sent: the menu closed on your computer.");
+            pod_model_needs(&M, &u, 1, 1, T0);
+        }
+        return true;
+    }
     N.card.up = true;
     if (!strncmp(page, "ignored", 7)) {   // its ✕, to a daemon that takes needs.ignore
         pod_card_res_t r;

@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
+const char *const ht_need_keys[HT_PICK_KEYS] = {"stop", "wait", "upgrade"};
+
 static int find(const ht_needs_t *n, const char *id)
 {
     for (int i = 0; id && i < n->count; i++)
@@ -54,12 +56,17 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
     uint16_t old_scroll[HT_NEEDS_MAX] = {0};
+    uint8_t old_pick[HT_NEEDS_MAX] = {0};   // the key picked, + 1: kept by key, wherever the list puts that choice
     int old_count = n->count, page = n->index;
     for (int i = 0; i < old_count; i++) {
         memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
         old_state[i] = n->row[i].state;
         old_scroll[i] = n->row[i].scroll;
+        old_pick[i] = n->row[i].pick ? (uint8_t)(n->row[i].opt[n->row[i].pick - 1].key + 1) : 0;
     }
+    // The daemon answers a pick with its list at once, taken or refused: the first list after its frame went. The row's
+    // text says what came of it, and its choices are picked anew. One while the frame waits on a busy link keeps both.
+    const bool picked = n->sending[0] && n->sending_kind == HT_NEED_PICK && n->sending_went;
     bool rings = false;
     n->count = 0;
     for (int i = 0; i < count && n->count < HT_NEEDS_MAX; i++) {
@@ -68,11 +75,14 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         *row = rows[i];
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->scroll = 0;
+        row->pick = 0;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too.
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
+            for (int k = 0; old_pick[j] && !(picked && !strcmp(row->id, n->sending)) && k < row->opts; k++)
+                if (row->opt[k].key + 1 == old_pick[j]) row->pick = (uint8_t)(k + 1);
         }
         rings |= row->ring;
     }
@@ -88,9 +98,11 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         // Under a Voice the follower is on nobody's glass, and whether it will be is what becomes of the words.
         page_went(n, old_state[page] == HT_NEED_OPENED, sent, !sent || n->sending_kind != HT_NEED_VOICE, now);
     }
-    if (find(n, n->sending) < 0) n->sending[0] = 0;
+    if (picked || find(n, n->sending) < 0) n->sending[0] = 0;
     if (find(n, n->again) < 0) n->again[0] = 0;
-    if (find(n, n->line_id) < 0) n->line_id[0] = 0;
+    // A menu row's line is only its pick's "No answer": a list after it words the row, a late answer too, and ends it.
+    const int said = find(n, n->line_id);
+    if (said < 0 || n->row[said].act & HT_NEED_PICK) n->line_id[0] = 0;
     return rings;
 }
 bool ht_needs_drop(ht_needs_t *n, const char *id, uint32_t now)
@@ -188,14 +200,30 @@ int ht_needs_waiting(const ht_needs_t *n, int *first)
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {
     int at = find(n, id);
-    if (at < 0 || n->sending[0] || !(n->row[at].act & kind)) return false;
+    if (at < 0 || n->sending[0] || !(n->row[at].act & kind) || (kind == HT_NEED_PICK && !n->row[at].pick)) return false;
     if (!request) request = "";
     if (strlen(request) >= sizeof n->request || (kind == HT_NEED_CLARIFY && !*request)) return false;
     snprintf(n->sending, sizeof n->sending, "%s", id);
     snprintf(n->request, sizeof n->request, "%s", request);
     n->sending_kind = kind;
-    n->sending_until = now + HT_NEEDS_CLARIFY_MS;
+    n->sending_went = false;
+    n->sending_until = now + (kind == HT_NEED_PICK ? HT_NEEDS_PICK_MS : HT_NEEDS_CLARIFY_MS);
     if (!strcmp(n->line_id, id)) n->line_id[0] = 0;
+    return true;
+}
+bool ht_needs_pick(ht_needs_t *n, const char *id, int opt)
+{
+    const int at = find(n, id);
+    if (at < 0 || n->sending[0] || !(n->row[at].act & HT_NEED_PICK) || opt < 0 || opt >= n->row[at].opts) return false;
+    n->row[at].pick = (uint8_t)(opt + 1);
+    return true;
+}
+bool ht_needs_pick_sent(ht_needs_t *n, const char *id, bool went)
+{
+    if (!n->sending[0] || n->sending_kind != HT_NEED_PICK || n->sending_went || !id || strcmp(n->sending, id))
+        return false;
+    if (went) n->sending_went = true;
+    else n->sending[0] = 0;
     return true;
 }
 // The send is over without its words having arrived: `line` stands at the top of its page's text.
@@ -214,7 +242,8 @@ bool ht_needs_result(ht_needs_t *n, const char *id, const char *request, bool ok
 }
 bool ht_needs_tick(ht_needs_t *n, uint32_t now)
 {
-    if (!n->sending[0] || n->sending_kind != HT_NEED_CLARIFY || (int32_t)(now - n->sending_until) < 0) return false;
+    if (!n->sending[0] || !(n->sending_kind & (HT_NEED_CLARIFY | HT_NEED_PICK))) return false;
+    if ((int32_t)(now - n->sending_until) < 0) return false;
     not_sent(n, "No answer. Check your computer.");
     n->sending[0] = 0;
     return true;

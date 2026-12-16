@@ -16,12 +16,14 @@ typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_CLOSE, MAX_HIT_
                MAX_HIT_TOAST, MAX_HIT_BELL,
                MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
                MAX_HIT_APPS,        // the app column of the Overview and No agents yet: the Apps page
-               MAX_HIT_APP } max_hit_kind_t;   // an Apps card
+               MAX_HIT_APP,         // an Apps card
+               MAX_HIT_NEED_PICK,   // a menu row's choice (#5326): `opt` its index
+               MAX_HIT_NEED_SEND } max_hit_kind_t;   // the menu row's Send
 #define MAX_VIEW_HITS 8   // the most a frame draws: Apps' toast, Back and six cards
 // The id is copied, so a list that reorders after the frame still acts on the agent drawn under the finger.
 // agent: the agent; for MAX_HIT_NEED_*, MAX_HIT_TOAST and MAX_HIT_NEED_CELL the row id (needs rows' ids are 15 B at
-// most); for MAX_HIT_APP the app row's id (CABLE_APP_ID_MAX).
-typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; } max_hit_t;
+// most); for MAX_HIT_APP the app row's id (CABLE_APP_ID_MAX). opt: MAX_HIT_NEED_PICK's choice, else 0.
+typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; uint8_t opt; } max_hit_t;
 // band: max_gesture's swipe band for the frame drawn; 0, 0 is no swipe.
 typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
                  max_screen_kind_t kind;   // the screen drawn: the touch task's dispatch (replaces M2's band test)

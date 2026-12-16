@@ -563,6 +563,22 @@ bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint
     return true;
 }
 
+bool max_feed_card_pick(max_feed_t *f, const char *row, int opt, uint32_t now_ms)
+{
+    if (!f->card.up || ht_needs_dead(&f->model->needs, now_ms, now_ms)) return false;
+    pod_card_res_t r;
+    if (!pod_card_pick(f->model, &f->card, row, opt, &r)) return false;
+    card_apply(f, &r);
+    return true;
+}
+
+void max_feed_pick_sent(max_feed_t *f, const char *row, bool went)
+{
+    pod_card_res_t r;
+    pod_card_pick_sent(f->model, &f->card, row, went, &r);
+    card_apply(f, &r);
+}
+
 // k/N: the next or the previous page. Only on the card itself: no page turns under a Reply (pod_glue.c sw_ok), and a
 // closed card has none to turn.
 bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms)

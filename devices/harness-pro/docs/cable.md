@@ -183,8 +183,10 @@ second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as
 ends on a usage limit. To a dial that picks, its row is a pane row with `act: "m"`, the quota stop's line as its `text`,
 and three `opts`, and that agent's quota stop's row, there before it or made while it is up, is not sent: the menu's is
 its one card, until the agent's next turn ends the stop. A menu that takes the place of a quota stop's row is that stop:
-it has no `ring` on a dial that rang the row, and rings once on any other. A dial that does not pick, today's Pro and Max
-among them, is sent no menu row: it keeps the quota stop's row, its text, act and ring, as before the menu.
+it has no `ring` on a dial that rang the row, and rings once on any other. A dial that does not pick, a Pro or Max on
+firmware before #5326's, is sent no menu row: it keeps the quota stop's row, its text, act and ring, as before the menu.
+The Pro and the Max say `needsPick: "v1"`: they draw the choices on the card, a tap picks one and sends nothing, Send
+sends it and reads Sending until the next list, and one Send at a time goes out.
 
 | | |
 |---|---|

@@ -279,6 +279,7 @@ static void send_hello(void)
     msg_string(&root, "mac", mac);
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
+    msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
@@ -352,6 +353,17 @@ bool pro_cable_needs_ignore(const char *id)
     if (!pro_cable_needs_ignore_supported() || !id || !id[0] || !row_fits(id)) return false;
     cJSON *root = msg("needs.ignore");
     msg_string(&root, "id", id);
+    return send_json(root);
+}
+
+bool pro_cable_needs_pick(const char *id, const char *key)
+{
+    bool known = false;
+    for (int k = 0; key && k < HT_PICK_KEYS; k++) known |= !strcmp(key, ht_need_keys[k]);
+    if (!supports(CABLE_FEATURE_NEEDS) || !id || !id[0] || !row_fits(id) || !known) return false;
+    cJSON *root = msg("needs.pick");
+    msg_string(&root, "id", id);
+    msg_string(&root, "key", key);
     return send_json(root);
 }
 
@@ -884,6 +896,29 @@ static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, 
     return true;
 }
 
+// An `m` row's `opts` (cable.md needs.pick): 1..3 choices, each a key of ht_need_keys and a label of 1..41 B, into
+// `row`. Any other shape is no menu: false, nothing kept, and the row stays the pane row it is without them.
+static bool need_opts(const cJSON *it, ht_need_t *row)
+{
+    const cJSON *opts = cJSON_GetObjectItemCaseSensitive(it, "opts"), *o = NULL;
+    const int count = cJSON_IsArray(opts) ? cJSON_GetArraySize(opts) : 0;
+    if (count < 1 || count > HT_NEED_OPTS) return false;
+    cJSON_ArrayForEach(o, opts) {
+        ht_need_opt_t *opt = &row->opt[row->opts];
+        const char *key = str_of(o, "key");
+        int k = 0;
+        while (k < HT_PICK_KEYS && (!key || strcmp(key, ht_need_keys[k]))) k++;
+        if (k == HT_PICK_KEYS || !need_text(o, "label", opt->label, sizeof opt->label, true)) {
+            memset(row->opt, 0, sizeof row->opt);
+            row->opts = 0;
+            return false;
+        }
+        opt->key = (uint8_t)k;
+        row->opts++;
+    }
+    return true;
+}
+
 // `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
 // other malformed list does.
 static void handle_needs(const cJSON *p)
@@ -913,10 +948,14 @@ static void handle_needs(const cJSON *p)
         else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
         else continue;
         // An unknown letter is a button of a later daemon's.
+        bool menu = false;
         for (const char *act = str_of(it, "act"); act && *act; act++) {
             if (*act == 'v') row->act |= HT_NEED_VOICE;
             else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+            else if (*act == 'm') menu = true;
         }
+        // `m`: Claude Code's usage-limit menu, a pane row (#5326). Its choices are drawn only when they came whole.
+        if (menu && row->kind == HT_NEED_PANE && need_opts(it, row)) row->act |= HT_NEED_PICK;
         row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
         n++;

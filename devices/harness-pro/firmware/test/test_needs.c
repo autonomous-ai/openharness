@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(ht_need_t) <= 400, "one row");
-_Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
+_Static_assert(sizeof(ht_need_t) <= 520, "one row, a menu's three choices with it (#5326)");
+_Static_assert(sizeof(ht_needs_t) < 4608, "every row and the screen");
 _Static_assert(sizeof(ht_need_texts_t) <= 2400, "the two whole texts and their lines");
 
 static ht_needs_t n;
@@ -940,6 +940,139 @@ static void waiting(void)
     start("abcdefgh");
     assert(ht_needs_waiting(&n, &f) == 8 && f == 0);
 }
+// Claude Code's usage-limit menu (#5326): a pane row with act `m` and its three choices, as the daemon sends it.
+static ht_need_t menu(const char *id)
+{
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    ht_need_t r = row(id, id, false);
+    r.kind = HT_NEED_PANE;
+    r.act = HT_NEED_PICK;
+    for (int i = 0; i < 3; i++) {
+        r.opt[i].key = (uint8_t)i;
+        snprintf(r.opt[i].label, sizeof r.opt[i].label, "%s", labels[i]);
+    }
+    r.opts = 3;
+    snprintf(r.text, sizeof r.text, "Usage limit reached \xc2\xb7 Resets 15:40");
+    return r;
+}
+// A pick is the dial's alone: nothing is sent on it. Send sends it, one at a time, until the next list, which answers it at
+// once, taken or refused: the row's text says what came of it, and the row is picked anew.
+static void picks(void)
+{
+    assert(!strcmp(ht_need_keys[HT_PICK_STOP], "stop") && !strcmp(ht_need_keys[HT_PICK_WAIT], "wait") &&
+           !strcmp(ht_need_keys[HT_PICK_UPGRADE], "upgrade"));
+    ht_need_t rows[2] = {menu("u1"), row("b", "b", false)};
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 2, 2, 10000);
+    // Only a choice a menu row has.
+    assert(!ht_needs_pick(&n, "b", 0) && !ht_needs_pick(&n, "zz", 0) && !ht_needs_pick(&n, NULL, 0));
+    assert(!ht_needs_pick(&n, "u1", -1) && !ht_needs_pick(&n, "u1", 3) && !n.row[0].pick);
+    assert(!ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10000) && !n.sending[0]);   // no Send before a pick
+    assert(ht_needs_pick(&n, "u1", 2) && n.row[0].pick == 3 && !n.sending[0]);
+    assert(ht_needs_pick(&n, "u1", 1) && n.row[0].pick == 2);                       // another replaces it
+    // A list that answers nothing keeps the pick by id, wherever the row moved.
+    ht_need_t moved[2] = {rows[1], rows[0]};
+    ht_needs_replace(&n, moved, 2, 2, 10100);
+    assert(n.row[1].pick == 2 && !n.row[0].pick);
+    // On its way: no second Send, no other send, no pick.
+    assert(ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10200));
+    assert(!strcmp(n.sending, "u1") && n.sending_kind == HT_NEED_PICK);
+    assert(!ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10300) && !ht_needs_send(&n, "b", HT_NEED_VOICE, "", 10300));
+    assert(!ht_needs_pick(&n, "u1", 0) && n.row[1].pick == 2);
+    // The next list after its frame went ends it: Upgrade sent nothing, and stop or wait may still be sent.
+    assert(!ht_needs_pick_sent(&n, "b", true) && ht_needs_pick_sent(&n, "u1", true));
+    assert(!ht_needs_pick_sent(&n, "u1", true) && !strcmp(n.sending, "u1"));   // once
+    moved[1] = menu("u1");
+    snprintf(moved[1].text, sizeof moved[1].text, "Upgrade on your computer.");
+    ht_needs_replace(&n, moved, 2, 2, 10400);
+    assert(!n.sending[0] && !n.row[1].pick && !strcmp(n.row[1].text, "Upgrade on your computer.") && !n.line_id[0]);
+    assert(!ht_needs_pick_sent(&n, "u1", false));   // nothing on its way
+    assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10500));
+    assert(ht_needs_pick_sent(&n, "u1", true));
+    snprintf(moved[1].text, sizeof moved[1].text, "Not sent: the menu closed on your computer.");
+    ht_needs_replace(&n, moved, 2, 2, 10600);
+    assert(!n.sending[0] && !strcmp(n.row[1].text, "Not sent: the menu closed on your computer."));
+    // A send that did not go: nothing on its way, its pick kept for the next Send.
+    assert(ht_needs_pick(&n, "u1", 1) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10700));
+    assert(ht_needs_pick_sent(&n, "u1", false) && !n.sending[0] && n.row[1].pick == 2 && !n.line_id[0]);
+    // The row with no menu now (its opts gone): no pick past what it has.
+    ht_need_t plain[1] = {menu("u1")};
+    plain[0].act = 0;
+    plain[0].opts = 0;
+    ht_needs_replace(&n, plain, 1, 1, 10800);
+    assert(!n.row[0].pick && !ht_needs_pick(&n, "u1", 0));
+    // Its row gone with the menu (the pick was typed): the send ends with it.
+    ht_needs_replace(&n, rows, 2, 2, 10900);
+    assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 11000));
+    ht_needs_replace(&n, rows + 1, 1, 1, 11100);
+    assert(!n.sending[0] && n.count == 1);
+}
+// The list answers a Send at once; a lost one frees the buttons after 10 s, and the page says so.
+static void pick_no_answer(void)
+{
+    ht_need_t u = menu("u1");
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, &u, 1, 1, 10000);
+    assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 20000));
+    assert(!ht_needs_tick(&n, 20000 + HT_NEEDS_PICK_MS - 1) && !strcmp(n.sending, "u1"));
+    assert(ht_needs_tick(&n, 20000 + HT_NEEDS_PICK_MS));
+    assert(!n.sending[0] && !strcmp(n.line_id, "u1") && !strcmp(n.line, "No answer. Check your computer."));
+    assert(n.row[0].pick == 1 && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 31000) && !n.line_id[0]);
+    // The answer late, after the 10 s: its list words the row, and the line that said none came goes.
+    assert(ht_needs_pick_sent(&n, "u1", true) && ht_needs_tick(&n, 31000 + HT_NEEDS_PICK_MS));
+    assert(!strcmp(n.line_id, "u1"));
+    snprintf(u.text, sizeof u.text, "Not sent: the menu closed on your computer.");
+    ht_needs_replace(&n, &u, 1, 1, 42000);
+    assert(!n.line_id[0] && !strcmp(n.row[0].text, "Not sent: the menu closed on your computer."));
+    // A card's line (a Clarify's "No answer") stays over a list, as before.
+    ht_need_t c = row("c", "c", false);
+    c.act = HT_NEED_CLARIFY;
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, &c, 1, 1, 50000);
+    assert(ht_needs_send(&n, "c", HT_NEED_CLARIFY, "c-1", 50000) && ht_needs_tick(&n, 50000 + HT_NEEDS_CLARIFY_MS));
+    ht_needs_replace(&n, &c, 1, 1, 50000 + HT_NEEDS_CLARIFY_MS + 1);
+    assert(!strcmp(n.line_id, "c"));
+}
+// Review L1: a list that comes while the Send's frame waits on a busy link is not its answer: it keeps the pick and
+// Sending, and a frame that then does not go says Not sent with the pick still there. After the frame went, the next
+// list answers it.
+static void pick_list_before_it_went(void)
+{
+    ht_need_t rows[2] = {menu("u1"), row("b", "b", false)};
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 2, 2, 10000);
+    assert(ht_needs_pick(&n, "u1", 1) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10100));
+    snprintf(rows[1].text, sizeof rows[1].text, "Another row's news");
+    ht_needs_replace(&n, rows, 2, 2, 10150);   // during the send's wait
+    assert(!strcmp(n.sending, "u1") && n.row[0].pick == 2);
+    assert(ht_needs_pick_sent(&n, "u1", false) && !n.sending[0] && n.row[0].pick == 2);
+    // Sent, with a list in between: only the one after it went ends it.
+    assert(ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10200));
+    ht_needs_replace(&n, rows, 2, 2, 10250);
+    assert(!strcmp(n.sending, "u1") && n.row[0].pick == 2);
+    assert(ht_needs_pick_sent(&n, "u1", true) && !strcmp(n.sending, "u1"));
+    ht_needs_replace(&n, rows, 2, 2, 10300);
+    assert(!n.sending[0] && !n.row[0].pick);
+}
+// Review L2: a pick is kept by its key across lists, wherever the choice moved; a list without that key drops it.
+static void pick_by_key(void)
+{
+    ht_need_t u = menu("u1");
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, &u, 1, 1, 10000);
+    assert(ht_needs_pick(&n, "u1", 1) && n.row[0].pick == 2);   // wait
+    ht_need_t moved = u;
+    moved.opt[0] = u.opt[2];   // upgrade, stop, wait
+    moved.opt[1] = u.opt[0];
+    moved.opt[2] = u.opt[1];
+    ht_needs_replace(&n, &moved, 1, 1, 10100);
+    assert(n.row[0].pick == 3 && n.row[0].opt[n.row[0].pick - 1].key == HT_PICK_WAIT);
+    ht_need_t fewer = u;
+    fewer.opt[1] = u.opt[2];   // stop, upgrade: no wait
+    fewer.opts = 2;
+    ht_needs_replace(&n, &fewer, 1, 1, 10200);
+    assert(!n.row[0].pick);
+}
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
 // no row is there twice, and nothing is kept of a row that is gone. No list puts a page on the glass but in the place of
 // one that went: one that may take the screen, or any after a Clarify. After a Voice it names one, and changes none.
@@ -1032,8 +1165,12 @@ int main(void)
     scroll_clamp();
     scroll_reset();
     waiting();
+    picks();
+    pick_no_answer();
+    pick_list_before_it_went();
+    pick_by_key();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "
-           "scroll by id in 372 and 326 px); row=%zu state=%zu texts=%zu bytes\n",
+           "scroll by id in 372 and 326 px, a menu's pick and Send); row=%zu state=%zu texts=%zu bytes\n",
            sizeof(ht_need_t), sizeof(ht_needs_t), sizeof(ht_need_texts_t));
 }

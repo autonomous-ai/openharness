@@ -558,6 +558,82 @@ static void card_clarify_result(void) {
     CHECK(pod_card_turn(&M, &C, 1, 6000, &R) && !strcmp(page_id(), "c3") && !M.needs.line_id[0]);   // a turn: gone
 }
 
+// Claude Code's usage-limit menu (#5326): a2's pane row with its three choices, its page up.
+static ht_need_t U1;
+static void card_menu(void) {
+    fresh();
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    U1 = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    for (int i = 0; i < 3; i++) {
+        U1.opt[i].key = (uint8_t)i;
+        snprintf(U1.opt[i].label, sizeof U1.opt[i].label, "%s", labels[i]);
+    }
+    U1.opts = 3;
+    feed(1, &U1, 1000);
+    CHECK(take(1000) && !strcmp(page_id(), "u1"));
+}
+static bool pick(const char *hit_id, int opt) { return pod_card_pick(&M, &C, hit_id, opt, &R); }
+
+// A pick highlights its choice and sends nothing; Send sends exactly that row's key, once, until the next list.
+static void card_act_pick(void) {
+    card_menu();
+    CHECK(act(POD_A_NEED_SEND, "u1", 2000) && R.out.fx == POD_FX_NONE && !M.needs.sending[0]);   // nothing picked
+    CHECK(pick("u1", 1) && R.redraw && R.out.fx == POD_FX_NONE && M.needs.row[0].pick == 2 && !M.needs.sending[0]);
+    CHECK(!pick("c9", 0) && !R.redraw && M.needs.row[0].pick == 2);   // drawn for another page
+    CHECK(act(POD_A_NEED_SEND, "u1", 2100) && out_is(POD_FX_NEEDS_PICK, "wait", "u1") && R.redraw);
+    CHECK(!strcmp(M.needs.sending, "u1") && M.needs.sending_kind == HT_NEED_PICK && C.up);
+    // On its way: a second Send, and a pick, do nothing.
+    CHECK(act(POD_A_NEED_SEND, "u1", 2200) && R.out.fx == POD_FX_NONE);
+    CHECK(!pick("u1", 0) && M.needs.row[0].pick == 2);
+    // Its frame went (pod_card_pick_sent): the next list answers it.
+    pod_card_pick_sent(&M, &C, "u1", true, &R);
+    CHECK(!R.redraw && !strcmp(M.needs.sending, "u1"));
+    // The list that answers it: the row's text says what came of it, and Send waits for a new pick.
+    ht_need_t back = U1;
+    snprintf(back.text, sizeof back.text, "Not sent: the menu closed on your computer.");
+    feed(1, &back, 2300);
+    CHECK(!M.needs.sending[0] && !M.needs.row[0].pick && C.up && !strcmp(page_id(), "u1"));
+    CHECK(!strcmp(M.needs.row[0].text, "Not sent: the menu closed on your computer."));
+    CHECK(act(POD_A_NEED_SEND, "u1", 2400) && R.out.fx == POD_FX_NONE);
+    // Upgrade, and then another.
+    CHECK(pick("u1", 2) && act(POD_A_NEED_SEND, "u1", 2500) && out_is(POD_FX_NEEDS_PICK, "upgrade", "u1"));
+    pod_card_pick_sent(&M, &C, "u1", true, &R);
+    feed(1, &U1, 2600);
+    CHECK(pick("u1", 0) && act(POD_A_NEED_SEND, "u1", 2700) && out_is(POD_FX_NEEDS_PICK, "stop", "u1"));
+    // The list took the row with the menu: the next row's page, or the screen closes.
+    feed(0, NULL, 2800);
+    CHECK(!M.needs.sending[0] && !C.up);
+}
+
+// Dimmed since the draw (no link, a send of any page out) or a row with no menu: neither a pick nor Send does a thing.
+static void card_act_pick_dimmed(void) {
+    card_menu();
+    M.linked = false;
+    CHECK(!pick("u1", 0) && !M.needs.row[0].pick);
+    M.linked = true;
+    CHECK(pick("u1", 0));
+    M.linked = false;
+    CHECK(act(POD_A_NEED_SEND, "u1", 2000) && R.out.fx == POD_FX_NONE && !M.needs.sending[0]);
+    card_short();
+    CHECK(!pick("c1", 0) && act(POD_A_NEED_SEND, "c1", 2000) && R.out.fx == POD_FX_NONE && !M.needs.sending[0]);
+}
+
+// A Send that did not go (the link too busy): nothing on its way, its pick kept for the next press, though a list came
+// while it waited on the link (review L1: marked, a list, then the send fails).
+static void card_pick_unsent(void) {
+    card_menu();
+    CHECK(pick("u1", 1) && act(POD_A_NEED_SEND, "u1", 2000) && out_is(POD_FX_NEEDS_PICK, "wait", "u1"));
+    feed(1, &U1, 2050);
+    CHECK(!strcmp(M.needs.sending, "u1") && M.needs.row[0].pick == 2);
+    pod_card_pick_sent(&M, &C, "c1", false, &R);   // another row's: nothing
+    CHECK(!R.redraw && !strcmp(M.needs.sending, "u1"));
+    pod_card_pick_sent(&M, &C, "u1", false, &R);
+    CHECK(R.redraw && !M.needs.sending[0] && M.needs.row[0].pick == 2 && !M.needs.line_id[0] && C.up);
+    pod_card_pick_sent(&M, &C, "u1", false, &R);   // once
+    CHECK(!R.redraw);
+    CHECK(act(POD_A_NEED_SEND, "u1", 2100) && out_is(POD_FX_NEEDS_PICK, "wait", "u1"));
+}
+
 int main(void) {
     card_guard();
     card_take();
@@ -585,6 +661,9 @@ int main(void) {
     card_clarify();
     card_clarify_unsent();
     card_clarify_result();
+    card_act_pick();
+    card_act_pick_dimmed();
+    card_pick_unsent();
     printf("Pod card: PASS (%d checks)\n", checks);
     return 0;
 }
