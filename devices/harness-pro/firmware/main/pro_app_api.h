@@ -136,7 +136,8 @@ void pro_app_wall(uint32_t epoch_s, int offset_min);
 
 // ---- the computer unlocked (`wake` in the hello, #5553) ----
 // A `wake` frame: the person is back at the computer, so a dark glass lights, with no beep, to the card that is up or
-// the rest screen, ready to be glanced at; an awake one stays as it is. Only inside a session.
+// the rest screen, ready to be glanced at; an awake one stays as it is, lit for the usual 5 minutes from the frame,
+// with no count. Only inside a session.
 void pro_app_host_wake(void);
 
 // ---- voice ----

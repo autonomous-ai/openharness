@@ -1091,13 +1091,15 @@ void pro_app_field_measures(field_measures_t *out)
 }
 
 // The glass lighting by itself, with no beep: the timer's wake and the unlock's share this one way, so they look and
-// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen; awake, the
-// rest screen included, it does nothing and counts nothing. Asleep or not is decided under the lock with the wake, so
-// a touch that lit the glass first is never covered by a rest screen.
+// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen. Awake, the
+// rest screen included, it counts nothing and changes no screen; the unlock keeps the glass lit for the usual 5 minutes
+// (the person is back), the timer does not (it would keep itself lit). Asleep or not is decided under the lock with the
+// wake, so a touch that lit the glass first is never covered by a rest screen.
 static void pro_app_wake_quiet(pro_wake_t why)
 {
     pro_app_lock();
     if (!pro_app_asleep()) {
+        if (why == PRO_WAKE_UNLOCK) pro_app_bump_activity();
         pro_app_unlock();
         return;
     }

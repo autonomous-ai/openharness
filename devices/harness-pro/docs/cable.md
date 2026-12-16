@@ -234,7 +234,8 @@ name, id or text. A link loss keeps the clock; a reboot clears it.
 **`wake: "v1"`: the computer unlocked** (#5553). The daemon sends `{t:"wake"}` to a device whose hello says `wake`
 when the person is back at the computer, at most one in 5 s. In a session only: before the welcome it is counted as an
 unknown frame. A dark glass lights with no beep, to the Needs you card that is up, else the rest screen; an awake glass
-ignores it. The Pro counts it on the RAM line as `wakes=…,unlock:N`. The Max takes it and ignores it.
+stays as it is, lit for the usual 5 minutes from the frame, with no count. The Pro counts its wakes on the RAM line as
+`wakes=…,unlock:N`. The Max takes it and ignores it.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The
