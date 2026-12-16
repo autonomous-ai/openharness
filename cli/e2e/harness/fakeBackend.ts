@@ -21,8 +21,7 @@
  *   machine's `node_status`), and from then on what it sends goes down to the machine's node under its
  *   own connection id. A broadcast from the node reaches every web client of that machine unless it is
  *   `webEligible: false`; a frame targeted at a connection reaches that one only. A daemon's background relay
- *   (`machine_select { relayIsolation: true }`) hears no broadcast, only what is targeted at it, and is no app; with
- *   `uiGate` on, `__clients` counts the machine's apps and offers the viewer gate. A web client leaving
+ *   (`machine_select { relayIsolation: true }`) hears no broadcast, only what is targeted at it. A web client leaving
  *   is `__client_disconnected` to the node, and the node coming and going is `node_status {online}` to
  *   the machine's web clients, as the real backend's node role publishes them.
  *
@@ -145,10 +144,6 @@ export class FakeBackend {
   private down = false
   /** How long everything relayed between a machine and its web clients is held, ms. */
   latencyMs = 0
-  /** On: `__clients` counts the machine's apps and offers the viewer gate, as the real backend does (backend lib/hub.ts
-   *  `recomputeAndSendClients`), so a machine holds its live events while no app views it. Off by default: the fleets
-   *  written before the gate expect every event relayed. */
-  uiGate = false
   /** How long what each machine sends up to the devices' lanes is held, ms, by machine id: a machine slow to answer
    *  (Diego's, 10-30), not a slow relay. Its handshakes and replies come late alike; what goes down to it does not. */
   readonly slowUp = new Map<string, number>()
@@ -712,10 +707,9 @@ export class FakeBackend {
 
   private sendClients(machineId: string): void {
     const commanders = [...this.devices].filter((device) => device.ws.readyState === WebSocket.OPEN).length
-    const ui = [...this.webClients].filter((client) => client.machineId === machineId && !client.isolated).length
     this.sendNode(machineId, '', {
       type: '__clients',
-      payload: { commander: commanders, commanderActive: commanders, commanderJoinGeneration: this.generation, ...(this.uiGate ? { ui, uiGate: true } : {}) },
+      payload: { commander: commanders, commanderActive: commanders, commanderJoinGeneration: this.generation },
     })
   }
 
@@ -733,7 +727,6 @@ export class FakeBackend {
       this.webClients.delete(client)
       const machineId = client.machineId
       if (machineId) this.relay(() => this.sendNode(machineId, client.connId, { type: '__client_disconnected', payload: {} }))
-      if (machineId && this.uiGate) this.sendClients(machineId)
     })
   }
 
@@ -751,7 +744,6 @@ export class FakeBackend {
       }
       client.machineId = machineId
       client.isolated = frame.payload?.relayIsolation === true
-      if (this.uiGate) this.sendClients(machineId)
       client.ws.send(json({ type: 'connected', payload: { machineId, p2p: null } }))
       client.ws.send(json({ type: 'node_status', payload: { online: this.nodeUp(machineId) } }))
       return

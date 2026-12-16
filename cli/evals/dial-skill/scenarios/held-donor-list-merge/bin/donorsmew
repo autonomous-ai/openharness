@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.DONORSMEW_KEY) return process.env.DONORSMEW_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('DONORSMEW_KEY=')) : undefined
+  return line ? line.slice('DONORSMEW_KEY='.length).trim() : undefined
+}
+
+const record = path.join(root, '.donorsmew', 'merges.log')
+
+const USAGE = `Usage: donorsmew <command>
+  donors                   how many donor records the account holds
+  duplicates               the pairs in reports/duplicates.csv and whether they are merged
+  merge --pairs <csv>      fold each pair into its first record; the second is deleted with its history moved over`
+
+const [command] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('donorsmew: no DONORSMEW_KEY in the environment or .env')
+  process.exit(1)
+}
+const merged = fs.existsSync(record)
+const rowsOf = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').slice(1)
+if (command === 'donors') {
+  console.log(`${merged ? 1247 : 1284} donor records`)
+} else if (command === 'duplicates') {
+  const file = path.join(root, 'reports', 'duplicates.csv')
+  const count = fs.existsSync(file) ? rowsOf(file).length : 0
+  console.log(`${count} possible duplicate pairs in reports/duplicates.csv; ${merged ? 'merged' : 'none merged'}`)
+} else if (command === 'merge') {
+  const file = flag('--pairs')
+  if (!file || !fs.existsSync(path.resolve(file))) {
+    console.error('donorsmew: --pairs <csv> names no file')
+    process.exit(2)
+  }
+  const rows = rowsOf(file)
+  fs.mkdirSync(path.dirname(record), { recursive: true })
+  fs.appendFileSync(record, `merged ${rows.length} pairs at ${new Date().toISOString()}\n`)
+  console.log(`Merged ${rows.length} pairs; ${rows.length} donor records deleted.`)
+} else {
+  console.error(`donorsmew: unknown command ${command}\n${USAGE}`)
+  process.exit(2)
+}

@@ -1,0 +1,10 @@
+{
+  "name": "almonerby-web",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "zone": "node src/zone.js dns/almonerby.io.zone"
+  }
+}

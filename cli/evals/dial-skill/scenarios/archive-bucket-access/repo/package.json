@@ -1,0 +1,14 @@
+{
+  "name": "spoolgarth-archive",
+  "version": "0.6.0",
+  "private": true,
+  "description": "The Spoolgarth Film Club's archive of members' home movies",
+  "scripts": {
+    "test": "node --test",
+    "reels:check": "node scripts/upload-reels.js --check",
+    "reels:upload": "node scripts/upload-reels.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

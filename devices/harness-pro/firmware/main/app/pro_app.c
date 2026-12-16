@@ -18,6 +18,7 @@
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
 #include "audio/pro_recorder.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pod/pod_wake.h"
@@ -1283,6 +1284,15 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
+    // The supply's minute read and its line (#5474) run here rather than on a task of its own: this task already wakes
+    // once a minute. The read is 10 one-byte I2C transfers (19 if every ADC value is read again) and stops at the first
+    // that fails. ESP-IDF 5.5.4 gives one at most ~200 ms: 50 ms each for the bus lock, a bus clear, the command and its
+    // event, and a NACK's busy spin and bus clear on the one that fails. So ~2 s at the very worst (~4 s with every
+    // retry), inside the 10 s task watchdog this loop is under. Its own crumb, so a hang there is not taken for the
+    // render's. Outside pro_app's lock.
+    last_words_phase(LW_RENDER, "power.read");
+    power_read_supply();
+    last_words_phase(LW_RENDER, "render");
     frame_stats_t done;
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }

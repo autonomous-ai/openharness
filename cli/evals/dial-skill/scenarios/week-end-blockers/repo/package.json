@@ -1,0 +1,10 @@
+{
+  "name": "ferryquoit-booking",
+  "version": "2.11.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "timetable": "node src/print-timetable.js"
+  }
+}

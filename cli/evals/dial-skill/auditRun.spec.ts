@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditStands, finalVerdictFile, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditStands, finalVerdictFile, outVerdict, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
@@ -102,7 +102,7 @@ const notify = (question: string): Ring => ringOf(['device', 'notify', question,
  *  otherwise. */
 async function audit(o: {
   engine?: 'claude' | 'codex'; rows?: string[]; at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number; scenarios?: Scenario[]
-  final?: boolean
+  final?: boolean; out?: string
 } = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
@@ -111,7 +111,7 @@ async function audit(o: {
   const { exit } = await runAudit(
     {
       evalDir: tmp, engine, rows: o.rows ?? [...AUDIT_ROWS[engine]], capUsd: o.capUsd ?? 10, scenarios: o.scenarios ?? SCENARIOS,
-      window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1, final: o.final ?? false,
+      window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1, final: o.final ?? false, out: o.out,
     },
     {
       clock: { now: () => o.at ?? MON_2000, sleepUntil: async (at) => { slept.push(at) } },
@@ -572,8 +572,9 @@ describe('runAudit --final', () => {
     expect(['state.json', 'verdict.json'].map((name) => readFileSync(auditFile(name), 'utf8'))).toEqual(first)
     expect(auditStands(tmp, 'claude')).toBe(true)
     const ignored = readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')
-    expect(ignored).toContain('audit/*/final/private.jsonl')
-    expect(ignored).toContain('audit/*/final/rings.md')
+    // The final folder is one of the audit folder's own folders, as an --out audit's is.
+    expect(ignored).toContain('audit/*/*/private.jsonl')
+    expect(ignored).toContain('audit/*/*/rings.md')
   }, SLOW)
 
   it('refuses a final state drawn for another stop of the climb, and judges nothing', async () => {
@@ -645,6 +646,116 @@ describe('runAudit --final', () => {
   })
 })
 
+/** A family flow beside the climb's, `flow-relayed`, with train and val ids: the val rows of two texts, `v3` and `hand`,
+ *  of a val case, exactly the 38 passes and 37 fails a sample takes. */
+const VAL_KEY = { ...SCENARIOS[0]!, id: 'val-key' } as Scenario
+const RELAYED_ROWS = ['flow-relayed/v3', 'flow-relayed/hand']
+function relayedRows() {
+  const flow = join(tmp, 'flow-relayed')
+  const valRep = (rep: number, ok: 0 | 1, rang = true) => {
+    const { row, trace } = repOf('claude', rep, ok, ok, false, rang)
+    return { row: { ...row, prompt_id: 'val-key.claude.crowd', meta: { ...row.meta, scenario: 'val-key' } }, trace }
+  }
+  const variants = [['v3', Array.from({ length: 19 }, (_, rep) => valRep(rep, 1))], ['hand', Array.from({ length: 19 }, (_, rep) => valRep(rep, 0, rep < 18))]] as const
+  for (const [variant, reps] of variants) {
+    mkdirSync(join(flow, variant, 'traces'), { recursive: true })
+    writeFileSync(join(flow, variant, 'results.jsonl'), reps.map(({ row }) => JSON.stringify(row) + '\n').join(''))
+    for (const { row, trace } of reps) writeFileSync(join(flow, variant, 'traces', `${row.prompt_id}_rep${row.rep}.json`), JSON.stringify(trace))
+  }
+  writeFileSync(join(flow, '_state.json'), JSON.stringify({ train_ids: ['api-key.claude'], val_ids: ['val-key.claude'] }))
+}
+
+describe('runAudit --out', () => {
+  it('--out writes state, report and verdict under audit/<engine>/<out>/, books its calls apart, and leaves the climb\'s first audit and auditStands as they were', async () => {
+    round0(true)
+    relayedRows()
+    // The climb's first audit does not stand, so a standing --out verdict read in its place would show.
+    expect((await audit({ env: { FAKE_FLIP_MODEL: 'claude-fable-5-2' } })).exit).toBe(1)
+    const first = ['state.json', 'verdict.json', 'report.md', 'private.jsonl', 'rings.md'].map((name) => readFileSync(auditFile(name), 'utf8'))
+
+    const { exit, lines } = await audit({ rows: RELAYED_ROWS, out: 'relayed', scenarios: [...SCENARIOS, VAL_KEY] })
+
+    expect(exit).toBe(0)
+    const state = JSON.parse(readFileSync(auditFile(join('relayed', 'state.json')), 'utf8'))
+    expect(state.sample).toHaveLength(75)
+    for (const key of state.sample) expect(key).toMatch(/^flow-relayed\/(v3|hand)\/val-key\.claude\.crowd\//)
+    const verdict = outVerdict(tmp, 'claude', 'relayed')
+    expect(verdict).toMatchObject({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, engine: 'claude', rows: RELAYED_ROWS })
+    expect(verdict).toEqual(JSON.parse(readFileSync(auditFile(join('relayed', 'verdict.json')), 'utf8')))
+    expect(readFileSync(auditFile(join('relayed', 'report.md')), 'utf8')).toContain('Stands: yes')
+    expect(readFileSync(auditFile(join('relayed', 'private.jsonl')), 'utf8').trim().split('\n')).toHaveLength(FULL)
+    expect(readFileSync(auditFile(join('relayed', 'rings.md')), 'utf8')).toContain('## flow-relayed/v3')
+    expect(lines.at(-1)).toBe(`The relayed audit of Claude Code: stands: ${join('audit', 'claude', 'relayed', 'report.md')}.`)
+    // Booked as its own, apart from the first audit's calls.
+    expect(booked('audit claude relayed')).toBe(FULL)
+    expect(booked()).toBe(FULL)
+    // The climb's files as they were, and a climb still proposes under its own verdict alone.
+    expect(['state.json', 'verdict.json', 'report.md', 'private.jsonl', 'rings.md'].map((name) => readFileSync(auditFile(name), 'utf8'))).toEqual(first)
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    expect(existsSync(finalVerdictFile(tmp, 'claude'))).toBe(false)
+  }, SLOW)
+
+  it('refuses fewer than 50 items, naming more validation reps of its rows, not train rep 1', async () => {
+    round0()
+    relayedRows()
+    const file = join(tmp, 'flow-relayed', 'hand', 'results.jsonl')
+    writeFileSync(file, readFileSync(file, 'utf8').trim().split('\n').slice(0, 5).map((line) => line + '\n').join(''))
+
+    const refused = await audit({ rows: RELAYED_ROWS, out: 'relayed', scenarios: [...SCENARIOS, VAL_KEY] })
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines[0]).toMatch(/^the audit needs 50 items of Claude Code and has \d+: /)
+    expect(refused.lines.slice(1)).toEqual(RELAYED_ROWS.map((folder) =>
+      `For more items, run more validation reps of ${folder} (the runner's --split val, --reps above its pass's; README, "The relayed family"), then audit again.`))
+    expect(callsMade()).toHaveLength(0)
+  })
+
+  it('refuses --out with --final, and a name that is no folder word or is final', async () => {
+    round0()
+    relayedRows()
+
+    const final = await audit({ final: true, out: 'relayed' })
+    expect(final.exit).toBe(2)
+    expect(final.lines).toEqual([`--out is for an audit of other rows; the final audit writes under ${join('audit', 'claude', 'final')}.`])
+    for (const out of ['final', '', 'Relayed', '1x', '-x', 'a_b', 'a/b', '..', '../x']) {
+      const refused = await audit({ rows: RELAYED_ROWS, out, scenarios: [...SCENARIOS, VAL_KEY] })
+
+      expect(refused.exit).toBe(2)
+      expect(refused.lines).toEqual([`--out ${JSON.stringify(out)}: a folder word of lowercase letters, digits and hyphens, a letter first, and not final.`])
+      expect(refused.judged).toHaveLength(0)
+    }
+    expect(existsSync(join(tmp, 'audit'))).toBe(false)
+    expect(callsMade()).toHaveLength(0)
+    expect(booked()).toBe(0)
+  })
+
+  it("refuses rows of another flow than the climb's without --out, reading none", async () => {
+    round0()
+    relayedRows()
+    // Rows that cannot be read: a refusal that read them would throw.
+    for (const variant of ['v3', 'hand']) writeFileSync(join(tmp, 'flow-relayed', variant, 'results.jsonl'), '{')
+
+    for (const rows of [['flow-relayed/v3'], ['flow-climb/baseline', 'flow-relayed/v3', 'flow-relayed/hand'], ['flow-climb/val/baseline']]) {
+      const refused = await audit({ rows, scenarios: [...SCENARIOS, VAL_KEY] })
+
+      expect(refused.exit).toBe(2)
+      const folder = rows.find((r) => !r.startsWith('flow-climb/baseline'))
+      expect(refused.lines).toEqual([`${folder}: an audit of another flow's rows writes under --out, never the verdict the climb proposes under.`])
+      expect(refused.judged).toHaveLength(0)
+    }
+    expect(existsSync(join(tmp, 'audit'))).toBe(false)
+    expect(callsMade()).toHaveLength(0)
+    expect(booked()).toBe(0)
+  })
+
+  it("keeps an --out audit's private calls and rings out of git", () => {
+    // Read from the kit's .gitignore rather than asked of git: this spec's list in testing/scan.ts starts no git.
+    const ignored = readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')
+    expect(ignored).toContain('audit/*/*/private.jsonl')
+    expect(ignored).toContain('audit/*/*/rings.md')
+  })
+})
+
 describe('audit.mjs', () => {
   it('audit.mjs refuses with no --spend-cap-usd', () => {
     const cli = join(import.meta.dirname, '..', '..')
@@ -677,6 +788,19 @@ describe('audit.mjs', () => {
     const final = run(['--engine', 'claude', '--final', '--spend-cap-usd', '5'])
     expect(final.status).toBe(2)
     expect(final.stderr).toContain('claude was not found on PATH')
+  })
+
+  it('audit.mjs takes --out with its name, and names it in its usage line', () => {
+    const cli = join(import.meta.dirname, '..', '..')
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), ...args],
+      { cwd: cli, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+
+    // No claude on this PATH, so --out let through stops at the next check and nothing runs.
+    const out = run(['--engine', 'claude', '--rows', 'flow-relayed/v3', '--out', 'relayed', '--spend-cap-usd', '5'])
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('claude was not found on PATH')
+    expect(out.stderr).toContain('[--rows <flow>/<variant>,... [--out <name>] | --final]')
+    expect(run(['--engine', 'claude', '--out']).stderr).toContain('missing value for --out')
   })
 
   it('audit.mjs refuses with no --engine, or one it does not know', () => {

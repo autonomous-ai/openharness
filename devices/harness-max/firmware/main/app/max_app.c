@@ -42,6 +42,7 @@
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/fw_update.h"
+#include "sys/ram_telemetry.h"
 #include "task_stacks.h"
 
 #include "esp_attr.h"
@@ -405,6 +406,7 @@ static void heartbeat(max_beat_t *beat)
         .ppa = max_display_ppa(),
         .ppa_cpu = max_display_ppa_cpu(),
     };
+    vitals.die_ok = ram_telemetry_die_tenths(&vitals.die_tenths);   // #5473
     lock();   // Talk's counters move on the touch and cable_link tasks too
     vitals.talk = s_feed.talk.talks;
     vitals.sent = s_feed.talk.sent;

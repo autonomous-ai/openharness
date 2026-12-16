@@ -333,7 +333,8 @@ bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
 void last_words_rx(uint32_t ms) { (void)ms; }
-void power_report(void) {}   // the sim has no AXP2101 to report
+void power_report(void) {}   // the sim has no AXP2101 to report, nor a supply to read
+void power_read_supply(void) {}
 esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a counter: the same run every time

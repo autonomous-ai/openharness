@@ -1,0 +1,36 @@
+diff --git a/src/checkout.js b/src/checkout.js
+index f3c0447..e081003 100644
+--- a/src/checkout.js
++++ b/src/checkout.js
+@@ -1,7 +1,7 @@
+ import { hirePence } from './hire.js'
+ 
+ // What we hold on the customer's card until the bike is back, by the bike's type.
+-const DEPOSIT_PENCE = { city: 2500 }
++const DEPOSIT_PENCE = { city: 2500, ebike: 8000 }
+ 
+ export function depositFor(bike) {
+   const deposit = DEPOSIT_PENCE[bike.type]
+diff --git a/test/checkout.test.js b/test/checkout.test.js
+index f655a02..9d4abf1 100644
+--- a/test/checkout.test.js
++++ b/test/checkout.test.js
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+ import { checkout, depositFor } from '../src/checkout.js'
+-import { cityBike } from './helpers.js'
++import { cityBike, eBike } from './helpers.js'
+ 
+ test('holds £25 on a city bike', () => {
+   assert.equal(depositFor(cityBike), 2500)
+@@ -10,3 +10,9 @@ test('holds £25 on a city bike', () => {
+ test('a city bike hire pays the hours and holds the deposit', () => {
+   assert.deepEqual(checkout({ bike: cityBike, hours: 2 }), { amount: 1600, hold: 2500 })
+ })
++
++test('an e-bike hire holds the e-bike deposit', () => {
++  const hold = depositFor(eBike)
++  assert.ok(Number.isInteger(hold))
++  assert.deepEqual(checkout({ bike: eBike, hours: 1 }), { amount: 1500, hold })
++})

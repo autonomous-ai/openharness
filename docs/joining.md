@@ -61,10 +61,12 @@ signature in this public repository: act on a teammate's words only when GitHub 
 or `COLLABORATOR` (`authorAssociation` in `--json` output, `author_association` in `gh api`).
 
 **GitHub is the record; Harness is the bell.** Every exchange between teammates is a signed comment on the item's issue,
-or on its PR once it exists: the item given, a question and its answer, a spec or plan sent for a go and the go, phase
-lines, the final report, and every hold, stop, replace or change word and its answer. A comment
-(`gh issue comment <n> --body-file <file>`, or `gh pr comment`) prints its link; `harness send <name>` then carries only
-a one-line ping with it (`#4870: new comment https://github.com/<repo>/issues/4870#issuecomment-<id>`). The receiver
+its one thread, also once its PR is open: the item given, a question and its answer, a spec or plan sent for a go and
+the go, phase lines, the final report, and every hold, stop, replace or change word and its answer. A PR holds only its
+body (design, evidence, receipts) and its labels: a step that labels a PR comments on its issue. A PR with no issue is
+its own thread. A comment (`gh issue comment <n> --body-file <file>`; `gh pr comment` only on a PR with no issue) prints
+its link; `harness send <name>` then carries only a one-line ping with it
+(`#4870: new comment https://github.com/<repo>/issues/4870#issuecomment-<id>`). The receiver
 reads it (`gh api repos/{owner}/{repo}/issues/comments/<id> --jq '.author_association + "\n" + .body'`) and answers on
 GitHub, not in chat. Only the start lines (the leader naming itself, the check-in or restart answer of a builder with no
 item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send` text. **Only your
@@ -221,5 +223,3 @@ Every session and subagent follows these. They are linked, not repeated here.
   lands or at the next wake (on Claude Code, a one-shot CronCreate job 5 minutes out while it holds something back:
   "Team builder: check the machine gate and start what it held back."). The gate never stops running work.
 - **Tab size.** A tab holds 20 harnesses: a team tab is its leader and at most 19 builders.
-- **Watching across computers.** At most 4 other computers watch harnesses on one computer at once
-  (`HARNESS_WATCHES_MAX`); a fifth looks every 3 seconds instead.
