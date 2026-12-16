@@ -135,6 +135,9 @@ Also out of scope:
 - It is row kind `pane`, so it has no button and is answered where it was asked.
 - Its text is "Stopped mid-turn". Its `where` and `engine` are the agent's.
 - **It rings once,** within the notify limits (`notices.sounds`), with a dial attached; otherwise it is shown quiet.
+- It takes the screen whoever is with its agent, as every row but a proceeding card (#5511: presence quiets no need);
+  the plan's `takes: !present(key)` predates that rule.
+- A round dial's `question.read` of its agent answers its line, as a quota row's or a dialog row's (#5513).
 - **It closes,** for good, when any of these happens:
   - the person opens it (a tap on its row, or an older dial's tap on the agent that stopped);
   - the person clears it (✕, `needs.ignore`);
