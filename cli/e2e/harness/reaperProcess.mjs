@@ -185,8 +185,9 @@ async function endOwned() {
   console.error(`[e2e reaper] the test worker ended with ${tree.length} processes it started, or theirs, still running: SIGKILL`)
   for (const pid of tree) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
   const deadline = Date.now() + 5_000
-  while (tree.some(exists) && Date.now() < deadline) await sleep(100)
-  const left = tree.filter(exists)
+  // A zombie counts as ended: in the Codex hook trust workflow's container no init ever reaps one (#5584).
+  while (running(tree).length && Date.now() < deadline) await sleep(100)
+  const left = running(tree)
   if (left.length) console.error(`[e2e reaper] pids ${left.join(', ')} the worker started outlived SIGKILL by 5000 ms`)
 }
 
@@ -395,8 +396,9 @@ async function endRootProcesses(root, seen) {
   for (const row of codex) { try { process.kill(whole(row) ? -row.pid : row.pid, 'SIGKILL') } catch { /* gone */ } }
   const ended = [...all, ...codex.map((row) => row.pid)]
   const deadline = Date.now() + 5_000
-  while (ended.some(exists) && Date.now() < deadline) await sleep(100)
-  const left = ended.filter(exists)
+  // A zombie counts as ended: in the Codex hook trust workflow's container no init ever reaps one (#5584).
+  while (running(ended).length && Date.now() < deadline) await sleep(100)
+  const left = running(ended)
   if (left.length) console.error(`[e2e reaper] pids ${left.join(', ')} of ${root} outlived SIGKILL by 5000 ms`)
 }
 
@@ -442,10 +444,18 @@ function panePids(socket) {
   } catch { return [] }
 }
 
+/** Those of [pids] still running: existing by kill -0 and not a zombie. A zombie has exited, yet exists until its parent
+ *  reaps it, and in a container with no init, whose pid 1 is the npx that runs vitest, nobody does (#5584). */
+function running(pids) {
+  const live = pids.filter(exists)
+  const states = psOf(live, 'stat')
+  return live.filter((pid) => !states.get(pid)?.startsWith('Z'))
+}
+
 async function panesEnded(panes, root) {
   const deadline = Date.now() + 5_000
-  while (panes.some(exists) && Date.now() < deadline) await sleep(50)
-  const left = panes.filter(exists)
+  while (running(panes).length && Date.now() < deadline) await sleep(50)
+  const left = running(panes)
   if (left.length) console.error(`[e2e reaper] tmux panes ${left.join(', ')} of ${root} still running 5000 ms after kill-server`)
 }
 

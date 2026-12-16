@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertTestRoot, codexDaemons, codexPidFiles, endRootProcesses, lsofFolders, ownFolders, rootProcesses, workingFolders, type PidRow } from './rootProcesses.js'
-import { alive, commandLines, processTable, startTimes, type NamedRow } from './spawnedRuns.js'
+import { commandLines, processTable, running, startTimes, type NamedRow } from './spawnedRuns.js'
 
 const row = (pid: number, ppid: number, pgid: number, command: string): NamedRow => ({ pid, ppid, pgid, command })
 const ROOT = '/tmp/htmux-abc'
+/** Whether [pid] still runs as the sweep judges it (running): one it killed may be a zombie until its parent reaps it. */
+const runs = (pid: number) => running([pid]).length > 0
 /** The caller is 50, started by 41, in the group 40 leads. */
 const OWN = [row(40, 1, 40, 'node vitest'), row(41, 40, 40, 'node (vitest 1)'), row(50, 41, 40, 'node (vitest 2)')]
 
@@ -155,8 +157,8 @@ describe('endRootProcesses', () => {
     })
     // Each a child of this worker, in its tree: nothing needs to have been seen before.
     expect(await endRootProcesses(dir, new Map())).toEqual([])
-    expect([...members, own.pid!].filter(alive)).toEqual([])
-    expect(alive(other.pid!)).toBe(true)
+    expect([...members, own.pid!].filter(runs)).toEqual([])
+    expect(runs(other.pid!)).toBe(true)
   })
 
   it('ends a process left in the root whose command line names nothing, and none in a folder whose name begins the root\'s', async () => {
@@ -168,11 +170,31 @@ describe('endRootProcesses', () => {
     await until(() => [...commandLines([inside.pid!, beside.pid!]).values()].filter((command) => command === 'sleep 600').length === 2 || null)
     try {
       expect(await endRootProcesses(dir, new Map())).toEqual([])
-      expect([alive(inside.pid!), alive(beside.pid!)]).toEqual([false, true])
+      expect([runs(inside.pid!), runs(beside.pid!)]).toEqual([false, true])
       // A second close of the same daemon: the root is gone, and nothing is left to end.
       rmSync(dir, { recursive: true, force: true })
       expect(await endRootProcesses(dir, new Map())).toEqual([])
     } finally { rmSync(`${dir}x`, { recursive: true, force: true }) }
+  })
+
+  // The Codex hook trust workflow's container has no init, and its pid 1, the npx that runs vitest, never reaps an
+  // orphan: a process the sweep killed stayed a zombie, which still answers kill -0, and close failed waiting for it
+  // (#5584).
+  it.skipIf(process.platform === 'win32')('counts a zombie it killed as ended', async () => {
+    const dir = root = realpathSync(mkdtempSync(join(tmpdir(), 'htmux-')))
+    // A parent that names nothing of the root and never reaps its child: Node reaps only on its event loop, and
+    // Atomics.wait holds that loop until afterEach kills its group. Its child names a path in the root.
+    const neverReaps = `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)', process.env.ROOT], { stdio: 'ignore' })
+require('node:fs').writeSync(1, child.pid + '\\n')
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)`
+    const parent = leader = spawn(process.execPath, ['-e', neverReaps], { stdio: ['ignore', 'pipe', 'ignore'], detached: true, env: { ...process.env, ROOT: join(dir, 'bin', 'codex') } })
+    const [line] = await once(createInterface({ input: parent.stdout! }), 'line') as [string]
+    const child = Number(line)
+    expect(Number.isSafeInteger(child) && child > 1, line).toBe(true)
+    // Until it runs its own command line: a process not yet past its exec still shows its parent's.
+    await until(() => commandLines([child]).get(child)?.includes(dir) || null)
+    // The zombie lasts as long as its parent, past the wait: only a zombie counted as ended passes.
+    expect(await endRootProcesses(dir, new Map(), new Map(), 500)).toEqual([])
   })
 
   it('signals nothing, and says which, for a root that is not a test\'s', async () => {
@@ -343,21 +365,21 @@ require('node:readline').createInterface({ input: loop.stdout }).once('line', (l
       const root = folder('htmux-'), home = join(root, 'home', 'codex')
       const pair = await standInPair(home, join(home, 'packages', 'bin', 'codex'))
       expect(await endRootProcesses(root, new Map())).toEqual([])
-      expect([alive(pair.server), alive(pair.loop)]).toEqual([false, false])
+      expect([runs(pair.server), runs(pair.loop)]).toEqual([false, false])
     })
 
     it('never ends the app server\'s parent no pid file in the root records: the person\'s own updater', async () => {
       const root = folder('htmux-')
       const pair = await standInPair(join(root, 'home', 'codex'), 'codex', false)
       expect(await endRootProcesses(root, new Map())).toEqual([])
-      expect([alive(pair.server), alive(pair.loop)]).toEqual([false, true])
+      expect([runs(pair.server), runs(pair.loop)]).toEqual([false, true])
     })
 
     it('is ended by the close sweep, though it left the test\'s tree, names nothing of the root and works outside it', async () => {
       const root = folder('htmux-')
       const pid = await standIn(join(root, 'home', 'codex', 'app-server-daemon', 'daemon.pid'))
       expect(await endRootProcesses(root, new Map())).toEqual([])
-      expect(alive(pid)).toBe(false)
+      expect(runs(pid)).toBe(false)
     })
 
     // macOS's `ps -p` given one pid of 100000 or over prints nothing of any pid asked with it, and exits 1.
@@ -366,7 +388,7 @@ require('node:readline').createInterface({ input: loop.stdout }).once('line', (l
       pidFile(join(root, 'home', 'stale', 'app-server-daemon', 'daemon.pid'), daemonPid(NO_SUCH_PID))
       const pid = await standIn(join(root, 'home', 'codex', 'app-server-daemon', 'daemon.pid'))
       expect(await endRootProcesses(root, new Map())).toEqual([])
-      expect(alive(pid)).toBe(false)
+      expect(runs(pid)).toBe(false)
     })
 
     it('is never the worker a pid file names, as e2e/harness/sharedCodex.ts writes one', async () => {
