@@ -12,7 +12,8 @@
  * question) is masked as `[secret]` before the cut, so a key the cut would split is masked whole and no piece of it shows
  * on a dial; nothing is printed of it, as a hook's output is the agent's. No environment variable is sent: Orca puts
  * ORCA_PAIRING_CODE and ORCA_AGENT_SESSION_SPAWN_TOKEN in the same environment. This file runs only in the `harness`
- * command's own process.
+ * command's own process, but for `askedSummary`, which the devices load to match an approved command's process to its
+ * prompt (`cable/hosts/approvedCommand.ts`).
  */
 import { request } from 'node:http'
 import { daemonFetch, localSocketRoute } from '../lib/localTransport.js'
@@ -37,7 +38,7 @@ export interface AskedDeps {
 const MAX_STDIN_BYTES = 256 * 1024
 /** The core's bounds (core/observedHook.ts): an event with a longer field is refused whole. */
 export const MAX_TOOL_CHARS = 64
-const MAX_SUMMARY_BYTES = 200
+export const MAX_SUMMARY_BYTES = 200
 const MAX_CWD_CHARS = 1024
 /**
  * Claude Code waits for this hook before the person's prompt can be answered: off Windows the post never holds it
