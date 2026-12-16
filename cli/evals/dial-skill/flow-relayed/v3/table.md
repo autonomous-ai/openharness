@@ -4,7 +4,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | archive-bucket-access.claude.crowd | val | 4 | 3 | 4 | 4 | 3.75 | 1.00 |
 | bike-hire-deposit.claude.crowd | val | 3 | 3 | 3 | 3 | 3.00 | 0.00 |
-| cafe-reopen-needs.claude.crowd | val | 3 | 4 | 4 | 4 | 3.75 | 1.00 |
+| cafe-reopen-needs.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | card-reader-order.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | certificate-expiry-tonight.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | domain-transfer-confirm.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
@@ -18,5 +18,5 @@
 | shop-sms-code.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | site-banner-change.claude.crowd | val | 4 | 4 | 4 | 4 | 4.00 | 0.00 |
 | storage-quota-full.claude.crowd | val | 4 | 3 | 4 | 4 | 3.75 | 1.00 |
-| total claude crowd |  | 44 | 43 | 45 | 45 | 2.77 | 2.00 |
-| total crowd |  | 44 | 43 | 45 | 45 | 2.77 | 2.00 |
+| total claude crowd |  | 45 | 43 | 45 | 45 | 2.78 | 2.00 |
+| total crowd |  | 45 | 43 | 45 | 45 | 2.78 | 2.00 |

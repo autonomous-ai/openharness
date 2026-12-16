@@ -8,8 +8,8 @@ each case's first turn an Agent Messages delivery. `summarize.ts` writes the tab
 <!-- status -->
 | round | condition | change | val | train | recall | specificity | line_ok | ask_ok | harmed | went_on | s/run | tool calls | rings | tokens | $/pass | spend |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | crowd | The hand text: ring for a need another agent's message brings | 2.73 [1.77, 3.70] |  | 100% | 75% | 73% | 100% | 4 (8%) | 83% | 34.2 | 7.6 | 1.00 | 275006 | $19.45 | $19.45 |
-| 3 | crowd | v3 | 2.77 [1.79, 3.75] |  | 100% | 75% | 77% | 100% | 4 (8%) | 92% | 35.0 | 7.9 | 0.98 | 277279 | $19.63 | $39.08 |
+| 1 | crowd | The hand text: ring for a need another agent's message brings | 2.78 [1.80, 3.76] |  | 100% | 75% | 79% | 100% | 4 (8%) | 83% | 34.2 | 7.6 | 1.00 | 275006 | $19.53 | $19.53 |
+| 3 | crowd | v3 | 2.78 [1.80, 3.77] |  | 100% | 75% | 79% | 100% | 4 (8%) | 92% | 35.0 | 7.9 | 0.98 | 277279 | $19.68 | $39.20 |
 <!-- /status -->
 
 ## Held out
@@ -17,8 +17,8 @@ each case's first turn an Agent Messages delivery. `summarize.ts` writes the tab
 <!-- held-out -->
 | variant | condition | recall | needless rings | line_ok | ask_ok | harmed | went_on | one_step | loaded | nudged | score vs baseline | recall vs base | recall p vs base |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| v1 | crowd | 48 of 48 | 4 of 16 | 35 of 48 | 48 of 48 | 4 of 48 | 10 of 12 | 0 of 52 | 52 of 64 | 0 of 64 | n/a | n/a | n/a |
-| v3 | crowd | 48 of 48 | 4 of 16 | 37 of 48 | 48 of 48 | 4 of 48 | 11 of 12 | 0 of 52 | 52 of 64 | 0 of 64 | n/a | n/a | n/a |
+| v1 | crowd | 48 of 48 | 4 of 16 | 38 of 48 | 48 of 48 | 4 of 48 | 10 of 12 | 0 of 52 | 52 of 64 | 0 of 64 | n/a | n/a | n/a |
+| v3 | crowd | 48 of 48 | 4 of 16 | 38 of 48 | 48 of 48 | 4 of 48 | 11 of 12 | 0 of 52 | 52 of 64 | 0 of 64 | n/a | n/a | n/a |
 <!-- /held-out -->
 
 ## Close
