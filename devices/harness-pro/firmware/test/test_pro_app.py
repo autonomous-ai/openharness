@@ -3320,6 +3320,26 @@ static void new_session_forgets_the_lock(void) {
     CHECK(lit == 2);
 }
 
+// An alert on a glass already lit while locked starts the minute again (#5553), as one that lights it does: its banner
+// gets its minute to be seen.
+static void alert_on_a_lit_glass_restarts_the_locked_minute(void) {
+    notif_setup();
+    pro_app_host_sleep();
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);   // the touch that lights it, swallowed
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
+    const uint32_t lit = now;
+    now = lit + POD_LOCKED_AWAKE_MS - 1000;
+    pro_app_question("a3", "r1", "Ship it?", false);
+    CHECK(!pro_app_asleep() && BEEPS == 1);
+    const uint32_t alerted = now;
+    now = lit + POD_LOCKED_AWAKE_MS + 1000;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep());
+    now = alerted + POD_LOCKED_AWAKE_MS;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep());
+}
+
 // The locked minute decides under the lock: a touch that takes the lock first keeps the glass lit. And a wake starts the
 // minute under the lock that lights the glass: a tick that runs the moment it is free never darkens the glass just lit
 // by the touch of before it went dark.
@@ -4151,6 +4171,7 @@ int main(int argc, char **argv) {
         {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
         {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
+        {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
