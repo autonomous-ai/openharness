@@ -1023,25 +1023,24 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   const last = (text: string) => text.split(/\r?\n/).at(-1)
   /**
    * Restart-HarnessDaemon over [harness]: its answer, and why it answered so, for a failure's message to name (#5527).
-   * For this one call, Start-Process hands back the process it starts, so its exit code and the time it took are read.
-   * Why: the fake never ran `start` (no such line in its log), `start` exited non-zero (its own code), or `start`
-   * exited 0 and the status after it said safe mode.
+   * For this one call, Start-Process hands back the process it starts, so its exit code is read; the restart is timed
+   * whole. (Each call has a runspace of its own, so the stand-in goes with it.) Why: the fake never ran `start` (no such
+   * line in its log), the call threw before it said, `start` exited non-zero (its own code), or `start` exited 0 and the
+   * status after it said safe mode.
    */
-  async function restart(harness: { command: string; calls: () => string[] }, versions = `-Before '1.0.0' -After '1.0.1'`) {
+  async function restart(harness: { command: string; calls: () => string[] }) {
     const run = await ps(`function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
-      $global:HarnessStart = $null
-      try {
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $answer = Restart-HarnessDaemon -Command '${harness.command}' ${versions}
-        $code = if (-not $global:HarnessStart) { 'none' } elseif ($null -eq $global:HarnessStart.ExitCode) { 'empty' } else { $global:HarnessStart.ExitCode }
-        "start: exit $code after $($clock.ElapsedMilliseconds) ms"
-        $answer
-      } finally { Remove-Item function:Start-Process -ErrorAction SilentlyContinue }`)
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $answer = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'
+      "start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms"
+      $answer`)
     const calls = harness.calls()
-    const start = run.stdout.split(/\r?\n/).find((line) => line.startsWith('start: ')) ?? 'start: no line'
-    const code = /exit (\S+)/.exec(start)?.[1]
-    const why = !calls.includes('start') ? 'the fake never ran start' : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
-    return { run, answer: last(run.stdout), why, message: `${why}; ${start}; calls ${calls.join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}` }
+    const start = run.stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
+    const code = start && /exit (\S+);/.exec(start)?.[1]
+    const why = !calls.includes('start') ? 'the fake never ran start'
+      : !code ? 'the call threw before it said how start ended'
+        : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
+    return { run, answer: last(run.stdout), why, message: `${why}; ${start ?? 'no start line'}; calls ${calls.join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}` }
   }
   /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
   const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
