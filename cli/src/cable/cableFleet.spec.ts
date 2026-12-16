@@ -266,23 +266,28 @@ describe('the computer unlocked (#5553)', () => {
 })
 
 describe('the computer locked (#5553)', () => {
-  // Two dials up: the first says wake v1 and glass v1, the second neither. The 5 s are stamped with Date.now(): a held
-  // clock, set by hand, at absolute times, since vi.waitFor moves a faked clock per poll.
+  // Two dials up: the first says `says` (wake v1 and glass v1 unless told), the second neither; `before`, if given, is
+  // told the fleet with no dial up. The 5 s are stamped with Date.now(): a held clock, set by hand, at absolute times,
+  // since vi.waitFor moves a faked clock per poll.
   // The setup runs inside the try, so a step of it that fails still puts the clock back and stops the fleet.
-  type TwoDials = { f: ReturnType<typeof fixture>, glass: () => string[][], said: () => string[], at: number }
-  async function twoDials(test: (dials: TwoDials) => Promise<void>) {
+  type TwoDials = { f: ReturnType<typeof fixture>, hello: (p: Peer) => void, glass: () => string[][], said: () => string[], at: number }
+  type Before = (fleet: InstanceType<typeof CableFleet>) => Promise<void>
+  async function twoDials(test: (dials: TwoDials) => Promise<void>,
+                          { before, says = { wake: 'v1', glass: 'v1' } }: { before?: Before, says?: Record<string, unknown> } = {}) {
     const f = fixture()
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
+      await before?.(f.fleet)
       f.fleet.start()
       await vi.waitFor(() => expect(f.ports).toHaveLength(2))
       const [pro, old] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
+      const hello = (p: Peer) => p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, board: 'pro', ...says })
+      hello(pro)
       old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
       await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
       const glass = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake' || m.t === 'sleep').map(m => m.t as string))
       const said = () => vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => / (lock sleep|unlock wake) /.test(line))
-      await test({ f, glass, said, at: Date.now() })
+      await test({ f, hello, glass, said, at: Date.now() })
     } finally { vi.useRealTimers(); await f.fleet.stop() }
   }
 
@@ -347,14 +352,13 @@ describe('the computer locked (#5553)', () => {
 
   // A glass dial has no idle sleep: one that greets after the lock is put to sleep then, or it stays lit all night.
   it('a dial whose link comes back after a lock sleeps again as it greets', async () => {
-    await twoDials(async ({ f, glass, said, at }) => {
+    await twoDials(async ({ f, hello, glass, said, at }) => {
       await f.fleet.sleep()
       await f.ports[0].close('unplugged')
       // Past the session's reopen pause, stamped with the held clock.
       vi.setSystemTime(at + 60_000)
       await vi.waitFor(() => expect(f.ports).toHaveLength(3), { timeout: 5_000 })
-      const back = f.ports[2]
-      back.say({ t: 'hello', product: 'harness', mac: back.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
+      hello(f.ports[2])
       // The line, said once the frame is written.
       await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]']))
       expect(glass()).toEqual([['sleep'], [], ['sleep']])
@@ -364,10 +368,10 @@ describe('the computer locked (#5553)', () => {
   // A Pro that reboots with its port open greets with the same mac and fw, as a keepalive would: its ask for the machines
   // is what says it rebooted, and lit its glass.
   it('a Pro that reboots with its port open after a lock sleeps again as it asks for the machines', async () => {
-    await twoDials(async ({ f, glass, said }) => {
+    await twoDials(async ({ f, hello, glass, said }) => {
       await f.fleet.sleep()
       const [pro] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
+      hello(pro)
       // It asks once it has read the welcome off the wire: a turn of the event loop, which this port, written at once,
       // does not take by itself.
       await new Promise(resolve => setImmediate(resolve))
@@ -378,40 +382,38 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
-  /** The fleet is told `before` with no dial up, then two dials greet: the first with `says`, the second with nothing. */
-  async function greetAfter(before: (fleet: InstanceType<typeof CableFleet>) => Promise<void>, says: Record<string, unknown>) {
-    const f = fixture()
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
-      const at = Date.now()
-      await before(f.fleet)
-      vi.setSystemTime(at + 1_000)
-      f.fleet.start()
-      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
-      const [pro, old] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', ...says })
-      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
-      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
-      return {
-        glass: f.ports.map(p => p.sent.filter(m => m.t === 'wake' || m.t === 'sleep').map(m => m.t as string)),
-        said: vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => / (lock sleep|unlock wake) /.test(line)),
-      }
-    } finally { vi.useRealTimers(); await f.fleet.stop() }
-  }
+  // A keepalive comes every 15 s: a sleep at each would cut short the minute a touch wakes the glass while locked.
+  it('a keepalive after a greeted sleep sends no sleep again', async () => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      const [pro] = f.ports
+      hello(pro)
+      // The keepalive's own steps run out, by setImmediate, which the held clock does not hold.
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+      expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'])
+    }, { before: fleet => fleet.sleep() })
+  })
 
   it('a dial that greets after a lock with no dial up sleeps as it greets', async () => {
-    expect(await greetAfter(fleet => fleet.sleep(), { wake: 'v1', glass: 'v1' })).toEqual({
-      glass: [['sleep'], []], said: ['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'] })
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted [usb AA:01]'])
+    }, { before: fleet => fleet.sleep() })
   })
 
   it('a dial that greets after a lock and an unlock is sent nothing', async () => {
-    expect(await greetAfter(async fleet => { await fleet.sleep(); await fleet.wake() }, { wake: 'v1', glass: 'v1' })).toEqual({
-      glass: [[], []], said: ['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0'] })
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([[], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0'])
+    }, { before: async fleet => { await fleet.sleep(); await fleet.wake() } })
   })
 
   it('a dial without glass that greets after a lock is sent nothing', async () => {
-    expect(await greetAfter(fleet => fleet.sleep(), { wake: 'v1' })).toEqual({
-      glass: [[], []], said: ['cable: lock sleep · dials=0'] })
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([[], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0'])
+    }, { before: fleet => fleet.sleep(), says: { wake: 'v1' } })
   })
 
   it('logs none slept with no dial up', async () => {
