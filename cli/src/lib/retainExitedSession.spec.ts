@@ -185,13 +185,13 @@ describe('a stop mid-turn (#5545)', () => {
   })
 
   // Killed mid-turn, it rang once. The person taps Open: the same conversation resumes, and its attach closes the old
-  // turn in its parser alone (core/transcripts/attach.ts), never in the core's record. A quit before any new prompt is
-  // no stop.
+  // turn in its parser alone (core/transcripts/attach.ts), never in the core's record. A resume keeps the agent's id
+  // (lib/resumeAgentService.ts). A quit before any new prompt is no stop.
   it('the same conversation opened again and quit before a new prompt: none, its turn record ended at the first exit', async () => {
     const open = new Set(['session-a'])
     const h = harness({ turnOpen: sessionId => open.has(sessionId), endTurn: sessionId => { open.delete(sessionId) } })
     await h.retain(row(), true, {}, dormant)
-    await h.retain(row({ agentId: 'agent-b' }), true, {}, dormant)
-    expect(h.calls.filter(call => call.startsWith('publish:'))).toEqual(['publish:agent-a:agent-shell', 'publish:agent-b:'])
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls.filter(call => call.startsWith('publish:'))).toEqual(['publish:agent-a:agent-shell', 'publish:agent-a:'])
   })
 })
