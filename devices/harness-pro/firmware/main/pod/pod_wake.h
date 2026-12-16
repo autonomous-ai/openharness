@@ -17,7 +17,8 @@ typedef enum { POD_WAKE_STAY, POD_WAKE_REST, POD_WAKE_SLEEP } pod_wake_do_t;
 
 // What a lit glass does now: dark when the computer is locked and nothing has touched or lit it since last_activity_ms
 // for POD_LOCKED_AWAKE_MS; else the rest screen when nothing has changed since last_change_ms for POD_REST_AFTER_MS. A
-// dark glass asks nothing: a touch, the button, an alert, the update or the computer lights it.
+// dark glass asks nothing: a touch, the button, an alert, the update or the computer lights it. A stamp after now_ms is
+// no time passed.
 pod_wake_do_t pod_wake_due(bool locked, uint32_t now_ms, uint32_t last_change_ms, uint32_t last_activity_ms);
 
 // The awake minutes of each hour of uptime, for the log. Call it a step at a time with whether the glass is lit; it

@@ -1251,7 +1251,11 @@ static void frames_log(const frame_stats_t *w)
 static pod_wake_do_t glass_due(void)
 {
     if (pro_app_asleep()) return POD_WAKE_STAY;
-    return pod_wake_due(atomic_load(&s_locked), ms(), atomic_load(&s_change_ms), atomic_load(&s_last_activity));
+    // The stamps before the clock: the touch task stamps the activity without the lock, and a stamp read after the
+    // clock could be the newer.
+    const bool locked = atomic_load(&s_locked);
+    const uint32_t changed = atomic_load(&s_change_ms), activity = atomic_load(&s_last_activity);
+    return pod_wake_due(locked, ms(), changed, activity);
 }
 
 void pro_app_glass_tick(void)

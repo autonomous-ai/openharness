@@ -3,10 +3,19 @@
 
 #define HOUR_MS 3600000u
 
+// The time since a stamp. One after `now` (another task's, stamped between the caller's clock read and this call) is no
+// time passed, never a 49-day wrap. A lit glass's stamps are never 24 days old (a wake stamps both, the rest screen the
+// change), so a negative difference is only that.
+static uint32_t since(uint32_t now_ms, uint32_t stamp_ms)
+{
+    const int32_t d = (int32_t)(now_ms - stamp_ms);
+    return d < 0 ? 0 : (uint32_t)d;
+}
+
 pod_wake_do_t pod_wake_due(bool locked, uint32_t now_ms, uint32_t last_change_ms, uint32_t last_activity_ms)
 {
-    if (locked && now_ms - last_activity_ms >= POD_LOCKED_AWAKE_MS) return POD_WAKE_SLEEP;
-    return now_ms - last_change_ms >= POD_REST_AFTER_MS ? POD_WAKE_REST : POD_WAKE_STAY;
+    if (locked && since(now_ms, last_activity_ms) >= POD_LOCKED_AWAKE_MS) return POD_WAKE_SLEEP;
+    return since(now_ms, last_change_ms) >= POD_REST_AFTER_MS ? POD_WAKE_REST : POD_WAKE_STAY;
 }
 
 bool pod_wake_hour(pod_wake_hour_t *h, bool awake, uint32_t now_ms, unsigned *minutes)
