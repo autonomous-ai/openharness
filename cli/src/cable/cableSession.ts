@@ -4682,6 +4682,15 @@ export class CableSession {
     await this.agentSeen(agentId)
   }
   /**
+   * That agent's engine stopped mid-turn with no end (#5545): a dial that says `needs` holds it as the row the needs frame
+   * carries, and one whose firmware is older is told it as one failed turn in the row's words, which rings and is its
+   * drawer's failed row.
+   */
+  async stoppedMidTurn(agentId: string, line: string): Promise<void> {
+    if (this.needs) return
+    await this.turnError(agentId, line)
+  }
+  /**
    * An agent stopped to ask.
    *
    * NO `quiet` HERE, and the reason is that a question is a job rather than news. A summary's `quiet`

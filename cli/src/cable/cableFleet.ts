@@ -597,6 +597,7 @@ export class CableFleet {
   summary(...args: Parameters<Surface['summary']>) { return this.send('summary', ...args) }
   turnError(...args: Parameters<Surface['turnError']>) { return this.send('turnError', ...args) }
   quotaReplaced(...args: Parameters<Surface['quotaReplaced']>) { return this.send('quotaReplaced', ...args) }
+  stoppedMidTurn(...args: Parameters<Surface['stoppedMidTurn']>) { return this.send('stoppedMidTurn', ...args) }
   /** The pet mapping changed: every live dial is brought in line, each on its own link. */
   petsChanged() { return this.send('petsChanged') }
   /**
