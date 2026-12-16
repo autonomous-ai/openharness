@@ -158,6 +158,16 @@ describe('dailyDialReview', () => {
       .toEqual([[all(6), all(10)], [all(6), all(4)], [all(6), all(3)], [all(6), all(0)], [all(6), all(2)]])
   })
 
+  it('shows the failed turns an outside Codex\'s rollout told', () => {
+    const review = dailyDialReview([row(1, 'dial_ring_installation_days', 6), row(1, 'dial_ring_failed_rollout', 3),
+      row(1, 'dial_ring_failed_rollout_cleared_5s', 1)], [], now)
+    const section = review.outsideTeam.find(s => s.name.startsWith('Rings and passing states'))!.rows
+    expect(section.map(r => r.name)).toEqual(["Failed turns rang, from an outside Codex's rollout",
+      "Failed turns from an outside Codex's rollout, cleared on their own within 5 s"])
+    const all = (n: number) => ({ day: n, d7: n, d28: n })
+    expect(section.map(r => [r.computers, r.events])).toEqual([[all(6), all(3)], [all(6), all(1)]])
+  })
+
   it('hides the rings under five computers that rang, by the largest day', () => {
     const daily = (metric: string, value: number) => Array.from({ length: 28 }, (_, i) => row(i + 1, metric, value))
     const review = dailyDialReview([...daily('dial_ring_installation_days', 4), ...daily('dial_ring_wait_harness', 9),
@@ -184,11 +194,11 @@ describe('dailyDialReview', () => {
     expect(dailyDialReview([], [], now).limits).toContain('Rings and passing states: each wait and failed turn counts once it settles, up to 30 s after it rang, on that day. Cleared within 5 s means its state ended with nothing of the person between: no answer, tap, voice or Reply from the dial, no prompt of theirs, no window over it, the person not with the agent. A permission prompt answered in the agent\'s own terminal, and a prompt typed to an agent no hook of Harness\'s follows (another app\'s list), cannot be told and read as cleared. A failed turn told twice is one ring.')
   })
 
-  it('reads the twenty ring names, the team\'s too', () => {
-    const twenty = [...['harness', 'hook', 'remote'].flatMap(s => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
-      ...['harness', 'hook', 'herdr_core', 'listing', 'remote'].flatMap(s => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
+  it('reads the twenty-two ring names, the team\'s too', () => {
+    const names = [...['harness', 'hook', 'remote'].flatMap(s => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
+      ...['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout'].flatMap(s => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
       ...['quota', 'capacity', 'other'].map(k => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days']
-    for (const name of twenty) expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining([name, `staff:${name}`, `testing:${name}`]))
+    for (const name of names) expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining([name, `staff:${name}`, `testing:${name}`]))
   })
 
   it('never crosses engine, host or margin', () => {
