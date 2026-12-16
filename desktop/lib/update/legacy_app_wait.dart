@@ -1,23 +1,24 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
+import '../core/other_copies.dart';
 import '../logging/app_log.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../widgets/desktop_chrome.dart';
 import '../widgets/window_chrome.dart';
-import 'install_move.dart';
 
-/// Builds [child] only once the Harness.app open when Tim started has quit
-/// (#5407). The app state is first read inside [child], so until then
-/// nothing checks or restarts the daemon or writes the tabs: Harness still
-/// owns them. Meanwhile the window holds one line and a button that asks
-/// Harness to quit.
+/// Tim steps back while a Harness.app from before the rename is open
+/// (#5407): the window holds one line and a button that asks Harness to quit.
+///
+/// Open when Tim starts, [child] is not built until it has quit: the app
+/// state is first read inside it, so nothing checks or restarts the daemon or
+/// writes the tabs. Opened while Tim runs, [child] is kept but hidden and out
+/// of focus and input, and the daemon's supervision holds
+/// (LocalCliDiscovery.spawnHeld); once Harness has quit, both come back.
 class LegacyAppGate extends StatefulWidget {
-  const LegacyAppGate({super.key, required this.legacy, required this.child});
+  const LegacyAppGate({super.key, required this.copies, required this.child});
 
-  /// Null when no Harness was open: [child] at once.
-  final LegacyAppOpen? legacy;
+  /// Null off macOS and under test: [child] at once.
+  final OtherCopies? copies;
   final Widget child;
 
   @override
@@ -25,23 +26,31 @@ class LegacyAppGate extends StatefulWidget {
 }
 
 class _LegacyAppGateState extends State<LegacyAppGate> {
-  late bool _waiting = widget.legacy != null;
+  bool get _open => widget.copies?.legacyOpen ?? false;
+
+  /// Whether [LegacyAppGate.child] has been built: not while a Harness open
+  /// at launch is still open.
+  late bool _built = !_open;
   bool _asking = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(
-      widget.legacy?.gone.then((_) {
-        if (mounted) setState(() => _waiting = false);
-      }),
-    );
+    widget.copies?.addListener(_heard);
   }
+
+  @override
+  void dispose() {
+    widget.copies?.removeListener(_heard);
+    super.dispose();
+  }
+
+  void _heard() => setState(() => _built = _built || !_open);
 
   Future<void> _quit() async {
     setState(() => _asking = true);
     try {
-      await widget.legacy!.quit();
+      await widget.copies!.quitLegacy();
     } catch (error) {
       appLog.warn(
         'update',
@@ -56,7 +65,26 @@ class _LegacyAppGateState extends State<LegacyAppGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_waiting) return widget.child;
+    if (widget.copies == null) return widget.child;
+    final open = _open;
+    if (!_built) return _notice(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Always this slot, so the workspace keeps its state underneath.
+        Offstage(
+          offstage: open,
+          child: ExcludeFocus(
+            excluding: open,
+            child: TickerMode(enabled: !open, child: widget.child),
+          ),
+        ),
+        if (open) _notice(context),
+      ],
+    );
+  }
+
+  Widget _notice(BuildContext context) {
     grid.AppTheme.watch(context);
     return FullWindowScreen(
       child: DesktopChrome(

@@ -3,11 +3,11 @@
 /// is done with them. Every file system and process step is a fake here.
 library;
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/other_copies.dart';
 import 'package:harness/core/snapshot_store.dart';
 import 'package:harness/update/install_move.dart';
 import 'package:path/path.dart' as p;
@@ -77,24 +77,19 @@ class FakeHost implements MoveHost {
     helpers.add(script);
   }
 
-  /// The other apps of ours open now, by bundle.
+  /// The other copies of ours open now, by bundle, as macOS lists them.
   final open = <String>[];
-  final quitAsked = <String>[];
-  final _quit = <String, Completer<void>>{};
+  late final copies = OtherCopies(
+    list: () async => [
+      for (final (i, bundle) in open.indexed) OpenCopy(bundle, 500 + i),
+    ],
+    quit: (_) async {},
+  );
 
-  @override
-  Future<List<String>> othersOpen() async => List.of(open);
-
-  @override
-  Future<void> quit(String app) async => quitAsked.add(app);
-
-  @override
-  Future<void> waitQuit(String app) => (_quit[app] ??= Completer()).future;
-
-  /// The app open from [app] quits.
-  void quits(String app) {
+  /// The copy open from [app] quits, and macOS says so.
+  Future<void> quits(String app) async {
     open.remove(app);
-    (_quit[app] ??= Completer()).complete();
+    await copies.refresh();
   }
 }
 
@@ -112,8 +107,13 @@ void main() {
   late MemorySnapshotStore record;
   late List<String> logged;
 
-  InstallMove move() =>
-      InstallMove(host: host, record: record, pid: 4242, log: logged.add);
+  InstallMove move() => InstallMove(
+    host: host,
+    record: record,
+    pid: 4242,
+    log: logged.add,
+    copies: host.copies,
+  );
 
   setUp(() {
     host = FakeHost();
@@ -364,31 +364,33 @@ void main() {
         host.open.add(harness);
       });
 
-      test('Tim.app never sends it to the Trash', () async {
+      test(
+        'Tim.app never trashes it; it waits, then trashes it as before',
+        () async {
+          expect(await move().mac(running: tim, version: '1.5.0'), isFalse);
+          expect(host.trashed, isEmpty);
+          expect(logged.single, 'Harness.app is open; waiting for it to quit');
+          await pumpEventQueue();
+          expect(host.trashed, isEmpty);
+
+          await host.quits(harness);
+          await pumpEventQueue();
+          expect(host.trashed, [harness]);
+          expect(logged.last, 'moved Harness.app beside Tim.app to the Trash');
+        },
+      );
+
+      test('one reopened as the first quit is waited for too', () async {
         expect(await move().mac(running: tim, version: '1.5.0'), isFalse);
-        expect(host.trashed, isEmpty);
-        expect(logged.single, 'Harness.app is open; keeping it');
-      });
-
-      test('Tim waits for it to quit, then trashes it as before', () async {
-        final open = await move().legacyOpen(running: tim, version: '1.5.0');
-        expect(open, isNotNull);
-        expect(logged.single, 'Harness.app is open; waiting for it to quit');
-        var gone = false;
-        unawaited(open!.gone.then((_) => gone = true));
+        // macOS reports the quit; by the time the move looks, it is back.
+        host.open.remove(harness);
+        host.copies.update(const []);
+        host.open.add(harness);
         await pumpEventQueue();
-        expect(gone, isFalse);
         expect(host.trashed, isEmpty);
-
-        await open.quit();
-        expect(host.quitAsked, [harness]);
+        await host.quits(harness);
         await pumpEventQueue();
-        expect(gone, isFalse, reason: 'asked is not quit: it may ask first');
-
-        host.quits(harness);
-        await open.gone;
         expect(host.trashed, [harness]);
-        expect(logged.last, 'moved Harness.app beside Tim.app to the Trash');
       });
 
       test(
@@ -398,31 +400,20 @@ void main() {
           host.open
             ..clear()
             ..add(downloads);
-          final open = await move().legacyOpen(running: tim, version: '1.5.0');
-          expect(open, isNotNull);
-          await open!.quit();
-          expect(host.quitAsked, [downloads]);
-          host.quits(downloads);
-          await open.gone;
+          expect(await move().mac(running: tim, version: '1.5.0'), isFalse);
+          expect(host.trashed, isEmpty);
+          await host.quits(downloads);
+          await pumpEventQueue();
           expect(host.trashed, [harness], reason: 'only the one beside Tim');
         },
       );
 
-      test('another Tim open, or none, is not waited for', () async {
+      test('another Tim open is not waited for', () async {
         host.open
           ..clear()
           ..add('/Volumes/Tim/Tim.app');
-        expect(await move().legacyOpen(running: tim, version: '1.5.0'), isNull);
-        host.open.clear();
-        expect(await move().legacyOpen(running: tim, version: '1.5.0'), isNull);
-        expect(logged, isEmpty);
-      });
-
-      test('only Tim waits: Harness.app itself does not', () async {
-        expect(
-          await move().legacyOpen(running: harness, version: '1.5.0'),
-          isNull,
-        );
+        expect(await move().mac(running: tim, version: '1.5.0'), isFalse);
+        expect(host.trashed, [harness]);
       });
     });
 
