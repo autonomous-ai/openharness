@@ -24754,6 +24754,42 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
     })
 
+    // A dialog the engine waits on (#5479) is a Harness pane's wait on the person, rung as its question is: on a dial that
+    // says `needs`, past the settle.
+    describe('a Harness pane dialog (#5479)', () => {
+      const dialogWait = async (needs = true) => {
+        const all = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        await attach(all.port)
+        ;(seen.cable as unknown as { needs: boolean }).needs = needs
+        await vi.advanceTimersByTimeAsync(5_000)
+        all.port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+        return all
+      }
+
+      it('closed at 2 s cleared', async () => {
+        const { port } = await dialogWait()
+        await vi.advanceTimersByTimeAsync(2_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
+      })
+
+      it('closed with its tile on the window in front within 5 s did not clear', async () => {
+        const { port } = await dialogWait()
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.desk(['h1'], true)
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, ...F })
+      })
+
+      it('with no dial that says needs rang nothing', async () => {
+        const { port } = await dialogWait(false)
+        await vi.advanceTimersByTimeAsync(2_000)
+        port.card(closed('d_1'))
+        expect(await rings(port)).toEqual({})
+      })
+    })
+
     it('a cloud agent\'s pane question is a remote ring', async () => {
       const { port } = start({ faults: ['fleet'], now: () => Date.now() })
       await attach(port)
