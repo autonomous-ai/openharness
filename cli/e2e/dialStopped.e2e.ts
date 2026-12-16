@@ -3,17 +3,23 @@
  * the real daemon: fake engines in Harness panes and, outside a pane, in a terminal tab under an interactive shell
  * (outsideAgent.ts openTab, in Ghostty by its hints), a fake dial that says `needs` beside an older round dial, and the
  * daemon signed in to a fake backend, so the day counts are written:
+ * - in a pane, Ctrl-C twice mid-turn, a pane closed mid-turn, a quit at the prompt
+ *   (also while a background subagent runs past the lead's Stop), a kill while the turn's end is held for a Stop that has
+ *   not come, and a quit at the prompt of the conversation opened again after its stop: no row, no `turn.error` with the
+ *   line, no count;
  * - in a pane, an engine SIGKILLed mid-turn, or sent SIGTERM with its pane alive: one row `Stopped mid-turn` on the shell
  *   the pane keeps and one ring, the older dial one `turn.error`, and its count; a tap on the row opens the shell and
  *   closes it;
- * - Ctrl-C twice mid-turn, a pane closed mid-turn, a quit at the prompt (also while a background subagent runs past the
- *   lead's Stop), a kill while the turn's end is held for a Stop that has not come, and a quit at the prompt of the
- *   conversation opened again after its stop: no row, no `turn.error` with the line, no count;
- * - outside, a Claude Code SIGKILLed mid-turn and a Codex whose native child is SIGKILLed under its npm launcher: the same
- *   within the observed source's tick, the row closing when the tab's shell goes; the quits outside give nothing.
+ * - outside, Ctrl-C twice mid-turn, a tab closed mid-turn, a quit at the prompt, and (Claude Code) a SIGKILL while its
+ *   background subagent runs past the lead's Stop: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native
+ *   child is SIGKILLed under its npm launcher: the same as in a pane, the row closing when the tab's shell goes.
  * Nothing is read as absent by waiting: each case that rings nothing ends with a control, an agent killed mid-turn after
- * its quits, whose row comes after anything they could have made. The core's frames reach the devices in order, and the
- * observed tick tells the stops it finds in the order their sessions came.
+ * its quits, whose row comes after anything they could have made. In a pane, the test sees each quit's `agent_deleted`
+ * before it kills the control, and the devices service reads the core's frames on one link, in the order the core sent
+ * them, making a stop's row as it reads its frame. Outside, each look judges the sessions it knows in the order they came,
+ * and tells their stops in that order, so a quit is judged no later than the control, and before it within one look.
+ * The observed source looks at the processes every 30 s; a test does not wait for that: it makes a look come at once
+ * (`looked`).
  * No daemon log line holds a session id, a transcript path or an agent id.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -44,8 +50,6 @@ const ROUND = { needs: 'v1', ...OLD_ROUND }
 const GHOSTTY = { TERM_PROGRAM: 'ghostty' }
 const SEEN_MS = 60_000
 const TURN_MS = 45_000
-/** The observed source's look at the processes (30 s) and its last read of the transcript, with room for a busy machine. */
-const TICK_BOUND_MS = 45_000
 /** The usage file is written at most every 5 s. */
 const COUNTED_MS = 30_000
 
@@ -63,13 +67,13 @@ const rings = (dial: FakeDial, id: unknown): number =>
 /** The older dial's failed turns in the stopped row's words. */
 const stoppedErrors = (old: FakeDial): DialMessage[] => old.messages.filter((m) => m.t === 'turn.error' && m.message === STOPPED_LINE)
 /** The stopped row at [key]: the shell a pane kept, or the outside agent. */
-const stoppedRow = async (dial: FakeDial, key: string, ms = SEEN_MS): Promise<Row> => {
+const stoppedRow = async (dial: FakeDial, key: string): Promise<Row> => {
   const test = (row: Row) => row.text === STOPPED_LINE && row.agentId === key
-  return rowsOf(await dial.next((m) => m.t === 'needs' && rowsOf(m).some(test), ms, 'the stopped row')).find(test)!
+  return rowsOf(await dial.next((m) => m.t === 'needs' && rowsOf(m).some(test), SEEN_MS, 'the stopped row')).find(test)!
 }
 /** The first needs frame since [since] without that row. */
-const rowGone = (dial: FakeDial, id: unknown, since: number, ms = SEEN_MS): Promise<DialMessage> =>
-  dial.next((m) => m.t === 'needs' && !rowsOf(m).some((row) => row.id === id), ms, 'the row gone', since)
+const rowGone = (dial: FakeDial, id: unknown, since: number): Promise<DialMessage> =>
+  dial.next((m) => m.t === 'needs' && !rowsOf(m).some((row) => row.id === id), SEEN_MS, 'the row gone', since)
 /** The agents the dial's list holds now, asked for as a dial that rebooted with its port open does. */
 const listNow = async (dial: FakeDial): Promise<unknown[]> => {
   const since = dial.messages.length
@@ -98,20 +102,27 @@ describe('a turn whose engine died with no end', () => {
   let window: LocalClient | undefined
   const tabs: InTab[] = []
   afterEach(async () => {
+    // Every step runs whatever an earlier one threw, so nothing of a failed test outlives it; the first fault is thrown.
+    const faults: unknown[] = []
+    const step = async (what: () => unknown): Promise<void> => {
+      try { await what() } catch (fault) { faults.push(fault) }
+    }
     // The release files of a subagent loop or a held Stop: an engine killed under them leaves them waiting.
-    if (daemon) for (const name of ['scout.release', 'held-stop.release']) writeFileSync(join(daemon.engineConfig.root, name), 'go')
-    for (const agent of tabs.splice(0)) {
+    const d = daemon
+    if (d) for (const name of ['scout.release', 'held-stop.release']) await step(() => writeFileSync(join(d.engineConfig.root, name), 'go'))
+    for (const agent of tabs.splice(0)) await step(async () => {
       killEngine(agent)
       await closeTab(agent.tab, agent.id)
-    }
-    window?.close()
-    await desk?.close()
-    await daemon?.close()
-    await backend?.close()
+    })
+    await step(() => window?.close())
+    await step(() => desk?.close())
+    await step(() => daemon?.close())
+    await step(() => backend?.close())
     window = undefined
     desk = undefined
     daemon = undefined
     backend = undefined
+    if (faults.length) throw faults[0]
   })
 
   /** A daemon of its own, signed in, a dial that says `needs` and an older one on its desk, and a window. */
@@ -156,10 +167,10 @@ describe('a turn whose engine died with no end', () => {
     if (!existsSync(file)) return 0
     return acrossDays((JSON.parse(readFileSync(file, 'utf8')) as { days: Record<string, Record<string, number>> }).days)[metric] ?? 0
   }
-  /** Once the file says [metric], it says it once: a count comes with its row, and the rows are read first. */
-  const countedOnce = async (d: IsolatedDaemon, metric: string): Promise<void> => {
-    await until(`${metric} in the usage file`, () => counted(d, metric) > 0 || null, COUNTED_MS, 100)
-    expect(counted(d, metric)).toBe(1)
+  /** Once the file says [metric] [times] times, it says no more: a count comes with its row, and the rows are read first. */
+  const countedAs = async (d: IsolatedDaemon, metric: string, times = 1): Promise<void> => {
+    await until(`${metric} in the usage file`, () => counted(d, metric) >= times || null, COUNTED_MS, 100)
+    expect(counted(d, metric)).toBe(times)
   }
   /** No line the devices log of a stop, or of the outside agents they watch, holds any of [names]: an agent's id, a
    *  shell's, a session's (which names its transcript). Other parts of the daemon log a pane's agent id whole (`[agent]
@@ -180,16 +191,16 @@ describe('a turn whose engine died with no end', () => {
   /** Whether the hook for [event] ran for that session since the hook log was [from] long, [times] times. */
   const ran = (d: IsolatedDaemon, engine: Engine, event: string, sessionId: string, times = 1, from = 0): boolean =>
     (d.hookLog().slice(from).match(new RegExp(`${engine} pid=\\d+ ${event}\\S* session=${sessionId} ran`, 'g'))?.length ?? 0) >= times
-  /** The Ctrl-Cs the engine of [pid] took (fakeEngine.mjs notes each in `interrupts`). */
-  const ctrlCs = (d: IsolatedDaemon, pid: number): number => {
+  /** The interrupt keys ([key]: `C-c` or `Escape`) the engine of [pid] took (fakeEngine.mjs notes each in `interrupts`). */
+  const interrupts = (d: IsolatedDaemon, key: string, pid: number): number => {
     const file = join(d.engineConfig.root, 'interrupts')
-    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line === `C-c ${pid}`).length : 0
+    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line === `${key} ${pid}`).length : 0
   }
   /** Ctrl-C twice, as a person quits: the second once the engine took the first, within the second both CLIs allow. */
   const ctrlCTwice = async (d: IsolatedDaemon, pid: number, press: () => Promise<void>): Promise<void> => {
-    const before = ctrlCs(d, pid)
+    const before = interrupts(d, 'C-c', pid)
     await press()
-    await until('the first Ctrl-C taken', () => ctrlCs(d, pid) > before || null, 10_000, 20)
+    await until('the first Ctrl-C taken', () => interrupts(d, 'C-c', pid) > before || null, 10_000, 20)
     await press()
   }
 
@@ -270,28 +281,49 @@ describe('a turn whose engine died with no end', () => {
     await until(`${agent.engine}'s turn to end`, () => ran(d, agent.engine, 'Stop', agent.sessionId) || null, TURN_MS, 50)
   }
   /** Its process gone. */
-  const ended = (agent: InTab): Promise<unknown> => until(`${agent.engine} of ${agent.tab.pid} to end`, () => gone(agent.pid) || null, 30_000, 50)
+  const ended = (engine: Engine, pid: number): Promise<unknown> => until(`${engine} ${pid} to end`, () => gone(pid) || null, 30_000, 50)
   /**
-   * One look of the observed source at the processes, which notes the place each session runs in: an agent that has run
-   * for 30 s has had one, and a test's has not. A Claude Code outside that quits at its prompt makes one a second after its
-   * SessionEnd (devices.ts lookLater), and that look takes it off the dial's list, which tells it happened.
+   * One look of the observed source at the processes, which notes the place each session runs in and judges each one
+   * gone: it looks every 30 s, and once a second after the SessionEnd of a Claude Code outside that quits at its prompt
+   * (devices.ts lookLater). A witness does that, and that look takes it off the dial's list, which tells it happened.
    */
   const looked = async (d: IsolatedDaemon, dial: FakeDial): Promise<void> => {
     const witness = await inTab(d, dial, 'claude', 'witness')
     expect(await listNow(dial)).toContain(witness.id)
     keys(witness, '!exit\r')
-    await ended(witness)
+    await ended('claude', witness.pid)
     await until('a look at the processes', async () => !(await listNow(dial)).includes(witness.id) || null, SEEN_MS, 500)
   }
 
-  it.each(engines)('%s in a Harness pane, SIGKILLed mid-turn: one row Stopped mid-turn on its shell and one ring, the older dial one turn.error, its count; a tap on the row opens the shell and closes the row', async (engine) => {
+  it.each(engines)('%s in a Harness pane: Ctrl-C twice mid-turn, the pane closed mid-turn, and a quit at the prompt after a finished turn ring nothing; a SIGKILL mid-turn rings once on its shell, the older dial one turn.error, its count, and a tap on the row opens the shell and closes the row', async (engine) => {
     const { d, dial, old, window } = await fresh()
-    const pane = await inPane(d, dial, engine, `kill-${engine}`)
-    const { shell, row } = await killedInPane(dial, pane)
+    const twice = await inPane(d, dial, engine, `twice-${engine}`)
+    const closed = await inPane(d, dial, engine, `closed-${engine}`)
+    const quit = await inPane(d, dial, engine, `quit-${engine}`)
+    const control = await inPane(d, dial, engine, `control-${engine}`)
+
+    await holding(twice)
+    const twiceLeft = deleted(twice.agentId)
+    await ctrlCTwice(d, twice.pid, async () => { await d.tmux.run('send-keys', '-t', twice.tmuxPane, 'C-c') })
+    expect(await twiceLeft, 'the pane keeps its shell').toBeTruthy()
+
+    await holding(closed)
+    const closedLeft = deleted(closed.agentId)
+    await d.tmux.run('kill-pane', '-t', closed.tmuxPane)
+    await closedLeft
+
+    await window.turn(quit.agentId, 'a finished turn', TURN_MS)
+    const quitLeft = deleted(quit.agentId)
+    await typed(d, quit.tmuxPane, '!exit')
+    expect(await quitLeft, 'the pane keeps its shell').toBeTruthy()
+
+    const { shell, row } = await killedInPane(dial, control)
     expect(row).toMatchObject({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: shell, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Tim', ring: true })
+    expect(stoppedIds(dial)).toEqual([row.id])
     // The older dial is told of the agent it knew, as one failed turn.
-    await old.next((m) => m.t === 'turn.error' && m.agentId === pane.agentId, SEEN_MS, 'the turn.error')
-    await countedOnce(d, `dial_stopped_${engine}_pane`)
+    await old.next((m) => m.t === 'turn.error' && m.agentId === control.agentId, SEEN_MS, 'the control\'s turn.error')
+    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([control.agentId])
+    await countedAs(d, `dial_stopped_${engine}_pane`)
     expect(madeLines(d)).toEqual([`[device] stopped · ${engine} · pane · rang`])
 
     // The window's tab holds the shell the pane kept, as Desktop's does once the engine left it.
@@ -310,48 +342,20 @@ describe('a turn whose engine died with no end', () => {
     expect(stoppedIds(dial)).toEqual([row.id])
     expect(rings(dial, row.id)).toBe(1)
     expect(stoppedErrors(old)).toHaveLength(1)
-    logHolds(d, pane.agentId, pane.sessionId, shell)
-  })
-
-  it.each(engines)('%s in a Harness pane: Ctrl-C twice mid-turn, the pane closed mid-turn, and a quit at the prompt after a finished turn ring nothing', async (engine) => {
-    const { d, dial, old } = await fresh()
-    const twice = await inPane(d, dial, engine, `twice-${engine}`)
-    const closed = await inPane(d, dial, engine, `closed-${engine}`)
-    const quit = await inPane(d, dial, engine, `quit-${engine}`)
-    const control = await inPane(d, dial, engine, `control-${engine}`)
-
-    await holding(twice)
-    const twiceLeft = deleted(twice.agentId)
-    await ctrlCTwice(d, twice.pid, async () => { await d.tmux.run('send-keys', '-t', twice.tmuxPane, 'C-c') })
-    expect(await twiceLeft, 'the pane keeps its shell').toBeTruthy()
-
-    await holding(closed)
-    const closedLeft = deleted(closed.agentId)
-    await d.tmux.run('kill-pane', '-t', closed.tmuxPane)
-    await closedLeft
-
-    await window!.turn(quit.agentId, 'a finished turn', TURN_MS)
-    const quitLeft = deleted(quit.agentId)
-    await typed(d, quit.tmuxPane, '!exit')
-    expect(await quitLeft, 'the pane keeps its shell').toBeTruthy()
-
-    const { shell, row } = await killedInPane(dial, control)
-    expect(stoppedIds(dial)).toEqual([row.id])
-    await old.next((m) => m.t === 'turn.error' && m.agentId === control.agentId, SEEN_MS, 'the control\'s turn.error')
-    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([control.agentId])
-    await countedOnce(d, `dial_stopped_${engine}_pane`)
-    expect(madeLines(d)).toEqual([`[device] stopped · ${engine} · pane · rang`])
     logHolds(d, ...[twice, closed, quit, control].flatMap((pane) => [pane.agentId, pane.sessionId]), shell)
-  })
+  }, 240_000)
 
   // The held end (the leader's Q1 b): an end read and held for its Stop is the turn's end. Claude Code only: Codex runs no
   // subagent hook, and writes its end after its Stop, so a held Codex Stop leaves its turn unread and open. A foreground
   // subagent has no directive (`!spawn` is background only): the state it leaves, a turn open with its end unread, is the
-  // `!hold` kill above. A SIGTERM with the pane alive is a stop as a SIGKILL is (Q2 a); it is the control here.
-  it('claude in a Harness pane after a finished turn: a quit while its background subagent runs past the lead\'s Stop, and a SIGKILL while its end waits for its Stop, ring nothing; a SIGTERM mid-turn rings once, as a SIGKILL', async () => {
+  // `!hold` kill. The window's Open of an archived conversation is `agent_resume`: the resumed engine reads the stopped
+  // turn's open start in its transcript, and a quit at its prompt before any new prompt ends no turn of its own. A SIGTERM
+  // with the pane alive is a stop as a SIGKILL is (Q2 a); it is the control here.
+  it('claude in a Harness pane: a quit while its background subagent runs past the lead\'s Stop, a SIGKILL while its end waits for its Stop, and a quit at the prompt of a conversation opened again after its stop ring nothing; a SIGKILL mid-turn and a SIGTERM mid-turn ring once each', async () => {
     const { d, dial, old } = await fresh()
     const spawned = await inPane(d, dial, 'claude', 'spawn')
     const held = await inPane(d, dial, 'claude', 'held')
+    const reopened = await inPane(d, dial, 'claude', 'reopened')
     const control = await inPane(d, dial, 'claude', 'sigterm')
     // Its turns then end by hook, as hookStatus.e2e.ts's setUp has them.
     for (const pane of [spawned, held]) await window!.turn(pane.agentId, 'a first plain turn', TURN_MS)
@@ -374,76 +378,40 @@ describe('a turn whose engine died with no end', () => {
     process.kill(held.pid, 'SIGKILL')
     expect(await heldLeft, 'the pane keeps its shell').toBeTruthy()
 
-    const { shell, row } = await killedInPane(dial, control, 'SIGTERM')
-    expect(row).toMatchObject({ agentId: shell, engine: 'claude', text: STOPPED_LINE, kind: 'pane', ring: true })
-    expect(stoppedIds(dial)).toEqual([row.id])
-    expect(rings(dial, row.id)).toBe(1)
-    await old.next((m) => m.t === 'turn.error' && m.agentId === control.agentId, SEEN_MS, 'the control\'s turn.error')
-    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([control.agentId])
-    await countedOnce(d, 'dial_stopped_claude_pane')
-    expect(madeLines(d)).toEqual(['[device] stopped · claude · pane · rang'])
-    writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
-    writeFileSync(join(d.engineConfig.root, 'held-stop.release'), 'go')
-    logHolds(d, ...[spawned, held, control].flatMap((pane) => [pane.agentId, pane.sessionId]), shell)
-  })
-
-  // The window's Open of an archived conversation is `agent_resume`. The resumed engine reads the stopped turn's open start
-  // in its transcript, and a quit at its prompt before any new prompt ends no turn of its own.
-  it('claude in a Harness pane, SIGKILLed mid-turn, opened again and quit at its prompt before any prompt: no second row and no second ring', async () => {
-    const { d, dial, old } = await fresh()
-    const pane = await inPane(d, dial, 'claude', 'reopened')
-    const control = await inPane(d, dial, 'claude', 'reopened-control')
-    const first = await killedInPane(dial, pane)
-
+    const first = await killedInPane(dial, reopened)
+    expect(stoppedIds(dial)).toEqual([first.row.id])
     const from = d.hookLog().length
-    const at = dial.messages.length
-    const opened = await window!.request('agent_resume', { agentId: pane.agentId }, 90_000)
+    const opened = await window!.request('agent_resume', { agentId: reopened.agentId }, 90_000)
     expect(opened.error, JSON.stringify(opened)).toBeUndefined()
     const back = await until('the conversation open again', async () => {
       const { agents } = await window!.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
-      const found = agents.find((agent) => agent.id === pane.agentId)
-      return found?.status === 'active' && found.sessionId === pane.sessionId && found.tmuxPane ? found : null
+      const found = agents.find((agent) => agent.id === reopened.agentId)
+      return found?.status === 'active' && found.sessionId === reopened.sessionId && found.tmuxPane ? found : null
     }, SEEN_MS, 500)
-    await enginePid(d, 'claude', pane.sessionId, from, 'resume')
-    await listed(dial, pane.agentId, at)
-    const left = deleted(pane.agentId)
+    await enginePid(d, 'claude', reopened.sessionId, from, 'resume')
+    // The devices know it again, as the dial's list asked for now says. No push need come: when the list without it was
+    // not sent before it came back (cableSession.ts holds pushes back), the list the dial holds names it already.
+    await until('the conversation listed again', async () => (await listNow(dial)).includes(reopened.agentId) || null, SEEN_MS, 500)
+    const left = deleted(reopened.agentId)
     await typed(d, String(back.tmuxPane), '!exit')
     const again = await left
 
-    const { shell, row } = await killedInPane(dial, control)
+    const { shell, row } = await killedInPane(dial, control, 'SIGTERM')
+    expect(row).toMatchObject({ agentId: shell, engine: 'claude', text: STOPPED_LINE, kind: 'pane', ring: true })
     expect(stoppedIds(dial)).toEqual([first.row.id, row.id])
     expect(rings(dial, first.row.id)).toBe(1)
-    await old.next((m) => m.t === 'turn.error' && m.agentId === control.agentId, SEEN_MS, 'the control\'s turn.error')
-    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([pane.agentId, control.agentId])
-    expect(madeLines(d)).toHaveLength(2)
-    logHolds(d, pane.agentId, pane.sessionId, control.agentId, control.sessionId, first.shell, shell, ...(again ? [again] : []))
-  })
-
-  it.each(engines)('%s outside, in a terminal tab under its shell, SIGKILLed mid-turn: one row on its agent within the tick and one ring, the older dial one turn.error, its count; the row closes when the tab\'s shell goes', async (engine) => {
-    const { d, dial, old } = await fresh()
-    const agent = await inTab(d, dial, engine, `outside-${engine}`)
-    await underWay(d, agent)
-    await looked(d, dial)
-
-    // Codex's native child: its npm launcher ends with it, and the shell above holds the tab.
-    process.kill(agent.pid, 'SIGKILL')
-    const row = await stoppedRow(dial, agent.id, TICK_BOUND_MS)
-    expect(row).toMatchObject({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: agent.id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Ghostty', ring: true })
-    await old.next((m) => m.t === 'turn.error' && m.agentId === agent.id, SEEN_MS, 'the turn.error')
-    await countedOnce(d, `dial_stopped_${engine}_outside`)
-    expect(madeLines(d)).toEqual([`[device] stopped · ${engine} · outside · rang`])
-
-    const at = dial.messages.length
-    await closeTab(agent.tab, agent.id)
-    await rowGone(dial, row.id, at, TICK_BOUND_MS)
-    await until('the close in the daemon\'s log', () => d.log().includes('[device] stopped · closed · place') || null, 30_000, 50)
-    expect(stoppedIds(dial)).toEqual([row.id])
     expect(rings(dial, row.id)).toBe(1)
-    expect(stoppedErrors(old)).toHaveLength(1)
-    logHolds(d, agent.id, agent.sessionId)
+    await old.next((m) => m.t === 'turn.error' && m.agentId === control.agentId, SEEN_MS, 'the control\'s turn.error')
+    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([reopened.agentId, control.agentId])
+    await countedAs(d, 'dial_stopped_claude_pane', 2)
+    expect(madeLines(d)).toEqual(['[device] stopped · claude · pane · rang', '[device] stopped · claude · pane · rang'])
+    writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
+    writeFileSync(join(d.engineConfig.root, 'held-stop.release'), 'go')
+    logHolds(d, ...[spawned, held, reopened, control].flatMap((pane) => [pane.agentId, pane.sessionId]), first.shell, shell,
+      ...(again ? [again] : []))
   }, 240_000)
 
-  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, and (Claude Code) a quit while its background subagent runs ring nothing', async (engine) => {
+  it.each(engines)('%s outside, in a terminal tab under its shell: Ctrl-C twice mid-turn, the tab closed mid-turn, a quit at the prompt, and (Claude Code) a SIGKILL while its background subagent runs ring nothing; a SIGKILL mid-turn rings once on its agent, the older dial one turn.error, its count, and the row closes when the tab\'s shell goes', async (engine) => {
     const { d, dial, old } = await fresh()
     const twice = await inTab(d, dial, engine, `twice-${engine}`)
     const closed = await inTab(d, dial, engine, `closed-${engine}`)
@@ -461,25 +429,37 @@ describe('a turn whose engine died with no end', () => {
     await looked(d, dial)
 
     await ctrlCTwice(d, twice.pid, async () => keys(twice, '\x03'))
-    await ended(twice)
+    await ended(engine, twice.pid)
     // The tab gone at once, its shell and its engine with it: Codex's native child too, which its launcher's end leaves.
     killTab(closed.tab)
     killEngine(closed)
-    await ended(closed)
+    await ended(engine, closed.pid)
     keys(quit, '!exit\r')
-    await ended(quit)
+    await ended(engine, quit.pid)
     if (spawned) {
-      keys(spawned, '!exit\r')
-      await ended(spawned)
+      // Its turn's end heard, the engine dies with its shell alive while its subagent runs.
+      process.kill(spawned.pid, 'SIGKILL')
+      await ended(engine, spawned.pid)
     }
 
     process.kill(control.pid, 'SIGKILL')
-    const row = await stoppedRow(dial, control.id, TICK_BOUND_MS)
+    await looked(d, dial)
+    const row = await stoppedRow(dial, control.id)
+    expect(row).toMatchObject({ id: expect.stringMatching(STOPPED_ROW_ID), agentId: control.id, engine, text: STOPPED_LINE, kind: 'pane', act: '', where: 'Ghostty', ring: true })
     expect(stoppedIds(dial)).toEqual([row.id])
     await old.next((m) => m.t === 'turn.error' && m.agentId === control.id, SEEN_MS, 'the control\'s turn.error')
     expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([control.id])
-    await countedOnce(d, `dial_stopped_${engine}_outside`)
+    await countedAs(d, `dial_stopped_${engine}_outside`)
     expect(madeLines(d)).toEqual([`[device] stopped · ${engine} · outside · rang`])
+
+    const at = dial.messages.length
+    await closeTab(control.tab, control.id)
+    await looked(d, dial)
+    await rowGone(dial, row.id, at)
+    await until('the close in the daemon\'s log', () => d.log().includes('[device] stopped · closed · place') || null, 30_000, 50)
+    expect(stoppedIds(dial)).toEqual([row.id])
+    expect(rings(dial, row.id)).toBe(1)
+    expect(stoppedErrors(old)).toHaveLength(1)
     writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
     logHolds(d, ...[twice, closed, quit, control, ...(spawned ? [spawned] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
   }, 240_000)
