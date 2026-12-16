@@ -49,7 +49,7 @@ static void test_line(void)
     char line[MAX_BEAT_LINE];
     const max_vitals_t v = {
         .up_s = 13, .heap_kb = 312, .heap_min_kb = 300, .psram_kb = 31000, .psram_min_kb = 30900,
-        .touch_addr = 0x14, .session = true,
+        .touch_addr = 0x14, .touch_reads = 90210, .touch_read_timeouts = 3, .touch_read_max_ms = 5, .session = true,
         .seq_gaps = 0, .corrupt = 2, .discarded = 17, .isr_rx = 123456, .ring_drop = 0,
         .talk = 3, .sent = 2, .cancel = 1, .silent = 1, .vfail = 4, .ppa = true, .ppa_cpu = 5,
         .dropped_logs = 6, .touch_send_max_us = 40, .render_send_max_us = 200000, .voice_send_max_us = 1200,
@@ -63,6 +63,9 @@ static void test_line(void)
     CHECK(max_beat_sends(&v, line, sizeof line));
     CHECK(strcmp(line, "sends touch_send_max_us=40 render_send_max_us=200000 voice_send_max_us=1200 "
                        "tx_send_max_us=100000") == 0);
+    // The touch reads on theirs (#5471).
+    CHECK(max_beat_reads(&v, line, sizeof line));
+    CHECK(strcmp(line, "reads touch_reads=90210 touch_read_timeouts=3 touch_read_max_ms=5") == 0);
 
     // Frames count from boot, the maxima from the last line; no touch controller, no session, and the CPU turns.
     max_vitals_t none = v;
@@ -109,7 +112,8 @@ static void test_longest(void)
     max_beat_t b = {.frames = UINT32_MAX, .raster_max_us = UINT32_MAX, .frame_max_us = UINT32_MAX};
     const max_vitals_t v = {
         .up_s = UINT32_MAX, .heap_kb = UINT32_MAX, .heap_min_kb = UINT32_MAX, .psram_kb = UINT32_MAX,
-        .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .session = true, .seq_gaps = UINT32_MAX,
+        .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .touch_reads = UINT32_MAX, .touch_read_timeouts = UINT32_MAX,
+        .touch_read_max_ms = UINT32_MAX, .session = true, .seq_gaps = UINT32_MAX,
         .corrupt = UINT32_MAX, .discarded = UINT32_MAX, .isr_rx = UINT32_MAX, .ring_drop = UINT32_MAX,
         .talk = UINT32_MAX, .sent = UINT32_MAX, .cancel = UINT32_MAX, .silent = UINT32_MAX, .vfail = UINT32_MAX,
         .ppa = true, .ppa_cpu = UINT32_MAX, .dropped_logs = UINT32_MAX, .touch_send_max_us = UINT32_MAX,
@@ -125,6 +129,9 @@ static void test_longest(void)
     CHECK(strlen(line) < MAX_BEAT_LINE && LOG_PREFIX_MAX + strlen(line) < CABLE_LOG_LINE_MAX);
     CHECK(max_beat_sends(&v, line, sizeof line));
     CHECK(strstr(line, " voice_send_max_us=4294967295 tx_send_max_us=4294967295") != NULL);
+    CHECK(strlen(line) < MAX_BEAT_LINE && LOG_PREFIX_MAX + strlen(line) < CABLE_LOG_LINE_MAX);
+    CHECK(max_beat_reads(&v, line, sizeof line));
+    CHECK(strcmp(line, "reads touch_reads=4294967295 touch_read_timeouts=4294967295 touch_read_max_ms=4294967295") == 0);
     CHECK(strlen(line) < MAX_BEAT_LINE && LOG_PREFIX_MAX + strlen(line) < CABLE_LOG_LINE_MAX);
     CHECK(MAX_BEAT_LINE + LOG_PREFIX_MAX <= CABLE_LOG_LINE_MAX);   // no line the buffer holds can pass the cut
 }

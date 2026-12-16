@@ -57,3 +57,11 @@ bool max_beat_sends(const max_vitals_t *v, char *out, size_t cap)
                            v->touch_send_max_us, v->render_send_max_us, v->voice_send_max_us, v->tx_send_max_us);
     return n >= 0 && (size_t)n < cap;
 }
+
+bool max_beat_reads(const max_vitals_t *v, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap,
+                           "reads touch_reads=%" PRIu32 " touch_read_timeouts=%" PRIu32 " touch_read_max_ms=%" PRIu32,
+                           v->touch_reads, v->touch_read_timeouts, v->touch_read_max_ms);
+    return n >= 0 && (size_t)n < cap;
+}

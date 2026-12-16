@@ -184,6 +184,17 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_
 # line, on a fake register file.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
 "$out/test_axp2101"
+# gt911.c (#5471): the touch report read with every transfer bounded, for the Pro and the Max.
+cc "${cc_flags[@]}" -o "$out/test_gt911" "$here/test_gt911.c" "$fw/main/display/gt911.c"
+"$out/test_gt911"
+# touch_health.c (#5471): the reads counted, and a stuck bus logged once with its count.
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_touch_health" "$here/test_touch_health.c" \
+   "$fw/main/display/touch_health.c"
+"$out/test_touch_health"
+# touch_gt911.c (#5471): every open, a reopen after a stuck bus too, redoes the INT strap: the GT911 is at 0x5D.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
+   "$fw/main/display/touch_gt911.c"
+"$out/test_touch_open"
 # beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges) against the spec's sine, block by block.
 cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c" -lm
 "$out/test_beep_tone"

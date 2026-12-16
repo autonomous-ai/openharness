@@ -10,9 +10,8 @@
  * not come up at all. The symptom is a touch controller that "is not on the bus", which sends you
  * looking at wiring that is fine.
  *
- * Because this is done by hand, the driver is then told GPIO_NUM_NC for its own reset pin. Given the
- * real pin it would pulse it again on open, with INT already switched to an input, and undo exactly the
- * choice made here.
+ * Every open runs it, a reopen after a stuck bus too (#5471): a chip that browned out with INT floating would
+ * otherwise answer at its backup address. Nothing else pulses the reset pin: gt911_read reads the chip.
  */
 #include "touch.h"
 
@@ -20,7 +19,6 @@
 #include "board_pins.h"
 
 #include "driver/gpio.h"
-#include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -57,59 +55,46 @@ static void reset_into_primary_address(void)
     gpio_config(&in);
 }
 
-bool touch_ctrl_open(esp_lcd_panel_io_handle_t *out_io, esp_lcd_touch_handle_t *out_tp)
+bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, bool quiet)
 {
     reset_into_primary_address();
 
     i2c_master_bus_handle_t bus = board_i2c_get();
     if (!bus) {
-        ESP_LOGW(TAG, "shared i2c bus unavailable — touch disabled");
+        if (!quiet) ESP_LOGW(TAG, "shared i2c bus unavailable — touch disabled");
         return false;
     }
 
     /* Which address answered is a FACT ABOUT THE BOARD, not a preference: the strap above should make it
      * 0x5D every time, so a board that answers on 0x14 means the sequence did not take and is worth a
      * line in the log rather than a silent fallback. */
-    esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
-    io_cfg.scl_speed_hz = BSP_I2C_FREQ_HZ;
+    uint16_t addr = BSP_TOUCH_ADDR;
     if (i2c_master_probe(bus, BSP_TOUCH_ADDR, 50) != ESP_OK) {
         if (i2c_master_probe(bus, BSP_TOUCH_ADDR_ALT, 50) != ESP_OK) {
-            ESP_LOGW(TAG, "GT911 answered at neither 0x%02X nor 0x%02X — check the reset order",
-                     BSP_TOUCH_ADDR, BSP_TOUCH_ADDR_ALT);
+            if (!quiet) ESP_LOGW(TAG, "GT911 answered at neither 0x%02X nor 0x%02X — check the reset order",
+                                 BSP_TOUCH_ADDR, BSP_TOUCH_ADDR_ALT);
             return false;
         }
         ESP_LOGW(TAG, "GT911 came up at its backup address 0x%02X — the INT strap did not take",
                  BSP_TOUCH_ADDR_ALT);
-        io_cfg.dev_addr = BSP_TOUCH_ADDR_ALT;
+        addr = BSP_TOUCH_ADDR_ALT;
     }
 
-    esp_lcd_panel_io_handle_t io = NULL;
-    if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) != ESP_OK) {
-        ESP_LOGW(TAG, "touch panel io failed — touch disabled");
-        return false;
-    }
-
-    const esp_lcd_touch_config_t cfg = {
-        .x_max = BSP_LCD_H_RES,
-        .y_max = BSP_LCD_V_RES,
-        /* Both NC on purpose. Reset is done above and must not be repeated; the interrupt pin is read by
-         * polling — an ISR buys nothing at 30 Hz.
-         *
-         * No mirror and no swap: confirmed on the glass, a touch on the top-left corner mark puts the
-         * cursor on the top-left corner. */
-        .rst_gpio_num = GPIO_NUM_NC,
-        .int_gpio_num = GPIO_NUM_NC,
-        .flags = { .swap_xy = 0, .mirror_x = 0, .mirror_y = 0 },
+    /* Read by gt911_read, every transfer bounded (#5471). Its points are the glass's as they are: confirmed on the
+     * glass, a touch on the top-left corner mark puts the cursor on the top-left corner, with no mirror and no swap.
+     * The interrupt pin is read by polling. */
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = BSP_I2C_FREQ_HZ,
     };
-    esp_lcd_touch_handle_t tp = NULL;
-    if (esp_lcd_touch_new_i2c_gt911(io, &cfg, &tp) != ESP_OK) {
-        ESP_LOGW(TAG, "GT911 init failed — touch disabled");
-        esp_lcd_panel_io_del(io);
+    i2c_master_dev_handle_t dev = NULL;
+    if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) {
+        if (!quiet) ESP_LOGW(TAG, "GT911 could not be added to the bus — touch disabled");
         return false;
     }
 
-    ESP_LOGI(TAG, "GT911 @ 0x%02X · %dx%d", io_cfg.dev_addr, BSP_LCD_H_RES, BSP_LCD_V_RES);
-    *out_io = io;
-    *out_tp = tp;
+    ESP_LOGI(TAG, "GT911 @ 0x%02X · %dx%d", addr, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    *out_dev = dev;
     return true;
 }

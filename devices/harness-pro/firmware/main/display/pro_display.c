@@ -3,9 +3,12 @@
 #include <assert.h>
 #include <string.h>
 
+#include "board_i2c.h"
 #include "board_pins.h"
+#include "gt911.h"
 #include "pro_panel_bus.h"
 #include "touch.h"
+#include "touch_health.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -32,9 +35,11 @@ static SemaphoreHandle_t      s_dma_done;
 static uint16_t              *s_strip[2];
 static bool                   s_in_flight;
 
-static esp_lcd_panel_io_handle_t s_touch_io;
-static esp_lcd_touch_handle_t    s_touch;
-static int64_t                   s_touch_retry_at;
+static i2c_master_dev_handle_t s_touch;
+static gt911_points_t          s_touch_points;
+static int64_t                 s_touch_retry_at;
+// Closed for failed reads: the next open clears the bus first (#5471).
+static bool                    s_touch_failed;
 
 /* on_color_trans_done, not on_refresh_done: it reports that the pixels asked for by draw_bitmap have
  * landed in the framebuffer, which is what a copying push waits for. */
@@ -62,9 +67,9 @@ void pro_display_init(void)
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, NULL));
     pro_backlight_set(255);
 
-    if (!touch_ctrl_open(&s_touch_io, &s_touch)) {
+    if (!touch_ctrl_open(&s_touch, false)) {
         s_touch = NULL;
-        s_touch_retry_at = esp_timer_get_time() + 5000000;
+        s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
         ESP_LOGW(TAG, "touch not up; pro_touch_read() will retry");
     }
     ESP_LOGI(TAG, "%dx%d glass up", PRO_DISPLAY_PX, PRO_DISPLAY_PX);
@@ -91,43 +96,50 @@ void pro_panel_wait(void)
     s_in_flight = false;
 }
 
-/* The GT911 is polled, not interrupt driven. After this many failed reads in a row the controller is closed and
- * reopened: a wedged one does not recover by itself. */
-#define TOUCH_ERRORS_MAX 8
-
+/* The GT911 is polled, not interrupt driven. After TOUCH_STUCK_AFTER failed reads in a row the controller is closed
+ * and reopened, soon once and then every 5 s until a read works (touch_health_reopen_us): a wedged one does not
+ * recover by itself. The reopen first clears the bus (IDF's nine-clock clear, which
+ * frees a device holding SDA, #5471), then redoes the strap, whose reset pulse frees a GT911 holding it. The bus
+ * clear takes no bus lock and may cut a codec's transfer in flight, which that driver answers as a failed one; it runs
+ * only once the bus already fails, at the reopen's cadence. */
 pro_touch_sample_t pro_touch_poll(int *x, int *y)
 {
     static unsigned errors;
     if (!s_touch) {
         if (esp_timer_get_time() < s_touch_retry_at) return PRO_TOUCH_NONE;
-        s_touch_retry_at = esp_timer_get_time() + 5000000;
-        if (!touch_ctrl_open(&s_touch_io, &s_touch)) {
+        s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
+        touch_health_stats_t health;
+        touch_health_stats(&health);
+        if (s_touch_failed) i2c_master_bus_reset(board_i2c_get());
+        if (!touch_ctrl_open(&s_touch, health.stuck)) {
             s_touch = NULL;
             return PRO_TOUCH_NONE;
         }
+        s_touch_points.count = 0;
         errors = 0;
     }
-    if (esp_lcd_touch_read_data(s_touch) != ESP_OK) {
-        if (++errors >= TOUCH_ERRORS_MAX) {
-            esp_lcd_touch_del(s_touch);
+    const int64_t start = esp_timer_get_time();
+    const esp_err_t err = gt911_read(s_touch, &s_touch_points);
+    const int64_t end = esp_timer_get_time();
+    touch_health_read(err, (uint32_t)((end - start) / 1000), (uint32_t)(end / 1000));
+    if (err != ESP_OK) {
+        if (++errors >= TOUCH_STUCK_AFTER) {
+            i2c_master_bus_rm_device(s_touch);
             s_touch = NULL;
-            esp_lcd_panel_io_del(s_touch_io);
-            s_touch_io = NULL;
-            s_touch_retry_at = esp_timer_get_time() + 100000;
+            s_touch_retry_at = esp_timer_get_time() + touch_health_reopen_us(s_touch_failed);
+            s_touch_failed = true;
             errors = 0;
         }
         return PRO_TOUCH_ERROR;
     }
     errors = 0;
-    esp_lcd_touch_point_data_t data[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = {0};
-    uint8_t count = 0;
+    s_touch_failed = false;
     /* Read every contact the GT911 reports but accept only a single finger: extra fingers must cancel,
      * never be truncated into a tap. */
-    if (esp_lcd_touch_get_data(s_touch, data, &count, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)
-        return PRO_TOUCH_ERROR;
+    const uint8_t count = s_touch_points.count;
     if (count == 0) return PRO_TOUCH_NONE;
     if (count != 1) return PRO_TOUCH_BAD;
-    int tx = data[0].x, ty = data[0].y;
+    int tx = s_touch_points.x[0], ty = s_touch_points.y[0];
     if (tx < 0 || ty < 0 || tx >= PRO_DISPLAY_PX || ty >= PRO_DISPLAY_PX) return PRO_TOUCH_BAD;
     if (x) *x = tx;
     if (y) *y = ty;

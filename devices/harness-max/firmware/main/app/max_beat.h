@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     uint32_t up_s, heap_kb, heap_min_kb, psram_kb, psram_min_kb;
     int touch_addr;                                             // < 0: no touch controller
+    uint32_t touch_reads, touch_read_timeouts, touch_read_max_ms;   // touch_health_stats() (#5471)
     bool session;                                               // pro_cable_connected()
     uint32_t seq_gaps, corrupt, discarded, isr_rx, ring_drop;   // pro_cable_seq_gaps(), cable_link_stats()
     // Talks from boot: started, sent, cancelled (✕ or a tap before the mic opened), cut by the 10 s silence rule, and
@@ -42,3 +43,5 @@ bool max_beat_due(max_beat_t *b, uint32_t now_ms);
 bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap);
 // The `sends ...` line logged beside it (#5475): the send times, on their own so neither line passes the cable's cut.
 bool max_beat_sends(const max_vitals_t *v, char *out, size_t cap);
+// The `reads ...` line beside them (#5471): the touch reads, on their own for the same reason.
+bool max_beat_reads(const max_vitals_t *v, char *out, size_t cap);

@@ -21,6 +21,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
 #include "pod/pod_wake.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
@@ -1192,6 +1193,9 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     last = now;
     pro_touch_stats_t touch;
     pro_touch_stats(&touch);
+    touch_health_watch(now);
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
     const cable_link_stats_t link = cable_link_stats();
     uint32_t send_max_us[CABLE_SENDERS];   // the longest send call per task since the last line (#5475)
     cable_link_sender_max_take(send_max_us);
@@ -1215,6 +1219,8 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)send_max_us[CABLE_SENDER_TOUCH], (unsigned long)send_max_us[CABLE_SENDER_RENDER],
              (unsigned long)send_max_us[CABLE_SENDER_BUTTON], (unsigned long)send_max_us[CABLE_SENDER_VOICE],
              (unsigned long)send_max_us[CABLE_SENDER_TX]);
+    ESP_LOGI(TAG, "reads touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu", (unsigned long)reads.reads,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms);   // #5471, on its own for the same reason
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks

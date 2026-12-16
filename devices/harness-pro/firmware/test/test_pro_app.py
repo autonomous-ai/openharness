@@ -3934,7 +3934,8 @@ def widest(fmt, flags=" TOUCH-DEAD asleep"):
 
 def test_heartbeat_lines_fit():
     """#5475: the send times go on their own `sends` line beside `alive`, which keeps its width from before them (584 at its
-    widest), and the `sends` line fits the cable's cut of a log line (cable_link.h) with the log's prefix."""
+    widest), and the `sends` line fits the cable's cut of a log line (cable_link.h) with the log's prefix. #5471: the
+    touch reads on their own `reads` line, which fits the cut too."""
     app = (APP / "pro_app.c").read_text()
     cut = int(re.search(r"#define CABLE_LOG_LINE_MAX (\d+)", (MAIN / "cable" / "cable_link.h").read_text()).group(1))
     prefix = len("I (4294967295) pro: ")
@@ -3944,6 +3945,12 @@ def test_heartbeat_lines_fit():
     assert sends and prefix + widest(sends.group(1)) < cut, "the sends line is missing or passes the cable's cut"
     for task in ("touch", "render", "button", "voice", "tx"):
         assert f" {task}_send_max_us=%lu" in sends.group(1), f"the sends line has no {task} time"
+    # #5471: the touch reads go on their own `reads` line in the same way.
+    reads = re.search(r'ESP_LOGI\(TAG, "(reads [^"]*)"', app)
+    assert "touch_read" not in alive, "the touch reads are on the alive line"
+    assert reads and prefix + widest(reads.group(1)) < cut, "the reads line is missing or passes the cable's cut"
+    for field in ("touch_reads", "touch_read_timeouts", "touch_read_max_ms"):
+        assert f" {field}=%lu" in reads.group(1), f"the reads line has no {field}"
 
 
 test_heartbeat_lines_fit()
@@ -3965,7 +3972,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
     source = directory / "pro_app_test.c"
     source.write_text(code)
     modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c", DISP / "scroll.c",
-                                         DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
+                                         DISP / "touch_health.c", DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
     for label, extra in (("upright", []),):
         # The callbacks run on the cable_link task's 12 KB stack, the touch task's contact path on 10 KB: no frame of
         # pro_app.c, pro_touch.c or the glue may pass 1 KB.
