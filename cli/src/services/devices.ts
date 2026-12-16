@@ -4744,7 +4744,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The window looked at a harness: the dial's drawer row for it is stale.
     seen: (agentId, readToken) => part.call('dial', () => {
       failureOpened(agentId)
-      stoppedGone(agentId, 'opened')
       return cable.agentSeen(agentId, readToken)
     }),
     // Addressed to one device by the fleet's id: a preference belongs to the glass it was set on. Nothing is

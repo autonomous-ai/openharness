@@ -13292,14 +13292,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(Object.keys(await counted(port)).filter((name) => name.startsWith('dial_wait_'))).toEqual([])
       })
 
-      it('the window\'s look at the shell closes it as opened', () => {
-        const { port } = devices({ core: exited('claude') })
-        port.card(stoppedIn())
-        port.seen('t1', 'tok')
-        expect(rows()).toEqual([])
-        expect(stoppedLines()).toEqual(['[device] stopped · claude · pane · quiet', '[device] stopped · closed · opened'])
-      })
-
       it('✕ closes it as ignored, on every dial, and counts dial_needs_ignored_pane', async () => {
         const { port } = devices({ core: exited('claude') })
         port.swarms(null)
@@ -13348,7 +13340,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('no log line holds an id', () => {
         const { port } = devices({ core: exited('codex') })
         port.card(stoppedIn())
-        port.seen('t1', 'tok')
+        host().needsIgnore(rows()[0].id, 'pane')
         for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place|kept)|pane · engine unknown)$/)
         expect(stoppedLines()).toHaveLength(2)
       })
