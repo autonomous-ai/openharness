@@ -24882,6 +24882,21 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, ...F })
       })
 
+      // The person with a Harness agent at its ring is its tile on the window in front, the quota row's ring as the error
+      // card's, however long ago its turn began.
+      it('a Codex pane\'s usage limit, its tile on the window in front 2 min into its turn, then its next turn at 3 s: no clear', async () => {
+        const { port } = await paneTurn({ core: codexPane() })
+        ;(seen.cable as unknown as { needs: boolean }).needs = true
+        port.desk(['h1'], true)
+        await vi.advanceTimersByTimeAsync(120_001)
+        port.card(failed(USAGE))
+        expect(logs).toContain('[device] quota · codex · usage · rang')
+        port.desk([], true)
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.card(turnStart())
+        expect(await rings(port)).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, ...F })
+      })
+
       it('a Codex pane\'s usage limit the notify limits made quiet rang nothing', async () => {
         const { port, listener } = withNotices({ core: codexPane(), now: () => Date.now() })
         await attach(port)
