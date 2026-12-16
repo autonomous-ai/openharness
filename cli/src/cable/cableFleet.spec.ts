@@ -361,6 +361,24 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
+  // A Pro that reboots with its port open greets with the same mac and fw, as a keepalive would: its ask for the machines
+  // is what says it rebooted, and lit its glass.
+  it('a Pro that reboots with its port open after a lock sleeps again as it asks for the machines', async () => {
+    await twoDials(async ({ f, glass, said }) => {
+      await f.fleet.sleep()
+      const [pro] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
+      // It asks once it has read the welcome off the wire: a turn of the event loop, which this port, written at once,
+      // does not take by itself.
+      await new Promise(resolve => setImmediate(resolve))
+      expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
+      pro.say({ t: 'machines.list' })
+      await vi.waitFor(() => expect(pro.sent.filter(m => m.t === 'sleep')).toHaveLength(2))
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted [usb AA:01]'])
+    })
+  })
+
   /** The fleet is told `before` with no dial up, then two dials greet: the first with `says`, the second with nothing. */
   async function greetAfter(before: (fleet: InstanceType<typeof CableFleet>) => Promise<void>, says: Record<string, unknown>) {
     const f = fixture()
