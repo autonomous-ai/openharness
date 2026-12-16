@@ -159,6 +159,42 @@ describe('questions', () => {
     expect(asking.openQuestions.get('s1')).toBe(frame)
   })
 
+  // A question the agent asks while its turn goes on (#5520): every client shows it as a question with its own options,
+  // but the agent waits on no answer to go on, so no message of the person's is held behind it.
+  it('shows a queued question as a question with its own options, flagged queued, holding no message behind it (#5520)', async () => {
+    const { deps, asking } = setup()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const remember = vi.spyOn(asking.questions, 'remember')
+    const heard = vi.fn()
+    asking.hearQuestions(heard)
+    const shaped = [{ key: 'Ship it today?', q: 'Ship it today?', options: ['Yes', 'No'], multi: false }]
+    given(asking.questionWatcher).onQuestion('s1', 'qu_1', shaped, { permission: false, dialog: 'Ship it today?', queued: true })
+    const asked = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1',
+      payload: { requestId: 'qu_1', questions: shaped, notification: { id: 'qu_1', kind: 'needsYou' }, queued: true } }
+    expect(vi.mocked(deps.clients.sendCommander).mock.calls).toEqual([[waiting('s1', 'a1')], [asked]])
+    expect(vi.mocked(deps.clients.sendLocal).mock.calls).toEqual([[asked]])
+    expect(vi.mocked(deps.clients.sendRemote).mock.calls).toEqual([[asked]])
+    expect(asking.pendingQuestion('s1')).toBeNull()
+    expect(asking.monitorActivity('s1')).toBe('needsInput')
+    expect(asking.openQuestionFrames()).toEqual([asked])
+    expect(remember).toHaveBeenCalledWith('qu_1', 's1')
+    expect(heard).toHaveBeenCalledWith('asked', 's1', 'qu_1')
+    expect(deps.deviceInput.setUserAction).toHaveBeenCalledWith('a1', true)
+    expect(log.mock.calls.at(-1)?.[0]).toMatch(/\[question\] .* asking the user · queued question 14 chars · req=qu_1$/)
+    // An answer that names only the request goes to the agent that asked it.
+    await asking.answer({ requestId: 'qu_1', answers: { 'Ship it today?': 'Yes' } })
+    expect(deps.acquireTerminalControl).toHaveBeenCalledWith('a1', { forAnswer: true })
+  })
+
+  it('a stopping question still holds a message behind it', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1234)
+    const { deps, asking } = setup()
+    const shaped = [{ key: 'Ship it today?', q: 'Ship it today?', options: ['Yes', 'No'], multi: false }]
+    given(asking.questionWatcher).onQuestion('s1', 'q_1', shaped, { permission: false, dialog: 'Ship it today?' })
+    expect(asking.pendingQuestion('s1')).toEqual({ openedAt: 1234, text: 'Ship it today?' })
+    expect(vi.mocked(deps.clients.sendLocal).mock.calls[0][0].payload).not.toHaveProperty('queued')
+  })
+
   it('closes a question answered elsewhere on every client it was shown on', () => {
     const { deps, asking } = setup()
     const answered = vi.fn()
