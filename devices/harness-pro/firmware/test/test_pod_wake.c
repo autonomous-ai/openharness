@@ -84,6 +84,10 @@ static void test_the_edges(void)
     // The uptime counter wraps (49 days): the differences still hold.
     CHECK(pod_wake_due(false, 5 * MIN, 0xFFFFFFFFu - 5 * MIN, 5 * MIN) == POD_WAKE_REST);
     CHECK(pod_wake_due(true, 30000, 30000, 0xFFFFFFFFu - 30000) == POD_WAKE_SLEEP);
+    // A stamp a millisecond after the clock was read (a touch's bump between the read and the call): no time has passed,
+    // never 49 days, so the glass stays lit under the finger.
+    CHECK(pod_wake_due(true, 1000, 1000, 1001) == POD_WAKE_STAY);
+    CHECK(pod_wake_due(false, 1000, 1001, 1000) == POD_WAKE_STAY);
 }
 
 static void test_awake_minutes_an_hour(void)
