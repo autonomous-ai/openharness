@@ -251,8 +251,8 @@ The glass (Diego, 2026-12-16): a Pro that says `glass` never goes dark because n
 - Lit with nothing new for 10 min, it shows the rest screen (the clock). Something new is a new Needs you row, a card
   taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
   the rest screen. An activity line, a step or a verb inside a running turn is not.
-- A Needs you card that is up stays over the clock. A tap on the clock shows the first Needs you card that waits, else
-  the screen under the clock.
+- A Needs you card that is up stays over the clock. A tap on the clock, or the button pressed on it, shows the first
+  Needs you card that waits, else the screen under the clock.
 - From a `sleep` until the next `wake` or the session's end, a glass lit by a touch, the button or an alert goes dark
   again after 1 min with no touch.
 - With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose

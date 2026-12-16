@@ -1099,9 +1099,14 @@ static bool s_button_woke;   // under the lock: the press in progress woke the s
 void pro_app_button_press(void)
 {
     pro_app_lock();
-    // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass.
+    // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass. On a lit
+    // glass it is the tap on the clock (#5553): a Needs you card that waits shows. A dark glass lights as it wakes.
     s_button_woke = pro_app_asleep() || pod_ui_resting(&s_pod);
     if (s_button_woke) {
+        if (!pro_app_asleep()) {
+            pod_ui_rest_leave(&s_pod, ms());
+            change();
+        }
         pro_app_wake(PRO_WAKE_BUTTON);
     } else {
         pro_app_bump_activity();
