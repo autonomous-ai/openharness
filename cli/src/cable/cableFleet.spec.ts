@@ -386,9 +386,13 @@ describe('the computer locked (#5553)', () => {
     const read: string[] = []
     const write = p.write.bind(p)
     p.write = async bytes => {
-      await write(bytes)
-      const t = String(p.sent.at(-1)?.t)
-      setImmediate(() => read.push(t))
+      // Peer.write decodes before it returns: what this write added is read then, not after the await, when a write in
+      // flight beside it may have added its own.
+      const n = p.sent.length
+      const wrote = write(bytes)
+      const ts = p.sent.slice(n).map(m => String(m.t))
+      await wrote
+      setImmediate(() => read.push(...ts))
     }
     return read
   }
@@ -450,10 +454,15 @@ describe('the computer locked (#5553)', () => {
     }, { before: fleet => fleet.sleep() })
   })
 
-  it('a dial that greets after a lock and an unlock with no dial up wakes as it greets', async () => {
-    await twoDials(async ({ glass, said }) => {
+  it('a dial that greets after a lock and an unlock with no dial up wakes as it greets, traced in its own log', async () => {
+    await twoDials(async ({ f, glass, said }) => {
       expect(glass()).toEqual([['wake'], []])
       expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0', 'cable: unlock wake · greeted'])
+      // The fleet's line names no dial; the dial's own log is where this one's trace is read.
+      const folder = join(f.logs, 'usb-AA-01')
+      const dialLog = () => readdirSync(folder).filter(name => /^dial-\d{8}\.log$/.test(name))
+        .map(name => readFileSync(join(folder, name), 'utf8')).join('')
+      await vi.waitFor(() => expect(dialLog()).toContain('[daemon] unlock wake · greeted'))
     }, { before: async fleet => { await fleet.sleep(); await fleet.wake() } })
   })
 
@@ -464,11 +473,18 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
-  it('a dial without glass that greets after a lock is sent nothing', async () => {
+  // A dial with `wake` and no `glass` keeps its own idle sleep: the lock's sleep is not its, nor the unlock's wake that
+  // follows it, which would light a glass its own timer turned off.
+  it.each([
+    { before: 'a lock', told: (fleet: InstanceType<typeof CableFleet>) => fleet.sleep(),
+      lines: ['cable: lock sleep · dials=0'] },
+    { before: 'a lock and an unlock', told: async (fleet: InstanceType<typeof CableFleet>) => { await fleet.sleep(); await fleet.wake() },
+      lines: ['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0'] },
+  ])('a dial without glass that greets after $before is sent nothing', async ({ told, lines }) => {
     await twoDials(async ({ glass, said }) => {
       expect(glass()).toEqual([[], []])
-      expect(said()).toEqual(['cable: lock sleep · dials=0'])
-    }, { before: fleet => fleet.sleep(), says: { wake: 'v1' } })
+      expect(said()).toEqual(lines)
+    }, { before: told, says: { wake: 'v1' } })
   })
 
   it('logs none slept with no dial up', async () => {
