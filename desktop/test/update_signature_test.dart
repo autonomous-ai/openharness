@@ -119,28 +119,25 @@ void main() {
       );
     });
 
-    test(
-      "Harness Device's requirement carries the team, its identifier and notarization",
-      () {
-        final requirement = macUpdateRequirement(
-          team: '54DJVWMJCC',
-          identifier: 'ai.autonomous.harness.device',
-        );
-        expect(
-          requirement,
-          contains('certificate leaf[subject.OU] = "54DJVWMJCC"'),
-        );
-        expect(
-          requirement,
-          contains('identifier "ai.autonomous.harness.device"'),
-        );
-        expect(
-          requirement,
-          isNot(contains('identifier "ai.autonomous.harness" ')),
-        );
-        expect(requirement, endsWith(' and notarized'));
-      },
-    );
+    test("Harness Device's requirement carries the team, its identifier and notarization", () {
+      final requirement = macUpdateRequirement(
+        team: '54DJVWMJCC',
+        identifier: 'ai.autonomous.harness.device',
+      );
+      expect(
+        requirement,
+        contains('certificate leaf[subject.OU] = "54DJVWMJCC"'),
+      );
+      expect(
+        requirement,
+        contains('identifier "ai.autonomous.harness.device"'),
+      );
+      expect(
+        requirement,
+        isNot(contains('identifier "ai.autonomous.harness" ')),
+      );
+      expect(requirement, endsWith(' and notarized'));
+    });
   });
 
   group('the Windows rule', () {
