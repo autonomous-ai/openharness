@@ -13475,6 +13475,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(stoppedLines()).toEqual(['[device] stopped · claude · outside · rang', `[device] stopped · closed · ${why}`])
         })
 
+        it('its row gone past the rows kept forgets its stop: the next looks read no process table', async () => {
+          const { port } = devices({ core: exited('claude') })
+          await killed(port)
+          await eventually(() => expect(rows()).toHaveLength(1))
+          for (let n = 0; n < STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
+          expect(rows().some(({ agentId }) => agentId === ID)).toBe(false)
+          readers.listProcesses.mockClear()
+          await vi.advanceTimersByTimeAsync(2 * TICK_MS)
+          expect(readers.listProcesses).not.toHaveBeenCalled()
+          expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
+        })
+
         // A hook can name any path: read in the engine's own folders alone, a transcript elsewhere tells no stop.
         it('the transcript\'s last read is asked inside the engine\'s own folders: one outside them is no row', async () => {
           const { port } = devices()
