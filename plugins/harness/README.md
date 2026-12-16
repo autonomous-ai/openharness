@@ -68,7 +68,9 @@ MCP files agree. The `eye` skill changes with `cli/src/eye/`: `cli/src/eye/skill
 differ. Where Harness is listed, and what each directory reads, is in
 [docs/research/2026-10-11-listing-submissions.md](../../docs/research/2026-10-11-listing-submissions.md).
 
-The plugin here has no `version`, so an install from GitHub tracks the commit it came from and `claude plugin update`
-picks up changes on `main`. Harness stamps a version on the copy it carries for its own marketplace folder (`0.0.0` and
-a hash of the plugin's files but this README), so that copy updates when a file Claude Code loads changes, and a change
-to this README alone shows no update.
+The plugin's `version` is `0.0.0` and a hash of the plugin's files but this README, so Claude Code shows an update when
+a file it loads changes, and a change to this README alone shows none. It is committed here because a marketplace added
+from GitHub installs this `plugin.json` as it is, and with no version Claude Code took the commit's, an update at every
+commit to `main` (#5562); the copy Harness carries for its own marketplace folder gets the same version. After changing
+a file Claude Code loads, run `npm run plugin-versions` in `cli/` and commit the `plugin.json` it writes:
+`cli/src/devices/claudePluginBundle.spec.ts` fails until it is run.
