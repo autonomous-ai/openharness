@@ -196,6 +196,305 @@ describe('one dial failing', () => {
   })
 })
 
+describe('the computer unlocked (#5553)', () => {
+  it('wakes each dial that says wake once, drops the unlocks within 5 s of it, and wakes again after', async () => {
+    const f = fixture()
+    // The 5 s are stamped with Date.now(): a held clock, set by hand, as in the tests above.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, old] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      const wakes = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)
+      const said = () => vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => line.includes('unlock wake'))
+      const at = Date.now()
+      await f.fleet.wake()
+      await f.fleet.wake()
+      vi.setSystemTime(at + 4_999)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([1, 0])
+      expect(said()).toEqual(['cable: unlock wake · dials=1'])
+      vi.setSystemTime(at + 5_000)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([2, 0])
+      expect(said()).toEqual(['cable: unlock wake · dials=1', 'cable: unlock wake · dials=1'])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('wakes again at once after the clock is set back', async () => {
+    const f = fixture()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, old] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      const wakes = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)
+      const at = Date.now()
+      await f.fleet.wake()
+      // A minute back, as a time sync or a person setting the clock does: the last wake is "in the future", not recent.
+      vi.setSystemTime(at - 60_000)
+      await f.fleet.wake()
+      expect(wakes()).toEqual([2, 0])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('wakes each dial once for two unlocks in flight at once', async () => {
+    const f = fixture()
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      for (const p of f.ports) p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      await Promise.all([f.fleet.wake(), f.fleet.wake()])
+      expect(f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)).toEqual([1, 1])
+      expect(vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => line.includes('unlock wake')))
+        .toEqual(['cable: unlock wake · dials=2'])
+    } finally { await f.fleet.stop() }
+  })
+
+  it('logs none woken with no dial up', async () => {
+    const f = fixture()
+    await f.fleet.wake()
+    expect(f.host.log).toHaveBeenCalledWith('cable: unlock wake · dials=0')
+  })
+})
+
+describe('the computer locked (#5553)', () => {
+  // Two dials up: the first says `says` (wake v1 and glass v1 unless told), the second neither; `before`, if given, is
+  // told the fleet with no dial up. The 5 s are stamped with Date.now(): a held clock, set by hand, at absolute times,
+  // since vi.waitFor moves a faked clock per poll.
+  // The setup runs inside the try, so a step of it that fails still puts the clock back and stops the fleet.
+  type TwoDials = { f: ReturnType<typeof fixture>, hello: (p: Peer) => void, glass: () => string[][], said: () => string[], at: number }
+  type Before = (fleet: InstanceType<typeof CableFleet>) => Promise<void>
+  async function twoDials(test: (dials: TwoDials) => Promise<void>,
+                          { before, says = { wake: 'v1', glass: 'v1' } }: { before?: Before, says?: Record<string, unknown> } = {}) {
+    const f = fixture()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await before?.(f.fleet)
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, old] = f.ports
+      const hello = (p: Peer) => p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, board: 'pro', ...says })
+      hello(pro)
+      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      const glass = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake' || m.t === 'sleep').map(m => m.t as string))
+      const said = () => vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => / (lock sleep|unlock wake) /.test(line))
+      await test({ f, hello, glass, said, at: Date.now() })
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  }
+
+  it('sleeps each dial that says glass and counts them', async () => {
+    await twoDials(async ({ f, glass, said }) => {
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1'])
+    })
+  })
+
+  it('a lock then an unlock within 5 s sends sleep then wake', async () => {
+    await twoDials(async ({ f, glass, at }) => {
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 1_000)
+      await f.fleet.wake()
+      expect(glass()).toEqual([['sleep', 'wake'], []])
+    })
+  })
+
+  it('an unlock, a lock and an unlock within 5 s send wake, sleep, wake: the glass is never left dark', async () => {
+    await twoDials(async ({ f, glass, said, at }) => {
+      await f.fleet.wake()
+      vi.setSystemTime(at + 1_000)
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 2_000)
+      await f.fleet.wake()
+      expect(glass()).toEqual([['wake', 'sleep', 'wake'], []])
+      expect(said()).toEqual(['cable: unlock wake · dials=1', 'cable: lock sleep · dials=1', 'cable: unlock wake · dials=1'])
+    })
+  })
+
+  it('the same state twice within 5 s is sent once, and again after', async () => {
+    await twoDials(async ({ f, glass, said, at }) => {
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 4_999)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1'])
+      vi.setSystemTime(at + 5_000)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+    })
+  })
+
+  it('sleeps again at once after the clock is set back', async () => {
+    await twoDials(async ({ f, glass, at }) => {
+      await f.fleet.sleep()
+      vi.setSystemTime(at - 60_000)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+    })
+  })
+
+  it('a lock and an unlock in flight at once send sleep then wake, in the order called', async () => {
+    await twoDials(async ({ f, glass, said }) => {
+      await Promise.all([f.fleet.sleep(), f.fleet.wake()])
+      expect(glass()).toEqual([['sleep', 'wake'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: unlock wake · dials=1'])
+    })
+  })
+
+  // A glass dial has no idle sleep: one that greets after the lock is put to sleep then, or it stays lit all night.
+  it('a dial whose link comes back after a lock sleeps again as it greets', async () => {
+    await twoDials(async ({ f, hello, glass, said, at }) => {
+      await f.fleet.sleep()
+      await f.ports[0].close('unplugged')
+      // Past the session's reopen pause, stamped with the held clock.
+      vi.setSystemTime(at + 60_000)
+      await vi.waitFor(() => expect(f.ports).toHaveLength(3), { timeout: 5_000 })
+      hello(f.ports[2])
+      // The line, said once the frame is written.
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted']))
+      expect(glass()).toEqual([['sleep'], [], ['sleep']])
+    })
+  })
+
+  // The Mac sleeps after the lock and its USB drops; the person unlocks before the dial's link is back, so the wake reaches
+  // no dial. A glass dial never lights on its own: the wake must come as it greets.
+  it('a dial whose link comes back after an unlock it missed wakes as it greets', async () => {
+    await twoDials(async ({ f, hello, glass, said, at }) => {
+      await f.fleet.sleep()
+      await f.ports[0].close('unplugged')
+      await f.fleet.wake()
+      vi.setSystemTime(at + 60_000)
+      await vi.waitFor(() => expect(f.ports).toHaveLength(3), { timeout: 5_000 })
+      hello(f.ports[2])
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: unlock wake · dials=0', 'cable: unlock wake · greeted']))
+      expect(glass()).toEqual([['sleep'], [], ['wake']])
+    })
+  })
+
+  // What a dial has read off the wire: each frame a turn of the event loop after it is written, as a real port takes it.
+  // This port takes it at once, so a dial that answers a frame here would answer before the session has done with it.
+  function wire(p: Peer): string[] {
+    const read: string[] = []
+    const write = p.write.bind(p)
+    p.write = async bytes => {
+      // Peer.write decodes before it returns: what this write added is read then, not after the await, when a write in
+      // flight beside it may have added its own.
+      const n = p.sent.length
+      const wrote = write(bytes)
+      const ts = p.sent.slice(n).map(m => String(m.t))
+      await wrote
+      setImmediate(() => read.push(...ts))
+    }
+    return read
+  }
+
+  // A Pro whose session starts again with its port open (a reboot, or its link lost and back) greets with the same mac
+  // and fw, as a keepalive would: its ask for the machines is what says its session started again. A reboot lit its
+  // glass; a link lost and back may have missed a lock or an unlock.
+  it('a Pro whose session starts again with its port open (a reboot, or its link lost and back) after a lock sleeps again as it asks for the machines', async () => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      await f.fleet.sleep()
+      const [pro] = f.ports
+      const read = wire(pro)
+      hello(pro)
+      // It asks once it has read the welcome.
+      await vi.waitFor(() => expect(read).toContain('welcome'))
+      pro.say({ t: 'machines.list' })
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: lock sleep · greeted']))
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+    })
+  })
+
+  it('a Pro whose session starts again with its port open after an unlock wakes as it asks for the machines', async () => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      await f.fleet.sleep()
+      await f.fleet.wake()
+      const [pro] = f.ports
+      const read = wire(pro)
+      hello(pro)
+      await vi.waitFor(() => expect(read).toContain('welcome'))
+      pro.say({ t: 'machines.list' })
+      await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: unlock wake · dials=1', 'cable: unlock wake · greeted']))
+      expect(glass()).toEqual([['sleep', 'wake', 'wake'], []])
+    })
+  })
+
+  // A keepalive comes every 15 s: a sleep at each would cut short the minute a touch wakes the glass while locked, and a
+  // wake at each would light a glass the person turned off with the button.
+  it.each([
+    { state: 'sleep', before: (fleet: InstanceType<typeof CableFleet>) => fleet.sleep(),
+      lines: ['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'] },
+    { state: 'wake', before: async (fleet: InstanceType<typeof CableFleet>) => { await fleet.sleep(); await fleet.wake() },
+      lines: ['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0', 'cable: unlock wake · greeted'] },
+  ])('a keepalive after a greeted $state sends no frame again', async ({ state, before, lines }) => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      const [pro] = f.ports
+      const read = wire(pro)
+      hello(pro)
+      // The welcome is the keepalive's last frame here: once the Pro has read it, the session has done with the hello.
+      await vi.waitFor(() => expect(read).toContain('welcome'))
+      expect(pro.sent.filter(m => m.t === 'welcome')).toHaveLength(2)
+      expect(glass()).toEqual([[state], []])
+      expect(said()).toEqual(lines)
+    }, { before })
+  })
+
+  it('a dial that greets after a lock with no dial up sleeps as it greets', async () => {
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'])
+    }, { before: fleet => fleet.sleep() })
+  })
+
+  it('a dial that greets after a lock and an unlock with no dial up wakes as it greets, traced in its own log', async () => {
+    await twoDials(async ({ f, glass, said }) => {
+      expect(glass()).toEqual([['wake'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0', 'cable: unlock wake · greeted'])
+      // The fleet's line names no dial; the dial's own log is where this one's trace is read.
+      const folder = join(f.logs, 'usb-AA-01')
+      const dialLog = () => readdirSync(folder).filter(name => /^dial-\d{8}\.log$/.test(name))
+        .map(name => readFileSync(join(folder, name), 'utf8')).join('')
+      await vi.waitFor(() => expect(dialLog()).toContain('[daemon] unlock wake · greeted'))
+    }, { before: async fleet => { await fleet.sleep(); await fleet.wake() } })
+  })
+
+  it('a dial that greets before any lock or unlock is sent nothing', async () => {
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([[], []])
+      expect(said()).toEqual([])
+    })
+  })
+
+  // A dial with `wake` and no `glass` keeps its own idle sleep: the lock's sleep is not its, nor the unlock's wake that
+  // follows it, which would light a glass its own timer turned off.
+  it.each([
+    { before: 'a lock', told: (fleet: InstanceType<typeof CableFleet>) => fleet.sleep(),
+      lines: ['cable: lock sleep · dials=0'] },
+    { before: 'a lock and an unlock', told: async (fleet: InstanceType<typeof CableFleet>) => { await fleet.sleep(); await fleet.wake() },
+      lines: ['cable: lock sleep · dials=0', 'cable: unlock wake · dials=0'] },
+  ])('a dial without glass that greets after $before is sent nothing', async ({ told, lines }) => {
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([[], []])
+      expect(said()).toEqual(lines)
+    }, { before: told, says: { wake: 'v1' } })
+  })
+
+  it('logs none slept with no dial up', async () => {
+    const f = fixture()
+    await f.fleet.sleep()
+    expect(f.host.log).toHaveBeenCalledWith('cable: lock sleep · dials=0')
+  })
+})
+
 describe('USB dial fleet', () => {
   it('releases every dial on a macOS user switch and reconnects only when its account returns', async () => {
     const f = fixture()

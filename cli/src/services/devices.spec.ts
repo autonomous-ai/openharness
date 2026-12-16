@@ -100,7 +100,7 @@ import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
 import type { Fleet, FleetDeps } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
-  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND,
+  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, LOCK_MAX_BYTES, LOCK_PER_SECOND,
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
@@ -181,6 +181,8 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     quotaReplaced = recorder('quotaReplaced')
     stoppedMidTurn = recorder('stoppedMidTurn')
     petsChanged = recorder('petsChanged')
+    wake = recorder('wake')
+    sleep = recorder('sleep')
     viewChanged = recorder('viewChanged')
     wants = true
     connected = true
@@ -1119,12 +1121,12 @@ describe('the devices, as the core starts them', () => {
 })
 
 describe('the devices\' own listener (services/devicesListener.ts)', () => {
-  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report, a quota stop\'s, `harness eye` and VS Code\'s windows', () => {
+  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report, a quota stop\'s, the Desktop\'s unlock and lock, `harness eye` and VS Code\'s windows', () => {
     const listener = fakeListener()
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'quota', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -1162,6 +1164,31 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     const [{ handlers }] = listener.given
     expect(handlers.vscode).toMatchObject({ maxBytes: 96, perSecond: 1, keyed: { limit: 8 } })
     expect(handlers['vscode-state']).toMatchObject({ maxBytes: 1024, perSecond: 8 })
+  })
+
+  it('the Desktop\'s unlock wakes the dials, through the fleet, and its bare message alone', () => {
+    const listener = fakeListener()
+    start({ listen: listener.listen })
+    const [{ handlers }] = listener.given
+    const unlock = handlers.unlock as ListenerHandler
+    expect(unlock).toMatchObject({ maxBytes: UNLOCK_MAX_BYTES, perSecond: UNLOCK_PER_SECOND })
+    expect(unlock.handle({ type: 'unlock', user: 'someone' }, never)).toBe(REFUSED)
+    expect(calls('wake')).toEqual([])
+    expect(unlock.handle({ type: 'unlock' }, never)).toBeUndefined()
+    expect(calls('wake')).toEqual([[]])
+  })
+
+  it('the Desktop\'s lock sleeps the dials, through the fleet, and its bare message alone', () => {
+    const listener = fakeListener()
+    start({ listen: listener.listen })
+    const [{ handlers }] = listener.given
+    const lock = handlers.lock as ListenerHandler
+    expect(lock).toMatchObject({ maxBytes: LOCK_MAX_BYTES, perSecond: LOCK_PER_SECOND })
+    expect(lock.handle({ type: 'lock', user: 'someone' }, never)).toBe(REFUSED)
+    expect(calls('sleep')).toEqual([])
+    expect(lock.handle({ type: 'lock' }, never)).toBeUndefined()
+    expect(calls('sleep')).toEqual([[]])
+    expect(calls('wake')).toEqual([])
   })
 
   it('the listener is closed when the devices stop, before the cable is', async () => {
