@@ -25,6 +25,8 @@ SKIPPED = ("desktop/lib/web/", "desktop/test/web/")
 # request to change those files would fail on them; so it checks every Dart file of the app. fnmatch's * crosses folders.
 FORMATTER_INPUTS = (".github/workflows/release-desktop.yml", "scripts/check-dart-format.py", "{app}/pubspec.yaml",
                     "{app}/*/pubspec.yaml", "{app}/analysis_options.yaml", "{app}/*/analysis_options.yaml")
+# The events ci-plan.py plans (ci.yml's triggers): only a pull request's record has changed paths to check.
+EVENTS = ("pull_request", "merge_group", "workflow_dispatch", "workflow_call")
 # The whole of desktop/ formats in about 8 s on a Mac Studio.
 TIMEOUT = 300
 # Files per dart format call: no argument list comes near the OS's limit.
@@ -41,9 +43,10 @@ def read_plan():
         plan = json.loads(Path(location).read_text())
     except (OSError, ValueError) as error:
         sys.exit(f"check-dart-format: cannot read CI_PLAN_PATH {location}: {error}")
-    if (not isinstance(plan, dict) or plan.get("kind") != "ci-plan" or not isinstance(plan.get("paths"), list)
-            or not all(isinstance(path, str) for path in plan["paths"])):
-        sys.exit(f"check-dart-format: CI_PLAN_PATH {location} is not a ci-plan with a list of changed paths.")
+    if (not isinstance(plan, dict) or plan.get("kind") != "ci-plan" or plan.get("event") not in EVENTS
+            or not isinstance(plan.get("paths"), list) or not all(isinstance(path, str) for path in plan["paths"])):
+        sys.exit(f"check-dart-format: CI_PLAN_PATH {location} is not a ci-plan of a known event with a list of "
+                 "changed paths.")
     return plan.get("event"), plan["paths"]
 
 
@@ -56,13 +59,14 @@ def tracked_files(app):
 
 def dart_files(paths, app):
     """The app's Dart files among the paths, relative to its folder, and the symlinks among them. A deleted file is not
-    in the checkout; a symlink may point outside the app."""
+    in the checkout; a symlink, the file's own or a folder's on its way, may point outside the app."""
     prefix = f"{app}/"
+    root = os.path.realpath(app)
     files, links = [], []
     for path in paths:
         if (path.startswith(prefix) and path.endswith(".dart") and not path.endswith(".g.dart")
                 and not path.startswith(SKIPPED)):
-            if os.path.islink(path):
+            if os.path.islink(path) or not os.path.realpath(path).startswith(root + os.sep):
                 links.append(path)
             elif os.path.isfile(path):
                 files.append(path[len(prefix):])

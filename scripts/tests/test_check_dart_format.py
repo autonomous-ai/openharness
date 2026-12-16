@@ -183,6 +183,17 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.formatted(), [("desktop", ["format", "--output=none", "--set-exit-if-changed", "--",
                                                          "lib/a.dart"])])
 
+    def test_a_changed_file_under_a_symlinked_folder_is_skipped(self):
+        # A folder replaced by a link: the file's own name is no link, but its folder may point outside the app.
+        self.repo.write("elsewhere/x.dart", UNFORMATTED)
+        self.repo.write("desktop/lib/a.dart", FORMATTED)
+        (self.repo.root / "desktop/lib/d").symlink_to("../../elsewhere")
+        run = self.repo.check("desktop", ["desktop/lib/a.dart", "desktop/lib/d/x.dart"], **self.env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("desktop/lib/d/x.dart: skipped (symlink)", run.stdout)
+        self.assertEqual(self.formatted(), [("desktop", ["format", "--output=none", "--set-exit-if-changed", "--",
+                                                         "lib/a.dart"])])
+
     def test_a_run_that_records_no_changed_paths_says_so(self):
         self.repo.write("desktop/lib/bad.dart", UNFORMATTED)
         run = self.repo.check("desktop", [], event="workflow_dispatch", **self.env)
@@ -208,7 +219,10 @@ class SelectionTests(unittest.TestCase):
         for name, plan in dict(not_json="{", wrong_kind=dict(kind="ci-required", event="pull_request", paths=[]),
                                no_paths=dict(kind="ci-plan", event="pull_request"),
                                paths_not_a_list=dict(kind="ci-plan", event="pull_request", paths="desktop/lib/a.dart"),
-                               a_path_not_a_string=dict(kind="ci-plan", event="pull_request", paths=[1])).items():
+                               a_path_not_a_string=dict(kind="ci-plan", event="pull_request", paths=[1]),
+                               # The planner records only the events ci.yml runs on: any other fails, never passes.
+                               no_event=dict(kind="ci-plan", paths=[]),
+                               an_unknown_event=dict(kind="ci-plan", event="push", paths=[])).items():
             with self.subTest(name):
                 if isinstance(plan, str):
                     (self.repo.root / "bad-plan.json").write_text(plan)
