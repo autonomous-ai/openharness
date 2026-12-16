@@ -29,7 +29,9 @@ function harness(over: Partial<RetainExitedSessionDeps> = {}) {
       },
     },
     send: frame => { calls.push(`send:${frame.type}`); frames.push(frame) },
-    publishStoppedAgent: async saved => { calls.push(`publish:${saved.agentId}`) },
+    publishStoppedAgent: async (saved, stoppedIn) => { calls.push(`publish:${saved.agentId}:${stoppedIn ?? ''}`) },
+    turnOpen: sessionId => { calls.push(`turn:${sessionId}`); return true },
+    turnHeld: sessionId => { calls.push(`held:${sessionId}`); return false },
     announceSession: session => { calls.push(`announce:${session.agentId}`) },
     invalidateTerminalControl: agentId => calls.push(`control:${agentId}`),
     forgetInput: agentId => calls.push(`input:${agentId}`),
@@ -52,7 +54,7 @@ describe('retainExitedSession', () => {
     // The archive exists BEFORE the client is told to go looking for it, and the ending reaches the
     // client before the frame that is behind an await.
     expect(h.calls.indexOf('save:agent-a')).toBeLessThan(h.calls.indexOf('send:agent_deleted'))
-    expect(h.calls.indexOf('send:agent_deleted')).toBeLessThan(h.calls.indexOf('publish:agent-a'))
+    expect(h.calls.indexOf('send:agent_deleted')).toBeLessThan(h.calls.indexOf('publish:agent-a:'))
     expect(h.archive.get('agent-a')).toBe(entry)
     expect(h.calls).toContain('release:agent-a:true')
     expect(h.calls).not.toContain('remove:agent-a')
@@ -81,7 +83,7 @@ describe('retainExitedSession', () => {
     expect(h.calls).toContain('remove:agent-a')
     expect(h.calls.some(call => call.startsWith('release:'))).toBe(false)
     expect(h.calls.some(call => call.startsWith('announce:'))).toBe(false)
-    expect(h.calls).toContain('publish:agent-a')
+    expect(h.calls).toContain('publish:agent-a:')
   })
 
   it('releases input, terminal control and the harness viewer before anything is announced', async () => {
@@ -113,5 +115,70 @@ describe('retainExitedSession', () => {
     const h = harness({ registry: { confirmEngineExit: async () => { throw refused } }, warn })
     expect(await h.retain(row(), true)).toEqual({ state: 'not-published' })
     expect(warn).toHaveBeenCalledExactlyOnceWith('[resume] engine exit publication failed; the terminal remains held: registry publication unavailable · EACCES')
+  })
+})
+
+// The core says one fact it owns: the engine left its pane mid-turn. The devices decide what that tells a person.
+describe('a stop mid-turn (#5545)', () => {
+  const dormant = { dormant: true } as const
+
+  it('its pane alive, its turn open, its end not read, seen by discovery: the archive\'s announcement names the shell', async () => {
+    const h = harness()
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:agent-shell')
+    // The windows' frame is as it was: the field is the devices' alone.
+    expect(h.frames).toEqual([{ type: 'agent_deleted', payload: { agentId: 'agent-a', retained: true, successor: 'agent-shell' } }])
+  })
+
+  it('a foreground subagent at work when the engine is killed: its lead\'s end is not read, so the shell is named', async () => {
+    const h = harness({ turnOpen: () => true, turnHeld: () => false })
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:agent-shell')
+  })
+
+  it('its turn closed, ended or aborted: none', async () => {
+    const h = harness({ turnOpen: () => false })
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:')
+  })
+
+  it('its end read and held while a lead\'s background subagents run past its Stop: none', async () => {
+    const h = harness({ turnHeld: () => true })
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:')
+  })
+
+  it('its end read and held, waiting for a Stop that was lost: none', async () => {
+    const h = harness({ turnHeld: () => true })
+    await h.retain(row(), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:')
+  })
+
+  it('no surviving shell: none', async () => {
+    const h = harness()
+    await h.retain(row(), false, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:')
+  })
+
+  it('another caller (a restore, the dead-at-start pass, a create\'s watcher): none, its turn open too', async () => {
+    const h = harness({ turnOpen: () => true })
+    await h.retain(row(), true)
+    expect(h.calls).toContain('publish:agent-a:')
+  })
+
+  it('a session with no id: none, and neither read is asked', async () => {
+    const h = harness()
+    await h.retain(row({ sessionId: '' }), true, {}, dormant)
+    expect(h.calls).toContain('publish:agent-a:')
+    expect(h.calls.filter(call => call.startsWith('turn:') || call.startsWith('held:'))).toEqual([])
+  })
+
+  it('the turn record and the held end are read once the exit is confirmed, before the agent\'s input and views are let go', async () => {
+    const h = harness()
+    await h.retain(row(), true, {}, dormant)
+    const at = (call: string) => h.calls.indexOf(call)
+    expect(at('release:agent-a:true')).toBeLessThan(at('turn:session-a'))
+    expect(at('turn:session-a')).toBeLessThan(at('held:session-a'))
+    for (const letGo of ['control:agent-a', 'input:agent-a', 'dsh:agent-a']) expect(at('held:session-a')).toBeLessThan(at(letGo))
   })
 })
