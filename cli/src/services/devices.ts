@@ -4305,12 +4305,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
    *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. Its words are
    *  masked as the inbox masks the question's, so the row and the question read the same. What became of its row, or
-   *  'menu' when it was Claude Code's usage-limit menu, whose ring is counted here. [follows]: a queued question that
-   *  follows its agent's open queued one in the same turn (#5520, Needs.pane). */
-  const paneAsked = (agentId: string, requestId: string, questions: unknown, follows: boolean): ReturnType<Needs['pane']> | 'menu' | undefined => {
+   *  'menu' when it was Claude Code's usage-limit menu, whose ring is counted here. [queued]: one Codex's hook queued
+   *  (#5520), never that menu whatever its words, so the row it follows in place never has one either. [follows]: a
+   *  queued question that follows its agent's open queued one in the same turn (#5520, Needs.pane). */
+  const paneAsked = (agentId: string, requestId: string, questions: unknown, queued: boolean, follows: boolean): ReturnType<Needs['pane']> | 'menu' | undefined => {
     if (agentId.startsWith('cloud_')) return undefined
     const first = (questions as Array<{ q?: unknown } | null>)[0]
-    const menu = (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
+    const menu = !queued && (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
     if (menu) {
       // Claude Code's usage-limit menu (#5326): on a dial that picks, the agent's one card, as it stands for the stop and
       // answers it; a dial that does not keeps the quota row as it was (Needs.pane).
@@ -4416,7 +4417,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (queued) queuedOpen.set(agentId, queuedOpen.has(agentId))
       else queuedOpen.delete(agentId)
       questionsOpen.set(agentId, requestId)
-      const said = paneAsked(agentId, requestId, questions, follows)
+      const said = paneAsked(agentId, requestId, questions, !!queued, follows)
       if (said !== 'menu' && fresh) questionRang(agentId, requestId)
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
