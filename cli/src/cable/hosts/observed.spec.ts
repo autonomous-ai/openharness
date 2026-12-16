@@ -1538,6 +1538,28 @@ describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)', 
     }
   })
 
+  // A key the cut falls in no longer matches its shape, so a mask after the cut would keep its head.
+  it('a failure is kept masked, a key the 400 cut falls in gone whole', async () => {
+    const key = `sk-${'F4keKey0'.repeat(4)}`
+    for (const [failure, kept] of [
+      [`key ${key} here`, 'key [secret] here'],
+      [`${'x'.repeat(390)} ${key} tail ${'y'.repeat(30)}`, `${'x'.repeat(390)} [secret] …`],
+      [`${'x'.repeat(395)} ${key} tail ${'y'.repeat(30)}`, `${'x'.repeat(395)}…`],
+    ]) {
+      const s = ending()
+      s.failures.set(ROLLOUT, failure)
+      await s.src.checkWorking()
+      expect(s.src.failureOf(id)).toBe(kept)
+    }
+  })
+
+  it('a failure cut at 400 splits no character', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, `${'x'.repeat(399)}${'🙂'.repeat(10)}`)
+    await s.src.checkWorking()
+    expect(s.src.failureOf(id)).toBe(`${'x'.repeat(399)}🙂…`)
+  })
+
   it('a turn started while its failure is read stays working, with none kept', async () => {
     const s = ending()
     const { asked, read } = heldFailure(s)
