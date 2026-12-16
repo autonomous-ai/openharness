@@ -67,7 +67,7 @@
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
-// (Codex) ends the turn in an error, with no Stop, `!elicit` (Claude Code) has an MCP tool's server ask for input in its
+// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), `!elicit` (Claude Code) has an MCP tool's server ask for input in its
 // own dialog, `!account` (Claude Code) asks which Claude account the session goes on with (see `ACCOUNT`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
 // until the test writes `<name>.release` (see the directive), `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
@@ -2197,9 +2197,17 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'codex' && directive?.[1] === 'fail') {
       // A turn that ends in an error, as Codex 0.169.0 writes one: the error on its task_complete (codexTaskError), and
-      // no Stop: Codex runs none for a turn that ends in an error (facts-codex §2).
-      const message = 'stream disconnected before completion'
-      codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error: { message } })
+      // no Stop: Codex runs none for a turn that ends in an error (facts-codex §2). `capacity` and `usage` end it as Codex
+      // 0.175.0 did against a mock that answered overloaded and over its usage limit (#5547's probe): the same record,
+      // with Codex's own kind of error beside its words. Their words are quotaStops.ts's rows 'Codex selected model at
+      // capacity' and 'Codex no time' (its first), which the tests compare with.
+      const failures = {
+        capacity: { message: 'Selected model is at capacity. Please try a different model.', codex_error_info: 'server_overloaded' },
+        usage: { message: 'You’ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again later.', codex_error_info: 'usage_limit_exceeded' },
+      }
+      const error = Object.hasOwn(failures, directive[2]) ? failures[directive[2]] : { message: 'stream disconnected before completion' }
+      const { message } = error
+      codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error })
       open = null
       say(`\r\n■ ${message}\r\n\r\n`)
       return

@@ -14,7 +14,9 @@
  *   release with no Interrupt hook, so its transcript alone tells the stop), and (Claude Code) a SIGKILL while its
  *   background subagent runs past the lead's Stop and a Claude Code that tmux runs with no shell between, killed with its
  *   pane: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native child is SIGKILLed under its npm launcher:
- *   the same as in a pane, the row closing when the tab's shell goes.
+ *   the same as in a pane, the row closing when the tab's shell goes;
+ * - outside, a Codex turn that fails on capacity and one on its usage limit, which Codex ends in its rollout with no Stop
+ *   (#5547): one ring each, from the rollout, in Codex's words or as the usage row, and no row once quit at the prompt.
  * Nothing is read as absent by waiting: each case that rings nothing ends with a control, an agent killed mid-turn after
  * its quits, whose row comes after anything they could have made. In a pane, the test sees each quit's `agent_deleted`
  * before it kills the control, and the devices service reads the core's frames on one link, in the order the core sent
@@ -28,7 +30,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { observedAgentId } from '../src/cable/hosts/observed.js'
-import { STOPPED_LINE, STOPPED_ROW_ID } from '../src/cable/needs.js'
+import { QUOTA_CASES } from '../src/cable/__fixtures__/quotaStops.js'
+import { QUOTA_ROW_ID, STOPPED_LINE, STOPPED_ROW_ID } from '../src/cable/needs.js'
 import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
 import { startTimes } from '../src/testing/spawnedRuns.js'
 import { LocalClient, type Frame } from './harness/client.js'
@@ -55,6 +58,9 @@ const SEEN_MS = 60_000
 const TURN_MS = 45_000
 /** The usage file is written at most every 5 s. */
 const COUNTED_MS = 30_000
+/** The words the fake Codex's `!fail capacity` and `!fail usage` end their turns on, and the usage row's line. */
+const CAPACITY = QUOTA_CASES.find((c) => c.row === 'Codex selected model at capacity')!.text
+const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!
 
 const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
 const said = (agentId: string, words: string) => (frame: Frame) =>
@@ -517,5 +523,62 @@ describe('a turn whose engine died with no end', () => {
     expect(stoppedErrors(old)).toHaveLength(1)
     writeFileSync(join(d.engineConfig.root, 'scout.release'), 'go')
     logHolds(d, ...[twice, closed, quit, escaped, control, ...(spawned ? [spawned] : []), ...(windowed ? [windowed] : [])].flatMap((agent) => [agent.id, agent.sessionId]))
+  }, 240_000)
+
+  // Codex runs no Stop for a turn that fails, and ends it in its rollout alone (#5547 Part 2): the 3 s check reads it there.
+  // Its turn read as failed is neither working nor waiting, so a quit at its prompt afterwards is no stop.
+  it('codex outside: a turn that fails on capacity and one on its usage limit each ring once as a failed turn, from its rollout; quit at its prompt then, neither rings a stop; a control SIGKILLed mid-turn rings once', async () => {
+    const { d, dial, old } = await fresh()
+    const capacity = await inTab(d, dial, 'codex', 'fail-capacity')
+    const usage = await inTab(d, dial, 'codex', 'fail-usage')
+    const control = await inTab(d, dial, 'codex', 'control-codex')
+    const failed = (dial: FakeDial, agentId: string): DialMessage[] => dial.messages.filter((m) => m.t === 'turn.error' && m.agentId === agentId)
+
+    keys(capacity, '!fail capacity\r')
+    for (const each of [dial, old]) {
+      const told = await each.next((m) => m.t === 'turn.error' && m.agentId === capacity.id, SEEN_MS, 'the capacity turn.error')
+      expect(told.message).toBe(CAPACITY)
+    }
+    keys(usage, '!fail usage\r')
+    const quota = (row: Row) => QUOTA_ROW_ID.test(String(row.id)) && row.agentId === usage.id
+    const frame = await dial.next((m) => m.t === 'needs' && rowsOf(m).some(quota), SEEN_MS, 'the usage row')
+    const row = rowsOf(frame).find(quota)!
+    expect(row).toMatchObject({ text: USAGE.line, ring: expect.anything() })
+    const toldOld = await old.next((m) => m.t === 'turn.error' && m.agentId === usage.id, SEEN_MS, 'the usage turn.error')
+    expect(toldOld.message).toBe(USAGE.line)
+    for (const agent of [capacity, usage]) {
+      expect(ran(d, 'codex', 'UserPromptSubmit', agent.sessionId), 'its turn began').toBe(true)
+      expect(ran(d, 'codex', 'Stop', agent.sessionId), 'Codex runs no Stop for a turn that fails').toBe(false)
+    }
+
+    await underWay(d, control)
+    // Every one of them is seen in its place before it goes, so each would be a stop if it were one.
+    await looked(d, dial)
+    for (const agent of [capacity, usage]) {
+      await ctrlCTwice(d, agent.pid, async () => keys(agent, '\x03'))
+      await ended('codex', agent.pid)
+    }
+    await looked(d, dial)
+
+    process.kill(control.pid, 'SIGKILL')
+    await looked(d, dial)
+    const stopped = await stoppedRow(dial, control.id)
+    expect(stoppedIds(dial)).toEqual([stopped.id])
+    expect(failed(dial, capacity.id)).toHaveLength(1)
+    expect(failed(old, capacity.id)).toHaveLength(1)
+    // The needs dial has the usage row in the card's place: no turn.error, one ring.
+    expect(failed(dial, usage.id)).toHaveLength(0)
+    expect(rings(dial, row.id)).toBe(1)
+    expect(failed(old, usage.id)).toHaveLength(1)
+    expect(stoppedErrors(old).map((m) => m.agentId)).toEqual([control.id])
+
+    await countedAs(d, 'dial_ring_failed_rollout', 2)
+    await countedAs(d, 'dial_ring_failed_kind_capacity')
+    await countedAs(d, 'dial_ring_failed_kind_quota')
+    await countedAs(d, 'dial_stopped_codex_outside')
+    expect(madeLines(d)).toEqual(['[device] stopped · codex · outside · rang'])
+    expect(d.log()).not.toContain('Selected model')
+    expect(d.log()).not.toContain('hit your usage limit')
+    logHolds(d, ...[capacity, usage, control].flatMap((agent) => [agent.id, agent.sessionId]))
   }, 240_000)
 })
