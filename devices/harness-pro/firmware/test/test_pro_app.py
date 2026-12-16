@@ -3210,6 +3210,34 @@ static void card_stays_over_the_clock(void) {
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !pro_app_asleep() && m.rests == 0);
 }
 
+// The button pressed on the clock is the tap on it (#5553, test_ph_glue's rest_tap_shows_the_waiting_card): a Needs you
+// card that waits shows, never hidden behind the clock, and the press does nothing more (the card stays up, its hold
+// keeps the glass lit). None waiting: the screen under the clock.
+static void rest_on(void) {
+    changed_now();
+    now += POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(pod_ui_resting(&U) && !pro_app_asleep());
+}
+static void button_on_the_clock_shows_the_waiting_card(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);   // in Notices: it never took the screen
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U));
+    rest_on();
+    pro_app_button_press();
+    pro_app_button_hold();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && pod_ui_card_up(&U));
+    CHECK(!strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
+    // None waiting: the room under the clock, as it was.
+    notif_room();
+    const int depth = U.nav.depth;
+    rest_on();
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && !pod_ui_card_up(&U));
+    CHECK(U.nav.depth == depth && top() == POD_V_AGENT && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a1"));
+}
+
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
 // for POD_LOCKED_AWAKE_MS it goes dark again, counted as locked; a touch meanwhile starts the minute again. Unlocked, or
 // once the session ended, it never goes dark on its own.
@@ -4098,6 +4126,7 @@ int main(int argc, char **argv) {
         {"rest_after_ten_minutes_unchanged", rest_after_ten_minutes_unchanged},
         {"each_change_starts_the_ten_minutes_again", each_change_starts_the_ten_minutes_again},
         {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
+        {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again},
         {"touch_wins_over_the_locked_minute", touch_wins_over_the_locked_minute}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
