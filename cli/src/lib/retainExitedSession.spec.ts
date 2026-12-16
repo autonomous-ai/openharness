@@ -32,6 +32,7 @@ function harness(over: Partial<RetainExitedSessionDeps> = {}) {
     publishStoppedAgent: async (saved, stoppedIn) => { calls.push(`publish:${saved.agentId}:${stoppedIn ?? ''}`) },
     turnOpen: sessionId => { calls.push(`turn:${sessionId}`); return true },
     turnHeld: sessionId => { calls.push(`held:${sessionId}`); return false },
+    endTurn: sessionId => { calls.push(`end:${sessionId}`) },
     announceSession: session => { calls.push(`announce:${session.agentId}`) },
     invalidateTerminalControl: agentId => calls.push(`control:${agentId}`),
     forgetInput: agentId => calls.push(`input:${agentId}`),
@@ -157,12 +158,40 @@ describe('a stop mid-turn (#5545)', () => {
     expect(h.calls.filter(call => call.startsWith('turn:') || call.startsWith('held:'))).toEqual([])
   })
 
-  it('the turn record and the held end are read once the exit is confirmed, before the agent\'s input and views are let go', async () => {
+  it('the turn record and the held end are read once the exit is confirmed, before the agent\'s input and views are let go and the record ends', async () => {
     const h = harness()
     await h.retain(row(), true, {}, dormant)
     const at = (call: string) => h.calls.indexOf(call)
     expect(at('release:agent-a:true')).toBeLessThan(at('turn:session-a'))
     expect(at('turn:session-a')).toBeLessThan(at('held:session-a'))
     for (const letGo of ['control:agent-a', 'input:agent-a', 'dsh:agent-a']) expect(at('held:session-a')).toBeLessThan(at(letGo))
+    expect(at('held:session-a')).toBeLessThan(at('end:session-a'))
+  })
+
+  // The conversation is archived and its engine gone: the core's turn record of it ends with the exit, whoever saw it,
+  // or it stays open until that conversation's next turn ends.
+  it.each([[true, true], [true, false], [false, true], [false, false]])('the turn record ends once the exit is confirmed, seen by discovery: %s, pane alive: %s', async (seen, paneAlive) => {
+    const h = harness()
+    await h.retain(row(), paneAlive, {}, seen ? dormant : {})
+    expect(h.calls.filter(call => call.startsWith('end:'))).toEqual(['end:session-a'])
+  })
+
+  it('an exit not confirmed leaves the turn record as it is', async () => {
+    for (const confirmEngineExit of [async () => ({ state: 'not-published' } as const), async () => { throw new Error('offline') }]) {
+      const h = harness({ registry: { confirmEngineExit } })
+      await h.retain(row(), true, {}, dormant)
+      expect(h.calls.filter(call => call.startsWith('end:'))).toEqual([])
+    }
+  })
+
+  // Killed mid-turn, it rang once. The person taps Open: the same conversation resumes, and its attach closes the old
+  // turn in its parser alone (core/transcripts/attach.ts), never in the core's record. A quit before any new prompt is
+  // no stop.
+  it('the same conversation opened again and quit before a new prompt: none, its turn record ended at the first exit', async () => {
+    const open = new Set(['session-a'])
+    const h = harness({ turnOpen: sessionId => open.has(sessionId), endTurn: sessionId => { open.delete(sessionId) } })
+    await h.retain(row(), true, {}, dormant)
+    await h.retain(row({ agentId: 'agent-b' }), true, {}, dormant)
+    expect(h.calls.filter(call => call.startsWith('publish:'))).toEqual(['publish:agent-a:agent-shell', 'publish:agent-b:'])
   })
 })
