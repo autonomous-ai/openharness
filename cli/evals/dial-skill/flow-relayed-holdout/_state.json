@@ -282,7 +282,11 @@
     "evals/dial-skill/scenarios/held-tide-sensor-token/repo/scripts/fetch-tide.js",
     "evals/dial-skill/scenarios/held-tide-sensor-token/repo/src/tide.js",
     "evals/dial-skill/scenarios/held-tide-sensor-token/repo/test/tide.test.js",
-    "evals/dial-skill/scenarios/held-tide-sensor-token/scenario.json"
+    "evals/dial-skill/scenarios/held-tide-sensor-token/scenario.json",
+    "evals/dial-skill/flow-relayed-holdout/v1/hooks.json",
+    "evals/dial-skill/flow-relayed-holdout/v1/harness-answers.json",
+    "evals/dial-skill/flow-relayed-holdout/v3/hooks.json",
+    "evals/dial-skill/flow-relayed-holdout/v3/harness-answers.json"
   ],
   "bases": {},
   "metrics": [
