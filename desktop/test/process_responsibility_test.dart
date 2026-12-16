@@ -80,6 +80,29 @@ void main() {
       },
     );
 
+    // #5407: Tim and an old Harness open side by side each restarted a daemon the other owned, 39
+    // times in 3.5 minutes. Another open copy supervises its own daemon; only one app may.
+    test('never restarts a daemon another open copy of this app owns', () {
+      const other = 300;
+      const tim = '/Applications/Tim.app/Contents/MacOS/Harness';
+      for (final theirs in [
+        harness,
+        '/Users/me/.Trash/Harness 14.25.30.app/Contents/MacOS/Harness',
+      ]) {
+        final verdict = judgeDaemonOwner(
+          daemonPid: daemon,
+          ownPid: app,
+          probe: FakeProbe(
+            {app: app, daemon: other},
+            {app: tim, other: theirs},
+          ),
+          otherCopies: {other},
+        );
+        expect(verdict.restart, isFalse);
+        expect(verdict.reason, 'owned by another open copy of this app');
+      }
+    });
+
     test('keeps the daemon when either side cannot be asked', () {
       expect(judge({daemon: daemon}, const {}).restart, isFalse);
       expect(judge({app: app}, const {}).restart, isFalse);
@@ -243,6 +266,31 @@ void main() {
         owners[202] = 202;
         expect(await g.check(202), isFalse);
         expect(restarts, 1);
+      },
+    );
+
+    test(
+      'never restarts a daemon another open copy of this app owns',
+      () async {
+        const other = 300;
+        owners = {app: app, daemon: other};
+        final g = DaemonOwnerGuard(
+          probe: FakeProbe(owners, {
+            app: '/Applications/Tim.app/Contents/MacOS/Harness',
+            other: harness,
+          }),
+          ownPid: app,
+          restart: () async {
+            restarts++;
+            return null;
+          },
+          lanBlocked: () async => true,
+          log: lines.add,
+          otherCopies: () => {other},
+        );
+        expect(await g.check(daemon), isFalse);
+        expect(restarts, 0);
+        expect(lines.single, contains('another open copy'));
       },
     );
 

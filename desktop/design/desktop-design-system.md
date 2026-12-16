@@ -722,6 +722,16 @@ footer shows "Removed." or the CLI's own reason in the danger color, with
 Close and Retry. Cancelled or failed, the next launch asks again.
 `test/old_team_account_test.dart` clicks through it.
 
+**Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app
+from before the rename is open on the same Mac, Tim fills the window with one
+centred line, "Quit Harness to finish moving to Tim.", and one action, Quit
+Harness, which asks Harness to quit as its own Quit does; Harness may ask
+first, and the button stays. Harness owns the daemon and the tabs until it
+quits (#5407): open when Tim starts, nothing else is built until then; opened
+while Tim runs, the workspace and any dialog over it are hidden, kept as they
+were, and Tim stops supervising the daemon. Once Harness has quit, Tim goes on
+as before. `test/legacy_app_wait_test.dart` clicks through both.
+
 **Menu-bar app offer** (`widgets/device_app_band.dart`,
 `devices/device_app_row.dart`; gallery `device-app`) — shown on macOS 13 or
 later, Windows and Linux while a dial is plugged in to this computer and
