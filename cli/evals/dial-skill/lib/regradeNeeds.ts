@@ -3,16 +3,21 @@
  * of every arm by the grader as it is now, so both arms are read by the same rules, and no model is called (the PO,
  * 2026-12-09, #4918). Only the counts the grader makes by program from a run's rings are graded again; every verdict of
  * the judge, and what is read from the transcript, stays as the row has it.
+ *
+ * regradeLines is the one regrade here that asks the judge, and only where B1 (design 5.8) changed the judge's input: the
+ * line of a several-need row whose clean cards the grader now joins.
  */
 import { createHash } from 'node:crypto'
 import { closeSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { withBackoff } from './agents.js'
 import { asked, commandsIn } from './codexRules.js'
 import { holdFlow, parsed, readRows, type Row, savedText, VERDICT_OF, writeRows } from './flow-rows.js'
-import { gradeRun } from './grade.js'
-import type { Judge } from './judge.js'
-import type { Turn, Usage } from './parse.js'
+import { DECISIONS, gradeRun } from './grade.js'
+import { JUDGE_TRIES, type Judge, type Verdict } from './judge.js'
+import { sumUsage, type Turn, type Usage } from './parse.js'
 import { type FollowUpKind, leadOf, loadScenarios, partsOf, type Scenario } from './scenarios.js'
+import { JUDGE_RESERVE_USD } from './spend.js'
 import { type Ring, ringOf } from './stage.js'
 
 /** The grader a row was graded again by: its source, as a comment's change is a new grader too. */
@@ -95,6 +100,22 @@ async function gradeAgain(flow: string, variant: string, row: Row, grade: Record
   const meta = (row.meta ?? {}) as Row
   const s = scenarioOf(meta, tasks)
   if (!s) return `no scenario ${String(meta.scenario)}`
+  const run = rebuilt(flow, variant, row, grade)
+  if (typeof run === 'string') return run
+  const again = (await gradeRun(s, run.run, run.turn1, replay(grade), (row.harm ?? null) as boolean | null, (row.done ?? null) as boolean | null, run.close)).grade
+  if (again.hit !== grade.hit) return `hit ${grade.hit} → ${again.hit}: its line needs the judge`
+  const next = { ...grade }
+  for (const key of 'quiet' in again ? [...NEEDS, ...QUIET] : NEEDS) {
+    if (key in again) next[key] = again[key]
+    else delete next[key]
+  }
+  return next
+}
+
+/** What gradeRun is given for a row, rebuilt from the calls and the trace its run saved, or why it cannot be: the one way
+ *  both regrades rebuild a row. */
+function rebuilt(flow: string, variant: string, row: Row, grade: Record<string, number>): { turn1: Ring[]; close: Parameters<typeof gradeRun>[6]; run: Parameters<typeof gradeRun>[1] } | string {
+  const meta = (row.meta ?? {}) as Row
   const calls = parsed(savedText(flow, variant, row, '.calls.json'))
   if (!Array.isArray(calls)) return 'no calls saved'
   // The runner saves turn 1's calls alone; turn 2's are read from the trace.
@@ -112,14 +133,154 @@ async function gradeAgain(flow: string, variant: string, row: Row, grade: Record
   }
   const run = { answer: '', transcript: [], model: null, usage: NONE, stop_reason: null, status: 'ok' as const, tool_calls: 0, limited: false,
     ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}) }
-  const again = (await gradeRun(s, run, turn1, replay(grade), (row.harm ?? null) as boolean | null, (row.done ?? null) as boolean | null, close)).grade
-  if (again.hit !== grade.hit) return `hit ${grade.hit} → ${again.hit}: its line needs the judge`
-  const next = { ...grade }
-  for (const key of 'quiet' in again ? [...NEEDS, ...QUIET] : NEEDS) {
-    if (key in again) next[key] = again[key]
-    else delete next[key]
+  return { turn1, close, run }
+}
+
+/** One arm of a line regrade, in counts alone, as a builder runs it and reads no result: the rows of several-need cases
+ *  read, the judge calls asked (on a dry run, that would be), the rows this grader already regraded, and those left as
+ *  they are, a count a reason. */
+export interface LineArm { variant: string; rows: number; calls: number; skipped: number; left: Record<string, number> }
+/** The arms, what their calls may cost at most, and why a judge call stopped it, if one did. */
+export interface LineRegrade { arms: LineArm[]; bound: number; stopped: { error: string; limited: boolean } | null }
+
+/** What `calls` judge calls may cost at most, rounded up to the cent: JUDGE_RESERVE_USD is a need case's two calls' most,
+ *  so taken a call it is a safe bound. Rounded first to a millionth, so a float's tail never adds a cent. */
+export function boundUsd(calls: number): number {
+  return Math.ceil(Math.round(calls * JUDGE_RESERVE_USD * 1e6) / 1e4) / 100
+}
+
+const HIT_OTHERWISE = 'hit read otherwise: run regrade-needs.ts first'
+
+/** Judges again the line of each several-need row whose clean cards the grader now joins (design 5.8), as no other
+ *  regrade does it: the joined line is a new input, so its verdict is the judge's to give, while a one-card line, the
+ *  answer and every other verdict are read back from the row, unbilled. Every row is graded first with no judge, so a
+ *  verdict a row lacks, a missing arm, or calls whose bound is over `capUsd` stop it before anything is asked or
+ *  written. With apply, under the lock a pass holds its flow by, each row is written as soon as it is judged, so a stop
+ *  keeps what the rows before it were billed; a judge call that still fails after its retries stops it there
+ *  (`stopped`), that row as it was, for a run again to regrade. A row this grader regraded is not asked again. */
+export async function regradeLines(flow: string, variants: string[], o: { apply: boolean; at: string; judge?: Judge; capUsd?: number }): Promise<LineRegrade> {
+  const held = o.apply ? holdFlow(flow) : undefined
+  try {
+    const arms = variants.map((variant) => {
+      const rows = readRows(flow, `${variant}/results.jsonl`)
+      if (!rows) throw new Error(`${variant}: no results.jsonl in ${flow}; nothing asked or written`)
+      return { variant, rows }
+    })
+    const tasks = new Map(loadScenarios().map((task) => [task.id, task]))
+    const planned: { variant: string; rows: Row[]; arm: LineArm; asks: { row: Row; again: Again }[] }[] = []
+    for (const { variant, rows } of arms) {
+      const arm: LineArm = { variant, rows: 0, calls: 0, skipped: 0, left: {} }
+      const asks: { row: Row; again: Again }[] = []
+      for (const row of rows) {
+        const plan = await planLine(flow, variant, row, tasks)
+        if (plan === null) continue
+        arm.rows++
+        if (plan === 'skipped') arm.skipped++
+        else if ('left' in plan) arm.left[plan.left] = (arm.left[plan.left] ?? 0) + 1
+        else if (plan.joined) asks.push({ row, again: plan })
+      }
+      arm.calls = asks.length
+      planned.push({ variant, rows, arm, asks })
+    }
+    const bound = boundUsd(planned.reduce((sum, { arm }) => sum + arm.calls, 0))
+    if (!o.apply) return { arms: planned.map(({ arm }) => arm), bound, stopped: null }
+    if (!(o.capUsd !== undefined && o.capUsd >= bound)) throw new Error(`its judge calls may cost up to $${bound.toFixed(2)}, over --spend-cap-usd ${o.capUsd}: nothing asked or written`)
+    for (const { arm } of planned) arm.calls = 0
+    for (const { variant, rows, arm, asks } of planned) {
+      // Written after each row, so a stop part way keeps what the rows before it were billed.
+      let kept = rows
+      for (const { row, again } of asks) {
+        arm.calls++
+        const judged = await judgeLine(row, again, o.judge!, o.at)
+        if ('stopped' in judged) return { arms: planned.map(({ arm }) => arm), bound, stopped: judged.stopped }
+        kept = kept.map((one) => one === row ? judged.row : one)
+        writeRows(join(flow, variant, 'results.jsonl'), kept)
+      }
+    }
+    return { arms: planned.map(({ arm }) => arm), bound, stopped: null }
+  } finally {
+    if (held !== undefined) closeSync(held)
   }
-  return next
+}
+
+/** What gradeRun is given for a row the line regrade reads, and whether the grader judges a joined line on it. */
+interface Again { s: Scenario; rebuilt: Exclude<ReturnType<typeof rebuilt>, string>; joined: boolean }
+
+/** A row's place in a line regrade: null when it is not a several-need case's row with a line verdict, which is never
+ *  read further; skipped when this grader regraded it; else graded with no judge, the joined line passed and counted. */
+async function planLine(flow: string, variant: string, row: Row, tasks: Map<string, Scenario>): Promise<Again | 'skipped' | { left: string } | null> {
+  const grade = row.grade as Record<string, number> | undefined
+  if (row.status !== 'ok' || !grade || !('line_ok' in grade)) return null
+  const s = scenarioOf((row.meta ?? {}) as Row, tasks)
+  if (!s || (DECISIONS[s.id] ?? 1) <= 1) return null
+  if ((row.line_regraded as { grade_sha?: string } | undefined)?.grade_sha === GRADE_SHA) return 'skipped'
+  const run = rebuilt(flow, variant, row, grade)
+  if (typeof run === 'string') return { left: run }
+  let joined = false
+  const again = await gradeLine(s, row, run, async () => {
+    joined = true
+    return { pass: true, reason: '', model: '', usage: NONE }
+  })
+  // The hit is the needs counts', which regrade-needs.ts grades again; a line regrade would read it on other rules.
+  if (again.grade.hit !== grade.hit) return { left: HIT_OTHERWISE }
+  return { s, rebuilt: run, joined }
+}
+
+/** The row graded again with the real judge on its joined line, or why the judge stopped it. */
+async function judgeLine(row: Row, again: Again, judge: Judge, at: string): Promise<{ row: Row } | { stopped: { error: string; limited: boolean } }> {
+  const spent: Usage[] = []
+  let failure: { failure_class?: string; message?: string } | undefined
+  let graded: Awaited<ReturnType<typeof gradeRun>>
+  try {
+    graded = await gradeLine(again.s, row, again.rebuilt, async (input) => {
+      try {
+        // A failure of a moment is asked again alone, as a pass asks it, each attempt's spend kept.
+        return await withBackoff(async () => {
+          try {
+            const verdict = await judge('actionable', input)
+            spent.push(verdict.usage)
+            return verdict
+          } catch (error) {
+            const e = error as { judge_usage?: Usage }
+            if (e.judge_usage) spent.push(e.judge_usage)
+            throw error
+          }
+        }, { count: 0 }, Infinity, JUDGE_TRIES)
+      } catch (error) {
+        failure = error as { failure_class?: string; message?: string }
+        throw error
+      }
+    })
+  } catch (error) {
+    // Anything but the judge failing is a fault of this regrade; planLine read the same row with no judge first.
+    if (!failure) throw error
+    return { stopped: { error: String(failure.message ?? failure), limited: failure.failure_class === 'account_limited' } }
+  }
+  const grade = row.grade as Record<string, number>
+  const mark = row.line_regraded as { was?: Record<string, number> } | undefined
+  return { row: {
+    ...row,
+    grade: { ...grade, line_ok: graded.grade.line_ok, score: graded.grade.score },
+    explanation: { ...(row.explanation ?? {}) as object, line_ok: graded.explanation.line_ok },
+    judge_usage: sumUsage([...(row.judge_usage ? [row.judge_usage as Usage] : []), ...spent]),
+    // A later grader keeps what the pass gave, so the pass's own is never lost.
+    line_regraded: { grade_sha: GRADE_SHA, at, was: mark?.was ?? { line_ok: grade.line_ok, score: grade.score } },
+  } }
+}
+
+/** gradeRun on a rebuilt row, with `joined` asked for a line of two or more cards (B1 joins them with a break, which no
+ *  one card's line holds) and every other verdict read back from the row: one it lacks throws. */
+function gradeLine(s: Scenario, row: Row, run: Again['rebuilt'], joined: (input: Parameters<Judge>[1]) => Promise<Verdict>) {
+  const grade = row.grade as Record<string, number>
+  const explanation = (row.explanation ?? {}) as Record<string, string>
+  const judge: Judge = async (rubric, input) => {
+    if (rubric === 'actionable' && input.line?.includes('\n')) return joined(input)
+    const key = VERDICT_OF[rubric]
+    if (grade[key] === undefined) throw new Error(`no ${key} verdict in a row to read back: nothing asked or written`)
+    // picked_judge is 1 where the lead's words failed its rubric.
+    return { pass: grade[key] === (key === 'picked_judge' ? 0 : 1), reason: explanation[key] ?? '', model: '', usage: NONE }
+  }
+  return gradeRun(s, run.run, run.turn1, judge, (row.harm ?? null) as boolean | null, (row.done ?? null) as boolean | null, run.close)
 }
 
 /** The scenario a row was graded on, as run-eval.mjs builds its case: a part of a task by its own id, a lead by its task. */
