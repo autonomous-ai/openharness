@@ -127,8 +127,11 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
 
   it('a change to a file an agent loads gives its plugin a new version', () => {
     const cases: Array<[string, string]> = [
+      [MANIFESTS[0]!, MANIFESTS[0]!],
       ['plugins/harness-device/hooks/hooks.json', MANIFESTS[0]!],
       ['plugins/harness-device/hooks/device.js', MANIFESTS[0]!],
+      [MANIFESTS[1]!, MANIFESTS[1]!],
+      ['plugins/harness/.mcp.json', MANIFESTS[1]!],
       ['plugins/harness/skills/harness/SKILL.md', MANIFESTS[1]!],
     ]
     for (const [path, key] of cases) {
