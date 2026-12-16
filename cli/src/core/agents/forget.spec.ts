@@ -218,6 +218,20 @@ describe('forgetting a session', () => {
     expect(String(log.mock.calls[0][0])).toContain('forgotten')
   })
 
+  // Its terminal server ended under it (#5407): the caller says it is saved, and no window closes its views.
+  it('removes an agent everywhere, archived as stopped, and keeps its views: no client is told it was deleted', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, forgetSession } = setup()
+    await forgetSession('s1', { keepViews: true })
+    expect(deps.stoppedAgents.save).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1' }))
+    expect(deps.registry.confirmEngineExit).toHaveBeenCalledWith('a1', 'remove', undefined)
+    expect(deps.ended).toHaveBeenCalledWith('a1')
+    expectLetGo(deps, 's1', 'a1')
+    expect(deps.clients.send).not.toHaveBeenCalled()
+    expect(deps.clients.sendCommander).not.toHaveBeenCalled()
+    expect(String(log.mock.calls[0][0])).toBe('[agent] a1 saved, its views kept')
+  })
+
   // Its last record may hold a conversation another harness took meanwhile (conversationOwners.ts).
   it('settles who owns the conversation its last record holds, once it is no longer running; never on a release', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})

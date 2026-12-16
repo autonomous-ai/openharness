@@ -3,7 +3,8 @@
  * registry. A process no row owns opens an agent; a row's own process updates it (runtimes, identity,
  * permissions, profile homes, DSH), is looked at again for the services that follow agents (its DSH's viewer, a
  * browser its person left on), and wakes a dormant one; a row whose engine exited keeps its conversation or goes
- * dormant; a row whose pane is gone is removed, unless restore never ran. A new agent that takes the pane its previous
+ * dormant; a row whose pane is gone is removed, unless restore never ran, and saved with its views kept when the pane
+ * ended with its terminal server. A new agent that takes the pane its previous
  * agent ended in (an engine typed into the shell an exit left, or a process opened over a bound agent) is said to have
  * taken it, and what went with the pane goes to it (decision 19; core/agentLife.ts `taken`).
  *
@@ -21,10 +22,11 @@ import { errorKind, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession, type RegistryAuthority, type LaunchPublication } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
-import type { AbsenceReason } from '../../lib/terminalAgentReconciler.js'
+import { TERMINAL_SERVER_GONE, type AbsenceReason } from '../../lib/terminalAgentReconciler.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { primaryRuntime, sameProcessIdentity, sameTerminalPlacement, terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { bypassPermissionActive, permissionModeFromArgv } from '../../lib/processTable.js'
@@ -38,7 +40,7 @@ export interface DiscoveryDeps {
   attach: (session: RegisteredSession) => void
   /** The new committed agent took the previous agent's pane. */
   taken: (from: string, to: RegisteredSession) => void
-  forgetSession: (id: string, opts?: { force?: boolean; agentId?: string; captured?: RegisteredSession }) => Promise<void>
+  forgetSession: (id: string, opts?: { force?: boolean; agentId?: string; captured?: RegisteredSession; keepViews?: boolean }) => Promise<void>
   announceSession: (session: RegisteredSession) => void
   bindObservedAgent: (observed: DiscoveredTerminalAgent) => Promise<void>
   syncRecapPool: () => void
@@ -53,6 +55,10 @@ export interface DiscoveryDeps {
   stoppedAgents: Pick<StoppedAgentStore, 'finishResume' | 'get' | 'list' | 'remove' | 'resumeReservedAt'>
   /** The app: a terminal row that gave its pane back to an archived harness is gone, and names it as its successor. */
   send: (frame: { type: string; payload: Record<string, unknown> }) => void
+  /** The dial and the devices. */
+  sendCommander: (frame: { type: string; payload: Record<string, unknown> }) => void
+  /** Every client: [saved] is a stopped harness now, one a window's pane opens again (backendSocket.ts). */
+  publishStoppedAgent: (saved: RegisteredSession) => Promise<void>
   /** Whether restore did not get to this agent this boot (it did not run, or could not look at its row):
    *  its missing pane is then one never rebuilt, not one closed. */
   restoreDegraded: (agentId: string) => boolean
@@ -63,7 +69,7 @@ export interface DiscoveryDeps {
 export function createDiscoveryHandlers({
   registry, attach, taken, forgetSession, announceSession, bindObservedAgent, syncRecapPool, attachSession,
   invalidateTerminalControl, input, deviceInput, questionWatcher, stopHeartbeat, retainExitedSession,
-  stoppedAgents, send, restoreDegraded, terminals, current: operationCurrent,
+  stoppedAgents, send, sendCommander, publishStoppedAgent, restoreDegraded, terminals, current: operationCurrent,
 }: DiscoveryDeps) {
   const observedAuthority = (observed: DiscoveredTerminalAgent, selected?: RegisteredSession) => {
     const proof = structuredClone(observed)
@@ -391,6 +397,32 @@ export function createDiscoveryHandlers({
       console.log(`[discovery] ${sid(agent.agentId)} kept · restore did not run this boot · ${reason}`)
       registry.setActive(agent.agentId, false)
       announceSession(agent)
+      return
+    }
+    // Its terminal server ended, and every pane with it: nobody closed this agent. Retired as closed, every agent's
+    // `agent_deleted` closed every tab's panes on the desk (#5407). Saved instead, and announced as saved: each pane
+    // stays, says Stopped, and Opens the conversation again on whatever server runs by then. Archived like any other
+    // stopped harness, so a stale pane id a new server hands out again never names it.
+    // Not a shell: a person's `exit` in the last shell pane ends the server too (tmux keeps no shell pane whose
+    // process exited), and that pane was closed, with nothing to Open. Nor an agent whose engine may still run: a
+    // server whose socket was removed reads as none while its engines run on, and an Open would start a second one.
+    // Both are retired as before.
+    if (reason === TERMINAL_SERVER_GONE && !isTerminalEngine(agent.engine) && (await checkPidRuntime(agent)).state === 'gone') {
+      console.log(`[discovery] ${sid(agent.agentId)} saved · ${reason}`)
+      await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent), keepViews: true })
+      let saved: RegisteredSession | null = null
+      try { saved = stoppedAgents.get(agent.agentId) } catch { /* unreadable: its views close, below */ }
+      if (saved) {
+        // Not awaited: the announcement reads the harness's files, and this runs inside the pass's registry transaction.
+        void publishStoppedAgent(saved).catch((error: unknown) => {
+          console.warn(`[discovery] ${sid(agent.agentId)} saved, not announced · ${errorKind(error)}`)
+        })
+        return
+      }
+      // Nothing to announce as saved: the windows are told as for any other removal, or they show it running.
+      console.warn(`[discovery] ${sid(agent.agentId)} saved, its saved record unreadable; its views close`)
+      send({ type: 'agent_deleted', payload: { agentId: agent.agentId, retained: true } })
+      sendCommander({ type: 'agent_deleted', payload: { agentId: agent.agentId } })
       return
     }
     console.log(`[discovery] ${sid(agent.agentId)} removed · ${reason}`)

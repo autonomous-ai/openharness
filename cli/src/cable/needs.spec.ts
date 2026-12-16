@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { cardAct, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
+import { cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
@@ -20,7 +20,7 @@ const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text])
 
 function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
-    now: 1_000, clock: CLOCK, uuids: 0, cards, present: new Set<string>(), voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
+    now: 1_000, clock: CLOCK, uuids: 0, cards, voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
     /** The agents no list holds now, or whose session ended. */
@@ -31,7 +31,6 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
   const needs = new Needs({
     cards: () => state.cards,
     listed: (card) => !state.unlisted.has(card.agentId),
-    present: (agentId) => state.present.has(agentId),
     voice: (agentId) => {
       state.asked.push(agentId)
       return state.voice.has(agentId)
@@ -97,19 +96,6 @@ describe("a card's row", () => {
   it('is not new while restored or held back', () => {
     const { row } = desk([card({ newAt: undefined })])
     expect(row().newAt).toBeUndefined()
-  })
-
-  // D1 (Diego, 2026-12-02): a notice takes the screen whoever is with its agent.
-  it('may take the screen while the person is with its agent', () => {
-    const { state, row } = desk([card()])
-    state.present.add('a1')
-    expect(row()).toMatchObject({ takes: true, newAt: 1_000 })
-  })
-
-  it('never takes the screen when its agent proceeds, the person with it or not', () => {
-    const { state, row } = desk([card({ kind: 'proceeding' })])
-    state.present.add('a1')
-    expect(row().takes).toBe(false)
   })
 
   it('never takes the screen when its agent proceeds, and still rings', () => {
@@ -392,11 +378,11 @@ describe("a wait's row", () => {
     expect(row().id).toBe('weeeeeee2')
   })
 
-  it('may not take the screen while the person is with its agent', () => {
-    const { wait, state, row } = desk()
-    state.present.add('a1')
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
+    const { wait, needs, row } = desk()
     wait('Run it?')
-    expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+    expect(row()).toMatchObject({ takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual(['weeeeeee1 r t'])
   })
 })
 
@@ -559,11 +545,11 @@ describe("a pane question's row", () => {
     expect(row().newAt).toBeUndefined()
   })
 
-  it('may not take the screen while the person is with its agent', () => {
-    const { needs, state, row } = plugged()
-    state.present.add('a1')
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
+    const { needs, row } = plugged()
     needs.pane('a1', 'req-1', 'Which scope?')
-    expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+    expect(row()).toMatchObject({ takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual([`${id('req-1')} r t`])
   })
 })
 
@@ -670,6 +656,65 @@ it('the rows are every one of them, oldest first, whatever their kind', () => {
   needs.pane('a2', 'req-1', 'Which scope?')
   state.cards = [card({ at: CLOCK }), ...Array.from({ length: 9 }, (_, n) => card({ id: `late000${n}`, at: CLOCK + 1_500 }))]
   expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait', ...Array<string>(9).fill('card'), 'pane'])
+})
+
+// A dialog the engine waits on in a Harness pane (#5479): a pane row with its fixed line, no Reply, under an id of its own.
+describe('a dialog in a pane (#5479)', () => {
+  const LINE = 'Choose a Claude account'
+  const id = `d${createHash('sha256').update('d_1').digest('hex').slice(0, 8)}`
+  /** A desk whose first dial came long ago. */
+  const plugged = () => {
+    const d = desk()
+    d.state.now = -60_000
+    d.needs.attached(true)
+    d.state.now = 1_000
+    return d
+  }
+
+  it('its row', () => {
+    const { needs, row } = plugged()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(row()).toEqual({
+      id, agentId: 'a1', engine: 'claude', text: LINE, at: CLOCK, kind: 'pane', act: '', where: 'Harness', newAt: 1_000,
+      takes: true,
+    })
+    expect(row().id).toMatch(DIALOG_ROW_ID)
+    expect(row().id).not.toMatch(QUOTA_ROW_ID)
+  })
+
+  it('rings only past the settle', () => {
+    const { needs, advance } = desk()
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
+    needs.paneClosed('a1', 'd_1')
+    needs.attached(true)
+    advance(4_999)
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
+    needs.paneClosed('a1', 'd_1')
+    advance(1)
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('rang')
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('same')
+  })
+
+  it('✕ hides it until it closes', () => {
+    const { needs } = plugged()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(needs.ignore(id, 'pane')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('same')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('back after its close it rings once', () => {
+    const { needs, advance } = plugged()
+    const { items } = dial()
+    needs.pane('a1', 'd_1', LINE, 'dialog')
+    expect(items(needs.rows())).toMatchObject([{ id, text: LINE, ring: true }])
+    advance(3_000)
+    needs.paneClosed('a1', 'd_1')
+    expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('rang')
+    expect(items(needs.rows())).toMatchObject([{ id, text: LINE, ring: true }])
+    expect(items(needs.rows())).toBeUndefined()
+  })
 })
 
 // An agent stopped on its usage quota (#5343): one row an agent, kind pane, beside its pane's question, rung under the
@@ -811,6 +856,13 @@ describe("a quota stop's row (#5343)", () => {
     expect(needs.ignore(id, 'pane')).toBe(true)
     expect(needs.rows()).toEqual([])
     expect(needs.ignore(id, 'pane')).toBe(false)
+  })
+
+  it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
+    const { needs, row } = plugged()
+    needs.quota('a1', ask())
+    expect(row()).toMatchObject({ kind: 'pane', takes: true, newAt: 1_000 })
+    expect(dial().marks(needs.rows())).toEqual([`${row().id} r t`])
   })
 })
 
@@ -1020,18 +1072,12 @@ describe('what rings and may take the screen on a dial', () => {
   it.each<[string, Partial<NeedCard>, object]>([
     ['a waiting card', {}, { ring: true, take: true }], ['a plain card', { kind: 'plain' }, { ring: true, take: true }],
     ['a proceeding card', { kind: 'proceeding' }, { ring: true }],
-  ])('gives %s shown while the person is with its agent a ring', (_, over, marked) => {
-    const { needs, state } = desk([card(over)])
-    state.present.add('a1')
+  ])('gives %s a ring, and a take but for a proceeding card', (_, over, marked) => {
+    const { needs } = desk([card(over)])
     const [item] = dial().items(needs.rows())!
     const { ring: _ring, take: _take, ...rest } = item
     expect(item).toStrictEqual({ ...rest, ...marked })
     expect(Object.keys(rest).sort()).toEqual(['act', 'ageS', 'agentId', 'engine', 'id', 'kind', 'machine', 'name', 'text', 'where'])
-  })
-
-  it('gives a card shown while the person is away both ring and take', () => {
-    const [item] = dial().items(desk([card()]).needs.rows())!
-    expect(item).toMatchObject({ ring: true, take: true })
   })
 
   it('does neither for a row that is not new', () => {
@@ -1049,14 +1095,14 @@ describe('what rings and may take the screen on a dial', () => {
     expect(of.frame([row()], who, 60_000, CLOCK, true)?.items[0]).not.toHaveProperty('take')
   })
 
-  it('withdraws the take while the person is there, and gives it back', () => {
+  it('withdraws the take while its row takes none, and gives it back', () => {
     const { marks } = dial()
     marks([row()])
     expect(marks([row({ takes: false })])).toEqual(['0a1b2c3d'])
     expect(marks([row()])).toEqual(['0a1b2c3d t'])
   })
 
-  it('gives a take late to a row the person was with when it rang', () => {
+  it('gives a take late to a row that took none when it rang', () => {
     const { marks } = dial()
     expect(marks([row({ takes: false })])).toEqual(['0a1b2c3d r'])
     expect(marks([row()])).toEqual(['0a1b2c3d t'])
@@ -1132,23 +1178,6 @@ describe('what rings and may take the screen on a dial', () => {
     marks([row({ newAt: undefined, takes: false })])
     marks([])
     expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
-  })
-
-  it('nor with a wait the person was with, once a tab covered it', () => {
-    const { needs, state, advance } = desk()
-    const { marks } = dial()
-    const open = asks(['a1', 'Run it?'])
-    needs.waits(open, false, false, LOUD)
-    expect(marks(needs.rows())).toEqual([])
-    state.present.add('a1')
-    needs.waits(open, true, false, LOUD)
-    expect(marks(needs.rows())).toEqual(['weeeeeee1 r'])
-    advance(1_000)
-    needs.waits(open, false, false, LOUD)
-    expect(marks(needs.rows())).toEqual([])
-    state.present.delete('a1')
-    needs.waits(open, true, false, LOUD)
-    expect(marks(needs.rows())).toEqual(['weeeeeee1'])
   })
 
   it('lets none of them go for rows it rang and opened nothing for', () => {

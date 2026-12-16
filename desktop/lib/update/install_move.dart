@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/app_version.dart';
+import '../core/other_copies.dart';
 import '../core/runtime_platform.dart';
 import '../core/snapshot_store.dart';
 import '../core/test_run.dart';
@@ -133,10 +134,14 @@ class InstallMove {
     required SnapshotStore record,
     required this.pid,
     required this.log,
+    this.copies,
     this.settleSeconds = 3,
   }) : _record = MoveRecord(record);
 
   final MoveHost host;
+
+  /// The other copies of this app open on this Mac; null on Linux.
+  final OtherCopies? copies;
   final MoveRecord _record;
   final int pid;
 
@@ -152,11 +157,18 @@ class InstallMove {
     final folder = _posix.dirname(running);
     final name = _posix.basename(running);
     if (name == timMacBundle) {
-      await _trashLegacyBeside(running);
+      await _trashLegacyOnceAlone(running);
       return false;
     }
     if (name != legacyMacBundle) return false;
     final target = _posix.join(folder, timMacBundle);
+    // Not while another copy of ours is open: an open Tim.app would go to the
+    // Trash, or a Tim would open beside an app still at work (#5407). Before
+    // the attempt is recorded, so the next start tries again.
+    if ((await _openNow()).isNotEmpty) {
+      log('another copy is open; staying');
+      return false;
+    }
     if (!await _ready(running, version)) return false;
     if (host.exists(target)) {
       final theirs = await host.bundle(target);
@@ -194,6 +206,37 @@ class InstallMove {
     if (!await _helped(helper, renamed: (running, target))) return false;
     log('moving $legacyMacBundle to $timMacBundle');
     return true;
+  }
+
+  /// The other copies of this app open now, asked afresh: a move acts on
+  /// what is open at that moment.
+  Future<List<OpenCopy>> _openNow() async {
+    final copies = this.copies;
+    if (copies == null) return const [];
+    await copies.refresh();
+    return copies.open;
+  }
+
+  /// From Tim.app: a copy from before Tim still open owns the daemon and the
+  /// tabs, and is never moved out from under its own process (#5407). The
+  /// launch goes on stepped back (LegacyAppGate); the Trash waits for it,
+  /// and looks again once it has quit, in case another opened meanwhile.
+  Future<void> _trashLegacyOnceAlone(String running) async {
+    if ((await _openNow()).every((copy) => !copy.legacy)) {
+      return _trashLegacyBeside(running);
+    }
+    log('$legacyMacBundle is open; waiting for it to quit');
+    unawaited(
+      copies!
+          .legacyGone()
+          .then((_) {
+            log('$legacyMacBundle quit');
+            return _trashLegacyOnceAlone(running);
+          })
+          .catchError((Object error) {
+            log('the move after it quit failed: ${error.runtimeType}');
+          }),
+    );
   }
 
   /// From [appImage] (`$APPIMAGE`): true when this app must quit now.
@@ -287,7 +330,8 @@ class InstallMove {
     }
   }
 
-  /// A Harness.app beside this Tim.app that a move left, ours and not newer.
+  /// A Harness.app beside this Tim.app that a move left, ours and not newer;
+  /// never while it is open ([_trashLegacyOnceAlone]).
   Future<void> _trashLegacyBeside(String running) async {
     final legacy = _posix.join(_posix.dirname(running), legacyMacBundle);
     if (!host.exists(legacy)) return;
@@ -463,15 +507,21 @@ class IoMoveHost implements MoveHost {
 
 /// Before the first frame of a release build on macOS or Linux: moves an
 /// install from before the app was Tim, and quits this process when it does.
-Future<void> moveInstallBeforeFirstFrame() async {
-  if (kIsWeb || !kReleaseMode || kUnderTest) return;
-  if (!RuntimePlatform.isMacOS && !RuntimePlatform.isLinux) return;
+/// On macOS it starts watching the app's other copies for the whole run and
+/// returns them (OtherCopies), for the window to step back while one from
+/// before Tim is open.
+Future<OtherCopies?> moveInstallBeforeFirstFrame() async {
+  if (kIsWeb || !kReleaseMode || kUnderTest) return null;
+  if (!RuntimePlatform.isMacOS && !RuntimePlatform.isLinux) return null;
+  OtherCopies? copies;
   try {
+    copies = await watchOtherCopies(isMacOS: RuntimePlatform.isMacOS);
     final move = InstallMove(
       host: IoMoveHost(),
       record: FileSnapshotStore('install-move'),
       pid: pid,
       log: (line) => appLog.info('update', 'install move: $line'),
+      copies: copies,
     );
     final version = await runningAppVersion();
     final bool quitting;
@@ -494,4 +544,5 @@ Future<void> moveInstallBeforeFirstFrame() async {
     // A move is never worth failing a start over.
     appLog.warn('update', 'install move failed: ${error.runtimeType}');
   }
+  return copies;
 }

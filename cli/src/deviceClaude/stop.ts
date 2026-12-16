@@ -1,6 +1,6 @@
 /**
  * `harness device claude stop` and `harness device codex stop`: the plugin's Stop hook. A turn that ends on a question
- * to the person, while a dial is attached, the person is away and the agent rang nothing, is sent on once and asked to
+ * to the person, while a dial is attached and the agent rang nothing, whoever is with it, is sent on once and asked to
  * decide: ring the dial with `harness device notify`, or end (docs/plans/2026-11-26-needs-you-right-design.md, Part 5).
  * A stop of an agent with open dial cards that has neither rung nor closed one this turn is reminded of them, at most
  * once in 30 minutes, so it closes each whose need is gone (docs/plans/2026-12-08-dial-needs-list-design.md): the

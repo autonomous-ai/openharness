@@ -386,14 +386,23 @@ void main() {
 
     api.acks.add(
       (await signDevAck(
-        DevAck(v: 1, acct: _acct, pub: b64e(box3.pub), addSeq: backend.state.active[b64e(box3.pub)]!.seq, signer: b64e(older.pub), at: 9000),
+        DevAck(
+          v: 1,
+          acct: _acct,
+          pub: b64e(box3.pub),
+          addSeq: backend.state.active[b64e(box3.pub)]!.seq,
+          signer: b64e(older.pub),
+          at: 9000,
+        ),
         older,
       )).toJson(),
     );
     await app.deviceLog!.refresh();
     await settle();
     expect(app.newDevices, isEmpty);
-    final row = (await app.deviceListing()).members.firstWhere((r) => r.member.pub == b64e(box3.pub));
+    final row = (await app.deviceListing()).members.firstWhere(
+      (r) => r.member.pub == b64e(box3.pub),
+    );
     expect(row.confirmed?.label, 'older');
     // Opening the list tells nobody.
     app.seenNewDevices(pending: [b64e(box3.pub)]);

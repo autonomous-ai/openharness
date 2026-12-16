@@ -155,11 +155,12 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.12 (84)` | 2026-11-06 | TestFlight, uploaded from another Mac with `--build-number=84` (#3303). Whether it carries its entitlements was not checked. Built from `main` at `b8b8c8ea` |
 | `1.0.12 (85)`–`(88)` | — | Uploaded outside this record: ASC refused 88 as already used on 2026-11-20. Do not reuse 85–88 on either store |
 | `1.0.12 (89)` | 2026-11-20 | Submitted for App Review as 1.0.12, signed and uploaded with the Xcode account (no API key on that Mac). Change agent moves a conversation between Claude and Codex (#4496); OpenCode 2 delete and the moved-folder engine install on Linux (#4490). Built from `main` at `76871383` |
+| `1.0.13 (90)` | — | Uploaded outside this record: App Store Connect refused 90 as already used on 2026-12-16. Do not reuse 90 on either store |
+| `1.0.13 (91)` | 2026-12-16 | TestFlight. The phone app is **Tim**: its name and logo B on iOS and Android (#5407, #5456). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49. Built from `main` at `6c238cc7dd` |
 
-`pubspec.yaml` is at `1.0.13+90`, the next build number. Build 89 (1.0.12) is the last build on both stores; do not
-upload 89 or anything below it again. 1.0.12 is submitted for App Review, so the next iOS build goes up as 1.0.13 under a
-new version record (App Store Connect ▸ iOS App ▸ ⊕, which needs the App Manager or Admin role). Check App Store Connect
-before uploading if another release has happened meanwhile.
+`pubspec.yaml` is at `1.0.13+91`, the last build uploaded to App Store Connect: **bump the `+N` before the next upload.**
+Build 91 (1.0.13) is the last build on the App Store; 90 was used outside this record. Do not upload 91 or anything below
+it again. Check App Store Connect before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
 

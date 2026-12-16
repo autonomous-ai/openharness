@@ -225,32 +225,22 @@ describe('dailyDialReview', () => {
     expect(reach(6)).toMatchObject({ computers: { day: 6 }, events: { day: 9 } })
   })
 
-  it('shows notices held quiet after the rules', () => {
+  // Retired (#5489): an older CLI's held-quiet counts have no line.
+  it('shows no Quiet line: its names are retired', () => {
     const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
-      row(1, 'dial_notice_plain', 4), row(1, 'dial_notice_present', 5)], [], now)
-    const rule = 'Rule: plain', quiet = 'Quiet: the person was with that agent', roused = "Quiet, rung: the person had gone by its turn's end"
-    expect(rowOf(review.outsideTeam, 'Dial skill', quiet)).toMatchObject({ computers: { day: 6 }, events: { day: 5 } })
+      row(1, 'dial_notice_plain', 4), row(1, 'dial_notice_present', 5), row(1, 'dial_notice_present_roused', 3)], [], now)
     const names = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
-    expect(names.slice(names.indexOf(rule))).toEqual([rule, quiet, roused])
-    expect(DIAL_REVIEW_METRICS).toContain('dial_notice_present')
-  })
-
-  it('shows quiet notices rung at their turn\'s end after Quiet', () => {
-    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
-      row(1, 'dial_notice_present', 5), row(1, 'dial_notice_present_roused', 3)], [], now)
-    const quiet = 'Quiet: the person was with that agent', roused = "Quiet, rung: the person had gone by its turn's end"
-    expect(rowOf(review.outsideTeam, 'Dial skill', roused)).toMatchObject({ computers: { day: 6 }, events: { day: 3 } })
-    const names = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
-    expect(names.slice(names.indexOf(quiet))).toEqual([quiet, roused])
-    expect(DIAL_REVIEW_METRICS).toContain('dial_notice_present_roused')
+    expect(names.filter(n => n.startsWith('Quiet'))).toEqual([])
+    expect(names.at(-1)).toBe('Rule: plain')
+    expect(DIAL_REVIEW_METRICS.filter(m => /dial_notice_present(_roused)?$/.test(m))).toEqual([])
   })
 
   // Counted by older CLIs alone, and kept until their TTL (DIAL_RETIRED_METRICS).
   it('never reads a retired name', () => {
-    const retired = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m']
-      .flatMap(name => [name, `staff:${name}`, `testing:${name}`])
+    const retired = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m', 'dial_stop_claude_no_nudge_present',
+      'dial_stop_codex_no_nudge_present', 'dial_notice_present', 'dial_notice_present_roused'].flatMap(name => [name, `staff:${name}`, `testing:${name}`])
     expect(DIAL_REVIEW_METRICS.filter(name => retired.includes(name))).toEqual([])
-    const kept = ['', 'staff:'].flatMap(team => [['installation_days', 6], ['shown', 9], ['plain', 4], ['present', 5], ['present_roused', 3]]
+    const kept = ['', 'staff:'].flatMap(team => [['installation_days', 6], ['shown', 9], ['plain', 4]]
       .map(([name, value]) => row(1, `${team}dial_notice_${name}`, value as number)))
     const review = dailyDialReview([...kept, ...retired.flatMap(name => [row(1, name, 7), row(10, name, 8)])], [], now)
     expect(review).toEqual(dailyDialReview(kept, [], now))
@@ -300,16 +290,16 @@ describe('dailyDialReview', () => {
   })
 
   it('shows the second look per engine against the computers with the skill, hidden with no yes', () => {
-    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_present_roused', 3),
+    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_plain', 3),
       row(1, 'dial_skill_claude_installation_days', 6), row(1, 'dial_nudge_claude', 9), row(1, 'dial_nudge_claude_rang', 4),
       row(1, 'dial_skill_codex_installation_days', 8)], [], now)
-    const roused = "Quiet, rung: the person had gone by its turn's end"
+    const rule = 'Rule: plain'
     const yes = 'claude: second looks, yes (skill computer-days; yeses)'
     const rang = 'claude: second looks, rang after (skill computer-days; rings)'
     expect(rowOf(review.outsideTeam, 'Dial skill', yes)).toMatchObject({ computers: { day: 6 }, events: { day: 9 } })
     expect(rowOf(review.outsideTeam, 'Dial skill', rang)).toMatchObject({ computers: { day: 6 }, events: { day: 4 } })
     const names = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
-    expect(names.slice(names.indexOf(roused), names.indexOf(roused) + 3)).toEqual([roused, yes, rang])
+    expect(names.slice(names.indexOf(rule), names.indexOf(rule) + 3)).toEqual([rule, yes, rang])
     expect(names.filter(n => n.startsWith('codex: second looks'))).toEqual([])
     // No ring after some yeses is the signal, so the rang row shows beside its yes row.
     const noRing = dailyDialReview([row(1, 'dial_skill_claude_installation_days', 6), row(1, 'dial_nudge_claude', 9)], [], now)
@@ -327,14 +317,14 @@ describe('dailyDialReview', () => {
     .map(name => `${engine}: ${name} (computer-days; stops)`)
 
   it('shows the stops heard per engine, before its second look', () => {
-    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_present_roused', 3),
+    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_plain', 3),
       row(1, 'dial_stop_claude_installation_days', 6), row(1, 'dial_stop_claude', 40), row(1, 'dial_stop_claude_ask', 9),
       row(1, 'dial_stop_claude_ask_rang', 4), row(1, 'dial_stop_codex_installation_days', 7), row(1, 'dial_stop_codex', 12),
       row(1, 'dial_skill_claude_installation_days', 6), row(1, 'dial_nudge_claude', 3)], [], now)
     const rows = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows
-    const roused = "Quiet, rung: the person had gone by its turn's end"
+    const rule = 'Rule: plain'
     // Codex stopped and got no yes: it has no second look row.
-    expect(rows.slice(rows.findIndex(r => r.name === roused)).map(r => r.name)).toEqual([roused, ...stopRows('claude'),
+    expect(rows.slice(rows.findIndex(r => r.name === rule)).map(r => r.name)).toEqual([rule, ...stopRows('claude'),
       'claude: second looks, yes (skill computer-days; yeses)', 'claude: second looks, rang after (skill computer-days; rings)',
       ...stopRows('codex')])
     const same = (n: number) => ({ day: n, d7: n, d28: n })
@@ -370,7 +360,7 @@ describe('dailyDialReview', () => {
   })
 
   it('states the stops heard\'s limit', () => {
-    expect(dailyDialReview([], [], now).limits).toContain('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.')
+    expect(dailyDialReview([], [], now).limits).toContain('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with no dial attached.')
     const names = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
       'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
     expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining(names.flatMap(name => [name, `staff:${name}`, `testing:${name}`])))
@@ -393,11 +383,12 @@ describe('dailyDialReview', () => {
     expect(rows.find(r => r.name === rang)).toEqual({ name: rang, computers: same(6), events: same(4) })
   })
 
+  // An older CLI still sends `present` (retired, #5489): it has no line.
   it('names each reason an ask got no nudge', () => {
     const review = dailyDialReview([row(1, 'dial_stop_codex_installation_days', 6), row(1, 'dial_stop_codex', 20),
       ...['no_dial', 'rang', 'present', 'clarify', 'cooldown'].map(w => row(1, `dial_stop_codex_no_nudge_${w}`, 1))], [], now)
     expect(review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name).filter(n => n.includes('no nudge')))
-      .toEqual(['no dial attached', 'rang in that turn', 'the person with the agent', 'a Clarify turn', 'a yes within the once rule']
+      .toEqual(['no dial attached', 'rang in that turn', 'a Clarify turn', 'a yes within the once rule']
         .map(label => `codex: stops that ask, no nudge, ${label} (computer-days; stops)`))
   })
 

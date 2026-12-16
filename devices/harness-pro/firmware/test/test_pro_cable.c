@@ -215,6 +215,12 @@ bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len)
     nowait_sent++;
     return cable_link_send(type, payload, len);
 }
+static int voice_sent;   // the voice sender's own path: its JSON and PCM in its order (#5475)
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t len)
+{
+    voice_sent++;
+    return cable_link_send(type, payload, len);
+}
 bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)cb; (void)tick; (void)ctx; return true; }
 void cable_link_set_log_framing(bool on) { (void)on; }
 static int decoder_resets;
@@ -801,8 +807,10 @@ static void test_session_machines_library_voice(void)
     CHECK(!pro_cable_send_open("", NULL, false));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
-    CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
-          && pro_cable_voice_cancel("up1"));
+    voice_sent = 0;
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
+          pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+    CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
     reset();
@@ -1054,7 +1062,9 @@ static void test_notifications(void)
 
     // notif.read goes out with the token, and never without a valid one.
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_send_notif_read("a", "tok_1-x"));
+    CHECK(updates_sent == 1);   // a read receipt never waits: a full queue drops it (tx_shed), it is no person's action (#5475)
     CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"notif.read\"") && strstr(sent[0], "\"agentId\":\"a\"") && strstr(sent[0], "\"readToken\":\"tok_1-x\""));
     reset();
     CHECK(!pro_cable_send_notif_read("a", "") && !pro_cable_send_notif_read("a", NULL) && !pro_cable_send_notif_read("", "t") &&
@@ -2806,7 +2816,9 @@ static void sends_needs(void)
     CHECK(pro_cable_clarify("0123456789abcde", "0123456789abcdefghijklm") && nsent == 2);
 
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_needs_text("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.text\",\"id\":\"c1\"}"));
+    CHECK(updates_sent == 1);   // a re-ask with its own retry: never waits, a full queue drops it (#5475)
     CHECK(!pro_cable_needs_text(NULL) && !pro_cable_needs_text("") && !pro_cable_needs_text("0123456789abcdef"));
     CHECK(pro_cable_needs_text("0123456789abcde") && nsent == 2);
     // Only of a daemon that answers it: both names in its welcome.

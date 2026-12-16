@@ -4535,6 +4535,36 @@ describe('a question read of an agent stopped on its quota (#5343)', () => {
   })
 })
 
+// A dialog the engine waits on is a pane row with none to answer (#5479): the round dial opens it by this read, which answers
+// its fixed line, shown where a read failed, as a quota row's. A question open beside it is read.
+describe('a question read of an agent at a dialog (#5479)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const LINE = 'Choose a Claude account'
+  const dialog: NeedRow = { id: 'd0a1b2c3d', agentId: 'a1', engine: 'claude', text: LINE, at: 1, kind: 'pane', act: '', where: 'Harness', takes: true }
+
+  async function read(before?: (session: CableSession) => Promise<void>) {
+    const { session, port } = await connect(makeHost({ needRows: () => [dialog] }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await before?.(session)
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    return port.sent.find((m) => m.t === 'question.state')!
+  }
+
+  it('a dialog row is read as its line, shown with no answer (#5479)', async () => {
+    expect(await read()).toEqual({ t: 'question.state', agentId: 'a1', requestId: 'read-1', name: 'Fix login screen',
+      engine: 'claude', machine: '', ok: false, error: LINE })
+  })
+
+  it('a question open beside it is read', async () => {
+    const state = await read((session) => session.question('a1', 'q1', [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }]))
+    expect(state).toMatchObject({ ok: true, id: 'q1', questions: [{ q: 'Ship it?' }] })
+    expect(state).not.toHaveProperty('error')
+  })
+})
+
 // A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
 describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
   const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
@@ -9086,6 +9116,123 @@ describe('hello capabilities', () => {
       // The last few bytes may still wait in the decoder for a header: what it stepped over is counted.
       expect(line).toMatch(/ · discarded (\d+) B · non-frame text \1 chars$/)
       expect(line).not.toContain('xxxx')
+    })
+  })
+
+  // #5191: the Mac's write count beside the dial's own `alive` line, to read against the Pro's isr_rx/link_rx then.
+  describe('tx at the dial\'s alive line', () => {
+    const ALIVE = 'I (60000) ui: alive up=60s heap=100/200 lv=1 touches=3 last_press=12s'
+    const txLines = (log: DialLog) => readFileSync(log.currentPath, 'utf8').split('\n').filter((l) => l.includes('[daemon] tx at alive'))
+    const bytes = (frames: Uint8Array[]) => frames.reduce((n, f) => n + f.length, 0)
+
+    it('writes the tx bytes and frames, and the bursts of writes with the largest, right after the alive line', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        // Not vi.waitFor: under a fake Date it moves the clock as it polls, and would split the greeting's burst.
+        for (let i = 0; i < 50 && !port.types().includes('agents.end'); i++) await settle()
+        expect(port.types()).toContain('agents.end')
+        await settle()
+        const first = bytes(port.frames)                // the greeting's answer: one burst, the clock never moved
+        vi.setSystemTime(Date.now() + 1_000)
+        await session.replaceNotifications([])
+        await session.replaceNotifications([])
+        const second = bytes(port.frames) - first
+        vi.setSystemTime(Date.now() + 1_000)
+        await session.replaceNotifications([])
+        const third = bytes(port.frames) - first - second
+        expect(second).toBeGreaterThan(0)
+        expect(third).toBeGreaterThan(0)
+        port.logLine(ALIVE)
+        // Read at the line, before the flush: a tick's ping during it would be written after the line.
+        const tx = bytes(port.frames)
+        const frames = port.frames.length
+        await log.flush()
+        const lines = readFileSync(log.currentPath, 'utf8').split('\n')
+        const at = lines.findIndex((l) => l.includes('alive up=60s'))
+        expect(lines[at + 1]).toMatch(new RegExp(`\\[daemon\\] tx at alive · ${tx} B in ${frames} frames · 3 bursts, largest ${Math.max(first, second, third)} B$`))
+      } finally { await session.stop() }
+    })
+
+    it('counts writes back to back as one burst, however long each takes to go out', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        for (let i = 0; i < 50 && !port.types().includes('agents.end'); i++) await settle()
+        expect(port.types()).toContain('agents.end')
+        await settle()
+        // A dial slow to take bytes: each write takes longer than the burst gap, and the next is asked for as it ends.
+        const write = port.write.bind(port)
+        port.write = async (bytes) => { await write(bytes); vi.setSystemTime(Date.now() + 30) }
+        vi.setSystemTime(Date.now() + 1_000)
+        const before = port.frames.length
+        await session.replaceNotifications([])
+        await session.replaceNotifications([])
+        expect(port.frames.length - before).toBeGreaterThanOrEqual(2)
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      // The greeting's answer, then the notices one after another with no time between them on the wire.
+      expect(txLines(log)).toEqual([expect.stringMatching(/ · 2 bursts, largest \d+ B$/)])
+    })
+
+    it('writes the line in the dial\'s log alone, where the alive line it is read against is', async () => {
+      stillClock()
+      const said: string[] = []
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost({ log: (line) => { said.push(line) } }), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      expect(txLines(log)).toHaveLength(1)
+      expect(said.filter((line) => line.includes('tx at alive'))).toEqual([])
+    })
+
+    it('writes one line however many alive lines come within 50 seconds, and the next one at 50', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        const from = Date.now()
+        for (let i = 0; i < 10; i++) {
+          port.logLine(ALIVE)
+          vi.setSystemTime(Date.now() + 4_000)
+        }
+        await log.flush()
+        expect(txLines(log)).toHaveLength(1)
+        vi.setSystemTime(from + 50_000)
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      expect(txLines(log)).toHaveLength(2)
+    })
+
+    it('stays under 160 characters with large counters, so a day of them is far below the log\'s cap', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      const big = 9_999_999_999
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        // Counters past what a long day reaches, set where the session keeps them.
+        const traffic = (session as unknown as { traffic: Record<string, number> }).traffic
+        Object.assign(traffic, { tx: big, txFrames: big, bursts: big, largest: big })
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      const [line] = txLines(log)
+      expect(line).toContain(`tx at alive · ${big} B in ${big} frames · ${big} bursts, largest ${big} B`)
+      expect(line.length).toBeLessThan(160)
     })
   })
 })

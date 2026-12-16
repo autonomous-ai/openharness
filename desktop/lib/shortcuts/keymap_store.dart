@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/watch_rescan.dart';
 import 'keymap.dart';
 import 'keymap_edit.dart';
 
@@ -26,6 +27,7 @@ class KeymapStore extends ChangeNotifier {
     current = ResolvedKeymap(_defaults, const KeymapConfig.empty());
     validate?.call(current);
     _signature = _describe(current);
+    if (watchFiles) _removeRescan = watchRescans.add(_rescan);
   }
 
   static const maximumBytes = 128 * 1024;
@@ -48,6 +50,7 @@ class KeymapStore extends ChangeNotifier {
   final _watchers = <String, StreamSubscription<FileSystemEvent>>{};
   Set<String> _targets = {};
   Timer? _debounce;
+  void Function()? _removeRescan;
 
   static String defaultPath({
     Map<String, String>? environment,
@@ -95,6 +98,14 @@ class KeymapStore extends ChangeNotifier {
   }
 
   Future<void> start() => reload();
+
+  /// A save the directory watch never heard (#5528): the file is read again
+  /// and its folders watched again, as at start.
+  Future<RescanCount> _rescan() async {
+    final before = (revision, error);
+    await reload();
+    return (entries: 1, changed: (revision, error) == before ? 0 : 1);
+  }
 
   Future<void> reload({bool fromWatcher = false}) async {
     if (_disposed) return;
@@ -400,6 +411,7 @@ class KeymapStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    _removeRescan?.call();
     _debounce?.cancel();
     for (final watcher in _watchers.values) {
       unawaited(watcher.cancel());

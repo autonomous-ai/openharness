@@ -152,9 +152,7 @@ void main() {
 
   testWidgets('a person starts OpenClaw from New', (tester) async {
     var created = 0;
-    await mount(tester, {
-      'installed': true,
-    }, onCreated: () => created++);
+    await mount(tester, {'installed': true}, onCreated: () => created++);
     await searchOpenClaw(tester);
     expect(
       find.descendant(of: row(), matching: find.text('OpenClaw')),
@@ -170,7 +168,10 @@ void main() {
     // The pane opens in the folder New chose, as for every engine.
     expect(machine.creates.single['cwd'], '/work/air-monitor');
     expect(created, 1);
-    expect(engineIdentity('openclaw').asset, 'assets/engine-icons/openclaw.png');
+    expect(
+      engineIdentity('openclaw').asset,
+      'assets/engine-icons/openclaw.png',
+    );
     expect(tester.takeException(), isNull);
   });
 

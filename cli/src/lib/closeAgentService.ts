@@ -1,6 +1,6 @@
 /** User Close is a disk-backed lifecycle operation. Hiding/switching a tab never calls this. */
 import { randomUUID } from 'node:crypto'
-import type { ScreenReading } from '../engines/facets/screen.js'
+import type { PersonDialog, ScreenReading } from '../engines/facets/screen.js'
 import type { RegisteredSession, registry as liveRegistry } from './registry.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import { startMarkerMs } from './processProof.js'
@@ -11,6 +11,9 @@ import { OPENCLAW_FIRST_TASK } from '../engines/openclaw/contract.js'
 
 export type CloseActivity = 'idle' | 'working' | 'needs_input' | 'draft' | 'unknown'
 export type CloseMode = 'inspect' | 'idle' | 'now' | 'after_task' | 'cancel'
+/** What a close's read saw: the activity, and the dialog on screen that waits on the person (#5479), only with
+ *  `needs_input`: a code, never its words. */
+export interface Inspected { activity: CloseActivity; dialog: PersonDialog | null }
 export type AgentClosePlan = {
   id: string
   requestedAt: number
@@ -24,8 +27,9 @@ export type AgentCloseRequest = { agentId: string; sessionId: string; createdAt:
 /** `withoutConversation`: the record the close saved, or the one a harness closed already was kept as, holds no
  *  conversation a resume could bring back, so none is kept: closed while still starting, before Harness could read its
  *  conversation, its engine never bound one, or its engine's own store holds none (OpenClaw).
- *  `backgroundCommands`: how many an idle harness still runs; `null` when Harness cannot know. */
-export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; backgroundCommands?: number | null }
+ *  `backgroundCommands`: how many an idle harness still runs; `null` when Harness cannot know.
+ *  `dialog`: an inspect's, the dialog the harness waits on the person at (#5479). */
+export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; dialog?: PersonDialog; backgroundCommands?: number | null }
 
 /**
  * How long a close waits for a harness still starting to bind its first conversation, trying again meanwhile.
@@ -66,6 +70,9 @@ export function inspectCloseActivity(session: CloseSession, screen: ScreenReadin
   turnOpen: boolean | undefined, needsInput: boolean): CloseActivity {
   const { engine } = session
   if (needsInput) return 'needs_input'
+  // A dialog waits on the person even inside an open turn: Claude Code asks which account at a turn's API call, and
+  // nothing works until it is answered in its terminal (#5479).
+  if (screen?.dialog) return 'needs_input'
   if (turnOpen === true) return 'working'
   if (!screen) return 'unknown'
   if (screen.busy) return 'working'
@@ -124,7 +131,7 @@ function matches(s: RegisteredSession | undefined, request: AgentCloseRequest, a
 
 export interface CloseAgentServiceDeps {
   registry: Pick<typeof liveRegistry, 'byAgent' | 'list' | 'setClosePlan' | 'afterTransaction'>
-  activity(s: RegisteredSession): Promise<CloseActivity>
+  activity(s: RegisteredSession): Promise<Inspected>
   /** Cheap revocation after the final activity read, at each physical Stop boundary. */
   idleCurrent?(s: RegisteredSession): boolean
   checkpoint(s: RegisteredSession, phase: 'before' | 'after'): Promise<void>
@@ -307,13 +314,13 @@ export class CloseAgentService {
       const s = current()
       // Closed by the job ahead of this one (another window's close, or the cleanup's): closed all the same.
       if (!s) return this.changed(request)
-      const observed = await this.deps.activity(s)
+      const { activity: observed, dialog } = await this.deps.activity(s)
       // Close belongs to the global workspace. Other viewers do not change
       // whether the session has unfinished work.
       const activity = observed === 'idle' && resumeMode(s.engine) !== 'conversation' ? 'unknown' : observed
       if (!current()) return { error: 'AGENT_CHANGED' }
       if (request.mode === 'inspect') {
-        if (activity !== 'idle' || !this.deps.backgroundCommands) return { activity }
+        if (activity !== 'idle' || !this.deps.backgroundCommands) return dialog ? { activity, dialog } : { activity }
         const backgroundCommands = await this.backgroundCommands(s)
         // Rechecked after the count as after the activity: the cleanup preview leaves a changing harness out by this.
         return current() ? { activity, backgroundCommands } : { error: 'AGENT_CHANGED' }
@@ -366,7 +373,7 @@ export class CloseAgentService {
           // shared-server conversation stop, after its screen is checkpointed.
           const latest = current()
           if (!latest || !unusedChat(captured) || !unusedChat(latest)) return false
-          const activity = await this.deps.activity(latest)
+          const { activity } = await this.deps.activity(latest)
           const after = current()
           return activity === 'idle' && !!after && unusedChat(after)
         },
@@ -375,7 +382,7 @@ export class CloseAgentService {
           if (!latest) throw new Error('The session changed while saving. Please try again.')
           if (request.onlyIfHidden) await this.deps.openTabs!.assertHidden(latest)
           if (request.mode !== 'now') {
-            const activity = await this.deps.activity(latest)
+            const { activity } = await this.deps.activity(latest)
             if (activity !== 'idle') throw new CloseRefused(activity)
             if (!current()) throw new Error('The session changed while saving. Please try again.')
           }
@@ -420,7 +427,7 @@ export class CloseAgentService {
         && this.deps.registry.byAgent(s.agentId)?.closePlan?.id === plan.id
       if (identity(s) !== plan.identity) { await this.cancel(s.agentId); continue }
       try {
-        const activity = await this.deps.activity(s)
+        const { activity } = await this.deps.activity(s)
         if (!currentPlan()) continue
         if (activity !== 'idle') { this.idleSince.delete(s.agentId); continue }
         const since = this.idleSince.get(s.agentId)

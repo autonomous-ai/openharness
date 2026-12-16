@@ -1,5 +1,5 @@
-// Host test for cable_link.c's reader: the partial-frame timeout, the counters, and the queue its own sends go through
-// (#5472). The source is included so its static reader_step() and queue can be driven with a fake clock and a recording
+// Host test for cable_link.c's reader: the partial-frame timeout, the counters, and the queue every task's sends go
+// through (#5472, #5475), the voice sender's own path and the send times. The source is included so its static reader_step() and queue can be driven with a fake clock and a recording
 // frame callback; the USB driver and FreeRTOS are stubs.
 #include <assert.h>
 #include <stdio.h>
@@ -50,9 +50,9 @@ void usb_serial_jtag_rx_stats(uint32_t *a, uint32_t *b) { *a = stub_isr; *b = st
 vprintf_like_t esp_log_set_vprintf(vprintf_like_t f) { return f; }
 int xPortInIsrContext(void) { return 0; }
 
-// Which task is running: the reader, its sender, or another (the voice task).
+// Which task is running: the reader, its sender, or another (the touch, render and voice tasks).
 struct host_task { int unused; };
-static struct host_task reader_handle, tx_handle, other_handle;
+static struct host_task reader_handle, tx_handle, other_handle, touch_handle, render_handle, voice_handle;
 static TaskHandle_t current = &other_handle;
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return current; }
 TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t m) { (void)m; return NULL; }
@@ -62,19 +62,28 @@ struct host_mutex { int unused; };
 static struct host_mutex tx_mutex, queue_mutex, a_binary;
 static TaskHandle_t tx_holder, queue_holder;
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &tx_mutex; }
-SemaphoreHandle_t xSemaphoreCreateBinary(void) { return &a_binary; }
-// Room for an awaited reply: none comes unless a test drains the queue meanwhile; a wait passes its time on the clock.
+// The room semaphore as FreeRTOS keeps it: each give adds one up to its max (a binary one holds one), each take takes one.
+static unsigned room_count, room_max;
+SemaphoreHandle_t xSemaphoreCreateBinary(void) { room_max = 1; return &a_binary; }
+SemaphoreHandle_t xSemaphoreCreateCounting(unsigned max, unsigned initial) { room_max = max; room_count = initial; return &a_binary; }
+// Room for an awaited reply: none comes unless a test drains the queue meanwhile (`while_waiting`, run as the waiter
+// sleeps); with no give by then, the wait passes its time on the clock.
 static int room_waits;
 static void (*while_waiting)(void);
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
+// The port held by another task (the sender mid-write) for longer than anyone waits: a wait passes on the clock and fails.
+static bool tx_busy;
 BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t w)
 {
+    if (m == &tx_mutex && tx_busy) { now_us += (int64_t)w * 1000; return pdFALSE; }
     if (m == &tx_mutex) { CHECK(!tx_holder && !queue_holder); tx_holder = current; return pdTRUE; }   // one order
     if (m == &queue_mutex) { CHECK(!queue_holder); queue_holder = current; return pdTRUE; }
     CHECK(!queue_holder);   // never wait for room holding the queue
+    if (room_count) { room_count--; return pdTRUE; }
     room_waits++;
-    if (while_waiting) { while_waiting(); while_waiting = NULL; return pdTRUE; }
+    if (while_waiting) { void (*during)(void) = while_waiting; while_waiting = NULL; during(); }
+    if (room_count) { room_count--; return pdTRUE; }
     now_us += (int64_t)w * 1000;
     return pdFALSE;
 }
@@ -82,6 +91,7 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t m)
 {
     if (m == &tx_mutex) { CHECK(tx_holder == current); tx_holder = NULL; }
     if (m == &queue_mutex) { CHECK(queue_holder == current); queue_holder = NULL; }
+    if (m == &a_binary && room_count < room_max) room_count++;   // a give past the max is lost, as FreeRTOS loses it
     return pdTRUE;
 }
 static int tx_wakes;
@@ -235,16 +245,144 @@ static void reader_never_waits_on_a_send(void)
     drain();                                    // the sender writes it, on its own time
     CHECK(written == 1 && !strcmp(written_text[0], "{\"t\":\"pong\"}"));
     write_stall_us = 0;
-
-    // Another task's send is written by that task, as before.
     current = &other_handle;
+}
+
+static bool nowait_text(const char *text) { return cable_link_send_nowait(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text)); }
+
+// #5475: the touch and render tasks never wait on the port either. Their sends go to the same queue, at once, however
+// long the port takes; the sender writes them in each task's order.
+static void other_tasks_never_wait_on_a_send(void)
+{
+    current = &touch_handle;
+    cable_link_sender(CABLE_SENDER_TOUCH);
+    current = &render_handle;
+    cable_link_sender(CABLE_SENDER_RENDER);
     written = 0;
-    CHECK(send_text("{\"t\":\"voice.begin\"}"));
-    CHECK(written == 1);
+    write_stall_us = 400 * 1000;                        // the host is not reading: each write takes 400 ms
+    const int64_t before = now_us;
+    current = &touch_handle;
+    CHECK(send_text("{\"t\":\"agent.open\"}"));          // a tap
+    CHECK(nowait_text("{\"t\":\"scroll\",\"dy\":-5}")); // a drag's two moves, the same: both go, neither stands for the other
+    CHECK(nowait_text("{\"t\":\"scroll\",\"dy\":-5}"));
+    current = &render_handle;
+    CHECK(nowait_text("{\"t\":\"player.library.get\"}"));
+    CHECK(update_text("{\"t\":\"needs.text\"}"));       // a card's whole text: a re-ask, the update kind
+    CHECK(send_text("{\"t\":\"needs.ignore\"}"));       // the tick's ✕ effect: an action
+    CHECK(now_us == before && written == 0);           // not one of them waited
+    // The host reads again: the sender writes them all, in order.
+    write_stall_us = 0;
+    drain();
+    CHECK(written == 6 && !strcmp(written_text[0], "{\"t\":\"agent.open\"}") &&
+          !strcmp(written_text[2], "{\"t\":\"scroll\",\"dy\":-5}") && !strcmp(written_text[4], "{\"t\":\"needs.text\"}") &&
+          !strcmp(written_text[5], "{\"t\":\"needs.ignore\"}"));
+    current = &other_handle;
+}
+
+// A full queue: a droppable send (a scroll echo, the library request) is dropped and counted at once; a person's action
+// waits TX_ACTION_ROOM_WAIT_MS for room, never longer, then fails so the screen can say it did not go.
+static void full_queue_from_other_tasks(void)
+{
+    current = &touch_handle;
+    written = 0;
+    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"needs.ignore\"}"));
+    const uint32_t shed = cable_link_stats().tx_shed, dropped = cable_link_stats().tx_dropped;
+    int64_t before = now_us;
+    CHECK(!nowait_text("{\"t\":\"scroll\",\"dy\":3}"));
+    current = &render_handle;
+    CHECK(!nowait_text("{\"t\":\"player.library.get\"}"));
+    // A card's whole text asked and a read receipt: re-asks, dropped at once, counted, never a wait.
+    CHECK(!update_text("{\"t\":\"needs.text\"}") && !update_text("{\"t\":\"notif.read\"}"));
+    CHECK(now_us == before && cable_link_stats().tx_shed == shed + 4 && cable_link_stats().tx_dropped == dropped);
+    const int waits = room_waits;
+    before = now_us;
+    current = &touch_handle;
+    CHECK(!send_text("{\"t\":\"app.pick\"}"));
+    CHECK(now_us - before == TX_ACTION_ROOM_WAIT_MS * 1000 && room_waits > waits);
+    CHECK(cable_link_stats().tx_dropped == dropped + 1);
+    // Room comes while it waits (the sender wrote one): it goes in.
+    while_waiting = drain_one;
+    CHECK(send_text("{\"t\":\"app.pick\"}"));
+    drain();
+    CHECK(written == TX_QUEUE_SLOTS + 1 && !strcmp(written_text[TX_QUEUE_SLOTS], "{\"t\":\"app.pick\"}"));
+    current = &other_handle;
+}
+
+// Two tasks wait for room in a full queue, and the sender frees two slots before either runs: each wakes, neither sleeps
+// out its wait while room is there (review of #5475: a binary semaphore keeps one of two gives).
+static void other_waiter_takes_its_room(void)
+{
+    TaskHandle_t was = current;
+    drain_one();
+    drain_one();
+    current = &touch_handle;   // the first waiter, woken by the first give
+    CHECK(room_count > 0);
+    room_count--;
+    CHECK(send_text("{\"t\":\"agent.open\"}"));
+    current = was;
+}
+static void second_waiter_wakes_for_room(void)
+{
+    current = &touch_handle;
+    written = 0;
+    drain();
+    room_count = 0;   // no give left from before: both wait
+    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"settings.state\"}"));
+    current = &render_handle;
+    while_waiting = other_waiter_takes_its_room;
+    const int64_t before = now_us;
+    CHECK(send_text("{\"t\":\"needs.ignore\"}"));
+    CHECK(now_us == before);
+    drain();
+    CHECK(written == TX_QUEUE_SLOTS + 2);
+    current = &other_handle;
+}
+
+// The voice sender keeps its own path: its voice.begin, PCM and voice.end go out in its order, written by itself, and
+// a port held past VOICE_LOCK_WAIT_MS fails the send (the recorder aborts the clip), never a wait without end.
+static void voice_keeps_its_own_path(void)
+{
+    current = &voice_handle;
+    written = 0;
+    const uint8_t pcm[1024] = {0};
+    CHECK(cable_link_send_voice(CABLE_TYPE_JSON, (const uint8_t *)"{\"t\":\"voice.begin\"}", 19));
+    CHECK(cable_link_send_voice(CABLE_TYPE_PCM, pcm, sizeof pcm));
+    CHECK(cable_link_send_voice(CABLE_TYPE_JSON, (const uint8_t *)"{\"t\":\"voice.end\"}", 17));
+    CHECK(written == 3 && written_type[1] == CABLE_TYPE_PCM && !strcmp(written_text[2], "{\"t\":\"voice.end\"}"));
+    tx_busy = true;
+    const int64_t before = now_us;
+    CHECK(!cable_link_send_voice(CABLE_TYPE_PCM, pcm, sizeof pcm));
+    CHECK(now_us - before == VOICE_LOCK_WAIT_MS * 1000);
+    tx_busy = false;
+    current = &other_handle;
+}
+
+// #5475's measure: the longest time a send call took per sending task since the last look, then zero.
+static void send_times_measured(void)
+{
+    uint32_t max_us[CABLE_SENDERS];
+    cable_link_sender_max_take(max_us);   // a fresh period
+    write_stall_us = 50 * 1000;
+    current = &touch_handle;
+    CHECK(send_text("{\"t\":\"agent.open\"}"));          // queued: no time
+    current = &voice_handle;
+    CHECK(cable_link_send_voice(CABLE_TYPE_PCM, (const uint8_t *)"ab", 2));   // written: 50 ms
+    drain();                                             // the sender's write: 50 ms
+    current = &render_handle;
+    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"needs.ignore\"}"));
+    CHECK(!send_text("{\"t\":\"needs.ignore\"}"));      // an action, waited for room: 200 ms
+    write_stall_us = 0;
+    drain();
+    cable_link_sender_max_take(max_us);
+    CHECK(max_us[CABLE_SENDER_TOUCH] == 0 && max_us[CABLE_SENDER_VOICE] == 50000 && max_us[CABLE_SENDER_TX] == 50000);
+    CHECK(max_us[CABLE_SENDER_RENDER] == TX_ACTION_ROOM_WAIT_MS * 1000 && max_us[CABLE_SENDER_BUTTON] == 0);
+    cable_link_sender_max_take(max_us);
+    for (int i = 0; i < CABLE_SENDERS; i++) CHECK(max_us[i] == 0);
+    current = &other_handle;
 }
 
 // The queue keeps the reader's order, sheds the oldest update first when full, and never sheds a reply the daemon
-// awaits: one with no room waits for it at most AWAITED_WAIT_MS, then is dropped and counted.
+// awaits: one with no room waits for it at most TX_ACTION_ROOM_WAIT_MS, then is dropped and counted.
 static void queue_bounds(void)
 {
     current = &reader_handle;
@@ -296,10 +434,10 @@ static void queue_bounds(void)
     while_waiting = drain_one;
     CHECK(send_text("{\"t\":\"pong\"}"));
     CHECK(room_waits == 1 && cable_link_stats().tx_dropped == 0);
-    // No room in AWAITED_WAIT_MS: dropped, counted, and the reader was away no longer than that.
+    // No room in TX_ACTION_ROOM_WAIT_MS: dropped, counted, and the reader was away no longer than that.
     const int64_t before = now_us;
     CHECK(!send_text("{\"t\":\"pong\"}"));
-    CHECK(cable_link_stats().tx_dropped == 1 && now_us - before <= AWAITED_WAIT_MS * 1000);
+    CHECK(cable_link_stats().tx_dropped == 1 && now_us - before <= TX_ACTION_ROOM_WAIT_MS * 1000);
     // An update into a queue of awaited replies is shed itself: nothing older to shed.
     CHECK(!update_text("{\"t\":\"agents.list\"}"));
     CHECK(cable_link_stats().tx_shed == shed + 3);
@@ -391,14 +529,10 @@ static void away_measure(void)
 
 int main(void)
 {
-    s_cb = on_frame;
-    s_reader = &reader_handle;
+    // The link as it starts, its room semaphore what cable_link_start makes; the queue's lock told from the port's.
+    CHECK(cable_link_start(on_frame, NULL, NULL) && s_running && s_tx_room == &a_binary);
     s_tx = &tx_handle;
-    s_tx_lock = &tx_mutex;
     s_tx_queue_lock = &queue_mutex;
-    s_tx_room = &a_binary;
-    s_running = true;
-    cable_decoder_init(&s_decoder);
 
     reader_timeout();
     reader_never_waits_on_a_send();
@@ -406,9 +540,14 @@ int main(void)
     update_that_cannot_fit();
     reader_loop_away();
     away_measure();
+    other_tasks_never_wait_on_a_send();
+    full_queue_from_other_tasks();
+    second_waiter_wakes_for_room();
+    voice_keeps_its_own_path();
+    send_times_measured();
 
-    // The minute's longest send by a task that waits on it (not the reader, whose sends the TX task writes), from asking
-    // for the TX lock to the write done, then 0 for the next (#5478).
+    // The minute's longest write to the port, from asking for the TX lock to the write done, then 0 for the next (#5478).
+    // Since #5475 the writers are cable_tx (each queued frame, written as the sender drains) and the voice path.
     s_running = true;
     current = &other_handle;
     const uint8_t hello[] = "{}";
@@ -416,10 +555,18 @@ int main(void)
     CHECK(cable_link_send_max_take() == 0);
     write_stall_us = 40000;
     CHECK(cable_link_send(CABLE_TYPE_JSON, hello, 2));
+    CHECK(cable_link_send_max_take() == 0);   // queued: nothing written yet
+    drain();
     write_stall_us = 5000;
     CHECK(cable_link_send_nowait(CABLE_TYPE_JSON, hello, 2));
+    drain();
     CHECK(cable_link_send_max_take() == 40000);
     CHECK(cable_link_send_max_take() == 0);
+    write_stall_us = 60000;
+    current = &voice_handle;
+    CHECK(cable_link_send_voice(CABLE_TYPE_PCM, hello, 2));
+    CHECK(cable_link_send_max_take() == 60000);
+    current = &other_handle;
     write_stall_us = 0;
     s_running = false;
 

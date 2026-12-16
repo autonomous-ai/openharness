@@ -354,6 +354,53 @@ void main() {
     });
   });
 
+  // An engine's own dialog reaches this window with no words (#5479). The dial
+  // that lost its drawer is handed this window's marks, and a needs-you row
+  // with no text reads "done" there: the mark carries the dialog's own line.
+  group('a dialog\'s mark, as the dial is told it', () {
+    Future<Map<String, dynamic>> told(Map<String, dynamic> payload) async {
+      final conn = _Conn();
+      final wired = createApp(connectionForTest: (_) => conn, connected: true)
+        ..watchedAgents = () => const [];
+      addTearDown(wired.dispose);
+      wired.adoptPoolConnectionForTest('m', conn);
+      await wired.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a1',
+        'payload': payload,
+      });
+      await Future<void>.delayed(Duration.zero);
+      final items =
+          conn.sent.lastWhere((f) => f.type == 'app_unread').payload['items']
+              as List;
+      return items.single as Map<String, dynamic>;
+    }
+
+    test('carries the dialog\'s line, never a blank', () async {
+      final mark = await told({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      });
+      expect(mark['question'], isTrue);
+      expect(mark['text'], 'Choose a Claude account');
+    });
+
+    test('a question\'s mark still carries its own words', () async {
+      final mark = await told({
+        'requestId': 'q_1',
+        'questions': [
+          {
+            'key': 'k',
+            'q': 'Which one?',
+            'options': ['a', 'b'],
+          },
+        ],
+      });
+      expect(mark['text'], 'Which one?');
+    });
+  });
+
   // The desk frames are this window's state for the daemon on this computer
   // (cli/src/localWsServer.ts). A relayed connection would carry them to the
   // machine in the clear — refused there as plaintext, and read on the way.

@@ -209,9 +209,10 @@ void main() {
       // The daemon sends the session (agent_synced) just before the turn, and the page opens that session's chat a
       // frame later: the turn had already gone by, and the read, made while OpenCode was answering, held only "hi".
       final conversations = ChatConversations(
-        reader: (machineId, sessionId) => (_) async => _page([
-          _event('user_message', {'content': 'hi'}),
-        ]),
+        reader: (machineId, sessionId) =>
+            (_) async => _page([
+              _event('user_message', {'content': 'hi'}),
+            ]),
       );
       final empty = conversations.open('m1', 'a1', null);
       await Future<void>.delayed(Duration.zero);

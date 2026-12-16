@@ -84,14 +84,17 @@ export function createAgentClosing({
         const latest = registry.byAgent(s.agentId)
         return !!latest && paneReadIdentity(latest) === identity && ready(latest)
       }
-      if (!current()) return 'unknown'
+      const unknown = { activity: 'unknown' as const, dialog: null }
+      if (!current()) return unknown
       if (s.sessionId) await drain(s)
-      if (!current()) return 'unknown'
+      if (!current()) return unknown
       const screen = await captureTerminal(s.agentId, 80)
-      if (!current()) return 'unknown'
+      if (!current()) return unknown
       const reading = await readScreen(s, screen)
-      if (!current()) return 'unknown'
-      return inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
+      if (!current()) return unknown
+      const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
+      // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
+      return { activity, dialog: activity === 'needs_input' ? reading?.dialog ?? null : null }
     },
     idleCurrent: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
     // The question the engine asks before any conversation, as its pane shows it now (lib/closeAgentService.ts).

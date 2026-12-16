@@ -13,6 +13,9 @@
 void pro_cable_start(void);
 
 // ---- sends Pod uses ----
+// A person's action (open, clarify, ignore, app pick) returns false too when the link stayed too busy to take it
+// (cable_link_send's 200 ms): it is shown as not sent, never lost quietly (#5475). needs.text and notif.read never
+// wait: a full queue drops them (tx_shed), and nothing is shown.
 // agent.open: the person tapped an agent, or (`row_id`) a Needs you row, which the daemon takes as no move. NULL or "":
 // today's frame. False, sending nothing, for a row id of 16 B or more: a cut one would name another row.
 // `swipe` ("reason":"swipe"): a sideways swipe to the agent, which the daemon takes as a move and an open, never a
@@ -41,6 +44,7 @@ bool pro_cable_request_library(int offset, uint32_t request);
 // Voice: begin sends voice.begin and remembers `upload_id` (<= 23 chars) to match the reply; pcm is a CABLE_TYPE_PCM
 // frame (16-bit mono); end finishes the recording (the reply arrives as pro_app_voice_result); abort/cancel discard it.
 // `reply_id` names the card a Reply answers (replyId); NULL or "" for any other recording, and 16 B or more is refused.
+// All five from the recorder's sender task alone, on its own path (cable_link_send_voice), in its order.
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
                            const char *reply_id);
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len);

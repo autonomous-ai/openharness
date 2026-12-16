@@ -86,11 +86,22 @@ void main() {
 
       // Every ANSI slot is somebody's output text on this ground.
       for (final slot in [
-        terminal.black, terminal.red, terminal.green, terminal.yellow,
-        terminal.blue, terminal.magenta, terminal.cyan, terminal.white,
-        terminal.brightBlack, terminal.brightRed, terminal.brightGreen,
-        terminal.brightYellow, terminal.brightBlue, terminal.brightMagenta,
-        terminal.brightCyan, terminal.brightWhite,
+        terminal.black,
+        terminal.red,
+        terminal.green,
+        terminal.yellow,
+        terminal.blue,
+        terminal.magenta,
+        terminal.cyan,
+        terminal.white,
+        terminal.brightBlack,
+        terminal.brightRed,
+        terminal.brightGreen,
+        terminal.brightYellow,
+        terminal.brightBlue,
+        terminal.brightMagenta,
+        terminal.brightCyan,
+        terminal.brightWhite,
       ]) {
         expect(
           contrast(slot, palette.background),

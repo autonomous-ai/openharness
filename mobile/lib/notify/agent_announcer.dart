@@ -221,12 +221,16 @@ class AgentAnnouncer {
     // A finished turn is a mark on the agent and nothing louder (task #3607).
     final notice = decideDoneNotice(end, inFront: front, watching: seen);
     // Ids and decisions only: what the turn said stays out of the log.
-    appLog.debug('notify', 'done · ${_short(agent.ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''} · ${notice.name}');
+    appLog.debug(
+      'notify',
+      'done · ${_short(agent.ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''} · ${notice.name}',
+    );
     _deliver(agent, notice, NoticeKind.done, () => noticeBody(end.reply!));
     return notice;
   }
 
-  static String _short(AgentRef ref) => ref.agentId.length > 8 ? ref.agentId.substring(0, 8) : ref.agentId;
+  static String _short(AgentRef ref) =>
+      ref.agentId.length > 8 ? ref.agentId.substring(0, 8) : ref.agentId;
 
   /// The agent stopped to ask the person [prompt]. [requestId] is the
   /// daemon's id for it, which a re-announce repeats. What was done now: a
@@ -263,7 +267,12 @@ class AgentAnnouncer {
     // one told of already never buzzes; one back after its grace ran out,
     // while its dialog was off the pane, has waited long enough.
     if (!front || watching() || heard.told || wait <= Duration.zero) {
-      return _askNow(agent, requestId: requestId, prompt: prompt, watching: watching);
+      return _askNow(
+        agent,
+        requestId: requestId,
+        prompt: prompt,
+        watching: watching,
+      );
     }
     unread.mark(ref, NoticeKind.question);
     _pendingQuestions[ref] = (
@@ -273,7 +282,10 @@ class AgentAnnouncer {
       watching: watching,
       timer: Timer(wait, () => _questionDue(ref)),
     );
-    appLog.debug('notify', 'question · ${_short(ref)} · front · waits ${wait.inSeconds}s · filed');
+    appLog.debug(
+      'notify',
+      'question · ${_short(ref)} · front · waits ${wait.inSeconds}s · filed',
+    );
     return AgentNotice.filed;
   }
 
@@ -302,7 +314,10 @@ class AgentAnnouncer {
     );
     if (notice == AgentNotice.alert) _lastBuzz[ref] = now;
     _heard[key] = (first: heard?.first ?? now, touched: now, told: true);
-    appLog.debug('notify', 'question · ${_short(ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''}${told ? ' · told' : ''}${cooling ? ' · cooling' : ''} · ${notice.name}');
+    appLog.debug(
+      'notify',
+      'question · ${_short(ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''}${told ? ' · told' : ''}${cooling ? ' · cooling' : ''} · ${notice.name}',
+    );
     _deliver(agent, notice, NoticeKind.question, () => noticeBody(prompt));
     return notice;
   }

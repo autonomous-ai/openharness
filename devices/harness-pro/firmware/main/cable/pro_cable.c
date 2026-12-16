@@ -142,29 +142,24 @@ static const char *cut_of(const cJSON *o, const char *key, char *buf, size_t cap
 
 // ── outbound ────────────────────────────────────────────────────────────────────────────────────────
 
-// Serialise and send. Takes ownership of `root`, so an early return cannot leak a tree.
-static bool send_json_with(cJSON *root, bool wait)
+// Serialise and send with `send`, one of cable_link's kinds. Takes ownership of `root`, so an early return cannot leak a tree.
+static bool send_json_with(cJSON *root, bool (*send)(uint8_t, const uint8_t *, size_t))
 {
     if (!root) return false;
     char *text = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!text) return false;
-    const bool ok = wait ? cable_link_send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text))
-                         : cable_link_send_nowait(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
+    const bool ok = send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
     cJSON_free(text);
     return ok;
 }
-static bool send_json(cJSON *root) { return send_json_with(root, true); }
-// A re-ask the device makes again: on the cable_link task it may be shed for a reply the daemon waits on (#5472).
-static void send_update(cJSON *root)
-{
-    if (!root) return;
-    char *text = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!text) return;
-    cable_link_send_update(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
-    cJSON_free(text);
-}
+// A reply the daemon waits on or a person's action: never shed (cable_link.h).
+static bool send_json(cJSON *root) { return send_json_with(root, cable_link_send); }
+// A re-ask the device makes again, or a read receipt: never waits, and may be shed for a reply the daemon waits on
+// (#5472, #5475). False: dropped, never shown as not sent.
+static bool send_update(cJSON *root) { return send_json_with(root, cable_link_send_update); }
+// The voice sender's messages go on its own path, with its PCM, so none overtakes another (#5475).
+static bool send_voice_json(cJSON *root) { return send_json_with(root, cable_link_send_voice); }
 
 static cJSON *msg(const char *t)
 {
@@ -346,7 +341,7 @@ bool pro_cable_needs_text(const char *id)
     if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) || !id || !id[0] || !row_fits(id)) return false;
     cJSON *root = msg("needs.text");
     msg_string(&root, "id", id);
-    return send_json(root);
+    return send_update(root);   // asked again by its own retry
 }
 
 bool pro_cable_needs_ignore_supported(void) { return supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_IGNORE); }
@@ -384,7 +379,7 @@ bool pro_cable_request_library(int offset, uint32_t request)
     cJSON *root = msg("player.library.get");
     msg_number(&root, "offset", offset);
     msg_number(&root, "request", request);
-    return send_json_with(root, false);   // from the render task: a request not sent is asked for again by the sweep
+    return send_json_with(root, cable_link_send_nowait);   // a request not sent is asked for again by the sweep
 }
 
 static void remember_upload(const char *upload_id)
@@ -419,19 +414,19 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
     if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len)
 {
-    return cable_link_send(CABLE_TYPE_PCM, pcm, len);
+    return cable_link_send_voice(CABLE_TYPE_PCM, pcm, len);
 }
 
 bool pro_cable_voice_end(const char *upload_id)
 {
     cJSON *root = msg("voice.end");
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_abort(const char *upload_id, const char *why)
@@ -439,7 +434,7 @@ bool pro_cable_voice_abort(const char *upload_id, const char *why)
     cJSON *root = msg("voice.abort");
     if (why && why[0]) msg_string(&root, "why", why);
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_cancel(const char *upload_id)
@@ -448,7 +443,7 @@ bool pro_cable_voice_cancel(const char *upload_id)
     cJSON *root = msg("voice.abort");
     msg_string(&root, "uploadId", upload_id);
     msg_string(&root, "why", "discarded");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_connected(void) { return atomic_load(&s_session); }
@@ -819,7 +814,7 @@ bool pro_cable_send_notif_read(const char *agent_id, const char *read_token)
     cJSON *root = msg("notif.read");
     msg_string(&root, "agentId", agent_id);
     msg_string(&root, "readToken", read_token);
-    return send_json(root);
+    return send_update(root);   // a read receipt, no person's action
 }
 
 // notif.replace {items:[{agentId, name, machine, summary, question, readToken?}]}: the whole unread list. The rows point into

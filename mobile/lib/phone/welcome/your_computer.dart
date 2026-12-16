@@ -305,7 +305,7 @@ class _GoAddressButtonState extends State<GoAddressButton> {
       final result = await SharePlus.instance.share(
         ShareParams(
           uri: _url,
-          subject: 'Get Harness for your computer',
+          subject: 'Get Tim for your computer',
           sharePositionOrigin: origin,
         ),
       );

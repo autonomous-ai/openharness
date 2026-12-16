@@ -945,6 +945,80 @@ void main() {
     });
   });
 
+  // #5407: Tim and an old Harness open side by side each restarted a daemon the other owned, 39
+  // times in 3.5 minutes. While the old one is open, it supervises; Tim touches nothing.
+  test('startSupervising steps back while another copy of the app is open', () {
+    fakeAsync((async) {
+      var otherOpen = false;
+      var daemonPid = 200;
+      var probes = 0;
+      var spawns = 0;
+      var stops = 0;
+      final checked = <int>[];
+      final discovery = _SupervisionProbe(
+        readProbe: () async {
+          probes++;
+          return LocalCliProbe.ready(
+            LocalCliEndpoint(
+              computerId: '0123456789abcdef0123456789abcdef',
+              wsUri: Uri.parse('ws://127.0.0.1/api/local-ws'),
+              protocolVersion: localWsProtocolVersion,
+              terminalProtocolVersion: localTerminalProtocolVersion,
+            ),
+            pid: daemonPid,
+          );
+        },
+        spawnCommand: () async => spawns++,
+        stopCommand: () async => stops++,
+        otherCopyOpen: () => otherOpen,
+        monotonicClock: () => async.elapsed,
+      );
+      const interval = Duration(milliseconds: 20);
+      final timer = discovery.startSupervising(
+        checkInterval: interval,
+        checkOwner: (pid) async => checked.add(pid),
+      );
+      try {
+        async.elapse(interval * 3);
+        expect(checked, [200]);
+
+        // Harness opens and restarts the daemon under itself.
+        otherOpen = true;
+        daemonPid = 201;
+        final probesBefore = probes;
+        async.elapse(interval * 10);
+        expect(probes, probesBefore, reason: 'not even a probe');
+        expect(checked, [200], reason: 'no owner check, so no restart');
+        expect(discovery.spawnHeld(), isTrue);
+
+        // Harness quits: supervision resumes and judges the daemon it left.
+        otherOpen = false;
+        async.elapse(interval * 2);
+        expect(checked, [200, 201]);
+        expect(spawns, 0);
+        expect(stops, 0);
+      } finally {
+        timer.cancel();
+      }
+    });
+  });
+
+  test('ensureRunning spawns nothing while another copy of the app is open', () {
+    fakeAsync((async) {
+      var spawnCount = 0;
+      final discovery = _SupervisionProbe(
+        readProbe: () async =>
+            const LocalCliProbe.down('fixture daemon is down'),
+        spawnCommand: () async => spawnCount++,
+        otherCopyOpen: () => true,
+        monotonicClock: () => async.elapsed,
+      );
+      discovery.ensureRunning();
+      async.elapse(const Duration(seconds: 1));
+      expect(spawnCount, 0);
+    });
+  });
+
   // `harness flash` stops the daemon and hands the dial's serial port to esptool: a daemon started
   // meanwhile takes the port back mid-write.
   test('startSupervising starts no daemon while a dial is being flashed', () {
@@ -1465,6 +1539,7 @@ class _SupervisionProbe extends LocalCliDiscovery {
     super.stopCommand,
     bool Function()? flashing,
     bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
     super.monotonicClock,
   }) : super(
          config: AppConfig.dev,
@@ -1472,6 +1547,7 @@ class _SupervisionProbe extends LocalCliDiscovery {
          // Never this computer's own: a dial really being flashed held every supervision test at once.
          flashing: flashing ?? () => false,
          uninstalling: uninstalling ?? () => false,
+         otherCopyOpen: otherCopyOpen ?? () => false,
        );
 
   final Future<LocalCliProbe> Function() readProbe;

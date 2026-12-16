@@ -55,10 +55,7 @@ void main() {
       FakeTranscriber stt,
     })
   >
-  openFind(
-    WidgetTester tester, {
-    bool handshaken = false,
-  }) async {
+  openFind(WidgetTester tester, {bool handshaken = false}) async {
     setPhone(tester, largePhone);
     final app = edgeApp(
       conn: EdgeConn(const {}, machine)..handshaken = handshaken,

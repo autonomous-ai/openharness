@@ -257,7 +257,7 @@ class _BodyState extends State<_Body> {
     message: notifier.machines.isEmpty
         ? 'Link a machine and its harnesses will be listed here.'
         : 'Harnesses appear here once a machine is linked and answering. '
-              'Start one from a machine, or from Harness on it.',
+              'Start one from a machine, or from Tim on it.',
   );
 
   /// Opens the agent as a pager over the other rows on screen, resuming stopped

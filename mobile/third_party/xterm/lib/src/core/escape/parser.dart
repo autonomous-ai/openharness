@@ -100,7 +100,8 @@ class EscapeParser {
     'E'.charCode: _escHandleNextLine,
     'H'.charCode: _escHandleTabSet,
     'M'.charCode: _escHandleReverseIndex,
-    'P'.charCode: _escHandleStringSequence, // DCS (incl. Sixel, tmux passthrough)
+    'P'.charCode:
+        _escHandleStringSequence, // DCS (incl. Sixel, tmux passthrough)
     '_'.charCode: _escHandleStringSequence, // APC
     '^'.charCode: _escHandleStringSequence, // PM
     'X'.charCode: _escHandleStringSequence, // SOS
