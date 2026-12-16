@@ -708,8 +708,9 @@ export function createAttach({
     // (measured: the dialog sat on the pane, the device saw nothing). Command Code has the mirror problem,
     // asking AFTER the turn ends. The watcher is idempotent, no-ops without a device, and dies with the
     // session. It reads for a while, not forever (#5326: an idle attached agent was read every 1.5 s): a dialog
-    // already open is read at its first poll and watched until it closes, and a turn that starts is watched
-    // until it ends (funnel.ts), the turn this attach picked back up above among them.
+    // already open is read at its first poll, then slowly past the window, 30 minutes at most (QuestionWatcher
+    // slowRead), and a turn that starts is watched until it ends (funnel.ts), the turn this attach picked back up
+    // above among them.
     if (pollsQuestions(session.engine)) questionWatcher.linger(session.sessionId, 'attach')
     // The last turn was over before this attach read it (it ended while the daemon was stopped: an update, a
     // restart, a dial being flashed): its end went into history, and nothing recapped it. On 2026-10-07 a

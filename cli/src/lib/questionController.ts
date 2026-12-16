@@ -686,7 +686,7 @@ export class QuestionWatcher {
   private readonly shown = new Map<string, string>()
   /** sessionId → the id of its announced question when an answer to it went in through the daemon (noteAnswered). */
   private readonly answered = new Map<string, string>()
-  /** sessionId → the id of its question kept open past its turn's end (endTurn): read for the window only. */
+  /** sessionId → the id of its question kept open past its turn's end (endTurn) or its window's: read slowly after (slowRead). */
   private readonly kept = new Map<string, string>()
   /** sessionId → the read its turn's end is taking (readAtTurnEnd), until it decides. */
   private readonly turnEndReads = new Map<string, { cancelled: boolean }>()
@@ -805,8 +805,8 @@ export class QuestionWatcher {
   }
 
   /**
-   * Poll this session's pane for a window of AFTER_TURN_READS reads, and past it while a question announced in it is
-   * open; then stop reading. After `'turn'`: its turn just ended, so a turn's watch ends with the window too. After
+   * Poll this session's pane for a window of AFTER_TURN_READS reads, and slowly past it while a question is open
+   * (slowRead, KEPT_READ_MS at most); then stop reading. After `'turn'`: its turn just ended, so a turn's watch ends with the window too. After
    * `'attach'`: no turn is known to be open, but one may be (an attach that runs again in a long turn), so a turn's
    * watch is left as it is. One count per watched session, spent by the poll the watch already runs: no timer of its own.
    */
@@ -910,7 +910,9 @@ export class QuestionWatcher {
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
+      // Drawn, it ends a run of misses as a poll's read does: one flicker after is one miss, not a close.
       if (misses) this.misses.set(sessionId, misses)
+      else this.misses.delete(sessionId)
       this.kept.set(sessionId, requestId)
       return
     }
@@ -1046,23 +1048,29 @@ export class QuestionWatcher {
    * id it was announced with. The ids stay: they are what a later stop or confirmed miss closes, and cleared
    * here, a question answered or abandoned after a device joined stayed open on every client.
    *
-   * The device is a client that came, too (clientCame).
+   * So a question no poll reads to push gets a read: one kept past its slow reads gets one window, and one read slowly
+   * is read at the next poll, its 30 minutes left as they are. The device is a client that came, too (clientCame).
    */
   reset(): void {
     this.last.clear()
     this.unjoined.clear()
     this.misses.clear()
+    for (const sessionId of this.kept.keys()) {
+      const slow = this.slow.get(sessionId)
+      if (slow) slow.wait = 1
+      else if (!this.watching.has(sessionId)) this.openWindow(sessionId)
+    }
     this.clientCame()
   }
 
   /**
-   * A client came: a session no poll reads any more gets one window of reads, so the client is told what it shows: a
-   * question kept past its turn whose slow reads are spent, and a window that ended with no client to tell. Bounded
-   * by the sessions: one window each, a turn's own watch left alone. What was said is not said again here: a window
-   * on this computer is sent what is open as it attaches (localWsServer.ts), and a device is pushed it by reset.
+   * A client came: a session whose window ended with no client to tell gets one window of reads, so the client is told
+   * what it shows. Only those: a session in its window or its slow reads keeps its count, or every client that comes
+   * would start KEPT_READ_MS again. Bounded by the sessions, one window each. What was said is not said again here: a
+   * window on this computer is sent what is open as it attaches (localWsServer.ts), and a device is pushed it by reset.
    */
   clientCame(): void {
-    for (const sessionId of new Set([...this.kept.keys(), ...this.unread])) this.readAgain(sessionId)
+    for (const sessionId of this.unread) this.readAgain(sessionId)
     this.unread.clear()
   }
 
@@ -1142,8 +1150,9 @@ export class QuestionWatcher {
       return false
     }
     if (--slow.wait > 0) return false
-    if (slow.left <= 0) { this.unwatch(sessionId); return false }
-    slow.left--
+    // The last read's miss is confirmed all the same (noteGone): one read more, not a close left unsaid.
+    if (slow.left <= 0 && !this.misses.has(sessionId)) { this.unwatch(sessionId); return false }
+    slow.left = Math.max(0, slow.left - 1)
     slow.wait = SLOW_READ_TICKS
     return true
   }
@@ -1173,16 +1182,14 @@ export class QuestionWatcher {
     }
     this.noClient.delete(sessionId)
     // A linger's window is spent only by a poll that reads (AFTER_TURN_READS). Spent, it reads no more, unless a
-    // question announced in it is still open: that is read on until its close is confirmed (noteGone), as in a turn.
-    // A question kept open past its turn's end (endTurn) is read slowly (slowRead); one answered here since and still
-    // drawn is answered, not waiting, and is closed, as a turn's end closes one.
+    // question is still open: whether its turn's end kept it or the window or a slow read announced it, it is kept and
+    // read slowly (slowRead), so no question costs more than KEPT_READ_MS of slow reads. One answered here since and
+    // still drawn is answered, not waiting, and is closed, as a turn's end closes one.
     const left = this.readsLeft.get(sessionId)
     if (left !== undefined) {
       const open = this.lastId.get(sessionId)
-      if (left > 0 || (open && this.kept.get(sessionId) !== open)) {
-        this.readsLeft.set(sessionId, Math.max(0, left - 1))
-        this.slow.delete(sessionId)
-      } else if (!open || this.answered.get(sessionId) === open) {
+      if (left > 0) this.readsLeft.set(sessionId, left - 1)
+      else if (!open || this.answered.get(sessionId) === open) {
         this.unwatch(sessionId)
         // What the window kept from the turn before (its dialog left drawn) goes with it, as a turn's end took it.
         this.preTurn.delete(sessionId)
@@ -1190,7 +1197,11 @@ export class QuestionWatcher {
         // Unwatched now, so nothing reads it to announce it again.
         else this.closeTurnQuestion(sessionId, open, false)
         return
-      } else if (!this.slowRead(sessionId)) return
+      } else {
+        // Kept as a turn's end keeps one: an answer through the daemon reads it a window more (noteAnswered).
+        this.kept.set(sessionId, open)
+        if (!this.slowRead(sessionId)) return
+      }
     }
     const pending = { cancelled: false }
     this.pendingPolls.set(sessionId, pending)

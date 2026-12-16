@@ -219,13 +219,21 @@ export function createQuestions({
       console.log(`[question] ${sid(sessionId)} forgotten · its agent is gone · req=${requestId}`)
     }
   }
+  /**
+   * A window on this computer attached, `windows` with it (BackendSocket.onLocalClient). The first, from none, is a
+   * client come where none was, and the watcher reads again what no client was there to be told (clientCame). Another
+   * window, or a command on the local socket that is not a tool, finds one here already: nothing to read again.
+   */
+  const windowAttached = (windows: number): void => {
+    if (windows === 1) questionWatcher.clientCame()
+  }
   /** The questions still open, to hand a dial or a window on this computer that attaches. */
   const openQuestionFrames = (): Record<string, unknown>[] => {
     forgetGone()
     return [...openQuestions.values()]
   }
   const questionResponse = createQuestionResponse(answer)
-  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote }
+  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote, windowAttached }
 }
 
 /**

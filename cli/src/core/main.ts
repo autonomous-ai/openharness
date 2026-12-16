@@ -2834,9 +2834,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // A device joined mid-turn (count rise or join generation; no adapter heartbeat) → replay live state.
   backend.onCommanderJoin = () => { mirror.replayAll(); questionWatcher.reset() } // re-announce an open question
-  // A window on this computer is a client the watcher reads for (hasLocalClient): one attaching has the sessions no
-  // poll reads any more read again. It is handed what is open as it attaches (localWsServer.ts), so nothing is re-sent.
-  backend.onLocalClient = (_connId, attached) => { if (attached) questionWatcher.clientCame() }
+  // A window on this computer is a client the watcher reads for (hasLocalClient): the first to attach has what no
+  // client was there to be told read again (core/questions.ts windowAttached).
+  backend.onLocalClient = (_connId, attached) => { if (attached) asking.windowAttached(backend.localClientIds().length) }
   backend.onCommanderPresenceChanged = (connected) => {
     // Warm the voice-router worker while a device is connected (services/devices.ts).
     ports.devices?.commanders(connected)

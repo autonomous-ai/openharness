@@ -354,6 +354,16 @@ describe('questions', () => {
     for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) expect(send).toHaveBeenCalledWith(closed)
   })
 
+  // The window that attaches when none was here: a Desktop that reconnects, or a second window, starts nothing.
+  it('has the watcher read again for a window that attaches when no other is here, and only then', () => {
+    const { asking } = setup()
+    const came = vi.spyOn(asking.questionWatcher, 'clientCame')
+    asking.windowAttached(2)
+    expect(came).not.toHaveBeenCalled()
+    asking.windowAttached(1)
+    expect(came).toHaveBeenCalledOnce()
+  })
+
   it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {
     const { deps, asking } = setup()
     vi.spyOn(console, 'log').mockImplementation(() => {})

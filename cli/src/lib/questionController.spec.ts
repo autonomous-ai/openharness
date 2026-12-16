@@ -411,17 +411,18 @@ describe('the watch after a turn ends, and from an attach', () => {
     current.active = false
     expect(await readsIn(60_000)).toBe(0)
   })
-  it('a question drawn in the window and open when it passes is watched until it closes, and then the watch stops', async () => {
+  // Announced in the window, not at a turn's end: kept as the window passes all the same, and read slowly (KEPT_MS).
+  it('a question drawn in the window and open when it passes is read slowly until it closes, and then the watch stops', async () => {
     const { watcher, pane, onQuestion, onQuestionGone, readsIn, id } = watching()
     watcher.linger(id, 'turn')
     pane.view = other
     await vi.advanceTimersByTimeAsync(POLL_MS)
     expect(onQuestion).toHaveBeenCalledOnce()
-    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS * 3)
-    expect(await readsIn(POLL_MS)).toBe(1)
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 2)
+    expect(await readsIn(60_000)).toBe(2)
     expect(onQuestionGone).not.toHaveBeenCalled()
     pane.view = null
-    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    await vi.advanceTimersByTimeAsync(SLOW_MS + POLL_MS * 2)
     expect(onQuestionGone).toHaveBeenCalledOnce()
     expect(await readsIn(60_000)).toBe(0)
     expect(onQuestion).toHaveBeenCalledOnce()
@@ -629,6 +630,26 @@ describe('the watch after a turn ends, and from an attach', () => {
     expect(onQuestion).toHaveBeenCalledTimes(2)
     watcher.stopAll()
   })
+  // A read that finds it drawn ends a run of misses, as a poll's does: one flicker after is one miss, not a close.
+  // One ring: pushed again after a miss under the one id, which a device drops as a repeat (announce).
+  it('a poll\'s miss, then a read at the turn\'s end that finds the question drawn, then one flicker: still open, under one id', async () => {
+    const { watcher, pane, onQuestion, onQuestionGone, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    pane.view = null
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    pane.view = view
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    pane.view = null
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    expect(new Set(onQuestion.mock.calls.map((call) => call[1])).size).toBe(1)
+    watcher.stopAll()
+  })
   it('a dialog in a question\'s place leaves nothing of the question to the turn\'s end: the dialog closes when the question is what is drawn', async () => {
     const { watcher, pane, state, onQuestionGone, id } = watching()
     watcher.start(id)
@@ -817,6 +838,43 @@ describe('the watch after a turn ends, and from an attach', () => {
     expect(await readsIn(60 * 60_000)).toBe(0)
     expect(onQuestionGone).not.toHaveBeenCalled()
     expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  it('a kept question still drawn as its last slow read misses is closed by the next poll\'s read, not left announced', async () => {
+    const { pane, onQuestionGone, readsIn } = await keptPastWindow()
+    // Between the last slow read but one and the last.
+    await vi.advanceTimersByTimeAsync(KEPT_MS - SLOW_MS / 2)
+    pane.view = null
+    await vi.advanceTimersByTimeAsync(SLOW_MS + POLL_MS * 2)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    expect(await readsIn(60 * 60_000)).toBe(0)
+  })
+  it('a client coming while a kept question is read slowly leaves its 30 minutes as they are', async () => {
+    const { watcher, readsIn } = await keptPastWindow()
+    const before = await readsIn(KEPT_MS / 2)
+    watcher.clientCame()
+    expect(before + await readsIn(60 * 60_000)).toBe(KEPT_MS / SLOW_MS)
+  })
+  // M2: a question announced in a window, not kept by a turn's end, is bounded as a kept one is.
+  it('a question an attach finds drawn is read slowly past its window, and not after 30 minutes', async () => {
+    const { watcher, pane, onQuestion, readsIn, id } = watching()
+    pane.view = view
+    watcher.linger(id, 'attach')
+    expect([await readsIn(60 * 60_000), await readsIn(60 * 60_000)]).toEqual([7 + KEPT_MS / SLOW_MS, 0])
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+  it('a dialog an attach finds drawn is read slowly past its window, and not after 30 minutes', async () => {
+    const { watcher, pane, onDialog, readsIn, id } = watching()
+    pane.dialog = 'account'
+    watcher.linger(id, 'attach')
+    expect([await readsIn(60 * 60_000), await readsIn(60 * 60_000)]).toEqual([7 + KEPT_MS / SLOW_MS, 0])
+    expect(onDialog).toHaveBeenCalledOnce()
+  })
+  it('a new question a slow read finds is read slowly too, within the same 30 minutes', async () => {
+    const { pane, onQuestion, readsIn } = await keptPastWindow()
+    pane.view = other
+    expect(await readsIn(60_000)).toBe(2)
+    expect(onQuestion).toHaveBeenCalledTimes(2)
+    expect(2 + await readsIn(60 * 60_000)).toBe(KEPT_MS / SLOW_MS)
   })
   it('a kept question is not read with no client', async () => {
     const { state, readsIn } = await keptPastWindow()
