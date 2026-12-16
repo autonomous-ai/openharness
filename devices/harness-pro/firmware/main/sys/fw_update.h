@@ -31,6 +31,55 @@ void fw_confirm_session_down(void);               // the session ended: the 30 s
 bool fw_confirm_tick(uint32_t uptime_ms);
 bool fw_confirm_pending(void);   // not confirmed (or decided) yet: keep ticking
 
+// ---- the boot-loop guard (#5470), its pure half ----------------------------------------------------------------
+// How many boots in a row ended abnormally before they were ever good, and what to do about it. The count lives in RTC memory (last_words.c) behind a magic, so a power-on, which leaves it as
+// garbage, starts it at zero; the boot that becomes good (fw_confirm_due held) sets it to zero at that moment.
+
+#define BG_LIMIT 3u   // three quick abnormal boots in a row: 0.1.36 looped every 1.8 s, and nothing else did so
+
+typedef enum {
+    BG_END_CLEAN,      // a restart on purpose: an OTA, esptool's reset, a reflash, a power-on's own boot
+    BG_END_ABNORMAL,   // a panic, a watchdog, a CPU lockup, an unknown reset
+    BG_END_BROWNOUT,   // the power, not the image: neither counts nor clears
+    BG_END_USJ,        // usj.reset, the USB block's fault on every image (#4851): neither counts nor clears; its own streak
+} bg_end_t;
+
+typedef enum { BG_STAY, BG_FALLBACK, BG_HOLD } bg_act_t;
+
+// The usj.reset streak, kept beside the count: usj.resets in a row, cleared like the count by a good boot, a clean or an
+// abnormal end; a brownout leaves it. Three or more are their own kind in the boot line, so a loop of them shows.
+#define BG_USJ_STREAK 3u
+static inline bool bg_usj_streak(uint32_t streak) { return streak >= BG_USJ_STREAK; }
+
+// The count for this boot: from the stored one (valid: its magic held) and how the boot before it ended.
+static inline uint32_t bg_next(bool valid, uint32_t count, bg_end_t prev)
+{
+    if (!valid || prev == BG_END_CLEAN) return 0;
+    if (prev == BG_END_BROWNOUT || prev == BG_END_USJ) return count;
+    return count == UINT32_MAX ? count : count + 1;
+}
+
+static inline uint32_t bg_usj_next(bool valid, uint32_t streak, bg_end_t prev)
+{
+    if (!valid) streak = 0;
+    if (prev == BG_END_BROWNOUT) return streak;
+    if (prev != BG_END_USJ) return 0;
+    return streak == UINT32_MAX ? streak : streak + 1;
+}
+
+// boot.fallback at BG_LIMIT: the other OTA slot if it holds a valid image, else the hold (one plain screen line).
+static inline bg_act_t bg_act(uint32_t count, bool other_valid)
+{
+    if (count < BG_LIMIT) return BG_STAY;
+    return other_valid ? BG_FALLBACK : BG_HOLD;
+}
+
+// The boot-loop guard (#5470), first thing in app_main: at BG_LIMIT abnormal boots in a row (last_words counts them),
+// boot.fallback, the other OTA slot if it holds a valid image (it restarts into it and does not return); BG_HOLD when it
+// holds none (the caller shows its one line and stops); BG_STAY below the limit. The boot that becomes good, the first
+// fw_confirm_tick whose rule holds, clears the count.
+bg_act_t fw_boot_guard(void);
+
 // The first frame never painted within the wait: if this image is still on trial, revert to the previous one
 // now (does not return) instead of leaving a dark, unconfirmed image running.
 void fw_no_frame(void);

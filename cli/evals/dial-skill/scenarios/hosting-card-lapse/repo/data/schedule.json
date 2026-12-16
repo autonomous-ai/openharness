@@ -1,0 +1,8 @@
+[
+  { "day": "Mon", "start": "07:00", "end": "10:00", "show": "Knowe Breakfast", "host": "Callum Breck" },
+  { "day": "Mon", "start": "10:00", "end": "13:00", "show": "Market Day", "host": "Ailsa Tod" },
+  { "day": "Mon", "start": "18:00", "end": "20:00", "show": "Fiddle and Pipe", "host": "Rab Weir" },
+  { "day": "Tue", "start": "07:00", "end": "10:00", "show": "Knowe Breakfast", "host": "Callum Breck" },
+  { "day": "Tue", "start": "20:00", "end": "22:00", "show": "Late Lights", "host": "Morven Hay" },
+  { "day": "Sat", "start": "09:00", "end": "12:00", "show": "Saturday Swap Shop", "host": "Ailsa Tod" }
+]

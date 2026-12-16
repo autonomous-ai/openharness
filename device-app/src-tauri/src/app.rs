@@ -1081,7 +1081,7 @@ mod tests {
         assert_eq!(reads(&app.handle(opened(B + 70, false))), [false; 2]);
 
         let effects = app.handle(opened(B + 80, true));
-        assert_eq!(rows(&effects), ["Starting Harness", "Open Harness", "Export logs", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Open Tim", "Export logs", "About", "Quit"]);
         assert_eq!(rows(&app.handle(opened(B + 90, false))), ["Starting Harness", "Export logs", "About", "Quit"]);
 
         assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);

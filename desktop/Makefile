@@ -8,8 +8,8 @@ release:
 	bash scripts/release-desktop.sh $(ARGS)
 
 ## upload-desktop: build, sign, notarize, and publish BOTH macOS builds straight from this machine —
-## Intel on Skia (desktop-macos, which every older install and the website also read), then Apple
-## Silicon on Impeller (desktop-macos-arm64). See RELEASE.md, "Two macOS builds".
+## Intel on Skia (tim-macos, which every Mac and the website also read), then Apple
+## Silicon on Impeller (tim-macos-arm64). See RELEASE.md, "Two macOS builds".
 ## VERSION=X.Y.Z is REQUIRED: two runs must publish one version, and each bumping from the manifest
 ## would hand the second one the next number. `make release ARGS=--dry-run` prints it.
 ## ESCAPE HATCH, not the normal path — use `make release`. This one creates NO git tag, so the repo

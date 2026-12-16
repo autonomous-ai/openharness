@@ -592,7 +592,8 @@ static void unlinked(ht_scene_t *s)
 {
     const int tw = ht_pro_width(&mx_sb_52, NOT_CONNECTED);
     const int x0 = (HT_WIDTH - (APP_ICON + UNLINKED_GAP + tw)) / 2;
-    app_icon(s, x0, (HT_HEIGHT - APP_ICON) / 2, max_app_icon(POD_APP_HARNESS));
+    // The Harness mark: the screen is about the daemon, not the Desktop app, whose icon (Tim's T) it never draws.
+    app_icon(s, x0, (HT_HEIGHT - APP_ICON) / 2, max_harness_mark());
     // The text cell, not its ink, is centred: as the mockup's flex row centres the line box.
     ht_pro_text(s, x0 + APP_ICON + UNLINKED_GAP, (HT_HEIGHT - mx_sb_52.height) / 2, tw, &mx_sb_52, ht_rgb(DIM),
                 NOT_CONNECTED);

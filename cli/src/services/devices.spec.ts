@@ -3817,7 +3817,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const { port } = startHere({ core: harnessAgent(), orca: { ...mac, run: async (file, args, timeoutMs) => { orcaRuns.push([file, args, timeoutMs]); return { code: 1, stdout: '' } } } })
     attach(port)
     expect(await caps()).toEqual([{ id: 'h1', caps: 'svfa' }])
-    expect(openedLine(await host().openAgent('h1'))).toBe('Harness did not open it.')
+    expect(openedLine(await host().openAgent('h1'))).toBe('Tim did not open it.')
   })
 
   it('off macOS a Harness agent lists no f, and a tap starts nothing', async () => {
@@ -9975,7 +9975,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     // Another engine's session of the same id is not that agent.
     expect(listener.notice({ text: LINE, engine: 'codex', sessionId: 's-h1' })).toEqual(SHOWN)
     expect(calls('question')).toEqual([
-      ['h1', expect.stringMatching(/^shown:/), card('Harness')],
+      ['h1', expect.stringMatching(/^shown:/), card('Tim')],
       [observedAgentId('codex', 's-h1'), expect.stringMatching(/^shown:/), card('Terminal')],
     ])
   })
@@ -10347,7 +10347,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(drawer()).toEqual([])
       expect(listener.noticeList({ engine: 'claude', sessionId: 's-h1' })).toMatchObject({ cards: [{ line: ASK }] })
       await host().listAgentSnapshot()
-      expect(calls('hold')).toEqual([['h1', id, card('Harness', ASK)]])
+      expect(calls('hold')).toEqual([['h1', id, card('Tim', ASK)]])
       expect(ids()).toEqual([id])
     })
 
@@ -10459,7 +10459,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     /** Who sends the notice: sess-1 in Orca, or the Harness agent h1 by the session the core bound to it. */
     type Caller = { agentId: string; sessionId: string; app: string }
     const OUTSIDE: Caller = { agentId: ID, sessionId: 'sess-1', app: 'Orca' }
-    const HARNESS: Caller = { agentId: 'h1', sessionId: 's-h1', app: 'Harness' }
+    const HARNESS: Caller = { agentId: 'h1', sessionId: 's-h1', app: 'Tim' }
     const PRESENT_MS = 120_000
     const SESS_2 = { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }
     type Listener = ReturnType<typeof fakeListener>
@@ -10641,7 +10641,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       // One agent known by two ids: a Harness agent takes the Harness rule, whatever an outside hook says of its session.
       ['an outside hook\'s prompt for the session h1 holds makes it no more present', (port) => {
         host().front('orca')
-        host().dialShows(DIAL, { name: 'api', app: 'Harness' }, 'h1')
+        host().dialShows(DIAL, { name: 'api', app: 'Tim' }, 'h1')
         port.desk(['h1'], true)
         port.observed(hook('turn-start', { sessionId: 's-h1' }))
       }],
@@ -10800,7 +10800,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(hook('turn-stop'))
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(asks()).toEqual([['h1', 'r1'], [ID, wait], ['h1', expect.stringMatching(/^shown:/)], [ID, expect.stringMatching(/^shown:/)]])
-      expect(calls('question').slice(2).map(([, , questions]) => questions)).toEqual([card('Harness'), card('Orca')])
+      expect(calls('question').slice(2).map(([, , questions]) => questions)).toEqual([card('Tim'), card('Orca')])
     })
 
     it('the close of an older question leaves the newer one holding the notice back', () => {
@@ -12083,7 +12083,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listener.notice({ text: LINE, engine: 'codex', sessionId: 't-9', folder: 'api' })).toEqual(SHOWN)
       expect(listener.notice({ text: LINE, folder: 'web' })).toEqual(SHOWN)
       expect(rows().map(({ agentId, engine, where }) => [agentId, engine, where])).toEqual([
-        ['h1', 'claude', 'Harness'],
+        ['h1', 'claude', 'Tim'],
         [observedAgentId('codex', 't-9'), 'codex', 'the app'],
         [observedAgentId('notify', 'web'), '', 'the app'],
       ])
@@ -12097,7 +12097,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       ring(listener, LINE, 's-h1')
       ring(listener, LINE, 't-h2', 'codex')
       expect(Object.fromEntries(rows().map(({ agentId, act, where }) => [agentId, [act, where]])))
-        .toEqual({ h1: ['vc', 'Harness'], h2: ['vc', 'Harness'] })
+        .toEqual({ h1: ['vc', 'Tim'], h2: ['vc', 'Tim'] })
       expect(rows().filter((row) => 'once' in row)).toEqual([])
     })
 
@@ -12114,7 +12114,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const id = ring(listener, ASK, 's-h1')
         await vi.advanceTimersByTimeAsync(0)
         const [row] = rows()
-        expect(row).toEqual(expect.objectContaining({ id, agentId: 'h1', act: 'vc', where: 'Harness' }))
+        expect(row).toEqual(expect.objectContaining({ id, agentId: 'h1', act: 'vc', where: 'Tim' }))
         expect(rang(dial)).toEqual([`${id} take`])
         gone(state)
         await vi.advanceTimersByTimeAsync(1_000)
@@ -12176,7 +12176,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => bound().agents.advertised()) } })
       const { listener } = withNeeds({ core, agentsRead: () => read })
       const id = ring(listener, LINE, 's-h1')
-      expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', act: '', where: 'Harness' })].slice(0, count))
+      expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', act: '', where: 'Tim' })].slice(0, count))
     })
 
     // On Linux no bundle names the Claude app: its agent's host is a terminal, and the process scan tells the app.
@@ -12349,13 +12349,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(0)
         // Its agent's card is behind it, on every dial.
         expect(rows()).toEqual([{ id: expect.stringMatching(/^q[0-9a-f]{8}$/), agentId: 'h1', engine: 'claude', text: 'Deploy now?', at,
-          kind: 'pane', act: '', where: 'Harness', newAt, takes: true }])
+          kind: 'pane', act: '', where: 'Tim', newAt, takes: true }])
         for (const dial of dials) {
           expect(framed(dial, 'question').map(({ agentId, id, questions }) => [agentId, id, questions]))
             .toEqual([['h1', 'r1', [{ key: '', q: 'Deploy now?', options: [] }]]])
         }
         expect(framed(needs, 'needs')).toEqual([{ t: 'needs', total: 1, items: [expect.objectContaining(
-          { id: rows()[0].id, agentId: 'h1', text: 'Deploy now?', kind: 'pane', act: '', where: 'Harness', ring: true, take: true })] }])
+          { id: rows()[0].id, agentId: 'h1', text: 'Deploy now?', kind: 'pane', act: '', where: 'Tim', ring: true, take: true })] }])
         expect(framed(round, 'needs')).toEqual([])
       })
     })
@@ -12525,7 +12525,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const said = cable().needsSaid
       await host().listAgentSnapshot()
       await vi.advanceTimersByTimeAsync(0)
-      expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', where: 'Harness' })])
+      expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', where: 'Tim' })])
       expect(rows()[0].newAt).toBeUndefined()
       expect(cable().needsSaid).toBe(said + 1)
     })
@@ -12655,7 +12655,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             port.card(frame)
             await vi.advanceTimersByTimeAsync(0)
             expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(QUOTA_ROW_ID), agentId: 'h1', engine: 'codex',
-              text: line, kind: 'pane', act: 'v', where: 'Harness' })])
+              text: line, kind: 'pane', act: 'v', where: 'Tim' })])
             expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line, ring: true })])
             // The row is the turn's one entry on the dial: its turn ends there with no card, silent or not.
             await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
@@ -12726,7 +12726,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(listener.quota({ engine: 'claude', sessionId: 's-h1', ...c.stop })).toBeUndefined()
         expect(listener.quota({ engine: 'claude', sessionId: 'sess-1', ...c.stop })).toBeUndefined()
         const line = lineOf(c.stop!, c.now)
-        expect(rows().map(({ agentId, kind, text, where }) => [agentId, kind, text, where])).toEqual([['h1', 'pane', line, 'Harness'], [ID, 'pane', line, 'Orca']])
+        expect(rows().map(({ agentId, kind, text, where }) => [agentId, kind, text, where])).toEqual([['h1', 'pane', line, 'Tim'], [ID, 'pane', line, 'Orca']])
       })
 
       it('a stop of a session no list holds has no row, and its log line says so', () => {
@@ -13945,7 +13945,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             tell('queued')
             await vi.advanceTimersByTimeAsync(PANE_WAIT_MS)
             tell('rejected', 'draft_open')
-            await eventually(() => expect(framed(dial, 'toast')).toEqual([expect.objectContaining({ text: 'Not sent: Harness refused it.' })]))
+            await eventually(() => expect(framed(dial, 'toast')).toEqual([expect.objectContaining({ text: 'Not sent: Tim refused it.' })]))
             expect(framed(dial, 'voice.error')).toEqual([])
           })
           expect(core.turns.deliver).toHaveBeenCalledTimes(1)
@@ -17051,7 +17051,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     it('a Harness agent\'s restored row comes with the list that first names it, though the dial attached first', async () => {
       const { restored } = await restartWithHarness()
       expect(calls('replaceNotifications').at(-1)).toEqual([[{ agentId: 'h1', machineId: 'machine-1', question: true, text: LINE }]])
-      expect(calls('hold')).toEqual([['h1', restored, card('Harness')]])
+      expect(calls('hold')).toEqual([['h1', restored, card('Tim')]])
       expect(ringing()).toEqual([])
     })
 
@@ -17066,7 +17066,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       second.port.swarms(null)
       await host().listAgentSnapshot()
       expect(calls('replaceNotifications').at(-1)).toEqual([[{ agentId: 'h1', machineId: 'machine-1', question: true, text: LINE }]])
-      expect(calls('hold')).toEqual([['h1', restored, card('Harness')]])
+      expect(calls('hold')).toEqual([['h1', restored, card('Tim')]])
       expect(ringing()).toEqual([])
     })
 
@@ -17100,7 +17100,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await eventually(() => expect(calls('questionClose')).toHaveLength(1))
         // Then again over the failed turn's row, which took it (rule 8).
         await eventually(() => expect(sent(from)).toEqual(['question', 'questionClose', 'hold', 'replaceNotifications', 'replaceNotifications']))
-        expect(calls('hold').at(-1)).toEqual(['h1', restored, card('Harness')])
+        expect(calls('hold').at(-1)).toEqual(['h1', restored, card('Tim')])
         expect(calls('replaceNotifications').at(-1)).toEqual([[ROW]])
       })
 
@@ -17113,7 +17113,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
         decide()
         await eventually(() => expect(sent(from)).toEqual(['question', 'questionClose', 'hold', 'replaceNotifications', 'replaceNotifications']))
-        expect(calls('hold')).toEqual([['h1', restored, card('Harness')]])
+        expect(calls('hold')).toEqual([['h1', restored, card('Tim')]])
         expect(calls('replaceNotifications').at(-1)).toEqual([[ROW]])
       })
     })

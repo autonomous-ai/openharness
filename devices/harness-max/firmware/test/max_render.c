@@ -240,7 +240,7 @@ static const char *toasted(void)
 static const char *apps_page(const char *name)
 {
     static const cable_app_t rows[] = {
-        {"orca", "Orca", 5, 2, 1},         {"vscode", "VS Code", 2, 0, 1}, {"harness", "Harness", 2, 0, 1},
+        {"orca", "Orca", 5, 2, 1},         {"vscode", "VS Code", 2, 0, 1}, {"harness", "Tim", 2, 0, 1},
         {"terminal", "Terminal", 1, 0, 0}, {"claude", "Claude", 1, 1, 0},  {"cursor", "Cursor", 0, 0, 0},
         {"codex", "Codex", 3, 0, 2},       {"ghostty", "Ghostty", 1, 0, 0}, {"warp", "Warp", 2, 0, 1},
         {"kitty", "kitty", 1, 0, 0},
@@ -387,7 +387,7 @@ int main(int argc, char **argv)
     }
     if ((harness || ghostty || long_name) &&
         (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting || screen.agents != listed ||
-         strcmp(screen.app_name, harness ? "Harness" : ghostty ? "Ghostty" : LONG_NAME))) {
+         strcmp(screen.app_name, harness ? "Tim" : ghostty ? "Ghostty" : LONG_NAME))) {
         fprintf(stderr, "max_render: %s is not that Overview\n", name);
         return 1;
     }

@@ -68,7 +68,7 @@ class _AboutSectionState extends State<AboutSection> {
                 kIsWeb
                     ? 'Refresh the page to load the latest version.'
                     : widget.notifier.updateChecksEnabled
-                    ? 'Harness checks for a newer build when it starts, '
+                    ? '$desktopAppName checks for a newer build when it starts, '
                           'and every six hours after that.'
                     : 'Updates are disabled in this build.',
                 style: grid.AppType.body(

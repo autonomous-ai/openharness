@@ -53,11 +53,12 @@ export function ancestorsOnce(): () => Asker[] {
 }
 
 /**
- * Whether [asker] is the Harness desktop app. On a Mac its bundle's executable; on Windows `harness-desktop.exe`.
- * Linux names the app `harness`, as the CLI is, so there it is the `harness` that sits beside a Flutter bundle.
+ * Whether [asker] is the desktop app, Tim. On a Mac its bundle's executable, in Tim.app or, before the install moved
+ * (#5407), Harness.app; on Windows `harness-desktop.exe`. Linux names the app `harness`, as the CLI is, so there it is
+ * the `harness` that sits beside a Flutter bundle.
  */
 export function isDesktopApp(asker: Asker, platform: NodeJS.Platform = process.platform): boolean {
-  if (platform === 'darwin') return /\/Harness[^/]*\.app\/Contents\/MacOS\//.test(asker.command)
+  if (platform === 'darwin') return /\/(Harness[^/]*|Tim( [^/]*)?)\.app\/Contents\/MacOS\//.test(asker.command)
   if (platform === 'win32') return /(^|[\\/"])harness-desktop\.exe\b/i.test(asker.command)
   try {
     return existsSync(join(dirname(readlinkSync(`/proc/${asker.pid}/exe`)), 'data', 'flutter_assets'))

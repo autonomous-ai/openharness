@@ -1,0 +1,8 @@
+{
+  "name": "frame-gallery",
+  "version": "2.4.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

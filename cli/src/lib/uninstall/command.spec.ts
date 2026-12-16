@@ -434,7 +434,7 @@ describe('harness uninstall', () => {
     expect(desktop.calls).toContain('files cli')
     expect(desktop.out).toContain('✓ removed everything in ~/.harness except desktop-app-v2')
     expect(desktop.out).not.toContain('✓ removed ~/.harness')
-    expect(desktop.out).toContain('· kept the Harness desktop app\'s own settings in ~/.harness: the app sets Harness up again when it starts. Remove the app to remove them.')
+    expect(desktop.out).toContain('· kept the Tim app\'s own settings in ~/.harness: the app sets Harness up again when it starts. Remove the app to remove them.')
     // Something that arrived since the plan (a .DS_Store) keeps the root.
     const busy = fake({ removeNow: () => ['/Users/u/.harness'] })
     expect(await uninstallCommand(['--yes'], busy.deps)).toBe(1)

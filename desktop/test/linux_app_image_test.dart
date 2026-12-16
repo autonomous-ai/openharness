@@ -58,6 +58,8 @@ void main() {
       text,
       contains('Exec=$home/Downloads/Harness-linux-x64.AppImage %u\n'),
     );
+    // The app list shows the app's name; its files and ids keep Harness.
+    expect(text, contains('\nName=Tim\n'));
     expect(text, contains('MimeType=x-scheme-handler/harness;\n'));
     expect(text, contains('StartupWMClass=com.autonomous.harness\n'));
     expect(text, contains('Icon=$home/.local/share/icons/harness.png\n'));
@@ -227,6 +229,56 @@ void main() {
     );
   }, skip: Platform.isWindows);
 
+  // An update keeps the AppImage's path, MimeType= and Exec=: the entry an
+  // earlier Desktop wrote, named Harness, and its old icon are replaced by this
+  // build's (#5407).
+  test('an earlier version\'s entry for this copy is renamed Tim, its icon '
+      'replaced', () async {
+    final path = '$home/Applications/Harness.AppImage';
+    await launch(path);
+    final icon = File('$home/.local/share/icons/harness.png');
+    entry().writeAsStringSync(
+      entry().readAsStringSync().replaceFirst('Name=Tim\n', 'Name=Harness\n'),
+    );
+    icon.writeAsBytesSync([9, 9]);
+
+    await launch(path);
+
+    expect(entry().readAsStringSync(), contains('\nName=Tim\n'));
+    expect(entry().readAsStringSync(), isNot(contains('Name=Harness')));
+    expect(icon.readAsBytesSync(), [1, 2, 3]);
+  }, skip: posixHome);
+
+  test('an earlier version\'s icon alone is replaced', () async {
+    final path = '$home/Applications/Harness.AppImage';
+    await launch(path);
+    final icon = File('$home/.local/share/icons/harness.png');
+    icon.writeAsBytesSync([9, 9]);
+
+    await launch(path);
+
+    expect(icon.readAsBytesSync(), [1, 2, 3]);
+  }, skip: posixHome);
+
+  test('an up-to-date entry and icon are not written again', () async {
+    final path = '$home/Applications/Harness.AppImage';
+    await launch(path);
+    final icon = File('$home/.local/share/icons/harness.png');
+    final when = DateTime(2020);
+    entry().setLastModifiedSync(when);
+    icon.setLastModifiedSync(when);
+    final log = _RecordedLog();
+    final previous = appLog;
+    appLog = log;
+    addTearDown(() => appLog = previous);
+
+    await launch(path);
+
+    expect(entry().lastModifiedSync(), when);
+    expect(icon.lastModifiedSync(), when);
+    expect(log.messages, isEmpty);
+  }, skip: posixHome);
+
   test('an entry whose AppImage is gone follows the one running', () async {
     await launch('$home/My Apps/Harness.AppImage');
     File('$home/My Apps/Harness.AppImage').deleteSync();
@@ -235,6 +287,26 @@ void main() {
       entry().readAsStringSync(),
       contains('Exec=$home/Downloads/Harness-linux-x64.AppImage %u\n'),
     );
+  }, skip: posixHome);
+
+  test('an AppImage no longer where it started is never written in', () async {
+    // The install move renamed it (install_move.dart): the entry is the
+    // renamed copy's to write, when it starts.
+    final moved = '$home/.local/opt/Harness.AppImage';
+    await launch(moved);
+    File(moved).renameSync('$home/.local/opt/Tim.AppImage');
+    final before = entry().readAsStringSync();
+    await registerAppImageLauncher(
+      environment: {'APPIMAGE': moved, 'HOME': home},
+      executable: '$bundle/harness',
+    );
+    expect(entry().readAsStringSync(), before);
+    entry().deleteSync();
+    await registerAppImageLauncher(
+      environment: {'APPIMAGE': moved, 'HOME': home},
+      executable: '$bundle/harness',
+    );
+    expect(entry().existsSync(), isFalse);
   }, skip: posixHome);
 
   test('not started from an AppImage, nothing is written', () async {

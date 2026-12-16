@@ -156,8 +156,8 @@ jobs:
           $dll = "build\windows\${{ matrix.arch }}\runner\Release\harness_pipe_io.dll"
           if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "$dll is missing" }
           $info = (Get-Item -LiteralPath $exe).VersionInfo
-          if ($info.FileDescription -ne 'Harness' -or $info.ProductName -ne 'Harness') {
-            throw "FileDescription '$($info.FileDescription)' and ProductName '$($info.ProductName)' must both be Harness"
+          if ($info.FileDescription -ne 'Tim' -or $info.ProductName -ne 'Tim') {
+            throw "FileDescription '$($info.FileDescription)' and ProductName '$($info.ProductName)' must both be Tim"
           }
           "OK $exe : $($info.FileDescription), $($info.ProductName) $($info.ProductVersion)"
       - name: Build the launcher for packaging proof
@@ -203,7 +203,7 @@ jobs:
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [IO.Compression.ZipFile]::OpenRead($zip)
             try { $entries = @($archive.Entries | ForEach-Object { $_.FullName }) } finally { $archive.Dispose() }
-            foreach ($name in @('Harness.exe','Harness.ico','current',"app/$version/harness-desktop.exe", "app/$version/harness_pipe_io.dll", "app/$version/data/app.so")) {
+            foreach ($name in @('Tim.exe','Tim.ico','current',"app/$version/harness-desktop.exe", "app/$version/harness_pipe_io.dll", "app/$version/data/app.so")) {
               if ($entries -notcontains $name) { throw "Zip missing $name" }
             }
             if (@($entries | Where-Object { $_ -match '\\' -or $_ -match '(^|/)\.started$' }).Count) {
@@ -222,8 +222,8 @@ jobs:
               throw 'current has the wrong version, line ending, or a BOM'
             }
             $pairs = @(
-              @{ from = $launcher; to = 'Harness.exe' },
-              @{ from = $icon; to = 'Harness.ico' },
+              @{ from = $launcher; to = 'Tim.exe' },
+              @{ from = $icon; to = 'Tim.ico' },
               @{ from = $exe; to = "app/$version/harness-desktop.exe" },
               @{ from = $dll; to = "app/$version/harness_pipe_io.dll" },
               @{ from = $data; to = "app/$version/data/app.so" }
@@ -503,9 +503,9 @@ jobs:
               if (!response.ok) throw new Error(`GET ${manifest} -> ${response.status}`)
               const document = await response.json()
               const files = {
-                'desktop-windows-x64': `harness-desktop-${VERSION}-windows-x64.zip`,
-                'desktop-windows-arm64': `harness-desktop-${VERSION}-windows-arm64.zip`,
-                'desktop-windows-installer': 'harness-install.exe',
+                'tim-windows-x64': `harness-desktop-${VERSION}-windows-x64.zip`,
+                'tim-windows-arm64': `harness-desktop-${VERSION}-windows-arm64.zip`,
+                'tim-windows-installer': 'harness-install.exe',
               }
               for (const [key, file] of Object.entries(files)) {
                 const entry = document[key]

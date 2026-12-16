@@ -9,16 +9,17 @@ const installer = join(process.cwd(), "scripts", "desktop-install.sh");
 
 const MANIFEST_URL = "https://example.test/harness/desktop/metadata.json";
 const VERSION = "1.2.4";
-const KEYS = { Darwin: "desktop-macos", Linux: "desktop-linux-x64" } as const;
+// Tim's keys and files. The old desktop-* keys stay frozen at the bridge release (desktop/RELEASE.md): never read here.
+const KEYS = { Darwin: "tim-macos", Linux: "tim-linux-x64" } as const;
 const RELEASE_URLS = {
-  Darwin: `https://cdn.autonomous.ai/harness/desktop/${VERSION}/Harness-macos.zip`,
-  Linux: `https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/${VERSION}/Harness-linux-x64.AppImage`,
+  Darwin: `https://cdn.autonomous.ai/harness/desktop/${VERSION}/Tim-macos.zip`,
+  Linux: `https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/${VERSION}/Tim-linux-x64.AppImage`,
 };
 /** Where each OS's app goes, under the run's app folder. */
-const APP_NAMES = { Darwin: "Harness.app", Linux: "Harness.AppImage" };
+const APP_NAMES = { Darwin: "Tim.app", Linux: "Tim.AppImage" };
 
 /** The macOS archive, which the ditto stub unpacks as the app's executable. */
-const ARCHIVE = "the Harness archive";
+const ARCHIVE = "the Tim archive";
 /** The AppImage: it takes its icon out for `--appimage-extract`, and records each start. */
 const APPIMAGE = `#!/bin/sh
 if [ "$1" = --appimage-extract ]; then
@@ -35,7 +36,7 @@ const commandPattern = (path: string) => `^${path.replace(/[\][\\.*^$+?(){}|]/g,
 /**
  * Stub uname, curl, plutil, ditto, lipo, open, pgrep, mv and sleep, first on PATH, steered by STUB_* variables; shasum,
  * sha256sum, sed and the rest are real. curl serves the manifest at its URL and the release file at any other,
- * recording each URL. plutil answers the manifest's desktop-macos fields from files and an app's version from its
+ * recording each URL. plutil answers the manifest's tim-macos fields from files and an app's version from its
  * Info.plist, which ditto writes beside the executable it unpacks. pgrep matches its pattern as the extended regex it is
  * against the command lines in the log's `processes`. mv records whether something is at the place, moves,
  * then, the first time, sends STUB_MV_SIGNAL to the script. sleep returns at once. Written once: macOS checks each
@@ -65,12 +66,14 @@ fi
 [ -z "$STUB_CURL_WRITES" ] || head -c 65536 /dev/zero > "$STUB_LOG/curl-own"
 if [ "$served" = manifest ]; then cat "$STUB_SERVED/metadata.json" > "$out"; else cat "$STUB_SERVED/release" > "$out"; fi`,
 );
-stub("plutil", `case "$2" in CFBundleShortVersionString) cat "$4" ;; *) cat "$STUB_SERVED/plutil/$2" ;; esac`);
+// An app's Info.plist here holds just the one value asked of it: the version Tim's, the bundle id a Harness.app's.
+stub("plutil", `case "$2" in CFBundleShortVersionString|CFBundleIdentifier) cat "$4" ;; *) cat "$STUB_SERVED/plutil/$2" ;; esac`);
 stub(
   "ditto",
-  `app="$4/Harness.app/Contents"
+  // Tim.app's executable keeps the name Harness (CFBundleExecutable), as the release builds it.
+  `app="$4/Tim.app/Contents"
 mkdir -p "$app/MacOS" && cp "$3" "$app/MacOS/Harness" && chmod 755 "$app/MacOS/Harness" \\
-  && cp "$STUB_SERVED/plutil/desktop-macos.version" "$app/Info.plist"`,
+  && cp "$STUB_SERVED/plutil/tim-macos.version" "$app/Info.plist"`,
 );
 stub("lipo", "echo x86_64 arm64");
 stub("sleep", ":");
@@ -202,13 +205,16 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
 
     expect(source).toContain("harness/desktop/metadata.json");
     expect(source).toContain('APP_DIR="${HARNESS_DESKTOP_APP_DIR:-/Applications}"');
-    expect(source).toContain("plutil -extract \"desktop-macos.$1\"");
+    expect(source).toContain("plutil -extract \"tim-macos.$1\"");
+    expect(source).toContain('APP_NAME="Tim.app"');
     expect(source).toContain("shasum -a 256");
     expect(source).toContain("downloaded archive size does not match");
     expect(source).toContain("lipo -archs");
-    expect(source).toContain("Harness is running from");
-    expect(source).toContain('"Downloading Harness ${VERSION}…"');
-    expect(source).not.toContain('"Downloading Harness $VERSION…"');
+    expect(source).toContain("Tim is running from");
+    expect(source).toContain('"Downloading Tim ${VERSION}…"');
+    expect(source).not.toContain('"Downloading Tim $VERSION…"');
+    // The old keys stay frozen at the bridge release; this script reads only Tim's.
+    expect(source).not.toMatch(/"desktop-(macos|linux)/);
   });
 
   it("selects and verifies the matching Linux architecture alongside macOS", () => {
@@ -221,18 +227,22 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     expect(source).toContain('RELEASE_ARCH="arm64"');
     expect(source).toContain('x86_64 | amd64)');
     expect(source).toContain('RELEASE_ARCH="x64"');
-    expect(source).toContain('OTA_KEY="desktop-linux-$RELEASE_ARCH"');
+    expect(source).toContain('OTA_KEY="tim-linux-$RELEASE_ARCH"');
     expect(source).toContain('APP_DIR="${HARNESS_DESKTOP_APP_DIR:-$HOME/.local/opt}"');
+    expect(source).toContain('DESTINATION="$APP_DIR/Tim.AppImage"');
     expect(source).toContain("sha256sum");
-    expect(source).toContain("Harness-linux-$RELEASE_ARCH.AppImage");
-    expect(source).toContain("Harness-linux-${RELEASE_ARCH}.AppImage");
+    expect(source).toContain("Tim-linux-$RELEASE_ARCH.AppImage");
+    expect(source).toContain("Tim-linux-${RELEASE_ARCH}.AppImage");
+    // The app list shows the app's name, Tim (#5407); its file, entry and icon keep Harness's names.
+    expect(source).toContain('cat > "$DESKTOP_ENTRY_DIR/harness.desktop" <<EOF\n[Desktop Entry]\nType=Application\nName=Tim\n');
+    expect(source).toContain("Icon=$ICON_DIR/harness.png\n");
     expect(source).toContain("chmod +x");
     expect(source).not.toContain("tar -xzf");
     expect(source).not.toContain("currently ships x86_64 builds only");
     // No jq/python3/plutil dependency for the Linux branch's `require_command` list — the sed/grep
     // extraction test below proves those tools aren't actually needed to parse the manifest.
     const linuxRequireCommands = source
-      .slice(source.indexOf('OTA_KEY="desktop-linux-$RELEASE_ARCH"'))
+      .slice(source.indexOf('OTA_KEY="tim-linux-$RELEASE_ARCH"'))
       .match(/for command_name in ([^;]+);/)?.[1];
     expect(linuxRequireCommands).toBeDefined();
     expect(linuxRequireCommands).not.toMatch(/\b(jq|python3|plutil)\b/);
@@ -252,28 +262,36 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
       11879266,
     ],
   ])(
-    "extracts the desktop-linux-%s manifest entry with sed/grep only",
+    "extracts the tim-linux-%s manifest entry with sed/grep only, never the frozen desktop-linux one",
     (architecture, expectedVersion, expectedSha256, expectedSize) => {
       const metadataPath = join(process.cwd(), "harness-desktop-metadata-test.json");
+      const frozen = (arch: string) => ({
+        version: "1.0.0",
+        url: `https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.0/Harness-linux-${arch}.AppImage`,
+        sha256: "c".repeat(64),
+        size: 1,
+      });
       writeFileSync(
         metadataPath,
         JSON.stringify(
           {
-            "desktop-macos": {
+            "desktop-linux-x64": frozen("x64"),
+            "desktop-linux-arm64": frozen("arm64"),
+            "tim-macos": {
               version: "1.2.4",
-              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.4/Harness-macos.zip",
+              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.4/Tim-macos.zip",
               sha256: "a".repeat(64),
               size: 45231920,
             },
-            "desktop-linux-x64": {
+            "tim-linux-x64": {
               version: "1.2.5",
-              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.5/Harness-linux-x64.AppImage",
+              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.5/Tim-linux-x64.AppImage",
               sha256: "b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a",
               size: 41230011,
             },
-            "desktop-linux-arm64": {
+            "tim-linux-arm64": {
               version: "1.0.1",
-              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.1/Harness-linux-arm64.AppImage",
+              url: "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.0.1/Tim-linux-arm64.AppImage",
               sha256: "b07ed4329bb2d83afaa9a1cdb89c2d9125d06972e10fea68e29c8308e41ea3a8",
               size: 11879266,
             },
@@ -283,14 +301,16 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
         ),
       );
 
+      // The script's own lines: its OTA_KEY, and from its METADATA_BLOCK to its metadata_value function.
+      const source = readFileSync(installer, "utf8");
+      const start = source.indexOf('METADATA_BLOCK="$(');
+      const extraction = source.slice(start, source.indexOf('VERSION="$(metadata_value version)"', start));
       const script = `
-      OTA_KEY="desktop-linux-${architecture}"
-      METADATA_BLOCK="$(sed -n "/\\"\${OTA_KEY}\\": {/,/^  }/p" "${metadataPath}")"
-      metadata_value() {
-        printf '%s\\n' "$METADATA_BLOCK" | grep "\\"$1\\":" | head -n1 \\
-          | sed -E 's/.*"'"$1"'": *"?([^",]*)"?,?$/\\1/' \\
-          | tr -d '[:space:]'
-      }
+      RELEASE_ARCH="${architecture}"
+      ${source.match(/^OTA_KEY=.*$/m)?.[0] ?? "OTA_KEY=missing"}
+      METADATA_FILE="${metadataPath}"
+      fail() { echo "fail: $*"; exit 1; }
+      ${extraction}
       printf 'version=%s\\n' "$(metadata_value version)"
       printf 'url=%s\\n' "$(metadata_value url)"
       printf 'sha256=%s\\n' "$(metadata_value sha256)"
@@ -301,7 +321,7 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toContain(`version=${expectedVersion}`);
       expect(result.stdout).toContain(
-        `url=https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/${expectedVersion}/Harness-linux-${architecture}.AppImage`,
+        `url=https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/${expectedVersion}/Tim-linux-${architecture}.AppImage`,
       );
       expect(result.stdout).toContain(`sha256=${expectedSha256}`);
       expect(result.stdout).toContain(`size=${expectedSize}`);
@@ -317,7 +337,7 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     expect(run.result.status).toBe(0);
     expect(run.requested).toEqual([MANIFEST_URL, RELEASE_URLS[os]]);
     expect(run.placed).toBe(os === "Darwin" ? ARCHIVE : APPIMAGE);
-    expect(run.result.stdout).toContain(`Harness ${VERSION} installed at ${run.place}\n`);
+    expect(run.result.stdout).toContain(`Tim ${VERSION} installed at ${run.place}\n`);
     if (os === "Darwin") expect(run.opened).toEqual([run.place]);
   });
 
@@ -344,15 +364,15 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
   // curl before 8.4 applies --max-filesize only to a size the server names: the download stops the rest itself.
   it.each([
     ["Darwin", "manifest", "could not download desktop metadata"],
-    ["Darwin", "release", `could not download Harness ${VERSION}`],
+    ["Darwin", "release", `could not download Tim ${VERSION}`],
     ["Linux", "manifest", "could not download desktop metadata"],
-    ["Linux", "release", `could not download Harness ${VERSION}`],
+    ["Linux", "release", `could not download Tim ${VERSION}`],
   ] as const)("%s stops a %s download whose server never stops sending", (os, endless, reason) => {
     const run = install(os, { endless });
 
     expect(run.result.status).toBe(1);
     // curl names its own failure before it.
-    expect(run.result.stderr.trimEnd().split("\n").at(-1)).toBe(`Harness desktop installer: ${reason}`);
+    expect(run.result.stderr.trimEnd().split("\n").at(-1)).toBe(`Tim installer: ${reason}`);
     // A body past its size is no transport failure: it is never fetched again.
     expect(new Set(run.requested).size).toBe(run.requested.length);
     expect(run.placed).toBeNull();
@@ -388,7 +408,7 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     const run = install(os, { breaks: { download: "release", times: 3 } });
 
     expect(run.result.status).toBe(1);
-    expect(run.result.stderr).toBe(`Harness desktop installer: could not download Harness ${VERSION}\n`);
+    expect(run.result.stderr).toBe(`Tim installer: could not download Tim ${VERSION}\n`);
     expect(run.requested).toEqual([MANIFEST_URL, ...Array(3).fill(RELEASE_URLS[os])]);
     expect(run.placed).toBeNull();
   });
@@ -404,10 +424,13 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
 
   // curl collapses dot segments, so a glob's `*` matching `../..` would download from another bucket.
   it.each([
-    ["Darwin", "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/../../../attacker-bucket/Harness-macos.zip"],
-    ["Darwin", "https://cdn.autonomous.ai/harness/desktop/1.2.4/../../device/1.2.4/Harness-macos.zip"],
-    ["Darwin", "https://cdn.autonomous.ai/harness/desktop/1.2.3/Harness-macos.zip"],
-    ["Linux", "https://cdn.autonomous.ai/harness/desktop/../../../attacker-bucket/Harness-linux-x64.AppImage"],
+    ["Darwin", "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/../../../attacker-bucket/Tim-macos.zip"],
+    ["Darwin", "https://cdn.autonomous.ai/harness/desktop/1.2.4/../../device/1.2.4/Tim-macos.zip"],
+    ["Darwin", "https://cdn.autonomous.ai/harness/desktop/1.2.3/Tim-macos.zip"],
+    ["Linux", "https://cdn.autonomous.ai/harness/desktop/../../../attacker-bucket/Tim-linux-x64.AppImage"],
+    // The release's Harness-shaped file, which only the frozen old keys name: not Tim's.
+    ["Darwin", "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-macos.zip"],
+    ["Linux", "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-linux-x64.AppImage"],
   ] as const)("%s refuses a URL outside the release's own folder: %s", (os, url) => {
     const run = install(os, { url });
 
@@ -423,14 +446,14 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     ["Linux", "opt+x"],
     ["Linux", "a$b"],
     ["Linux", "a[b"],
-  ] as const)("%s refuses while Harness runs from an app folder a regex reads otherwise: %s", (os, appDir) => {
+  ] as const)("%s refuses while Tim runs from an app folder a regex reads otherwise: %s", (os, appDir) => {
     const run = install(os, { appDir, running: (executable) => executable });
 
     expect(run.result.status).toBe(1);
     expect(run.result.stderr).toBe(
-      `Harness desktop installer: Harness is running from ${run.place}. Quit it, then run this installer again.\n`,
+      `Tim installer: Tim is running from ${run.place}. Quit it, then run this installer again.\n`,
     );
-    // On Linux the place is this user's own: another user's process naming it is not Harness here. A Mac's
+    // On Linux the place is this user's own: another user's process naming it is not Tim here. A Mac's
     // /Applications is everyone's.
     expect(run.pgrep).toEqual([
       os === "Linux"
@@ -457,7 +480,7 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
   });
 
   it("Linux replaces the AppImage in one move: something is always at the place", () => {
-    const run = install("Linux", { before: { "app/Harness.AppImage": "the copy before" } });
+    const run = install("Linux", { before: { "app/Tim.AppImage": "the copy before" } });
 
     expect(run.result.status).toBe(0);
     expect(run.placed).toBe(APPIMAGE);
@@ -466,11 +489,11 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
   });
 
   it("Linux refuses a folder at the place and leaves it", () => {
-    const run = install("Linux", { before: { "app/Harness.AppImage/a file": "kept" } });
+    const run = install("Linux", { before: { "app/Tim.AppImage/a file": "kept" } });
 
     expect(run.result.status).toBe(1);
     expect(run.result.stderr).toBe(
-      `Harness desktop installer: ${run.place} is a folder. Move it away, then run this installer again.\n`,
+      `Tim installer: ${run.place} is a folder. Move it away, then run this installer again.\n`,
     );
     expect(run.requested).toEqual([MANIFEST_URL]);
     expect(readFileSync(join(run.place, "a file"), "utf8")).toBe("kept");
@@ -489,6 +512,90 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
     expect(run.ran).toEqual([]);
   });
 
+  // An install from before Tim, in the place a website install put it: Tim replaces it, never another app's.
+  const HARNESS_APP = {
+    "app/Harness.app/Contents/Info.plist": "ai.autonomous.harness",
+    "app/Harness.app/Contents/MacOS/Harness": "Harness before Tim",
+    "home/.Trash/.keep": "",
+  };
+
+  it("Darwin moves Harness's own Harness.app to the Trash once Tim.app is in place", () => {
+    const run = install("Darwin", { before: HARNESS_APP });
+
+    expect(run.result.status).toBe(0);
+    expect(run.placed).toBe(ARCHIVE);
+    expect(readdirSync(join(run.dir, "app"))).toEqual(["Tim.app"]);
+    expect(readFileSync(join(run.dir, "home/.Trash/Harness.app/Contents/MacOS/Harness"), "utf8")).toBe("Harness before Tim");
+    // Tim was at its place before the old app moved.
+    expect(run.mv.at(-1)).toBe("there");
+    expect(run.result.stdout).toContain("Moved the old Harness.app to the Trash");
+  });
+
+  it("Darwin gives the old app a free name in the Trash", () => {
+    const run = install("Darwin", { before: { ...HARNESS_APP, "home/.Trash/Harness.app/kept": "an earlier one" } });
+
+    expect(run.result.status).toBe(0);
+    expect(readFileSync(join(run.dir, "home/.Trash/Harness.app/kept"), "utf8")).toBe("an earlier one");
+    expect(readFileSync(join(run.dir, "home/.Trash/Harness 2.app/Contents/MacOS/Harness"), "utf8")).toBe("Harness before Tim");
+    expect(readdirSync(join(run.dir, "app"))).toEqual(["Tim.app"]);
+  });
+
+  it("Darwin never touches a Harness.app of another bundle id", () => {
+    const run = install("Darwin", {
+      before: { ...HARNESS_APP, "app/Harness.app/Contents/Info.plist": "com.example.harness" },
+    });
+
+    expect(run.result.status).toBe(0);
+    expect(readdirSync(join(run.dir, "app")).sort()).toEqual(["Harness.app", "Tim.app"]);
+    expect(readdirSync(join(run.dir, "home/.Trash"))).toEqual([".keep"]);
+    expect(run.result.stdout).not.toContain("Harness.app");
+  });
+
+  it("Darwin refuses while the old Harness.app runs, before downloading Tim", () => {
+    const run = install("Darwin", {
+      before: HARNESS_APP,
+      running: (executable) => executable.replace("/Tim.app/", "/Harness.app/"),
+    });
+
+    expect(run.result.status).toBe(1);
+    expect(run.result.stderr).toBe(
+      `Tim installer: Harness is running from ${join(run.dir, "app", "Harness.app")}. Quit it, then run this installer again.\n`,
+    );
+    expect(run.requested).toEqual([MANIFEST_URL]);
+    expect(readdirSync(join(run.dir, "app"))).toEqual(["Harness.app"]);
+  });
+
+  it("Linux removes the old Harness.AppImage once Tim's is in place and points harness.desktop at Tim", () => {
+    const run = install("Linux", {
+      before: {
+        "app/Harness.AppImage": "Harness before Tim",
+        "home/.local/share/applications/harness.desktop": "[Desktop Entry]\nExec=Harness.AppImage %u\n",
+      },
+    });
+
+    expect(run.result.status).toBe(0);
+    expect(run.placed).toBe(APPIMAGE);
+    expect(readdirSync(join(run.dir, "app")).filter((name) => !name.startsWith("."))).toEqual(["Tim.AppImage"]);
+    const entry = readFileSync(join(run.dir, "home/.local/share/applications/harness.desktop"), "utf8");
+    expect(entry).toContain(`Exec=${run.place} %u\n`);
+    expect(entry).not.toContain("Harness.AppImage");
+    expect(run.result.stdout).toContain("Removed the old Harness.AppImage");
+  });
+
+  it("Linux refuses while the old Harness.AppImage runs, before downloading Tim", () => {
+    const run = install("Linux", {
+      before: { "app/Harness.AppImage": "Harness before Tim" },
+      running: (executable) => executable.replace("/Tim.AppImage", "/Harness.AppImage"),
+    });
+
+    expect(run.result.status).toBe(1);
+    expect(run.result.stderr).toBe(
+      `Tim installer: Harness is running from ${join(run.dir, "app", "Harness.AppImage")}. Quit it, then run this installer again.\n`,
+    );
+    expect(run.requested).toEqual([MANIFEST_URL]);
+    expect(readFileSync(join(run.dir, "app", "Harness.AppImage"), "utf8")).toBe("Harness before Tim");
+  });
+
   // A folder cannot replace another in one move: stopped between the two, the script puts the previous app back.
   it.each([
     ["INT", 130],
@@ -497,12 +604,12 @@ describe("desktop-install.sh", { timeout: 20_000 }, () => {
   ])("Darwin stopped at %s between its moves keeps the previous app and opens nothing", (mvSignal, status) => {
     const run = install("Darwin", {
       mvSignal,
-      before: { "app/Harness.app/Contents/MacOS/Harness": "the app before" },
+      before: { "app/Tim.app/Contents/MacOS/Harness": "the app before" },
     });
 
     expect(run.result.status).toBe(status);
     expect(run.placed).toBe("the app before");
     expect(run.opened).toEqual([]);
-    expect(readdirSync(join(run.dir, "app"))).toEqual(["Harness.app"]);
+    expect(readdirSync(join(run.dir, "app"))).toEqual(["Tim.app"]);
   });
 });
