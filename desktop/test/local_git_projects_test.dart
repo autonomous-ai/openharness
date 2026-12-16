@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/local_git_projects.dart';
+import 'package:harness/core/watch_rescan.dart';
+
+import 'support/fed_watches.dart';
 
 Future<void> _metadata(
   String path,
@@ -15,33 +18,6 @@ Future<void> _metadata(
   await File('$path/config').writeAsString(
     '[remote "origin"]\n url = git@github.com:team/$remote.git\n',
   );
-}
-
-class _Watches {
-  final streams = <String, List<StreamController<FileSystemEvent>>>{};
-
-  Stream<FileSystemEvent> watch(String path, int events, bool recursive) {
-    expect(recursive, isFalse);
-    final controller = StreamController<FileSystemEvent>();
-    (streams[path] ??= []).add(controller);
-    return controller.stream;
-  }
-
-  void change(String directory, String path) {
-    emit(directory, FileSystemModifyEvent(path, false, true));
-  }
-
-  void emit(String directory, FileSystemEvent event) {
-    for (final stream in streams[directory] ?? []) {
-      if (stream.hasListener) stream.add(event);
-    }
-  }
-
-  Future<void> dispose() async {
-    for (final stream in streams.values.expand((streams) => streams)) {
-      await stream.close();
-    }
-  }
 }
 
 class _HeldFile implements File {
@@ -90,7 +66,7 @@ void main() {
       await _metadata(newMetadata, 'after', remote: 'new-project');
       final pointer = File('$root/.git');
       await pointer.writeAsString('gitdir: $oldMetadata\n');
-      final watches = _Watches();
+      final watches = FedWatches();
       final changes = StreamController<void>.broadcast();
       final reader = LocalGitProjects(onChanged: () => changes.add(null));
       addTearDown(() async {
@@ -149,7 +125,7 @@ void main() {
         final root = fixture.path;
         final metadata = '$root/.git';
         await _metadata(metadata, 'before');
-        final watches = _Watches();
+        final watches = FedWatches();
         final changes = StreamController<void>.broadcast();
         var now = DateTime(2026, 9, 13);
         final reader = LocalGitProjects(
@@ -237,7 +213,7 @@ void main() {
       final cwd = Directory('${fixture.path}/src');
       await _metadata(metadata, 'before');
       await cwd.create();
-      final watches = _Watches();
+      final watches = FedWatches();
       var now = DateTime(2026, 9, 13);
       var changes = 0;
       final reader = LocalGitProjects(
@@ -282,7 +258,7 @@ void main() {
     final root = '${fixture.path}/repo';
     final metadata = '$root/.git';
     await _metadata(metadata, 'before');
-    final watches = _Watches();
+    final watches = FedWatches();
     final changes = StreamController<void>.broadcast();
     final reader = LocalGitProjects(onChanged: () => changes.add(null));
     addTearDown(() async {
@@ -323,7 +299,7 @@ void main() {
         final metadata = '$root/.git';
         final head = File('$metadata/HEAD');
         await _metadata(metadata, 'before');
-        final watches = _Watches();
+        final watches = FedWatches();
         final reader = LocalGitProjects(onChanged: () {});
         final started = Completer<void>();
         final release = Completer<void>();
@@ -404,6 +380,7 @@ void main() {
     await File('${meta.path}/commondir').writeAsString('../..\n');
     await File('${meta.path}/HEAD')
         .writeAsString('ref: refs/heads/feature/login\n');
+    final watches = FedWatches();
     final changed = Completer<void>();
     late LocalGitProjects reader;
     reader = LocalGitProjects(
@@ -416,35 +393,69 @@ void main() {
     );
     addTearDown(() async {
       reader.dispose();
+      await watches.dispose();
       await fixture.delete(recursive: true);
     });
-    await Future.wait([reader.read('$root/repo/src'), reader.read(tree.path)]);
-    final project = reader.cached('$root/repo/src')!;
-    expect(project.root, '$root/repo');
-    expect(project.branch, 'main');
-    expect(project.remote, 'github.com/team/repo');
-    expect(reader.cached(tree.path)!.remote, project.remote);
-    expect(reader.cached(tree.path)!.branch, 'feature/login');
-    expect(project.name, 'repo');
-    expect(project.branchPending, false);
-    expect(
-      reader.cached(tree.path)!.branchPending,
-      true,
-      reason: 'Harness made the name up; the session has not named it yet.',
-    );
-    expect(
-      reader.cached(tree.path)!.name,
-      'repo',
-      reason: 'A linked worktree is named for its repository.',
-    );
-    await reader.read(tree.path);
-    expect(reader.cached('$root/repo/src'), same(project));
-    await File('${meta.path}/HEAD')
-        .writeAsString('ref: refs/heads/feature/fix\n');
-    await changed.future.timeout(const Duration(seconds: 4));
-    expect(reader.cached(tree.path)!.branch, 'feature/fix');
-    expect(reader.cached('$root/repo/src'), same(project));
+    await IOOverrides.runZoned(() async {
+      await Future.wait([
+        reader.read('$root/repo/src'),
+        reader.read(tree.path),
+      ]);
+      final project = reader.cached('$root/repo/src')!;
+      expect(project.root, '$root/repo');
+      expect(project.branch, 'main');
+      expect(project.remote, 'github.com/team/repo');
+      expect(reader.cached(tree.path)!.remote, project.remote);
+      expect(reader.cached(tree.path)!.branch, 'feature/login');
+      expect(project.name, 'repo');
+      expect(project.branchPending, false);
+      expect(
+        reader.cached(tree.path)!.branchPending,
+        true,
+        reason: 'Harness made the name up; the session has not named it yet.',
+      );
+      expect(
+        reader.cached(tree.path)!.name,
+        'repo',
+        reason: 'A linked worktree is named for its repository.',
+      );
+      await reader.read(tree.path);
+      expect(reader.cached('$root/repo/src'), same(project));
+      await File('${meta.path}/HEAD')
+          .writeAsString('ref: refs/heads/feature/fix\n');
+      watches.change(meta.path, '${meta.path}/HEAD');
+      await changed.future;
+      expect(reader.cached(tree.path)!.branch, 'feature/fix');
+      expect(reader.cached('$root/repo/src'), same(project));
+    }, fsWatch: watches.watch);
   });
+
+  test(
+    'a checkout the watch never heard shows when the window comes to the front',
+    () async {
+      final fixture = await Directory.systemTemp.createTemp(
+        'harness-git-rescan-',
+      );
+      final root = '${fixture.path}/work';
+      await _metadata('$root/.git', 'main');
+      final watches = FedWatches();
+      final reader = LocalGitProjects(onChanged: () {});
+      addTearDown(() async {
+        reader.dispose();
+        await watches.dispose();
+        await fixture.delete(recursive: true);
+      });
+      await IOOverrides.runZoned(() async {
+        await reader.read(root);
+        expect(reader.cached(root)!.branch, 'main');
+        // Checked out on disk; the watch delivers nothing, as FSEvents under
+        // load.
+        await File('$root/.git/HEAD').writeAsString('ref: refs/heads/fix\n');
+        await watchRescans.run();
+        expect(reader.cached(root)!.branch, 'fix');
+      }, fsWatch: watches.watch);
+    },
+  );
 
   test(
     'remote identity removes credentials and respects host and port semantics',
