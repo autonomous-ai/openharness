@@ -60,6 +60,9 @@ export interface CableFleetOptions {
   eye?: EyeDock
 }
 
+/** An unlock within this long of the last one that woke the dials wakes none: a computer unlocked, locked and unlocked
+ *  again in a moment, or a Desktop that says it twice, wakes each Pro once. */
+const WAKE_COALESCE_MS = 5_000
 /** Faults within a minute that drop one dial; a hostile stream drops it at once. */
 const FAULTS_TO_DROP = 5
 /** How long a dropped dial's port is left alone before it is looked at again: from here, doubling to the
@@ -153,6 +156,8 @@ export class CableFleet {
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
    *  from one hub greet a moment apart, and the second's list lacked those rows until a tick's push. */
   private attachReads: void | Promise<void> = undefined
+  /** When an unlock last woke the dials, by Date.now(). */
+  private wokeAt = -Infinity
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -568,13 +573,17 @@ export class CableFleet {
     }
   }
 
-  private async send<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<void> {
-    await Promise.allSettled([...this.entries.values()].map(async entry => {
+  /** Every dial's answer to `name`, undefined from one whose call threw (logged). */
+  private each<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<unknown[]> {
+    return Promise.all([...this.entries.values()].map(async entry => {
       try {
-        const method = entry.session[name] as (...args: unknown[]) => Promise<void>
-        await method.apply(entry.session, args)
+        const method = entry.session[name] as (...args: unknown[]) => Promise<unknown>
+        return await method.apply(entry.session, args)
       } catch (error) { this.host.log(`cable: ${serialPortName(entry.port.path)} ${name}: ${errorKind(error)}`) }
     }))
+  }
+  private async send<K extends keyof Surface>(name: K, ...args: Surface[K] extends (...args: infer A) => unknown ? A : never): Promise<void> {
+    await this.each(name, ...args)
   }
   syncAgents(...args: Parameters<Surface['syncAgents']>) { return this.send('syncAgents', ...args) }
   syncSwarms(...args: Parameters<Surface['syncSwarms']>) { return this.send('syncSwarms', ...args) }
@@ -597,6 +606,15 @@ export class CableFleet {
   summary(...args: Parameters<Surface['summary']>) { return this.send('summary', ...args) }
   turnError(...args: Parameters<Surface['turnError']>) { return this.send('turnError', ...args) }
   quotaReplaced(...args: Parameters<Surface['quotaReplaced']>) { return this.send('quotaReplaced', ...args) }
+  /** The computer unlocked: each dial that says `wake` is woken, once in WAKE_COALESCE_MS. The line counts them and names
+   *  none. */
+  async wake(): Promise<void> {
+    const now = Date.now()
+    if (now - this.wokeAt < WAKE_COALESCE_MS) return
+    this.wokeAt = now
+    const woken = (await this.each('wake')).filter((sent) => sent === true).length
+    this.host.log(`cable: unlock wake · pros=${woken}`)
+  }
   /** The pet mapping changed: every live dial is brought in line, each on its own link. */
   petsChanged() { return this.send('petsChanged') }
   /**

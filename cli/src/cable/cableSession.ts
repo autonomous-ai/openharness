@@ -1008,6 +1008,8 @@ export class CableSession {
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity
+  /** `hello.wake` is `v1` (a Pro since #5553): it is sent a bare `wake` when the computer unlocks, and wakes if it sleeps. */
+  private wakeOn = false
   private clockOffset = 0
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
@@ -1040,14 +1042,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.clockOn = false
+    this.questionTier = this.appCards = this.needs = this.clockOn = this.wakeOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1836,6 +1838,7 @@ export class CableSession {
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
+        this.wakeOn = str('wake') === 'v1'
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -4104,6 +4107,13 @@ export class CableSession {
       this.clockOffset = offsetMin
       if (await this.send(clockFrame(now, offsetMin, h24))) this.log(`cable: clock · ${why}`)
     })
+  }
+
+  /** The computer unlocked: a bare `wake` to a dial that said `wake`, on a link that is up. Whether it was sent, so the
+   *  fleet counts the Pros it woke. */
+  async wake(): Promise<boolean> {
+    if (!this.wakeOn || !this.isConnected) return false
+    return this.send({ t: 'wake' })
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
