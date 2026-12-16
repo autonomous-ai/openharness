@@ -116,7 +116,7 @@ class LocalSystemNotices implements SystemNotices {
     NoticeKind.done: (
       id: 'agent-done',
       name: 'Agent finished',
-      description: 'An agent finished its turn while Harness was away.',
+      description: 'An agent finished its turn while Tim was away.',
     ),
     NoticeKind.question: (
       id: 'agent-question',
@@ -137,7 +137,7 @@ class LocalSystemNotices implements SystemNotices {
   Future<void> _start() async {
     await _plugin.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('@drawable/ic_stat_tim'),
         // Asked for explicitly in [requestPermission], never as a side effect
         // of the first notice.
         iOS: DarwinInitializationSettings(

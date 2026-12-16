@@ -702,7 +702,7 @@ class _NotificationsSettingsRowState extends State<NotificationsSettingsRow>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: const Text(
-          'Notifications are off for Harness. Turn them on in the phone’s Settings.',
+          'Notifications are off for Tim. Turn them on in the phone’s Settings.',
         ),
         action: SnackBarAction(
           label: 'Open Settings',

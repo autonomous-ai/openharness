@@ -49,18 +49,14 @@ From the repository root on macOS:
 swift docs/branding/app-logo/render-app-icon.swift
 ```
 
-The Desktop app is Tim: its icons come from [`../tim/`](../tim/README.md), and this
+The Desktop and phone apps are Tim: their icons come from [`../tim/`](../tim/README.md), and this
 renderer writes none of them.
 
 The source is `app_icon.svg` here, which wraps the 400-unit artwork in the
 existing 54-pixel transparent margin on a 1024-pixel canvas. The renderer draws
 the Harness logo's icons from it:
 
-- The phone's in-app logo (`mobile/assets/app_icon.png`) and the repository
-  README's logo (`harness-app-icon-256.png` here), at 256px, uncropped.
-- Android: cropped to the tile, with the design's rounded corners.
-- iOS: cropped to the tile with square corners and no alpha, every slot listed in
-  the asset catalog's `Contents.json`. iOS applies its own mask.
+- The repository README's logo (`harness-app-icon-256.png` here), at 256px, uncropped.
 - Web: the browser app's `favicon.ico` and 192/512 install icons in `desktop/web/`
   with the tile's rounded corners, and its `apple-touch-icon.png` with square ones,
   which iOS masks. The website gets the same favicon and its `public/icon.svg`.
