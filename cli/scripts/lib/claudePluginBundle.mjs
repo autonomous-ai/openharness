@@ -17,9 +17,15 @@ const PLUGINS = {
   'plugins/harness-device': [MANIFEST, '.codex-plugin/plugin.json', 'hooks/', 'README.md'],
   'plugins/harness': [MANIFEST, '.mcp.json', 'skills/', 'assets/', 'README.md'],
 }
-/** Carried, but left out of the version: docs no agent loads. Claude Code shows the person an update at each new
- *  version, and a README-only CLI release showed one for nothing (#5562). */
-const UNVERSIONED = ['README.md']
+/** Carried, but left out of the version, by path from the repository's root: what Claude Code never loads. Claude Code
+ *  shows the person an update at each new version, and a release that changed only these showed one for nothing
+ *  (#5562): the READMEs are docs no agent loads, and the device plugin's Codex-only files are Codex's (Codex installs
+ *  from the marketplace folder, has no version and fingerprints the whole folder, so it is unaffected). The device
+ *  plugin's `hooks/device.js` serves both engines and stays in. */
+const UNVERSIONED = ['plugins/harness-device/README.md', 'plugins/harness/README.md',
+  'plugins/harness-device/.codex-plugin/plugin.json', 'plugins/harness-device/hooks/codex.json',
+  'plugins/harness-device/hooks/codex-asked', 'plugins/harness-device/hooks/codex-start',
+  'plugins/harness-device/hooks/codex-stop']
 /** Claude Code and Codex run the device plugin's hooks by their paths, so the folder must write them executable. */
 const EXECUTABLE = ['plugins/harness-device/hooks/asked', 'plugins/harness-device/hooks/codex-asked', 'plugins/harness-device/hooks/start',
   'plugins/harness-device/hooks/codex-start', 'plugins/harness-device/hooks/stop', 'plugins/harness-device/hooks/codex-stop']
@@ -53,8 +59,7 @@ function marketplaceText(root) {
 
 /** JSON of { files: { [path in the marketplace folder]: text }, executable: string[] }: the repository's marketplace,
  *  and of each plugin the files Claude Code installs, its `plugin.json` at 0.0.0 plus a hash of the plugin's files but
- *  its README, so Claude Code sees a new version when a file an agent loads changes, and only then (a README is docs,
- *  #5562); a CLI release that changes no file changes no byte of the folder Codex fingerprints for trust. [root] is the
+ *  those in UNVERSIONED, so Claude Code sees a new version when a file it loads changes, and only then (#5562); a CLI release that changes no file changes no byte of the folder Codex fingerprints for trust. [root] is the
  *  repository's root; a test hands its own. Throws on a name the folder writer would not take, a file that is not UTF-8
  *  text, or a marketplace plugin the build does not carry. */
 export function readClaudePluginBundle(root = REPO_ROOT) {
@@ -67,7 +72,7 @@ export function readClaudePluginBundle(root = REPO_ROOT) {
         .map((dirent) => relative(join(root, plugin), join(dirent.parentPath, dirent.name)).split(sep).join('/')))
       .sort()
     const texts = paths.map((path) => [path, readText(root, `${plugin}/${path}`)])
-    const versioned = texts.filter(([path]) => !UNVERSIONED.includes(path))
+    const versioned = texts.filter(([path]) => !UNVERSIONED.includes(`${plugin}/${path}`))
     const hash = createHash('sha256').update(JSON.stringify(versioned)).digest('hex').slice(0, 8)
     for (const [path, text] of texts) files[`${plugin}/${path}`] = text
     const manifest = { ...JSON.parse(files[`${plugin}/${MANIFEST}`]), version: `0.0.0+${hash}` }
