@@ -117,3 +117,44 @@ describe('maskPaneView', () => {
     expect(norm('../engines/kit/questionPane.ts')).toBe(mine)
   })
 })
+
+/**
+ * An option the reading joined over lines the pane wrapped (engines/kit/questionPane.ts `readRow`, #5529): a key the pane
+ * broke at a join is cut there, and only the option's own lines are looked at for a break.
+ */
+describe('maskPaneView on an option read over lines the pane wrapped', () => {
+  const DIALOG = ['', '❯ 1. ROW', 'TAIL', '  2. Keep it', '', 'Enter to select · Esc to cancel']
+  const pane = (rule: number, rowLine: string, tail: string) =>
+    ['─'.repeat(rule), 'Which key?', ...DIALOG].join('\n').replace('❯ 1. ROW', rowLine).replace('TAIL', tail)
+  const SHORT_KEY = fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5t')
+  const rowLine = `❯ 1. Use the old key in the vault, ${SHORT_KEY.slice(0, 5)}`
+  const joined = question([row('1', `Use the old key in the vault, ${SHORT_KEY.slice(0, 5)} ${SHORT_KEY.slice(5)}`), row('2', 'Keep it')])
+
+  it('cuts a key broken across a line that fills the pane, however short its first piece', () => {
+    expect(rowLine).toHaveLength(40)
+    const view = maskPaneView(joined, pane(40, rowLine, `     ${SHORT_KEY.slice(5)}`), null)
+    expect(leaks(JSON.stringify(view), SHORT_KEY)).toBe(false)
+    expect(labels(view)).toEqual(['Use the old key in the vault,…', 'Keep it'])
+  })
+
+  it('cuts a key broken at an engine\'s right margin, short of the pane\'s edge', () => {
+    const view = maskPaneView(joined, pane(42, rowLine, `     ${SHORT_KEY.slice(5)}`), null)
+    expect(leaks(JSON.stringify(view), SHORT_KEY)).toBe(false)
+    expect(labels(view)).toEqual(['Use the old key in the vault,…', 'Keep it'])
+  })
+
+  it('leaves an option whole that holds the words of a question the pane wrapped', () => {
+    const capture = ['─'.repeat(40), 'Should the cache live in the database', 'layer for now?', '', '❯ 1. Put it in the database layer',
+      '  2. Keep it in memory', '', 'Enter to select · Esc to cancel'].join('\n')
+    const view = maskPaneView(question([row('1', 'Put it in the database layer'), row('2', 'Keep it in memory')], { question: 'layer for now?' }), capture, null)
+    expect(labels(view)).toEqual(['Put it in the database layer', 'Keep it in memory'])
+  })
+
+  // A minified bundle on one line, as `tmux capture-pane -J` keeps it: wider than any row, and broken at its end.
+  it('leaves an option whole that holds the words of a long line above the dialog', () => {
+    const capture = [`${'a=1;b=function(){return(c)}'.repeat(2300)} loadModules`, 'first', '', 'Which one?', '',
+      '❯ 1. Call loadModules first', '  2. Skip it', '', 'Enter to select · Esc to cancel'].join('\n')
+    const view = maskPaneView(question([row('1', 'Call loadModules first'), row('2', 'Skip it')]), capture, null)
+    expect(labels(view)).toEqual(['Call loadModules first', 'Skip it'])
+  })
+})

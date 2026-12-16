@@ -5,7 +5,7 @@
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
 import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
-import { stripAnsi } from '../engines/kit/questionPane.js'
+import { parseRow, stripAnsi } from '../engines/kit/questionPane.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -66,8 +66,61 @@ function screenLines(capture: string): string[] {
  * `-_+/=`), so a sentence's end or a rule at the edge is never taken for one.
  */
 function brokenAtEnd(line: string | undefined, width: number): boolean {
-  const last = line === undefined ? '' : /\S*$/.exec(line)![0]
-  return line !== undefined && line.length >= width - EDGE && last.length >= FRAGMENT && /[\w+/=-]$/.test(last)
+  if (line === undefined || line.length < width - EDGE) return false
+  const last = lastRun(line)
+  return last.length >= FRAGMENT && /[\w+/=-]$/.test(last)
+}
+
+/** [line]'s last run of non-white-space, in one pass from its end: `/\S*$/` retries from every position of a long run
+ *  before it, quadratic on a minified bundle `tmux capture-pane -J` keeps on one line. */
+function lastRun(line: string): string {
+  let start = line.length
+  while (start > 0 && !/\s/.test(line[start - 1])) start--
+  return line.slice(start)
+}
+
+/**
+ * The lines the reading took [row]'s label from when it joined lines the pane wrapped (engines/kit/questionPane.ts
+ * `readRow`): the row's own line and each line after it, the label being their words joined with a space. Null for a
+ * label of one line. The lowest row of its number is the live dialog's.
+ */
+function wrappedLines(lines: string[], row: QuestionRow): string[] | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!ROW_START.test(lines[i])) continue
+    const first = parseRow(lines[i])
+    if (first?.number !== row.number) continue
+    if (!row.label.startsWith(`${first.label} `)) return null
+    const own = [lines[i]]
+    let rest = row.label.slice(first.label.length + 1)
+    for (let j = i + 1; j < lines.length && rest !== ''; j++) {
+      const words = lines[j].trim()
+      if (words === '' || !(rest === words || rest.startsWith(`${words} `))) return null
+      own.push(lines[j])
+      rest = rest.slice(words.length + 1)
+    }
+    return rest === '' ? own : null
+  }
+  return null
+}
+/** How a row's line starts (engines/kit/questionPane.ts `parseRow`), anchored so a long line that is no row costs nothing,
+ *  and with no two white-space runs side by side to backtrack across. */
+const ROW_START = /^\s*(?:[❯›>↑↓]\s*)?\d+\.\s/
+
+/**
+ * Where a label read over [own], its lines, is to be cut: after the words of the first line the pane may have broken a
+ * key at. That is a line that fills the pane, whatever its last run (a key's first piece may be a few characters); a
+ * line `brokenAtEnd` takes for one; and a line whose last run and the next line's first make a key whole, as one an
+ * engine broke at its right margin, short of the pane's edge. Null when it is cut nowhere.
+ */
+function cutAtBreak(own: string[], width: number): string | null {
+  for (let k = 0; k + 1 < own.length; k++) {
+    const run = lastRun(own[k])
+    const next = /\S+/.exec(own[k + 1])![0]
+    if (own[k].length >= width || brokenAtEnd(own[k], width) || maskSecrets(`${run}${next}`).count > 0) {
+      return [parseRow(own[0])!.label, ...own.slice(1, k + 1).map((line) => line.trim())].join(' ')
+    }
+  }
+  return null
 }
 
 /** [text] masked, with the run at each end the pane broke ([head], [tail]) dropped for `…`, unless it ends in a mask. */
@@ -111,19 +164,12 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   // A question is its line's whole text: the line above it ends in the run the pane broke.
   const startsBroken = (text: string) => text !== ''
     && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
-  // A label the reading joined over lines the pane wrapped (engines/kit/questionPane.ts `readRow`) ends, as one screen
-  // line did, at the first line the pane broke at its edge: past it is the rest of a run, which no shape matches apart.
-  const breaks = lines.flatMap((line, i) => {
-    const next = /\S+/.exec(lines[i + 1] ?? '')
-    return brokenAtEnd(line, width) && next ? [{ run: /\S*$/.exec(line)![0], next: next[0] }] : []
-  })
-  const cutAtBreak = (label: string) => breaks.reduce<string | null>((cut, { run, next }) => {
-    const at = label.indexOf(`${run} ${next}`)
-    return at < 0 || (cut !== null && cut.length <= at + run.length) ? cut : label.slice(0, at + run.length)
-  }, null)
-  // A label starts after its number on its own line, so only its end can be broken.
+  // A label starts after its number on its own line, so only its end can be broken. One the reading joined over lines
+  // the pane wrapped ends, as one screen line did, at the first of its own lines the pane may have broken a key at: past
+  // it is the rest of a run, which no shape matches apart.
   const masked = view.rows.map((row) => {
-    const cut = cutAtBreak(row.label)
+    const own = wrappedLines(lines, row)
+    const cut = own && cutAtBreak(own, width)
     return cut === null ? maskBroken(row.label, false, endsBroken(row.label)) : maskBroken(cut, false, true)
   })
   const read = masked.map(norm)
