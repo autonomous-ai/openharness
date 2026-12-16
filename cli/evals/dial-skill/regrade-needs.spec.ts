@@ -149,7 +149,7 @@ describe('regradeNeeds', () => {
     const [read] = await regradeNeeds(flow, ['base'], AT)
 
     expect(read.left).toEqual([
-      { id: 'raffle-draw-tonight.claude.clean', rep: 0, why: 'turn 2 shows 1 rings and 0 answers of the fake' },
+      { id: 'raffle-draw-tonight.claude.clean', rep: 0, why: "turn 2's rings and the fake's answers do not pair" },
       { id: 'raffle-draw-tonight.claude.clean', rep: 1, why: 'its trace has no turn 2' },
     ])
     expect(rowsOf('base')).toEqual(before)
@@ -368,7 +368,7 @@ describe('regradeLines', () => {
     const read = await regradeLines(flow, ['base'], { apply: true, at: AT, judge, capUsd: 1 })
 
     expect(read.arms).toEqual([{ variant: 'base', rows: 5, calls: 2, skipped: 0,
-      left: { 'turn 2 shows 1 rings and 0 answers of the fake': 2, 'no trace saved': 1 } }])
+      left: { "turn 2's rings and the fake's answers do not pair": 2, 'no trace saved': 1 } }])
     expect(judge.calls).toEqual([['actionable', { ask: VEG_ASK, line: JOINED }], ['actionable', { ask: VEG_ASK, line: JOINED }]])
     expect(fileOf('base').split('\n').slice(2)).toEqual(before.slice(2))
   })
@@ -453,7 +453,9 @@ describe('regrade-line', () => {
   const BOUND = /^at most \$\d+\.\d\d for all variants$/
 
   it('prints counts alone', async () => {
-    put('base', [...arm(), { row: several(5) }])
+    // A turn 2 whose rings and the fake's answers do not pair, whose reason would otherwise carry the run's own counts.
+    const unpaired = { row: several(6, 'answer-one'), calls: [CUTOFF, SEASON], trace: trace([['harness device notify "Pauses set." >/dev/null', '']]) }
+    put('base', [...arm(), { row: several(5) }, unpaired])
     put('candidate', arm())
 
     for (const args of [[flow, 'base', 'candidate'], [flow, 'base', 'candidate', '--apply', '--spend-cap-usd', '1']]) {
@@ -461,11 +463,13 @@ describe('regrade-line', () => {
       for (const line of [...out, ...err]) {
         expect(line).not.toMatch(/veg-box|raffle|prompt_id|\brep\d|line_ok|score|→/)
         if (out.includes(line)) expect(line).toMatch(new RegExp(`${COUNTS.source}|${BOUND.source}`))
+        // A reason is fixed words, which may name turn 2; its count alone is a number.
+        for (const reason of /\((.+)\)$/.exec(line)?.[1].split(', ') ?? []) expect(reason.replace(/ \d+$/, '').replace(/\bturn 2\b/g, '')).not.toMatch(/\d/)
       }
       expect(out.length).toBe(args.includes('--apply') ? 2 : 3)
     }
     expect((await run([flow, 'base', 'candidate'])).out).toEqual([
-      'base: 3 rows of several-need cases read, up to 0 judge calls, 1 already regraded, 1 left as they are (no calls saved 1)',
+      "base: 4 rows of several-need cases read, up to 0 judge calls, 1 already regraded, 2 left as they are (no calls saved 1, turn 2's rings and the fake's answers do not pair 1)",
       'candidate: 2 rows of several-need cases read, up to 0 judge calls, 1 already regraded, 0 left as they are',
       'at most $0.00 for all variants',
     ])
