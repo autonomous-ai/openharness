@@ -71,9 +71,8 @@ class WindowsGitSetup {
       ).resolve();
       return true;
     } on ProcessException {
-      return gitForWindowsRoots(_environment).any(
-        (root) => _isFile(p.windows.join(root, 'bin', 'bash.exe')),
-      );
+      return gitForWindowsRoots(_environment)
+          .any((root) => _isFile(p.windows.join(root, 'bin', 'bash.exe')));
     }
   }
 
