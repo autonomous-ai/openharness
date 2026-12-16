@@ -14,10 +14,11 @@ final _sgr = RegExp('\x1b\\[[0-9;]*m');
 List<String> _lines(File capture) =>
     capture.readAsStringSync().replaceAll(_sgr, '').split('\n');
 
-/// The capture's state: its name without the prefix, version and size.
+/// The capture's state: its name without the prefix, version, platform and
+/// size.
 String _state(File capture) => capture.uri.pathSegments.last
     .replaceFirst('async-question-', '')
-    .replaceFirst(RegExp(r'-0\.\d+\.\d+-\d+x\d+\.txt$'), '');
+    .replaceFirst(RegExp(r'-0\.\d+\.\d+(-windows)?-\d+x\d+\.txt$'), '');
 
 /// What the phone should read, null for no queue, or absent when the plan
 /// sets no expectation for the state.
@@ -55,7 +56,7 @@ void main() {
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
 
-  test('the captures are there, on both versions and both sizes', () {
+  test('the captures are there, on both versions, both sizes and Windows', () {
     final names = captures.map((f) => f.uri.pathSegments.last).toSet();
     for (final name in [
       'async-question-queued-0.175.0-100x30.txt',
@@ -63,6 +64,12 @@ void main() {
       'async-question-queued-0.174.0-100x30.txt',
       'async-question-queued-two-in-one-call-0.174.0-100x30.txt',
       'async-question-back-to-queued-line-0.174.0-100x30.txt',
+      // ConPTY's: the hint spelled `shift+←`, and a working line that ends
+      // `· Running hook`.
+      'async-question-queued-0.175.0-windows-100x30.txt',
+      'async-question-queued-0.174.0-windows-100x30.txt',
+      'async-question-queued-two-in-one-call-0.175.0-windows-100x30.txt',
+      'async-question-back-to-queued-line-0.175.0-windows-100x30.txt',
     ]) {
       expect(names, contains(name));
     }

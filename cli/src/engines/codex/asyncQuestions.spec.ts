@@ -9,7 +9,9 @@ import { paneModal, questionPane, screen } from './screen.js'
 /**
  * Codex queues a `request_user_input_async` question under its working line while the turn goes on (#5520). These are
  * real 0.175.0 and 0.174.0 captures on the local stub (__fixtures__/README.md): the two versions draw the same, a view
- * left on the last question has no `N of M` line, and Codex closes the view itself after the last answer.
+ * left on the last question has no `N of M` line, and Codex closes the view itself after the last answer. The
+ * `-windows-` ones are the same steps through ConPTY: keys spelled `shift+←`, no rules round the composer, and the
+ * working line can end `· Running hook`.
  */
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/async-question-${name}.txt`, import.meta.url), 'utf8')
 /** A capture with its escapes stripped, as the reader reads it: an edit to its words then meets no escape mid-line. */
@@ -34,27 +36,41 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'answered-0.174.0-100x30': submitted(DB),
   'answered-0.175.0-100x30': submitted(DB),
   'answered-0.175.0-80x24': submitted(DB),
+  'answered-0.174.0-windows-100x30': submitted(DB),
+  'answered-0.175.0-windows-100x30': submitted(DB),
   'answered-both-0.175.0-100x30': submitted(SHIP, DB),
   'answered-both-in-order-0.174.0-100x30': submitted(DB, SHIP),
   'answered-both-in-order-0.175.0-100x30': submitted(DB, SHIP),
   'answered-first-view-left-on-second-0.174.0-100x30': view(SHIP, null, [DB]),
   'answered-first-view-left-on-second-0.175.0-100x30': view(SHIP, null, [DB]),
+  'answered-first-view-left-on-second-0.175.0-windows-100x30': view(SHIP, null, [DB]),
+  // 0.174.0 on Windows sent the first answer to the model at once (`↪ Re: …` above the working line): no title waits
+  // under `Messages to be submitted…`, and the view, left on the other question, has lost its `1 of 2`.
+  'answered-first-delivered-view-on-second-0.174.0-windows-100x30': view(SHIP),
   'answered-second-view-left-on-first-0.175.0-100x30': view(DB, null, [SHIP]),
   'back-to-queued-line-0.174.0-100x30': line([DB]),
   'back-to-queued-line-0.175.0-100x30': line([DB]),
+  'back-to-queued-line-0.175.0-windows-100x30': line([DB]),
   'back-to-queued-line-two-calls-0.175.0-100x30': line(),
   'draft-answered-0.175.0-100x30': submitted(DB),
   'draft-opened-0.175.0-100x30': view(DB),
   'draft-queued-0.175.0-100x30': line(),
   'interrupted-0.175.0-100x30': undefined,
   'interrupted-0.175.0-80x24': undefined,
+  'interrupted-0.174.0-windows-100x30': undefined,
+  'interrupted-0.175.0-windows-100x30': undefined,
   'opened-0.174.0-100x30': view(DB),
   'opened-0.175.0-100x30': view(DB),
   'opened-0.175.0-80x24': view(DB),
+  'opened-0.174.0-windows-100x30': view(DB),
+  'opened-0.175.0-windows-100x30': view(DB),
   // Review Focus 1: `1 of 2`'s footer `⇧← next question` is never the queued line's key.
   'opened-1-of-2-0.174.0-100x30': view(DB, { k: 1, n: 2 }),
   'opened-1-of-2-0.175.0-100x30': view(DB, { k: 1, n: 2 }),
   'opened-1-of-2-0.175.0-80x24': view(DB, { k: 1, n: 2 }),
+  // Its working line ends `· Running hook`: the hook still runs as the view opens.
+  'opened-1-of-2-0.174.0-windows-100x30': view(DB, { k: 1, n: 2 }),
+  'opened-1-of-2-0.175.0-windows-100x30': view(DB, { k: 1, n: 2 }),
   // Review Focus 1: `2 of 2`'s footer `⇧→ prev question` is never the `main prompt` key.
   'opened-2-of-2-0.175.0-100x30': view(SHIP, { k: 2, n: 2 }, [], null),
   'opened-other-0.175.0-100x30': view(DB),
@@ -64,6 +80,8 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'queued-0.174.0-100x30': line(),
   'queued-0.175.0-100x30': line(),
   'queued-0.175.0-80x24': line(),
+  'queued-0.174.0-windows-100x30': line(),
+  'queued-0.175.0-windows-100x30': line(),
   'queued-message-0.175.0-100x30': { ...NONE, message: true },
   'queued-message-cleared-0.175.0-100x30': undefined,
   'queued-message-edited-0.175.0-100x30': undefined,
@@ -71,6 +89,9 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'queued-two-in-one-call-0.174.0-100x30': line(),
   'queued-two-in-one-call-0.175.0-100x30': line(),
   'queued-two-in-one-call-0.175.0-80x24': line(),
+  'queued-two-in-one-call-0.174.0-windows-100x30': line(),
+  // Its working line ends `· Running hook`.
+  'queued-two-in-one-call-0.175.0-windows-100x30': line(),
   'released-0.175.0-100x30': undefined,
   'released-0.175.0-80x24': undefined,
   // A hint whose key Harness cannot name (`⌥↑ to answer`): the line shows, and no key is pressed for it.
@@ -80,6 +101,19 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'steer-0.175.0-100x30': undefined,
   'turn-ended-0.175.0-100x30': undefined,
 }
+
+/** The Windows captures whose composer is drawn: with no rule above it, it reads `ready` today. */
+const COMPOSER_READY = new Set([
+  'answered-0.174.0-windows-100x30',
+  'answered-0.175.0-windows-100x30',
+  'back-to-queued-line-0.175.0-windows-100x30',
+  'interrupted-0.174.0-windows-100x30',
+  'interrupted-0.175.0-windows-100x30',
+  'queued-0.174.0-windows-100x30',
+  'queued-0.175.0-windows-100x30',
+  'queued-two-in-one-call-0.174.0-windows-100x30',
+  'queued-two-in-one-call-0.175.0-windows-100x30',
+])
 
 /** `title` as the pane wraps it at `width` columns, two in: at the last space that fits, or mid-word. */
 function wrapped(title: string, width: number, midWord: boolean): string[] {
@@ -106,9 +140,10 @@ describe('a question queued while Codex works (#5520)', () => {
   })
 
   it.each(CAPTURES)('%s keeps the composer and dialog readings it had before the queued reader', (name) => {
-    // Recorded on the base before any change: every capture read `absent` and no dialog.
+    // Recorded on the base before any change: no dialog, and the composer `absent` but where ConPTY draws it with no
+    // rule above (COMPOSER_READY).
     const capture = fixture(name)
-    expect(composerState(capture)).toBe('absent')
+    expect(composerState(capture)).toBe(COMPOSER_READY.has(name) ? 'ready' : 'absent')
     expect(paneModal(capture)).toBeNull()
   })
 
