@@ -4565,6 +4565,30 @@ describe('a question read of an agent at a dialog (#5479)', () => {
   })
 })
 
+// An agent that stopped mid-turn with no end is a Needs you row; a dial older than `needs` is told it as one failed turn
+// in the row's words (#5545).
+describe('stoppedMidTurn', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const errors = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'turn.error')
+
+  async function told(hello: Record<string, unknown>) {
+    const { session, port } = await connect(makeHost({ needRows: () => [] }))
+    onTestFinished(() => session.stop())
+    port.say(hello)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await settle()
+    await session.stoppedMidTurn('a1', 'Stopped mid-turn')
+    await settle()
+    return port
+  }
+
+  it('an older round dial gets one turn.error in the line for that agent, a dial that says needs gets none', async () => {
+    expect(errors(await told(ROUND))).toEqual([{ t: 'turn.error', agentId: 'a1', message: 'Stopped mid-turn' }])
+    expect(errors(await told(NEEDS))).toEqual([])
+  })
+})
+
 // A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
 describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
   const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
