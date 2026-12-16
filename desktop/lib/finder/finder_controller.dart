@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/watch_rescan.dart';
 import 'finder_diff_document.dart';
 import 'finder_document.dart';
 import 'finder_files.dart';
@@ -52,18 +53,25 @@ class FinderController extends ChangeNotifier {
   StreamSubscription<Set<String>>? _watch;
   int _gitRevision = 0;
   Timer? _safety;
+  void Function()? _removeRescan;
   bool _disposed = false;
 
   /// Reads the folder and its repository, then follows the disk.
   Future<void> start() async {
     _watch ??= files.watch(root).listen(onDiskChanged);
     _safety ??= Timer.periodic(kFinderSafetyRefresh, (_) => git.refresh());
+    _removeRescan ??= watchRescans.add(rescan);
     await refresh();
   }
 
-  /// Reads everything again: the tree, the changes, the open diffs.
-  Future<void> refresh() async {
-    await Future.wait([tree.reload(), git.refresh()]);
+  /// Reads everything again: the tree, the changes, the open diffs. Says what
+  /// the tree read.
+  Future<RescanCount> refresh() async {
+    late RescanCount read;
+    await Future.wait([
+      tree.reload().then((count) => read = count),
+      git.refresh(),
+    ]);
     // Folders listed before Git answered have no ignored marks yet.
     final listed = [
       for (final row in tree.rows) row.entry,
@@ -73,7 +81,28 @@ class FinderController extends ChangeNotifier {
       },
     ];
     await git.markIgnored(listed);
+    return read;
   }
+
+  /// A change the watcher never heard (#5528): the open folders, Git's
+  /// changes and the open files are read again.
+  Future<RescanCount> rescan() async {
+    final changes = _changesShown();
+    final read = await refresh();
+    final documents = [for (final tab in tabs.tabs) ?tab.document];
+    await Future.wait([
+      for (final document in documents) document.diskChanged(),
+    ]);
+    return (
+      entries: read.entries + documents.length,
+      changed: read.changed + (_changesShown() == changes ? 0 : 1),
+    );
+  }
+
+  String _changesShown() => [
+    for (final change in git.repository?.changes ?? const <GitChange>[])
+      '${change.area.name} ${change.kind.name} ${change.path}',
+  ].join('\n');
 
   /// A batch of paths the watcher heard change.
   void onDiskChanged(Set<String> paths) {
@@ -168,6 +197,7 @@ class FinderController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _removeRescan?.call();
     _safety?.cancel();
     _noticeTimer?.cancel();
     unawaited(_watch?.cancel());
