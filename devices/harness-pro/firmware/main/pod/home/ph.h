@@ -165,8 +165,12 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
-// over the ground and add no hit. Hits, in this order (arg the page's index, id the row id): the letter and the name row
-// (POD_A_NEED_OPEN), the buttons, ✕ (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
+// over the ground and add no hit. A menu row (PICK, #5326): the letter two lines from y 100, its choices (640 x 80
+// from x 40, y 270, 92 apart; the picked one as Reply, the rest as Clarify, labels in ph_sb_26 cut to 600 px), the
+// daemon's line centred on y 569, and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice
+// is picked); dimmed as the buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
+// name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, ✕
+// (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000

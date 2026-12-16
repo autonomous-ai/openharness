@@ -38,6 +38,7 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart notice:queued rest rest:nosync rest:0 rest:linkdown
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
  need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
+ need:menu need:menu:picked need:menu:sending need:menu:upgrade need:menu:closed
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
  agent:fw:xmas agent:ota:xmas agent:be:xmas agent:cli:xmas agent:site:xmas agent:fw:ask:xmas agent:be:offline:xmas recap:desk:xmas recap:docs:xmas

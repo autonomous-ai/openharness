@@ -89,6 +89,7 @@ bool pro_cable_clarify(const char *id, const char *request) {
 bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now and then a welcome without needsIgnore
 static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run shows that path ran
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
+bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0 && id && id[0] && key); return rnd() % 8 != 0; }
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }

@@ -269,6 +269,8 @@ void pod_ui_reply_over(pod_ui_t *, const char *error, uint32_t now_ms);
 bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
 // That press did not go out: its send ends with no line, its buttons on again.
 void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
+// A menu's Send went out, or did not (pod_card_pick_sent): not, nothing on its way, its pick kept.
+void pod_ui_pick_sent(pod_ui_t *, const char *row, bool went);
 // clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
 // and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
 void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);

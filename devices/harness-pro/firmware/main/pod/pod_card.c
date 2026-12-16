@@ -195,7 +195,8 @@ uint32_t pod_card_edge(const pod_model_t *m, const pod_card_t *c, const ht_needs
     if (quiet < HT_NEEDS_QUIET_MS && ht_needs_due(n, &guard, c->up, now_ms)) edge = sooner(edge, HT_NEEDS_QUIET_MS - quiet);
     if (c->up && n->by_itself && up < HT_NEEDS_DEAD_MS) edge = sooner(edge, HT_NEEDS_DEAD_MS - up);
     edge = sooner(edge, ht_need_texts_due(&m->texts, now_ms));
-    if (n->sending[0] && n->sending_kind == HT_NEED_CLARIFY) edge = sooner(edge, (int32_t)(n->sending_until - now_ms));
+    if (n->sending[0] && n->sending_kind & (HT_NEED_CLARIFY | HT_NEED_PICK))
+        edge = sooner(edge, (int32_t)(n->sending_until - now_ms));
     return edge;
 }
 
@@ -296,9 +297,31 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         if (!page || !m->linked || n->sending[0] || !(page->act & HT_NEED_CLARIFY)) return true;
         res->out = out_of(POD_FX_CLARIFY, page->agent, page->id);
         return true;
+    // Marked before it goes, as its answer (the list) may land before the send returns; dimmed since the draw: nothing.
+    case POD_A_NEED_SEND:
+        if (!page || !m->linked || !ht_needs_send(n, page->id, HT_NEED_PICK, "", now_ms)) return true;
+        res->out = out_of(POD_FX_NEEDS_PICK, ht_need_keys[page->opt[page->pick - 1].key], page->id);
+        res->redraw = true;
+        return true;
     default:
         return true;
     }
+}
+
+bool pod_card_pick(pod_model_t *m, pod_card_t *c, const char *hit_id, int opt, pod_card_res_t *res)
+{
+    res_clear(res);
+    const ht_need_t *page = pod_card_hit_page(m, hit_id);
+    if (c->replying || !page || !m->linked || !ht_needs_pick(&m->needs, page->id, opt)) return false;
+    res->redraw = true;
+    return true;
+}
+
+void pod_card_pick_sent(pod_model_t *m, pod_card_t *c, const char *row, bool went, pod_card_res_t *res)
+{
+    (void)c;
+    res_clear(res);
+    if (ht_needs_pick_sent(&m->needs, row, went) && !went) res->redraw = true;   // Send on again
 }
 
 bool pod_card_reply_reached(pod_model_t *m, pod_card_t *c, const char *agent_id, uint32_t now_ms, pod_card_res_t *res)

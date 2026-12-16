@@ -1879,6 +1879,79 @@ static void test_clarify_fast_answer(void)
     CHECK(agent_page("a2") && s_model.revision == rev && !s_model.needs.line_id[0]);
 }
 
+// Claude Code's usage-limit menu (#5326) on its own card, linked, past the dead time.
+static ht_need_t menu_row(void)
+{
+    ht_need_t u = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue", "Upgrade"};
+    for (int i = 0; i < 3; i++) {
+        u.opt[i].key = (uint8_t)i;
+        strcpy(u.opt[i].label, labels[i]);
+    }
+    u.opts = 3;
+    return u;
+}
+static void menu_card(void)
+{
+    needs_fresh();
+    feed(1, (ht_need_t[]){menu_row()}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "u1"));
+}
+
+// menu_pick_then_send: a choice's tap is picked on the glass and sends nothing; Send gives needs.pick's effect for the
+// row and the key picked, marked on its way, and a second Send while it is does nothing. The list that answers frees
+// Send and words the row; its pick is gone.
+static void test_menu_pick_then_send(void)
+{
+    menu_card();
+    CHECK(!act(POD_A_NEED_SEND, "u1", T_TAKE + 699) && s_out.fx == POD_FX_NONE);   // the dead time
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 1, T_TAKE + 699));
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 700) && s_out.fx == POD_FX_NONE);    // nothing picked: nothing sent
+    uint32_t rev = s_model.revision;
+    CHECK(max_feed_card_pick(&s_feed, "u1", 1, T_TAKE + 700));
+    CHECK(s_model.needs.row[0].pick == 2 && !s_model.needs.sending[0] && s_model.revision != rev && card_up());
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 3, T_TAKE + 710) && s_model.needs.row[0].pick == 2);   // no 4th choice
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 720) && out_is(POD_FX_NEEDS_PICK, "wait", "u1"));
+    CHECK(!strcmp(s_model.needs.sending, "u1") && s_model.needs.sending_kind == HT_NEED_PICK);
+    rev = s_model.revision;
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 800) && s_out.fx == POD_FX_NONE);   // on its way: nothing
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 800) && s_model.needs.row[0].pick == 2);
+    CHECK(s_model.revision == rev);
+    max_feed_pick_sent(&s_feed, "u1", true);   // its frame went: the next list answers it
+    ht_need_t answered = menu_row();
+    strcpy(answered.text, "Upgrade on your computer.");
+    feed(1, (ht_need_t[]){answered}, T_TAKE + 900);
+    CHECK(!s_model.needs.sending[0] && s_model.needs.row[0].pick == 0 && card_up());
+    CHECK(!strcmp(s_model.needs.row[0].text, "Upgrade on your computer."));
+}
+
+// menu_unsent: a Send that did not go out leaves nothing on its way and keeps the pick, Send on again for it, though a
+// list came while it waited on the link (review L1: marked, a list, then the send fails).
+static void test_menu_unsent(void)
+{
+    menu_card();
+    CHECK(max_feed_card_pick(&s_feed, "u1", 2, T_TAKE + 700));
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 720) && out_is(POD_FX_NEEDS_PICK, "upgrade", "u1"));
+    feed(1, (ht_need_t[]){menu_row()}, T_TAKE + 740);
+    CHECK(!strcmp(s_model.needs.sending, "u1") && s_model.needs.row[0].pick == 3);
+    const uint32_t rev = s_model.revision;
+    max_feed_pick_sent(&s_feed, "u1", false);
+    CHECK(!s_model.needs.sending[0] && s_model.needs.row[0].pick == 3 && s_model.revision != rev && card_up());
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 800) && out_is(POD_FX_NEEDS_PICK, "upgrade", "u1"));
+}
+
+// A choice drawn for a page that is not the page any more, or under a closed card, picks nothing.
+static void test_menu_stale_pick(void)
+{
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, menu_row()}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 700) && s_model.needs.row[1].pick == 0);
+    menu_card();
+    CHECK(act(POD_A_NEED_ASIDE, "u1", T_TAKE + 700) && !s_feed.card.up);
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 710) && s_model.needs.row[0].pick == 0);
+}
+
 // clarify_focus_moves_nothing: the row goes and the card closes with it; the answer still shows the agent, unless the
 // person touched the glass since.
 static void test_clarify_after_glass_moved(void)
@@ -3160,6 +3233,9 @@ int main(void)
     test_clarify_timeout();
     test_clarify_unsent();
     test_clarify_fast_answer();
+    test_menu_pick_then_send();
+    test_menu_unsent();
+    test_menu_stale_pick();
     test_clarify_after_glass_moved();
     test_link_down_ends_the_clarify();
     test_reply_up();

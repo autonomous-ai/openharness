@@ -577,6 +577,11 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
         return none;
     }
     if (u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
+    if (u->hit.action == POD_A_NEED_PICK) {   // a menu's choice (#5326): picked here, nothing sent
+        if (pod_card_pick(&u->model, c, u->hit.id, u->hit.arg, &r)) *changed = true;
+        card_apply(u, &r);
+        return none;
+    }
     if (!pod_card_act(&u->model, c, u->hit.action, u->hit.id, now_ms, &r)) return none;
     *changed = true;
     card_apply(u, &r);
@@ -1372,6 +1377,13 @@ void pod_ui_clarify_unsent(pod_ui_t *u, const char *row, const char *request)
 {
     pod_card_res_t r;
     pod_card_clarify_unsent(&u->model, &u->nav.card, row, request, &r);
+    card_apply(u, &r);
+}
+
+void pod_ui_pick_sent(pod_ui_t *u, const char *row, bool went)
+{
+    pod_card_res_t r;
+    pod_card_pick_sent(&u->model, &u->nav.card, row, went, &r);
     card_apply(u, &r);
 }
 

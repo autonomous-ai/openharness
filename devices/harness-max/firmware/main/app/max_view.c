@@ -181,6 +181,14 @@
 #define OPEN_EDGE_X 1780   // and the column under ✕ to the glass's edge, 24 px below ✕'s touch box, where a long
 #define OPEN_EDGE_Y 136    // `Answer in <app>` ends
 #define OPEN_EDGE_H 304
+// Claude Code's usage-limit menu (#5326), as the Pro draws it: the letter one line, the row's choices under it in the
+// letter's column, Send alone in the right column (REPLY_ALONE_Y). The letter's open reaches down to the choices.
+#define CHOICE_X 340
+#define CHOICE_Y 224       // under the letter's line, which the daemon's line puts at y 168..216
+#define CHOICE_W 680       // a label within the Pro's 600 px line, 40 px each side
+#define CHOICE_LABEL_W 600
+#define CHOICE_H 72
+#define CHOICE_STEP 84     // the last ends at y 464, 16 px above the glass's foot
 // The bell, while a card waits, on the Overview and No agents yet: at the app column's foot, level with the cells'
 // chips (#5353's placement C).
 #define BELL_DISC_X ((COLUMN_LINE_X - BELL_DISC) / 2)   // the 72 px disc: a 2 px rim round the card
@@ -289,7 +297,7 @@ _Static_assert(BELL_HIT_X + BELL_HIT <= COLUMN_LINE_X, "the bell's hit");
 static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet",
                   LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
                   AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open", APPS_TITLE[] = "Apps",
-                  SHOWN[] = "Shown";
+                  SHOWN[] = "Shown", SEND[] = "Send";
 
 // By max_state_t: the rail, dot and chip colour, and the chip's word.
 static const unsigned STATE_COLOUR[] = {[MAX_STATE_NEEDS] = WAIT, [MAX_STATE_WORKING] = LAVENDER,
@@ -562,12 +570,13 @@ static bool next_row(const char **text, const ht_pro_font_t *f, int width, char 
     return true;
 }
 
-static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
+static max_hit_t *add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
 {
-    if (hits->n >= MAX_VIEW_HITS) return;
+    if (hits->n >= MAX_VIEW_HITS) return NULL;
     max_hit_t *h = &hits->hit[hits->n++];
     *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px};
     pod_copy_str(h->agent, sizeof h->agent, id);
+    return h;
 }
 
 // M2's mic glyph, MIC_W x MIC_H from (x, y): a capsule, the lower half of a ring under it and a stand.
@@ -1145,13 +1154,19 @@ static const button_t REPLY_BUTTON = {VOICE, REPLY_FILL, VOICE, 3}, CLARIFY_BUTT
 // A button whose touch box is (BUTTON_X, y), drawn 70 % of it in its middle: its rim round its fill, and its label
 // centred in it, after the mic glyph when `with_mic`.
 // Off, every colour is mixed DIM_PCT over the ground, and the caller adds no hit for it.
+// A button's shape at (x, y): its rim round its fill, every colour pct % over the ground.
+static void button_box(ht_scene_t *s, int x, int y, int w, int h, const button_t *b, unsigned pct)
+{
+    ht_pro_rect_aa(s, x, y, w, h, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
+    ht_pro_rect_aa(s, x + b->edge, y + b->edge, w - 2 * b->edge, h - 2 * b->edge, BUTTON_R - b->edge,
+                   ht_rgb(mix(b->fill, GROUND, pct)));
+}
+
 static void button(ht_scene_t *s, int y, const button_t *b, const char *label, bool with_mic, bool on)
 {
     const unsigned pct = on ? 100 : DIM_PCT, ink = mix(b->ink, GROUND, pct);
     const int dx = BUTTON_X + (BUTTON_W - BUTTON_DRAWN_W) / 2, dy = y + (BUTTON_H - BUTTON_DRAWN_H) / 2;
-    ht_pro_rect_aa(s, dx, dy, BUTTON_DRAWN_W, BUTTON_DRAWN_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
-    ht_pro_rect_aa(s, dx + b->edge, dy + b->edge, BUTTON_DRAWN_W - 2 * b->edge, BUTTON_DRAWN_H - 2 * b->edge,
-                   BUTTON_R - b->edge, ht_rgb(mix(b->fill, GROUND, pct)));
+    button_box(s, dx, dy, BUTTON_DRAWN_W, BUTTON_DRAWN_H, b, pct);
     const int ty = y + (BUTTON_H - BUTTON_FACE.height) / 2;
     if (!with_mic) {
         centred(s, BUTTON_X, BUTTON_W, ty, &BUTTON_FACE, ink, label);
@@ -1253,9 +1268,33 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
     if (end - scroll > 1) pod_fade(s, LETTER_X, bottom - LETTER_FADE, LETTER_W, LETTER_FADE, false, ground);
 }
 
+// Claude Code's usage-limit menu (#5326), as ph_need.c decides it: the row's choices down the letter's column, the one
+// picked as Reply, the rest as Clarify, each label in the button's face within 600 px, and Send in the right column. A
+// pick sends nothing; Send sends it, and reads Sending until the list answers. Off (no link, a send of any page out)
+// every one is dimmed and takes no tap; Send is, too, until a choice is picked. Their hits: the choices, then Send.
+static void menu(ht_scene_t *s, const pod_model_t *m, const ht_need_t *row, max_hits_t *hits)
+{
+    const ht_needs_t *n = &m->needs;
+    const bool on = m->linked && !n->sending[0];
+    const unsigned pct = on ? 100 : DIM_PCT;
+    for (int i = 0; i < row->opts; i++) {
+        const button_t *b = row->pick == i + 1 ? &REPLY_BUTTON : &CLARIFY_BUTTON;
+        const int y = CHOICE_Y + i * CHOICE_STEP;
+        button_box(s, CHOICE_X, y, CHOICE_W, CHOICE_H, b, pct);
+        centred(s, CHOICE_X + (CHOICE_W - CHOICE_LABEL_W) / 2, CHOICE_LABEL_W, y + (CHOICE_H - BUTTON_FACE.height) / 2,
+                &BUTTON_FACE, mix(b->ink, GROUND, pct), row->opt[i].label);
+        max_hit_t *h = on ? add_hit(hits, MAX_HIT_NEED_PICK, CHOICE_X, y, CHOICE_W, CHOICE_H, row->id) : NULL;
+        if (h) h->opt = (uint8_t)i;
+    }
+    const bool sending = n->sending_kind == HT_NEED_PICK && !strcmp(n->sending, row->id), send = on && row->pick;
+    button(s, REPLY_ALONE_Y, &REPLY_BUTTON, sending ? SENDING : SEND, false, send);
+    if (send) add_hit(hits, MAX_HIT_NEED_SEND, BUTTON_X, REPLY_ALONE_Y, BUTTON_W, BUTTON_H, row->id);
+}
+
 // The card on its page's row, as ph_need.c decides it: the pet, name and app; the card's line (max_feed_card_line: the
-// daemon's, or its Reply's Talk notice for 3 s, decision 10); the letter; the row's buttons, or where to answer it;
-// k/N; ✕. Its hits: ✕, the buttons that take a tap, then the text, or with no buttons the whole card. Returns the ms
+// daemon's, or its Reply's Talk notice for 3 s, decision 10); the letter; the row's buttons, a menu's choices and Send
+// (#5326), or where to answer it; k/N; ✕. Its hits: ✕, the choices and the buttons that take a tap, then the text, or
+// with no buttons the whole card. Returns the ms
 // until the pet's next beat or the notice's end.
 static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
@@ -1279,8 +1318,10 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
     const int lines = letter_layout(m, row, &text, laid);
     hits->letter_lines = (int16_t)lines;
-    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
-           lines, row->scroll);
+    // A menu's letter is its one line: the choices are under it.
+    const bool picks = row->act & HT_NEED_PICK;
+    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP,
+           picks ? HT_NEEDS_PITCH : line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid, lines, row->scroll);
     if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
 
     const char *who, *engine;
@@ -1304,8 +1345,9 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     const char *app = a && a->host[0] ? pod_host_name(a->host) : row->where[0] ? row->where : NULL;
     if (app && x < CARD_ROW_RIGHT) ht_pro_text(s, x, CARD_NAME_Y, CARD_ROW_RIGHT - x, &mx_sb_44, ht_rgb(DIM), app);
 
-    // Off with no link, or while a send of any page is on its way.
-    const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+    // Off with no link, or while a send of any page is on its way. A menu has Send alone.
+    const bool on = m->linked && !n->sending[0], voice = !picks && row->act & HT_NEED_VOICE,
+               clarify = !picks && row->act & HT_NEED_CLARIFY;
     const int reply_y = clarify ? REPLY_Y : REPLY_ALONE_Y;
     if (voice) button(s, reply_y, &REPLY_BUTTON, strcmp(n->again, row->id) ? REPLY : AGAIN, true, on);
     if (clarify) {
@@ -1327,9 +1369,10 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     }
 
     if (row->act) {
+        if (picks) menu(s, m, row, hits);
         if (voice && on) add_hit(hits, MAX_HIT_NEED_REPLY, BUTTON_X, reply_y, BUTTON_W, BUTTON_H, row->id);
         if (clarify && on) add_hit(hits, MAX_HIT_NEED_CLARIFY, BUTTON_X, CLARIFY_Y, BUTTON_W, BUTTON_H, row->id);
-        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_W, OPEN_H, row->id);
+        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_W, picks ? CHOICE_Y - OPEN_Y : OPEN_H, row->id);
     } else {
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_ALL_W, OPEN_ALL_H, row->id);
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_EDGE_X, OPEN_EDGE_Y, HT_WIDTH - OPEN_EDGE_X, OPEN_EDGE_H, row->id);

@@ -1,6 +1,7 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
 // logo and name, k/N beside ✕ (#5498), ✕, the daemon's line, the letter, then by the row Reply and Clarify, Reply
-// alone, where to answer it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
+// alone, a menu's choices and Send (#5326), where to answer it, or nothing. While its Reply records or sends: today's
+// listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
 
@@ -11,7 +12,10 @@
 #define C(rgb) ht_rgb(rgb)
 enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
        LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_GAP = 16,
-       BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40 };
+       BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
+       // A menu's letter: two lines, the quota line's most at the Pro's width (y 100..248, its cover to 266); its three
+       // choices under it at the letter's width; its line (no answer) between them and Send.
+       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569 };
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
@@ -52,17 +56,41 @@ static void x_mark(ht_scene_t *s)
     stroke(s, bx + hi, by + lo, bx + lo, by + hi, C(PH_INK));
 }
 
-// A button at x: its rim round its fill and the label; dimmed it is all mixed 40 % over the page's black and takes no tap.
+// A pill at x, y: its rim round its fill and the label in `face`; dimmed it is all mixed 40 % over the page's black.
+static void pill(ht_scene_t *s, int x, int y, int w, int h, const button_t *b, const ht_pro_font_t *face,
+                 const char *label, bool on)
+{
+    const unsigned pct = on ? 100 : DIM_PCT;
+    ht_pro_rect_aa(s, x, y, w, h, h / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
+    ht_pro_rect_aa(s, x + b->edge, y + b->edge, w - 2 * b->edge, h - 2 * b->edge, h / 2 - b->edge,
+                   C(ph_mix(b->fill, PH_AGENT_BG, pct)));
+    centre(s, x + w / 2, y + h / 2, face, ph_mix(b->ink, PH_AGENT_BG, pct), label);
+}
+// A button at x: a pill that, dimmed, takes no tap.
 static void button(pod_out_frame_t *f, int x, const button_t *b, const char *label, bool on, pod_action_t action,
                    const ht_needs_t *n)
 {
-    ht_scene_t *s = f->scene;
-    const unsigned pct = on ? 100 : DIM_PCT;
-    ht_pro_rect_aa(s, x, BTN_Y, BTN_W, BTN_H, BTN_H / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
-    ht_pro_rect_aa(s, x + b->edge, BTN_Y + b->edge, BTN_W - 2 * b->edge, BTN_H - 2 * b->edge, BTN_H / 2 - b->edge,
-                   C(ph_mix(b->fill, PH_AGENT_BG, pct)));
-    centre(s, x + BTN_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, ph_mix(b->ink, PH_AGENT_BG, pct), label);
+    pill(f->scene, x, BTN_Y, BTN_W, BTN_H, b, &ph_sb_32, label, on);
     if (on) pod_hit_add_id(f, x, BTN_Y, BTN_W, BTN_H, action, n->index, n->row[n->index].id);
+}
+
+// Claude Code's usage-limit menu (#5326): the row's choices down the card, the one picked green, and Send under them. A
+// label is in the Pro's line (ph_sb_26 within 600 px), which every label the daemon sends fits. A pick sends nothing;
+// Send sends it, and reads Sending until the list answers. While a send of any page is out or the link is down every
+// one is dimmed and takes no tap; Send is, too, until a choice is picked.
+static void menu(pod_out_frame_t *f, const pod_model_t *m, const ht_need_t *row)
+{
+    const ht_needs_t *n = &m->needs;
+    const bool on = m->linked && !n->sending[0];
+    for (int i = 0; i < row->opts; i++) {
+        char label[HT_NEED_LABEL + 4];
+        ph_fit(label, sizeof label, row->opt[i].label, &ph_sb_26, LINE_W);
+        const int y = CHOICE_Y + i * CHOICE_STEP;
+        pill(f->scene, LETTER_X, y, LETTER_W, CHOICE_H, row->pick == i + 1 ? &REPLY : &CLARIFY, &ph_sb_26, label, on);
+        if (on) pod_hit_add_id(f, LETTER_X, y, LETTER_W, CHOICE_H, POD_A_NEED_PICK, i, row->id);
+    }
+    const bool sending = n->sending_kind == HT_NEED_PICK && !strcmp(n->sending, row->id);
+    button(f, BTN_ALONE, &REPLY, sending ? "Sending" : "Send", on && row->pick, POD_A_NEED_SEND, n);
 }
 
 // The page's text and its lines: the whole text once its slot holds it (laid out the first time it is drawn: its
@@ -88,9 +116,11 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     const ht_need_t *row = ht_needs_page(n);
     m->needs_lines = 0;
     if (!row) return;
-    // The letter before all that sits within 18 px of it: its covers would paint over them.
-    const bool said = !strcmp(n->line_id, row->id);
-    const int top = said ? TOP + HT_NEEDS_PITCH : TOP, window = said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+    // The letter before all that sits within 18 px of it: its covers would paint over them. A menu's line goes over its
+    // Send, and its letter keeps its two lines.
+    const bool said = !strcmp(n->line_id, row->id), picks = row->act & HT_NEED_PICK;
+    const int top = said && !picks ? TOP + HT_NEEDS_PITCH : TOP;
+    const int window = picks ? MENU_WINDOW : said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
     const char *text;
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
@@ -100,7 +130,11 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     if (said) {
         char line[sizeof n->line + 4];
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
-        centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
+        centre(s, POD_W / 2, picks ? MENU_LINE_CY : TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
+    }
+    if (picks) {
+        menu(f, m, row);
+        return;
     }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
     if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);

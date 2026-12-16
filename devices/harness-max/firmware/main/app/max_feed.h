@@ -166,6 +166,10 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms);   // f
 // The card's taps, k/N, the letter's drag and Clarify (NEED_REPLY goes through max_feed_reply, TALK through
 // max_feed_talk_tap).
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out);
+// A menu row's choice (#5326), refused as max_feed_card_act refuses: picked, nothing sent. True: the glass changed.
+bool max_feed_card_pick(max_feed_t *f, const char *row, int opt, uint32_t now_ms);
+// Its Send went out (the next list answers it), or did not (the link too busy): nothing on its way, its pick kept.
+void max_feed_pick_sent(max_feed_t *f, const char *row, bool went);
 bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms);           // +1: finger left
 // `lines`: the letter's lines as last drawn; the window is the one the card's line leaves at now_ms.
 bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines, uint32_t now_ms);

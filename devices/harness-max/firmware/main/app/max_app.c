@@ -707,8 +707,31 @@ static void clarify(const char *agent, const char *row)
     not_sent();   // the buttons are back; the pill says why (#5475)
 }
 
-// The card's letter, ✕ and Clarify. Their effect goes after the unlock: the letter opens the row's agent on the
-// computer (a pane row's page on the Max too), Clarify asks it again.
+// A menu's Send (#5326): marked on its way under the lock that took the tap. A list that comes while the frame waits on
+// a busy link is not its answer: once it went, the next list is. One that did not go ends that mark, its Send on again
+// for the same pick, and says so.
+static void pick_send(const char *row, const char *key)
+{
+    const bool went = pro_cable_needs_pick(row, key);
+    lock();
+    max_feed_pick_sent(&s_feed, row, went);
+    unlock();
+    if (went) return;
+    xTaskNotifyGive(s_render);
+    not_sent();
+}
+
+// A menu's choice: picked on the glass, nothing sent.
+static void card_pick(const char *row, int opt)
+{
+    lock();
+    const bool picked = max_feed_card_pick(&s_feed, row, opt, now_ms());
+    unlock();
+    if (picked) xTaskNotifyGive(s_render);
+}
+
+// The card's letter, ✕, Clarify and a menu's Send. Their effect goes after the unlock: the letter opens the row's agent
+// on the computer (a pane row's page on the Max too), Clarify asks it again, Send sends the menu's pick.
 static void card_act(pod_action_t action, const char *row)
 {
     pod_out_t out;
@@ -720,6 +743,7 @@ static void card_act(pod_action_t action, const char *row)
     switch (out.fx) {
     case POD_FX_AGENT_OPEN: send_open(out.agent, out.row[0] ? out.row : NULL); break;   // a tap: never a swipe
     case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
+    case POD_FX_NEEDS_PICK: pick_send(out.row, out.agent); break;
     // ✕ has none (it sets aside: NEEDS_IGNORE is the Pro's ✕); Reply's voice is max_feed_reply's and its send Talk's;
     // the card picks no app.
     case POD_FX_NONE:
@@ -795,6 +819,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEED_ASIDE: card_act(POD_A_NEED_ASIDE, hit->agent); break;
     case MAX_HIT_NEED_CLARIFY: card_act(POD_A_NEED_CLARIFY, hit->agent); break;
     case MAX_HIT_NEED_REPLY: reply(hit->agent); break;
+    case MAX_HIT_NEED_PICK: card_pick(hit->agent, hit->opt); break;
+    case MAX_HIT_NEED_SEND: card_act(POD_A_NEED_SEND, hit->agent); break;
     case MAX_HIT_TOAST:
     case MAX_HIT_BELL:
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;

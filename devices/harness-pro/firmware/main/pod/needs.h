@@ -12,6 +12,9 @@
 #define HT_NEEDS_TEXT_BYTES 960     // the daemon's 959 B and the end
 #define HT_NEEDS_TEXT_LINES 48      // the lines of a whole text the letter keeps; past them it is cut
 #define HT_NEEDS_TEXT_RETRY_MS 1000u
+#define HT_NEEDS_PICK_MS 10000u     // a Send's wait for the list that answers it at once: a lost one frees it
+#define HT_NEED_OPTS 3              // a menu row's choices at most (cable.md: `opts`)
+#define HT_NEED_LABEL 42            // a choice's label: the daemon's 41 B and the end
 // A build that sets these sets them for every file it compiles, so that needs.c's ht_needs_scroll_end and the view agree.
 #ifndef HT_NEEDS_PITCH
 #define HT_NEEDS_PITCH 46            // a line of the letter
@@ -27,13 +30,22 @@ typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
 // BEHIND: in Notices only; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the
 // glass; ASIDE: and that screen was closed.
 typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht_need_state_t;
-enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2 };
+// PICK: act `m`, Claude Code's usage-limit menu (#5326), a pane row whose choices are picked here, then sent
+// (needs.pick).
+enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2, HT_NEED_PICK = 4 };
+// A choice's key, as its index in ht_need_keys, the words the wire names it by.
+typedef enum { HT_PICK_STOP, HT_PICK_WAIT, HT_PICK_UPGRADE, HT_PICK_KEYS } ht_pick_key_t;
+extern const char *const ht_need_keys[HT_PICK_KEYS];
+typedef struct { uint8_t key; char label[HT_NEED_LABEL]; } ht_need_opt_t;
 typedef struct { uint16_t at; uint8_t len; } ht_need_line_t;   // a line of a text: its offset and bytes (<= 127)
 typedef struct {
     char id[16], agent[48], name[40], engine[12], text[240], where[24];
     uint8_t act, kind, state;
     bool ring, take;
     uint16_t scroll;   // the text's offset in px, of its id as `state` is
+    ht_need_opt_t opt[HT_NEED_OPTS];   // with act PICK alone: its choices, `opts` of them, whole
+    uint8_t opts;
+    uint8_t pick;      // the choice picked on this dial: 1 + its index, 0 none; of its id and key across lists
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
@@ -44,11 +56,12 @@ typedef struct {
     char line_id[16], line[120];     // the row with a line over its text; until its page is left or the next press
     uint8_t sending_kind;
     bool by_itself;
+    bool sending_went;   // a pick's frame left (ht_needs_pick_sent): only a list after it answers it
 } ht_needs_t;
 // All but `connected` is what the screen waits for. voice: Talk is up.
 typedef struct { bool connected, updating, voice, finger; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
-// which must stay under 4,096 B.
+// which must stay under 4,608 B.
 typedef struct {
     char id[16], text[HT_NEEDS_TEXT_BYTES];   // id "": the slot is free
     ht_need_line_t line[HT_NEEDS_TEXT_LINES];
@@ -92,11 +105,20 @@ const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
 // does not hold: the band's N must match what a tap on it can open (Diego, 2026-12-08).
 int ht_needs_waiting(const ht_needs_t *, int *first);
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
-// has none and ends at its result or with its row: a recording and its upload have limits of their own.
+// has none and ends at its result or with its row: a recording and its upload have limits of their own. A pick (PICK)
+// has none, needs a choice picked, and ends at the first list after its frame went (ht_needs_pick_sent), which answers
+// it, with its row or after 10 s; that list clears the row's pick, and a later one the 10 s line.
 bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);
+// The row's choice `opt` (0..opts-1) picked, which sends nothing. False: no menu row with that choice, or a send of any
+// page is on its way.
+bool ht_needs_pick(ht_needs_t *, const char *id, int opt);
+// The pick of `id` on its way left the dial (`went`), or did not: a list that comes while its frame waits on a busy
+// link is not its answer, and keeps the pick and the mark. Not gone: nothing on its way, its pick kept. False: no such
+// pick on its way, or it was already said.
+bool ht_needs_pick_sent(ht_needs_t *, const char *id, bool went);
 // False: not of the send that is on its way. A Voice that failed with no line shows none: its own screen said why.
 bool ht_needs_result(ht_needs_t *, const char *id, const char *request, bool ok, const char *line);
-bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: the 80 s are over, and its row says so
+bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: a Clarify's 80 s or a pick's 10 s ended; its row says so
 void ht_needs_forget(ht_needs_t *);
 
 // The ids to hold: the page's row and the next row (none past the last), each only a card, and none unless `shown`

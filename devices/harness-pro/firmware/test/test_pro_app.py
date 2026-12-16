@@ -188,6 +188,20 @@ bool pro_cable_needs_ignore(const char *id) {
     IG.n++;
     return !UNSENT;
 }
+// needs.pick: the menu's Sends in order (#5326).
+// during: a list the daemon sends while the frame waits on the busy link (review L1), fed before the send returns.
+static struct { int n; char id[8][16], key[8][8]; const ht_need_t *during; } PK;
+void pro_app_needs(const ht_need_t *rows, int count, int total);
+bool pro_cable_needs_pick(const char *id, const char *key) {
+    CHECK(LOCK_DEPTH == 0);
+    if (PK.n < 8) {
+        snprintf(PK.id[PK.n], sizeof PK.id[0], "%s", id);
+        snprintf(PK.key[PK.n], sizeof PK.key[0], "%s", key);
+    }
+    PK.n++;
+    if (PK.during) pro_app_needs(PK.during, 1, 1);
+    return !UNSENT;
+}
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
 // task against the touch task).
 static struct { int n; bool fail, answer; char id[16], request[24]; } CL;
@@ -3901,6 +3915,61 @@ static void x_sends_ignore(void) {
     CHECK(LOCK_DEPTH == 0 && IG.n == 1 && !pod_ui_card_up(&U) && U.model.needs.count == 1 && !strcmp(cur(), "a1"));
 }
 
+// Claude Code's usage-limit menu (#5326): a choice's tap sends nothing; Send sends needs.pick once, after the unlock, for
+// the row and the key picked, and the list that answers it frees Send. One that did not go says "Not sent", leaves
+// nothing on its way and keeps the pick.
+static bool not_sent(void);
+static void menu_send_perform(void) {
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    card_c1();
+    ht_need_t u = need_row("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true, false);
+    for (int i = 0; i < 3; i++) {
+        u.opt[i].key = (uint8_t)i;
+        snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
+    }
+    u.opts = 3;
+    pro_app_needs(&u, 1, 1);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "u1"));
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    memset(&PK, 0, sizeof PK);
+    tap(POD_A_NEED_PICK, 1);
+    render();
+    CHECK(LOCK_DEPTH == 0 && PK.n == 0 && U.model.needs.row[0].pick == 2 && !U.model.needs.sending[0]);
+    tap(POD_A_NEED_SEND, 0);
+    CHECK(LOCK_DEPTH == 0 && PK.n == 1 && !strcmp(PK.id[0], "u1") && !strcmp(PK.key[0], "wait"));
+    CHECK(!strcmp(U.model.needs.sending, "u1") && !U.notice_on);
+    pro_app_needs(&u, 1, 1);   // the daemon's answer
+    CHECK(LOCK_DEPTH == 0 && !U.model.needs.sending[0] && pod_ui_card_up(&U));
+    render();
+    tap(POD_A_NEED_PICK, 2);
+    render();
+    UNSENT = true;
+    tap(POD_A_NEED_SEND, 0);
+    UNSENT = false;
+    CHECK(PK.n == 2 && !strcmp(PK.key[1], "upgrade") && !U.model.needs.sending[0] && U.model.needs.row[0].pick == 3);
+    CHECK(not_sent());
+    // Review L1, in this order: marked, a list comes while the frame waits on the busy link, the send fails. The list
+    // was not its answer: the pick stays, Send is on again, and the pill says Not sent.
+    now += 4000;
+    render();
+    PK.during = &u;
+    UNSENT = true;
+    tap(POD_A_NEED_SEND, 0);
+    UNSENT = false;
+    PK.during = NULL;
+    CHECK(LOCK_DEPTH == 0 && PK.n == 3 && !U.model.needs.sending[0] && U.model.needs.row[0].pick == 3 && not_sent());
+    // Sent, with the same list during the send: Sending stays until the list after it.
+    now += 4000;
+    render();
+    PK.during = &u;
+    tap(POD_A_NEED_SEND, 0);
+    PK.during = NULL;
+    CHECK(PK.n == 4 && !strcmp(U.model.needs.sending, "u1") && U.model.needs.row[0].pick == 3);
+    pro_app_needs(&u, 1, 1);
+    CHECK(!U.model.needs.sending[0] && !U.model.needs.row[0].pick);
+}
+
 // Clarify: one clarify a press, each with a fresh 18 B "c-" request, then Sending; a send that does not go marks nothing.
 static void clarify_perform(void) {
     card_c1();
@@ -4270,6 +4339,7 @@ int main(int argc, char **argv) {
         {"toast_clips_a_name_it_cannot_draw", toast_clips_a_name_it_cannot_draw},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer}, {"x_sends_ignore", x_sends_ignore},
+        {"menu_send_perform", menu_send_perform},
         {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
         {"reply_unheard_over_a_gap_tick", reply_unheard_over_a_gap_tick},
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},

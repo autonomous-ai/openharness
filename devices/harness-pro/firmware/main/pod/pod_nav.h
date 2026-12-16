@@ -85,6 +85,8 @@ typedef enum {
     POD_A_NEED_IGNORE,  // the Pro's card's ✕: clears the page's row where the daemon takes needs.ignore (#5179)
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
     POD_A_NEED_OPEN,    // the letter or the name
+    POD_A_NEED_PICK,    // a choice of a menu row (#5326): arg its index; it sends nothing (pod_card_pick)
+    POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
     POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
@@ -94,10 +96,12 @@ typedef enum {
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
-               POD_FX_NEEDS_IGNORE   // needs.ignore: row names the row; agent is empty, the send names none
+               POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
+               POD_FX_NEEDS_PICK     // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's and NEEDS_IGNORE's row; empty for every other effect.
-// swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every other effect.
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; empty for every
+// other effect. swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every
+// other effect.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);

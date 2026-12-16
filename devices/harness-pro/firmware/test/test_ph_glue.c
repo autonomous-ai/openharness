@@ -3090,6 +3090,46 @@ static void clarify_tap(void) {
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0] && !U.nav.card.replying);
 }
 
+// Claude Code's usage-limit menu (#5326), clicked through as a person does: a tap on a choice sends nothing and lights
+// Send; a tap on Send sends that row's key; a second tap while it is on its way sends nothing; the next list frees it.
+static void menu_pick_then_send(void) {
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    needs_fresh();
+    ht_need_t u = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    for (int i = 0; i < 3; i++) {
+        u.opt[i].key = (uint8_t)i;
+        snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
+    }
+    u.opts = 3;
+    to_agent(0, 0);
+    feed(1, &u, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(!find(POD_A_NEED_SEND) && find(POD_A_NEED_PICK));
+    pod_hit_t wait = {0};
+    for (int i = 0; i < U.frame.hit_count; i++)
+        if (U.frame.hits[i].action == POD_A_NEED_PICK && U.frame.hits[i].arg == 1) wait = U.frame.hits[i];
+    CHECK(wait.w > 0);
+    CHECK(tap_hit(&wait, 2000).fx == POD_FX_NONE && U.model.needs.row[0].pick == 2 && !U.model.needs.sending[0]);
+    render(2200);
+    pod_out_t o = tap_on(POD_A_NEED_SEND, 2300);
+    CHECK(o.fx == POD_FX_NEEDS_PICK && !strcmp(o.row, "u1") && !strcmp(o.agent, "wait"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(U.model.needs.sending, "u1"));
+    // The frame drawn before it still has Send under the finger: a second tap sends nothing. Drawn again, it has none.
+    CHECK(tap_on(POD_A_NEED_SEND, 2500).fx == POD_FX_NONE);
+    render(2600);
+    CHECK(!find(POD_A_NEED_SEND) && !find(POD_A_NEED_PICK));
+    // A list while its frame waits on the link is not its answer; once it went, the daemon's next list is: the row says
+    // what came of it, and its choices take a tap again.
+    feed(1, &u, 2650);
+    CHECK(!strcmp(U.model.needs.sending, "u1") && U.model.needs.row[0].pick == 2);
+    pod_ui_pick_sent(&U, "u1", true);
+    snprintf(u.text, sizeof u.text, "Upgrade on your computer.");
+    feed(1, &u, 2700);
+    render(2800);
+    CHECK(!U.model.needs.sending[0] && find(POD_A_NEED_PICK) && !find(POD_A_NEED_SEND) && pod_ui_card_up(&U));
+}
+
 static void dim_presses_nothing(void) {
     card_short();
     CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
@@ -4499,6 +4539,7 @@ int main(void) {
     notices_row_opens_page();
     reply_tap();
     clarify_tap();
+    menu_pick_then_send();
     dim_presses_nothing();
     link_down_drops_the_contact();
     link_down_closes_the_card();

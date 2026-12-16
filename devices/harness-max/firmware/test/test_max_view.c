@@ -2714,6 +2714,137 @@ static void test_card_tap_to_open(void)
     check_card_hit(2, MAX_HIT_NEED_OPEN, 1780, 136, 140, 304, "n4");
 }
 
+// Claude Code's usage-limit menu (#5326), as the daemon words it (cli limitMenu.ts): its line, its three choices.
+#define CHOICE_X 340
+#define CHOICE_Y 224
+#define CHOICE_W 680
+#define CHOICE_H 72
+#define CHOICE_STEP 84
+static void menu_row(const char *text, const char *wait_label)
+{
+    R[0] = row_of("u1", "u1a", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "", text);
+    const char *const labels[] = {"Stop and wait", wait_label, "Upgrade"};
+    for (int i = 0; i < 3; i++) {
+        R[0].opt[i].key = (uint8_t)i;
+        pod_copy_str(R[0].opt[i].label, sizeof R[0].opt[i].label, labels[i]);
+    }
+    R[0].opts = 3;
+}
+
+// A choice's shape at (CHOICE_X, y) as check_button's, its label in SemiBold 28 centred in it.
+static void check_choice(int i, unsigned rim, unsigned fill, int edge, unsigned ink, bool on)
+{
+    if (!on) {
+        rim = dim40(rim);
+        fill = dim40(fill);
+        ink = dim40(ink);
+    }
+    const int y = CHOICE_Y + i * CHOICE_STEP;
+    const ht_run_t *r = find_rect(CHOICE_X, y, CHOICE_W, CHOICE_H);
+    const ht_run_t *f = find_rect(CHOICE_X + edge, y + edge, CHOICE_W - 2 * edge, CHOICE_H - 2 * edge);
+    CHECK(r != NULL && r->radius == BTN_R && r->fg == ht_rgb(rim));
+    CHECK(f != NULL && f->radius == BTN_R - edge && f->fg == ht_rgb(fill) && index_of(r) < index_of(f));
+    const char *label = R[0].opt[i].label;
+    const int tw = ht_pro_width(&BTN_FONT, label);
+    const ht_run_t *t = text_at(&BTN_FONT, label, CHOICE_X + 40 + (600 - tw) / 2, y + (CHOICE_H - BTN_FONT.height) / 2);
+    CHECK(t != NULL && t->fg == ht_rgb(ink) && t->w == tw);
+}
+
+// The menu's card: its line, the choices down the letter's column, Send alone in the right column, dimmed until a
+// choice is picked. Their hits: ✕, the choices (each with its index), Send once on, then the letter above the choices.
+static void test_card_menu(void)
+{
+    fresh();
+    menu_row("Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM", "Wait, then continue at Dec 17 12:50 PM");
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL && hits.letter_lines == 1);
+    for (int i = 0; i < 3; i++) check_choice(i, RIM, CARD, 2, INK, true);
+    check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Send", false, false);
+    CHECK(text_run(&BTN_FONT, "Reply") == NULL && text_run(&BTN_FONT, "Clarify") == NULL && !text_run(&mx_rg_30, TAP));
+    CHECK(hits.n == 5);
+    check_card_hit(0, MAX_HIT_NEED_ASIDE, ASIDE_X, 0, 1920 - ASIDE_X, ASIDE_H, "u1");
+    for (int i = 0; i < 3; i++) {
+        check_card_hit(1 + i, MAX_HIT_NEED_PICK, CHOICE_X, CHOICE_Y + i * CHOICE_STEP, CHOICE_W, CHOICE_H, "u1");
+        CHECK(hits.hit[1 + i].opt == i);
+    }
+    check_card_hit(4, MAX_HIT_NEED_OPEN, 330, OPEN_TOP, 1090, CHOICE_Y - OPEN_TOP, "u1");
+    CHECK(max_view_hit(&hits, 600, 150)->kind == MAX_HIT_NEED_OPEN);
+    CHECK(max_view_hit(&hits, 600, 330)->kind == MAX_HIT_NEED_PICK && max_view_hit(&hits, 600, 330)->opt == 1);
+    CHECK(max_view_hit(&hits, 1500, 260) == NULL);   // Send takes no tap until a pick
+
+    // Wait picked: it as Reply, Send on.
+    CHECK(ht_needs_pick(&m.needs, "u1", 1));
+    draw_card(NOW);
+    check_choice(0, RIM, CARD, 2, INK, true);
+    check_choice(1, VOICE, REPLY_FILL, 3, VOICE, true);
+    check_choice(2, RIM, CARD, 2, INK, true);
+    check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Send", false, true);
+    CHECK(hits.n == 6);
+    check_card_hit(4, MAX_HIT_NEED_SEND, BTN_X, REPLY_ALONE_TOP, BTN_W, 120, "u1");
+    CHECK(max_view_hit(&hits, 1500, 260)->kind == MAX_HIT_NEED_SEND);
+
+    // On its way: Sending, every one dimmed, no choice or Send hit.
+    CHECK(ht_needs_send(&m.needs, "u1", HT_NEED_PICK, "", 2000));
+    draw_card(NOW);
+    check_choice(1, VOICE, REPLY_FILL, 3, VOICE, false);
+    check_choice(2, RIM, CARD, 2, INK, false);
+    check_button(REPLY_ALONE_TOP, VOICE, REPLY_FILL, 3, VOICE, "Sending", false, false);
+    CHECK(text_run(&BTN_FONT, "Send") == NULL && hits.n == 2 && hits.hit[1].kind == MAX_HIT_NEED_OPEN);
+
+    // The answer, after its frame went, words the row; the pick is gone. Unlinked: dimmed, no choice hit.
+    CHECK(ht_needs_pick_sent(&m.needs, "u1", true));
+    menu_row("Not sent: the menu closed on your computer.", "Wait, then continue at Dec 17 12:50 PM");
+    pod_model_needs(&m, R, 1, 1, 3000);
+    CHECK(!m.needs.sending[0] && m.needs.row[0].pick == 0);
+    draw_card(NOW);
+    CHECK(text_at(&L_FONT, R[0].text, 340, L_TOP + lead()) != NULL && hits.letter_lines == 1 && hits.n == 5);
+    pod_model_link(&m, false);
+    draw_card(NOW);
+    check_choice(0, RIM, CARD, 2, INK, false);
+    CHECK(hits.n == 2 && hits.hit[1].kind == MAX_HIT_NEED_OPEN);
+}
+
+// Every line and choice the daemon words for the menu (limitMenu.ts, quotaStop.ts: each reset time it can name) fits:
+// a choice in SemiBold 28 within the Pro's 600 px line, a line on the letter's one line, and Send and Sending in the
+// drawn button.
+static void test_card_menu_copy_fits(void)
+{
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *const times[] = {"12:58 PM", "10:00 AM", "23:58", "8:00 AM"};
+    char when[64][24];
+    int nwhen = 0;
+    for (int t = 0; t < 4; t++) {
+        snprintf(when[nwhen++], sizeof when[0], "%s", times[t]);
+        for (int d = 0; d < 7; d++) snprintf(when[nwhen++], sizeof when[0], "%s %s", days[d], times[t]);
+    }
+    for (int mo = 0; mo < 12; mo++) snprintf(when[nwhen++], sizeof when[0], "%s 28 12:58 PM", months[mo]);
+    int widest = 0, widest_line = 0;
+    char label[64], line[96];
+    for (int i = 0; i < nwhen + 4; i++) {
+        if (i < nwhen) snprintf(label, sizeof label, "Wait, then continue at %s", when[i]);
+        else snprintf(label, sizeof label, "%s", (const char *[]){"Stop and wait", "Wait, then continue", "Upgrade", "Upgrade"}[i - nwhen]);
+        const int w = ht_pro_width(&BTN_FONT, label);
+        CHECK(strlen(label) <= 41 && w <= 600);
+        if (w > widest) widest = w;
+        if (i < nwhen) snprintf(line, sizeof line, "Usage limit reached \xc2\xb7 Resets %s", when[i]);
+        else snprintf(line, sizeof line, "%s", (const char *[]){"Usage limit reached", "Upgrade on your computer.",
+                                                                 "Not sent: the menu closed on your computer.",
+                                                                 "No answer. Check your computer."}[i - nwhen]);
+        fresh();
+        menu_row(line, label);
+        card_screen(1, 1, 0);
+        draw_card(NOW);
+        CHECK(hits.letter_lines == 1);
+        const int lw = ht_pro_width(&L_FONT, line);
+        if (lw > widest_line) widest_line = lw;
+    }
+    CHECK(ht_pro_width(&BTN_FONT, "Send") <= BTN_DRAWN_W - 40 && ht_pro_width(&BTN_FONT, "Sending") <= BTN_DRAWN_W - 40);
+    printf("menu copy: widest label %d px of 600 (mx_sb_28), widest line %d px of the letter's %d (mx_rg_36)\n", widest,
+           widest_line, L_W);
+}
+
 static void test_card_proceeding(void)
 {
     fresh();
@@ -4407,6 +4538,8 @@ int main(int argc, char **argv)
     test_card_reply_alone();
     test_card_answer_in();
     test_card_tap_to_open();
+    test_card_menu();
+    test_card_menu_copy_fits();
     test_card_proceeding();
     test_card_total();
     test_card_line();
