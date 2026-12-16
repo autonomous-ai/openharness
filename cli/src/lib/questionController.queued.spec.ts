@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { screen } from '../engines/codex/screen.js'
 import type { PaneAsk, QuestionView, QueuedReading } from '../engines/facets/screen.js'
+import { stripAnsi } from '../engines/kit/questionPane.js'
+import type { QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
-import { QuestionWatcher, dialogRequestId, queuedRequestId, questionRequestId, sameTitle, type HookQuestion, type QuestionWatcherDeps } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, dialogRequestId, queuedRequestId, questionRequestId, sameTitle,
+  type AskQuestionDeps, type HookQuestion, type QuestionAnswerPayload, type QuestionWatcherDeps, type QueuedQuestion } from './questionController.js'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
@@ -325,5 +329,358 @@ describe('a question queued while the turn goes on (#5520)', () => {
     const codex = files.hookServer.split('\n').filter((line) => line.includes('\'codex\''))
     expect(codex).toHaveLength(1)
     expect(codex[0]).toContain('body.engine === \'codex\'')
+  })
+})
+
+// The drive (#5520): an answer from the dial to a queued question is typed only from the queued line with its own hint,
+// and only into the view that key opened: the hint's key, the option's digit, and the footer's main-prompt key when the
+// engine leaves its view open on the next question. Never Esc, never Enter. Each pane is a real capture
+// (engines/codex/__fixtures__), read by the engine's own reader.
+describe('the drive types only behind the queued line (#5520)', () => {
+  const Q1: HookQuestion = { question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] }
+  const Q2: HookQuestion = { question: 'Ship it today?', options: ['Yes', 'No'] }
+  const A = queuedRequestId('s1', 'c1', 0)
+  const B = queuedRequestId('s1', 'c1', 1)
+  const held = (requestId: string, asked: HookQuestion, index = 0): QueuedQuestion => ({ requestId, callId: 'c1', index, ...asked })
+  const MAC = '0.175.0-100x30'
+  const fixture = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/async-question-${name}.txt`, import.meta.url), 'utf8')
+  const readPane = (_session: RegisteredSession, capture: string): PaneAsk => {
+    const reading = screen.inspect(capture)
+    return { question: reading.question, dialog: reading.dialog, queued: reading.queued }
+  }
+  const ON_COMPUTER = { ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' }
+  const STUCK = { ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' }
+  const BUSY = { ok: false, error: 'ANSWER_BUSY', detail: expect.any(String) }
+  const KEYS_FAILED = { ok: false, error: 'ANSWER_FAILED', detail: 'The answer could not be typed into the agent\'s terminal.' }
+  const STALE = { ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' }
+  const CODES = 'submitted|view_left_open|no_line|queued_message|no_key|view_open|not_opened|wrong_title|not_an_option|stuck|keys_failed|busy'
+  const KEY = String.raw`(?:S-Left|S-Right|[1-9])`
+  const LOG = new RegExp(String.raw`^\[question\] s1 queued answer · (?:${CODES}) · keys (?:none|${KEY}(?:,${KEY})*) \(req=qu_[0-9a-f]{8}\)$`)
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const WORDS = new RegExp(`(?<!\\w)(?:${[Q1, Q2].flatMap((q) => [q.question, ...q.options]).map(escaped).join('|')})(?!\\w)`)
+
+  /** Every key any case sent, through the engine's port or straight to the terminal, and every line logged. */
+  const sent: string[] = []
+  const logged: string[] = []
+  afterEach(() => {
+    // Never Esc, never Enter: only the hint's key, the main-prompt key and one digit of the question's own options.
+    expect(sent.filter((key) => !new RegExp(`^${KEY}$`).test(key))).toEqual([])
+    for (const line of logged.filter((text) => text.includes(' queued answer '))) expect(line).toMatch(LOG)
+    expect(logged.join('\n')).not.toMatch(WORDS)
+    sent.length = 0
+    logged.length = 0
+  })
+
+  interface Run {
+    /** The capture the pane shows first: its name under engines/codex/__fixtures__ less `async-question-` and the version. */
+    start: string
+    version?: string
+    /** Per pane, the pane each key leaves; a list is shown one capture each, its last kept. */
+    moves?: Record<string, Record<string, string | string[]>>
+    /** Panes made from a capture, by name, in place of a fixture. */
+    panes?: Record<string, string>
+    held?: QueuedQuestion
+    /** The port's failure for a key: `refused`, nothing typed; `uncertain`, typed before the worker failed. */
+    fails?: Record<string, QuestionStepFailure>
+    /** Every capture waits for this. */
+    gate?: Promise<void>
+    deps?: Partial<AskQuestionDeps>
+  }
+
+  /** A Codex agent whose pane follows [run]'s script, and a controller answering it through its port. */
+  const driving = (run: Run) => {
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logged.push(args.join(' ')) })
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { logged.push(args.join(' ')) })
+    const session = { agentId: 'a1', sessionId: 's1', engine: 'codex', active: true } as RegisteredSession
+    const keys: string[] = []
+    const captures: string[] = []
+    const state = { held: run.held }
+    let current = run.start
+    let upcoming: string[] = [run.start]
+    let failure: QuestionStepFailure | undefined
+    const queuedAnswered = vi.fn()
+    const controller = new AskQuestionController({
+      getSession: () => session,
+      questionControlFor: () => ({
+        // As the engine's control turns a step into keys: a press into its key, a select into its digit.
+        apply: async (step) => {
+          const key = step.kind === 'press' ? step.key : step.kind === 'select' ? step.row.number : step.kind
+          failure = run.fails?.[key]
+          if (failure === 'refused') return false
+          keys.push(key)
+          sent.push(key)
+          const next = run.moves?.[current]?.[key]
+          if (next !== undefined) upcoming = [next].flat()
+          return !failure
+        },
+        failure: () => failure,
+      }),
+      readQuestion: () => null,
+      readPane,
+      capture: async () => {
+        await run.gate
+        current = upcoming.length > 1 ? upcoming.shift()! : upcoming[0]
+        captures.push(current)
+        return run.panes?.[current] ?? fixture(`${current}-${run.version ?? MAC}`)
+      },
+      sendText: async (_target, text) => { sent.push(text); return true },
+      sendKey: async (_target, key) => { sent.push(key); return true },
+      acquireControl: () => () => {},
+      queuedQuestion: (sessionId, requestId) => sessionId === 's1' && requestId === state.held?.requestId ? state.held : undefined,
+      queuedAnswered,
+      wait: async () => {},
+      ...run.deps,
+    })
+    const answer = (value: string, over: QuestionAnswerPayload = {}) => controller.answer({
+      requestId: state.held?.requestId ?? A, agentId: 'a1', answers: { [state.held?.question ?? Q1.question]: value }, ...over })
+    const codes = () => logged.flatMap((line) => / queued answer · (\w+) · /.exec(line)?.[1] ?? [])
+    return { controller, keys, captures, state, queuedAnswered, answer, codes }
+  }
+
+  const ONE = { queued: { 'S-Left': 'opened' }, opened: { '2': 'answered' } }
+  const plain = (name: string) => stripAnsi(fixture(name))
+
+  it('one question: the hint\'s key, the option\'s digit, done when its title waits under Messages', async () => {
+    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.captures).toEqual(['queued', 'opened', 'answered'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+    expect(logged).toEqual([`[question] s1 queued answer · submitted · keys S-Left,2 (req=${A})`])
+  })
+
+  it('a reviewed answer, as the dial sends it, carries the question as it was announced', async () => {
+    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1) })
+    const expectedQuestions = [{ key: Q1.question, q: Q1.question, options: Q1.options, multi: false }]
+    expect(await t.answer('SQLite', { expectedQuestions })).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+  })
+
+  it.each([
+    ['with no queued line', 'turn-ended', 'no_line'],
+    ['behind a queued message', 'queued-message', 'queued_message'],
+    ['into a view it did not open', 'opened', 'view_open'],
+    ['for a key Harness cannot name', 'remapped-queued', 'no_key'],
+  ])('types nothing %s', async (_name, start, code) => {
+    const t = driving({ start, held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
+    expect(t.keys).toEqual([])
+    expect(t.codes()).toEqual([code])
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+  })
+
+  it('types nothing under a stopping question or a dialog, the queued line there or not', async () => {
+    const LINE: QueuedReading = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }
+    const drink: QuestionView = { kind: 'question', question: 'Which drink?', multi: false, typeRow: null,
+      rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
+    for (const shown of [{ question: drink, dialog: null, queued: LINE }, { question: null, dialog: 'trust' as const, queued: LINE }]) {
+      const t = driving({ start: 'queued', held: held(A, Q1), deps: { readPane: () => shown } })
+      expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
+      expect(t.keys).toEqual([])
+    }
+  })
+
+  it('types nothing on a pane it cannot read', async () => {
+    for (const deps of [{ capture: async () => null }, { readPane: () => { throw new Error('unreadable') } }, { readPane: undefined }] as Array<Partial<AskQuestionDeps>>) {
+      const t = driving({ start: 'queued', held: held(A, Q1), deps })
+      expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
+      expect(t.keys).toEqual([])
+    }
+    expect(logged.length).toBe(3)
+    expect(logged.every((line) => line.includes(' no_line '))).toBe(true)
+  })
+
+  it('types nothing for an id no longer held', async () => {
+    const t = driving({ start: 'queued' })
+    expect(await t.answer('SQLite', { requestId: A })).toEqual(STALE)
+    expect(t.keys).toEqual([])
+    expect(t.captures).toEqual([])
+    // Nor where the watcher's queued questions are not given.
+    const u = driving({ start: 'queued', held: held(A, Q1), deps: { queuedQuestion: undefined } })
+    expect(await u.answer('SQLite')).toEqual(STALE)
+    expect(u.captures).toEqual([])
+  })
+
+  it('an answer that is not exactly one of its own options types nothing', async () => {
+    const reviewed = (options: string[], q = Q1.question) => ({ expectedQuestions: [{ key: q, q, options, multi: false }] })
+    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1) })
+    for (const value of ['sqlite', 'Other', 'SQLite ', '2']) expect(await t.answer(value)).toEqual(ON_COMPUTER)
+    expect(await t.answer('SQLite', { answers: { [Q1.question]: 'SQLite', [Q2.question]: 'Yes' } })).toEqual(ON_COMPUTER)
+    expect(await t.answer('SQLite', reviewed(['Postgres', 'SQLite']))).toEqual(ON_COMPUTER)
+    expect(await t.answer('SQLite', { answers: { 'Which database?': 'SQLite' }, ...reviewed(Q1.options, 'Which database?') })).toEqual(ON_COMPUTER)
+    expect(await t.answer('SQLite', { expectedQuestions: [...reviewed(Q1.options).expectedQuestions, ...reviewed(Q2.options, Q2.question).expectedQuestions] })).toEqual(ON_COMPUTER)
+    // A text answer is never typed into it, though a client says it takes one.
+    expect(await t.answer('SQLite', { expectedQuestions: [{ ...reviewed(Q1.options).expectedQuestions[0], canText: true }], freeTextKeys: [Q1.question] })).toEqual(ON_COMPUTER)
+    expect(t.keys).toEqual([])
+    expect(t.captures).toEqual([])
+    expect(t.codes()).toEqual(Array(9).fill('not_an_option'))
+  })
+
+  it.each([
+    ['another question\'s title', held(B, Q2, 1), 'Yes', {}],
+    ['its title with other options', held(A, { question: Q1.question, options: ['Postgres', 'SQLite'] }), 'SQLite', {}],
+    // Review Focus 3: a title the pane cut is another question's.
+    ['its title cut', held(A, Q1), 'SQLite', { opened: plain(`opened-${MAC}`).replace(`  ${Q1.question}`, '  Which database should I…') }],
+  ])('a wrong title (%s): closes the view it opened with the main-prompt key, types nothing else', async (_name, asked, value, panes) => {
+    const t = driving({ start: 'queued', moves: { queued: { 'S-Left': 'opened' }, opened: { 'S-Right': 'queued' } }, held: asked, panes })
+    expect(await t.answer(value)).toEqual(ON_COMPUTER)
+    expect(t.keys).toEqual(['S-Left', 'S-Right'])
+    expect(t.codes()).toEqual(['wrong_title'])
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+  })
+
+  it('a wrong view with no main-prompt key is left as it is, and nothing more is typed', async () => {
+    // `2 of 2`'s footer has `prev question`, never a main-prompt key (Review Focus 1).
+    const t = driving({ start: 'queued', moves: { queued: { 'S-Left': 'opened-2-of-2' } }, held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
+    expect(t.keys).toEqual(['S-Left'])
+    expect(t.codes()).toEqual(['wrong_title'])
+  })
+
+  it('a key that opens nothing types nothing more', async () => {
+    const t = driving({ start: 'queued', held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual(ON_COMPUTER)
+    expect(t.keys).toEqual(['S-Left'])
+    expect(t.codes()).toEqual(['not_opened'])
+  })
+
+  it('no title under Messages within two more reads is STUCK', async () => {
+    const t = driving({ start: 'queued', moves: { queued: { 'S-Left': 'opened' }, opened: { '2': 'opened' } }, held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.captures).toEqual(['queued', 'opened', 'opened', 'opened', 'opened'])
+    expect(t.codes()).toEqual(['stuck'])
+    expect(t.queuedAnswered).not.toHaveBeenCalled()
+  })
+
+  // Review Focus 2: moving between the questions keeps the view's count, so the person's own move is no answer.
+  it('a view moved to the next question with its count kept is no answer', async () => {
+    const t = driving({ start: 'queued-two-in-one-call', held: held(A, Q1),
+      moves: { 'queued-two-in-one-call': { 'S-Left': 'opened-1-of-2' }, 'opened-1-of-2': { '2': 'opened-2-of-2' } } })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+    expect(t.keys).toEqual(['S-Left', '2'])
+  })
+
+  it('a view the person closed, the queued line back, is no answer', async () => {
+    const t = driving({ start: 'queued', moves: { queued: { 'S-Left': 'opened' }, opened: { '2': 'queued' } }, held: held(A, Q1) })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+  })
+
+  const TWO = {
+    'queued-two-in-one-call': { 'S-Left': 'opened-1-of-2' },
+    'opened-1-of-2': { '2': 'answered-first-view-left-on-second' },
+    'answered-first-view-left-on-second': { 'S-Right': 'back-to-queued-line' },
+    'back-to-queued-line': { 'S-Left': 'opened-second' },
+    'opened-second': { '1': 'answered-both-in-order' },
+  }
+
+  it.each([[MAC, true], ['0.174.0-100x30', true], ['0.175.0-windows-100x30', false]])(
+    'two from one call (%s): the main-prompt key after the first, back at the queued line, the second from there', async (version, second) => {
+      const t = driving({ version, start: 'queued-two-in-one-call', moves: TWO, held: held(A, Q1) })
+      expect(await t.answer('SQLite')).toEqual({ ok: true })
+      expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+      expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+      expect(t.codes()).toEqual(['submitted'])
+      if (!second) return
+      // The watcher holds the next once the drive's answer took the first.
+      t.state.held = held(B, Q2, 1)
+      t.keys.length = 0
+      expect(await t.answer('Yes')).toEqual({ ok: true })
+      expect(t.keys).toEqual(['S-Left', '1'])
+      expect(t.queuedAnswered).toHaveBeenLastCalledWith('s1', B)
+      expect(t.codes()).toEqual(['submitted', 'submitted'])
+    })
+
+  // 0.174.0 on Windows sent the first of two to the model at once: no title waits under Messages, and the view, left on
+  // the other question, lost its `1 of 2`. What the main-prompt key shows there was not captured: the lone queued line of
+  // that version stands for it.
+  it('an answer the engine sends at once: its title left the view and the view\'s count fell', async () => {
+    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued-two-in-one-call', held: held(A, Q1), moves: {
+      'queued-two-in-one-call': { 'S-Left': 'opened-1-of-2' },
+      'opened-1-of-2': { '2': 'answered-first-delivered-view-on-second' },
+      'answered-first-delivered-view-on-second': { 'S-Right': 'queued' },
+    } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+    expect(t.codes()).toEqual(['submitted'])
+  })
+
+  // The last question sent to the model at once: the engine closes its view and nothing of the block is left. Made from
+  // the capture above, its block taken off.
+  const delivered = fixture('answered-first-delivered-view-on-second-0.174.0-windows-100x30').split('\n')
+  const SENT_LAST = delivered.slice(0, delivered.findIndex((line) => line.includes('Queued follow-up inputs'))).join('\n')
+
+  it('the last answer sent at once: the view closed, read so twice, and nothing more is pressed', async () => {
+    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1), panes: { closed: SENT_LAST },
+      moves: { queued: { 'S-Left': 'opened' }, opened: { '2': 'closed' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.captures).toEqual(['queued', 'opened', 'closed', 'closed'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+  })
+
+  it('a view gone for one read only is a repaint, not an answer', async () => {
+    const t = driving({ version: '0.174.0-windows-100x30', start: 'queued', held: held(A, Q1), panes: { closed: SENT_LAST },
+      moves: { queued: { 'S-Left': 'opened' }, opened: { '2': ['closed', 'opened'] } } })
+    expect(await t.answer('SQLite')).toEqual(STUCK)
+  })
+
+  it('a draft does not block', async () => {
+    const t = driving({ start: 'draft-queued', held: held(A, Q1),
+      moves: { 'draft-queued': { 'S-Left': 'draft-opened' }, 'draft-opened': { '2': 'draft-answered' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+  })
+
+  it('a view left open that the main-prompt key does not close is left and logged, and the answer stands', async () => {
+    const t = driving({ start: 'queued-two-in-one-call', held: held(A, Q1), moves: { ...TWO, 'answered-first-view-left-on-second': {} } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+    expect(t.codes()).toEqual(['view_left_open'])
+  })
+
+  it('a view left open with no main-prompt key, or one the port refuses, is left, and the answer stands', async () => {
+    const left = plain(`answered-first-view-left-on-second-${MAC}`).replace('⇧→ main prompt', '⌥m main prompt')
+    const t = driving({ start: 'queued-two-in-one-call', held: held(A, Q1), panes: { left },
+      moves: { ...TWO, 'opened-1-of-2': { '2': 'left' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    const u = driving({ start: 'queued-two-in-one-call', held: held(A, Q1), moves: TWO, fails: { 'S-Right': 'refused' } })
+    expect(await u.answer('SQLite')).toEqual({ ok: true })
+    expect(u.keys).toEqual(['S-Left', '2'])
+    expect(u.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+    expect(u.codes()).toEqual(['view_left_open', 'view_left_open'])
+  })
+
+  it('a key the port refuses is BUSY, one that fails is KEYS_FAILED, and nothing more is typed', async () => {
+    const refused = driving({ start: 'queued', moves: ONE, held: held(A, Q1), fails: { 'S-Left': 'refused' } })
+    expect(await refused.answer('SQLite')).toEqual(BUSY)
+    expect(refused.keys).toEqual([])
+    const digit = driving({ start: 'queued', moves: ONE, held: held(A, Q1), fails: { '2': 'uncertain' } })
+    expect(await digit.answer('SQLite')).toEqual(KEYS_FAILED)
+    expect(digit.keys).toEqual(['S-Left', '2'])
+    const close = driving({ start: 'queued', moves: { queued: { 'S-Left': 'opened' } }, held: held(B, Q2, 1), fails: { 'S-Right': 'uncertain' } })
+    expect(await close.answer('Yes')).toEqual(KEYS_FAILED)
+    expect(close.keys).toEqual(['S-Left', 'S-Right'])
+    expect(logged).toEqual([
+      `[question] s1 queued answer · busy · keys none (req=${A})`,
+      `[question] s1 queued answer · keys_failed · keys S-Left,2 (req=${A})`,
+      `[question] s1 queued answer · keys_failed · keys S-Left,S-Right (req=${B})`,
+    ])
+    for (const t of [refused, digit, close]) expect(t.queuedAnswered).not.toHaveBeenCalled()
+  })
+
+  it('a second answer while one drives is ANSWER_BUSY', async () => {
+    let open!: () => void
+    const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1), gate: new Promise<void>((resolve) => { open = resolve }) })
+    const first = t.answer('SQLite')
+    expect(await t.answer('SQLite')).toEqual({ ok: false, error: 'ANSWER_BUSY', detail: 'Another answer is already being entered for this harness.' })
+    expect(t.controller.isDriving('s1')).toBe(true)
+    open()
+    expect(await first).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.controller.isDriving('s1')).toBe(false)
   })
 })

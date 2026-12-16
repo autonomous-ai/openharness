@@ -366,6 +366,21 @@ describe('questions', () => {
     expect(given(asking.questions).hookQuestions('s1')).toEqual(HOOK)
   })
 
+  // An answer to a question queued while the turn goes on (#5520) is typed behind the pane's queued part, for the question
+  // the watcher holds, which the drive's answer then drops.
+  it('gives the controller the pane\'s whole reading and the watcher\'s queued question', () => {
+    const { deps, asking } = setup()
+    const controller = given(asking.questions)
+    expect(controller.readPane).toBe(deps.readQuestion)
+    const asked = { requestId: 'qu_1', callId: 'c1', index: 0, question: 'Ship it today?', options: ['Yes', 'No'] }
+    const held = vi.spyOn(asking.questionWatcher, 'queuedQuestion').mockReturnValue(asked)
+    expect(controller.queuedQuestion('s1', 'qu_1')).toBe(asked)
+    expect(held).toHaveBeenCalledExactlyOnceWith('s1', 'qu_1')
+    const answered = vi.spyOn(asking.questionWatcher, 'queuedAnswered').mockImplementation(() => {})
+    controller.queuedAnswered('s1', 'qu_1')
+    expect(answered).toHaveBeenCalledExactlyOnceWith('s1', 'qu_1')
+  })
+
   it('hands a dial or window that attaches no question of an agent that is gone, and forgets it', () => {
     const { asking } = setup()
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
