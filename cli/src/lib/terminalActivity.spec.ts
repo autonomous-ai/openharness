@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { terminalActivity, terminalActivityReading } from './terminalActivity.js'
 import { elapsedSecondsOf } from './footerTimer.js'
@@ -41,6 +42,14 @@ describe('terminalActivity', () => {
     expect(terminalActivity('claude', '✻ Coalescing…\n' + screen)).toBe('Wandering...')
     // Without Claude's actual footer, a quoted prompt does not widen the search.
     expect(terminalActivity('claude', screen.replace('shift+tab to cycle', 'help').replace('esc to interrupt', ''))).toBeNull()
+  })
+  // Codex's `Messages to be submitted…` header, under its working line, ends `(press esc to interrupt …)` too: a pane
+  // wide enough to draw it on one line (100 columns) still reads the working line (#5520).
+  it('reads Codex\'s working line, never the submitted header under it', () => {
+    const answered = readFileSync(new URL('../engines/codex/__fixtures__/async-question-answered-0.175.0-100x30.txt', import.meta.url), 'utf8')
+    expect(answered.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ''))
+      .toContain('\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)')
+    expect(terminalActivity('codex', answered)).toBe('Working')
   })
   it('ignores history above the live footer and prefers its last matching row', () => {
     expect(terminalActivity('claude', '✻ Coalescing…\n' + '\n'.repeat(17))).toBeNull()
