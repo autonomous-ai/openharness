@@ -1343,7 +1343,8 @@ export class DaemonCableHost implements CableHost {
    * registry, never in the router, and it runs on this computer.
    */
   describe(agentId: string): { name: string; engine: string; machine: string } | undefined {
-    const outside = this.outside(agentId)
+    // A kept agent's Needs you row still names it on the dial (#5545).
+    const outside = this.outside(agentId) ?? this.registry?.kept(agentId)?.agent
     if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName() }
     return this.viaFleet((r) => r.describe(agentId)) ?? this.wiring.noticeFrom?.(agentId)
   }
@@ -1416,7 +1417,10 @@ export class DaemonCableHost implements CableHost {
       this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
       if (counted) this.wiring.tapped?.(agentId, rowId)
     }
+    // A Needs you row outlives its outside agent's listing (an engine stopped mid-turn, #5545): a person's tap on that row
+    // still opens it, through the source that keeps its place. A swipe, a question screen or a tap with no row never does.
     const outside = this.outsideEntry(agentId)
+      ?? (counted && rowId !== undefined ? this.registry?.kept(agentId) : undefined)
     if (outside) {
       // Only a person's tap switches the other app: a question screen that came up by itself never does, nor a Pro's
       // swipe, which rests on the agent as the round dial's does (CableSession). One still comes here from the window's
