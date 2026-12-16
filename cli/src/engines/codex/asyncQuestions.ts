@@ -3,6 +3,7 @@ import type { QueuedKey } from '../facets/questionControl.js'
 import { locateQuestionPane, parseRow, stripAnsi } from '../kit/questionPane.js'
 import { QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 import { maskSecrets } from '../../lib/secretMask.js'
+import { SUBMITTED_HEADER } from './activity.js'
 import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } from '../worker/screenProtocol.js'
 
 /**
@@ -22,8 +23,7 @@ const WORKING = /^\s*[•◦⠁-⣿]\s+.{1,60}?\s+\([^\n]*\besc to interrupt\b[^
 const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
 const QUEUED_HEADER = /^• Queued follow-up inputs$/
-const SUBMITTED_HEADER = /^• Messages to be submitted after next tool call\b/
-/** That header whole, as every capture words it once its wraps are joined. */
+/** The submitted header (activity.ts SUBMITTED_HEADER) whole, as every capture words it once its wraps are joined. */
 const SUBMITTED_WORDS = '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)'
 /** The rest of that header where a narrow pane wraps it, two columns in (80 columns wraps `immediately)`). */
 const HEADER_WRAP = /^ {2}(?!↳ )\S/
