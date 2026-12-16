@@ -181,14 +181,16 @@ Today such a turn does end, but as an ordinary one: every 3 s the observed sourc
 - **Where:** in that same place, one read more. When the owner reads idle, `readCodexFailure` reads the rollout its hooks
   named (`transcriptPath`). When its newest task boundary is a `task_complete` that carries `error.message`, the agent
   becomes `error`, not `idle` or `done`. That message is kept on its entry as its failure until its next turn start, its
-  leaving or its session's end. It is kept whole up to `QUOTA_TEXT_MAX` (400 characters); a longer one is cut to 400 and
-  marked `…`. The mark keeps it past the bound, so it reads as the whole text would: neither a quota stop nor capacity.
+  leaving or its session's end. It is masked whole (`maskSecrets`), as a pane's error card is, then kept whole up to
+  `QUOTA_TEXT_MAX` (400 characters); a longer one is cut to 400 and marked `…` (`cutMasked`: by character, never inside a
+  `[secret]`), as a key the cut fell in would match no shape after it. The mark keeps it past the bound, so it reads as the
+  whole text would: neither a quota stop nor capacity.
   - A read that cannot tell ends the turn as today and logs `[observed] turn failure · not read · outside|unread|late`.
   - A start heard during the reads leaves the turn to that start.
   - No watch is added.
 - **To the devices:** the source gives the failure by agent (`failureOf`).
-  - The outside error the devices tell (`outsideTurn`, `kind: 'error'`) carries it, masked as a pane's error card is
-    (`maskSecrets`), marked `rollout` as its source, where today it carries none.
+  - The outside error the devices tell (`outsideTurn`, `kind: 'error'`) carries it, marked `rollout` as its source, where
+    today it carries none.
   - The devices run `quotaStop()` on it. A quota stop goes through `quotaStopped`, as the plugin's report does for Claude
     Code, and takes Needs you's quota row. `quotaStopped` takes the ring's source from its caller: `rollout` here,
     `harness` or `hook` as before.

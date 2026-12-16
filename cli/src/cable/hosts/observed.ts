@@ -446,8 +446,8 @@ interface Entry {
   place?: RanIn
   /** By its hooks a turn is under way: a turn-start heard, and no turn-stop, turn-error, turn-aborted or session-end since. */
   turnUnderWay?: true
-  /** The error its Codex rollout ended its turn on (checkOnce), cut to QUOTA_TEXT_MAX and `…`, in memory only, until its next
-   *  turn-start or session-end: never logged, counted or put on the agent. */
+  /** The error its Codex rollout ended its turn on (checkOnce), masked, then cut to QUOTA_TEXT_MAX characters and `…`, in
+   *  memory only, until its next turn-start or session-end: never logged, counted or put on the agent. */
   failure?: string
   endAt?: number
   /** Its Stop, waiting out the grace before it is told as done and its answer is read, or waiting for its report, or
@@ -1916,7 +1916,7 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.asked
   }
 
-  /** The error an outside Codex's rollout ended its turn on, while that agent is listed error by it (Entry.failure). */
+  /** The error an outside Codex's rollout ended its turn on, masked, while that agent is listed error by it (Entry.failure). */
   failureOf(agentId: string): string | undefined {
     const e = this.entries.get(agentId)
     return e?.agent.state === 'error' ? e.failure : undefined
@@ -3001,8 +3001,9 @@ export class ObservedSource implements HostSource {
       const now = this.deps.now()
       e.agent.lastActivityAt = now
       if (failure) {
-        // Ended as a turn-error ends one: no answer to read, nothing told as done.
-        e.failure = failure.length <= QUOTA_TEXT_MAX ? failure : `${failure.slice(0, QUOTA_TEXT_MAX)}…`
+        // Ended as a turn-error ends one: no answer to read, nothing told as done. Masked whole before the cut: a key the
+        // cut fell in would match no shape. Cut by character, never inside a `[secret]`.
+        e.failure = cutMasked(maskSecrets(failure).text, QUOTA_TEXT_MAX + 1, '…')
         e.turnUnderWay = undefined
         this.setState(e, 'error', now)
         this.emit()

@@ -2878,14 +2878,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
 
   /** An outside agent's failed turn as the dials are told it. One an outside Codex's rollout told (#5547) carries Codex's
-   *  words, masked as a pane's error card is, and a quota stop in them takes its Needs you row first, as the plugin's report
+   *  words, masked by the observed source, and a quota stop in them takes its Needs you row first, as the plugin's report
    *  does; the card is told next, unless the tab holds the dials. Any other carries no words, as its source gives none. */
   const outsideError = (entry: HostEntry, card: Omit<DialEvent, 'kind'>): DialEvent => {
     const { agent } = entry
     const present = outsidePresent(entry)
-    const failure = entry.source === observed ? observed.failureOf(agent.id) : undefined
-    if (failure === undefined) return { ...card, kind: 'error', from: { source: entry.source === observed ? 'hook' : entry.source === hcSource ? 'herdr_core' : 'listing', present } }
-    const text = maskSecrets(failure).text
+    const text = entry.source === observed ? observed.failureOf(agent.id) : undefined
+    if (text === undefined) return { ...card, kind: 'error', from: { source: entry.source === observed ? 'hook' : entry.source === hcSource ? 'herdr_core' : 'listing', present } }
     const stop = quotaStop(text, Date.now())
     const quota = stop ? quotaStopped(agent.id, stop, 'codex', agent.host, `codex:${agent.sessionId}`, !heldOnTab(), 'rollout') : undefined
     return { ...card, kind: 'error', text, ...(quota !== undefined && { quota }), from: { source: 'rollout', present } }
