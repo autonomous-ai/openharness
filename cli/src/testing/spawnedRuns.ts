@@ -29,8 +29,9 @@ export interface Run {
   /** The throwaway root it runs under; its pid file and tmux socket are found there. */
   readonly root: string
   readonly label: string
-  /** When it was started, ms. */
-  readonly started: number
+  /** Its pid file as it was just before the run started, null when there was none: a file still as it was is the
+   *  test's own, not the run's. */
+  readonly pidFileBefore: PidFileSeen | null
   /** When its own process started, ms, as `ps` gives it (NaN when unread): what its daemon's start is measured from. */
   readonly leaderStarted: number
   /** Settles when the run's own process has exited, with its status. */
@@ -175,12 +176,12 @@ export class SpawnedRuns {
 
   /** Start `node [argv]` as the leader of a new process group, under [root]. */
   start(root: string, argv: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; label?: string } = {}): Run {
-    const started = Date.now()
+    const pidFileBefore = pidFileOf(root)
     const child = spawn(process.execPath, argv, { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     // Read before returning to the event loop: Node cannot have reaped the child yet, so `ps` still lists it.
     const leaderStarted = child.pid === undefined ? Number.NaN : Date.parse(startTimes([child.pid]).get(child.pid) ?? '')
     const run: Run = {
-      child, pgid: child.pid ?? -1, root, label: options.label ?? argv.join(' ').slice(0, 120), started, leaderStarted,
+      child, pgid: child.pid ?? -1, root, label: options.label ?? argv.join(' ').slice(0, 120), pidFileBefore, leaderStarted,
       exited: new Promise((resolve) => child.once('exit', (code) => resolve(code))),
       stdout: '', stderr: '',
     }
@@ -285,29 +286,36 @@ function groupIsOurs(run: Run, table: ProcessRow[]): boolean {
   return run.pgid > 1 && !(exited(run) && table.some((row) => row.pid === run.pgid))
 }
 
-function readPid(file: string): number | null {
-  try {
-    const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10)
-    return Number.isSafeInteger(pid) && pid > 1 ? pid : null
-  } catch { return null }
+function pidIn(text: string): number | null {
+  const pid = Number.parseInt(text.trim(), 10)
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : null
+}
+
+/** A pid file as seen: when it was last written, ms, and what it says. */
+export interface PidFileSeen { written: number; text: string }
+
+/** The pid file under [root], as it is now; null when there is none. */
+export function pidFileOf(root: string): PidFileSeen | null {
+  const file = join(root, 'data', 'adapter.pid')
+  try { return { written: statSync(file).mtimeMs, text: readFileSync(file, 'utf8') } } catch { return null }
 }
 
 /**
- * The daemon [run]'s pid file names, when the file was written in the run's time, while that pid is still the process
- * it was written for: started no sooner than the run's own process, and no later than the file was written. Both start
- * times come from `ps`, like with like: Linux's lstart is the boot time truncated to the second plus the process's age,
- * truncated again, so it can name the second before the one the wall clock was in, and compared with `run.started` it
- * would reject the run's real daemon.
- * A file a test wrote before the run names a process of its own, and a pid file can outlive its process, the number
- * somebody else's by then: of that process its start time alone is read.
+ * The daemon [run]'s pid file names, when the run wrote the file, while that pid is still the process it was written
+ * for: started no sooner than the run's own process, and no later than the file was written.
+ * A file a test wrote before the run names a process of its own: told by the file itself, never by a clock, as a
+ * file's mtime and `Date.now()` disagree within a millisecond (#5527).
+ * Both start times come from `ps`, like with like: Linux's lstart is the boot time truncated to the second plus the
+ * process's age, truncated again, so it can name the second before the one the wall clock was in.
+ * A pid file can outlive its process, the number somebody else's by then: of that process its start time alone is read.
  */
 function daemonOf(run: Run, table: readonly ProcessRow[]): number | undefined {
-  const file = join(run.root, 'data', 'adapter.pid')
-  const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Number.NaN
-  const pid = readPid(file)
-  if (!(written >= run.started) || pid === null || !table.some((row) => row.pid === pid)) return undefined
+  const now = pidFileOf(run.root)
+  if (now === null || (now.written === run.pidFileBefore?.written && now.text === run.pidFileBefore.text)) return undefined
+  const pid = pidIn(now.text)
+  if (pid === null || !table.some((row) => row.pid === pid)) return undefined
   const started = Date.parse(startTimes([pid]).get(pid) ?? '')
-  return started >= run.leaderStarted && started <= written ? pid : undefined
+  return started >= run.leaderStarted && started <= now.written ? pid : undefined
 }
 
 /** The socket a tmux server started by a run would listen on: the run's TMUX_TMPDIR is its root. */

@@ -15,6 +15,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "sys/ram_telemetry.h"
 
 static const char *TAG = "cable";
 
@@ -101,7 +102,6 @@ static const char *TAG = "cable";
 // One log line's worth of formatted text. Anything longer is truncated rather than split: a log line is
 // diagnostic, and half of one that arrives is worth more than a mechanism that could deadlock producing
 // the other half.
-#define LOG_LINE_MAX 512
 
 static cable_decoder_t s_decoder;
 static cable_frame_cb  s_cb;
@@ -164,7 +164,7 @@ static int log_vprintf(const char *fmt, va_list args)
     if (xPortInIsrContext()) return 0;
     if (!atomic_load(&s_log_framing)) return atomic_load(&s_prev_vprintf)(fmt, args);
 
-    static char line[LOG_LINE_MAX];   // guarded by s_tx_lock, like s_tx_frame
+    static char line[CABLE_LOG_LINE_MAX];   // guarded by s_tx_lock, like s_tx_frame
     if (!s_running || xSemaphoreGetMutexHolder(s_tx_lock) == xTaskGetCurrentTaskHandle() ||
         xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(LOG_WRITE_WAIT_MS)) != pdTRUE) {
         // Recursion or congestion costs one diagnostic, never a raw console
@@ -458,14 +458,24 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
 }
 
 // `lock_wait`: how long to wait for another sender to finish; `write_wait`: how long the FIFO may stay full.
+// The minute's longest send, from asking for the TX lock to the write done or given up (#5478).
+static meter_t s_send;
+
+uint32_t cable_link_send_max_take(void) { return meter_take(&s_send); }
+
 static bool send_waiting(uint8_t type, const uint8_t *payload, size_t payload_len, TickType_t lock_wait, TickType_t write_wait)
 {
     if (!s_running) return false;
 
-    if (xSemaphoreTake(s_tx_lock, lock_wait) != pdTRUE) return false;   // busy: only the no-wait caller gives up here
+    const int64_t asked = esp_timer_get_time();
+    if (xSemaphoreTake(s_tx_lock, lock_wait) != pdTRUE) {   // busy: only the no-wait caller gives up here
+        meter_note(&s_send, esp_timer_get_time() - asked);
+        return false;
+    }
     const bool ok = send_locked(type, payload, payload_len, write_wait);
     const bool too_big = payload_len > CABLE_MAX_PAYLOAD;
     xSemaphoreGive(s_tx_lock);
+    meter_note(&s_send, esp_timer_get_time() - asked);
 
     if (ok) return true;
     if (too_big) {

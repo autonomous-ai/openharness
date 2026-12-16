@@ -216,6 +216,7 @@ bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }
 void cable_link_set_log_framing(bool on) { (void)on; }   // the log stubs print nothing, so there is nothing to frame
 void cable_link_replug(void) {}   // the host's presence is the driver's (`host`)
+uint32_t cable_link_send_max_take(void) { return 0; }
 cable_link_stats_t cable_link_stats(void)
 {
     cable_link_stats_t s = {0};
@@ -339,7 +340,7 @@ uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a cou
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {.version = "0.0.0"}; return &d; }
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
 size_t heap_caps_get_free_size(unsigned caps) { (void)caps; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps; return 0; }
 void pro_frame_init(void) {}

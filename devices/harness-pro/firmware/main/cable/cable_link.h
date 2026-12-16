@@ -32,6 +32,10 @@
 
 #include "cable_frame.h"
 
+// The longest log line the link frames (a longer one is cut): what each periodic line must stay under, the alive and
+// RAM lines among them (test_ram_line.c).
+#define CABLE_LOG_LINE_MAX 512
+
 // Install the USB-Serial-JTAG driver and start the reader task.
 //
 // `cb` is invoked once per decoded frame, ON THE READER TASK, with the payload pointing into the
@@ -121,6 +125,9 @@ typedef struct {
     uint32_t away_max_ms;       // the reader's longest time away from reading in the last whole minute
 } cable_link_stats_t;
 cable_link_stats_t cable_link_stats(void);
+// The minute's longest send (cable_link_send or _nowait), from asking for the TX lock to the write done or given up, in
+// µs; then the next minute from 0 (#5478).
+uint32_t cable_link_send_max_take(void);
 void cable_link_counters(uint32_t *corrupt_frames, uint32_t *discarded_bytes);
 
 // Drop any half-received frame. For the layer above to call when it decides a session has ended and a

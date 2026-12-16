@@ -80,7 +80,8 @@ static const pod_hit_t *hit(pod_action_t a, int arg) {
 static int LOCK_DEPTH;
 struct host_mutex { int unused; };
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void) { return calloc(1, sizeof(struct host_mutex)); }
-BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; LOCK_DEPTH++; return pdTRUE; }
+static uint32_t LOCK_WAIT_MS;   // a take waits this long: the field measures' lock wait (#5478)
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; now += LOCK_WAIT_MS; LOCK_DEPTH++; return pdTRUE; }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DEPTH > 0); LOCK_DEPTH--; return pdTRUE; }
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
@@ -106,7 +107,7 @@ static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an updat
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
 static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
 bool fw_update_unconfirmed(void) { return UNCONFIRMED; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
 void pro_frame_init(void) {}
 uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px) { (void)p; (void)n; if (px) *px = 1; return 0; }
 void pro_display_set_brightness(uint8_t l) { (void)l; }
@@ -164,6 +165,7 @@ bool pro_cable_clarify(const char *id, const char *request) {
 }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
 void pro_voice_begin(const char *agent, const char *reply) {
@@ -1858,7 +1860,7 @@ static void pro_app_test_touch_rules(void) {
     pro_app_sleep();
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(top() == POD_V_TABS);
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, x, y);
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(top() == POD_V_AGENT && U.nav.depth == 3);   // the card entered Backend on its first agent
@@ -1920,7 +1922,7 @@ static void side_button(void) {
     // The idle screen: a hold from a fresh press sleeps it again.
     pro_app_button_press(); pro_app_button_hold();
     CHECK(pro_app_asleep());
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
 }
 
 // Pets: the side button goes Home from a room (the TAB frame below it is never drawn), and does nothing at the root. A recording is still discarded.
@@ -3096,6 +3098,64 @@ static void gate_reads_rows(void) {
     CHECK(pro_app_voice_block_reason("a2") == NULL);
 }
 
+// A needs text cut by the daemon ends in "…", and the card shows it so: not the recap's " +" (#5498).
+static void needs_text_keeps_its_ellipsis(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    snprintf(c1.text, sizeof c1.text, "%s", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then d\xe2\x80\xa6");
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!strcmp(U.model.needs.row[0].text + strlen(U.model.needs.row[0].text) - 4, "d\xe2\x80\xa6"));
+    pro_app_needs_text("c1", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then drop them\xe2\x80\xa6");
+    bool landed = false;
+    for (size_t i = 0; i < sizeof U.model.texts.slot / sizeof U.model.texts.slot[0]; i++) {
+        const ht_need_text_t *s = &U.model.texts.slot[i];
+        if (!s->held || strcmp(s->id, "c1")) continue;
+        landed = true;
+        CHECK(!strcmp(s->text + strlen(s->text) - 4, "m\xe2\x80\xa6") && !strstr(s->text, " +"));
+    }
+    CHECK(landed);
+}
+
+// The card's letter scrolls with a vertical drag; a drag that starts on Reply, Clarify or ✕ fires nothing and scrolls
+// nothing; a tap on the letter opens the agent, and one on Reply still begins (#5498, the PM's term).
+static void card_drag_never_fires_a_button(void) {
+    needs_setup();
+    IG.supported = true;
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    pro_app_needs(&c1, 1, 1);
+    static char whole[900];
+    whole[0] = 0;
+    for (int i = 0; i < 30; i++) snprintf(whole + strlen(whole), sizeof whole - strlen(whole), "Line %02d of the long notice. ", i);
+    pro_app_needs_text("c1", whole);
+    now += 1000;   // past the 0.7 s a card that came by itself takes no touch
+    render();
+    CHECK(pod_ui_card_up(&U) && U.model.needs_lines > 9);
+    memset(&R, 0, sizeof R);
+    memset(&CL, 0, sizeof CL);
+    IG.n = 0;
+    // From the buttons' upper part (above the bottom zone's y 620) and from ✕: nothing fires, nothing scrolls.
+    drag(205, 612, 205, 412, 8);   // up from Reply
+    drag(515, 612, 515, 412, 8);   // up from Clarify
+    drag(654, 52, 654, 252, 8);    // down from ✕
+    CHECK(pod_ui_card_up(&U) && ht_needs_page(&U.model.needs)->scroll == 0);
+    CHECK(R.begins == 0 && CL.n == 0 && IG.n == 0 && R.opens == 0 && LOCK_DEPTH == 0);
+    drag(360, 450, 360, 250, 8);   // up on the letter: it scrolls, and opens nothing
+    CHECK(ht_needs_page(&U.model.needs)->scroll > 0 && R.opens == 0 && R.begins == 0);
+    bool c = false;
+    contact(true, 360, 300, &c);   // a tap on the letter opens the agent
+    contact(false, 360, 300, &c);
+    render();
+    CHECK(R.opens == 1 && !strcmp(R.open_id, "a2"));
+    // From Reply's lower part, in the bottom zone: the screen's own swipe up home, as anywhere there; still no Reply.
+    pro_app_needs(&c1, 1, 1);
+    now += 1000;
+    render();
+    memset(&R, 0, sizeof R);
+    CL.n = 0;
+    drag(205, 660, 205, 460, 8);
+    CHECK(R.begins == 0 && CL.n == 0 && LOCK_DEPTH == 0);
+}
+
 // A welcome without needs: the rows and the screen go, and a late frame brings none back.
 static void welcome_without_needs(void) {
     needs_setup();
@@ -3480,7 +3540,7 @@ static void wall_runs_on_while_asleep(void) {
         pro_app_tick();
     }
     now += 61000u;
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
     render();
     pod_local_t l;
     CHECK(LOCK_DEPTH == 0 && pod_clock_local(&U.model.wall, now, &l));
@@ -3494,6 +3554,61 @@ static void boot_lands_on_pets_home(void) {
     pro_app_test_reset();
     pro_app_start();
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
+}
+
+// The field measures on the RAM line (#5478): the lock's longest wait and its longest outermost hold in the minute, then
+// 0 for the next; awake and asleep seconds and the wakes by kind since boot.
+static void field_measures(void) {
+    setup();
+    field_measures_t m;
+    pro_app_field_measures(&m);   // a fresh minute
+    LOCK_WAIT_MS = 3;
+    pro_app_lock();               // waited 3 ms
+    LOCK_WAIT_MS = 0;
+    now += 2;
+    pro_app_lock();               // a recursive take: no second wait, and the hold runs from the outermost
+    now += 5;
+    pro_app_unlock();
+    pro_app_unlock();             // held 7 ms
+    pro_app_lock();
+    now += 1;
+    pro_app_unlock();             // a shorter hold does not lower the minute's longest
+    pro_app_field_measures(&m);
+    CHECK(m.lock_wait_max_us == 3000 && m.lock_hold_max_us == 7000);
+    pro_app_field_measures(&m);   // the next minute starts from 0
+    CHECK(m.lock_wait_max_us == 0 && m.lock_hold_max_us == 0 && m.scene_max_us == 0 && m.send_max_us == 0);
+    // Awake 10 s, asleep 20 s, woken by the button, awake 5 s more.
+    setup();
+    now += 10000;
+    pro_app_sleep();
+    CHECK(pro_app_asleep());
+    now += 20000;
+    pro_app_field_measures(&m);   // counted while asleep, without ending the span
+    CHECK(m.awake_s == 10 && m.asleep_s == 20);
+    pro_app_wake(PRO_WAKE_BUTTON);
+    now += 5000;
+    pro_app_field_measures(&m);
+    CHECK(m.awake_s == 15 && m.asleep_s == 20);
+    CHECK(m.wakes_button == 1 && m.wakes_touch == 0 && m.wakes_alert == 0 && m.wakes_update == 0);
+    pro_app_wake(PRO_WAKE_TOUCH);   // already awake: no wake to count
+    pro_app_field_measures(&m);
+    CHECK(m.wakes_touch == 0);
+    // The side button's own path counts its wake as the button's; the measures read under the lock and leave it free.
+    pro_app_sleep();
+    pro_app_button_press();
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && m.wakes_button == 2 && LOCK_DEPTH == 0);
+    // The glass's own timed wake (#5465), asleep 10 min, counts as timed and as no one's press or touch.
+    pro_app_sleep();
+    now += 600000;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && m.wakes_timed == 1 && m.wakes_button == 2 && m.wakes_touch == 0 && LOCK_DEPTH == 0);
+    // A press then ends its rest screen on a glass already lit: no wake to count.
+    CHECK(pod_ui_resting(&U));
+    pro_app_button_press();
+    pro_app_field_measures(&m);
+    CHECK(!pod_ui_resting(&U) && m.wakes_button == 2 && m.wakes_timed == 1);
 }
 
 int main(int argc, char **argv) {
@@ -3530,6 +3645,9 @@ int main(int argc, char **argv) {
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
+        {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
+        {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
+        {"field_measures", field_measures},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
