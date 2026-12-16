@@ -25091,6 +25091,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         far({ kind: 'processing' })
         expect(await rings(port)).toEqual({ dial_ring_failed_remote: 1, dial_ring_failed_remote_cleared_5s: 1, ...OTHER })
       })
+
+      // Whose start it is only its own machine knows: the person's while its tile is on this computer's window in front,
+      // as a Harness agent's here (decided question 1).
+      it('another computer\'s failed turn whose next turn starts at 3 s, its tile on the window in front, did not clear', async () => {
+        const { port } = start({ now: () => Date.now() })
+        seen.host.watching!(true)
+        far({ kind: 'error' })
+        await vi.advanceTimersByTimeAsync(3_000)
+        port.desk(['far'], true)
+        far({ kind: 'processing' })
+        expect(await rings(port)).toEqual({ dial_ring_failed_remote: 1, ...OTHER })
+      })
     })
   })
 
