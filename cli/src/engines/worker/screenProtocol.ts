@@ -47,7 +47,7 @@ function questionView(value: unknown): value is PaneView {
 // A queued question's words go to every device and its key is pressed in the pane (#5520): short, one line of
 // printable text, and only the closed list's keys. An engine's reader takes these bounds too, so one past them reads
 // as no block rather than refusing the whole screen.
-export const QUEUED_TEXT = 4_096, QUEUED_OPTIONS = 9, QUEUED_SUBMITTED = 16, QUEUED_OF = 99
+export const QUEUED_TEXT = 4_096, QUEUED_OPTIONS = 9, QUEUED_SUBMITTED = 16, QUEUED_SENT = 16, QUEUED_OF = 99
 export const queuedText = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= QUEUED_TEXT
   && !/[\x00-\x1f\x7f-\x9f]/.test(value)
 const queuedTexts = (value: unknown, max: number) => Array.isArray(value) && value.length <= max && value.every(queuedText)
@@ -67,11 +67,11 @@ function queuedView(value: unknown) {
 /** A reader names only what it saw: the queued line and an opened view never show together, and an empty part is none. */
 function queuedReading(value: unknown): value is QueuedReading | undefined {
   if (value === undefined) return true
-  return record(value) && fields(value, ['line', 'message', 'view', 'submitted'])
+  return record(value) && fields(value, ['line', 'message', 'view', 'submitted', 'sent'])
     && (value.line === null || (record(value.line) && fields(value.line, ['key']) && queuedKey(value.line.key)))
     && typeof value.message === 'boolean' && queuedView(value.view) && queuedTexts(value.submitted, QUEUED_SUBMITTED)
-    && !(value.line && value.view)
-    && Boolean(value.line || value.message || value.view || (value.submitted as string[]).length)
+    && queuedTexts(value.sent, QUEUED_SENT) && !(value.line && value.view)
+    && Boolean(value.line || value.message || value.view || (value.submitted as string[]).length || (value.sent as string[]).length)
 }
 
 /** Malformed or oversized evidence cannot make a screen writable. */

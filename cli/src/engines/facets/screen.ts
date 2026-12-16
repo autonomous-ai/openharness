@@ -88,6 +88,9 @@ export interface QueuedReading {
   view: { title: string; options: string[]; of: { k: number; n: number } | null; mainPrompt: QueuedKey | null } | null
   /** The question titles waiting under `Messages to be submitted…`, oldest first. */
   submitted: string[]
+  /** The question titles whose answers the pane shows sent to the model at once this turn, oldest first, as many of
+   *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
+  sent: string[]
 }
 export interface FoundDialog { view: QuestionView | ReviewView; at: number }
 export interface ScreenReading {

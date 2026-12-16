@@ -3,7 +3,7 @@ import type { QueuedKey } from '../facets/questionControl.js'
 import { locateQuestionPane, parseRow, stripAnsi } from '../kit/questionPane.js'
 import { QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 import { maskSecrets } from '../../lib/secretMask.js'
-import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SUBMITTED, queuedText } from '../worker/screenProtocol.js'
+import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } from '../worker/screenProtocol.js'
 
 /**
  * A question Codex queues under its working line while the turn goes on (`request_user_input_async`, #5520), as its
@@ -36,6 +36,9 @@ const UNDER_ENTRY = /^ {4}\S/
 const OF = /^ {2}(\d+) of (\d+)$/
 /** A row up to its label's first column, where a line it wraps onto starts: `  › 1. `. */
 const ROW_LABEL = /^\s*›?\s*\d+\.\s+/
+/** An answer Codex sent to the model at once: `↪ Re: <title>` in the transcript over the working line, a blank line
+ *  under it, then the answer (0.174.0 on Windows). */
+const SENT = /^↪ Re: (\S.*)$/
 /** A line of the opened view's title, two columns in. */
 const TITLE = /^ {2}\S/
 const VIEW_FOOTER = /^ {2}enter submit\b/
@@ -66,7 +69,7 @@ export function readQueued(capture: string): QueuedReading | undefined {
   const composer = lines.findLastIndex((line) => COMPOSER.test(line))
   let end = composer > working ? composer : lines.length
   while (end > working + 1 && (!lines[end - 1].trim() || RULE.test(lines[end - 1]))) end--
-  const reading: QueuedReading = { line: null, message: false, view: null, submitted: [] }
+  const reading: QueuedReading = { line: null, message: false, view: null, submitted: [], sent: sentTitles(lines, working) }
   let section: 'queued' | 'submitted' | null = null
   for (let i = working + 1; i < end; i++) {
     const line = lines[i]
@@ -97,10 +100,22 @@ export function readQueued(capture: string): QueuedReading | undefined {
       i = end
     } else return undefined
   }
-  const texts = [...reading.view ? [reading.view.title, ...reading.view.options] : [], ...reading.submitted]
+  const texts = [...reading.view ? [reading.view.title, ...reading.view.options] : [], ...reading.submitted, ...reading.sent]
   // What the core takes of a reading: one past it would refuse the whole screen, so the reader reads no block instead.
   if (!texts.every(queuedText) || reading.submitted.length > QUEUED_SUBMITTED || (reading.line && reading.view)) return undefined
-  return reading.line || reading.message || reading.view || reading.submitted.length ? reading : undefined
+  return reading.line || reading.message || reading.view || reading.submitted.length || reading.sent.length ? reading : undefined
+}
+
+/** The titles Codex sent at once this turn, oldest first: up from the working line to the prompt that started the turn
+ *  or the last steer, and only the newest the core takes, as older ones only scroll away. One with a line right under
+ *  it, as no capture shows (a wrapped title), is not read. */
+function sentTitles(lines: string[], working: number): string[] {
+  const titles: string[] = []
+  for (let i = working - 1; i >= 0 && titles.length < QUEUED_SENT && !COMPOSER.test(lines[i]); i--) {
+    const sent = SENT.exec(lines[i])
+    if (sent && !lines[i + 1].trim()) titles.unshift(shaped(sent[1]))
+  }
+  return titles
 }
 
 /** The view from its first line at `top` to its footer, laid out as every capture draws it: `k of N` right over the

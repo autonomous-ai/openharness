@@ -18,10 +18,10 @@ describe('a question queued while the turn goes on (#5520)', () => {
   const Q2: HookQuestion = { question: 'Ship it today?', options: ['Yes', 'No'] }
   const A = queuedRequestId('s1', 'c1', 0)
   const B = queuedRequestId('s1', 'c1', 1)
-  const LINE: QueuedReading = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }
+  const LINE: QueuedReading = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }
   // The opened view: the question's own rows and the one the engine adds.
   const VIEW = (asked: HookQuestion, of: { k: number; n: number } | null): QueuedReading =>
-    ({ line: null, message: false, view: { title: asked.question, options: [...asked.options, 'Other'], of, mainPrompt: 'S-Right' }, submitted: [] })
+    ({ line: null, message: false, view: { title: asked.question, options: [...asked.options, 'Other'], of, mainPrompt: 'S-Right' }, submitted: [], sent: [] })
   const pane = (queued?: QueuedReading): PaneAsk => ({ question: null, dialog: null, ...(queued ? { queued } : {}) })
   const NONE = pane()
   const drink: QuestionView = { kind: 'question', question: 'Which drink?', multi: false, typeRow: null,
@@ -116,7 +116,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
     await t.show(pane(LINE), pane({ ...LINE, submitted: [Q1.question] }))
     expect(t.calls).toEqual([['question', A], ['question', B]])
     // The last one's title under Messages closes the row at once, as after the drive (plan Q3).
-    await t.show(pane({ line: null, message: false, view: null, submitted: [Q1.question, Q2.question] }))
+    await t.show(pane({ line: null, message: false, view: null, submitted: [Q1.question, Q2.question], sent: [] }))
     expect(t.calls).toEqual([['question', A], ['question', B], ['gone', B]])
     t.watcher.stopAll()
   })
@@ -181,8 +181,8 @@ describe('a question queued while the turn goes on (#5520)', () => {
     t.watcher.stopAll()
   })
   it.each([
-    ['Messages to be submitted alone', { line: null, message: false, view: null, submitted: ['x'] }],
-    ['a queued message alone', { line: null, message: true, view: null, submitted: [] }],
+    ['Messages to be submitted alone', { line: null, message: false, view: null, submitted: ['x'], sent: [] }],
+    ['a queued message alone', { line: null, message: true, view: null, submitted: [], sent: [] }],
   ] as Array<[string, QueuedReading]>)('%s is no block', async (_name, reading) => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
@@ -305,7 +305,7 @@ describe('a question queued while the turn goes on (#5520)', () => {
   })
   it('an old Codex: hooks installed, a pane with only a queued message, announces nothing', async () => {
     const t = watching()
-    await t.show(...Array<PaneAsk>(3).fill(pane({ line: null, message: true, view: null, submitted: [] })))
+    await t.show(...Array<PaneAsk>(3).fill(pane({ line: null, message: true, view: null, submitted: [], sent: [] })))
     expect(t.onQuestion).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
@@ -471,7 +471,7 @@ describe('the drive types only behind the queued line (#5520)', () => {
   })
 
   it('types nothing under a stopping question or a dialog, the queued line there or not', async () => {
-    const LINE: QueuedReading = { line: { key: 'S-Left' }, message: false, view: null, submitted: [] }
+    const LINE: QueuedReading = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }
     const drink: QuestionView = { kind: 'question', question: 'Which drink?', multi: false, typeRow: null,
       rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
     for (const shown of [{ question: drink, dialog: null, queued: LINE }, { question: null, dialog: 'trust' as const, queued: LINE }]) {
