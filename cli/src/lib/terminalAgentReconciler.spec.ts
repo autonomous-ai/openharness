@@ -6,7 +6,7 @@ import type { DiscoveredTerminalAgent, TerminalAgentProbe } from './terminalAgen
 import type { TerminalBackend } from './terminalBackend.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { terminalRouteKey } from './terminalRuntime.js'
-import type { TerminalRuntimeRef } from './terminalTypes.js'
+import type { TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
 const identity = { pid: 42, executable: 'claude', startMarker: 'Sat Aug 15 10:00:00 2026' }
@@ -324,6 +324,92 @@ describe('composite terminal reconciliation', () => {
     await reconciler.trigger()
     expect(onRemoved).toHaveBeenCalledWith(current, 'terminal runtime absent after 2 confirmed scans')
     expect(validate).toHaveBeenCalledTimes(2)
+  })
+
+  /**
+   * The tmux server holding every agent ended (#5407): each agent's pane went with it, and discovery retired every one
+   * of them as if the person had closed it, which closed every tab's panes on the desk. A pane that ended with its
+   * server is said so, and one that ended while its server ran is retired as before.
+   */
+  describe('a terminal server that ends', () => {
+    const panes: TerminalRuntimeRef[] = [{ backend: 'tmux', paneId: '%1' }, { backend: 'tmux', paneId: '%2' }]
+    const roots = (runtimes: TerminalRuntimeRef[]) => runtimes.map((runtime) => ({ runtime, rootPid: 1, cwd: '/work' }))
+    function setup() {
+      const agents = panes.map((runtime, n) => ({ ...session([runtime]), agentId: `agent-${n}` }))
+      let inventory: TerminalInventoryResult = { state: 'available', roots: roots(panes) }
+      const onRemoved = vi.fn()
+      // What tmux answers for a pane when no server runs: gone (tmuxBackend.spec.ts).
+      const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'no server' }))
+      const backend = { instanceId: 'tmux:default', validate } as unknown as TerminalBackend
+      const reconciler = new TerminalAgentReconciler({
+        current: () => agents, backends: [backend], backendOrder: ['tmux'],
+        onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved,
+        probe: async () => probe([{ instanceId: 'tmux:default', result: inventory }]),
+      })
+      return { agents, onRemoved, reconciler, inventory: (next: TerminalInventoryResult) => { inventory = next } }
+    }
+
+    it('says every pane ended with its server, after the same two confirmed scans', async () => {
+      const run = setup()
+      await run.reconciler.trigger()
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      expect(run.onRemoved).not.toHaveBeenCalled()
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it('says so too when a new server is up by the second scan, without the panes', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      // A new server (another agent created meanwhile) numbers its panes from %0 again: none of these is there.
+      run.inventory({ state: 'available', roots: roots([{ backend: 'tmux', paneId: '%0' }]) })
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it('says so when another server answers before the first scan after the crash', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots(panes), server: '4242' })
+      await run.reconciler.trigger()
+      // The crash and a new server both fell between two scans: a server runs, without the old panes.
+      run.inventory({ state: 'available', roots: roots([{ backend: 'tmux', paneId: '%0' }]), server: '5151' })
+      await run.reconciler.trigger()
+      expect(run.onRemoved).not.toHaveBeenCalled()
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it('retires a pane first missed while its server ran as before, though the server ends by the next scan', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots([panes[1]]), server: '4242' })
+      await run.reconciler.trigger()
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual([[run.agents[0], 'terminal runtime absent after 2 confirmed scans']])
+    })
+
+    it('retires one pane gone while its server runs as before', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots([panes[1]]) })
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual([[run.agents[0], 'terminal runtime absent after 2 confirmed scans']])
+    })
+
+    it('counts a server that is back with the pane as no miss', async () => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      run.inventory({ state: 'available', roots: roots(panes) })
+      await run.reconciler.trigger()
+      // The pane was there: what the server said before counts for nothing, here or later.
+      run.inventory({ state: 'available', roots: roots([panes[1]]) })
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls).toEqual([[run.agents[0], 'terminal runtime absent after 2 confirmed scans']])
+    })
   })
 
   it('keeps a pane advertised but marks its missing engine dormant after two scans', async () => {

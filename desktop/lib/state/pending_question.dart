@@ -1,3 +1,17 @@
+/// What a dialog kind may look like; anything else is not drawn (#5479).
+final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
+
+/// The line each dialog that waits on the person shows (#5479), word for word
+/// as the daemon's devices write it (cli/src/cable/dialogLines.ts): the window
+/// is sent a code, never the dialog's words.
+const dialogLines = {
+  'account': 'Choose a Claude account',
+  'trust': 'Trust this folder?',
+  'sign_in': 'Sign in',
+  'update': 'Update Codex?',
+  'model': 'Switch model?',
+};
+
 /// One agent stopped mid-turn to ask the person something.
 ///
 /// The daemon finds these by reading the pane while a turn is open — the
@@ -24,6 +38,7 @@ class PendingQuestion {
     required this.options,
     required this.multi,
     required this.since,
+    this.dialog,
   });
 
   final String machineId;
@@ -52,6 +67,18 @@ class PendingQuestion {
   /// which is the honest claim.
   final DateTime since;
 
+  /// The kind of an engine's own dialog the agent waits on (`account`,
+  /// `trust`, ...), or null for a question. The daemon sends a code and never
+  /// the dialog's words (#5479), so a dialog has an empty [prompt] and no
+  /// options: it is answered in its terminal, not here.
+  final String? dialog;
+
+  /// This wait in one line: the question's words, or the dialog's own line. A
+  /// dial's needs-you row with no words reads "done" (#5479), so a kind this
+  /// window does not know yet still says Needs you.
+  String get line =>
+      dialog == null ? prompt : dialogLines[dialog] ?? 'Needs you';
+
   /// Same question, same agent — used to keep [since] across the re-announce
   /// that follows a reconnect, so reattaching does not reset every clock.
   bool sameAs(PendingQuestion other) =>
@@ -66,6 +93,7 @@ class PendingQuestion {
     options: options,
     multi: multi,
     since: value,
+    dialog: dialog,
   );
 
   /// Build from a `commander_question` payload, or null if it carries nothing
@@ -81,7 +109,23 @@ class PendingQuestion {
     final requestId = payload['requestId'];
     if (requestId is! String || requestId.isEmpty) return null;
     final questions = payload['questions'];
-    if (questions is! List || questions.isEmpty) return null;
+    if (questions is! List) return null;
+    if (questions.isEmpty) {
+      // An engine's own dialog: a code the daemon checked, never its words.
+      final dialog = payload['dialog'];
+      if (dialog is! String || !_dialogCode.hasMatch(dialog)) return null;
+      return PendingQuestion(
+        machineId: machineId,
+        agentId: agentId,
+        requestId: requestId,
+        answerKey: '',
+        prompt: '',
+        options: const [],
+        multi: false,
+        since: now,
+        dialog: dialog,
+      );
+    }
     final first = questions.first;
     if (first is! Map) return null;
 

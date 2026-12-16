@@ -17,7 +17,8 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 
 export interface QuestionDeps {
   questionControlFor: import('../lib/questionControl.js').QuestionControlFor
-  readQuestion: import('../lib/questionController.js').QuestionWatcherDeps['readQuestion']
+  /** One read of the pane: the answer drive takes its question, the watcher the dialog too (#5479). */
+  readQuestion: import('../lib/questionController.js').QuestionWatcherDeps['readPane']
   resolve: (id: string) => RegisteredSession | undefined
   terminal: Pick<TerminalControl, 'captureTerminal' | 'submitTerminal' | 'keyTerminal'>
   /** Holds a pane, queue and terminal both, for the whole multi-step answer (Input.acquireTerminalControl). */
@@ -48,7 +49,7 @@ export function createQuestions({
     questionControlFor,
     getSession: (id) => resolve(id),
     capture: captureTerminal,
-    readQuestion,
+    readQuestion: async (session, capture) => (await readQuestion(session, capture)).question,
     sendText: submitTerminal,
     sendKey: keyTerminal,
     acquireControl: acquireTerminalControl,
@@ -99,7 +100,7 @@ export function createQuestions({
   const questionWatcher = new QuestionWatcher({
     getSession: (id) => resolve(id),
     capture: captureTerminal,
-    readQuestion,
+    readPane: readQuestion,
     // A tool cannot answer, but the agent waiting on this harness tells the person: with no window, dial or app here
     // the question was never looked for, and `harness wait` read the screen itself every 3 s to find it.
     hasDevice: (sessionId) => someoneCanAnswer() || followedByTool(agentIdFor(sessionId)),
@@ -136,6 +137,26 @@ export function createQuestions({
       openQuestions.set(sessionId, asked)
       askedRemotely.set(sessionId, asked)
       console.log(`[question] ${sid(sessionId)} asking the user · question ${(shaped[0]?.q ?? '').length} chars · req=${requestId}`)
+    },
+    // A dialog only the person answers, in the terminal (#5479): said as a question with none to answer, by its kind,
+    // a code each client words itself, never the screen's words, which can name the person's accounts. Nothing is
+    // remembered to answer, it is no AskUserQuestion to hold a message behind, and the dial is not told the agent
+    // works: a dialog at a resume has no turn. It closes as a question does (onQuestionGone).
+    onDialog: (sessionId, requestId, dialog) => {
+      deviceInput.setUserAction(agentIdFor(sessionId), true)
+      const asked = {
+        type: 'commander_question',
+        agentId: agentIdFor(sessionId),
+        dbSessionId: sessionId,
+        payload: { requestId, questions: [], dialog, notification: { id: requestId, kind: 'needsYou' } },
+      }
+      heard?.('asked', sessionId, requestId)
+      clients.sendCommander(asked)
+      clients.sendLocal(asked)
+      clients.sendRemote(asked)
+      openQuestions.set(sessionId, asked)
+      askedRemotely.set(sessionId, asked)
+      console.log(`[question] ${sid(sessionId)} asking the user · dialog ${dialog} · req=${requestId}`)
     },
     // Answered somewhere else — the app, or the pane by hand. Every client drawing it is told to stop
     // waiting, down the SAME path the question itself took, so the dial and the WiFi device cannot

@@ -77,3 +77,16 @@ token, against a stub that answers every message request `429` with a subscripti
 `rejected`, representative claim `seven_day`, reset 80 hours ahead, `TZ=UTC`. A five-hour limit at that version arms an
 automatic continue instead, under a ready prompt box, and draws this menu only for `/rate-limit-options`. The banner's
 working folder is written `~/work`.
+
+## Launch dialogs (#5479)
+
+| File | Claude Code | Columns × rows | Shows |
+|---|---|---|---|
+| trust-2.1.347-100x30.txt, trust-2.1.347-80x24.txt, trust-2.1.347-60x20.txt | 2.1.347 | 100 × 30, 80 × 24, 60 × 20 | the folder's trust (`Quick safety check: …`, `No, exit` highlighted), in a folder Claude Code has not seen |
+| sign-in-2.1.347-100x30.txt, sign-in-2.1.347-80x24.txt, sign-in-2.1.347-60x20.txt | 2.1.347 | 100 × 30, 80 × 24, 60 × 20 | the login method (`Select login method:`), in a home with no sign-in |
+
+Source: the installed Claude Code binary, launched fresh at each size in a private tmux server, with a throwaway `HOME`
+and `CLAUDE_CONFIG_DIR` and nothing signed in; nothing is sent to a model. The login method follows the theme picker,
+taken at its default. For the trust dialog the throwaway config marks onboarding done, so the folder's trust comes
+first. Each dialog was left with Esc or Ctrl-C, never answered. The working folder is written `<home>/work`. At 60
+columns the trust question wraps after `created or one`.

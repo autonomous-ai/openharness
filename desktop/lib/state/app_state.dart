@@ -5375,7 +5375,7 @@ class AppNotifier extends ChangeNotifier {
             'text':
                 machineStates[mark.machineId]
                     ?.blockedAgents[mark.agentId]
-                    ?.prompt ??
+                    ?.line ??
                 '',
         },
     ];

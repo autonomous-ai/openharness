@@ -67,7 +67,7 @@ it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('saves and closes an inact
       forgetSession: async id => { await registry.confirmEngineExit(id, 'remove') }, markDeleted() {}, clearDeleted() {}, stopNative: inlineNativeControls().stop,
     })
     close = new CloseAgentService({ registry, stop, changed() {},
-      activity: async session => inspectCloseActivity(session, await control.captureTerminal(session.agentId), undefined, false),
+      activity: async session => ({ activity: inspectCloseActivity(session, await control.captureTerminal(session.agentId), undefined, false), dialog: null }),
       checkpoint: async (session, phase) => {
         const captured = phase === 'before' ? await terminals.captureRetained(session, { historyLines: 2000 }) : null
         await checkpoints.save(session, { screen: captured?.state === 'succeeded' ? captured.value : null })

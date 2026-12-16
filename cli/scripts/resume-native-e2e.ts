@@ -198,7 +198,7 @@ try {
           for (const line of raw) lineToEvents(line, state)
           if (raw.length) turnOpen = state.turnOpen
         }
-        return inspectCloseActivity(row, await readInlineScreen(row, screen), turnOpen, false)
+        return { activity: inspectCloseActivity(row, await readInlineScreen(row, screen), turnOpen, false), dialog: null }
       },
       checkpoint: async (row, phase) => sessionCheckpoints.save(row, {
         screen: phase === 'before' ? await tmux('capture-pane', '-p', '-S', '-2000', '-t', row.tmuxPane) : null,
