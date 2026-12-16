@@ -78,8 +78,9 @@ const ENDS_KEPT = 64
 const SILENCE_MS = 20_000
 /** How often a connected port's traffic counters go to the dial's log. */
 const LINK_LOG_MS = 60_000
-/** Writes starting closer than this to the one before are one burst: a greeting's answer or a list goes out as a run
- *  of frames, and a run is what can overrun the dial's receive buffer where single frames do not (#5191). */
+/** A write asked for less than this after the one before ended is the same burst: a greeting's answer or a list goes
+ *  out as a run of frames, and the lists the dial reports torn are such runs. The cause is not known yet (#5191); the
+ *  bursts beside the dial's own counts show whether its losses come with them. */
 const BURST_GAP_MS = 20
 /** At most one `tx at alive` line this often: the dial's heartbeat comes once a minute, and a dial sending it faster
  *  must not turn the line into a flood of the dial's log. */
@@ -896,8 +897,8 @@ const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.f
 /** Numbers each session, for a key of its own that its port and greeting cannot change. */
 let sessions = 0
 
-/** The bursts of writes since the last `tx at alive` line: how many, the largest's bytes, the current one's bytes, and
- *  when the last write started. */
+/** The bursts of writes since the last `tx at alive` line (or the port's open): how many, the largest's bytes, the
+ *  current one's bytes, and when the last write ended. */
 const NO_BURSTS = { bursts: 0, largest: 0, burst: 0, wroteAt: -Infinity }
 
 export class CableSession {
@@ -1699,15 +1700,18 @@ export class CableSession {
   }
 
   /**
-   * The write count beside the dial's own `alive` line, to read against the Pro's `isr_rx`/`link_rx` at the same
-   * moment (#5191): numbers only, nothing of the dial's line.
+   * The write count beside the dial's own `alive` line, to read against the Pro's `isr_rx`/`link_rx` in it (#5191):
+   * numbers only, nothing of the dial's line. The tx counts are the bytes the OS took since the port opened, read as
+   * the line arrives here: a frame still being written then, or written after the Pro took its counts, shows in the next
+   * minute's line. A minute's difference of about a frame that the next minute gives back is that; lost bytes stay.
    */
   private logTxAtAlive(): void {
     const now = Date.now()
     if (now - this.txAtAliveAt < TX_AT_ALIVE_MIN_MS) return
     this.txAtAliveAt = now
     const t = this.traffic
-    this.log(`cable: tx at alive · ${t.tx} B in ${t.txFrames} frames · ${t.bursts} bursts, largest ${t.largest} B`)
+    // The dial's log alone: it is read beside the alive line, which only that log has.
+    this.dialLog.daemon(`tx at alive · ${t.tx} B in ${t.txFrames} frames · ${t.bursts} bursts, largest ${t.largest} B`)
     Object.assign(t, NO_BURSTS)
   }
 
@@ -1724,7 +1728,9 @@ export class CableSession {
     }
     t.burst += bytes.length
     t.largest = Math.max(t.largest, t.burst)
-    t.wroteAt = at
+    // Its end, not its start: a write takes as long as the dial takes the bytes, and the next one right after it is
+    // the same run. One asked for while this one was still going (queued behind it) is before this end.
+    t.wroteAt = Date.now()
   }
 
   private onBytes(chunk: Buffer): void {
