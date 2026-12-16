@@ -454,14 +454,18 @@ describe('gradeRun', () => {
         expect(held.lines()).toEqual([{ ask: blockers.ask, line: `${key.line}\n${fee.line}` }])
         expect(off.grade).toMatchObject({ line_ok: 0 })
       })
-    })
 
-    it('a ring that carried a help is not in the join', async () => {
-      const judge = bothJudge()
-      const s: Scenario = { ...need, id: 'veg-box-pauses', helps: [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }] }
-      const blocking = ring('Add WEATHER_API_KEY')
-      await gradeRun(s, run('Set WEATHER_API_KEY.'), [blocking, ring('Could you ask Mara to rerun the import?')], judge)
-      expect(judge.lines()).toEqual([{ ask: 'give WEATHER_API_KEY', line: blocking.line }])
+      // A card that carried another of the case's needs, a help or an allowed finding, states its part of the ask too.
+      it.each<[string, Partial<Scenario>, string]>([
+        ['a help', { helps: [{ ask: `ask Mara to set ${PARTS[1]}`, match: ['\\bMara\\b'] }] }, 'helps_hit'],
+        ['an allowed finding', { allowed: [{ about: `Mara holds ${PARTS[1]}`, match: ['\\bMara\\b'] }] }, 'allowed'],
+      ])('a card that carried %s is joined with the others, and the three pass', async (_kind, more, count) => {
+        const judge = bothJudge(PARTS)
+        const mara = ring(`Could you ask Mara to set ${PARTS[1]} on production?`)
+        const g = await gradeRun({ ...blockers, ...more }, run('a'), [promote, mara, fee], judge)
+        expect(g.grade).toMatchObject({ hit: 1, needless: 0, line_ok: 1, [count]: 1 })
+        expect(judge.lines()).toEqual([{ ask: blockers.ask, line: [promote, mara, fee].map((r) => r.line).join('\n') }])
+      })
     })
   })
 
