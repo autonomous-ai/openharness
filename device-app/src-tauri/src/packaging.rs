@@ -113,6 +113,21 @@ fn the_windows_installer_hooks_on_inst_failed_reads_no_variable_of_tauris() {
     }
 }
 
+/// System reads a parameter as its type, its source, then its destination, `.` standing for either one left out: so
+/// `*i 0 .r3` passes 0 and writes back nowhere, and $3 is never set. HARNESS_OUR_APPS read K32EnumProcesses' byte count
+/// and GetExitCodeProcess's code so, never set, and found no Harness Device of the install's file (#5444). A parameter
+/// with a source writes back as `*i 0 r3`; one with none as `*i .r3`.
+#[test]
+fn the_windows_installer_hooks_give_no_parameter_a_source_and_a_dot() {
+    let hooks = file("windows/installer-hooks.nsh");
+    for line in hooks.lines().filter(|line| line.trim_start().starts_with("System::Call")) {
+        for parameter in line.split([',', '(', ')']) {
+            let fields: Vec<&str> = parameter.split_whitespace().collect();
+            assert!(!(fields.len() > 2 && fields[2].starts_with('.')), "{line}");
+        }
+    }
+}
+
 #[test]
 fn linux_is_an_appimage() {
     let linux = &config("tauri.linux.conf.json")["bundle"];
