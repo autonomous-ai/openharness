@@ -15,6 +15,7 @@ import { errorKind } from '../../lib/log.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
 import { clarifies } from '../noticeRules.js'
+import { QUOTA_TEXT_MAX } from '../quotaStop.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { approves, hasCapturedForm, wholeSummary } from './approvedCommand.js'
@@ -25,7 +26,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
-import { answerEngine, type AnswerEngine, type TurnUnread } from './lastAnswer.js'
+import { answerEngine, type AnswerEngine, type CodexFailure, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -163,6 +164,9 @@ export interface ObservedDeps {
   /** Whether a transcript shows its last turn under way (lastAnswer.ts readTurnOpen), read once for a Claude Code or Codex
    *  whose process died mid-turn by its hooks, or why it could not tell. Absent, no stop is told. */
   turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
+  /** Codex's failure on its rollout's newest task end (lastAnswer.ts readCodexFailure), or why it could not tell: read once
+   *  as its owner reads a Codex turn over, as Codex runs no Stop for a turn that fails (#5547). Absent, no failure is read. */
+  turnFailure?(path: string): Promise<CodexFailure | null | TurnUnread>
   /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
   stopped?(agent: HostAgent): void
   /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
@@ -442,6 +446,12 @@ interface Entry {
   place?: RanIn
   /** By its hooks a turn is under way: a turn-start heard, and no turn-stop, turn-error, turn-aborted or session-end since. */
   turnUnderWay?: true
+  /** The error its Codex rollout ended its turn on (checkOnce), masked, then cut to QUOTA_TEXT_MAX characters and `…`, in
+   *  memory only, until its next turn-start or session-end: never logged, counted or put on the agent. */
+  failure?: string
+  /** The turn of the last failure its rollout told (CodexFailure.turn), in memory, gone with the entry: the same failed
+   *  end read again, as the next turn's start comes before Codex writes its own, is no new failure to ring (#5547). */
+  toldFailure?: string | number
   endAt?: number
   /** Its Stop, waiting out the grace before it is told as done and its answer is read, or waiting for its report, or
    *  held for the turn a yes keeps going (secondLook). */
@@ -1909,6 +1919,12 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.asked
   }
 
+  /** The error an outside Codex's rollout ended its turn on, masked, while that agent is listed error by it (Entry.failure). */
+  failureOf(agentId: string): string | undefined {
+    const e = this.entries.get(agentId)
+    return e?.agent.state === 'error' ? e.failure : undefined
+  }
+
   /** How many prompts the agent's hook asked; 0 for an agent it does not list. */
   promptsAsked(agentId: string): number {
     return this.entries.get(agentId)?.prompts ?? 0
@@ -2017,6 +2033,7 @@ export class ObservedSource implements HostSource {
     if (e.event === 'session-end') {
       entry.endAt = now
       entry.turnUnderWay = undefined
+      entry.failure = undefined
       // No turn goes on in an ended session: one whose Stop waits out the grace (`claude -p` ends at once), a lead's whose
       // subagents ran, or one cut short, at its prompt too, is over, told as nothing. One left waiting would read working
       // once the interrupt reached its transcript (checkWorking).
@@ -2058,6 +2075,7 @@ export class ObservedSource implements HostSource {
         entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         entry.turnUnderWay = true
+        entry.failure = undefined
         this.dropStop(entry)
         this.setState(entry, 'working', now)
         a.unseenDone = false
@@ -2092,6 +2110,9 @@ export class ObservedSource implements HostSource {
         a.unseenDone = false
         break
       case 'turn-stop':
+        // Codex runs no Stop for a turn that fails, and its rollout already ended this one as error (checkOnce): one for it
+        // is no second end, to be told done.
+        if (entry.failure !== undefined) break
         // Its end heard, though the Stop may yet be held (its grace, its report, a yes) or a lead's subagents run.
         entry.turnUnderWay = undefined
         entry.sentStop = true
@@ -2968,18 +2989,32 @@ export class ObservedSource implements HostSource {
       this.deps.log('[observed] subagent count reset · no event in 10 min')
     }
     const ownerEnds = (e: Entry): boolean => e.agent.state === 'working' && e.heldStop === undefined && !e.subagents
+    // Each with its latest start as the reads begin: a start heard while they run is the next turn's, left to it.
     const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude')
-      && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS)
+      && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS).map((e) => ({ e, begun: e.begun }))
     if (!turns.length) return
     const owners = await this.deps.openSessions.owners()
-    for (const e of turns) {
+    for (const { e, begun } of turns) {
+      const still = (): boolean => ownerEnds(e) && this.entries.get(e.agent.id) === e && e.begun === begun
       // Not found says nothing (a process read that timed out finds nobody): only an owner that reads idle ends a turn.
       const owner = owners.get(e.agent.sessionId ?? '')
-      if (!owner || await this.deps.openSessions.busy(owner)) continue
-      if (!ownerEnds(e) || this.entries.get(e.agent.id) !== e) continue
+      if (!owner || await this.deps.openSessions.busy(owner) || !still()) continue
+      const failure = await this.failureRead(e)
+      if (!still()) continue
       const now = this.deps.now()
       e.agent.lastActivityAt = now
-      // Only an older Codex, which sends no Stop, is told done here.
+      if (failure && failure.turn !== e.toldFailure) {
+        // Ended as a turn-error ends one: no answer to read, nothing told as done. Masked whole before the cut: a key the
+        // cut fell in would match no shape. Cut by character, never inside a `[secret]`.
+        e.toldFailure = failure.turn
+        e.failure = cutMasked(maskSecrets(failure.failure).text, QUOTA_TEXT_MAX + 1, '…')
+        e.turnUnderWay = undefined
+        this.setState(e, 'error', now)
+        this.emit()
+        continue
+      }
+      // A failure told already is the last turn's: this one ends as one with none. Only an older Codex, which sends no
+      // Stop, is told done here.
       if (e.agent.engine === 'claude' || e.sentStop) {
         // Stopped with Esc: no answer, nothing to tell as done.
         this.setState(e, 'idle', now)
@@ -2991,6 +3026,19 @@ export class ObservedSource implements HostSource {
       this.emit()
       await this.readAnswer(e)
     }
+  }
+
+  /** The error a Codex turn its owner read over ended on, by its rollout, with its turn; null for none, or for a read that
+   *  could not tell, which ends the turn as one with none and says why in fixed words. */
+  private async failureRead(e: Entry): Promise<CodexFailure | null> {
+    if (e.agent.engine !== 'codex' || !e.transcriptPath || !this.deps.turnFailure) return null
+    const read = await this.deps.turnFailure(e.transcriptPath).catch((): TurnUnread => 'unread')
+    if (typeof read === 'string') {
+      // Never the path or the error, whose text may name the account.
+      this.deps.log(`[observed] turn failure · not read · ${read}`)
+      return null
+    }
+    return read
   }
 
   /**

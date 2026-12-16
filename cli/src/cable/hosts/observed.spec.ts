@@ -6,6 +6,9 @@ import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.j
 import { askedSummary } from '../../lib/askedSummary.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { maskSecrets } from '../../lib/secretMask.js'
+import { QUOTA_CASES } from '../__fixtures__/quotaStops.js'
+import { quotaStop } from '../quotaStop.js'
+import { failedKindOf } from '../ringCounts.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
@@ -30,7 +33,7 @@ import type { HerdrPrompt } from './herdrClient.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { type Delivery, Inbox } from './inbox.js'
 import { enginePlace, type PlaceRow } from './enginePlace.js'
-import type { TurnUnread } from './lastAnswer.js'
+import type { CodexFailure, TurnUnread } from './lastAnswer.js'
 import { askedLine, CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, countWord, cutAnswer, observedAgentId, type ObservedActions, ObservedSource, type ObservedDeps, OUTER_FRESH_WAIT_MS, type PromptSource, REPORT_WAIT_MS, STOPS_KEPT } from './observed.js'
 import type { OpenTarget } from './open.js'
 import { createOrcaAdapter, MAX_TEXT, type OrcaDeps } from './orca.js'
@@ -988,6 +991,22 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(actions.open).toHaveBeenCalledTimes(1)
   })
 
+  it('a Codex whose rollout told its turn failed, then gone with its place alive: no stop told, its transcript not read again (#5547)', async () => {
+    const turnFailure = vi.fn(async (_path: string): Promise<CodexFailure | null | TurnUnread> => ({ failure: 'Selected model is at capacity. Please try a different model.', turn: 'turn-1' }))
+    const s = midTurn({ engine: 'codex', deps: { turnFailure } })
+    s.open.set('s1', 'terminal')
+    s.owners.set('s1', { pid: 100, engine: 'codex' })
+    s.working.set('s1', false)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('error')
+    // Quit at its prompt, its shell alive.
+    await killed(s)
+    expect(s.src.list()).toEqual([])
+    silent(s)
+    expect(s.turnOpen).not.toHaveBeenCalled()
+  })
+
   // Its Needs you row would stay with nothing a tap reaches, and no place's end to close it.
   it('keeps at most STOPS_KEPT, the oldest first out, its row closed as kept', async () => {
     const s = midTurn()
@@ -1375,6 +1394,267 @@ describe('ObservedSource codex and open sessions', () => {
     await src.scanOpen()
     expect(src.list()).toHaveLength(1)
     expect(src.list()[0].state).toBe('working')
+  })
+})
+
+// Codex runs no Stop for a turn that fails (#5547 Part 2, the probe of Codex 0.175): its rollout's newest task_complete
+// carries the error, read once as its owner reads the turn over.
+describe('ObservedSource and an outside Codex turn that failed (#5547 Part 2)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  const CAPACITY = QUOTA_CASES.find((c) => c.row === 'Codex selected model at capacity')!.text
+  const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
+  const ROLLOUT = '/c/r.jsonl'
+  const id = observedAgentId('codex', 'c1')
+
+  /** Codex session c1, open in a terminal by pid 100, its turn under way past its settle, its owner reading idle. */
+  function ending({ engine = 'codex' }: { engine?: 'codex' | 'claude' } = {}) {
+    /** The words each rollout's newest task end failed on: none unless a spec gives them. */
+    const failures = new Map<string, string>()
+    /** The turn each rollout's newest failed end is of: `turn-1` unless a spec gives another. */
+    const turns = new Map<string, string | number>()
+    const turnFailure = vi.fn(async (path: string): Promise<CodexFailure | null | TurnUnread> => {
+      const failure = failures.get(path)
+      return failure === undefined ? null : { failure, turn: turns.get(path) ?? 'turn-1' }
+    })
+    const lastAnswer = vi.fn(async (_engine: string, _path: string): Promise<string | undefined> => 'Codex says hi')
+    const t = setup({ turnFailure, lastAnswer })
+    const hook = (event: ObservedHookEvent['event']): void => {
+      t.src.ingest(t.ev(event, { engine, sessionId: 'c1', transcriptPath: ROLLOUT }))
+    }
+    t.open.set('c1', 'terminal')
+    t.owners.set('c1', { pid: 100, engine })
+    hook('turn-start')
+    t.clock.t += 3_000
+    t.working.set('c1', false)
+    return { ...t, failures, turns, turnFailure, lastAnswer, hook, id: observedAgentId(engine, 'c1') }
+  }
+
+  /** The next failure read, held: `asked` once it is asked (or the check is over without it), answered by `read`. */
+  function heldFailure(s: ReturnType<typeof ending>): { asked: Promise<void>; read: (failure: string | null) => void } {
+    let read!: (failure: string | null) => void
+    const asked = new Promise<void>((called) => {
+      s.turnFailure.mockImplementationOnce(() => {
+        called()
+        return new Promise((resolve) => { read = (failure) => { resolve(failure === null ? null : { failure, turn: 'turn-1' }) } })
+      })
+    })
+    return { asked, read: (failure) => { read(failure) } }
+  }
+
+  it.each([['capacity', CAPACITY], ['a usage limit', USAGE]])(
+    'a Codex turn whose owner reads idle and whose rollout ends on %s is error, its failure kept, no answer read',
+    async (_, failure) => {
+      const s = ending()
+      s.failures.set(ROLLOUT, failure)
+      await s.src.checkWorking()
+      expect(s.src.list()[0]).toMatchObject({ state: 'error', unseenDone: false })
+      expect(s.src.failureOf(id)).toBe(failure)
+      expect(s.turnFailure.mock.calls).toEqual([[ROLLOUT]])
+      expect(s.lastAnswer).not.toHaveBeenCalled()
+      await s.src.checkWorking()
+      expect(s.turnFailure).toHaveBeenCalledTimes(1)
+      expect(s.lastAnswer).not.toHaveBeenCalled()
+    },
+  )
+
+  it('a clean end is done with its answer as today, and idle once its session sent a Stop', async () => {
+    const s = ending()
+    await s.src.checkWorking()
+    expect(s.src.list()[0]).toMatchObject({ state: 'done', unseenDone: true, lastAnswer: 'Codex says hi' })
+    expect(s.src.failureOf(id)).toBeUndefined()
+    s.hook('turn-start')
+    s.hook('turn-stop')
+    await graced()
+    s.hook('turn-start')
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0]).toMatchObject({ state: 'idle', unseenDone: false })
+    expect(s.turnFailure).toHaveBeenCalledTimes(2)
+    expect(s.src.failureOf(id)).toBeUndefined()
+  })
+
+  it('a read that cannot tell ends it as today and says why in fixed words', async () => {
+    const s = ending()
+    s.turnFailure.mockResolvedValueOnce('late')
+    await s.src.checkWorking()
+    expect(s.src.list()[0]).toMatchObject({ state: 'done', lastAnswer: 'Codex says hi' })
+    expect(s.src.failureOf(id)).toBeUndefined()
+    expect(s.logs).toContain('[observed] turn failure · not read · late')
+    expect(s.logs.filter((l) => l.includes(ROLLOUT))).toEqual([])
+  })
+
+  it('a failure whose words are a doubt\'s word is that failure', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, 'unread')
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('error')
+    expect(s.src.failureOf(id)).toBe('unread')
+    expect(s.logs).toEqual([])
+  })
+
+  it('a read that fails ends it as today, unread', async () => {
+    const s = ending()
+    s.turnFailure.mockRejectedValueOnce(new Error(`EACCES ${ROLLOUT}`))
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('done')
+    expect(s.logs).toEqual(['[observed] turn failure · not read · unread'])
+  })
+
+  it('Claude Code\'s turn is not read for a failure', async () => {
+    const s = ending({ engine: 'claude' })
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('idle')
+    expect(s.turnFailure).not.toHaveBeenCalled()
+  })
+
+  it('a Stop for the failed turn changes nothing', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, CAPACITY)
+    await s.src.checkWorking()
+    s.hook('turn-stop')
+    // Past the Stop's grace.
+    s.clock.t += 2_000
+    await vi.advanceTimersByTimeAsync(2_000)
+    await s.src.checkWorking()
+    expect(s.src.list()[0]).toMatchObject({ state: 'error', unseenDone: false })
+    expect(s.src.failureOf(id)).toBe(CAPACITY)
+    expect(s.lastAnswer).not.toHaveBeenCalled()
+  })
+
+  it('its failure goes at its next turn start, and at its session\'s end', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, CAPACITY)
+    await s.src.checkWorking()
+    expect(s.src.failureOf(id)).toBe(CAPACITY)
+    s.hook('turn-start')
+    expect(s.src.failureOf(id)).toBeUndefined()
+    expect(s.src.list()[0].state).toBe('working')
+    s.turns.set(ROLLOUT, 'turn-2')
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.failureOf(id)).toBe(CAPACITY)
+    s.hook('session-end')
+    expect(s.src.failureOf(id)).toBeUndefined()
+  })
+
+  // The next turn's start, Codex slower than the settle to write its own: the owner reads idle and the rollout's newest end
+  // is still the failed turn's, told already (#5547 review). One ring a turn.
+  it('a failed end told once is not told again by the next turn, and a new failed end is', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, CAPACITY)
+    // Each state it moved to, as the devices hear it: an error told is one ring.
+    const states: string[] = []
+    s.src.onChange(() => {
+      const state = s.src.list()[0]?.state
+      if (state !== undefined && state !== states.at(-1)) states.push(state)
+    })
+    const errors = (): number => states.filter((state) => state === 'error').length
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('error')
+    expect(errors()).toBe(1)
+    s.hook('turn-start')
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    // Ended as it did before Part 2: done, with its answer, as this session never sent a Stop.
+    expect(s.src.list()[0]).toMatchObject({ state: 'done', unseenDone: true, lastAnswer: 'Codex says hi' })
+    expect(s.src.failureOf(id)).toBeUndefined()
+    expect(errors()).toBe(1)
+    // And idle once it sent one.
+    s.hook('turn-start')
+    s.hook('turn-stop')
+    await graced()
+    s.hook('turn-start')
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0]).toMatchObject({ state: 'idle', unseenDone: false })
+    expect(s.src.failureOf(id)).toBeUndefined()
+    expect(errors()).toBe(1)
+    // A later turn that fails is a new failure.
+    s.hook('turn-start')
+    s.failures.set(ROLLOUT, USAGE)
+    s.turns.set(ROLLOUT, 'turn-2')
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('error')
+    expect(s.src.failureOf(id)).toBe(USAGE)
+    expect(errors()).toBe(2)
+  })
+
+  it('a failure past 400 characters is kept as its first 400 and …', async () => {
+    for (const head of [CAPACITY, USAGE]) {
+      const s = ending()
+      const failure = `${head} ${'x'.repeat(500)}`
+      s.failures.set(ROLLOUT, failure)
+      await s.src.checkWorking()
+      const kept = s.src.failureOf(id)!
+      expect(kept).toBe(`${failure.slice(0, 400)}…`)
+      expect(kept).toHaveLength(401)
+      // Read as the whole would be: neither capacity nor a quota stop.
+      expect(failedKindOf(kept, s.clock.t)).toBe('other')
+      expect(quotaStop(kept, s.clock.t)).toBeNull()
+    }
+  })
+
+  // A key the cut falls in no longer matches its shape, so a mask after the cut would keep its head.
+  it('a failure is kept masked, a key the 400 cut falls in gone whole', async () => {
+    const key = `sk-${'F4keKey0'.repeat(4)}`
+    for (const [failure, kept] of [
+      [`key ${key} here`, 'key [secret] here'],
+      [`${'x'.repeat(390)} ${key} tail ${'y'.repeat(30)}`, `${'x'.repeat(390)} [secret] …`],
+      [`${'x'.repeat(395)} ${key} tail ${'y'.repeat(30)}`, `${'x'.repeat(395)}…`],
+    ]) {
+      const s = ending()
+      s.failures.set(ROLLOUT, failure)
+      await s.src.checkWorking()
+      expect(s.src.failureOf(id)).toBe(kept)
+    }
+  })
+
+  it('a failure cut at 400 splits no character', async () => {
+    const s = ending()
+    s.failures.set(ROLLOUT, `${'x'.repeat(399)}${'🙂'.repeat(10)}`)
+    await s.src.checkWorking()
+    expect(s.src.failureOf(id)).toBe(`${'x'.repeat(399)}🙂…`)
+  })
+
+  it('a turn started while its failure is read stays working, with none kept', async () => {
+    const s = ending()
+    const { asked, read } = heldFailure(s)
+    const checking = s.src.checkWorking()
+    await Promise.race([asked, checking])
+    expect(s.turnFailure).toHaveBeenCalledTimes(1)
+    s.hook('turn-start')
+    read(CAPACITY)
+    await checking
+    expect(s.src.list()[0].state).toBe('working')
+    expect(s.src.failureOf(id)).toBeUndefined()
+    expect(s.lastAnswer).not.toHaveBeenCalled()
+  })
+
+  // The same check ends a turn with no failure read: a start heard while its owner is looked up or read is the next turn's.
+  it('a turn started while its owners are looked up stays working', async () => {
+    const s = ending()
+    let release!: () => void
+    s.hold(new Promise((resolve) => { release = resolve }))
+    const checking = s.src.checkWorking()
+    await vi.waitFor(() => { expect(s.looks()).toBe(1) })
+    s.hook('turn-start')
+    release()
+    await checking
+    expect(s.src.list()[0].state).toBe('working')
+    expect(s.turnFailure).not.toHaveBeenCalled()
+    expect(s.lastAnswer).not.toHaveBeenCalled()
+  })
+
+  it('a turn started while its owner\'s turn is read stays working', async () => {
+    const s = ending()
+    s.holdBusy(async () => { s.hook('turn-start') })
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('working')
+    expect(s.turnFailure).not.toHaveBeenCalled()
+    expect(s.lastAnswer).not.toHaveBeenCalled()
   })
 })
 

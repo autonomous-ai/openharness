@@ -220,17 +220,17 @@ describe('the dial usage vocabulary', () => {
   })
 
   // docs/plans/2026-12-16-passing-states-capacity-design.md, "The names": written out from it, not from the lists.
-  it('names the rings and passing states: twenty names, one computer flag', () => {
-    const twenty = [
+  it('names the rings and passing states: twenty-two names, one computer flag', () => {
+    const names = [
       ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
-      ...['harness', 'hook', 'herdr_core', 'listing', 'remote']
+      ...['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout']
         .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
       ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days']
-    expect(twenty).toHaveLength(20)
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_ring_/.test(m)).sort()).toEqual([...twenty].sort())
+    expect(names).toHaveLength(22)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_ring_/.test(m)).sort()).toEqual([...names].sort())
     expect(DIAL_FLAG_METRICS.filter((m) => /^dial_ring_/.test(m))).toEqual(['dial_ring_installation_days'])
     const usage = new Set<string>(DIAL_USAGE_METRICS)
-    for (const name of twenty) expect(usage.has(name), name).toBe(true)
+    for (const name of names) expect(usage.has(name), name).toBe(true)
   })
 
   // The contract imports nothing, so this pins its words to the devices' own.

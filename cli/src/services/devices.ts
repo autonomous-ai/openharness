@@ -65,7 +65,7 @@ import { createHerdrNested, createHerdrOuter, procSockets, ttyAtime, type HerdrW
 import { HerdrSource } from '../cable/hosts/herdrSource.js'
 import { createKittyAdapter, createKittyTabAdapter, kittyFinder } from '../cable/hosts/kitty.js'
 import { Inbox } from '../cable/hosts/inbox.js'
-import { LAST_ANSWER_DEADLINE_MS, LAST_ANSWER_MAX_BYTES, readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES, type AnswerEngine } from '../cable/hosts/lastAnswer.js'
+import { LAST_ANSWER_DEADLINE_MS, LAST_ANSWER_MAX_BYTES, readCodexFailure, readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES, type AnswerEngine } from '../cable/hosts/lastAnswer.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import { systemLinuxRaise, type LinuxRaise } from '../cable/hosts/linuxRaise.js'
 import { createWindowsRaise, harnessDesktopLauncher, type WindowsRaise } from '../cable/hosts/windowsRaise.js'
@@ -131,7 +131,7 @@ import { MachineListCache } from '../device/machineList.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
-import { DIAL_USAGE_FILE, type DialNoNudge, type DialStoppedWhere } from '../lib/dialUsageContract.js'
+import { DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -429,6 +429,11 @@ function observedSource(
     // busy window, as a turn's start may lie that far back.
     turnOpen: (engine, path) => readTurnOpen(engine, path, {
       roots: answerRoots[engine](), maxBytes: TURN_OPEN_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS,
+    }),
+    // The error an outside Codex turn its owner read over ended on (#5547), in Codex's folders alone, within the same
+    // bound: Codex runs no hook for a turn that fails.
+    turnFailure: (path) => readCodexFailure(path, {
+      roots: answerRoots.codex(), maxBytes: TURN_OPEN_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS,
     }),
     ...stops,
     fileStamp,
@@ -2872,6 +2877,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
   }
 
+  /** An outside agent's failed turn as the dials are told it. One an outside Codex's rollout told (#5547) carries Codex's
+   *  words, masked by the observed source, and a quota stop in them takes its Needs you row first, as the plugin's report
+   *  does; the card is told next, unless the tab holds the dials. Any other carries no words, as its source gives none. */
+  const outsideError = (entry: HostEntry, card: Omit<DialEvent, 'kind'>): DialEvent => {
+    const { agent } = entry
+    const present = outsidePresent(entry)
+    const text = entry.source === observed ? observed.failureOf(agent.id) : undefined
+    if (text === undefined) return { ...card, kind: 'error', from: { source: entry.source === observed ? 'hook' : entry.source === hcSource ? 'herdr_core' : 'listing', present } }
+    const stop = quotaStop(text, Date.now())
+    const quota = stop ? quotaStopped(agent.id, stop, 'codex', agent.host, `codex:${agent.sessionId}`, !heldOnTab(), 'rollout') : undefined
+    return { ...card, kind: 'error', text, ...(quota !== undefined && { quota }), from: { source: 'rollout', present } }
+  }
   /** What changed among them, told: run whenever a source of theirs says its list changed. */
   const outsideTurn = (): void => {
     const entries = outsideEntries()
@@ -2932,7 +2949,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (busy(entry)) tellOf(agent.id, started(entry))
       else if (ended && agent.state === 'done') tellOf(agent.id, { ...card, kind: 'done' })
       // With its source and whether the person was with it, for the ring counts: the entry is at hand here.
-      else if (ended && agent.state === 'error') tellOf(agent.id, { ...card, kind: 'error', from: { source: entry.source === observed ? 'hook' : entry.source === hcSource ? 'herdr_core' : 'listing', present: outsidePresent(entry) } })
+      else if (ended && agent.state === 'error') tellOf(agent.id, outsideError(entry, card))
     }
     if (fresh.size) part.call('dial', () => check(fresh))
     count((usage) => usage.agentsPresent(outsideRunning(entries)))
@@ -4047,9 +4064,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   /** That agent stopped on its account's quota (#5343): its Needs you row, in the dial's clock, rung within the notify
    *  limits with a dial attached. [card]: its turn's card is here, told next (Codex's, the row's source), and stands for
-   *  the stop on the dials as quotaMarked has it. Its log line holds fixed words alone: the stop's text and its ids are the
-   *  person's. The row's line. */
-  const quotaStopped = (agentId: string, stop: QuotaStop, engine: 'claude' | 'codex', host: string, session: string | undefined, card: boolean): string => {
+   *  the stop on the dials as quotaMarked has it. [ring]: where its ring is counted from, as its caller knows it. Its log
+   *  line holds fixed words alone: the stop's text and its ids are the person's. The row's line. */
+  const quotaStopped = (agentId: string, stop: QuotaStop, engine: 'claude' | 'codex', host: string, session: string | undefined, card: boolean, ring: DialRingFailedSource): string => {
     const line = quotaLine(stop, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
     const rings = (): boolean => {
       let sounds = false
@@ -4063,7 +4080,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // quiet row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4).
     if (said === 'rang') {
       const entry = rowEntries.get(agentId)
-      rung((rings) => rings.failedRang(agentId, host === 'harness' ? 'harness' : 'hook', 'quota', entry ? outsidePresent(entry) : alreadyOnScreen(agentId)))
+      rung((rings) => rings.failedRang(agentId, ring, 'quota', entry ? outsidePresent(entry) : alreadyOnScreen(agentId)))
     } else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
     if (said === 'same') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
@@ -4090,7 +4107,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log(`[device] quota · ${engine} · ${stop.kind} · unlisted`)
       return
     }
-    quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false)
+    quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false, caller.host === 'harness' ? 'harness' : 'hook')
   }
   /** Each of this computer's agents' engine as its last turn started, at most FAILED_KEPT, until it is deleted (#5545). In
    *  the devices' own process the core's view is read only as a list is built (a dial's tick, ⌘K), and holds live agents
@@ -4130,7 +4147,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (own?.engine !== 'codex') return undefined
     const stop = quotaStop(text, Date.now())
     if (!stop) return undefined
-    return quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, true)
+    return quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, true, 'harness')
   }
   // `harness hardware watch` tells the devices' own listener which app is in front, and the dial follows it once it
   // settles, with no window or with one in the apps view (cable/hosts/appFilter.ts), the harness-device mod tells it the

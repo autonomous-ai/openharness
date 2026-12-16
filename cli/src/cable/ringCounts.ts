@@ -18,7 +18,7 @@ export const RING_SETTLE_MS = 30_000
 export const RINGS_KEPT = 64
 
 /** The outside sources a failed turn rings from, as the devices tell them. */
-export interface OutsideRing { source: 'hook' | 'herdr_core' | 'listing'; present: boolean }
+export interface OutsideRing { source: 'hook' | 'herdr_core' | 'listing' | 'rollout'; present: boolean }
 
 export interface RingCountsDeps {
   sink: Pick<DialUsageSink, 'add'>

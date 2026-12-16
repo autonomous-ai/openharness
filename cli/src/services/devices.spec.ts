@@ -279,6 +279,13 @@ const readers = vi.hoisted(() => ({
   /** While set, the open scan's look at the processes waits for it: a scan that lands late. */
   ownersHeld: undefined as Promise<void> | undefined,
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
+  /** The error each Codex rollout's newest task boundary ended on, by its path: none unless a spec gives one. */
+  failures: new Map<string, string>(),
+  failure: vi.fn(async (path: string): Promise<{ failure: string; turn: string } | null> => {
+    const failure = readers.failures.get(path)
+    // Each rollout's failed end is of one turn, as Codex names it on its task_complete.
+    return failure === undefined ? null : { failure, turn: 'turn-1' }
+  }),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
   processes: vi.fn(async (_exec?: unknown) => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
@@ -374,6 +381,7 @@ vi.mock('../cable/hosts/record.js', () => ({ readRecord: readers.record }))
 vi.mock('../cable/hosts/lastAnswer.js', async (real) => ({
   ...await real<typeof import('../cable/hosts/lastAnswer.js')>(),
   readLastAnswer: readers.answer,
+  readCodexFailure: readers.failure,
 }))
 // This computer's Orca, for the one spec that leaves the devices to build their own read of its account homes: a system
 // with none, so no spec runs the developer's own `orca` or reads its accounts.
@@ -803,6 +811,7 @@ beforeEach(() => {
   seen.fleet = null
   readers.open = readers.external = null
   readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
+  readers.failures.clear()
   readers.scans = 0
   readers.ownersHeld = undefined
   vi.clearAllMocks()
@@ -25909,6 +25918,62 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'm1' } })
           port.card(turnStart())
           expect(await rings(port)).toEqual(QUOTA)
+        })
+      })
+
+      // Codex runs no hook for a turn that fails: its rollout tells it, read as its owner reads the turn over (#5547 Part 2).
+      describe('an outside Codex turn its rollout says failed', () => {
+        const R = '/codex/sessions/r-cx-1.jsonl'
+        const CX = observedAgentId('codex', 'cx-1')
+        const codex = { engine: 'codex', sessionId: 'cx-1', transcriptPath: R } as const
+        /** cx-1's turn under way, a dial attached, its process idle and its rollout ended on [failure]: the 3 s check reads it. */
+        const codexFails = async (failure: string, over: Parameters<typeof start>[0] = {}) => {
+          const all = start({ faults: ['fleet'], now: () => Date.now(), ...over })
+          all.port.observed(hook('session-start', codex))
+          await attach(all.port)
+          all.port.observed(hook('turn-start', codex))
+          readers.known.set('cx-1', 'terminal')
+          readers.owners.set('cx-1', { engine: 'codex', pid: 4242 })
+          readers.working.set('cx-1', false)
+          readers.failures.set(R, failure)
+          await vi.advanceTimersByTimeAsync(3_000)
+          return all
+        }
+
+        it('on capacity is a failed turn in Codex\'s words, of kind capacity, from its rollout', async () => {
+          const { port } = await codexFails(CAPACITY)
+          expect(calls('turnError')).toEqual([[CX, CAPACITY]])
+          expect(await rings(port)).toEqual({ dial_ring_failed_rollout: 1, dial_ring_failed_kind_capacity: 1, ...F })
+          expect(logs.filter((line) => line.includes('Selected model'))).toEqual([])
+        })
+
+        it('on its usage limit, a dial that says needs attached: its quota row and one ring of kind quota, from its rollout', async () => {
+          ;(seen.cable as unknown as { needs: boolean }).needs = true
+          const { port } = await codexFails(USAGE)
+          expect(logs).toContain('[device] quota · codex · usage · rang')
+          expect(calls('turnError')).toEqual([[CX, USAGE, 'Usage limit reached']])
+          expect(await rings(port)).toEqual({ dial_ring_failed_rollout: 1, dial_ring_failed_kind_quota: 1, ...F })
+        })
+
+        it('on another failure is told in its words, of kind other', async () => {
+          const { port } = await codexFails('stream disconnected before completion')
+          expect(calls('turnError')).toEqual([[CX, 'stream disconnected before completion']])
+          expect(await rings(port)).toEqual({ dial_ring_failed_rollout: 1, ...OTHER })
+        })
+
+        // Review Focus 5: masked before any dial gets it, as a pane's error card is.
+        it('with a key in its failure reaches no dial with the key', async () => {
+          await codexFails(`key sk-${'F4keKey0'.repeat(4)} here`)
+          expect(calls('turnError')).toEqual([[CX, 'key [secret] here']])
+        })
+
+        it('then its next turn, started by nothing of the person\'s at 3 s, cleared it', async () => {
+          const { port } = await codexFails(CAPACITY)
+          await vi.advanceTimersByTimeAsync(3_000)
+          port.observed(hook('turn-start', { ...codex, relayed: true }))
+          expect(await rings(port)).toEqual({
+            dial_ring_failed_rollout: 1, dial_ring_failed_rollout_cleared_5s: 1, dial_ring_failed_kind_capacity: 1, ...F,
+          })
         })
       })
     })

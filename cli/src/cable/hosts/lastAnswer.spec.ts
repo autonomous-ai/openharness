@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inChild } from '../../testing/inChild.js'
 import { scanRecordsBackward } from '../../lib/transcriptTail.js'
 import { notAFile } from '../../testing/notAFile.js'
-import { readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES } from './lastAnswer.js'
+import { QUOTA_CASES } from '../__fixtures__/quotaStops.js'
+import { readCodexFailure, readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES } from './lastAnswer.js'
 
 let dir: string
 let root: string
@@ -249,5 +250,78 @@ describe('readTurnOpen', () => {
     const failing = async (): Promise<boolean> => { throw new Error('EIO') }
     expect(await readTurnOpen('claude', f, turnOpts({ walk: failing }))).toBe('unread')
     expect(await readTurnOpen('claude', f, turnOpts({ walk: async () => false }))).toBe('unread')
+  })
+})
+
+// The observed source's read of an outside Codex turn its owner reads over: did it end on an error (#5547)?
+describe('readCodexFailure', () => {
+  const CAPACITY = QUOTA_CASES.find((c) => c.row === 'Codex selected model at capacity')!.text
+  const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
+  const event = (type: string, extra: object = {}) => JSON.stringify({ type: 'event_msg', payload: { type, ...extra } })
+  // A failed end as Codex 0.175 writes it: no answer, the error's words and its kind.
+  const failed = (message: string, kind: string) =>
+    event('task_complete', { last_agent_message: null, error: { message, codex_error_info: kind } })
+  const done = event('task_complete', { last_agent_message: 'Shipped.' })
+  const write = (name: string, lines: string[]) => {
+    const f = join(root, name)
+    writeFileSync(f, lines.join('\n') + '\n')
+    return f
+  }
+  const failureOpts = (extra: object = {}) => opts({ maxBytes: TURN_OPEN_MAX_BYTES, ...extra })
+  /** Where the record after [lines] starts in the file write() makes. */
+  const offsetAfter = (lines: string[]) => Buffer.byteLength(lines.map((line) => `${line}\n`).join(''))
+
+  it.each([
+    ['capacity', CAPACITY, 'server_overloaded'],
+    ['a usage limit', USAGE, 'usage_limit_exceeded'],
+  ])('a turn that ended on %s: its message, its turn its record\'s offset when it names none', async (_name, message, kind) => {
+    const f = write('r.jsonl', [event('task_started'), failed(message, kind), event('token_count')])
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message, turn: offsetAfter([event('task_started')]) })
+  })
+
+  // Codex 0.145 and later name the turn on its task_complete (normalizer.ts codexTaskError): the observed source tells
+  // each failed turn once by it (#5547).
+  it('a failed end that names its turn: that turn id', async () => {
+    const named = event('task_complete', { turn_id: 'turn-7', last_agent_message: null, error: { message: CAPACITY } })
+    const f = write('r.jsonl', [event('task_started'), named])
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: CAPACITY, turn: 'turn-7' })
+  })
+
+  // Its words come tagged, so a failure whose words are a doubt's word is still that failure.
+  it.each(['outside', 'unread', 'late'])('a turn that ended on the words %s: those words', async (message) => {
+    const f = write('r.jsonl', [event('task_started'), failed(message, 'other')])
+    expect(await readCodexFailure(f, failureOpts())).toEqual({ failure: message, turn: offsetAfter([event('task_started')]) })
+  })
+
+  it('a clean end, an abort, and a new turn\'s start after a failure: null', async () => {
+    const clean = write('clean.jsonl', [event('task_started'), done, event('token_count')])
+    const aborted = write('aborted.jsonl', [event('task_started'), event('turn_aborted')])
+    const again = write('again.jsonl', [event('task_started'), failed(CAPACITY, 'server_overloaded'), event('task_started')])
+    expect(await readCodexFailure(clean, failureOpts())).toBeNull()
+    expect(await readCodexFailure(aborted, failureOpts())).toBeNull()
+    expect(await readCodexFailure(again, failureOpts())).toBeNull()
+  })
+
+  it('an earlier turn\'s failure under a clean end: null', async () => {
+    const f = write('r.jsonl', [event('task_started'), failed(USAGE, 'usage_limit_exceeded'), event('task_started'), done])
+    expect(await readCodexFailure(f, failureOpts())).toBeNull()
+  })
+
+  it('a failure past the bound: null', async () => {
+    const filler = event('agent_message', { message: 'x'.repeat(1000) })
+    const f = write('r.jsonl', [event('task_started'), failed(CAPACITY, 'server_overloaded'), ...Array<string>(8).fill(filler)])
+    expect(await readCodexFailure(f, failureOpts({ maxBytes: 4096 }))).toBeNull()
+  })
+
+  it('outside the roots, past the deadline, a missing file: outside, late, unread', async () => {
+    const out = join(outside, 'r.jsonl')
+    writeFileSync(out, failed(CAPACITY, 'server_overloaded') + '\n')
+    expect(await readCodexFailure(out, failureOpts())).toBe('outside')
+    const f = write('r.jsonl', [failed(CAPACITY, 'server_overloaded')])
+    const never = () => new Promise<boolean>(() => {})
+    expect(await readCodexFailure(f, failureOpts({ deadlineMs: 30, walk: never }))).toBe('late')
+    expect(await readCodexFailure(join(root, 'none.jsonl'), failureOpts())).toBe('unread')
+    // A file that shrank under the walk mixes two versions of it.
+    expect(await readCodexFailure(f, failureOpts({ walk: async () => false }))).toBe('unread')
   })
 })

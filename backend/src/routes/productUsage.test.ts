@@ -538,11 +538,11 @@ it('takes the stops heard', async () => {
 it('takes the rings and passing states', async () => {
   const counters = Object.fromEntries([
     ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
-    ...['harness', 'hook', 'herdr_core', 'listing', 'remote']
+    ...['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout']
       .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
     ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days',
   ].map((name) => [name, 1]))
-  expect(Object.keys(counters)).toHaveLength(20)
+  expect(Object.keys(counters)).toHaveLength(22)
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
