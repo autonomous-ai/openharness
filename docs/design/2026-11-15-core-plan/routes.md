@@ -112,7 +112,7 @@ core/usageOutcomes.ts.
   the same launch signals, and the same report totals at the backend. The backendSocket specs' exact counter names pass
   unchanged through the real gateway.
 - Left in the core's process: lib/productUsageContract.ts and lib/productHealthContract.ts, only for the two allowlists
-  of what a service may count (core/agentQueries.ts via lib/hachiMetrics.ts, and core/agentBrowserLink.ts, package 2's
+  of what a service may count (core/agentQueries.ts via lib/serviceMetrics.ts, and core/agentBrowserLink.ts, package 2's
   file). They leave when those checks do: the core passes the counting service's name and the gateway checks it.
 
 ### Answers that differ (said in the PR)

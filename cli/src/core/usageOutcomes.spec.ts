@@ -21,11 +21,12 @@ describe('what the usage report counts of a request, told raw', () => {
 
   it('tells a request as it comes with the facts its counters are named from, and nothing else of its payload', () => {
     const { usage, sent } = outcomes()
+    // `startedByHachi`, an older client's word for a launch Hachi asked for (#5466), is no fact any more.
     usage.request('agent_create', { creationId: 'c'.repeat(20), engine: 'codex', startedBy: 'agent', startedByHachi: true,
       userAction: true, usageSurface: 'phone', usageIntent: 'interactive', agentId: 'agent-1', cwd: '/PRIVATE', prompt: 'PRIVATE' },
     { local: false, tool: false, role: 'web' })
     expect(sent).toEqual([{ kind: 'request', request: { type: 'agent_create', local: false, tool: false, role: 'web', phone: true, userAction: true,
-      creationId: 'c'.repeat(20), engine: 'codex', agentStarted: true, hachiStarted: true, interactive: true, agentId: 'agent-1' } }])
+      creationId: 'c'.repeat(20), engine: 'codex', agentStarted: true, interactive: true, agentId: 'agent-1' } }])
     // Too long to be what the report reads, a fact is none; so is a payload that is no record.
     usage.request('agent_create', { creationId: 'c'.repeat(97), engine: 'e'.repeat(33), agentId: 'a'.repeat(257), startedBy: 'person', usageIntent: 'tool' }, LOCAL)
     usage.request('session_search', ['PRIVATE'], { local: true, tool: true, role: null })

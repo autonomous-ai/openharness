@@ -33,7 +33,6 @@ on 2026-12-15, and the PM approved it the same day (issue #5466).
 - No change to any other feature. A general feature Hachi used stays as it is, with Hachi taken out of its comments and
   docs:
   - `harness watch` and `ps --machines`;
-  - the push watch of another machine's harnesses (`gateway/harnessWatch.ts`);
   - the tool connection rule on the relay (`backend/src/lib/registry.ts`);
   - the ledger, the agent cleanup and the Store.
 
@@ -119,6 +118,8 @@ on 2026-12-15, and the PM approved it the same day (issue #5466).
   - the Hachi hand-over in the agent cleanup (`services/agentCleanup*.ts`): removed whole, with its `Handed`
     reader (Q1-B, Compatibility);
   - the `hachi` asker in `core/experimentQueries.ts`.
+- **The push watch of another machine's harnesses** (`gateway/harnessWatch.ts`, `harness_watch` and `harness_event`)
+  goes whole: it was built for Hachi alone (#4197) and nothing else asks for it (the leader's decision in P4).
 - **The gates.** `canStart`/`canTell` in `agentClient/commands.ts` (`|| (!!caller.hachi && settings.hachi)`) and
   `tellRefusal` in `messages/tell.ts` (`check.hachi && parent?.by.hachi`) go back to the switch alone.
   - **Red test first:** a caller that is the Hachi harness, with the account's `hachi` on and the switch off, is
@@ -211,6 +212,7 @@ PR 2 keeps no interim code, and the core PR adds nothing.
 
 - **Two CLIs.** Machine A runs the old CLI and Hachi, and machine B runs the new CLI and harnesses that Hachi started.
   - A's Hachi is refused a tell on B, and B no longer answers A's `handed`.
+  - B answers A's `harness_watch` `UNSUPPORTED`, as any request it does not know, and logs nothing.
   - A then logs its existing "Asked again at the next look" line for each such harness, until A updates.
 - **Two Desktops sharing one desk.** One is old, with the switch on, and one is new.
   - The old one still pins the Hachi tab first and recreates it under its id.

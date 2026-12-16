@@ -19,6 +19,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # bootloader reverts to the previous slot on the next reboot (a bad update can't brick the device).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
+# --- Reproducible build (#5524) ---
+# No build date or time in the app or the bootloader, and IDF's, the project's and the build folder's paths mapped to
+# fixed names: one commit builds one image, so a release publishes only the sha256 its dry run showed.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
 

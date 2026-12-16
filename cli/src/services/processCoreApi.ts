@@ -194,9 +194,6 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
     clients: {
       viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, dshInstallStatus: () => {},
       windows: (frame) => { void ask?.('windows', { frame }).catch(() => {}) },
-      // A goal Hachi closed, for every window of the account (core/agentQueries.ts `hachi_goal_done`). One the core
-      // cannot take now is lost, as a count is: the goal is closed and kept, and its notice is a courtesy.
-      hachiGoalDone: (notice) => { void ask?.('hachi_goal_done', { ...notice }).catch(() => {}) },
       // Handed to the core in order; whether the relay took it is the core's to know, and a lost observer's
       // close follows.
       observer: (connId, type, payload) => {
@@ -213,8 +210,8 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       get autonomousEnv() { return daemon().autonomousEnv },
     },
     wifi: UNASKED.wifi,
-    // Hachi's daemon counters, handed to the core (core/agentQueries.ts `count`), which refuses any other name. A count
-    // the core cannot take now is lost: counters are measures, never state.
+    // A service's counters (lib/serviceMetrics.ts), handed to the core (core/agentQueries.ts `count`), which refuses
+    // any other name. A count the core cannot take now is lost: counters are measures, never state.
     count: (metric) => { void ask?.('count', { metric }).catch(() => {}) },
     // The cloud agents' doors (core/experimentQueries.ts): told to the core in order, never waited on. A core
     // that is not connected hears it all again when it is (services/cloudProcess.ts `republish`). A question's
