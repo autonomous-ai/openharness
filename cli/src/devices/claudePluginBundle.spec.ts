@@ -112,6 +112,33 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
     expect(manifest(after, MANIFESTS[1]!).version).toBe(manifest(before, MANIFESTS[1]!).version)
   })
 
+  // #5562: Claude Code shows a plugin update at each new version, and a README is docs no agent loads.
+  it('a README-only change keeps each plugin\'s version, and the new README is carried', () => {
+    for (const [index, plugin] of ['plugins/harness-device', 'plugins/harness'].entries()) {
+      const root = aRoot()
+      const before = bundle(root).files
+      const readme = `${plugin}/README.md`
+      put(root, readme, `${readFileSync(join(root, readme), 'utf8')}\nMore words.\n`)
+      const after = bundle(root).files
+      expect(manifest(after, MANIFESTS[index]!).version, plugin).toBe(manifest(before, MANIFESTS[index]!).version)
+      expect(after[readme], plugin).toBe(readFileSync(join(root, readme), 'utf8'))
+    }
+  })
+
+  it('a change to a file an agent loads gives its plugin a new version', () => {
+    const cases: Array<[string, string]> = [
+      ['plugins/harness-device/hooks/hooks.json', MANIFESTS[0]!],
+      ['plugins/harness-device/hooks/device.js', MANIFESTS[0]!],
+      ['plugins/harness/skills/harness/SKILL.md', MANIFESTS[1]!],
+    ]
+    for (const [path, key] of cases) {
+      const root = aRoot()
+      const before = bundle(root).files
+      put(root, path, `${readFileSync(join(root, path), 'utf8')}\n`)
+      expect(manifest(bundle(root).files, key).version, path).not.toBe(manifest(before, key).version)
+    }
+  })
+
   it('the harness plugin carries Claude Code\'s .mcp.json, not Cursor\'s mcp.json', () => {
     const { files } = bundle()
     expect(files['plugins/harness/.mcp.json']).toBe(readFileSync(join(REPO, 'plugins/harness/.mcp.json'), 'utf8'))
