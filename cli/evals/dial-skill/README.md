@@ -664,7 +664,9 @@ A row it judges gets its new `line_ok`, `score` and `explanation.line_ok`, the c
 regrades); a row so marked by the same grader is not asked again. A row B1's grader marked (`B1_GRADE_SHA`, which held
 every card to the case's `expect` and joined only those that carried the blocking need or nothing) is asked again
 where the grader now joins another card, and read back, counted already regraded, where it joins the same ones; a
-mark of any other earlier grader is asked again. A row it cannot rebuild, or whose `hit` the grader
+mark of any other earlier grader is asked again. A pass's row records no `GRADE_SHA` (its `meta.harness_sha` covers
+every path of `harness_paths`, `lib/grade.ts` among them), so the command cannot tell a row the fixed grader graded,
+and would judge its line again: run it only for rows graded before the fix. A row it cannot rebuild, or whose `hit` the grader
 now reads otherwise (its run needs a rerun: `regrade-needs.ts` leaves it too), is left as it is, counted by reason. It prints one line a variant,
 counts alone (rows read, judge calls, already regraded, left as they are), never an id or a verdict, so a builder runs
 it and reads no result. Exit 0 when no row was left, 1 when one was (do not read the pass as one), 2 on a usage error (a
