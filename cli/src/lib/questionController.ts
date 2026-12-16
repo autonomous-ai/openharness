@@ -2,7 +2,7 @@ import type { QuestionStep } from '../engines/facets/questionControl.js'
 import type { QuestionControlFor, QuestionControlSession, QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
 import type { AgentEngine } from '../engines/types.js'
-import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, PaneAsk, PersonDialog } from '../engines/facets/screen.js'
+import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, PaneAsk, PersonDialog, QueuedReading } from '../engines/facets/screen.js'
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
@@ -236,6 +236,34 @@ export function questionRequestId(sessionId: string, view: QuestionView): string
  */
 export function dialogRequestId(sessionId: string, dialog: PersonDialog): string {
   return `d_${hash(`${sessionId}|${dialog}`)}`
+}
+
+const QUEUED_ID = 'qu_'
+
+/**
+ * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
+ * its place in that call. It stays while the question waits, so a device that joins is told it again under it and the
+ * dial does not ring again.
+ */
+export function queuedRequestId(sessionId: string, callId: string, index: number): string {
+  return `${QUEUED_ID}${hash(`${sessionId}|${callId}|${index}`)}`
+}
+
+/** One question an agent queued while its turn goes on (#5520), as its hook sent it: masked and bounded there. */
+export interface QueuedQuestion {
+  requestId: string
+  callId: string
+  index: number
+  question: string
+  options: string[]
+}
+
+/**
+ * Whether [shown], a title on the pane, is [asked]: equal once its spacing is folded. Never a start of it, so a title
+ * the pane cut with `…` or broke mid-word is another question, and nothing is typed into it (#5520).
+ */
+export function sameTitle(shown: string, asked: string): boolean {
+  return fold(shown) === fold(asked)
 }
 
 /** Why an answer was not keyed. Sent back to the client as `question_response_result.error`. */
@@ -658,6 +686,26 @@ const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
+// The queued questions a session holds (#5520): a call asks at most 4 (hookServer.ts HOOK_QUESTION_BOUNDS). Past this
+// the newest is dropped, since the oldest is shown first.
+const QUEUED_MAX = 16
+
+/** A session's queued questions (#5520), and what the watcher read of them on the pane. */
+interface Queued {
+  /** Oldest first: in the order the calls came, then in each call's own. */
+  questions: QueuedQuestion[]
+  /** The turn's latest calls taken: a hook posted twice is posted again at once, and adds its questions once. */
+  calls: string[]
+  /** The block showed since the questions were kept. Only then does its leaving drop them: the hook can come before
+   *  the pane draws it. */
+  seen: boolean
+  /** Reads in a row without the block. */
+  misses: number
+  /** The titles dropped as answered since the pane's submitted list last read empty. */
+  answered: string[]
+  /** The opened view read last: its title and how many questions it counts. */
+  view: { title: string; n: number } | null
+}
 
 // Amp and codex are here for their PERMISSION prompt, not a question tool — neither has one. That prompt
 // is drawn only in the pane and recorded nowhere, so polling the pane is the only way it is ever seen.
@@ -718,6 +766,8 @@ export class QuestionWatcher {
   private readonly hooks = new Map<string, readonly HookQuestion[]>()
   /** sessionId → the cut dialog last left unannounced, and why: said once, not at every poll. */
   private readonly unjoined = new Map<string, string>()
+  /** sessionId → what its agent queued while its turn goes on, from its hook (noteQueuedQuestions, #5520). */
+  private readonly queued = new Map<string, Queued>()
 
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
@@ -985,9 +1035,56 @@ export class QuestionWatcher {
     return this.hooks.get(sessionId)
   }
 
-  /** The session ended: its hook questions go with it. */
+  /** The session ended: its hook questions and its queued ones (#5520) go with it. */
   forgetHookQuestions(sessionId: string): void {
     this.hooks.delete(sessionId)
+    this.queued.delete(sessionId)
+  }
+
+  /**
+   * The questions an agent queued in one call while its turn goes on (#5520), from its hook (hookServer.ts
+   * `onQueuedQuestion`), masked and bounded there. Appended in order, a call taken already not again. Never announced
+   * here: the oldest is, once the pane shows the block (tick), as the PO asked. A hook that lands during a drive only
+   * appends, since the watcher waits for the drive.
+   */
+  noteQueuedQuestions(sessionId: string, callId: string, questions: readonly HookQuestion[]): void {
+    const state: Queued = this.queued.get(sessionId)
+      ?? { questions: [], calls: [], seen: false, misses: 0, answered: [], view: null }
+    // Deleted first, so the map's order is the age of each session's latest call.
+    this.queued.delete(sessionId)
+    this.queued.set(sessionId, state)
+    if (this.queued.size > HOOK_SESSIONS_MAX) this.queued.delete(this.queued.keys().next().value as string)
+    if (state.calls.includes(callId)) return
+    state.calls = [...state.calls, callId].slice(-QUEUED_MAX)
+    questions.forEach(({ question, options }, index) => {
+      if (state.questions.length >= QUEUED_MAX) {
+        console.log(`[question] ${sid(sessionId)} queued question dropped · ${QUEUED_MAX} held`)
+        return
+      }
+      const requestId = queuedRequestId(sessionId, callId, index)
+      state.questions.push({ requestId, callId, index, question, options: [...options] })
+    })
+  }
+
+  /** The session's queued question under [requestId] while it is the one announced: a queued answer's check. */
+  queuedQuestion(sessionId: string, requestId: string): QueuedQuestion | undefined {
+    const oldest = this.queued.get(sessionId)?.questions[0]
+    return oldest?.requestId === requestId && this.lastId.get(sessionId) === requestId ? oldest : undefined
+  }
+
+  /**
+   * The drive answered the session's queued question [requestId] (#5520). It goes, and its title counts as one the pane
+   * lists as submitted. With none left the row closes now, as after any drive (plan Q3); else the next tick shows the
+   * next one in its place.
+   */
+  queuedAnswered(sessionId: string, requestId: string): void {
+    const state = this.queued.get(sessionId)
+    const index = state?.questions.findIndex((asked) => asked.requestId === requestId) ?? -1
+    if (!state || index < 0) return
+    const [asked] = state.questions.splice(index, 1)
+    state.answered = [...state.answered, asked.question].slice(-QUEUED_MAX)
+    state.view = null
+    this.closeQueued(sessionId, state)
   }
 
   /**
@@ -1004,6 +1101,8 @@ export class QuestionWatcher {
     this.told.delete(sessionId)
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
     this.hooks.delete(sessionId)
+    // So are its queued questions (#5520): they live only within their turn.
+    this.queued.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
     this.forget(sessionId)
     if (requestId) this.deps.onQuestionGone?.(sessionId, requestId)
@@ -1040,6 +1139,7 @@ export class QuestionWatcher {
     this.blocked.clear()
     this.told.clear()
     this.hooks.clear()
+    this.queued.clear()
     this.last.clear()
     this.unjoined.clear()
     this.lastId.clear()
@@ -1213,9 +1313,10 @@ export class QuestionWatcher {
     let capture: string | null
     let view: PaneView = null
     let dialog: PersonDialog | null = null
+    let queued: QueuedReading | undefined
     try {
       capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
-      if (capture !== null) ({ question: view, dialog } = await this.deps.readPane(session!, capture))
+      if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture))
     } catch {
       capture = null
     } finally {
@@ -1224,8 +1325,10 @@ export class QuestionWatcher {
     if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))
       || !this.deps.hasDevice(sessionId) || this.deps.isDriving?.(sessionId)) return
     if (capture === null) {
-      // Unavailable is not an empty pane, and breaks a run of confirmed misses.
+      // Unavailable is not an empty pane, and breaks a run of confirmed misses: the queued block's too (#5520).
       this.misses.delete(sessionId)
+      const state = this.queued.get(sessionId)
+      if (state) state.misses = 0
       return
     }
     // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
@@ -1243,6 +1346,8 @@ export class QuestionWatcher {
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
       // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
       if (dialog) { this.dialogShown(sessionId, dialog); return }
+      // Nor that, but a question queued while the turn goes on (#5520).
+      if (this.queuedShown(sessionId, queued)) return
       // Dialog closed, or moved to review. Either way it is no longer waiting on anybody, so the clients
       // showing it are told to stop — see noteGone for why this is not announced on the first miss.
       this.noteGone(sessionId)
@@ -1324,6 +1429,55 @@ export class QuestionWatcher {
     this.deps.onDialog?.(sessionId, requestId, dialog)
   }
 
+  /**
+   * A tick with no question and no dialog on the pane, for a session whose hook queued questions (#5520). It drops
+   * what the pane says was answered or skipped, counts the reads without the block (its queued line or its opened
+   * view), and while the block shows says the oldest question left: one row per agent (the spec's Q1 (a)), the next in
+   * place of the one before, a repaint no news. False leaves the tick to noteGone, which closes a stopping question or
+   * a dialog in the slot on its two misses, as today, so a one-tick repaint never closes it; the queued one comes at
+   * the tick after.
+   */
+  private queuedShown(sessionId: string, reading: QueuedReading | undefined): boolean {
+    const state = this.queued.get(sessionId)
+    if (!state) return false
+    const dropped = dropAnswered(state, reading?.submitted ?? [])
+    const view = reading?.view ?? null
+    const block = !!(reading?.line || view)
+    if (view) dropSkipped(state, view, dropped)
+    if (block) { state.seen = true; state.misses = 0 }
+    else if (state.seen && ++state.misses >= GONE_TICKS) {
+      // The block left the pane: the turn ended, a message was sent or the questions were skipped, and they live only
+      // within it, so all of the session's go. A miss before the block was seen drops none: the hook can come first.
+      state.questions = []
+      state.seen = false
+      state.misses = 0
+      state.view = null
+    }
+    if (this.closeQueued(sessionId, state)) return true
+    const next = state.questions[0]
+    const held = this.lastId.get(sessionId)
+    if (!block || !next || (held !== undefined && !held.startsWith(QUEUED_ID))) return false
+    this.misses.delete(sessionId)
+    const fingerprint = `queued|${next.requestId}`
+    if (this.last.get(sessionId) === fingerprint) return true
+    this.last.set(sessionId, fingerprint)
+    // A queued one held before is replaced with no close between: the row stays, and the devices keep its ring for the
+    // next of the turn.
+    this.lastId.set(sessionId, next.requestId)
+    const asked = { key: next.question, q: next.question, options: [...next.options], multi: false }
+    this.deps.onQuestion(sessionId, next.requestId, [asked], { permission: false, dialog: next.question, queued: true })
+    return true
+  }
+
+  /** The queued question held is gone and none is left: its row closes now (plan Q3), not on the block's two misses. */
+  private closeQueued(sessionId: string, state: Queued): boolean {
+    const held = this.lastId.get(sessionId)
+    if (!held?.startsWith(QUEUED_ID) || state.questions.length) return false
+    this.forget(sessionId)
+    this.deps.onQuestionGone?.(sessionId, held)
+    return true
+  }
+
   private announce(sessionId: string, requestId: string, view: QuestionView): void {
     // A question in a dialog's place (#5479): the dialog is closed first, its id never a question's. A question that
     // replaces a question keeps today's way, its new id said over the old.
@@ -1347,6 +1501,46 @@ export class QuestionWatcher {
       ...(view.typeRow && !view.multi && !view.permission ? { canText: true } : {}),
     }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question })
   }
+}
+
+/** Drops the oldest queued question titled [title]; whether one was (#5520). */
+function dropTitled(state: Queued, title: string): boolean {
+  const index = state.questions.findIndex((asked) => sameTitle(title, asked.question))
+  if (index < 0) return false
+  state.questions.splice(index, 1)
+  return true
+}
+
+/**
+ * Each title the pane lists as submitted drops the oldest queued question of that title, but for the titles dropped
+ * as answered already: an answer, the drive's or the person's, stays listed for later reads, and two calls can ask the
+ * same thing, so each title listed drops one question (#5520). The list read empty, those are done with. The titles
+ * dropped now.
+ */
+function dropAnswered(state: Queued, submitted: readonly string[]): string[] {
+  if (!submitted.length) { state.answered = []; return [] }
+  const accounted = [...state.answered]
+  const dropped: string[] = []
+  for (const title of submitted) {
+    const index = accounted.findIndex((done) => sameTitle(title, done))
+    if (index >= 0) accounted.splice(index, 1)
+    else if (dropTitled(state, title)) dropped.push(title)
+  }
+  state.answered = [...state.answered, ...dropped].slice(-QUEUED_MAX)
+  return dropped
+}
+
+/**
+ * The opened view (#5520): a question left it, skipped or answered there, when its count fell and another title came,
+ * and it goes, unless its title was just dropped as submitted. Moving between the questions keeps the count, so the
+ * person's own navigation drops nothing (plan Q3).
+ */
+function dropSkipped(state: Queued, view: NonNullable<QueuedReading['view']>, dropped: readonly string[]): void {
+  const last = state.view
+  const n = view.of?.n ?? 1
+  if (last && n < last.n && !sameTitle(view.title, last.title)
+    && !dropped.some((title) => sameTitle(title, last.title))) dropTitled(state, last.title)
+  state.view = { title: view.title, n }
 }
 
 /** Snapshot scalar values before awaiting I/O: registry records can change in
@@ -1414,7 +1608,7 @@ const BARE_TIMER_LINE_RE = new RegExp(String.raw`^${WORDS}(?:(?<=ing|ed)(?:\s+fo
 // …and one hung off the end of a longer line, after an ellipsis or a column gap: grok's right-aligned
 // `Waiting on answers for Which color should I report?             4.2s`. Only the time goes.
 const TRAILING_TIMER_RE = new RegExp(String.raw`(?:(?<=…|\.{3})\s*|\s{2,})${DURATION}$`, 'u')
-// Codex's cursor readout under its request_user_input rows: `option 2/4 | tab to add notes`.
+// Codex's cursor readout under its question's rows: `option 2/4 | tab to add notes`.
 const CURSOR_READOUT_RE = /^option\s+\d+\s*\/\s*\d+\b/i
 // Whatever leads a line and moves on its own: a cursor (`❯ › > ▶`), a spinner frame (braille, `✻`, `◐`,
 // Muse's `◇`/`◆`) or a box/tab state (`☐ ☒ ✔ ○ ● ◉`).
