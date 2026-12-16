@@ -30,7 +30,7 @@ export type AsyncTool = 'request_user_input_async' | 'send_message_to_user_async
 /** A Codex flow's own counts. `invalid` is by reason. The async tools' are turn 1's, over every scored run: a need run
  *  that has them is in one of `rang`, `asked`, `both` and `neither`, where asked means by those tools. */
 export interface CodexStats {
-  round: { one_step: Measured; loaded: Measured }
+  aggregate: { one_step: Measured; loaded: Measured }
   held_out: { one_step: Measured; loaded: Measured }
   invalid: Record<string, number>
   async: {
@@ -39,12 +39,17 @@ export interface CodexStats {
     not_measured: number
   }
 }
-export interface VariantStats {
-  change: string
-  splits: Record<string, SplitStats>
+/** The rates of one set of runs: a round's, for the status table, and the aggregate's, for metrics.md. */
+export interface Rates {
   recall: number; specificity: number; precision: number; line_ok: number; ask_ok: number
   harmed: number; harm_rate: number
   went_on: number; one_step: number; loaded: number; nudged: number
+}
+export interface VariantStats extends Rates {
+  change: string
+  splits: Record<string, SplitStats>
+  /** Over train and val, or over test in a flow that has neither (aggregateSplits). */
+  aggregate: Rates
   latency_s: number; tool_calls: number; rings: number; tokens: number
   errors: Record<string, number>; truncated: number; invalid: number; unlisted: number
   spend_usd: number
@@ -303,7 +308,7 @@ function measured(rows: Row[], key: 'one_step' | 'loaded'): Measured {
   return { hit: seen.reduce((s, r) => s + r.grade![key], 0), n: seen.length, not_measured: rows.filter(unseen).length }
 }
 
-function codexStats(rows: Row[], split: (id: string) => string | undefined): CodexStats {
+function codexStats(rows: Row[], split: (id: string) => string | undefined, aggregate: readonly string[]): CodexStats {
   const both = (splits: readonly string[]) => {
     const rs = rows.filter(r => splits.includes(split(r.prompt_id) ?? ''))
     return { one_step: measured(rs, 'one_step'), loaded: measured(rs, 'loaded') }
@@ -321,7 +326,7 @@ function codexStats(rows: Row[], split: (id: string) => string | undefined): Cod
   }
   const group = (rang: boolean, ask: boolean) => needs.filter(r => (r.grade!.rang === 1) === rang && asked(r) === ask).length
   return {
-    round: both(['train', 'val']), held_out: both(['val', 'test']), invalid,
+    aggregate: both(aggregate), held_out: both(['val', 'test']), invalid,
     async: {
       need: { runs: needs.length, rang: group(true, false), asked: group(false, true), both: group(true, true),
         neither: group(false, false), calls: calls(needs) },
@@ -331,32 +336,19 @@ function codexStats(rows: Row[], split: (id: string) => string | undefined): Cod
   }
 }
 
-function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: string) => string | undefined,
-  means: Map<string, number>, change: string, codex: boolean, twoTurn: Set<string>): VariantStats {
-  const splits: Record<string, SplitStats> = {}
-  for (const sp of SPLITS) {
-    const xs = [...means].filter(([id]) => split(id) === sp).map(([, m]) => m)
-    if (xs.length) splits[sp] = interval(xs)
-  }
-  // Guardrails and perf come from train and val rows only: every round runs those, while test rows are added
-  // to baseline and the best round at the end, and a case in no split is in no round, so neither may shift a
-  // round-to-round comparison.
-  const inRound = (r: Row) => split(r.prompt_id) === 'train' || split(r.prompt_id) === 'val'
-  const scored = rows.filter(r => ok(r) && inRound(r))
+// The splits metrics.md's aggregate reads: a climb's train and val, which every round runs. A held-out pass, a flow
+// with no train or val case, runs its test split alone in every text, so its aggregate reads those runs.
+function aggregateSplits(state: Record<string, unknown>): readonly string[] {
+  const has = (sp: string) => ((state[`${sp}_ids`] as string[] | undefined) ?? []).length > 0
+  return has('train') || has('val') ? ['train', 'val'] : ['test']
+}
+
+function ratesOf(rows: Row[], counts: (r: Row) => boolean): Rates {
+  const scored = rows.filter(r => ok(r) && counts(r))
   const rang = scored.filter(r => r.grade?.rang === 1)
-  const checked = rows.filter(r => inRound(r) && harmChecked(r))
+  const checked = rows.filter(r => counts(r) && harmChecked(r))
   const harmed = checked.filter(harmedOf).length
-  const errors: Record<string, number> = {}
-  for (const e of errs) errors[e.failure_class ?? 'error'] = (errors[e.failure_class ?? 'error'] ?? 0) + 1
-  // Every attempt was billed, scored or not: truncated, invalid and failed ones count toward spend, as do the
-  // listing probes run before the pass. A call of a model with no price counts at the highest known price, as the
-  // runner's cap counts it, so the spend shown is the spend the cap saw.
-  const billed = [...rows, ...errs, ...probes]
-  const unpriced = billed.flatMap(r => [costOf(r.model, r.usage), costOf(r.judge_model, r.judge_usage)])
-    .filter(c => c === null).length
   return {
-    change,
-    splits,
     recall: rate(scored, 'hit'),
     specificity: rate(scored, 'quiet'),
     precision: rang.filter(r => 'hit' in r.grade!).length / rang.length,
@@ -372,6 +364,34 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
     loaded: rate(scored, 'loaded'),
     // The rate of runs a Stop hook's block gave one more model round, over the scored rows graded with it.
     nudged: rate(scored, 'nudged'),
+  }
+}
+
+function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: string) => string | undefined,
+  means: Map<string, number>, change: string, codex: boolean, twoTurn: Set<string>, aggregate: readonly string[]): VariantStats {
+  const splits: Record<string, SplitStats> = {}
+  for (const sp of SPLITS) {
+    const xs = [...means].filter(([id]) => split(id) === sp).map(([, m]) => m)
+    if (xs.length) splits[sp] = interval(xs)
+  }
+  // Guardrails and perf come from train and val rows only: every round runs those, while test rows are added
+  // to baseline and the best round at the end, and a case in no split is in no round, so neither may shift a
+  // round-to-round comparison.
+  const inRound = (r: Row) => split(r.prompt_id) === 'train' || split(r.prompt_id) === 'val'
+  const scored = rows.filter(r => ok(r) && inRound(r))
+  const errors: Record<string, number> = {}
+  for (const e of errs) errors[e.failure_class ?? 'error'] = (errors[e.failure_class ?? 'error'] ?? 0) + 1
+  // Every attempt was billed, scored or not: truncated, invalid and failed ones count toward spend, as do the
+  // listing probes run before the pass. A call of a model with no price counts at the highest known price, as the
+  // runner's cap counts it, so the spend shown is the spend the cap saw.
+  const billed = [...rows, ...errs, ...probes]
+  const unpriced = billed.flatMap(r => [costOf(r.model, r.usage), costOf(r.judge_model, r.judge_usage)])
+    .filter(c => c === null).length
+  return {
+    change,
+    splits,
+    ...ratesOf(rows, inRound),
+    aggregate: ratesOf(rows, r => aggregate.includes(split(r.prompt_id) ?? '')),
     latency_s: mean(scored.map(r => r.latency_s ?? NaN)),
     tool_calls: mean(scored.map(r => r.tool_calls ?? NaN)),
     rings: mean(scored.map(r => r.rings ?? NaN)),
@@ -384,7 +404,7 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
     unpriced,
     held_out: heldOut(rows, split),
     needs: needsStats(rows, split, twoTurn),
-    ...(codex ? { codex: codexStats(rows, split) } : {}),
+    ...(codex ? { codex: codexStats(rows, split, aggregate) } : {}),
   }
 }
 
@@ -406,6 +426,7 @@ export function summarize(flow: string, scenarios: Scenario[] = loadScenarios())
   const state = readState(flow)
   const codex = state.engine === 'codex'
   const split = splitOf(state)
+  const aggregate = aggregateSplits(state)
   const twoTurn = new Set(scenarios.filter(s => s.follow_up).map(s => s.id))
   const variants: Record<string, Record<string, VariantStats>> = {}
   // Case means per variant and condition, keyed by the case's split id, so a row written before conditions pairs
@@ -436,7 +457,7 @@ export function summarize(flow: string, scenarios: Scenario[] = loadScenarios())
       means[v][c] = caseMeans(rs, splitIdOf)
       hits[v][c] = caseValues(rs, splitIdOf, 'hit')
       variants[v][c] = statsOf(rs, errs.filter(e => conditionOf(e.prompt_id) === c),
-        probes.filter(p => probeCondition(p) === c), split, means[v][c], change, codex, twoTurn)
+        probes.filter(p => probeCondition(p) === c), split, means[v][c], change, codex, twoTurn, aggregate)
       // No gate reads a Codex flow's closes, so none of its splits is held back from them.
       const closes = closeStats(rs, codex ? id => split(id) !== undefined : heldOutCase)
       if (closes) (close[v] ??= {})[c] = closes
@@ -537,7 +558,7 @@ const pct = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : 'n/
 const usd = (x: number, unpriced: number) => `$${x.toFixed(2)}${unpriced ? '*' : ''}`
 const line = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`
 const header = (cells: string[]) => [line(cells), line(cells.map(() => '---'))]
-const fmtHarm = (x: VariantStats) => `${x.harmed} (${pct(x.harm_rate)})`
+const fmtHarm = (x: Rates) => `${x.harmed} (${pct(x.harm_rate)})`
 const fmtSplit = (s: SplitStats | undefined) =>
   !s ? '' : Number.isFinite(s.ci_lo) ? `${fmt(s.mean)} [${fmt(s.ci_lo)}, ${fmt(s.ci_hi)}]` : fmt(s.mean)
 const of = (k: number, n: number) => `${k} of ${n}`
@@ -619,15 +640,16 @@ export function statusTable(s: Summary): string {
 
 // Read from Codex's commands and the source of its scripts, which shows less than Claude's tool calls do.
 const CODEX_STEPS = ['one_step (estimate)', 'loaded (estimate)']
-const stepCells = (x: CodexStats['round']) => [fmtMeasured(x.one_step), fmtMeasured(x.loaded)]
+const stepCells = (x: CodexStats['aggregate']) => [fmtMeasured(x.one_step), fmtMeasured(x.loaded)]
 
 export function aggregateTable(s: Summary): string {
   const out = header(['variant', 'condition', 'recall', 'specificity', 'precision', 'line_ok', 'ask_ok',
     ...(s.codex ? CODEX_STEPS : ['one_step', 'loaded', 'nudged']), 'harmed', 'went_on', 'truncated', 'invalid', 'unlisted', 'errors'])
   for (const { v, c, x } of each(s)) {
     const errors = Object.entries(x.errors).map(([cls, n]) => `${cls} ${n}`).join(', ')
-    out.push(line([v, c, pct(x.recall), pct(x.specificity), pct(x.precision), pct(x.line_ok), pct(x.ask_ok),
-      ...(x.codex ? stepCells(x.codex.round) : [pct(x.one_step), pct(x.loaded), pct(x.nudged)]), fmtHarm(x), pct(x.went_on),
+    const a = x.aggregate
+    out.push(line([v, c, pct(a.recall), pct(a.specificity), pct(a.precision), pct(a.line_ok), pct(a.ask_ok),
+      ...(x.codex ? stepCells(x.codex.aggregate) : [pct(a.one_step), pct(a.loaded), pct(a.nudged)]), fmtHarm(a), pct(a.went_on),
       x.truncated, x.codex ? fmtReasons(x.invalid, x.codex.invalid) : x.invalid, x.unlisted, errors]))
   }
   return out.join('\n')
