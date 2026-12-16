@@ -995,8 +995,33 @@ void pro_app_field_measures(field_measures_t *out)
         .wakes_alert = wakes[PRO_WAKE_ALERT],
         .wakes_update = wakes[PRO_WAKE_UPDATE],
         .wakes_timed = wakes[PRO_WAKE_TIMED],
+        .wakes_unlock = wakes[PRO_WAKE_UNLOCK],
     };
 }
+
+// The glass lighting by itself, with no beep: the timer's wake and the unlock's share this one way, so they look and
+// count alike. Asleep, it wakes (counted as `why`) to the Needs you card that is up, else the rest screen. Awake, the
+// rest screen included, it counts nothing and changes no screen; the unlock keeps the glass lit for the usual 5 minutes
+// (the person is back), the timer does not (it would keep itself lit). Asleep or not is decided under the lock with the
+// wake, so a touch that lit the glass first is never covered by a rest screen.
+static void pro_app_wake_quiet(pro_wake_t why)
+{
+    pro_app_lock();
+    if (!pro_app_asleep()) {
+        if (why == PRO_WAKE_UNLOCK) pro_app_bump_activity();
+        pro_app_unlock();
+        return;
+    }
+    pro_app_wake(why);
+    pod_ui_timed_wake(&s_pod);
+    change();
+    const bool rest = pod_ui_resting(&s_pod);
+    pro_app_unlock();
+    ESP_LOGI(TAG, "glass: %s wake (%s)", why == PRO_WAKE_UNLOCK ? "unlock" : "timed", rest ? "rest" : "card");
+}
+
+// The computer unlocked (pro_app_api.h, #5553).
+void pro_app_host_wake(void) { pro_app_wake_quiet(PRO_WAKE_UNLOCK); }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once, as the round dial's ui_boot_pressed did for Pod: it wakes a sleeping screen (and does nothing
@@ -1150,14 +1175,7 @@ void pro_app_glass_tick(void)
             if (pod_wake_due(false, ms(), atomic_load(&s_last_activity), 0) == POD_WAKE_SLEEP) pro_app_sleep();
             pro_app_unlock();
             break;
-        case POD_WAKE_TIMED:
-            pro_app_wake(PRO_WAKE_TIMED);
-            pro_app_lock();
-            pod_ui_timed_wake(&s_pod);
-            change();
-            pro_app_unlock();
-            ESP_LOGI(TAG, "glass: timed wake (%s)", pod_ui_resting(&s_pod) ? "rest" : "card");
-            break;
+        case POD_WAKE_TIMED: pro_app_wake_quiet(PRO_WAKE_TIMED); break;
         case POD_WAKE_STAY: break;
     }
 }
