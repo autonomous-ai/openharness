@@ -113,7 +113,10 @@
 // for a prompt an agent's pane never reaches (#1612, suspend.e2e.ts).
 //
 // Esc or Ctrl-C ends a running turn in both, as the real CLIs do. Every Ctrl-C its composer takes, and an Esc that ends a turn,
-// is noted in `interrupts` under the test's root, with its pid: the proof a test has of how many it took.
+// is noted in `interrupts` under the test's root, with its pid: the proof a test has of how many it took. A Ctrl-C at an
+// empty composer with no turn open, within 1 s of the Ctrl-C before it, ends the process, as both CLIs do (Ctrl-C twice:
+// the first may be the one that stopped the turn): Claude Code runs SessionEnd (`prompt_input_exit`) first, as `!exit`
+// does; Codex runs none.
 //
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
@@ -1199,6 +1202,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
     say('(interrupted)\r\n')
     interruptSlow?.()
   }
+  /** Leaving, as `!exit` and Ctrl-C twice do: the CLI reads no more input, and says so to its hooks first (Claude Code's
+   *  SessionEnd, reason prompt_input_exit; Codex has none): what is typed meanwhile stays in the terminal, for whatever
+   *  runs next. */
+  const quit = async () => {
+    process.stdin.removeAllListeners('data')
+    process.stdin.pause()
+    // A Codex turn the first Ctrl-C stopped is written aborted before it leaves, as before its next prompt.
+    await aborting
+    await runHooks('SessionEnd', { reason: 'prompt_input_exit' })
+    process.stdout.write('\x1b[?2004l\r\n')
+    process.exit(0)
+  }
+  // When the last Ctrl-C was taken: a second within 1 s, at an empty composer with no turn open, quits.
+  let lastCtrlC = 0
   // The question dialog `!ask` draws, as the real CLIs draw theirs (the parser's fixtures,
   // src/lib/__fixtures__/question-single.txt and question-codex.txt). Claude takes a digit as the
   // choice; Codex moves its cursor on a digit and takes Enter; Esc cancels either.
@@ -1799,15 +1816,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     history.push(prompt)
     // The prompt the CLI took, in the conversation, where both CLIs show what was sent.
     say(`> ${prompt.replace(/\n/g, '\r\n  ')}\r\n`)
-    if (prompt === '!exit') {
-      // Leaving, the CLI reads no more input, and says so to its hooks first (Claude Code's SessionEnd,
-      // reason prompt_input_exit): what is typed meanwhile stays in the terminal, for whatever runs next.
-      process.stdin.removeAllListeners('data')
-      process.stdin.pause()
-      await runHooks('SessionEnd', { reason: 'prompt_input_exit' })
-      process.stdout.write('\x1b[?2004l\r\n')
-      process.exit(0)
-    }
+    if (prompt === '!exit') await quit()
     if (engine === 'claude' && /^\/(?:model|effort) \S+$/.test(prompt)) {
       await modelGate(prompt)
       const [, command, value] = /^\/(model|effort) (\S+)$/.exec(prompt)
@@ -2535,9 +2544,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (part === '\x03') {
-        // Ctrl-C ends a running turn, and empties the composer either way.
+        // Ctrl-C ends a running turn, and empties the composer either way; a second within 1 s at an empty composer with no
+        // turn open quits.
+        const at = Date.now()
+        const twice = !open && !buffer && at - lastCtrlC <= 1_000
+        lastCtrlC = at
         buffer = ''
         noteInterrupt('C-c')
+        if (twice) { void quit(); return }
         if (open) interrupt()
         else draw()
       } else if (part === '\r' || part === '\n') {
