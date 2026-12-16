@@ -9123,6 +9123,45 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    it('counts writes back to back as one burst, however long each takes to go out', async () => {
+      stillClock()
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost(), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        for (let i = 0; i < 50 && !port.types().includes('agents.end'); i++) await settle()
+        expect(port.types()).toContain('agents.end')
+        await settle()
+        // A dial slow to take bytes: each write takes longer than the burst gap, and the next is asked for as it ends.
+        const write = port.write.bind(port)
+        port.write = async (bytes) => { await write(bytes); vi.setSystemTime(Date.now() + 30) }
+        vi.setSystemTime(Date.now() + 1_000)
+        const before = port.frames.length
+        await session.replaceNotifications([])
+        await session.replaceNotifications([])
+        expect(port.frames.length - before).toBeGreaterThanOrEqual(2)
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      // The greeting's answer, then the notices one after another with no time between them on the wire.
+      expect(txLines(log)).toEqual([expect.stringMatching(/ · 2 bursts, largest \d+ B$/)])
+    })
+
+    it('writes the line in the dial\'s log alone, where the alive line it is read against is', async () => {
+      stillClock()
+      const said: string[] = []
+      const log = tmpLog()
+      const { session, port } = await connect(makeHost({ log: (line) => { said.push(line) } }), log)
+      try {
+        port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 1, mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.logLine(ALIVE)
+        await log.flush()
+      } finally { await session.stop() }
+      expect(txLines(log)).toHaveLength(1)
+      expect(said.filter((line) => line.includes('tx at alive'))).toEqual([])
+    })
+
     it('writes one line however many alive lines come within a minute', async () => {
       stillClock()
       const log = tmpLog()
