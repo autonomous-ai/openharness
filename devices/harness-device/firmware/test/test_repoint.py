@@ -200,7 +200,7 @@ class Repoint(unittest.TestCase):
     def test_refuses_flags_a_repoint_does_not_take(self):
         for board, args in (('pro', ['--repoint', '0.1.35', '--no-build']), ('pro', ['--sha256', 'a' * 64]),
                             ('circle', ['--repoint', '0.1.35', '--no-build']), ('circle', ['--repoint', '0.1.35', '0.1.35']),
-                            ('circle', ['--dry-run'])):
+                            ('circle', ['--sha256', 'a' * 64])):
             with self.subTest(board=board, args=args):
                 r = self.run_tool(board, *args)
                 self.assertNotEqual(r.returncode, 0, r.stdout)
