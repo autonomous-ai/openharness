@@ -740,7 +740,8 @@ The rules. The tests below pin each one:
   - `stop` closes and forgets everything of the session, except queued questions whose block showed: they are held
     until the batch is done (a microtask), taken on by a turn that starts in it (a queued answer Codex sends at once
     ends the turn and starts the next, in one batch), and closed as it ends otherwise, before the recaps decide the
-    turn's done notice.
+    turn's done notice. The turn that takes them on says the oldest again at once, under its id, before the recaps
+    tell its start: the devices keep a queued row through a turn's start only then (Task 14).
 - **`reset`** re-announces under the same id.
 
 - [ ] **Step 1: Write the failing tests.** `lib/questionController.queued.spec.ts`,
@@ -955,10 +956,13 @@ Effort: high. `services/devices.ts` is under the `cli-core` gate.
   - `Needs.pane(agentId, requestId, text, kind = 'question', follows = false): 'rang' | 'quiet' | 'same' | 'kept'`.
     With `follows` and an entry held for that agent under another request, the entry keeps its row id, `at` and
     `newAt`, takes the new request and text, loses `hidden`, and the call returns `'kept'`;
-  - in `services/devices.ts`, a set of agents whose open question is queued, `queuedOpen`:
+  - in `services/devices.ts`, the agents whose open question is queued, `queuedOpen`, each with whether it was said
+    again since its turn last started:
     - `follows = queued && queuedOpen.has(agentId) && questionsOpen.has(agentId) && questionsOpen.get(agentId) !== requestId`;
-    - a queued frame adds its agent; any other question, the open question's close and the agent's deletion remove it
-      (a turn's start doesn't: the watcher closes a queued row itself);
+    - a queued frame adds its agent, said again when it was there already; any other question, the open question's
+      close and the agent's deletion remove it. A turn's start keeps it only when said again (the watcher says it as a
+      turn takes the row over, and closes it itself), and clears that; else it closes the row as any question's (a
+      close lost with a core that went). `farQueued` keeps another computer's the same way at its first `processing`;
     - with `follows`, the cable gets `cable.hold(agentId, requestId, questions)` (a question read when its row is
       opened, never asked) in place of `cable.question(…)`, and no alert tally;
     - `count(usage => usage.needsQuestion('queued'))` only when `Needs.pane` answers `'rang'` for a queued frame and
@@ -983,7 +987,9 @@ Effort: high. `services/devices.ts` is under the `cli-core` gate.
       The cable gets `hold` for it, not `question`. The log says `kept`;
     - after the open question's close, a queued frame rings as a new row and counts;
     - after a stopping question took the slot and closed, a queued frame rings as a new row;
-    - after a turn ends and the next starts, the next queued frame takes the row in place, with no ring;
+    - after a turn ends and the next starts, the row said again between, the next queued frame takes the row in
+      place, with no ring; not said again, the row closes at the start and the next rings as a new row, here and from
+      another computer;
     - the same request again counts nothing (`same`), and a frame within the 5 s after the first dial attaches counts
       nothing (`quiet`);
     - no log line holds a question's words.

@@ -218,10 +218,13 @@ These are the leader's binding answers, plus the detail the code forced.
      the daemon reads its turn ending and the next starting in one batch while Codex still holds the call's next
      question. A turn that starts in that batch takes the row on, and the pane decides by the rules above. The hold
      ends with the batch, a microtask, because the recaps decide the turn's done notice 1.5 s after its end and a
-     question still open then holds it back. The devices close no queued row at a turn's start, here or from another
-     computer: the watcher sends its close or the next question in its place, which keeps the row and its ring
-     (Decision 3). A stopping question or a dialog in the slot, and queued questions whose block never showed, still
-     close at the turn's end at once.
+     question still open then holds it back. The watcher says the row again as a turn takes it over, in the batch,
+     before the recaps tell that start. The devices keep a queued row through a turn's start, here or from another
+     computer, only when it was said again since its turn last started (the same, or the next in its place): the
+     watcher then sends its close or the next question in its place, which keeps the row and its ring (Decision 3). A
+     row not said again was left by a close that never came (a daemon restart, a close lost on the fleet's lane) and
+     closes at that start, so it outlives one turn at most. A stopping question or a dialog in the slot, and queued
+     questions whose block never showed, still close at the turn's end at once.
 
    **Answered or skipped on the computer** (or from the phone) while others stay queued: that question drops from the
    row when its title shows under `Messages to be submitted…`, or when it leaves the opened view. The block still shows,
@@ -310,7 +313,7 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    | Finished | The block leaves (two misses), or the turn ends (`stop`) and no turn starts in the same batch: all of the session's go as the batch ends. A turn that starts in it takes them on, and the pane decides. At a turn's start, those whose block was never seen go too: they came from a hook held past their own turn's end |
    | Lost | No hook came: nothing is announced, nothing is kept |
    | Agent gone | `forgetGone` and `stop`, as for every question |
-   | Daemon restart | Lost with the process: the hook is not sent again, so those questions show nothing (Risks) |
+   | Daemon restart | Lost with the process: the hook is not sent again, so those questions show nothing (Risks). A row the old core left open closes at the agent's next turn start: the new core does not say it again (Decision 6) |
    | Rejoined | `reset`: re-announced under the same id, no ring |
    | Recreated under the same key | A new call id is a new question; the same call id is ignored |
 
@@ -388,7 +391,8 @@ Reviewed revision: ______ · Reviewer: the leader. The PR adds a measure and exp
    - The main-prompt key does not close a view Codex left open: the answer is in and the row moves on. The view stays
      for the person, and the next answer from the dial types nothing until the queued line is back.
    - Nobody can answer (no window, dial or app): the watcher is paused (`hasDevice`), as for questions.
-   - Daemon restart mid-question: no row for those questions until a new call comes (Risks).
+   - Daemon restart mid-question: no row for those questions until a new call comes (Risks). The row left open closes
+     at the agent's next turn start.
    - The turn ends with the row open: it closes as the batch ends unless a turn starts in it, and then the pane decides
      (Decision 6). The devices wait for the watcher's close, or the next question in its place.
 10. **Platforms.** macOS, Windows and Linux.
@@ -452,7 +456,8 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
 - **Watcher (core).** It announces only with both the hook and the block. The oldest goes first, and the next comes
   after the drive succeeds. A question drops when its title shows under `Messages to be submitted…` or leaves the
   opened view, and the next is announced. The id is stable across `reset`. It closes on two misses, as the batch of
-  a `stop` with no turn started ends (the turn is still told done), and on drive success. All of a session's questions go when the block leaves. A stopping question takes the slot. The bounds
+  a `stop` with no turn started ends (the turn is still told done), and on drive success. A turn that takes the row
+  over says it again at once. All of a session's questions go when the block leaves. A stopping question takes the slot. The bounds
   hold. Old Codex, and a pane no capture matches, announce nothing.
 - **Drive (core).** It types nothing unless the queued line with its own hint shows: with no block, with a queued
   message, with a view already open (the person's, or the phone's), with a key Harness cannot name, or with a stale id.
@@ -466,7 +471,8 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
   - A draft does not block.
 - **Devices.** One ring per agent's row. The next queued question of that agent in the same turn comes quiet, also after
   a turn's end and the next's start in one batch, and from another computer too. A turn's start closes a stopping
-  question's row, never a queued one's. The count
+  question's row, and a queued one's not said again since its turn last started (a lost close), here and from another
+  computer: the next then rings as a new row. The count
   fires on `rang` with `queued`, and not on `same`, on a quiet row, or on the quiet next question. `queued` rides
   `cableQuestionFor`.
 - **Desktop.** A Flutter test that clicks through as a person does: a queued question's frame gives the agent its row,
@@ -505,7 +511,11 @@ Each layer gets a red-then-green test, at the layer where the behavior lives.
 - **Versions not captured** (newer than 0.175.0, older than 0.174.0): the reader may not match, so no row, as today.
 - **Messages Harness types** into the composer (a teammate's, the phone's) drop the queued question, as the person's own
   do. The row closes. This is not held (Non-goals).
-- **Daemon restart** loses the hook's questions: a row that was open does not come back for them.
+- **Daemon restart** loses the hook's questions: a row that was open does not come back for them. The devices outlive
+  the core, and the new core never closes the old one's row: it closes at the agent's next turn start, which the new
+  core does not say it again for. Until then it stays and holds the agent's notices back, as any question a restart
+  leaves does. A close lost on the fleet's lane does the same for another computer's agent. A row said again in the
+  turn the close was lost in (the next in its place, a device joining) outlives one turn more.
 - **Codex changes the view's words** in a later version: the reader finds no block, nothing shows, and nothing is typed.
   That fails closed. The fixtures name the version.
 - **The shared question parser** may read the opened view as a stopping question today (its footer's `enter submit`).

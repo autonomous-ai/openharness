@@ -2355,9 +2355,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  from there, so that first card is the turn's start a voice to it waits for. */
   const remoteTurns = new Set<string>()
   /** Another computer's agents whose open question is one they queued while they work, by its id (#5520): their next
-   *  queued one is held in its place, as this computer's are (toCable), until a question not queued or its close, which
-   *  that computer's watcher sends, through a turn's end and start too. No row: Needs you is this computer's (P22). */
-  const farQueued = new Map<string, string>()
+   *  queued one is held in its place, as this computer's are (toCable), until a question not queued, its close, which
+   *  that computer's watcher sends, or a turn's start it was not said again for. [said]: said again, the same or the
+   *  next in its place, since its turn last started, as that watcher does when a turn takes the row over: what keeps it
+   *  through the start, so a close lost on the way outlives one turn at most (core review M1). No row: Needs you is this
+   *  computer's (P22). */
+  const farQueued = new Map<string, { requestId: string; said: boolean }>()
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
   fleet?.onEvent((event) => part.call('dial', () => {
@@ -2370,7 +2373,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'questionClosed') {
       questionCloseRung(event.agentId, event.requestId)
       cableHost.harness.noteCard(event.agentId, 'question.close')
-      if (farQueued.get(event.agentId) === event.requestId) farQueued.delete(event.agentId)
+      if (farQueued.get(event.agentId)?.requestId === event.requestId) farQueued.delete(event.agentId)
       inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) })
       return
     }
@@ -2378,7 +2381,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agentId, requestId, questions } = event
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
-      const open = farQueued.get(agentId)
+      const open = farQueued.get(agentId)?.requestId
       const follows = event.queued === true && open !== undefined && open !== requestId
       // One that follows in place is held, never rung.
       if (!follows && cable.isConnected) rung((rings) => rings.waitRang(questionWait(agentId, requestId), agentId, 'remote', alreadyOnScreen(agentId)))
@@ -2386,7 +2389,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (follows) questionCloseRung(agentId, open)
       farQueued.delete(agentId)
       if (event.queued) {
-        farQueued.set(agentId, requestId)
+        farQueued.set(agentId, { requestId, said: open !== undefined })
         if (farQueued.size > FAR_QUEUED_MAX) farQueued.delete(farQueued.keys().next().value!)
       }
       if (follows) { inOrder(agentId, () => { void cable.hold(agentId, requestId, questions, true) }); return }
@@ -2397,6 +2400,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     if (event.kind === 'processing' && !remoteTurns.has(event.agentId)) {
       remoteTurns.add(event.agentId)
+      // Its queued question's place is kept through this start only when said again for it (farQueued).
+      const far = farQueued.get(event.agentId)
+      if (far?.said) far.said = false
+      else farQueued.delete(event.agentId)
       count((usage) => usage.turnStarted(event.agentId))
       // Whose start it is only its own machine knows: the person's while its tile is on the window in front, as a Harness
       // agent's here (decided question 1).
@@ -2424,9 +2431,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Each Harness agent's question open on the dials, by its id: its notice waits behind it (cable/notices.ts). */
   const questionsOpen = new Map<string, string>()
   /** The agents whose open question is one they queued while they work (#5520): the next queued one of theirs takes its
-   *  row in place, until another question, its close or the agent's going. Its next turn's start is none of them: the
-   *  core's watcher closes the row a turn's end leaves open (toCable). */
-  const queuedOpen = new Set<string>()
+   *  row in place, until another question, its close, the agent's going or a turn's start it was not said again for.
+   *  Whether it was: said again, the same or the next in its place, since its turn last started. The core's watcher says
+   *  it as a turn takes the row over, and owns its close (toCable). */
+  const queuedOpen = new Map<string, boolean>()
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
     inOrder(agentId, () => { void cable[question.quiet ? 'hold' : 'question'](agentId, question.id, question.questions) })
@@ -4405,7 +4413,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2). One that follows
       // in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
       const fresh = !follows && cable.isConnected && !questionWaits.get(agentId)?.has(requestId)
-      if (queued) queuedOpen.add(agentId)
+      if (queued) queuedOpen.set(agentId, queuedOpen.has(agentId))
       else queuedOpen.delete(agentId)
       questionsOpen.set(agentId, requestId)
       const said = paneAsked(agentId, requestId, questions, follows)
@@ -4453,12 +4461,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // knows: the person's when its tile is on the window in front (decided question 1).
       if (!over) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
-      // is sent now, as at its close. Not a queued one (#5520): Codex sends its answer back at once, between tool calls,
-      // which ends the turn and starts the next in one batch while it still holds the call's next question. The core's
-      // watcher holds that row through it and owns its close (lib/questionController.ts stop): it sends the next in its
-      // place, or the close once the pane shows the block gone for two reads, or no turn starts within them. Its row, its
-      // wait, its ring and the notice behind it stay until then.
-      const kept = queuedOpen.has(agentId) ? questionsOpen.get(agentId) : undefined
+      // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
+      // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
+      // next question. The core's watcher holds that row through it, says it again in the batch, before the recaps tell
+      // this start, and owns its close (lib/questionController.ts stop, start): it sends the next in its place, or the
+      // close once the pane shows the block gone for two reads. Its row, its wait, its ring and the notice behind it stay
+      // until then. One not said again was left by a close that never came, from a core that went (the devices outlive
+      // it): it goes now, as before, and outlives one turn at most (core review M1).
+      const kept = queuedOpen.get(agentId) ? questionsOpen.get(agentId) : undefined
+      if (kept) queuedOpen.set(agentId, false)
+      else queuedOpen.delete(agentId)
       questionsEnded(agentId, 'answered', kept)
       if (!kept && questionsOpen.delete(agentId)) {
         needs.paneClosed(agentId)

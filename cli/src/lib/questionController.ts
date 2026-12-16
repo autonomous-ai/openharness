@@ -1029,8 +1029,12 @@ export class QuestionWatcher {
     this.noClient.delete(sessionId)
     // The last turn's end read is the last turn's: this turn owns its question now (readAtTurnEnd).
     this.cancelTurnEndRead(sessionId)
-    // A turn that starts in the batch whose end holds its queued questions takes them on (#5520, stop says why).
-    if (this.watch(sessionId)) this.ending.delete(sessionId)
+    if (!this.watch(sessionId)) return
+    // A turn that starts in the batch whose end holds its queued questions takes them on (#5520, stop says why), and
+    // says the row again now, in the batch, before the recaps tell this start: the devices keep a queued row through a
+    // turn's start only when it is said again (services/devices.ts), so one a lost close left open, which no core says
+    // again (a core that went), goes at the next start (core review M1). The oldest kept, as a tick would.
+    if (this.ending.delete(sessionId)) this.sayQueued(sessionId, this.queued.get(sessionId)!.questions[0])
   }
 
   /**
@@ -1669,15 +1673,17 @@ export class QuestionWatcher {
     const held = this.lastId.get(sessionId)
     if (!block || !next || (held !== undefined && !held.startsWith(QUEUED_ID))) return false
     this.misses.delete(sessionId)
-    const fingerprint = `queued|${next.requestId}`
-    if (this.last.get(sessionId) === fingerprint) return true
-    this.last.set(sessionId, fingerprint)
-    // A queued one held before is replaced with no close between: the row stays, and the devices keep its ring for the
-    // next of the turn.
+    if (this.last.get(sessionId) !== `queued|${next.requestId}`) this.sayQueued(sessionId, next)
+    return true
+  }
+
+  /** Says [next] as the session's row. A queued one held before is replaced with no close between: the row stays, and the
+   *  devices keep its ring for the next of the turn. */
+  private sayQueued(sessionId: string, next: QueuedQuestion): void {
+    this.last.set(sessionId, `queued|${next.requestId}`)
     this.lastId.set(sessionId, next.requestId)
     const asked = { key: next.question, q: next.question, options: [...next.options], multi: false }
     this.deps.onQuestion(sessionId, next.requestId, [asked], { permission: false, dialog: next.question, queued: true })
-    return true
   }
 
   /** The queued question held is gone and none is left: its row closes now (plan Q3), not on the block's two misses. */
