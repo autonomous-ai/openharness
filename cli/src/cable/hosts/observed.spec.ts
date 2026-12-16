@@ -618,6 +618,20 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id, engine: 'codex' })]])
   })
 
+  it('a session started in its shell after it died, before a look saw it gone: nothing, and no read', async () => {
+    const s = midTurn()
+    await s.src.tick()
+    // It dies mid-turn; the person types `claude` in the same shell 5 s later, and the next look comes 25 s after that.
+    s.rows.delete(100)
+    s.clock.t += 5_000
+    s.rows.set(200, row(200, 60, 'claude'))
+    s.hook('session-start', { sessionId: 's2', callerPid: 200 })
+    s.clock.t += 25_000
+    await s.src.tick()
+    expect(s.turnOpen).not.toHaveBeenCalled()
+    silent(s)
+  })
+
   it('a Codex its daemon serves, the daemon gone mid-turn: nothing, and no read', async () => {
     const s = midTurn({ engine: 'codex', deps: { served: async (asks) => asks.map((): Served => ({})) } })
     // Every hook comes from the daemon (100), which the first TUI (90) started in its shell: that shell is any of its
