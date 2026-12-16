@@ -4573,3 +4573,21 @@ describe('opening the app', () => {
     expect(counted).toHaveLength(4)
   })
 })
+
+// The question watcher reads again for each window that attaches (core/main.ts): once a connection, never for a tool.
+describe('a window on this computer attaching', () => {
+  it('is told the core once per connection, as a window and not a tool, and its going once', async () => {
+    const socket = relaySocket('fixture')
+    const told = vi.fn()
+    socket.onLocalClient = told
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:tool', sink, { tool: true })
+    socket.registerLocalClient('local:tui', sink, { surface: 'tui' })
+    expect(told.mock.calls).toEqual([['local:window', true], ['local:tui', true]])
+    for (const connId of ['local:window', 'local:tool', 'local:tui']) await socket.unregisterLocalClient(connId)
+    expect(told.mock.calls.slice(2)).toEqual([['local:window', false], ['local:tui', false]])
+    await socket.stop()
+  })
+})

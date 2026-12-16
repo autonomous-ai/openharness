@@ -808,7 +808,8 @@ export class BackendSocket {
   serviceRouter: ((type: string, payload: Record<string, unknown>, asker: Asker, reply: (result: Record<string, unknown>) => void) => boolean) | null = null
   /** A connection that asked the services something closed: they abort what it asked (`Asker.connection`). */
   onConnectionClosed: ((connId: string) => void) | null = null
-  /** A window (or `hn`) on this computer attached or went away — the pair brain thinks only while one is here. */
+  /** A window (or `hn`) on this computer attached or went away, once per connection and never for a tool: the question
+   *  watcher reads again for a window that attaches (core/main.ts). */
   onLocalClient: ((connId: string, attached: boolean) => void) | null = null
 
   /** Release all connection-scoped state when the loopback WebSocket closes. */

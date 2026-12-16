@@ -343,6 +343,29 @@ describe('questions', () => {
     expect(log.mock.calls.at(-1)?.[0]).toContain('s9 forgotten · its agent is gone · req=r9')
   })
 
+  // A session that changed its id (a /clear) under a question kept past its turn: the clients already showing that
+  // question are told it closed, or each would show it until restarted.
+  it('tells every client that already shows a question of an agent that is gone that it closed', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    given(asking.questionWatcher).onQuestion('s9', 'r9', [{ q: 'Which branch?', options: [] }])
+    asking.openQuestionFrames()
+    const closed = { type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }
+    for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) expect(send).toHaveBeenCalledWith(closed)
+  })
+
+  it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    given(asking.questionWatcher).onQuestion('s9', 'r9', [{ q: 'Which branch?', options: [] }])
+    // As the watcher's stop closes a question it held: through the same close.
+    const stop = vi.spyOn(asking.questionWatcher, 'stop').mockImplementation((sessionId) => { given(asking.questionWatcher).onQuestionGone(sessionId, 'r9') })
+    asking.openQuestionFrames()
+    expect(stop).toHaveBeenCalledExactlyOnceWith('s9')
+    const closes = vi.mocked(deps.clients.sendCommander).mock.calls.filter(([frame]) => frame.type === 'commander_question_close')
+    expect(closes).toEqual([[{ type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }]])
+  })
+
   it('keeps a cloud agent\'s question, which the registry never knows', () => {
     const { asking } = setup()
     const cloud = { type: 'commander_question', agentId: 'cloud-a', payload: { requestId: 'cloud_q_1' } }
@@ -359,7 +382,11 @@ describe('questions', () => {
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
     asking.reannounceRemote('joined')
-    expect(remote.mock.calls).toEqual([[asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined']])
+    // The gone agent's question is closed on every app that shows it, then the one that joined is told what is open.
+    expect(remote.mock.calls).toEqual([
+      [{ type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }],
+      [asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined'],
+    ])
   })
 })
 
