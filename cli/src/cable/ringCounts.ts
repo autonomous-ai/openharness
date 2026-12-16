@@ -106,7 +106,11 @@ export function createRingCounts({ sink, now, after }: RingCountsDeps): RingCoun
 
   return {
     waitRang(key, agentId, source, present) {
-      if (stopped || waits.has(key)) return
+      const held = waits.get(key)
+      if (stopped || (held && held.closedAt === undefined)) return
+      // Its source closed it and asked again before the close was decided (a hook wait is keyed by its agent): that one
+      // counts as it stands, and this is a ring of its own.
+      if (held) settleWait(key, closedClear(held))
       if (waits.size >= RINGS_KEPT) settleWait(waits.keys().next().value!, false)
       const cancel = after(RING_CLEAR_MS, () => settleWait(key, false))
       waits.set(key, { agentId, source, at: now(), acted: present, cancel })
