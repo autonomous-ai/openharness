@@ -311,6 +311,9 @@ describe('the person\'s engines keeping their data elsewhere', () => {
       .toEqual(expect.stringMatching(/^Waiting for transcript interpretation:/))
     const recovery = await row(client, bound!.id)
     expect(recovery?.identityHold).toEqual(expect.stringMatching(/control boundary|replaced or truncated|boundary is an incomplete record/))
+    // The cancel above pressed Ctrl-C at an empty prompt, and both CLIs quit at a second within a second there: this one
+    // finds the person's draft, which it clears, as a cancel does wherever the prompt holds one.
+    await d.tmux.run('send-keys', '-t', String(held.tmuxPane), '-l', 'draft')
     const confirmed = client.next(isTurn('agent_activity', bound!.id), 15_000, 'current cancellation acknowledged by core')
     client.send('cancel', { agentId: bound!.id })
     await confirmed
