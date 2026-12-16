@@ -1,0 +1,30 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.175.0)[0m
+     [2m<tmp>/work[0m
+
+  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+[1;7m› /model         [0;7mchoose what model and reasoning effort to use[1m
+[0m  /presets       [2mrun or save reusable prompts and slash commands[0m
+  /ide           [2minclude current selection, open files, and other context from your IDE[0m
+  /permissions   [2mchoose what Codex is allowed to do[0m
+  /keymap        [2mremap TUI shortcuts[0m
+  /vim           [2mtoggle Vim mode for the composer[0m
+  /experimental  [2mtoggle experimental features[0m
+  /approve       [2mapprove one retry of a recent auto-review denial[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m /
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mgpt-5.2 default[39m · [38;2;171;223;167m<tmp>/work[39m
+
+
+
+
+
+
+
+
+
+
+
