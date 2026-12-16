@@ -96,8 +96,11 @@ The change fails, even if it works, when:
 
   A platform, engine or tool whose form has not been captured keeps today's transcript-only behavior.
 - **Bounded.** The process table is read once per 3 s check, and only while at least one outside entry waits on a
-  hook-told shell prompt. Only that entry's direct children are looked at (every capture's command is a direct child), started surely at or after the prompt (`entry.since`:
-  `ps` gives a start as its second's first moment, so a child of the prompt's own second is passed over). The table read uses what the observed source already uses
+  hook-told shell prompt. Only that entry's direct children are looked at (every capture's command is a direct child),
+  and a child counts only when its reported start is at or after the prompt (`row.started >= since`). `ps` reports a
+  start rounded down to its second on macOS and up to about a second earlier on Linux, so an approval whose command
+  starts within about 1 s (macOS) or 2 s (Linux) of the prompt is passed over and its card closes by the transcript, as
+  before. Windows starts are to the millisecond. The table read uses what the observed source already uses
   (`lib/sessionSearch/externals/support.ts` `listProcesses`: pid, ppid, args, started, on macOS, Linux and Windows,
   plus the Windows argument list the PTY host gives, which `listProcesses` keeps on its own return type).
 
@@ -123,10 +126,13 @@ The change fails, even if it works, when:
     - the summary is whole (Constraints);
     - it was asked while no other prompt of its session waited (`entry.askedOverOpen` unset): parallel subagents can
       hold two open, the entry keeps only the newer, and the person may answer either first;
+      a prompt asked within one 3 s check of an earlier one (even one already answered) clears by its transcript
+      alone, since nothing on record tells whether the earlier was answered;
     - the engine and platform have a captured form;
     - the `pid` is known and serves no other live session (`servedBy`, and no second live entry on that pid).
   - With none, nothing is read.
-  - Otherwise, read the process table once and take each entry's direct children started surely at or after the prompt.
+  - Otherwise, read the process table once and take each entry's direct children whose reported start is at or after the
+    prompt.
   - For each, the engine's parser takes the command out of its args, or gives nothing when the form does not match.
   - A command whose summary equals `entry.asked` clears the wait as the transcript does: the state becomes `working`,
     `lastActivityAt` is now, and `emit()` runs. The clearing is marked as by process.
