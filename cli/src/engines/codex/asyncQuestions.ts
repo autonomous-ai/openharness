@@ -21,6 +21,8 @@ const COMPOSER = /^[›»](?:\s|$)/
 const RULE = /^\s*─+\s*$/
 const QUEUED_HEADER = /^• Queued follow-up inputs$/
 const SUBMITTED_HEADER = /^• Messages to be submitted after next tool call\b/
+/** That header whole, as every capture words it once its wraps are joined. */
+const SUBMITTED_WORDS = '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)'
 /** The rest of that header where a narrow pane wraps it, two columns in (80 columns wraps `immediately)`). */
 const HEADER_WRAP = /^ {2}(?!↳ )\S/
 const QUESTIONS = /^ {2}\? \d+ questions?$/
@@ -31,6 +33,10 @@ const ENTRY = /^ {2}↳ (.*)$/
 /** A further line of an entry: the wrap of its text, or the answer under it. */
 const UNDER_ENTRY = /^ {4}\S/
 const OF = /^ {2}(\d+) of (\d+)$/
+/** A row up to its label's first column, where a line it wraps onto starts: `  › 1. `. */
+const ROW_LABEL = /^\s*›?\s*\d+\.\s+/
+/** A line of the opened view's title, two columns in. */
+const TITLE = /^ {2}\S/
 const VIEW_FOOTER = /^ {2}enter submit\b/
 /** The footer's segments that only the opened view draws: what keeps it from reading as a stopping question. */
 const VIEW_SEGMENTS = /\b(?:skip|main prompt|next question|prev question)\b/
@@ -69,17 +75,23 @@ export function readQueued(capture: string): QueuedReading | undefined {
   for (let i = working + 1; i < end; i++) {
     const line = lines[i]
     if (!line.trim()) continue
-    if (QUEUED_HEADER.test(line)) section = 'queued'
-    else if (SUBMITTED_HEADER.test(line)) {
+    // Each header once, the submitted one first, as every capture draws them.
+    if (QUEUED_HEADER.test(line)) {
+      if (section === 'queued') return undefined
+      section = 'queued'
+    } else if (SUBMITTED_HEADER.test(line)) {
+      if (section) return undefined
+      const header = [line]
+      while (!header.at(-1)!.endsWith(')') && i + 1 < end && HEADER_WRAP.test(lines[i + 1])) header.push(lines[++i].trim())
+      if (header.join(' ') !== SUBMITTED_WORDS) return undefined
       section = 'submitted'
-      while (i + 1 < end && HEADER_WRAP.test(lines[i + 1])) i++
     } else if (section === 'submitted' && ENTRY.test(line)) {
       // The title's wrap follows it at once; its answer comes after a blank line, and a message is no title.
       const text = [ENTRY.exec(line)![1]]
       while (i + 1 < end && UNDER_ENTRY.test(lines[i + 1])) text.push(lines[++i])
       if (text[0].startsWith('> ')) reading.submitted.push(shaped(text.join(' ').slice(2)))
       while (i + 1 < end && (!lines[i + 1].trim() || UNDER_ENTRY.test(lines[i + 1]))) i++
-    } else if (section === 'queued' && QUESTIONS.test(line) && ANSWER_HINT.test(lines[i + 1] ?? '')) {
+    } else if (section === 'queued' && !reading.line && QUESTIONS.test(line) && ANSWER_HINT.test(lines[i + 1] ?? '')) {
       reading.line = { key: key(ANSWER_HINT.exec(lines[++i])![1], SHIFT_LEFT, 'S-Left') }
     } else if (section === 'queued' && ENTRY.test(line)) {
       while (i + 1 < end && UNDER_ENTRY.test(lines[i + 1])) if (EDIT_HINT.test(lines[++i])) reading.message = true
@@ -95,18 +107,29 @@ export function readQueued(capture: string): QueuedReading | undefined {
   return reading.line || reading.message || reading.view || reading.submitted.length ? reading : undefined
 }
 
-/** The view from its first line at `top` to its footer: `k of N`, the title (wrapped lines joined) and the rows the
- *  shared parser reads off the same footer, so an option the pane wraps joins by its rule (#5529). */
+/** The view from its first line at `top` to its footer, laid out as every capture draws it: `k of N` right over the
+ *  title, the title (wrapped lines joined), a blank line, the rows numbered from 1, each with the lines it wraps onto,
+ *  then the footer. The rows are the shared parser's off the same footer, so an option the pane wraps joins by its rule
+ *  (#5529), and it must read as many as the pane draws. */
 function openedView(capture: string, lines: string[], top: number, footer: number): QueuedReading['view'] | undefined {
   const of = OF.exec(lines[top])
   let i = of ? top + 1 : top
-  while (i < footer && !lines[i].trim()) i++
   const title: string[] = []
-  for (; i < footer && lines[i].trim(); i++) title.push(lines[i])
+  for (; i < footer && TITLE.test(lines[i]) && !parseRow(lines[i]); i++) title.push(lines[i])
+  if (!title.length || lines[i].trim()) return undefined
+  while (i < footer && !lines[i].trim()) i++
+  let rows = 0, column = 0
+  for (; i < footer && lines[i].trim(); i++) {
+    const row = parseRow(lines[i])
+    if (row && Number(row.number) !== ++rows) return undefined
+    if (row) column = ROW_LABEL.exec(lines[i])![0].length
+    else if (!rows || lines[i].search(/\S/) < column) return undefined
+  }
+  while (i < footer && !lines[i].trim()) i++
   const found = locateQuestionPane(capture)
   const view = withCodexLabels(found?.view ?? null)
-  if (!found || found.at !== footer || view?.kind !== 'question' || view.partial || !view.rows.length
-    || view.rows.length > OPTIONS_MAX || !title.length || title.some((line) => parseRow(line))) return undefined
+  if (i !== footer || !found || found.at !== footer || view?.kind !== 'question' || view.partial
+    || view.rows.length !== rows || rows > OPTIONS_MAX) return undefined
   const counted = of && { k: Number(of[1]), n: Number(of[2]) }
   if (counted && (counted.k < 1 || counted.k > counted.n || counted.n > OF_MAX)) return undefined
   const prompt = lines[footer].trim().split(/\s{2,}/).map((part) => /^(\S.*?) main prompt$/.exec(part)).find(Boolean)

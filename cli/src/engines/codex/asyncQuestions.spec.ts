@@ -214,6 +214,13 @@ describe('a question queued while Codex works (#5520)', () => {
     })
   })
 
+  it('joins an option the pane wraps onto the next line, under its label', () => {
+    const label = 'SQLite, a single file beside the service that needs no server of its own and no one to run it'
+    const cut = label.lastIndexOf(' ', 80 - 7)
+    const capture = bare('opened-0.175.0-80x24').replace('    2. SQLite', `    2. ${label.slice(0, cut)}\n       ${label.slice(cut + 1)}`)
+    expect(readQueued(capture)?.view?.options).toEqual(['Postgres', label, 'MySQL', 'Other'])
+  })
+
   it('joins a submitted title the pane wraps', () => {
     const title = 'Which database should I use for the new billing service, given the load we expect over the next year?'
     const cut = title.lastIndexOf(' ', 70)
