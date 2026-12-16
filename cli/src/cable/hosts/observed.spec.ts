@@ -887,6 +887,19 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.holdsStops()).toBe(false)
   })
 
+  it('a kept stop forgotten, as its row was opened or cleared, is kept no more and its place\'s end tells nothing; another id forgets nothing', async () => {
+    const s = midTurn()
+    await killed(s)
+    s.src.forgetStop(observedAgentId('claude', 'other'))
+    expect(s.src.kept(s.id)).toMatchObject({ id: s.id })
+    s.src.forgetStop(s.id)
+    expect(s.src.kept(s.id)).toBeUndefined()
+    expect(s.src.holdsStops()).toBe(false)
+    s.rows.delete(60)
+    await s.src.tick()
+    expect(s.stopClosed).not.toHaveBeenCalled()
+  })
+
   it('a tap reaches a kept entry: focus calls actions.open with its target, and windowOf answers for it; never listed, never sent words, no capabilities', async () => {
     const { actions } = fakeActions()
     const s = midTurn({ deps: { actions } })
