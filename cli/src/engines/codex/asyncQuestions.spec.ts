@@ -105,17 +105,32 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'turn-ended-0.175.0-100x30': undefined,
 }
 
-/** The Windows captures whose composer is drawn: with no rule above it, it reads `ready` today. */
-const COMPOSER_READY = new Set([
-  'answered-0.174.0-windows-100x30',
-  'answered-0.175.0-windows-100x30',
-  'back-to-queued-line-0.175.0-windows-100x30',
-  'interrupted-0.174.0-windows-100x30',
-  'interrupted-0.175.0-windows-100x30',
-  'queued-0.174.0-windows-100x30',
-  'queued-0.175.0-windows-100x30',
-  'queued-two-in-one-call-0.174.0-windows-100x30',
-  'queued-two-in-one-call-0.175.0-windows-100x30',
+/** The captures whose queued view is open over the composer: it reads `absent`. Every other capture draws its
+ *  composer, which reads `ready`, framed by Codex 0.174+'s rules or not (#5572). */
+const COMPOSER_ABSENT = new Set([
+  'answered-first-delivered-view-on-second-0.174.0-windows-100x30',
+  'answered-first-view-left-on-second-0.174.0-100x30',
+  'answered-first-view-left-on-second-0.175.0-100x30',
+  'answered-first-view-left-on-second-0.175.0-windows-100x30',
+  'answered-second-view-left-on-first-0.175.0-100x30',
+  'draft-opened-0.175.0-100x30',
+  'opened-0.174.0-100x30',
+  'opened-0.174.0-windows-100x30',
+  'opened-0.175.0-100x30',
+  'opened-0.175.0-80x24',
+  'opened-0.175.0-windows-100x30',
+  'opened-1-of-2-0.174.0-100x30',
+  'opened-1-of-2-0.174.0-windows-100x30',
+  'opened-1-of-2-0.175.0-100x30',
+  'opened-1-of-2-0.175.0-80x24',
+  'opened-1-of-2-0.175.0-windows-100x30',
+  'opened-2-of-2-0.175.0-100x30',
+  'opened-other-0.175.0-100x30',
+  'opened-second-0.174.0-100x30',
+  'opened-second-0.175.0-100x30',
+  'opened-two-calls-1-of-2-0.175.0-100x30',
+  'remapped-skip-opened-0.175.0-100x30',
+  'skipped-second-two-calls-0.175.0-100x30',
 ])
 
 /** `title` as the pane wraps it at `width` columns, two in: at the last space that fits, or mid-word. */
@@ -143,10 +158,10 @@ describe('a question queued while Codex works (#5520)', () => {
   })
 
   it.each(CAPTURES)('%s keeps the composer and dialog readings it had before the queued reader', (name) => {
-    // Recorded on the base before any change: no dialog, and the composer `absent` but where ConPTY draws it with no
-    // rule above (COMPOSER_READY).
+    // Recorded on the base before any change: no dialog, and the composer `absent` under the opened view alone
+    // (COMPOSER_ABSENT).
     const capture = fixture(name)
-    expect(composerState(capture)).toBe(COMPOSER_READY.has(name) ? 'ready' : 'absent')
+    expect(composerState(capture)).toBe(COMPOSER_ABSENT.has(name) ? 'absent' : 'ready')
     expect(paneModal(capture)).toBeNull()
   })
 
