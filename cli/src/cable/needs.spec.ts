@@ -878,7 +878,7 @@ describe("a stopped turn's row (#5545)", () => {
     d.needs.attached(true)
     return d
   }
-  const ask = (rings = vi.fn(() => true), engine = 'codex', where = 'Harness') => ({ engine, where, rings })
+  const ask = (rings = vi.fn(() => true), engine = 'codex', where = 'Harness', dropped = vi.fn()) => ({ engine, where, rings, dropped })
 
   it('a stopped row: kind pane, no button, its line, engine and where as asked, its id s and 8 hex, new once with a dial attached', () => {
     const { needs } = plugged()
@@ -953,10 +953,12 @@ describe("a stopped turn's row (#5545)", () => {
     expect(needs.stoppedKeys()).toEqual(['sh1', 'a9'])
   })
 
-  it('past STOPPED_KEPT the oldest goes', () => {
+  it('past STOPPED_KEPT the oldest goes, and the new row\'s ask is told so', () => {
     const { needs } = plugged()
-    for (let n = 0; n <= STOPPED_KEPT; n += 1) needs.stopped(`sh${n}`, ask())
+    const asks = Array.from({ length: STOPPED_KEPT + 1 }, () => ask())
+    asks.forEach((each, n) => needs.stopped(`sh${n}`, each))
     expect(STOPPED_KEPT).toBe(64)
+    expect(asks.map(({ dropped }) => dropped.mock.calls.length)).toEqual([...Array(STOPPED_KEPT).fill(0), 1])
     expect(needs.stoppedKeys()).toHaveLength(STOPPED_KEPT)
     expect(needs.stoppedKeys()[0]).toBe('sh1')
     expect(needs.rows().some(({ agentId }) => agentId === 'sh0')).toBe(false)

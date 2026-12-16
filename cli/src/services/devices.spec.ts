@@ -49,7 +49,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
+import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { RING_SETTLE_MS } from '../cable/ringCounts.js'
@@ -13254,6 +13254,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(stops(await counted(port))).toEqual({ dial_stopped_claude_pane: 2 })
       })
 
+      it('past the rows kept the oldest closes, said in fixed words', () => {
+        const { port } = devices({ core: exited('claude') })
+        for (let n = 0; n <= STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
+        expect(rows()).toHaveLength(STOPPED_KEPT)
+        expect(rows().some(({ agentId }) => agentId === 't0')).toBe(false)
+        expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
+      })
+
       it('with no dial attached it is kept quiet, and shown with no ring once a dial attaches', async () => {
         const { port } = devices({ core: exited('claude') })
         port.swarms(null)
@@ -13341,7 +13349,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const { port } = devices({ core: exited('codex') })
         port.card(stoppedIn())
         port.seen('t1', 'tok')
-        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place)|pane · engine unknown)$/)
+        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place|kept)|pane · engine unknown)$/)
         expect(stoppedLines()).toHaveLength(2)
       })
 
