@@ -6655,6 +6655,48 @@ describe('hello capabilities', () => {
     })
   })
 
+  // The computer locked (#5553): a Pro that says `glass: v1` is sent a bare sleep, its glass turned off; one that does not
+  // keeps its own idle sleep and is sent nothing.
+  describe('sleep', () => {
+    it('a Pro whose hello says glass v1 gets exactly one bare sleep, numbered, and its greeting line names it', async () => {
+      const log = vi.fn()
+      const { session, port } = await connect(richHost({ log }))
+      try {
+        port.say({ ...PRO_HELLO, glass: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/ caps swarms,recap,activity,player,glass$/))
+        expect(await session.sleep()).toBe(true)
+        expect(ofType(port, 'sleep')).toStrictEqual([{ t: 'sleep' }])
+        expect(port.seqs[port.sent.findIndex((m) => m.t === 'sleep')]).toEqual(expect.any(Number))
+      } finally { await session.stop() }
+    })
+
+    it.each([['no glass', {}], ['wake v1 alone', { wake: 'v1' }], ['glass v2', { glass: 'v2' }], ['glass true', { glass: true }]])('a Pro whose hello says %s gets nothing', async (_, extra) => {
+      const log = vi.fn()
+      const { session, port } = await connect(richHost({ log }))
+      try {
+        port.say({ ...PRO_HELLO, ...extra })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(await session.sleep()).toBe(false)
+        expect(ofType(port, 'sleep')).toEqual([])
+        expect(log.mock.calls.map(([line]) => line).filter((line: string) => / caps .*\bglass\b/.test(line))).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('a hello again without it takes it away, and before any hello nothing is sent', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        expect(await session.sleep()).toBe(false)
+        port.say({ ...PRO_HELLO, glass: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        port.say({ ...PRO_HELLO, mac: 'cc:dd' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        expect(await session.sleep()).toBe(false)
+        expect(ofType(port, 'sleep')).toEqual([])
+      } finally { await session.stop() }
+    })
+  })
+
   // A Pro reads a JSON frame with no seq inside a numbered session as a restarted daemon's and drops the link
   // (pro_cable.c track_seq): one unnumbered frame from this daemon would take a linked Pro down for up to 2 s.
   describe('to a Pro, no frame goes unnumbered', () => {

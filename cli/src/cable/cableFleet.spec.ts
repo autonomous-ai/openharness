@@ -265,6 +265,86 @@ describe('the computer unlocked (#5553)', () => {
   })
 })
 
+describe('the computer locked (#5553)', () => {
+  // Two dials up: the first says wake v1 and glass v1, the second neither. The 5 s are stamped with Date.now(): a held
+  // clock, set by hand, at absolute times, since vi.waitFor moves a faked clock per poll.
+  async function twoDials() {
+    const f = fixture()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    f.fleet.start()
+    await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+    const [pro, old] = f.ports
+    pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1', glass: 'v1' })
+    old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
+    await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+    const glass = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake' || m.t === 'sleep').map(m => m.t))
+    const said = () => vi.mocked(f.host.log).mock.calls.map(([line]) => line).filter(line => / (lock sleep|unlock wake) /.test(line))
+    return { f, glass, said, at: Date.now() }
+  }
+
+  it('sleeps each dial that says glass and counts them', async () => {
+    const { f, glass, said } = await twoDials()
+    try {
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1'])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('a lock then an unlock within 5 s sends sleep then wake', async () => {
+    const { f, glass, at } = await twoDials()
+    try {
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 1_000)
+      await f.fleet.wake()
+      expect(glass()).toEqual([['sleep', 'wake'], []])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('an unlock, a lock and an unlock within 5 s send wake, sleep, wake: the glass is never left dark', async () => {
+    const { f, glass, said, at } = await twoDials()
+    try {
+      await f.fleet.wake()
+      vi.setSystemTime(at + 1_000)
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 2_000)
+      await f.fleet.wake()
+      expect(glass()).toEqual([['wake', 'sleep', 'wake'], []])
+      expect(said()).toEqual(['cable: unlock wake · dials=1', 'cable: lock sleep · dials=1', 'cable: unlock wake · dials=1'])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('the same state twice within 5 s is sent once, and again after', async () => {
+    const { f, glass, said, at } = await twoDials()
+    try {
+      await f.fleet.sleep()
+      vi.setSystemTime(at + 4_999)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=1'])
+      vi.setSystemTime(at + 5_000)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('sleeps again at once after the clock is set back', async () => {
+    const { f, glass, at } = await twoDials()
+    try {
+      await f.fleet.sleep()
+      vi.setSystemTime(at - 60_000)
+      await f.fleet.sleep()
+      expect(glass()).toEqual([['sleep', 'sleep'], []])
+    } finally { vi.useRealTimers(); await f.fleet.stop() }
+  })
+
+  it('logs none slept with no dial up', async () => {
+    const f = fixture()
+    await f.fleet.sleep()
+    expect(f.host.log).toHaveBeenCalledWith('cable: lock sleep · dials=0')
+  })
+})
+
 describe('USB dial fleet', () => {
   it('releases every dial on a macOS user switch and reconnects only when its account returns', async () => {
     const f = fixture()
