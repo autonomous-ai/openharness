@@ -116,8 +116,9 @@ among them), depending on the host, under the 16 its firmware reads.
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
 question keeps its frame. A question an agent queued while it works that follows its open queued question in the same
-turn (#5520) keeps the row's `id`, with its own line, and does not ring again; its `question` frame is held, read when
-the row is opened. A dial that does not say `needs` gets what it got before.
+turn (#5520) keeps the row's `id`, with its own line, and does not ring again. Every dial, `needs` or not, gets a
+`question.close` of the first's id, and no `question` frame of the next: it is held, never asked, read when its row is
+opened.
 
 **`agent.open.id`** (dial to daemon, optional, at most 15 B; a longer one is none): the row tapped, as an agent may have
 several. The round dial puts a tapped row's agent on its face (#4764), so with no `reason` the daemon records that agent

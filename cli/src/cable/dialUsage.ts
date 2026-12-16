@@ -56,7 +56,8 @@ export interface DialUsage {
   turnAborted(agentId: string): void
   hooked(agentId: string, agent: HookedAgent): void
   /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. [quiet]: a notice's card
-   *  the limits made quiet, shown and never rung, so its answer is no ring answered. */
+   *  the limits made quiet, or a queued question's next in place (#5520), shown and never rung, so its answer is no ring
+   *  answered. */
   waitOpened(key: string, agentId: string, notice?: boolean, quiet?: boolean): void
   /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
    *  came back, is answered by a tap on that agent, or by words to it. */

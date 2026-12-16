@@ -17364,8 +17364,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       // Another computer's agent: no row here (P22), but its dials ring once a turn's queued questions as this one's do.
       describe('of an agent on another computer', () => {
-        const far = (requestId: string, q = FIRST, queued = true): FleetEvent =>
-          ({ machineId: 'm2', kind: 'question', agentId: 'b1', requestId, questions: [q], ...(queued && { queued: true as const }) })
+        const far = (requestId: string, q = FIRST, queued = true, agentId = 'b1'): FleetEvent =>
+          ({ machineId: 'm2', kind: 'question', agentId, requestId, questions: [q], ...(queued && { queued: true as const }) })
         const tell = (event: FleetEvent) => seen.fleet!.events!(event)
 
         it('the next of that agent is held in its place, with no alert of its own', async () => {
@@ -17377,6 +17377,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(calls('question').map(([, id]) => id)).toEqual(['qu_1', 'qu_2'])
           expect(calls('hold')).toEqual([['b1', 'qu_2', [NEXT], true]])
           expect(alerts()).toHaveLength(2)
+        })
+
+        // No far agent's going is told here: past 64 agents the oldest is forgotten, and its next rings once more.
+        it('is kept for 64 agents, the oldest forgotten first', async () => {
+          start()
+          for (let n = 0; n <= 64; n++) tell(far('qu_1', FIRST, true, `b${n}`))
+          tell(far('qu_2', NEXT))
+          tell(far('qu_2', NEXT, true, 'b0'))
+          await eventually(() => expect(calls('hold')).toHaveLength(1))
+          expect(calls('hold')).toEqual([['b1', 'qu_2', [NEXT], true]])
+          expect(calls('question').filter(([agentId]) => agentId === 'b0').map(([, id]) => id)).toEqual(['qu_1', 'qu_2'])
         })
 
         it.each<[string, () => void]>([
