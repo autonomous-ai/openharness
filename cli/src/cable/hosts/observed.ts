@@ -6,6 +6,7 @@ import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
 import type { DialOtherApp, DialWaitCleared } from '../../lib/dialUsageContract.js'
+import { agentCommandOwnershipSnapshot, type AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
@@ -2821,6 +2822,9 @@ export class ObservedSource implements HostSource {
     const now = this.deps.now()
     const died: Stop[] = []
     let changed = false
+    // The engines on PATH, which a place's walk tells the launchers by: read once a look, and only when a place is to be
+    // read, as each read walks PATH (7.7 ms on a Mac, 2026-12-16: 50 sessions first seen at once blocked the loop 385 ms).
+    let ownership: AgentCommandOwnershipSnapshot | undefined
     for (const [id, e, pid, outer, clients] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
       // Its process's generation, and the place it runs in, noted at the first look that sees one; the starts heard, at
@@ -2828,7 +2832,9 @@ export class ObservedSource implements HostSource {
       const gen = table.get(e.pid)?.generation
       if (gen && e.generation === undefined) {
         e.generation = gen
-        if (e.agent.engine === 'claude' || e.agent.engine === 'codex') e.place = enginePlace(e.pid, table, e.agent.engine)
+        if (e.agent.engine === 'claude' || e.agent.engine === 'codex') {
+          e.place = enginePlace(e.pid, table, e.agent.engine, ownership ??= agentCommandOwnershipSnapshot())
+        }
       }
       if (gen && gen === e.generation) e.seenSeq = this.begins
       let gone: boolean

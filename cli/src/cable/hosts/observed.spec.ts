@@ -8,6 +8,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
+import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import type { ProcessRow } from '../../lib/processTable.js'
 import { OpenSessions, SessionRows } from '../../lib/sessionSearch/external.js'
 import { claudeProvider } from '../../lib/sessionSearch/externals/claude.js'
@@ -123,11 +124,16 @@ vi.mock('../../lib/secretMask.js', async (real: () => Promise<typeof import('../
   return { ...actual, maskSecrets: vi.fn(actual.maskSecrets) }
 })
 
-// The real walk to the place an engine ran in, watched: each one looks the engines up on PATH, so a look takes it once a
-// process, never at each tick.
+// The real walk to the place an engine ran in, watched: a look takes it once a process, never at each tick.
 vi.mock('./enginePlace.js', async (real: () => Promise<typeof import('./enginePlace.js')>) => {
   const actual = await real()
   return { ...actual, enginePlace: vi.fn(actual.enginePlace) }
+})
+
+// The real read of the engines on PATH, watched: each read walks PATH, so a look takes one at most.
+vi.mock('../../lib/engineBin.js', async (real: () => Promise<typeof import('../../lib/engineBin.js')>) => {
+  const actual = await real()
+  return { ...actual, agentCommandOwnershipSnapshot: vi.fn(actual.agentCommandOwnershipSnapshot) }
 })
 
 /** Every answer a read was given has reached the source. */
@@ -809,7 +815,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     s.rows.set(100, row(100, 60, 'claude'))
     await s.src.tick()
     await s.src.tick()
-    expect(vi.mocked(enginePlace).mock.calls).toEqual([[100, expect.any(Map), 'claude']])
+    expect(vi.mocked(enginePlace).mock.calls).toEqual([[100, expect.any(Map), 'claude', expect.anything()]])
     // Brought back in a new process in another terminal's shell, the first shell closed with its old process.
     s.rows.set(70, row(70, 50, '-zsh'))
     s.rows.set(200, row(200, 70, 'claude'))
@@ -822,6 +828,22 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     await s.src.tick()
     expect(vi.mocked(enginePlace).mock.calls.map(([pid]) => pid)).toEqual([100, 200])
     expect(s.stopped.mock.calls).toEqual([[expect.objectContaining({ id: s.id })]])
+  })
+
+  it('a look reads the engines on PATH once for every place it reads, and not at all with none to read', async () => {
+    const s = midTurn()
+    s.rows.set(70, row(70, 50, '-zsh'))
+    s.rows.set(200, row(200, 70, 'codex'))
+    s.hook('session-start', { engine: 'codex', sessionId: 'c2', callerPid: 200 })
+    vi.mocked(agentCommandOwnershipSnapshot).mockClear()
+    vi.mocked(enginePlace).mockClear()
+    await s.src.tick()
+    expect(agentCommandOwnershipSnapshot).toHaveBeenCalledTimes(1)
+    const [first, second] = vi.mocked(enginePlace).mock.calls.map(([, , , ownership]) => ownership)
+    expect(second).toBe(first)
+    // Both places are known: the next look reads none.
+    await s.src.tick()
+    expect(agentCommandOwnershipSnapshot).toHaveBeenCalledTimes(1)
   })
 
   it('a kept stop whose place is gone at a later tick is closed once; a table that cannot be read closes nothing', async () => {

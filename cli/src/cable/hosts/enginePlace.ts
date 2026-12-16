@@ -1,4 +1,4 @@
-import { agentCommandOwnershipSnapshot, type AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { argvTokens, commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { parentChain, windowsName } from './scannedApp.js'
@@ -96,10 +96,12 @@ function interactiveShell(row: PlaceRow): boolean {
  * is an interactive shell (interactiveShell); none for any other, or when the walk ends first (launchd and init end it).
  * Not the direct parent: a killed native Codex's npm launcher (`node …/bin/codex`, on Windows also its `cmd /c
  * codex.cmd`) exits with it, so only the shell above tells whether the place outlived the engine (#5545). No place
- * fails toward silence: a stop is told only where a person's shell outlived its engine.
+ * fails toward silence: a stop is told only where a person's shell outlived its engine. [ownership] is the engines on
+ * PATH (agentCommandOwnershipSnapshot), which a caller reads once for all its walks: each read is a walk of PATH.
  */
-export function enginePlace(pid: number, table: ReadonlyMap<number, PlaceRow>, engine: Engine): Place | undefined {
-  const ownership = agentCommandOwnershipSnapshot()
+export function enginePlace(
+  pid: number, table: ReadonlyMap<number, PlaceRow>, engine: Engine, ownership: AgentCommandOwnershipSnapshot,
+): Place | undefined {
   const place = parentChain(pid, table).slice(1).find((row) => !launches(row, engine, ownership))
   if (!place || !interactiveShell(place)) return undefined
   return place.generation === undefined ? { pid: place.pid } : { pid: place.pid, generation: place.generation }

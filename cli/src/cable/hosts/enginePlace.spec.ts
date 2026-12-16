@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { enginePlace, underPlace, type PlaceRow } from './enginePlace.js'
+import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
+import { enginePlace as placeOf, underPlace, type PlaceRow } from './enginePlace.js'
+
+const ownership = agentCommandOwnershipSnapshot()
+const enginePlace = (pid: number, rows: ReadonlyMap<number, PlaceRow>, engine: 'claude' | 'codex') => placeOf(pid, rows, engine, ownership)
 
 const table = (...rows: PlaceRow[]): Map<number, PlaceRow> => new Map(rows.map((row) => [row.pid, row]))
 const row = (pid: number, ppid: number, executable: string, args = executable, more: Partial<PlaceRow> = {}): PlaceRow =>
