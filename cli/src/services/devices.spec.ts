@@ -17193,6 +17193,129 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
+    // A question Codex queued while it works (#5520): one ring per agent's row, counted; the next of that agent in the
+    // same turn takes the row in place, quiet, and the round dial reads it when its row is opened (Decision 3).
+    describe('a question queued while Codex works (#5520)', () => {
+      beforeEach(() => { vi.setSystemTime(NOON_UTC) })
+      const FIRST = { key: 'Which database should I use?', q: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'], multi: false }
+      const NEXT = { key: 'Ship it today?', q: 'Ship it today?', options: ['Yes', 'No'], multi: false }
+      const queued = (requestId: string, q = FIRST) =>
+        ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [q], queued: true } })
+      const started = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      /** The queued ring alone. */
+      const rings = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_question_')))
+      const said = () => logs.filter((line) => line.startsWith('[device] question queued'))
+      const alerts = () => logs.filter((line) => line.startsWith('[cable] notify · alert · rule:question'))
+      /** The devices beside h1, with a round dial and one that says `needs`, past the settle: what [run] leaves counted. */
+      const aQueue = async (run: (port: DevicesPort, dials: Dial[]) => Promise<void>) => {
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async (dials) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          await run(port, dials)
+        })
+        return counted(port)
+      }
+
+      it('rings a dial that says needs once, counts it, and the round dial gets its question', async () => {
+        const counts = await aQueue(async (port, [round, needs]) => {
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', act: '', text: FIRST.q })])
+          expect(rang(needs)).toEqual([`${rows()[0].id} take`])
+          expect(framed(round, 'question').map(({ agentId, id }) => [agentId, id])).toEqual([['h1', 'qu_1']])
+        })
+        expect(calls('question').map(([agentId, id]) => [agentId, id])).toEqual([['h1', 'qu_1']])
+        expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
+        expect(said()).toEqual(['[device] question queued · rang'])
+        expect(alerts()).toHaveLength(1)
+      })
+
+      it('the next of that agent comes in place: the row\'s id kept, no ring, held for the round dial, counted nothing', async () => {
+        const counts = await aQueue(async (port, [round, needs]) => {
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          const rung = rang(needs)
+          await vi.advanceTimersByTimeAsync(1_000)
+          port.card(queued('qu_2', NEXT))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', text: NEXT.q })])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ id, text: NEXT.q })])
+          expect(rang(needs)).toEqual(rung)
+          expect(framed(round, 'question').map(({ id: asked }) => asked)).toEqual(['qu_1'])
+        })
+        expect(calls('question').map(([, id]) => id)).toEqual(['qu_1'])
+        expect(calls('hold')).toEqual([['h1', 'qu_2', [NEXT]]])
+        expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · kept'])
+        expect(alerts()).toHaveLength(1)
+      })
+
+      it.each<[string, (port: DevicesPort) => void]>([
+        ['its close', (port) => port.card(closed('qu_1'))],
+        ['a stopping question that took the slot and closed', (port) => {
+          port.card(question('r1'))
+          port.card(closed('r1'))
+        }],
+        ['its turn\'s start', (port) => port.card(started())],
+        ['a dialog that took the slot', (port) => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })],
+      ])('after %s, the next rings as a new row and counts', async (_, between) => {
+        const counts = await aQueue(async (port, [, needs]) => {
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id: first }] = rows()
+          await vi.advanceTimersByTimeAsync(1_000)
+          between(port)
+          await vi.advanceTimersByTimeAsync(1_000)
+          port.card(queued('qu_2', NEXT))
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          expect(id).not.toBe(first)
+          expect(rows()).toEqual([expect.objectContaining({ id, text: NEXT.q })])
+          expect(rang(needs).at(-1)).toBe(`${id} take`)
+        })
+        expect(calls('question').map(([, id]) => id)).toContain('qu_2')
+        expect(calls('hold')).toEqual([])
+        expect(rings(counts)).toEqual({ dial_needs_question_queued: 2 })
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · rang'])
+      })
+
+      it('said again, or heard within the settle, counts nothing', async () => {
+        expect(rings(await aQueue(async (port, [, needs]) => {
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(0)
+          port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rang(needs)).toHaveLength(1)
+        }))).toEqual({ dial_needs_question_queued: 1 })
+        expect(said()).toEqual(['[device] question queued · rang', '[device] question queued · same'])
+        logs.length = 0
+        const settling = devices({ core: bound() })
+        settling.port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          settling.port.card(queued('qu_1'))
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          expect(rows()).toEqual([expect.objectContaining({ text: FIRST.q })])
+          expect(rang(needs)).toEqual([])
+        })
+        expect(rings(await counted(settling.port))).toEqual({})
+        expect(said()).toEqual(['[device] question queued · quiet'])
+      })
+
+      it('no log line holds a question\'s words', async () => {
+        await aQueue(async (port) => {
+          port.card(queued('qu_1'))
+          port.card(queued('qu_2', NEXT))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        const all = logs.join('\n')
+        // Yes and No are words of other lines too: the titles and the first's own options stand for them.
+        for (const word of [FIRST.q, NEXT.q, ...FIRST.options]) expect(all).not.toContain(word)
+      })
+    })
+
     describe('in the dial\'s usage counts', () => {
       beforeEach(() => { vi.setSystemTime(NOON_UTC) })
       /** The wait counts alone. */
