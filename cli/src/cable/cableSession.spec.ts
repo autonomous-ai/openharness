@@ -6655,23 +6655,23 @@ describe('hello capabilities', () => {
     })
   })
 
-  // The computer locked (#5553): a Pro that says `glass: v1` is sent a bare sleep, its glass turned off; one that does not
-  // keeps its own idle sleep and is sent nothing.
+  // The computer locked (#5553): a Pro that says `glass: v1` and `wake: v1` is sent a bare sleep, its glass turned off; one
+  // that does not keeps its own idle sleep and is sent nothing: a glass slept with no wake would stay dark after unlock.
   describe('sleep', () => {
-    it('a Pro whose hello says glass v1 gets exactly one bare sleep, numbered, and its greeting line names it', async () => {
+    it('a Pro whose hello says glass v1 and wake v1 gets exactly one bare sleep, numbered, and its greeting line names it', async () => {
       const log = vi.fn()
       const { session, port } = await connect(richHost({ log }))
       try {
-        port.say({ ...PRO_HELLO, glass: 'v1' })
+        port.say({ ...PRO_HELLO, glass: 'v1', wake: 'v1' })
         await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-        expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/ caps swarms,recap,activity,player,glass$/))
+        expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/ caps swarms,recap,activity,player,wake,glass$/))
         expect(await session.sleep()).toBe(true)
         expect(ofType(port, 'sleep')).toStrictEqual([{ t: 'sleep' }])
         expect(port.seqs[port.sent.findIndex((m) => m.t === 'sleep')]).toEqual(expect.any(Number))
       } finally { await session.stop() }
     })
 
-    it.each([['no glass', {}], ['wake v1 alone', { wake: 'v1' }], ['glass v2', { glass: 'v2' }], ['glass true', { glass: true }]])('a Pro whose hello says %s gets nothing', async (_, extra) => {
+    it.each([['no glass', {}], ['wake v1 alone', { wake: 'v1' }], ['glass v1 alone', { glass: 'v1' }], ['glass v2', { glass: 'v2', wake: 'v1' }], ['glass true', { glass: true, wake: 'v1' }]])('a Pro whose hello says %s gets nothing', async (_, extra) => {
       const log = vi.fn()
       const { session, port } = await connect(richHost({ log }))
       try {
@@ -6687,7 +6687,7 @@ describe('hello capabilities', () => {
       const { session, port } = await connect(richHost())
       try {
         expect(await session.sleep()).toBe(false)
-        port.say({ ...PRO_HELLO, glass: 'v1' })
+        port.say({ ...PRO_HELLO, glass: 'v1', wake: 'v1' })
         await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
         port.say({ ...PRO_HELLO, mac: 'cc:dd' })
         await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
