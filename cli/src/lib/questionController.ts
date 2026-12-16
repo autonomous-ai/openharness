@@ -1365,6 +1365,17 @@ export class QuestionWatcher {
     this.kept.delete(sessionId)
   }
 
+  /**
+   * A read that shows a question or a dialog, or a pane that could not be read, breaks a run of misses: the slot's, and
+   * the queued block's (#5520), whose misses are reads in a row without it too. Left counting across a dialog, two misses
+   * it split dropped the session's queued questions (core review L4).
+   */
+  private breakMisses(sessionId: string): void {
+    this.misses.delete(sessionId)
+    const state = this.queued.get(sessionId)
+    if (state) state.misses = 0
+  }
+
   private cancelPending(sessionId: string): void {
     const poll = this.pendingPolls.get(sessionId)
     if (poll) poll.cancelled = true
@@ -1491,10 +1502,8 @@ export class QuestionWatcher {
     if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))
       || !this.deps.hasDevice(sessionId) || this.deps.isDriving?.(sessionId)) return
     if (capture === null) {
-      // Unavailable is not an empty pane, and breaks a run of confirmed misses: the queued block's too (#5520).
-      this.misses.delete(sessionId)
-      const state = this.queued.get(sessionId)
-      if (state) state.misses = 0
+      // Unavailable is not an empty pane, and breaks a run of confirmed misses.
+      this.breakMisses(sessionId)
       return
     }
     // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
@@ -1506,7 +1515,7 @@ export class QuestionWatcher {
     else if (view?.kind === 'question' && view.partial) {
       // Scrolled so its top is out of the pane: still open, so the client showing it keeps showing it —
       // but there is no question text to announce, and the rows in view are whichever the scroll left.
-      this.misses.delete(sessionId)
+      this.breakMisses(sessionId)
       return
     }
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
@@ -1519,7 +1528,7 @@ export class QuestionWatcher {
       this.noteGone(sessionId)
       return
     }
-    this.misses.delete(sessionId)   // a dialog on screen ends any run of misses
+    this.breakMisses(sessionId)   // a dialog on screen ends any run of misses
     const fingerprint = fingerprintOf(view)
     // Already on the pane before this turn started → it belongs to whatever came
     // before, and has been answered. Say nothing until it changes or leaves. Read
@@ -1574,7 +1583,7 @@ export class QuestionWatcher {
    * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
    */
   private dialogShown(sessionId: string, dialog: PersonDialog): void {
-    this.misses.delete(sessionId)
+    this.breakMisses(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `dialog|${dialog}`
