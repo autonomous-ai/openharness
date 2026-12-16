@@ -1809,6 +1809,16 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": the kind alone, with no id, command or
+  // session.
+  it('counts what ended each outside wait by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitCleared('process')
+    usage.waitCleared('transcript')
+    expect(added).toEqual(['dial_wait_cleared_process', 'dial_wait_cleared_transcript'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()
