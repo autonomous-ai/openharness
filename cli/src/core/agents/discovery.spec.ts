@@ -725,17 +725,16 @@ describe('discovery', () => {
       expect(run.deps.stoppedAgents.finishResume).not.toHaveBeenCalled()
     })
 
-    // An engine that died while the core was down holds no open turn of the core's: it is retained before an attach
-    // could pick its turn back up, so its exit is never told as a stop mid-turn (#5545).
-    it('at the first pass after the core starts, an engine found gone is retained before any attach of its session', async () => {
+    // Every row loads inactive at the core's start (core/main.ts). An engine that died while the core was down stays on
+    // its inactive row: this guard keeps it from a retain, which would tell its exit as a stop mid-turn (#5545).
+    it('an engine found gone on an inactive row, as every row is at the core\'s start, is never retained', async () => {
       const run = setup()
-      const gone = row({ active: true, launch: { state: 'ready' } } as Partial<RegisteredSession>)
+      const gone = row({ active: false, launch: { state: 'ready' } } as Partial<RegisteredSession>)
       run.rows.set('a1', gone)
       await run.handlers.onDormant(gone, 'engine process absent after 2 confirmed scans')
       await settle()
-      expect(run.deps.retainExitedSession).toHaveBeenCalledExactlyOnceWith(gone, true, expect.any(Object), { dormant: true })
-      expect(run.deps.attachSession).not.toHaveBeenCalled()
-      expect(run.deps.attach).not.toHaveBeenCalled()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+      expect(run.deps.input.forget).not.toHaveBeenCalled()
     })
 
     describe('an OpenClaw that left before it bound a session', () => {
