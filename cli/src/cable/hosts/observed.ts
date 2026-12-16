@@ -166,7 +166,7 @@ export interface ObservedDeps {
   turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
   /** Codex's failure on its rollout's newest task end (lastAnswer.ts readCodexFailure), or why it could not tell: read once
    *  as its owner reads a Codex turn over, as Codex runs no Stop for a turn that fails (#5547). Absent, no failure is read. */
-  turnFailure?(path: string): Promise<string | null | TurnUnread>
+  turnFailure?(path: string): Promise<{ failure: string } | null | TurnUnread>
   /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
   stopped?(agent: HostAgent): void
   /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
@@ -3027,13 +3027,13 @@ export class ObservedSource implements HostSource {
    *  tell, which ends the turn as one with none and says why in fixed words. */
   private async failureRead(e: Entry): Promise<string | null> {
     if (e.agent.engine !== 'codex' || !e.transcriptPath || !this.deps.turnFailure) return null
-    const failure = await this.deps.turnFailure(e.transcriptPath).catch((): TurnUnread => 'unread')
-    if (failure === 'outside' || failure === 'unread' || failure === 'late') {
+    const read = await this.deps.turnFailure(e.transcriptPath).catch((): TurnUnread => 'unread')
+    if (typeof read === 'string') {
       // Never the path or the error, whose text may name the account.
-      this.deps.log(`[observed] turn failure · not read · ${failure}`)
+      this.deps.log(`[observed] turn failure · not read · ${read}`)
       return null
     }
-    return failure
+    return read?.failure ?? null
   }
 
   /**
