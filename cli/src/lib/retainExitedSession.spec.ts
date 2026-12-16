@@ -122,36 +122,20 @@ describe('retainExitedSession', () => {
 describe('a stop mid-turn (#5545)', () => {
   const dormant = { dormant: true } as const
 
-  it('its pane alive, its turn open, its end not read, seen by discovery: the archive\'s announcement names the shell', async () => {
-    const h = harness()
+  // The two reads as the turn hooks give them (core/turns/turnHooks.spec.ts): a foreground subagent at work when the
+  // engine is killed holds nothing ('a foreground subagent at work, the lead's end not read: …'); an end is held while a
+  // lead's background subagents run past its Stop (R5, 'a background subagent: …') and up to 2 min for a Stop that was
+  // lost (R6, 'a missing Stop: …').
+  it.each([
+    ['its turn open, its end not read (a foreground subagent at work too): the archive\'s announcement names the shell', true, false, 'agent-shell'],
+    ['its turn closed, ended or aborted: none', false, false, ''],
+    ['its end read and held (R5, R6): none', true, true, ''],
+  ] as const)('its pane alive, seen by discovery, %s', async (_, open, held, named) => {
+    const h = harness({ turnOpen: () => open, turnHeld: () => held })
     await h.retain(row(), true, {}, dormant)
-    expect(h.calls).toContain('publish:agent-a:agent-shell')
+    expect(h.calls).toContain(`publish:agent-a:${named}`)
     // The windows' frame is as it was: the field is the devices' alone.
     expect(h.frames).toEqual([{ type: 'agent_deleted', payload: { agentId: 'agent-a', retained: true, successor: 'agent-shell' } }])
-  })
-
-  it('a foreground subagent at work when the engine is killed: its lead\'s end is not read, so the shell is named', async () => {
-    const h = harness({ turnOpen: () => true, turnHeld: () => false })
-    await h.retain(row(), true, {}, dormant)
-    expect(h.calls).toContain('publish:agent-a:agent-shell')
-  })
-
-  it('its turn closed, ended or aborted: none', async () => {
-    const h = harness({ turnOpen: () => false })
-    await h.retain(row(), true, {}, dormant)
-    expect(h.calls).toContain('publish:agent-a:')
-  })
-
-  it('its end read and held while a lead\'s background subagents run past its Stop: none', async () => {
-    const h = harness({ turnHeld: () => true })
-    await h.retain(row(), true, {}, dormant)
-    expect(h.calls).toContain('publish:agent-a:')
-  })
-
-  it('its end read and held, waiting for a Stop that was lost: none', async () => {
-    const h = harness({ turnHeld: () => true })
-    await h.retain(row(), true, {}, dormant)
-    expect(h.calls).toContain('publish:agent-a:')
   })
 
   it('no surviving shell: none', async () => {
