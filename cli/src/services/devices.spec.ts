@@ -13172,6 +13172,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(stops(await counted(port))).toEqual({ dial_stopped_codex_pane: 1 })
       })
 
+      it('the engines of the 64 newest turn starts are kept', () => {
+        let view = Array.from({ length: 65 }, (_, n) => ({ agentId: `h${n}`, registeredAt: 1, engine: 'claude', active: true, runtimes: [] })) as unknown as AgentView[]
+        const core = fakeCore({ dataDir, agents: { all: vi.fn(() => []), byAgent: vi.fn((agentId: string) => view.find((agent) => agent.agentId === agentId)) } })
+        const { port } = devices({ core })
+        for (const { agentId } of view) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started' } })
+        view = []
+        port.card({ type: 'agent_deleted', payload: { agentId: 'h0', stoppedIn: 't0' } })
+        port.card({ type: 'agent_deleted', payload: { agentId: 'h1', stoppedIn: 't1' } })
+        expect(rows().map(({ agentId }) => agentId)).toEqual(['t1'])
+        expect(stoppedLines()).toEqual(['[device] stopped · pane · engine unknown', '[device] stopped · claude · pane · quiet'])
+      })
+
       it('an engine nothing gave is said in fixed words, with no row and no count', () => {
         live = false
         const { port } = devices({ core: exited('claude', false) })
@@ -13329,7 +13341,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const { port } = devices({ core: exited('codex') })
         port.card(stoppedIn())
         port.seen('t1', 'tok')
-        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place))$/)
+        for (const line of stoppedLines()) expect(line).toMatch(/^\[device\] stopped · (?:(?:claude|codex) · (?:pane|outside) · (?:rang|quiet)|closed · (?:opened|ignored|place)|pane · engine unknown)$/)
         expect(stoppedLines()).toHaveLength(2)
       })
 

@@ -4047,13 +4047,32 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false)
   }
+  /** Each of this computer's agents' engine as its last turn started, at most FAILED_KEPT, until it is deleted (#5545). In
+   *  the devices' own process the core's view is read only as a list is built (a dial's tick, ⌘K), and holds live agents
+   *  alone: with no dial, an engine that died mid-turn is in no view, so its stop is read by this. */
+  const turnEngines = new Map<string, string>()
+  /** [agentId]'s turn started: its engine as the core's view gives it, the view read once more (one read at a time, shared
+   *  with the lists') when it does not list that agent yet. */
+  const turnEngine = (agentId: string): void => {
+    const note = (): boolean => {
+      const engine = core.agents.byAgent(agentId)?.engine
+      if (engine === undefined) return false
+      turnEngines.delete(agentId)
+      turnEngines.set(agentId, engine)
+      if (turnEngines.size > FAILED_KEPT) turnEngines.delete(turnEngines.keys().next().value!)
+      return true
+    }
+    if (!note() && !turnEngines.has(agentId)) void deps.refresh?.().then(note)
+  }
   /** The core's word that [agentId]'s engine left its pane mid-turn, the shell [stoppedIn] keeping the pane (#5545):
    *  Claude Code's and Codex's alone. The core may no longer list the agent (the devices' own process reads its live
-   *  ones), so its engine is the dial's list's then. The shell is noted as this computer's, so a tap on its row before the
+   *  ones), so its engine is the one its turn start read, else the dial's list's then. The shell is noted as this computer's, so a tap on its row before the
    *  next list read reaches the window. */
   const paneStopped = (agentId: string, stoppedIn: unknown): void => {
     if (typeof stoppedIn !== 'string') return
-    const engine = (core.agents.all().find((agent) => agent.agentId === agentId) ?? cableHost.describe(agentId))?.engine
+    const engine = turnEngines.get(agentId)
+      ?? (core.agents.all().find((agent) => agent.agentId === agentId) ?? cableHost.describe(agentId))?.engine
+    if (engine === undefined) log('[device] stopped · pane · engine unknown')
     if (engine !== 'claude' && engine !== 'codex') return
     cableHost.noteAgent(core.machine.id(), stoppedIn)
     stoppedMade(stoppedIn, agentId, engine, 'pane', hostDisplayName('harness'))
@@ -4252,6 +4271,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
+      turnEngine(agentId)
       const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
@@ -4282,7 +4302,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
