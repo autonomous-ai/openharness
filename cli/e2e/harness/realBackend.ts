@@ -6,11 +6,12 @@ import { promisify } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { IsolatedDaemon, until as untilDaemon } from './daemon.js'
 import { LocalClient } from './client.js'
 import { forgetGroup, watchGroup } from './reaper.js'
+import { artifactLog, artifactsEnabled } from './artifacts.js'
 import { ownProcessGroup } from '../../src/lib/windows/noWindow.js'
 import { backendListeningPortIn } from '../../src/testing/backendListeningPort.js'
 
@@ -24,7 +25,7 @@ export const account = (name: string): Account => ({ name, token: `spike-${rando
 export interface RealBackend {
   url: string
   wsUrl: string
-  /** The backend process's own log (stdout and stderr), for a failing test to print. */
+  /** The backend process's own log (stdout and stderr), for a failing test to print; removed with its folder by stop(). */
   logPath: string
   api(a: Account, path: string, method?: string, body?: unknown): Promise<{ status: number; body: any }>
   stop(): Promise<void>
@@ -120,8 +121,16 @@ async function boot(accounts: Account[], log: (line: string) => void, stops: Arr
     { cwd: join(repo, 'backend'), env, timeout: 180_000 })
   log(`db push ${Date.now() - t}ms`)
   t = Date.now()
-  const logPath = join(mkdtempSync(join(tmpdir(), 'spike-backend-')), 'backend.log')
+  const logFolder = mkdtempSync(join(tmpdir(), 'spike-backend-'))
+  const logPath = join(logFolder, 'backend.log')
   const logFd = openSync(logPath, 'a')
+  // Once the backend has exited (its stop is pushed after this one, so it runs first): each run left this folder in
+  // TMPDIR (#5592). The log goes to a failing file's artifacts first (E2E_ARTIFACTS_DIR, artifacts.ts), as a daemon's does.
+  stops.push(() => {
+    closeSync(logFd)
+    if (artifactsEnabled()) artifactLog('backend.log', readFileSync(logPath, 'utf8'))
+    rmSync(logFolder, { recursive: true, force: true })
+  })
   // PORT=0 and PORT_APP_PROXY=0: the system picks each port as the backend binds it, and the harness reads the port
   // the backend bound from its log. A port picked here ahead could be taken before the backend bound it, as the
   // daemon's was in cli-e2e run 43568618113 (shard 2, turns.e2e.ts), and the harness then waited on whoever held it.
