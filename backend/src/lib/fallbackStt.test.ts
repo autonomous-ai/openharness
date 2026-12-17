@@ -98,6 +98,14 @@ describe('the fallback client', () => {
     expectBytes(sentBytes(), clip)
   })
 
+  it('trims nothing: the silence before and after the speech goes up with it', async () => {
+    const clip = wavFile({ seconds: 7 })
+    clip.fill(0, 44, 44 + 2 * 32_000)
+    clip.fill(0, 44 + 5 * 32_000)
+    await fallback()(clip, 'vi')
+    expectBytes(sentBytes(), clip)
+  })
+
   it('cuts nothing: silence, stereo and 8-bit clips go up as they came', async () => {
     const silent = wavFile({ seconds: 10 })
     silent.fill(0, 44)

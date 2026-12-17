@@ -1,7 +1,7 @@
 // gpt-4o-transcribe through OpenRouter: the voice route's fallback when Deepgram answers a heard dial clip with no words
 // (#5574). Paid on JEV_OPENROUTER_API_KEY. It never logs (the route writes the fallback line), never throws, and its
-// result never carries the key or a provider's words: only the HTTP status, or a fixed one for a clip it cannot send
-// (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer (NETWORK).
+// result never carries the key or a provider's words: only the HTTP status, or a fixed one for a clip whose length
+// cannot be read (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer (NETWORK).
 //
 // The clip goes up exactly as it was uploaded, every byte, as one call. Nothing is cut (#5574, Diego, 7803520073): in
 // real calls on 12-17 every way of cutting, pauses or only the silent edges, lost words, while gpt-4o-transcribe on
