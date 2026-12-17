@@ -8,18 +8,16 @@ import { screen } from './screen.js'
 /**
  * Codex 0.178.0's approvals and questions (#5623), read by the parsers Harness already runs: real captures at 100x30,
  * 80x24 and 60x20, and from source where no fake reached the screen (__fixtures__/README.md). An approval is a
- * `permission` the dial answers; an MCP tool approval, an MCP form, request_user_input and a plugin's user
- * verification stay questions the dial answers, never a dialog the person must answer in the terminal (the spec's
- * rule A).
+ * `permission` the dial answers; an MCP tool approval, an MCP form and request_user_input stay questions the dial
+ * answers, never a dialog the person must answer in the terminal (the spec's rule A). A plugin's user verification is
+ * answered on the computer: it is the verify dialog (waitingDialogs.spec.ts).
  */
 const sizes = (name: string) => ['100x30', '80x24', '60x20'].map(size => `${name}-0.178.0-${size}.txt`)
 
 // No fake reached the network approval: proxy policy refused the host before any prompt (README).
 const PERMISSIONS = ['approval-network-0.178.0-from-source.txt', ...sizes('approval-terminal-input'),
   ...sizes('approval-patch'), ...sizes('permissions-request')]
-// A plugin's user verification needs its service and a signed device: from source.
-const QUESTIONS = [...sizes('mcp-tool-approval'), ...sizes('mcp-elicitation'), ...sizes('request-user-input'),
-  'user-verification-0.178.0-from-source.txt']
+const QUESTIONS = [...sizes('mcp-tool-approval'), ...sizes('mcp-elicitation'), ...sizes('request-user-input')]
 const FIXTURES = 'engines/codex/__fixtures__/'
 const dir = new URL('./__fixtures__/', import.meta.url)
 const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')

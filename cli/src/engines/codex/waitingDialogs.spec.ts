@@ -29,6 +29,9 @@ const SCREENS: Row[] = [
   ...sizes('rate-limit-nudge', 'model', 'model_prompt_open', /^\s*Approaching rate limits/),
   // Mid-session, once a person's own codex lost its background server and could not reconnect: from source.
   ['reconnect-0.178.0-from-source.txt', 'daemon', 'daemon_open', /^\s*Couldn't reconnect to the app server/],
+  // Mid-turn, a plugin's request: its Verify starts a Touch ID check on the computer, so no dial can answer it. Its
+  // title is the plugin's own. From source.
+  ['user-verification-0.178.0-from-source.txt', 'verify', 'verify_open', /^\s*Production deployment needs your\b/],
   // Windows only: from source.
   ['windows-sandbox-0.178.0-from-source.txt', 'sandbox', 'sandbox_open', /^\s*Set up the Codex agent sandbox\b/],
   ['windows-sandbox-fallback-0.178.0-from-source.txt', 'sandbox', 'sandbox_open',
@@ -68,6 +71,7 @@ const QUOTES: Array<[screen: string, dialog: PersonDialog, lines: [string, strin
   ['rate-limit nudge', 'model', ['Approaching rate limits', '2. Keep current model']],
   ['daemon mismatch', 'daemon',
     ['Background server has incompatible feature settings', '1. Run without daemon this time']],
+  ['user verification', 'verify', ['1. Verify and approve (y)', '2. Cancel this request (c)']],
   ['failed reconnect', 'daemon',
     ['Couldn\'t reconnect to the app server', 'Check that the server is running. Copy unsent work before exiting.']],
   ['Windows sandbox', 'sandbox',
@@ -175,6 +179,16 @@ describe('the screens Codex waits on the person at', () => {
       ])],
   ])('reads the Windows sandbox prompt with %s as the sandbox dialog', (_variant, capture) => {
     expectWaiting(capture, 'sandbox', 'sandbox_open')
+  })
+
+  // user_verification.rs at rust-v0.178.0: once the person picks Verify, the view drops its rows and waits on the
+  // Touch ID check (its snapshot `user_verification_waiting`), at the pane's left edge.
+  it('reads user verification waiting on the computer\'s check as the verify dialog', () => {
+    const lines = own('user-verification-0.178.0-from-source.txt').split('\n')
+    const at = lines.findIndex(line => /^\s*Production deployment needs your\b/.test(plain(line)))
+    const waiting = ['Waiting for verification…', '', 'Server: deployments', '',
+      'Approve deploying the reviewed release?', '', 'Press esc to cancel this request']
+    expectWaiting([...lines.slice(0, at), ...waiting].join('\n'), 'verify', 'verify_open')
   })
 
   // Each screen is read from its own lines only: a title of one with a line of another is no screen at all.

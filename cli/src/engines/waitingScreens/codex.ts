@@ -144,7 +144,7 @@ export const CODEX_SCREENS: readonly Screen[] = [
     since: '0.174.0',
     sources: ['view:UserVerificationView'],
     outcome: {
-      read: 'question',
+      read: 'verify',
       // It needs a plugin service and a signed device.
       fromSource: 'codex-rs/tui/src/bottom_pane/user_verification.rs',
       captures: [fromSource('user-verification')],
