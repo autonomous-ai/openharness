@@ -1,0 +1,66 @@
+// The waiting screens check (#5625): what keeps a Claude Code or Codex version from counting as verified. Pure, so the
+// spec and each engine's check feed it committed snapshots and a reader, and it never reaches the disk or GitHub.
+import { parseVersion, versionAtLeast } from '../kit/runtime.js'
+import type { Capture, Engine, ReadCapture, Screen, Snapshot } from './ledger.js'
+
+const label = (capture: Capture) =>
+  'export' in capture ? `${capture.file} ${capture.export}${capture.key === undefined ? '' : ` "${capture.key}"`}` : capture.file
+
+/** Every reason `version` does not count as verified for `engine`, in a fixed order; empty when it does. */
+export function verifyProblems(
+  engine: Engine,
+  version: string,
+  ledger: readonly Screen[],
+  snapshots: readonly Snapshot[],
+  baseline: string,
+  read: ReadCapture,
+): string[] {
+  const problems: string[] = []
+  const own = snapshots.filter((snapshot) => snapshot.engine === engine)
+  // A verified version is one exact version: a patch above it has no snapshot, so it is not verified.
+  const current = own.find((snapshot) => snapshot.version === version)
+  const base = own.find((snapshot) => snapshot.version === baseline)
+  if (!current) problems.push(`no ${engine} snapshot for ${version}`)
+  if (!base) problems.push(`no ${engine} snapshot for the baseline ${baseline}`)
+
+  const mapped = new Set(ledger.flatMap((screen) => screen.sources))
+  if (current && base) {
+    const grandfathered = new Set(base.sources.map((source) => source.id))
+    for (const source of current.sources) {
+      if (grandfathered.has(source.id) || mapped.has(source.id)) continue
+      problems.push(`${engine} ${version}: source ${source.id} (${source.where}) is new since ${baseline} and no screen maps it`)
+    }
+  }
+
+  const known = new Set(own.flatMap((snapshot) => snapshot.sources.map((source) => source.id)))
+  const seen = new Set<string>()
+  for (const screen of ledger) {
+    const problem = (text: string) => problems.push(`screen ${screen.id}: ${text}`)
+    if (seen.has(screen.id)) problem('listed twice')
+    seen.add(screen.id)
+    // A ledger typo must surface as a problem: a since that does not parse is never compared, so it cannot pass.
+    const since = parseVersion(screen.since)
+    if (!since) problem(`since "${screen.since}" is not a version`)
+    const { outcome } = screen
+    if ('open' in outcome) {
+      if (since && !versionAtLeast(baseline, since)) problem(`open, but since ${screen.since} is above the baseline ${baseline}`)
+      if (!/^#\d+$/.test(outcome.open)) problem(`open names no item (#<digits>): "${outcome.open}"`)
+    } else if ('read' in outcome) {
+      if (outcome.captures.length === 0) problem(`reads as ${outcome.read} with no capture`)
+      for (const capture of outcome.captures) {
+        if (!parseVersion(capture.version)) problem(`capture ${label(capture)} "${capture.version}" is not a version`)
+        else if (since && !versionAtLeast(capture.version, since)) {
+          problem(`capture ${label(capture)} is from ${capture.version}, before since ${screen.since}`)
+        }
+        const result = read(engine, capture, outcome.read)
+        if (result === 'missing') problem(`capture ${label(capture)} is missing`)
+        else if (result === 'misread') problem(`capture ${label(capture)} does not read as ${outcome.read}`)
+      }
+      if ('fromSource' in outcome && outcome.fromSource.trim() === '') problem('fromSource names no source')
+    } else if (outcome.notAWait.trim() === '') problem('notAWait gives no reason')
+    for (const id of screen.sources) {
+      if (!known.has(id)) problem(`source ${id} is in no ${engine} snapshot`)
+    }
+  }
+  return problems
+}
