@@ -37,8 +37,8 @@ for the daemon (its process check up to 3 s, then 1 s for the post).
 ## Codex
 
 The same folder is a Codex plugin too (`.codex-plugin/plugin.json`, Codex 0.172.0 or later). Its hooks are in
-`hooks/codex.json`: `PermissionRequest`, on every tool, and `PreToolUse`, on `request_user_input`. Both run
-`harness device codex asked` (off Windows through `hooks/codex-asked`), which tells the daemon and decides nothing.
+`hooks/codex.json`: `PermissionRequest`, on every tool, `PreToolUse`, on `request_user_input`, and `PostToolUse`, on
+`request_user_input_async`. All three run `harness device codex asked` (off Windows through `hooks/codex-asked`), which tells the daemon and decides nothing.
 Claude Code's `hooks/hooks.json` and its mod stay Claude Code's.
 
 Codex runs these hooks before its own automatic review, and their input does not say whether the person is asked. So
@@ -46,11 +46,13 @@ the command reads the turn's setting from the session's rollout (`transcript_pat
 its end, at most 16 MiB, the `turn_context` line of the hook's turn, and of it only `approvals_reviewer` and
 `collaboration_mode.mode`. It reads only a regular file inside the session's Codex home. A permission ask is told when
 the reviewer is `user`, a question when the mode is `plan`. Anything else, a file it may not read, or no such line
-within the bound tells nothing. Nothing of the rollout is kept or sent.
+within the bound tells nothing. Nothing of the rollout is kept or sent. A question Codex queues and keeps working past
+(`request_user_input_async`) is told in any mode, with no rollout read, once its response says Codex accepted it. Its
+row stays until the turn ends: a question queued after it in that turn keeps the first's row and rings nothing more.
 
 The dial's line: for `Bash`, the command's first line; for `apply_patch`, the first file it adds, updates or deletes;
-for `request_user_input`, its first question; for any other tool, the tool's name. In a Harness pane, Harness hears the
-wait itself, and this one is dropped.
+for `request_user_input`, its first question; for `request_user_input_async`, its first question's title; for any
+other tool, the tool's name. In a Harness pane, Harness hears the wait itself, and this one is dropped.
 
 On Windows Codex runs these hooks before its dialog shows, so on a busy machine the dialog can open up to about 4 s
 later while `asked` waits for the daemon (see above).
@@ -66,7 +68,7 @@ Missed on purpose:
 - An organization's managed requirements for automatic review (`requirements.toml`): the command does not read them and
   goes by the turn's own setting.
 - A `request_user_input` Codex refuses with no form (questions that do not parse, none, or one without options): it
-  rings nothing.
+  rings nothing. Nor does a `request_user_input_async` Codex did not accept, or whose questions lack a title or options.
 - The same ask again: Codex checks a "don't ask again this session" approval after the hook has run, so the dial rings
   only the first ask of a session for the same tool and line, until the session ends. After a plain "Yes", the very
   same command asked again in that session is not rung again. After the Harness devices process restarts, a command
