@@ -78,7 +78,8 @@ offsets.
 setting shows "answer on the computer" in place of an answer. This item builds no second way. It marks the three new
 screens' rows with #5647's mark, in whatever form #5647 merges it. A row number is its count of Down presses from the
 first row, so the rows the dial may send keep their numbers. Each screen keeps at least one row the dial may send (its
-decline); a test guards it.
+decline); a test guards it. The exceptions are those the leader ruled to ring with every row on the computer:
+ultraplan, read by its title alone, and computer use's short-pane notice.
 
 ### The ledger
 
