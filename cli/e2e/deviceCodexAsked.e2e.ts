@@ -172,36 +172,34 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
 
   it('a question Codex queued rings Needs you, holds while its rollout grows past the settle, and its Stop closes it (#5621)', async () => {
     const { d, dial, codex } = await fresh(NEEDS_DIAL)
-    const working = new CodexOutside(d, 'queued', children, { TERM_PROGRAM: 'ghostty' })
-    await working.hook('SessionStart', { source: 'startup' })
-    await dial.next((m) => m.t === 'agent' && m.id === working.id, 45_000, 'the second agent listed')
-    const prompted = dial.messages.length
-    await working.hook('UserPromptSubmit', { prompt: 'work on it' })
-    await dial.next((m) => m.t === 'turn.started' && m.agentId === working.id, 45_000, 'its turn started', prompted)
     const since = dial.messages.length
     const ask = { questions: [{ title: 'Which database?', options: ['Postgres', 'SQLite'] }, { title: 'Ship it today?', options: ['Yes'] }] }
-    expect(await asked(working, USER, 'PostToolUse', 'request_user_input_async', ask)).toEqual(quiet)
-    const rang = await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === working.id && r.ring !== undefined), 45_000, 'the queued row rang', since)
-    const row = rowsOf(rang).find((r) => r.agentId === working.id)!
+    expect(await asked(codex, USER, 'PostToolUse', 'request_user_input_async', ask)).toEqual(quiet)
+    const rang = await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === codex.id && r.ring !== undefined), 45_000, 'the queued row rang', since)
+    const row = rowsOf(rang).find((r) => r.agentId === codex.id)!
     expect(row.text).toContain('Which database?')
     expect(JSON.stringify(dial.messages)).not.toContain('Ship it today?')
-    // The anchor: a permission ask of the first session, which its rollout's growth ends at the devices' 3 s check.
-    expect(await asked(codex, USER, 'PermissionRequest', 'Bash', { command: 'touch /tmp/probe' })).toEqual(quiet)
-    await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === codex.id), 45_000, 'the anchor row', since)
-    // Both rollouts written 2 s past their asks, the queued session's first: the check reads the first-listed anchor
-    // first, so the pass that ends the anchor's wait read the queued session's grown rollout too.
-    for (const session of [working, codex]) {
+    // The anchor: a permission ask of a second session, which its rollout's growth ends at the devices' 3 s check.
+    const anchor = new CodexOutside(d, 'anchor', children, { TERM_PROGRAM: 'ghostty' })
+    await anchor.hook('SessionStart', { source: 'startup' })
+    await dial.next((m) => m.t === 'agent' && m.id === anchor.id, 45_000, 'the anchor listed', since)
+    expect(await asked(anchor, USER, 'PermissionRequest', 'Bash', { command: 'touch /tmp/probe' })).toEqual(quiet)
+    await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === anchor.id), 45_000, 'the anchor row', since)
+    // Both rollouts written 2 s past their asks. The check reads its sessions in the order they were first heard, the
+    // queued one first, so the frame that drops the anchor's row comes after the queued session's grown rollout was read:
+    // a check that ended the queued question too would have dropped its row by then.
+    for (const session of [codex, anchor]) {
       appendFileSync(session.transcriptPath, `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count' } })}\n`)
       const at = new Date(Date.now() + 2_000)
       utimesSync(session.transcriptPath, at, at)
     }
     const grown = dial.messages.length
-    const ended = await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === codex.id), 45_000, 'the anchor row gone', grown)
-    expect(rowsOf(ended).filter((r) => r.agentId === working.id).map((r) => r.id)).toEqual([row.id])
+    const ended = await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === anchor.id), 45_000, 'the anchor row gone', grown)
+    expect(rowsOf(ended).filter((r) => r.agentId === codex.id).map((r) => r.id)).toEqual([row.id])
 
     const stopped = dial.messages.length
-    await working.hook('Stop', { stop_hook_active: false })
-    await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === working.id), 45_000, 'the queued row gone', stopped)
+    await codex.hook('Stop', { stop_hook_active: false })
+    await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === codex.id), 45_000, 'the queued row gone', stopped)
     const held = dial.messages.slice(grown, stopped).filter((m) => m.t === 'needs')
     expect(held.every((m) => rowsOf(m).some((r) => r.id === row.id))).toBe(true)
     expect(dial.messages.filter((m) => m.t === 'needs' && rowsOf(m).some((r) => r.id === row.id && r.ring !== undefined))).toHaveLength(1)
