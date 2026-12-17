@@ -2404,7 +2404,7 @@ private final class SwarmTabStrip: NSView {
     let nextPalette = SwarmNativePalette(values)
     guard nextPalette != palette else { return }
     palette = nextPalette
-    // Menus, the About panel, the traffic lights and every system color below
+    // Menus, the traffic lights and every system color below
     // (`labelColor` in the hover wells) follow the app's appearance, not the
     // Flutter theme, so a light palette has to say so here.
     NSApp.appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)

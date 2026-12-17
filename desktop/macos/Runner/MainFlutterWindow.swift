@@ -63,8 +63,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     notifications = HarnessNotifications(messenger: flutterViewController.engine.binaryMessenger)
 
     // Flutter's own theme does not reach AppKit — every native surface (the
-    // standard About panel, the menu bar, the window's title bar and its
-    // traffic lights, any AppKit sheet) follows `NSApp.appearance`, not
+    // menu bar, the window's title bar and its traffic lights, any AppKit
+    // sheet) follows `NSApp.appearance`, not
     // `MaterialApp.theme`. Dark until Dart's first palette arrives (the saved
     // one, sent before the first frame); `SwarmTabStrip.updatePalette` then
     // follows the palette's own brightness rather than the Mac's setting.
@@ -79,18 +79,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     super.awakeFromNib()
   }
 
-  /// Show "Version 1.0.4" in the About box instead of "Version 1.0.4 (10004)".
-  ///
-  /// The build number is a release-pipeline artefact — upload-desktop.sh derives
-  /// an integer from the version because `flutter build --build-number` demands
-  /// one — and it means nothing to the person reading it, nor to this app, which
-  /// compares releases by CFBundleShortVersionString everywhere else.
-  ///
-  /// Making the two Info.plist keys AGREE does not do it: the panel then reads
-  /// "Version 1.0.4 (1.0.4)". AppKit's own header is explicit about the way out
-  /// — NSAboutPanelOptionVersion is the BUILD half, "if not specified or empty
-  /// string, leave blank" — so the fix is to open the standard panel ourselves
-  /// with that half blanked, and leave Info.plist alone.
+  /// About Tim opens Tim's own About box (#5595), drawn in Flutter as on
+  /// Windows and Linux, in place of AppKit's stock panel.
   ///
   /// The item is retargeted rather than replaced, so it keeps its place, its
   /// title and its localisation from the nib.
@@ -100,7 +90,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     // several `orderFrontStandardAboutPanel` overloads, so the literal form is
     // ambiguous enough that the compiler offers a fix-it for a DIFFERENT method
     // — and a mismatch here fails silently: the guard falls through, the item
-    // keeps its stock action, and the About box quietly keeps its parenthesis.
+    // keeps its stock action, and About Tim quietly opens AppKit's stock panel
+    // in place of Tim's box.
     guard let about = appMenu.items.first(where: {
       $0.action.map(NSStringFromSelector) == "orderFrontStandardAboutPanel:"
     }) else { return }
@@ -109,7 +100,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 
   @objc private func showAbout(_ sender: Any?) {
-    NSApp.orderFrontStandardAboutPanel(options: [.version: ""])
+    menuChannel?.invokeMethod("showAbout", arguments: nil)
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]

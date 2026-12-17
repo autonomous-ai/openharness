@@ -138,7 +138,7 @@ void main() {
           tab('t1', 'Work', ['a']),
         ]);
         addTearDown(rig.app.dispose);
-        rig.app.noteDeskTab('t1');
+        rig.app.selectDeskTab('t1');
         rig.app.openNextAgentInNewDeskTab();
         rig.conn('m').answers['agent_create'] = (p) => {
           'creationId': p['creationId'],
