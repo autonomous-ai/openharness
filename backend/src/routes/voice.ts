@@ -27,8 +27,8 @@
  * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript in its language can be tried again
  * by NVIDIA's hosted Parakeet (lib/parakeet.ts): a model serves the language and NVIDIA_API_KEY is set. The daemon's one
  * retry of a heard clip then sends `fallback=1`, and that upload goes to Parakeet instead of Deepgram, paid on NVIDIA's
- * key and bounded by the same three checks. Its seconds are kept when Parakeet answered, words or none, and given back
- * when it failed or timed out, as a failed Deepgram call's are.
+ * key and bounded by the same three checks, for a clip of at most PARAKEET_MAX_MS. Its seconds are kept when Parakeet
+ * answered, words or none. When it failed or timed out, the same upload goes on to Deepgram as any other does.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -58,6 +58,10 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 /** Per account. Dictation is a clip every few seconds at most; a client in a loop does not get far. */
 const PER_MINUTE = 10
 const MINUTE_MS = 60_000
+
+/** The longest clip Parakeet is asked: the daemon's segment length. Each call is one message, so a longer clip would be a
+ *  huge one to NVIDIA, and a failed call gives its seconds back, so the quota would not bound how often it is sent. */
+const PARAKEET_MAX_MS = 60_000
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
@@ -166,52 +170,49 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const lang = pickLang(query?.lang)
     const offered = parakeetFallback(lang)
     // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
-    const viaParakeet = query?.fallback === '1' && offered
+    const viaParakeet = query?.fallback === '1' && offered && durationMs <= PARAKEET_MAX_MS
     const started = performance.now()
     const timed = (sttMs: number) => reply.header('server-timing',
       `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)
     try {
-      let transcript: string
-      let answered = true
+      let transcript: string | undefined
       if (viaParakeet) {
         // It never throws, and its result carries no error's words: only a status name to log.
         const result = await transcribeWithParakeet(audio, lang)
-        transcript = result.outcome === 'text' ? result.transcript : ''
-        answered = result.outcome === 'text' || result.outcome === 'empty'
+        if (result.outcome === 'text' || result.outcome === 'empty') transcript = result.transcript
         logger.info('voice-stt fallback', {
           user: userId,
           model: parakeetModel(lang)!.model,
           lang,
           ms: result.ms,
-          chars: transcript.length,
+          chars: transcript?.length ?? 0,
           outcome: result.outcome,
           ...(result.status ? { status: result.status } : {}),
         })
-      } else {
+      }
+      // Parakeet down, unknown or out of trial: the upload goes to Deepgram as any other, so a raised clip's unraised
+      // Deepgram retry (#5173), which this one is, still finds the words.
+      const viaDeepgram = transcript === undefined
+      if (transcript === undefined) {
         // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
         transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang)
       }
       const transcribeMs = performance.now() - started
       const sttMs = Math.round(transcribeMs)
-      if (answered) {
-        await voiceQuotaService.commit(uploadId).catch((err) => {
-          // Left pending, the cleanup worker would hand these seconds back: logged, never silent.
-          logger.error('voice-stt: quota commit failed', { user: userId, error: err instanceof Error ? err.message : String(err) })
-        })
-        // Only a clip charged by this request: one already charged counted when it was. Not awaited, and it never
-        // throws: counting never holds or fails the answer.
-        if (reservation.state === 'reserved') {
-          const surface = voiceSurface(req.headers[DIAL_VOICE_SURFACE_HEADER])
-          void recordVoiceUsage(userId, now, voiceIncrements(surface, reservation.usedMsBefore, durationMs, transcribeMs))
-        }
-      } else {
-        // A fallback that failed or timed out transcribed nothing: its seconds come back, as a failed Deepgram call's do.
-        await voiceQuotaService.release(uploadId).catch(() => { /* the cleanup worker releases a stale pending one */ })
+      await voiceQuotaService.commit(uploadId).catch((err) => {
+        // Left pending, the cleanup worker would hand these seconds back: logged, never silent.
+        logger.error('voice-stt: quota commit failed', { user: userId, error: err instanceof Error ? err.message : String(err) })
+      })
+      // Only a clip charged by this request: one already charged counted when it was. Not awaited, and it never
+      // throws: counting never holds or fails the answer.
+      if (reservation.state === 'reserved') {
+        const surface = voiceSurface(req.headers[DIAL_VOICE_SURFACE_HEADER])
+        void recordVoiceUsage(userId, now, voiceIncrements(surface, reservation.usedMsBefore, durationMs, transcribeMs))
       }
       // The user is logged, the words are not. A transcript is the most private thing this service sees,
       // and the useful diagnostics — did it arrive, how big, what language, did it come back empty — do
-      // not require keeping it. A fallback logged its own line above.
-      if (!viaParakeet) {
+      // not require keeping it. A clip Parakeet answered has only its fallback line above.
+      if (viaDeepgram) {
         logger.info('voice-stt', {
           user: userId,
           bytes: audio.length,
@@ -223,7 +224,6 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
         })
       }
       timed(sttMs)
-      // A fallback that gave nothing still answers 200: the dial says it did not catch that, as for any empty answer.
       sendSuccess(reply, { transcript, lang, fallback: offered })
     } catch (err) {
       const sttMs = since(started)

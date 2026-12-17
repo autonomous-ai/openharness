@@ -18,7 +18,7 @@ Decisions so far, on #5574:
 - A heard, single-segment clip in any language a hosted Parakeet model serves, which Deepgram answers with no words,
   gets one more try by Parakeet before the dial says "Didn't catch that".
 - The outcome of every fallback is logged as numbers only: model, lang, ms, chars, outcome. Never the text.
-- No key, a failure or a timeout changes nothing the person sees: the dial says "Didn't catch that" as it does today.
+- No key, a failure or a timeout changes nothing the person sees: the retry is Deepgram's, as it is today.
 
 ## Non-goals
 
@@ -98,9 +98,11 @@ Decisions so far, on #5574:
     - The gRPC client is created once and reused.
 - **`routes/voice.ts`:**
   - Reads `fallback` from the query; only `1` counts.
-  - **With `fallback=1` and `parakeetFallback(lang)`:** calls `transcribeWithParakeet` instead of Deepgram.
+  - **With `fallback=1`, `parakeetFallback(lang)` and a clip of at most 60 s (the daemon's segment):** calls
+    `transcribeWithParakeet` instead of Deepgram.
     - Logs `voice-stt fallback { user, model, lang, ms, chars, outcome, status? }`.
-    - Answers `{ transcript, lang }`, the transcript empty on any outcome but `text`.
+    - On `text` or `empty`, answers `{ transcript, lang }`. On `failed` or `timeout`, the same upload goes on to
+      Deepgram as any other, so a raised clip's unraised retry (#5173) still finds the words when Parakeet is down.
     - The quota commit, its release and the usage counting are as on the Deepgram path.
   - **Otherwise:** Deepgram, as today.
   - **Every success answer** gains `fallback: boolean`, from `parakeetFallback(lang)`, which says whether an empty
@@ -150,7 +152,7 @@ Decisions so far, on #5574:
   - the success answer carries `fallback` true for vi and for en (a non-vi row) with a key, false for ja and with no
     key;
   - `fallback=1` with en calls the European model's function id with `en-US` (the non-vi row, red then green);
-  - a Parakeet failure answers 200 with an empty transcript;
+  - a Parakeet failure or timeout goes on to Deepgram, whose words answer; an empty Parakeet answer does not;
   - the quota is committed.
 - **CLI, `voiceSegments.spec`:**
   - an unraised single segment with a fallback offered: `again` sends once, with `fallback: true`;
@@ -199,8 +201,8 @@ Decisions so far, on #5574:
    person cannot pass a key.
 9. **Failure:**
    - No key: the start line, the fallback off, and the field `false`.
-   - A NVIDIA error or timeout: the fallback line names the outcome and the status, and the person sees "Didn't catch
-     that", as today.
+   - A NVIDIA error or timeout: the fallback line names the outcome and the status, and Deepgram answers the upload, as
+     it would have with no fallback.
    - A changed function id: `status=NOT_FOUND` on every fallback line.
 10. **Platforms:** the backend (Linux, k8s) and the CLI daemon on macOS, Windows and Linux, which only add a query flag
     and read a field.
