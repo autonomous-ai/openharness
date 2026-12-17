@@ -57,6 +57,7 @@ import {
 } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -81,6 +82,9 @@ export interface ListenerHandler {
   /** The parsed body, `type` included. `REFUSED`, nothing (taken), or the answer, or a promise of one. `gone` aborts
    *  when the sender's connection closes before the answer, or the listener does. */
   handle(message: Record<string, unknown>, gone: AbortSignal): unknown
+  /** How long its answer may take once its message is read, for a type that waits on more than this computer:
+   *  LISTENER_TIMEOUT_MS when absent. Its connection has the 2 s again once it answered. */
+  answerMs?: number
 }
 
 /** Why a stream ended: its client went (it closed, its socket errored, or it sent a second message), a line did not
@@ -213,6 +217,11 @@ export async function openDevicesListener(
   const droppedRate = new PerSecond(LISTENER_DROPPED_PER_SECOND)
   // Each connection's deadline, gone with it.
   const deadlines = new WeakMap<Socket, NodeJS.Timeout>()
+  /** [socket]'s deadline [ms] from now, in place of the one it had. */
+  const deadline = (socket: Socket, ms: number): void => {
+    clearTimeout(deadlines.get(socket))
+    deadlines.set(socket, setTimeout(() => socket.destroy(), ms).unref())
+  }
   const waiting = new Set<AbortController>()
   // The open streams of each type by key ('' for a type that has none), as how to end each; and the connections that
   // hold one.
@@ -375,6 +384,10 @@ export async function openDevicesListener(
     if (body.length > handler.maxBytes) return drop(res, 413, 'oversized')
     if (!allowed(req.socket, type, handler.perSecond)) return drop(res, 429, 'rate')
     if ('open' in handler) return openStream(type, handler, message, req.socket, res)
+    if (handler.answerMs !== undefined) {
+      deadline(req.socket, handler.answerMs)
+      res.once('finish', () => deadline(req.socket, LISTENER_TIMEOUT_MS))
+    }
     const gone = new AbortController()
     waiting.add(gone)
     res.once('close', () => { if (!res.writableFinished) gone.abort() })
@@ -430,9 +443,8 @@ export async function openDevicesListener(
   // 30 s, and keeps a connection idle after its answer for keepAliveTimeout and a second (measured: 30 s for a sender of
   // a byte at a time, 6 s for one that sends nothing more).
   listening.server.on('connection', (socket: Socket) => {
-    const deadline = setTimeout(() => socket.destroy(), LISTENER_TIMEOUT_MS).unref()
-    deadlines.set(socket, deadline)
-    socket.once('close', () => clearTimeout(deadline))
+    deadline(socket, LISTENER_TIMEOUT_MS)
+    socket.once('close', () => clearTimeout(deadlines.get(socket)))
   })
   // Said in each answer (`Keep-Alive: timeout=2`): a Node client lets go of an idle connection a second before the
   // deadline, rather than send on one the listener is closing.
@@ -599,6 +611,10 @@ export function noticeDoneHandler(done: (who: NoticeWho, id: string) => number):
   }
 }
 
+/** How long a notice may take to answer: a take from a dial elsewhere (NOTICE_TAKE_MS) and the second and a half its card
+ *  takes to be read, made and posted, within the 5 s `harness device notify` waits (devices/notice.ts). */
+export const NOTICE_ANSWER_MS = NOTICE_TAKE_MS + 1_500
+
 /** A notice's answer: the id of the card it made, or with `no dial` the names of the account's dial hosts elsewhere that
  *  took no card (devices/notice.ts says each). */
 export interface NoticeReply { result: NoticeResult; id?: string; missed?: string[] }
@@ -613,6 +629,7 @@ export function noticeHandler(notify: (ask: NoticeAsk) => NoticeReply | Promise<
   return {
     maxBytes: NOTICE_MAX_BYTES,
     perSecond: NOTICE_PER_SECOND,
+    answerMs: NOTICE_ANSWER_MS,
     handle: (message) => {
       const { text } = message
       // The command cleans the line before it sends: one that differs did not come from it.

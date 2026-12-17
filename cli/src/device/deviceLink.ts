@@ -389,6 +389,12 @@ export class DeviceLink {
     if (inflight) return inflight
     const peer = this.opts.peer(machineId)
     if (!peer) return   // a cloud machine, or one whose RPCs the backend answers itself
+    // A hello sent before the socket is open is lost, and the handshake waits out its time for nothing: asked as the lane
+    // opens, it goes once it is, within the hello's own time, and every check is made again then.
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      await this.opened(this.opts.handshakeTimeoutMs ?? RPC_TIMEOUT_MS)
+      return this.establish(machineId)
+    }
     const session: LaneSession = { ready: false }
     this.sessions.set(machineId, session)
     const handshake = new Promise<void>((resolve, reject) => {

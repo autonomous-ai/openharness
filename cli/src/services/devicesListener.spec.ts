@@ -13,7 +13,7 @@ import { listenLocalSocket } from '../lib/localSocket.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeAuthValue, pipeProofValue, readDaemonToken } from '../lib/windows/pipeAuth.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
-  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
+  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_ANSWER_MS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
@@ -2900,11 +2900,14 @@ describe('notice', () => {
     expect(sameLetters).toBeGreaterThan(0)
   })
 
-  it('the notice handler is its two limits and handle; the longest notice fits', () => {
+  it('the notice handler is its two limits, its answer\'s time and handle; the longest notice fits', () => {
     const handler = noticeHandler(() => ({ result: 'shown' }))
-    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
-    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
+    expect(Object.keys(handler).sort()).toEqual(['answerMs', 'handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND, answerMs: NOTICE_ANSWER_MS })
     expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([4096, 1])
+    // Past a dial's take elsewhere, within the 5 s `harness device notify` waits.
+    expect(NOTICE_ANSWER_MS).toBeGreaterThan(NOTICE_TAKE_MS)
+    expect(NOTICE_ANSWER_MS).toBeLessThan(5_000)
     const longest = notice({ text: '🙏'.repeat(120), engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) })
     expect(handler.handle(longest, gone)).toStrictEqual({ result: 'shown' })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
