@@ -1421,29 +1421,32 @@ const ROW_STATE_RE = /^(\d+[.)]\s+|)(?:\[[^\]\n]?\]|\([^)\n]?\)|[☐☑☒✔✓
 const BOX_RE = /[\u2500-\u257f]+/g
 // Claude Code's safety prompt, unanswered, counts down to its automatic block in a notice of its own: `⚠ Claude Code
 // will automatically block this request in 1:55, to avoid holding up an unattended session`. The clock ticks every
-// second and wraps with the pane (at 60 columns it starts the next line), and was not dropped by the timer rules
-// above: one dialog was announced as 80 questions in 2 minutes (#5599). The notice is a `⚠` line and the lines its
-// sentence wraps onto, which start lowercase or with the clock, never a capital (the question line), a row number
-// or a mark; it goes whole when it holds a countdown.
-const COUNTDOWN_RE = /\bin\s+\d+(?::\d\d){1,2}\b|\b\d+:\d\d:\d\d\b/
+// second, and the timer rules above miss it: one dialog was announced as 80 questions in 2 minutes (#5599). The notice
+// is a `⚠` line and the lines its sentence wraps onto, which start lowercase or with the clock, never a capital (the
+// question line), a row number or a mark. Only its clock goes, and its lines are joined, as the pane's width decides
+// where they break (at 60 columns the clock starts the next line): a command's line that starts with `⚠`, in a heredoc
+// or a commit message, keeps every other word.
+const COUNTDOWN_RE = /(?<=\bin)\s+\d+(?::\d\d){1,2}\b/
 const NOTICE_GOES_ON_RE = /^\s*(?:\p{Ll}|\d+(?![\d.)]))/u
 // A quoted paragraph (Claude Code's `│ reason`): a bar leads it and none closes it, as a frame's would. Its lines
 // are joined, so a pane that wraps it elsewhere gives the same words; a command's own lines stay apart, as a line
 // break in a command is meaning.
 const QUOTE_RE = /^\s*│(?!.*│\s*$)/
 
-/** How many lines a countdown notice takes from `at`, or 0 when none starts there. */
-function countdownNotice(lines: string[], at: number): number {
-  if (!lines[at].trimStart().startsWith('⚠')) return 0
-  let end = at + 1
-  while (end < lines.length && NOTICE_GOES_ON_RE.test(lines[end])) end++
-  return COUNTDOWN_RE.test(lines.slice(at, end).join(' ')) ? end - at : 0
+/** The countdown notice that starts at `at`, as one line without its clock, and the line after it; or null. */
+function countdownNotice(lines: string[], at: number): { line: string; next: number } | null {
+  if (!lines[at].trimStart().startsWith('⚠')) return null
+  let next = at + 1
+  while (next < lines.length && NOTICE_GOES_ON_RE.test(lines[next])) next++
+  // Trimmed first, so a join leaves no column gap for the trailing-timer rule to read as one.
+  const notice = lines.slice(at, next).map((line) => line.trim()).join(' ')
+  return COUNTDOWN_RE.test(notice) ? { line: notice.replace(COUNTDOWN_RE, ''), next } : null
 }
 
 /**
  * The dialog as a person reads it, with nothing that changes while it waits: status lines (a live timer,
- * bare or in parentheses, a token counter, `esc to interrupt`), a countdown notice and Codex's cursor readout dropped;
- * a quoted paragraph's wrapped lines joined; cursor marks, spinner frames
+ * bare or in parentheses, a token counter, `esc to interrupt`), a countdown's clock and Codex's cursor readout dropped;
+ * a countdown notice's and a quoted paragraph's wrapped lines joined; cursor marks, spinner frames
  * and checkbox/radio state stripped; frames and whitespace collapsed. Every word of the prompt stays —
  * two commands that differ anywhere are still two signatures.
  */
@@ -1453,8 +1456,8 @@ function dialogSignature(dialog: string): string {
   let quoted = false
   for (let i = 0; i < lines.length; i++) {
     const notice = countdownNotice(lines, i)
-    if (notice) { i += notice - 1; continue }
-    const raw = lines[i]
+    const raw = notice?.line ?? lines[i]
+    if (notice) i = notice.next - 1
     let line = raw.replace(BOX_RE, ' ').trim()
     if (CURSOR_READOUT_RE.test(line)) continue
     line = line.replace(LEAD_MARKS_RE, '')
@@ -1467,9 +1470,10 @@ function dialogSignature(dialog: string): string {
     if (!row) line = line.replace(TRAILING_TIMER_RE, '')
     line = line.replace(TIMER_GROUPS_RE, ' ').replace(ROW_STATE_RE, '$1').replace(/\s+/g, ' ').trim()
     if (!line) continue
-    if (quoted && QUOTE_RE.test(raw)) out[out.length - 1] += ` ${line}`
+    const quote = QUOTE_RE.test(raw)
+    if (quoted && quote) out[out.length - 1] += ` ${line}`
     else out.push(line)
-    quoted = QUOTE_RE.test(raw)
+    quoted = quote
   }
   return out.join('\n')
 }
