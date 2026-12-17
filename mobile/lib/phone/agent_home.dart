@@ -135,6 +135,11 @@ class _AgentHomeState extends State<AgentHome>
   /// fresh snapshot.
   ({String machineId, String agentId})? _neighboursFor;
 
+  /// The agent on screen the pick ([AppNotifier.activeDeskTabId]) was last judged for — see build.
+  /// Cleared by every open ([_onAgentRequested]), so the agent already on screen, opened again from
+  /// a notification, is judged again.
+  AgentRef? _pickFollowedFor;
+
   /// How long the loading screen may hold the app before it gives up and shows the empty state.
   ///
   /// ⚠️ **A guard against a spinner that never stops, which the states below can genuinely produce.**
@@ -308,6 +313,8 @@ class _AgentHomeState extends State<AgentHome>
     setState(() {
       _welcome = false;
       _requestedAgent = requested;
+      // An open, even of the agent already on screen: the pick is judged for it again.
+      _pickFollowedFor = null;
       // A choice made by hand supersedes a jump still pending for a machine.
       _awaitingMachine = null;
     });
@@ -998,9 +1005,16 @@ class _AgentHomeState extends State<AgentHome>
       final group = isUntabbed(widget.notifier, here)
           ? untabbedGroup(onScreen ?? target)
           : activeDeskGroup(widget.notifier, groups, here);
-      // What the phone is in, recorded for the paths that cannot derive it: an
-      // agent created here joins this tab (`PhoneDesk.adopt`).
-      widget.notifier.noteDeskTab(group.id);
+      // The pick follows an agent opened outside it — judged ONCE per agent opened, not on every
+      // build: Home rebuilds on every notify, Find's chip included, and a tab picked over the agent
+      // on screen would be moved straight back. Only once the agent is in its group: one whose
+      // terminal is still being verified is in none, and [group] is then the picked tab's fallback.
+      // Not spent while the desk has not answered ([AppNotifier.noteDeskTab]), so it asks again.
+      if (here != _pickFollowedFor &&
+          group.holds(here) &&
+          widget.notifier.noteDeskTab(group.id)) {
+        _pickFollowedFor = here;
+      }
       // A pager already up for this agent is LEFT ALONE — same key, same snapshot, so it keeps the
       // page it is on, and [_showing] keeps naming whatever it has been swiped to. A pager is built
       // here only when there is none, or when the one there opened on an agent that can no longer be
