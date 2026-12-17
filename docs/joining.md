@@ -225,4 +225,4 @@ Every session and subagent follows these. They are linked, not repeated here.
   the system's equivalent elsewhere). CPU load never gates. Gate shut: start nothing new, and check again when a task
   lands or at the next wake (on Claude Code, a one-shot CronCreate job 5 minutes out while it holds something back:
   "Team builder: check the machine gate and start what it held back."). The gate never stops running work.
-- **Tab size.** A tab holds 20 harnesses: a team tab is its leader and at most 19 builders and testers.
+- **Tab size.** A team tab is its leader and at most 19 builders and testers.
