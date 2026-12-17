@@ -23,7 +23,12 @@ const m = vi.hoisted(() => {
     upgrade: vi.fn(),
     resolve: vi.fn(async (..._args: [string, 'prod' | 'stag', string, string]): Promise<{ userId: string; deviceId: string }> =>
       ({ userId: 'u1', deviceId: 'dial-1' })),
-    machinesForUser: vi.fn(async (userId: string) => machines[userId] ?? []),
+    machinesForUser: vi.fn(),
+    machineForUser: vi.fn(),
+    // What the two return by default: each user's machines above, the list whole and a machine by its id.
+    list: async (userId: string) => machines[userId] ?? [],
+    machine: async (userId: string, machineId: string) =>
+      (machines[userId] as Array<{ machineId: string }> | undefined)?.find((r) => r.machineId === machineId) ?? null,
     listChanged: null as null | ((msg: { reason?: string }) => void),
     // Each device id's control channel listener, and the device ids a revoke marked.
     control: new Map<string, (msg: { action: string; by?: string }) => void>(),
@@ -34,7 +39,7 @@ vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./
 vi.mock('./wsServer.js', async original => ({ ...await original<typeof import('./wsServer.js')>(), createWss: () => ({ handleUpgrade: m.upgrade }) }))
 vi.mock('../services/index.js', async () => ({
   deviceService: {
-    resolveOrCreateForComputer: m.resolve, machinesForUser: m.machinesForUser,
+    resolveOrCreateForComputer: m.resolve, machinesForUser: m.machinesForUser, machineForUser: m.machineForUser,
     setActiveMachine: vi.fn(async () => {}), recordHello: vi.fn(async () => {}),
   },
   // The real one: a device row made again (DeviceService) must name the id the lane is refused by.
@@ -42,7 +47,10 @@ vi.mock('../services/index.js', async () => ({
 }))
 vi.mock('./prisma.js', () => ({
   prisma: {
-    machine: { findUnique: vi.fn(async () => ({ machineId: 'm1', userId: 'u1', autonomousEnv: 'prod', billingStatus: 'not_required', authMode: 'remote', deletedAt: null })) },
+    machine: {
+      findUnique: vi.fn(async () => ({ machineId: 'm1', userId: 'u1', autonomousEnv: 'prod', billingStatus: 'not_required', authMode: 'remote', deletedAt: null })),
+      findMany: vi.fn(), findFirst: vi.fn(),
+    },
     deviceBinding: {
       update: vi.fn(async () => ({})), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
@@ -145,6 +153,8 @@ beforeEach(() => {
   // An upgrade a test refused never takes its socket, so none is left queued for the next test.
   m.upgrade.mockReset()
   m.resolve.mockResolvedValue({ userId: 'u1', deviceId: 'dial-1' })
+  m.machinesForUser.mockImplementation(m.list)
+  m.machineForUser.mockImplementation(m.machine)
   m.revoked.clear()
 })
 afterEach(async () => {
@@ -199,9 +209,9 @@ it('holds a machine of its owner only once it sends it something, and never anot
     .toEqual([['m1', { connId: connOn('m1', device)!.connId, frame: { type: 'notice_post', machineId: 'm1', payload: SEALED } }]])
 })
 
-it('takes a frame sent before its machine list is read, once it is', async () => {
-  let list!: (rows: unknown[]) => void
-  m.machinesForUser.mockImplementationOnce(() => new Promise((resolve) => { list = resolve }))
+it('takes a frame sent before its machine list is read, without waiting for it', async () => {
+  // The list read never returns: a frame needs only its own machine (deviceService.machineForUser).
+  m.machinesForUser.mockImplementationOnce(() => new Promise(() => {}))
   const device = new Socket()
   opened.push(device)
   m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
@@ -210,33 +220,41 @@ it('takes a frame sent before its machine list is read, once it is', async () =>
   // The CLI starts its handshake as the socket opens.
   device.frame({ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } })
   await flush()
-  expect(downTo('m1')).toEqual([])
-  list([{ machineId: 'm1', name: 'm1', authMode: 'remote', remote: true, computerDeviceId: 'cmp-m1' }])
-  await flush()
   expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } }])
 })
 
-it('takes a frame sent before its machine list is read, when the list changes while the first read is under way', async () => {
-  const reads: Array<(rows: unknown[]) => void> = []
-  const slowRead = () => new Promise<unknown[]>((resolve) => { reads.push(resolve) })
-  m.machinesForUser.mockImplementationOnce(slowRead).mockImplementationOnce(slowRead)
-  const device = new Socket()
-  opened.push(device)
-  m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
-  handleDeviceUpgrade(request('&lane=send'), raw() as never, Buffer.alloc(0))
-  await flush()
-  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } })
-  // The list changes: a second read starts before the first returns, so the first one fills nothing.
+// Security recheck: a lane has no device row, so nothing else bounds what it reads. It reads the 16 machines it may send
+// to, and each machine it sends to alone, by its id: never its owner's whole list.
+it('reads at most 16 of its owner\'s machines from the database, and a machine it sends to by its id alone', async () => {
+  const { deviceService: devices } = await vi.importActual<typeof import('../services/DeviceService.js')>('../services/DeviceService.js')
+  // Its owner has more machines than a lane holds; another user has one.
+  const row = (machineId: string, userId: string) => ({ machineId, userId, autonomousEnv: 'prod', authMode: 'remote',
+    billingStatus: 'not_required', sessionKind: 'computer', name: null, computerId: null, deletedAt: null })
+  const db = [...Array.from({ length: 20 }, (_, i) => row(`n${i + 1}`, 'u3')), row('m3', 'u2')]
+  const matches = (where: Record<string, unknown>, r: Record<string, unknown>) => Object.entries(where).every(([k, v]) => r[k] === v)
+  vi.mocked(prisma.machine.findMany).mockImplementation((async (args: { where: Record<string, unknown>; take?: number }) =>
+    db.filter((r) => matches(args.where, r)).slice(0, args.take)) as never)
+  vi.mocked(prisma.machine.findFirst).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+    db.find((r) => matches(args.where, r)) ?? null) as never)
+  m.machinesForUser.mockImplementation(devices.machinesForUser)
+  m.machineForUser.mockImplementation(devices.machineForUser)
+  m.auth.mockResolvedValueOnce({ sub: 'u3', email: 'u3@example.com', role: 'user', autonomousEnv: 'prod' })
+  const device = await open('&lane=send')
+  // At connect and on a list change.
   m.listChanged!({ reason: 'renamed' })
   await vi.advanceTimersByTimeAsync(250)
-  expect(reads).toHaveLength(2)
-  const rows = [{ machineId: 'm1', name: 'm1', authMode: 'remote', remote: true, computerDeviceId: 'cmp-m1' }]
-  reads[0]!(rows)
   await flush()
-  reads[1]!(rows)
+  expect(vi.mocked(prisma.machine.findMany).mock.calls.map(([args]) => (args as { take?: number }).take)).toEqual([16, 16])
+  device.send.mockClear()
+  for (let i = 1; i <= 20; i++) device.frame({ type: 'e2e_hello', machineId: `n${i}`, payload: {} })
+  device.frame({ type: 'e2e_hello', machineId: 'm3', payload: {} })
   await flush()
-  expect(device.sent()).not.toContainEqual({ type: 'error', message: 'NOT_YOUR_MACHINE' })
-  expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } }])
+  const ids = [...Array.from({ length: 20 }, (_, i) => `n${i + 1}`), 'm3']
+  expect(vi.mocked(prisma.machine.findFirst).mock.calls.map(([args]) => (args as { where: unknown }).where))
+    .toEqual(ids.map((machineId) => ({ machineId, userId: 'u3', autonomousEnv: 'prod' })))
+  expect(downTo('n20')).toEqual([{ type: 'e2e_hello', machineId: 'n20', payload: {} }])
+  expect(registry.clientsFor('m3')).toEqual([])
+  expect(device.sent()).toEqual([{ type: 'error', message: 'NOT_YOUR_MACHINE' }])
 })
 
 it('holds at most 16 machines, letting go of the one it used longest ago', async () => {
@@ -365,6 +383,29 @@ it('is closed by a revoke that lands while it subscribes to its computer', async
   await vi.advanceTimersByTimeAsync(250)
   expect(lane.sent()).toContainEqual({ type: 'device_revoked' })
   expect(lane.readyState).toBe(3)
+})
+
+// Security recheck: a revoke Redis cannot read is no answer. The lane is refused as a dependency down, so its CLI dials
+// again, never as revoked or signed out.
+it('is refused as a dependency down when its computer\'s revoke cannot be read, and an open one is closed', async () => {
+  vi.mocked(bus.isDeviceRevoked).mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  const refused = raw()
+  handleDeviceUpgrade(request('&lane=send'), refused as never, Buffer.alloc(0))
+  await flush()
+  expect(String(refused.write.mock.calls[0]?.[0])).toMatch(/^HTTP\/1\.1 503 /)
+  expect(m.upgrade).not.toHaveBeenCalled()
+  // Read at the upgrade, then not once it is subscribed to its computer.
+  vi.mocked(bus.isDeviceRevoked).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  const lane = await open('&lane=send')
+  expect(lane.readyState).toBe(3)
+  expect(lane.sent()).not.toContainEqual({ type: 'device_revoked' })
+})
+
+it('is closed when it cannot hear a revoke of its computer', async () => {
+  vi.mocked(bus.subscribeDeviceControl).mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  const lane = await open('&lane=send')
+  expect(lane.readyState).toBe(3)
+  expect(lane.sent()).not.toContainEqual({ type: 'device_revoked' })
 })
 
 it('is not a commander any node counts', async () => {

@@ -393,11 +393,12 @@ describe('device dials', () => {
 describe('revoked computers', () => {
   beforeEach(() => { pub.set.mockReset(); pub.exists.mockReset(); pub.del.mockReset() })
 
-  it('reads a computer as not revoked when Redis cannot say, as a lane then carries nothing anyway, and never throws', async () => {
+  // Security recheck: a lane is refused while Redis cannot say (deviceWs.ts), never let in as not revoked.
+  it('fails a read of a computer\'s revoke that Redis cannot answer, and never throws on a mark or a clear', async () => {
     pub.exists.mockRejectedValue(new Error('ECONNREFUSED'))
     pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
     pub.del.mockRejectedValue(new Error('ECONNREFUSED'))
-    await expect(bus.isDeviceRevoked('a')).resolves.toBe(false)
+    await expect(bus.isDeviceRevoked('a')).rejects.toThrow('ECONNREFUSED')
     await expect(bus.markDeviceRevoked('a')).resolves.toBeUndefined()
     await expect(bus.clearDeviceRevoked('a')).resolves.toBeUndefined()
   })

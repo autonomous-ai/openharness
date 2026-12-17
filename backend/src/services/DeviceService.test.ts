@@ -10,13 +10,14 @@ const create = vi.hoisted(() => vi.fn())
 const consumeNewIdQuota = vi.hoisted(() => vi.fn())
 const findUnique = vi.hoisted(() => vi.fn())
 const machineFindMany = vi.hoisted(() => vi.fn())
+const machineFindFirst = vi.hoisted(() => vi.fn())
 const publishDeviceStatus = vi.hoisted(() => vi.fn())
 const clearDeviceRevoked = vi.hoisted(() => vi.fn())
 
 vi.mock('../lib/prisma.js', () => ({
   prisma: {
     deviceBinding: { findMany, findFirst, findUnique, count, create, update, updateMany },
-    machine: { findMany: machineFindMany },
+    machine: { findMany: machineFindMany, findFirst: machineFindFirst },
   },
   machineAlive: {},
 }))
@@ -129,6 +130,34 @@ describe('machinesForUser', () => {
     expect((await deviceService.machinesForUser('u1')).map(m => [m.machineId, m.computerDeviceId])).toEqual([
       ['mac', computerDeviceId('u1', 'prod', 'a'.repeat(32))], ['cloud', null], ['odd', null],
     ])
+  })
+})
+
+// A send-only lane (#5597, security recheck) has no device row, so nothing else bounds what it reads: never its owner's whole
+// list. Its list is the machines it may send to, at most 16: a dial host's daemon is up, so its machine is among those seen
+// last. A machine it sends to is read alone, by its id.
+describe('what a send-only lane reads', () => {
+  const row = { userId: 'u1', autonomousEnv: 'prod', authMode: 'remote', billingStatus: 'not_required', sessionKind: 'computer', name: 'Mac' }
+
+  it('reads only as many machines as it asks for, those seen last', async () => {
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac' }])
+    expect((await deviceService.machinesForUser('u1', 'prod', 16)).map(m => m.machineId)).toEqual(['mac'])
+    expect(machineFindMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { lastSeenAt: 'desc' }, take: 16 }))
+  })
+
+  it('reads the one machine a frame is for by its id, its owner and its environment', async () => {
+    machineFindFirst.mockResolvedValue({ ...row, machineId: 'mac' })
+    expect(await deviceService.machineForUser('u1', 'mac', 'prod')).toMatchObject({ machineId: 'mac', name: 'Mac', remote: true })
+    expect(machineFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { machineId: 'mac', userId: 'u1', autonomousEnv: 'prod' } }))
+  })
+
+  it('finds no machine the list would leave out', async () => {
+    machineFindFirst.mockResolvedValueOnce(null)
+    expect(await deviceService.machineForUser('u1', 'theirs', 'prod')).toBeNull()
+    machineFindFirst.mockResolvedValueOnce({ ...row, machineId: 'mac-team', sessionKind: 'team' })
+    expect(await deviceService.machineForUser('u1', 'mac-team', 'prod')).toBeNull()
+    machineFindFirst.mockResolvedValueOnce({ ...row, machineId: 'unpaid', authMode: 'managed', billingStatus: 'pending' })
+    expect(await deviceService.machineForUser('u1', 'unpaid', 'prod')).toBeNull()
   })
 })
 
