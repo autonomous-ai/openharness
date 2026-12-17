@@ -210,14 +210,17 @@ describe('two machines in one fleet', () => {
     // The dial's words to B's agent fail at the port, every run: A's core never holds that agent, so the devices have
     // no pane to deliver them to (cable/paneDelivery.ts `paneAgent`) and ask the fleet's sendTurn. A's agent is no such
     // target: since #5497 the dial's words to one running in its pane go by the pane delivery, which never asks it.
-    await dial.next((m) => m.t === 'agent' && m.id === agentId, 30_000, 'B\'s agent on the dial\'s ring')
+    // The fallback is the host's own router, which never listed B's agent: it takes it for this computer's and hands
+    // it to A's core, which has no such agent and drops the words. B never runs them, so ⌘K's turn below is B's first.
     dial.send({ t: 'turn.send', agentId, text: 'from the dial on a to b' })
     const failed = '[devices] fleet.sendTurn failed · Error'
     await until('the dial\'s routing to fail at the port', () => a.daemon.log().includes(failed) || null)
-    // And the dial routes this computer by itself: its own agent's turn runs.
+    // And the dial still serves this computer: its words to its own agent go by the pane delivery, which never asks
+    // the fleet, and its turn runs.
     const onlyA = await boundAgent(a.daemon, onA, 'on-a')
-    // As a person talks to an agent the dial shows: its row on the ring says the devices' view of the core holds it,
-    // running in its pane, which is what their pane delivery asks (cable/paneDelivery.ts `paneAgent`).
+    // As a person talks to an agent the dial shows: its row on the ring says the devices' view lists it, active, with
+    // the runtime a pane Harness opened has from its creation: what their pane delivery asks (cable/paneDelivery.ts
+    // `paneAgent`).
     await dial.next((m) => m.t === 'agent' && m.id === onlyA, 30_000, 'A\'s agent on the dial\'s ring')
     const started = onA.next(isTurn('turn_started', onlyA), 30_000, 'turn_started on A')
     dial.send({ t: 'turn.send', agentId: onlyA, text: 'from the dial on a' })
