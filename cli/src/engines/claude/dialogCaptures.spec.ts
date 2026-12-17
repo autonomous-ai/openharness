@@ -995,6 +995,21 @@ describe('a line a screen is read by, in another screen\'s body', () => {
     expect(stripVTControlCharacters(review)).toContain(`\n      ${line}\n`)
     expect(asking(review)).toEqual(walkedQuestion('Review proposed auto-mode setup', walked('Looks good — save it', 'Discard and exit')))
   })
+
+  // A pane too short for a screen cuts its top, rule and title with it: the screen's first line left is any line of its
+  // body. Read there as the line, the goal rang under ultraplan's or computer use's title.
+  const NOTICE = 'This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.'
+  it.each([...LINES, NOTICE])('reads the goal a model proposes, cut to its condition starting %s, as that goal', (line) => {
+    const goal = own('session-goal-proposal-2.1.351-from-source.txt').replace('<condition>', `${line} Then ship it.`)
+    const cut = titleOut(goal, 'Claude proposes a goal')
+    expect(stripVTControlCharacters(cut).trimStart()).toMatch(new RegExp(`^${line.replace(/[.?]/g, '\\$&')} Then ship it\\.`))
+    expect(asking(cut)).toMatchObject({ question: 'Claude proposes a goal', rows: [{ number: '1', label: 'Set this goal' }] })
+  })
+
+  it.each([...LINES, NOTICE])('reads auto mode\'s setup review, cut to a line of its proposal starting %s, as itself', (line) => {
+    const cut = `  ${line}\n${titleOut(own('auto-mode-setup-review-2.1.351-100x30.txt'), 'Review proposed auto-mode setup')}`
+    expect(asking(cut)).toEqual(walkedQuestion('Review proposed auto-mode setup', walked('Looks good — save it', 'Discard and exit')))
+  })
 })
 
 /**
