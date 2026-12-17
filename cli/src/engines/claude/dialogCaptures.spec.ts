@@ -125,7 +125,8 @@ describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
  * A teammate's permission prompt, drawn in its lead's pane (#5622): Claude Code 2.1.351 with agent teams on, the worker
  * agent asking to run a command. Real captures (__fixtures__/README.md). Its row 2 names a folder and wraps onto a line
  * of its own, and was read as no prompt at all. The redaction wrote that folder shorter than it was, so where row 2's
- * wrap falls is the original's: its label is pinned only as far as the folder.
+ * wrap falls is the original's: its label is pinned only as far as the folder. In the 60-column capture the line under
+ * row 2 is spaces alone, where the redaction took the folder's second half.
  */
 describe('a teammate\'s permission prompt in its lead\'s pane', () => {
   const TEAMMATE = ['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
