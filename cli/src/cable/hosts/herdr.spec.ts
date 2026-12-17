@@ -107,10 +107,10 @@ describe('the herdr adapter', () => {
   // herdr's zip on Windows puts it on no PATH: the herdr that wrote the marker is the one the client saw running.
   it('with no herdr on PATH a tap runs the herdr the client found running, and herdr on PATH first', async () => {
     const found = 'C:\\herdr\\herdr.exe'
-    const { calls, adapter } = recorder({ onPath: () => null, platform: 'win32', client: { prompt: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
+    const { calls, adapter } = recorder({ onPath: () => null, platform: 'win32', client: { prompt: vi.fn(), request: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
     expect(await adapter.focus(pane('w1:p2'))).toBe(true)
     expect(calls).toEqual([{ file: found, args: ['agent', 'focus', 'w1:p2'], timeoutMs: 10_000 }])
-    const onPath = recorder({ platform: 'win32', client: { prompt: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
+    const onPath = recorder({ platform: 'win32', client: { prompt: vi.fn(), request: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
     expect(await onPath.adapter.focus(pane('w1:p2'))).toBe(true)
     expect(onPath.calls).toEqual([focusCall('w1:p2')])
   })
