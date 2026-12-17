@@ -2442,10 +2442,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The outside agents whose hook says they wait on the person, as the dial's waits count them: by the hook, not by the
    *  question shown, which a window's tab covers and a new prompt asks again, the person still to answer. */
   const outsideWaits = new Set<string>()
+  /** The outside agents whose wait's queued question rang and was counted (#5621), until that wait ends: a window's tab
+   *  that covers its row and goes asks it again, while the row keeps its id and ring on a dial that says `needs`. */
+  const queuedCounted = new Set<string>()
   const countOutsideWaits = (entries: HostEntry[], waits: ReadonlySet<string>): void => {
     for (const agentId of outsideWaits) {
       if (waits.has(agentId)) continue
       outsideWaits.delete(agentId)
+      queuedCounted.delete(agentId)
       const listed = entries.some(({ agent }) => agent.id === agentId && running(agent))
       // Taken as the wait ends, never inside the count, whose part may be off: a mark left behind is no later wait's end.
       const cleared = observed!.takeCleared(agentId)
@@ -2496,8 +2500,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (shown.has(agentId) || !line) continue
       if (!quiet.has(agentId) && !reasked.has(agentId) && cable.isConnected) {
         rung((rings) => rings.waitRang(`outside:${agentId}`, agentId, 'hook', outsidePresent(entry)))
-        // Counted as a pane's queued question is (#5520): by its ring of a dial that says `needs`, with nothing of it.
-        if (observed!.waitsOnQueued(agentId) && cable.wantsNeeds()) count((usage) => usage.needsQuestion('queued'))
+        // Counted as a pane's queued question is (#5520): once a row, by its ring of a dial that says `needs`, with nothing
+        // of it.
+        if (observed!.waitsOnQueued(agentId) && cable.wantsNeeds() && !queuedCounted.has(agentId)) {
+          queuedCounted.add(agentId)
+          count((usage) => usage.needsQuestion('queued'))
+        }
       }
       ask(agentId, { id: `${SHOWN_ONLY_PREFIX}${randomUUID()}`, line, quiet: quiet.has(agentId),
         questions: [{ key: 'prompt', q: line, options: [`In ${hostDisplayName(entry.agent.host)}`] }] })
