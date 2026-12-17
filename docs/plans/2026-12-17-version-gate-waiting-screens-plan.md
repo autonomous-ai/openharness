@@ -419,7 +419,7 @@ checks; raised after checking a newer one.
   | `sign-in` | 2.1.347 | | `sign_in`: `eng/sign-in-2.1.347-{100x30,80x24,60x20}.txt` |
   | `account` | 2.1.339 | `2.1.339:83e979b7` | `account`, `fromSource: 'transcribed from a screenshot of Claude Code 2.1.347 (#5479)'`: `lib/__fixtures__/takeoverScreens.ts` `CLAUDE_ACCOUNT_PROMPT` (2.1.347) |
   | `usage-limit-menu` | 2.1.346 | | `question`: `eng/usage-limit-menu-2.1.346-{100x30,80x24,60x20}.txt` |
-  | `auto-mode-block` | 2.1.347 | | `permission`: `eng/autoblock-2.1.347-100x30.txt`, `eng/autoblock-ticked-2.1.347-100x30.txt`, `eng/autoblock-2.1.347-60x30.txt` |
+  | `dangerous-rm-prompt` (named `auto-mode-block` until the final review) | 2.1.347 | | `permission`: `eng/autoblock-2.1.347-100x30.txt`, `eng/autoblock-ticked-2.1.347-100x30.txt`, `eng/autoblock-2.1.347-60x30.txt` |
 
   `open: '#5622'` (#5622's list, `since` its first CHANGELOG version, else the baseline): `managed-settings-approval`
   2.1.232; `mcp-json-approval` 2.1.246; `external-imports-approval` 2.1.284; `api-key-approval` 2.1.304;

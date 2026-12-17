@@ -116,7 +116,10 @@ with exactly one outcome:
   - `permission`: it is an approval dialog;
   - a `PersonDialog` (`trust`, `sign_in`, `account`, `update`, `model`, and any kind #5622 or #5623 add):
     `reading.dialog` is that kind;
-  - `queued`: `reading.queued` is set (Codex's queued question, #5520, which reads as no question by design).
+  - `queued`: `reading.queued` shows the queued line or its opened view (Codex's queued question, #5520, which reads
+    as no question by design).
+  - Each capture reads as one kind in the question watcher's order (a whole question first, then a dialog, then a
+    queued question), so a pane reads as what the watcher rings for, never a cut dialog or answers already sent.
 - `quota`: `cable/ringCounts.ts`'s `failedKindOf(text, now) !== 'other'` (`quotaStop` first, then Codex's capacity
   sentence). These are the usage-limit and capacity texts a turn ends with, which ring as Needs you.
 
