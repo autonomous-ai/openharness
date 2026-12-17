@@ -496,7 +496,8 @@ it('takes the active funnel\'s names (#5604)', async () => {
   const counters = Object.fromEntries(['dial_active_installation_days', 'dial_funnel_connected_installation_days',
     'dial_active_d1_returning_installations', 'dial_active_d7_returning_installations',
     'dial_active_d28_returning_installations', 'dial_new_installations', 'dial_new_active_installations',
-    'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations']
+    'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations',
+    'dial_first_attach_installations']
     .map((name) => [name, 1]))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
