@@ -35,6 +35,8 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
 | Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
 | Auto-mode blocked action | **not a wait** | — | none |
+| Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first | — | `teammate-setup-2.1.351-*` |
+| A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a question | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
@@ -44,6 +46,20 @@ reads as a ready prompt and nothing rings. Outside a pane the hook's `permission
 **Not a wait.** The auto-mode blocked action (2.1.347's CHANGELOG: a prompt to allow an action that auto mode blocked,
 shown when Claude stops without it, `ctrl+x y` to always allow or `ctrl+x o` to allow once). It is drawn after the turn
 has stopped, over a ready prompt, the same notice as the sandbox host's; the stop already rings and the person can type.
+
+**Not a wait.** A teammate's network host: a teammate in a pane of its own asks to reach a host outside the sandbox.
+Its pane draws `Waiting for team lead approval` over its ready composer, and its turn goes on
+(`teammate-network-host-2.1.351-100x30.txt`). The approval is the lead's: the lead's pane draws `Network request outside
+of sandbox · from the worker agent` and reads as an open question, `Do you want to allow this connection?` with its own
+rows, so it rings (`teammate-network-host-lead-2.1.351-100x30.txt`). Noted, not items: the lead's prompt reads as a
+question, not a permission; its row 2 carries the host (`Yes, and don't ask again for example.invalid`); the lead's pane
+reads `draft: true` with the dialog drawn (not looked into); the teammate's pane reads `idle: true` while its `Running…`
+is drawn; and after the teammate's command gave up, both panes kept the request drawn.
+
+**Teammate setup.** Drawn in the lead's pane when it opens a teammate in iTerm2 without the `it2` CLI, the Agent call
+waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
+machine: an answer from the dial installs software. The dial's answer walks from the first row, where the screen opens
+its cursor: a cursor the person moved first would take the answer to another row (Found, not done).
 
 ## Question dialogs (#4872)
 
@@ -190,6 +206,19 @@ The stale reset has no fixture: its `Your usage limit has reset` (81987872) is o
 Layout: a 100 × 30 pane, its strings drawn as their captured siblings draw a dialog (a rule over the dialog, two
 spaces in, `❯` on the first row, `enter to confirm · esc to cancel` under it), with a person's values written
 `<account>`, `<model>`, `<setting>` and `N`. The layout is assumed, not seen.
+
+## Claude Code 2.1.351 captures (#5640)
+
+Source: the same 2.1.351 binary as [#5622's captures](#claude-code-21351-captures-5622), run from a scratch copy in a
+throwaway home, a private tmux server and the local stub of the Messages API, as those were. Format: `tmux capture-pane
+-p -e -J -S -100`, SGR kept. Nothing was answered. Redactions: the teammate's throwaway team name is written
+`session-xxxxxxxx`; the captures show `~/work` and the reserved host `example.invalid`.
+
+| File | Columns × rows | Shows | Reached by |
+|---|---|---|---|
+| teammate-setup-2.1.351-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | `Set up iTerm2 split panes` in the lead's pane, under `Agent(Open a teammate)` at `Initializing…`; at 60 × 20, 25 lines (5 above the pane), the body wraps and the rows do not | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, teammate mode `auto` (`--teammate-mode auto`; only `auto` was tried), iTerm2's variables with a fake session id, no `it2`, no `TMUX`, and a fake `tmux` on `PATH` that answers only `-V`, so no tmux server was reached; the lead's scripted Agent call names a teammate. The default mode runs the teammate in process and draws nothing, as auto mode does with no `tmux`. Left with Esc |
+| teammate-network-host-2.1.351-100x30.txt | 100 × 30 | the teammate's pane: its `curl` still `Running…`, and `Waiting for team lead approval` over its ready `@worker` composer | agent teams on in the rig's own tmux server, `teammateMode: "tmux"`, the sandbox on with `autoAllowBashIfSandboxed: false`, manual mode, an allow rule for the scripted `curl -sS -m 5 https://example.invalid/`; the lead starts a teammate `worker` that runs it. Split at 100 columns from a 143-column window |
+| teammate-network-host-lead-2.1.351-100x30.txt | 100 × 30 | the lead's pane at the same moment: `Network request outside of sandbox · from the worker agent`, `Do you want to allow this connection?`; its scrollback keeps the lead's first render at the window's 334 columns, from before the split | the same run, the lead's pane 100 columns in a 334-column window |
 
 ## From source (#5640)
 

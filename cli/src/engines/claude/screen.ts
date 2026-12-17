@@ -1,5 +1,5 @@
 import { activity } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -10,7 +10,7 @@ import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
-  const found = locateQuestionPane(capture)
+  const found = locateQuestionPane(capture) ?? teammateSetup(capture)
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -22,6 +22,43 @@ export function questionPane(capture: string): PaneView {
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
   const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
   return maskPaneView(view, capture, questionTab(capture, found.at))
+}
+
+/** The teammate setup's title (2.1.351, #5640; teammate-setup-2.1.351-*), its select footer, and one of its rows: a label,
+ *  after the cursor's `❯` or none, then two spaces or more and the row's description. */
+const TEAMMATE_SETUP_TITLE = /^\s*Set up iTerm2 split panes\s*$/
+const SELECT_FOOTER = /^\s*↑\/↓ to navigate · enter to select\b/
+const STACKED_ROW = /^\s*(?:[❯›>]\s*)?(\S(?:\S| (?=\S))*) {2,}\S/
+
+/**
+ * Claude Code's iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI (2.1.351,
+ * #5640): `Install it2 now`, `Use tmux instead`, `Cancel`. Its rows are Claude Code's own words, stacked and numbered by
+ * nothing, so they are walked to with Down from the first, where the screen opens its cursor. The shared parser reads
+ * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ * Read only below the prompt box and the screen's last rule, as takeover() reads, so its words in a draft, the
+ * scrollback or over Windows' `>` box are no question; and only whole: the title first, the footer last, and every line
+ * of the block over the footer a row.
+ */
+function teammateSetup(capture: string): FoundDialog | null {
+  // Looked for in the lines only once the title is in the capture, drawn in one run (the captures): read at every look
+  // that finds no other question, a pane's idle reads among them.
+  if (!capture.includes('Set up iTerm2 split panes')) return null
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const title = lines.findIndex((line, index) => index >= from && line.trim())
+  const footer = lines.findLastIndex(line => line.trim())
+  if (title < 0 || footer <= title || !TEAMMATE_SETUP_TITLE.test(lines[title]) || !SELECT_FOOTER.test(lines[footer])) return null
+  let last = footer - 1
+  while (last > title && !lines[last].trim()) last--
+  const labels: string[] = []
+  for (let i = last; i > title && lines[i].trim(); i--) {
+    const row = STACKED_ROW.exec(lines[i])
+    if (!row) return null
+    labels.unshift(row[1])
+  }
+  if (labels.length < 2) return null
+  const rows = labels.map((label, index) => ({ number: String(index), label, checked: false, walk: 'down' as const }))
+  return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
 }
 
 function startsAtRowOne(capture: string): boolean {
