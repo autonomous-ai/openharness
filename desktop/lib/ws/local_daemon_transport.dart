@@ -137,7 +137,8 @@ HttpClient unixHttpClient(String path) => HttpClient()
 /// the proxy (#5605); any other host keeps the environment's proxy.
 HttpClient loopbackHttpClient() => HttpClient()
   ..findProxy = (uri) =>
-      const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host)
+      uri.host == 'localhost' ||
+          (InternetAddress.tryParse(uri.host)?.isLoopback ?? false)
       ? 'DIRECT'
       : HttpClient.findProxyFromEnvironment(uri);
 

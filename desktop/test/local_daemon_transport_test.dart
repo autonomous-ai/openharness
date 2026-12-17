@@ -817,6 +817,29 @@ void main() {
       expect(tcp.selects, 1);
       expect(tcp.hits, ['/api/local-ws']);
     }, skip: _portCredentialSkip);
+
+    test('any loopback address goes direct, however it is written', () async {
+      final ServerSocket server;
+      final Future<String> line;
+      try {
+        (server, line) = await _rawListener(InternetAddress.loopbackIPv6);
+      } on SocketException {
+        markTestSkipped('This host has no IPv6 loopback.');
+        return;
+      }
+      addTearDown(server.close);
+      final client = loopbackHttpClient();
+      addTearDown(() => client.close(force: true));
+
+      await _underProxy(() async {
+        final request = await client.getUrl(
+          Uri.parse('http://[0:0:0:0:0:0:0:1]:${server.port}/api/status'),
+        );
+        await (await request.close()).drain<void>();
+      });
+      expect(await line, 'GET /api/status HTTP/1.1');
+    });
+
     test('another host still goes through the proxy', () async {
       final (proxy, line) = await _rawListener(InternetAddress.loopbackIPv4);
       addTearDown(proxy.close);
