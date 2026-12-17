@@ -360,8 +360,9 @@ class WideTabBench {
 
   /// A new terminal starts dirty, so after its first frame it was laid out if
   /// it is clean, and painted if it needs no paint: a terminal is a repaint
-  /// boundary, which is never painted offstage. A hidden terminal's layout
-  /// only takes its size, so only terminals that draw count as laid out.
+  /// boundary, which is never painted offstage. A hidden or muted terminal's
+  /// layout only takes its size, so only terminals that draw count as laid
+  /// out: rendering on, as the view reads it, under its TickerMode.
   /// Debug only: the flags are assertions.
   TerminalWork? _fresh(WidgetTester tester) {
     if (!kDebugMode) return null;
@@ -372,6 +373,7 @@ class WideTabBench {
           .where(
             (view) =>
                 view.widget.renderingEnabled &&
+                TickerMode.getValuesNotifier(view.context).value.enabled &&
                 !view.renderTerminal.debugNeedsLayout,
           )
           .length,
@@ -479,6 +481,9 @@ void main() {
       await bench.dispose(tester);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    // As a window draws with no screen reader: semantics would add 3 to 7 ms
+    // to the frames that cull.
+    semanticsEnabled: false,
     timeout: const Timeout(Duration(minutes: 20)),
   );
 }

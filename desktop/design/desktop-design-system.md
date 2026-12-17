@@ -620,13 +620,13 @@ drawn alike, in thickness, radius and color: the vertical one at the area's
 right edge, the horizontal one at its bottom, each shown only while the area
 overflows that way and held at the viewport's edge whatever the other axis'
 offset. A pane taller than the area is drawn as tall as the area and stays in
-place while the rest scrolls. When the area opens or the window changes size,
-the focused pane is scrolled into view, so its bottom stays above the footer; a
-tab does so when it is first shown, and when it is shown again at another window
-size. Past 20 panes, Main left draws the first pane in the left half, as tall as
-the area and still, and the rest in two columns of floor-height tiles that
-scroll beside it, with no dividers. A tile out of view is not drawn; its
-terminal stays connected, at its size.
+place while the rest scrolls. A tile scrolled out of view is not drawn; its
+terminal stays connected, at its size. When the area opens or the window
+changes size, the focused pane is scrolled into view, so its bottom stays above
+the footer; a tab does so when it is first shown, and when it is shown again at
+another window size. Past 20 panes, Main left draws the first pane in the left
+half, as tall as the area and still, and the rest in two columns of
+floor-height tiles that scroll beside it, with no dividers.
 
 **Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
 `pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
