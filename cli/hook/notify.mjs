@@ -789,8 +789,13 @@ const OBSERVED_EVENTS = new Map([
 ])
 
 /** Claude Code's Notification types that wait for the person's answer: a permission, an MCP server's question or
- *  link, or a resume after the quota ran out. */
-const NEEDS_INPUT = ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'quota_auto_resume_stale']
+ *  link, a resume after the quota ran out, or any screen at which the agent says it needs input (2.1.351's auto mode
+ *  that can't check its actions is one): each of them, not only the screens the pane reader knows. */
+const NEEDS_INPUT = ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'quota_auto_resume_stale', 'agent_needs_input']
+
+/** Claude Code's permission_prompt for a sandboxed command's network host: on 2.1.351 the host is already refused and
+ *  the turn goes on, so nothing waits on the person. */
+const SANDBOX_NETWORK_NOTICE = 'A sandboxed command needs network access'
 
 /** Claude Code and Codex wait on the person at these, each run before its dialog is drawn: PreToolUse for its question
  *  tool alone, so a matcher edited by hand cannot turn each tool call into a request to the daemon. */
@@ -831,7 +836,9 @@ function observedEvent(engine, event, input) {
   }
   // Claude Code also says idle_prompt a minute after a finished turn, and auth_success: no answer is waited for, and a
   // done agent stays done. One too old to name its type sends that idle notice untyped too, so it says nothing.
-  if (name === 'Notification') return NEEDS_INPUT.includes(input.notification_type) ? 'needs-input' : null
+  if (name === 'Notification') {
+    return NEEDS_INPUT.includes(input.notification_type) && input.message !== SANDBOX_NETWORK_NOTICE ? 'needs-input' : null
+  }
   return OBSERVED_EVENTS.get(name) ?? null
 }
 
