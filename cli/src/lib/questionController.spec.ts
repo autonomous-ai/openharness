@@ -1464,4 +1464,12 @@ describe('a dialog that counts down to an automatic block (#5599)', () => {
     expect(run(' ⚠ wait in 1:30\n sleep 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n sleep 6s\n'))
     expect(run(' ⚠ wait in 1:30\n 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n 6s\n'))
   })
+
+  // A status-shaped line drops only itself: joined into the notice, it would take the warning and the command with it.
+  it('keeps the command lines around a status-shaped line under a warning that holds a clock', () => {
+    const run = (lines: string) => id(edited(wide, COMMAND, lines))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n sleep 1 (5s)\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n sleep 1 (5s)\n'))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n esc to interrupt\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n esc to interrupt\n'))
+    expect(run(' ⚠ deploy in 1:30 (5s)\n rm -rf ~\n')).not.toBe(run(' ⚠ deploy in 1:30 (5s)\n ls ~\n'))
+  })
 })
