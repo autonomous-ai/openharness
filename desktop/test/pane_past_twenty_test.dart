@@ -209,22 +209,28 @@ void main() {
       addTearDown(old.dispose);
       _harnesses(old, 25);
       // What an older build kept for a tab of 25: a shape from the full
-      // palette and two arrangements, one dragged and one of that shape.
+      // palette and two arrangements, one dragged and one of that shape; and
+      // a shape for 26 that is still offered past 20, which nothing here
+      // stores.
       old.activeSwarm.presets[25] = PanePreset.balanced3;
+      old.activeSwarm.presets[26] = PanePreset.mainAndGrid;
       old.activeSwarm.paneSizes
         ..['25:manual'] = PaneArrangement(PanePreset.cols5.tilesFor(25))
         ..['25:balanced3:0:balanced3'] = PaneArrangement(
           PanePreset.balanced3.tilesFor(25),
         );
       final saved = await _savedPresets(old, store, old.activeSwarm.id);
-      expect(saved, {'25': 'balanced3'}, reason: 'the older build\'s file');
+      expect(saved, {
+        '25': 'balanced3',
+        '26': 'mainAndGrid',
+      }, reason: 'the older build\'s file');
 
       final again = createApp(store: store);
       addTearDown(again.dispose);
       await again.restorePaneLayoutForTest();
 
       expect(again.panes, hasLength(25));
-      expect(again.activeSwarm.presets, isNot(contains(25)));
+      expect(again.activeSwarm.presets, isEmpty);
       expect(again.presetFor(25), PanePreset.mainAndGrid);
       expect(again.activeSwarm.paneSizes, isEmpty);
     },

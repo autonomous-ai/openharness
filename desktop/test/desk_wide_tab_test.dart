@@ -285,6 +285,30 @@ void main() {
         expect(api.tab(_wideId)!.layout?.presets ?? const {}, isEmpty);
       });
 
+      test(
+        'a preset past 20 on the desk is not taken, nor sent back',
+        () async {
+          // What a window that seeded the desk from an older build's file may
+          // have put there.
+          final (app, api) = await _joined(
+            count,
+            layout: const DeskLayout(
+              presets: {'2': 'rows', '25': 'mainAndGrid'},
+            ),
+          );
+          app.selectSwarm(_wideId);
+          app.renameSwarm(_wideId, 'Team');
+          app.setPreset(3, PanePreset.rows);
+          await _settle(app);
+
+          expect(app.activeSwarm.presets.keys, unorderedEquals([2, 3]));
+          expect(
+            _presetCountsSent(api),
+            everyElement(lessThanOrEqualTo(deskMaxArrangedTiles)),
+          );
+        },
+      );
+
       test('a shape chosen elsewhere for up to 20 is kept', () async {
         const layout = DeskLayout(presets: {'2': 'rows'});
         final (app, api) = await _joined(count, layout: layout);
