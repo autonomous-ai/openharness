@@ -1,102 +1,370 @@
 #!/usr/bin/env python3
-"""Put Tim's icon in every place the Desktop app, the phone app and the devices show it, from the files beside this script.
+"""Draw Tim's icon for every place the Desktop app, the phone app and the devices show it, from one master.
 
-    python3 -I docs/branding/tim/build_icons.py [--check]   # needs Pillow; run from anywhere
+    python3 docs/branding/tim/build_icons.py [--check]   # needs Pillow; run from anywhere
 
-Two sets of art, each as drawn:
-- The grid-margin set, tim-navy-plain-*.png: the tile on the macOS icon grid (824 px in 1024). 1024/512/256 are
-  renders of the master (tim-navy-plain.svg), 128/64/48/32/24/16 renders of the hand-tuned cuts beside it. It feeds
-  macOS, the in-app logo and the devices, whose icons sit on that grid as the other apps' do.
-- The full-bleed set, fullbleed/tim-navy-fullbleed-*.png: the tile filling its canvas, for Windows and Linux, which
-  add no margin of their own. 1024 is the master's render (fullbleed/tim-navy-fullbleed.svg), 256 to 16 hand-tuned cuts.
-Every shipped PNG is a byte copy of one of them (the devices' re-encoded without metadata, same pixels), and every
-Windows frame is a full-bleed cut as it is. The one resample: Linux's 512, the full-bleed 1024 halved with LANCZOS
-(there is no 512 cut).
-The macOS app_icon.svg is the master with a comment saying where it comes from.
---check writes nothing and fails when a shipped file differs: it reads the .ico back and requires every frame's pixels
-to be its source's, byte for byte, and Linux's to be the halved 1024's.
-After a change here, rebake the Harness Max's app icons: devices/harness-pro/firmware/scripts/gen_app_icons.py --max.
+The master is tim-framed.svg beside this script, a 1024 square (#5611): a light grey squircle (the frame, its gradient
+and a faint white top edge), the navy tile inset 12% with a slight inner shadow, and the green T inside the tile (logo
+B: the T turned 90 degrees counter-clockwise, one shape). This script reads its shapes, colours and two inner shadows
+from the SVG and draws every output from them with Pillow; --check writes nothing and fails on any difference.
 
-The phone (#5407, PR 3) is drawn from the full-bleed set too:
-- iOS: every AppIcon slot is the tile flattened on its navy, no alpha (App Store Connect refuses one; iOS rounds the
-  corners itself). Each is drawn from the master's geometry by the rule the cuts follow (mark(), checked against
-  every cut), so the mark stays on whole pixels, one shape, at sizes no cut was drawn for; the 1024 is the master exactly.
-- Android: an adaptive icon (a navy background, the mark as its foreground, the same mark as its monochrome layer for
-  themed icons), legacy PNGs for Android 7 (the 48 cut, the larger ones the master's corners with the mark drawn by the
-  rule), and a white mark for the status bar (ic_stat_tim): a navy tile there would be a solid square.
-The mark is logo B: the T turned 90 degrees counter-clockwise, one shape (a line the tile's full height and, from it,
-an arm to the right edge), drawn as one path or one set of whole pixels so no seam shows at any size.
-- The in-app logo (mobile/assets/app_icon.png, sign-in and setup): the full-bleed 256 cut.
+The rule for every size, 16 px to 1024 px: the frame is placed in a box of whole pixels (the canvas, or on the macOS
+icon grid 824 in 1024, its edges at round(100n/1024)); a straight edge at u in the master (the tile's sides, the T's
+first edges) falls on whole pixel a + round(u F/1024), for the frame box from a and F px wide; the T is
+max(1, round(t F/1024)) px thick from its first edge, the same for the bar and the arm, so it stays one sharp shape.
+The frame's and the tile's corners and the two inner shadows scale with F and are antialiased (drawn at 4 or 8 times
+the size and averaged down, which keeps the whole-pixel edges sharp).
+
+The outputs:
+- macOS 15 and earlier: AppIcon.appiconset's PNGs, the framed art on the macOS icon grid; Contents.json is unchanged
+  (each 2x slot takes the next size up). app_icon.svg is the master with a note.
+- macOS 26 and later: AppIcon.icon, an Icon Composer document. Its background is the frame's gradient in light and dark;
+  its one group holds the T over the navy tile (the tile a PNG, its inner shadow drawn in), with no glass, specular,
+  translucency or shadow, so the system draws the framed look and adds no plate of its own.
+- Windows' .ico (16, 24, 32, 48, 64 and 256) and Linux's 512 PNG: the framed squircle filling a transparent canvas.
+- iOS: every AppIcon slot a full-bleed square of the frame with the tile and the T, flattened with no alpha (App Store
+  Connect refuses one; iOS rounds it).
+- Android: an adaptive icon, the frame's gradient as its background and the tile with the T as its foreground, on the
+  72 dp the launcher shows; its monochrome layer (themed icons) and the status bar's ic_stat_tim are the T alone, in
+  one path; the legacy mipmap PNGs for Android 7 are the framed art.
+- The in-app logos: desktop/assets/app_icon.png is the macOS 256, mobile/assets/app_icon.png the framed 256.
+- The devices: .github/assets/apps/harness.png is the macOS 256 with no ancillary PNG chunk (test_app_icons.py).
+  After a change here, rebake the Harness Max's app icons: devices/harness-pro/firmware/scripts/gen_app_icons.py --max.
 """
 import argparse
+import functools
 import io
 import json
+import math
+import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+MASTER = HERE / "tim-framed.svg"
 MAC_SET = "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset"
+MAC_ICON = "desktop/macos/Runner/AppIcon.icon"
 ICO = "desktop/windows/runner/resources/app_icon.ico"
 LINUX = "desktop/linux/harness.png"   # the Linux window and launcher icon
-LINUX_SIZE = 512
-
-
-def art(size: int) -> Path:
-    """The grid-margin set: macOS, the in-app logo, the devices."""
-    return HERE / f"tim-navy-plain-{size}.png"
-
-
-def full(size: int) -> Path:
-    """The full-bleed set: Windows and Linux."""
-    return HERE / "fullbleed" / f"tim-navy-fullbleed-{size}.png"
-
-
-# Shipped path: the PNG it is a copy of.
-COPIES = {f"{MAC_SET}/app_icon_{s}.png": art(s) for s in (16, 32, 64, 128, 256, 512, 1024)}
-COPIES["desktop/assets/app_icon.png"] = art(256)   # in the app: sign-in, About, the setup tour
-# The devices' Desktop app icon (gen_app_icons.py --max): the 256 render's pixels with no ancillary chunk (its sRGB and
-# eXIf), as every file in .github/assets/apps holds (test_app_icons.py).
+IOS_SET = "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset"
+ANDROID_RES = "mobile/android/app/src/main/res"
 DEVICE_ICON = ".github/assets/apps/harness.png"
-# The Windows icon's frames, each the full-bleed art at its own size.
+MAC_SIZES = (16, 32, 64, 128, 256, 512, 1024)
 ICO_FRAMES = (16, 24, 32, 48, 64, 256)
-SVG_NOTE = ("  <!-- Tim's app icon: the master, docs/branding/tim/tim-navy-plain.svg, on the macOS icon grid (an 824 px tile in"
-            " 1024).\n       Written by docs/branding/tim/build_icons.py, with the PNGs beside it; see docs/branding/tim/README.md."
-            " -->\n")
+LEGACY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}   # ic_launcher.png, 48 dp
+GRID = 100   # macOS's icon grid: the shape is 824 of 1024, 100 in from each side
+SVG = "{http://www.w3.org/2000/svg}"
 
 
-def svg() -> str:
-    first, rest = (HERE / "tim-navy-plain.svg").read_text().split("\n", 1)
+# ---- the master --------------------------------------------------------------------------------------------------------
+def path_commands(d: str) -> list:
+    """An SVG path of absolute M, L, H, V, C and Z commands as (command, numbers) pairs."""
+    out = []
+    for cmd, args in re.findall(r"([MLHVCZ])([^MLHVCZ]*)", d):
+        out.append((cmd, [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", args)]))
+    return out
+
+
+def outline(d: str, steps: int = 48) -> list:
+    """The path's outline as points, each cubic curve sampled in steps."""
+    points, x, y = [], 0.0, 0.0
+    for cmd, v in path_commands(d):
+        if cmd in "ML":
+            x, y = v
+        elif cmd == "H":
+            x = v[0]
+        elif cmd == "V":
+            y = v[0]
+        elif cmd == "C":
+            (x1, y1, x2, y2, x3, y3), (x0, y0) = v, (x, y)
+            for i in range(1, steps):
+                t = i / steps
+                points.append(((1 - t) ** 3 * x0 + 3 * (1 - t) ** 2 * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3 * x3,
+                               (1 - t) ** 3 * y0 + 3 * (1 - t) ** 2 * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3 * y3))
+            x, y = x3, y3
+        else:
+            continue
+        points.append((x, y))
+    return points
+
+
+def colour(hex_: str) -> tuple:
+    return tuple(int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+
+
+@functools.lru_cache(maxsize=None)
+def master() -> SimpleNamespace:
+    """The master's shapes, colours and inner shadows, in its 1024 units."""
+    root = ET.parse(MASTER).getroot()
+    by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+
+    def shadow(name: str) -> SimpleNamespace:
+        f = by_id[name]
+        flood = f.find(f"{SVG}feFlood")
+        return SimpleNamespace(dy=float(f.find(f"{SVG}feOffset").get("dy")),
+                               blur=float(f.find(f"{SVG}feGaussianBlur").get("stdDeviation")),
+                               colour=colour(flood.get("flood-color")), opacity=float(flood.get("flood-opacity")))
+
+    stops = [colour(s.get("stop-color")) for s in by_id["frame-fill"].iter(f"{SVG}stop")]
+    tile = by_id["tile"]
+    x, y, w, h = (float(tile.get(k)) for k in ("x", "y", "width", "height"))
+    # The T: one bar the tile's full height and, from it, one arm to the tile's right edge, as an outline of 8 corners.
+    corners = outline(by_id["t"].get("d"))
+    xs, ys = sorted({p[0] for p in corners}), sorted({p[1] for p in corners})
+    if len(corners) != 8 or len(xs) != 3 or len(ys) != 4 or ys[2] - ys[1] != xs[1] - xs[0]:
+        raise SystemExit(f"{MASTER.name}: the T is not one bar and one arm of one thickness")
+    return SimpleNamespace(
+        frame=outline(by_id["frame"].get("d")), top=stops[0], bottom=stops[-1], edge=shadow("frame-edge"),
+        tile=(x, y, x + w, y + h), radius=float(tile.get("rx")), navy=colour(tile.get("fill")), shadow=shadow("tile-shadow"),
+        bar=xs[0], thick=xs[1] - xs[0], arm=ys[1], right=xs[2], t_top=ys[0], t_bottom=ys[3],
+        green=colour(by_id["t"].get("fill")))
+
+
+# ---- drawing -----------------------------------------------------------------------------------------------------------
+def inner_shadow(mask: Image.Image, fx, k: float) -> Image.Image:
+    """The SVG filter's inner shadow over mask: the shape moved down dy and blurred, cut from the shape (outside the
+    canvas is outside the shape), in its colour at its opacity."""
+    dy, sigma = round(fx.dy * k), fx.blur * k
+    pad = math.ceil(3 * sigma) + abs(dy) + 1
+    moved = Image.new("L", (mask.width + 2 * pad, mask.height + 2 * pad), 0)
+    moved.paste(mask, (pad, pad + dy))
+    moved = moved.filter(ImageFilter.GaussianBlur(sigma)).crop((pad, pad, pad + mask.width, pad + mask.height))
+    band = ImageChops.multiply(mask, ImageChops.invert(moved)).point(lambda v: round(v * fx.opacity))
+    layer = Image.new("RGBA", mask.size, fx.colour + (0,))
+    layer.putalpha(band)
+    return layer
+
+
+def fill(mask: Image.Image, rgb: tuple) -> Image.Image:
+    layer = Image.new("RGBA", mask.size, rgb + (0,))
+    layer.putalpha(mask)
+    return layer
+
+
+@functools.lru_cache(maxsize=None)
+def draw(size: int, margin: int = 0, square: bool = False, frame: bool = True, t: bool = True) -> Image.Image:
+    """The art at size px, RGBA, by the module's rule: the frame in a box margin master units in from each side (a
+    squircle, or with square the whole box for iOS to round), then the tile and the T. frame=False draws the tile
+    alone, and with t=False too, the tile with no T (Icon Composer's tile layer)."""
+    m = master()
+    s = 4 if size >= 256 else 8   # drawn s times larger, then averaged down
+    a = round(margin * size / 1024)
+    f = size - 2 * a                                     # the frame box, whole pixels
+    k = f * s / 1024                                     # master units to drawn pixels
+
+    def edge(u: float) -> int:                           # a straight edge, on a whole pixel
+        return (a + round(u * f / 1024)) * s
+
+    big = size * s
+    box = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(box).rectangle((a * s, a * s, (a + f) * s - 1, (a + f) * s - 1), fill=255)
+    canvas = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    if frame:
+        shape = box
+        if not square:
+            shape = Image.new("L", (big, big), 0)
+            ImageDraw.Draw(shape).polygon([(a * s + x * k, a * s + y * k) for x, y in m.frame], fill=255)
+            shape = ImageChops.multiply(shape, box)
+        rows = f * s
+        ramp = Image.new("RGB", (1, rows))
+        ramp.putdata([tuple(round(top + (bottom - top) * (i + 0.5) / rows) for top, bottom in zip(m.top, m.bottom))
+                      for i in range(rows)])
+        gradient = Image.new("RGB", (big, big), m.top)
+        gradient.paste(ramp.resize((big, rows), Image.Resampling.NEAREST), (0, a * s))
+        layer = gradient.convert("RGBA")
+        layer.putalpha(shape)
+        canvas.alpha_composite(layer)
+        canvas.alpha_composite(inner_shadow(shape, m.edge, k))
+    x0, y0, x1, y1 = (edge(u) for u in m.tile)
+    tile = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(tile).rounded_rectangle((x0, y0, x1 - 1, y1 - 1), radius=round(m.radius * k), fill=255)
+    canvas.alpha_composite(fill(tile, m.navy))
+    canvas.alpha_composite(inner_shadow(tile, m.shadow, k))
+    if t:
+        thick = max(1, round(m.thick * f / 1024)) * s
+        bar, arm = edge(m.bar), edge(m.arm)
+        mark = Image.new("L", (big, big), 0)
+        pen = ImageDraw.Draw(mark)
+        pen.rectangle((bar, edge(m.t_top), bar + thick - 1, edge(m.t_bottom) - 1), fill=255)
+        pen.rectangle((bar, arm, edge(m.right) - 1, arm + thick - 1), fill=255)
+        canvas.alpha_composite(fill(mark, m.green))
+    out = canvas.convert("RGBa").reduce(s).convert("RGBA")
+    return out.convert("RGB") if square else out
+
+
+# ---- the outputs -------------------------------------------------------------------------------------------------------
+SVG_NOTE = ("  <!-- Tim's app icon: the master, docs/branding/tim/tim-framed.svg. The PNGs beside it put it on the macOS"
+            " icon grid (824 px in 1024).\n       Written by docs/branding/tim/build_icons.py; see"
+            " docs/branding/tim/README.md. -->\n")
+
+
+def mac_svg() -> str:
+    first, rest = MASTER.read_text().split("\n", 1)
     return first + "\n" + SVG_NOTE + rest
 
 
-def rgba(path: Path, size: int) -> Image.Image:
-    im = Image.open(path).convert("RGBA")
-    if im.size != (size, size):   # never resampled: a cut of the wrong size is an error, not a resize
-        raise SystemExit(f"{path.relative_to(HERE)} is {im.width}x{im.height}, want {size}x{size}")
-    return im
-
-
 def png(im: Image.Image) -> bytes:
-    """im as a PNG with no ancillary chunk."""
+    """im as a PNG in its own mode with no ancillary chunk."""
     out = io.BytesIO()
-    Image.frombytes("RGBA", im.size, im.tobytes()).save(out, "PNG")
+    Image.frombytes(im.mode, im.size, im.tobytes()).save(out, "PNG")
     return out.getvalue()
 
 
 def ico() -> bytes:
-    frames = [rgba(full(s), s) for s in ICO_FRAMES]
+    frames = [draw(s) for s in ICO_FRAMES]
     out = io.BytesIO()
     frames[-1].save(out, "ICO", sizes=[f.size for f in frames], append_images=frames[:-1])
     return out.getvalue()
 
 
-def linux_icon() -> Image.Image:
-    return rgba(full(1024), 1024).resize((LINUX_SIZE, LINUX_SIZE), Image.Resampling.LANCZOS)
+def ios_slots() -> dict:
+    """Each AppIcon file and its size in pixels, from the set's Contents.json."""
+    slots = json.loads((ROOT / IOS_SET / "Contents.json").read_text())["images"]
+    return {slot["filename"]: round(float(slot["size"].split("x")[0]) * int(slot["scale"].rstrip("x"))) for slot in slots}
 
 
+def num(v: float) -> str:
+    return f"{v:.4f}".rstrip("0").rstrip(".")
+
+
+def srgb(rgb: tuple) -> str:
+    return "srgb:" + ",".join(f"{c / 255:.5f}" for c in rgb) + ",1.00000"
+
+
+def hexa(rgb: tuple) -> str:
+    return "#FF" + "".join(f"{c:02X}" for c in rgb)
+
+
+def t_path(to) -> str:
+    """The T's outline in a canvas's units, to() mapping master units."""
+    m = master()
+    b0, b1, a0, a1 = (num(to(u)) for u in (m.bar, m.bar + m.thick, m.arm, m.arm + m.thick))
+    return f"M{b0},{num(to(m.t_top))}H{b1}V{a0}H{num(to(m.right))}V{a1}H{b1}V{num(to(m.t_bottom))}H{b0}Z"
+
+
+def icon_composer() -> dict:
+    """AppIcon.icon's files: the frame's gradient as the background, in light and dark, and one group, the T over the
+    tile, flat: no glass, specular, translucency or shadow, so macOS 26 draws the framed look and adds no plate."""
+    m = master()
+    gradient = {"linear-gradient": [srgb(m.top), srgb(m.bottom)],
+                "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}}
+    # Icon Composer reads "fill-specializations" in place of "fill": with "fill" beside it, dark draws its own grey.
+    doc = {
+        "fill-specializations": [{"value": gradient}, {"appearance": "dark", "value": gradient}],
+        "groups": [{
+            "layers": [{"glass": False, "image-name": "t.svg", "name": "T"},
+                       {"glass": False, "image-name": "tile.png", "name": "Tile"}],
+            "shadow": {"kind": "none", "opacity": 0},
+            "specular": False,
+            "translucency": {"enabled": False, "value": 0},
+        }],
+        "supported-platforms": {"squares": ["macOS"]},
+    }
+    t_svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">'
+             f'<path fill="#{"".join(f"{c:02X}" for c in m.green)}" d="{t_path(lambda u: u)}"/></svg>\n')
+    return {f"{MAC_ICON}/icon.json": (json.dumps(doc, indent=2) + "\n").encode(),
+            f"{MAC_ICON}/Assets/t.svg": t_svg.encode(),
+            f"{MAC_ICON}/Assets/tile.png": draw(1024, frame=False, t=False)}
+
+
+def android() -> dict:
+    """The adaptive icon's layers: a 108 dp canvas whose middle 72 dp the launcher shows through its own mask. The frame
+    fills those 72 dp, so the background is its gradient there; the foreground is the tile and the T where the frame
+    puts them. Vectors have no blur, so the tile's inner shadow is not drawn here."""
+    m = master()
+
+    def dp(u: float) -> float:
+        return 18 + u * 72 / 1024
+
+    x0, y0, x1, y1 = (dp(u) for u in m.tile)
+    r = m.radius * 72 / 1024
+    arc = f"A{num(r)},{num(r)} 0 0 1 "
+    tile = (f"M{num(x0 + r)},{num(y0)}H{num(x1 - r)}{arc}{num(x1)},{num(y0 + r)}V{num(y1 - r)}{arc}{num(x1 - r)},"
+            f"{num(y1)}H{num(x0 + r)}{arc}{num(x0)},{num(y1 - r)}V{num(y0 + r)}{arc}{num(x0 + r)},{num(y0)}Z")
+    foreground = f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's launcher icon's foreground: the navy tile and the T where the frame puts them, written by
+     docs/branding/tim/build_icons.py from the master, docs/branding/tim/tim-framed.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="{hexa(m.navy)}"
+        android:pathData="{tile}"/>
+    <path android:fillColor="{hexa(m.green)}"
+        android:pathData="{t_path(dp)}"/>
+</vector>
+"""
+    background = f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's launcher icon's background: the frame's gradient over the 72 dp the launcher shows, written by
+     docs/branding/tim/build_icons.py from the master, docs/branding/tim/tim-framed.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="18" android:endX="54" android:endY="90"
+                android:startColor="{hexa(m.top)}" android:endColor="{hexa(m.bottom)}"/>
+        </aapt:attr>
+    </path>
+</vector>
+"""
+    return {f"{ANDROID_RES}/drawable/ic_launcher_foreground.xml": foreground.encode(),
+            f"{ANDROID_RES}/drawable/ic_launcher_background.xml": background.encode(),
+            f"{ANDROID_RES}/drawable/ic_launcher_monochrome.xml": MONOCHROME.encode(),
+            f"{ANDROID_RES}/mipmap-anydpi-v26/ic_launcher.xml": ADAPTIVE.encode(),
+            f"{ANDROID_RES}/drawable/ic_stat_tim.xml": NOTIFICATION.encode()}
+
+
+# The themed icon's monochrome layer: the T alone (logo B), one path, the tile mapped onto the 72 dp the launcher shows,
+# its line and its arm running on to the canvas edge for the launcher's mask to clip.
+MONOCHROME = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's mark (logo B), the adaptive icon's monochrome layer (themed icons): written by
+     docs/branding/tim/build_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#5FCB9F"
+        android:pathData="M49.5,0H51.75V49.5H108V51.75H51.75V108H49.5Z"/>
+</vector>
+"""
+ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's launcher icon on Android 8 and later: written by docs/branding/tim/build_icons.py. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
+</adaptive-icon>
+"""
+# The status bar draws a notification's small icon as a white silhouette on 24 dp: the mark alone, at a weight that
+# reads at that size, its line across the 22 dp live area and its arm from it to the live area's right edge. One path,
+# so no seam.
+NOTIFICATION = """<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's mark (logo B) for the status bar: written by docs/branding/tim/build_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.5,1H12.5V9.5H23V12.5H12.5V23H9.5Z"/>
+</vector>
+"""
+
+
+def outputs() -> dict:
+    """Every output but the .ico: its path and its image (a PNG of its pixels) or its bytes."""
+    files = {f"{MAC_SET}/app_icon_{s}.png": draw(s, GRID) for s in MAC_SIZES}
+    files[f"{MAC_SET}/app_icon.svg"] = mac_svg().encode()
+    files["desktop/assets/app_icon.png"] = draw(256, GRID)   # in the app: sign-in, About, the setup tour
+    files[DEVICE_ICON] = draw(256, GRID)
+    files[LINUX] = draw(512)
+    files.update(icon_composer())
+    files.update({f"{IOS_SET}/{name}": draw(size, square=True) for name, size in ios_slots().items()})
+    files.update({f"{ANDROID_RES}/mipmap-{density}/ic_launcher.png": draw(size) for density, size in LEGACY.items()})
+    files["mobile/assets/app_icon.png"] = draw(256)   # in the phone app: sign-in and setup
+    files.update(android())
+    return files
+
+
+# ---- the check ---------------------------------------------------------------------------------------------------------
 def ancillary(data: bytes) -> list:
     chunks, i = [], 8
     while i < len(data):
@@ -105,25 +373,26 @@ def ancillary(data: bytes) -> list:
     return [c for c in chunks if c[0].islower()]
 
 
-def pixels_problems(path: str, want: Image.Image, source: str) -> list:
-    """path holds want's pixels, with no ancillary chunk."""
-    if not (ROOT / path).exists():
-        return [f"{path}: missing"]
+def image_problems(path: str, want: Image.Image) -> list:
+    """path is a PNG of want's mode and pixels, with no ancillary chunk."""
     data = (ROOT / path).read_bytes()
     bad = [f"{path}: ancillary chunk {c}" for c in ancillary(data)]
-    if Image.open(io.BytesIO(data)).convert("RGBA").tobytes() != want.tobytes():
-        bad.append(f"{path}: not the pixels of {source}")
+    got = Image.open(io.BytesIO(data))
+    if got.mode != want.mode or got.size != want.size or got.tobytes() != want.tobytes():
+        bad.append(f"{path}: not the master's {want.width} px {want.mode} render")
     return bad
 
 
-def ico_problems(data: bytes) -> list:
-    """What differs between the .ico data holds and the frames it should hold, each read back."""
-    im = Image.open(io.BytesIO(data))
+def ico_problems() -> list:
+    """The .ico holds one frame per ICO_FRAMES size, each read back as the master's render."""
+    if not (ROOT / ICO).exists():
+        return [f"{ICO}: missing"]
+    im = Image.open(ROOT / ICO)
     sizes = sorted(w for w, _ in im.ico.sizes())
     if sizes != list(ICO_FRAMES):
         return [f"{ICO}: sizes {sizes}, want {list(ICO_FRAMES)}"]
-    return [f"{ICO}: the {s} px frame is not docs/branding/tim/fullbleed/{full(s).name}'s pixels" for s in ICO_FRAMES
-            if im.ico.getimage((s, s)).convert("RGBA").tobytes() != rgba(full(s), s).tobytes()]
+    return [f"{ICO}: the {s} px frame is not the master's render" for s in ICO_FRAMES
+            if im.ico.getimage((s, s)).convert("RGBA").tobytes() != draw(s).tobytes()]
 
 
 def catalog_problems() -> list:
@@ -138,179 +407,29 @@ def catalog_problems() -> list:
     return bad
 
 
-# ---- the phone (#5407, PR 3) ------------------------------------------------------------------------------------------
-NAVY, GREEN = (0x14, 0x22, 0x3C), (0x5F, 0xCB, 0x9F)
-IOS_SET = "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset"
-ANDROID_RES = "mobile/android/app/src/main/res"
-LEGACY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}   # ic_launcher.png, 48 dp
-PHONE_LOGO = "mobile/assets/app_icon.png"
-CUTS = (16, 24, 32, 48, 64, 128, 256)
-
-
-def mark(size: int) -> tuple:
-    """Logo B at size px, as the cuts place it: (first pixel, width), whole pixels, the same for the line and the arm.
-
-    The full-bleed master's mark is 32/1024 wide at 448..480 (centre 464): a line the tile's full height and, from its
-    left edge, an arm to the right edge. A cut keeps it one pixel wide below 64 px (Diego's small cuts), round(32n/1024)
-    from 64 up, its first pixel at round(464n/1024 - width/2); --check holds this rule to every cut."""
-    width = 1 if size < 64 else max(1, round(size * 32 / 1024))
-    return round(size * 464 / 1024 - width / 2), width
-
-
-def draw_mark(im: Image.Image, size: int) -> None:
-    """One shape: every pixel of the line and the arm set once, green, each keeping the tile's alpha."""
-    first, width = mark(size)
-    for x in range(size):
-        for y in range(size):
-            if first <= x < first + width or (first <= y < first + width and x >= first):
-                im.putpixel((x, y), GREEN + ((im.getpixel((x, y))[3],) if im.mode == "RGBA" else ()))
-
-
-def ios_square(size: int) -> Image.Image:
-    """The tile flattened on its navy at size px, with no alpha: iOS rounds the corners itself."""
-    im = Image.new("RGB", (size, size), NAVY)
-    draw_mark(im, size)
-    return im
-
-
-def legacy_icon(size: int) -> Image.Image:
-    """Android 7's launcher icon: the 48 cut, else the master's rounded corners (its 1024 render resampled), its inside
-    navy again and the mark drawn by the rule, so it stays on whole pixels."""
-    if size in CUTS:
-        return rgba(full(size), size)
-    im = rgba(full(1024), 1024).resize((size, size), Image.Resampling.LANCZOS)
-    for x in range(size):
-        for y in range(size):
-            if im.getpixel((x, y))[3] == 255:
-                im.putpixel((x, y), NAVY + (255,))
-    draw_mark(im, size)
-    return im
-
-
-def ios_slots() -> dict:
-    """Each AppIcon file and its size in pixels, from the set's Contents.json."""
-    slots = json.loads((ROOT / IOS_SET / "Contents.json").read_text())["images"]
-    return {slot["filename"]: round(float(slot["size"].split("x")[0]) * int(slot["scale"].rstrip("x"))) for slot in slots}
-
-
-def rgb_png(im: Image.Image) -> bytes:
-    out = io.BytesIO()
-    Image.frombytes("RGB", im.size, im.tobytes()).save(out, "PNG")
-    return out.getvalue()
-
-
-# The adaptive icon's layers: a 108 dp canvas whose middle 72 dp the launcher shows through its own mask. The tile maps
-# onto that 72 dp window, so the mark sits where the master puts it; its line and its arm run on to the canvas edge,
-# for the mask to clip them as the tile does. One path, so no seam.
-def _dp(units: float) -> str:
-    return f"{18 + units * 72 / 1024:.4f}".rstrip("0").rstrip(".")
-
-
-FOREGROUND = f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's mark (logo B), the adaptive icon's foreground and its monochrome layer (themed icons): written by
-     docs/branding/tim/build_icons.py from the master's geometry. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#5FCB9F"
-        android:pathData="M{_dp(448)},0H{_dp(480)}V{_dp(448)}H108V{_dp(480)}H{_dp(480)}V108H{_dp(448)}Z"/>
-</vector>
-"""
-ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's launcher icon on Android 8 and later: written by docs/branding/tim/build_icons.py. -->
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
-    <monochrome android:drawable="@drawable/ic_launcher_foreground"/>
-</adaptive-icon>
-"""
-BACKGROUND = """<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's navy, the adaptive icon's background: written by docs/branding/tim/build_icons.py. -->
-<resources>
-    <color name="ic_launcher_background">#14223C</color>
-</resources>
-"""
-# The status bar draws a notification's small icon as a white silhouette on 24 dp: the mark alone, at a weight that
-# reads at that size (the master's 32/1024 would be under a pixel), its line across the 22 dp live area and its arm from
-# it to the live area's right edge, at the master's 464/1024 centre. One path, so no seam.
-NOTIFICATION = """<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's mark (logo B) for the status bar: written by docs/branding/tim/build_icons.py. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M9.5,1H12.5V9.5H23V12.5H12.5V23H9.5Z"/>
-</vector>
-"""
-TEXTS = {
-    f"{ANDROID_RES}/drawable/ic_launcher_foreground.xml": FOREGROUND,
-    f"{ANDROID_RES}/mipmap-anydpi-v26/ic_launcher.xml": ADAPTIVE,
-    f"{ANDROID_RES}/values/ic_launcher_background.xml": BACKGROUND,
-    f"{ANDROID_RES}/drawable/ic_stat_tim.xml": NOTIFICATION,
-}
-
-
-def phone_files() -> dict:
-    """Every phone file and its bytes."""
-    files = {f"{IOS_SET}/{name}": rgb_png(ios_square(size)) for name, size in ios_slots().items()}
-    files.update({f"{ANDROID_RES}/mipmap-{density}/ic_launcher.png": png(legacy_icon(size))
-                  for density, size in LEGACY.items()})
-    files[PHONE_LOGO] = full(256).read_bytes()
-    files.update({path: text.encode() for path, text in TEXTS.items()})
-    return files
-
-
-def rule_problems() -> list:
-    """mark() draws each full-bleed cut's mark, pixel for pixel, inside the tile."""
-    bad = []
-    for size in CUTS:
-        cut = rgba(full(size), size)
-        drawn = ios_square(size)
-        for x in range(size):
-            for y in range(size):
-                pixel = cut.getpixel((x, y))
-                if pixel[3] == 255 and pixel[:3] != drawn.getpixel((x, y)):
-                    bad.append(f"mark({size}) differs from {full(size).name} at ({x}, {y})")
-                    break
-            else:
-                continue
-            break
-    # The 1024 is the master: every pixel the render holds opaque is drawn alike. Its rounded corners, which iOS cuts
-    # itself, are navy here; the render's own antialiased edge there is a channel apart and is not compared.
-    master, render = ios_square(1024), rgba(full(1024), 1024)
-    if any(render.getpixel((x, y))[3] == 255 and render.getpixel((x, y))[:3] != master.getpixel((x, y))
-           for x in range(1024) for y in range(1024)):
-        bad.append("ios_square(1024) is not the full-bleed master's render where that is opaque")
-    return bad
-
-
 def main(argv: list) -> int:
-    parser = argparse.ArgumentParser(description="Copy Tim's icon into the Desktop app and the devices' assets.")
-    parser.add_argument("--check", action="store_true", help="write nothing; fail when a shipped file differs")
+    parser = argparse.ArgumentParser(description="Draw Tim's icon for the Desktop app, the phone app and the devices.")
+    parser.add_argument("--check", action="store_true", help="write nothing; fail when an output differs")
     args = parser.parse_args(argv)
-    svg_path = ROOT / MAC_SET / "app_icon.svg"
+    files = outputs()
     if not args.check:
-        for dest, src in COPIES.items():
-            (ROOT / dest).write_bytes(src.read_bytes())
-        svg_path.write_text(svg())
-        (ROOT / ICO).write_bytes(ico())
-        (ROOT / LINUX).write_bytes(png(linux_icon()))
-        (ROOT / DEVICE_ICON).write_bytes(png(rgba(art(256), 256)))
-        for path, data in phone_files().items():
+        for path, data in files.items():
             (ROOT / path).parent.mkdir(parents=True, exist_ok=True)
-            (ROOT / path).write_bytes(data)
-    bad = [f"{dest}: not a copy of docs/branding/tim/{src.name}" for dest, src in COPIES.items()
-           if not (ROOT / dest).exists() or (ROOT / dest).read_bytes() != src.read_bytes()]
-    if not svg_path.exists() or svg_path.read_text() != svg():
-        bad.append(f"{MAC_SET}/app_icon.svg: not the master with its note")
-    bad += pixels_problems(DEVICE_ICON, rgba(art(256), 256), f"docs/branding/tim/{art(256).name}")
-    bad += pixels_problems(LINUX, linux_icon(), f"docs/branding/tim/fullbleed/{full(1024).name} halved")
-    bad += ico_problems((ROOT / ICO).read_bytes()) if (ROOT / ICO).exists() else [f"{ICO}: missing"]
-    bad += catalog_problems()
-    bad += [f"{path}: stale" for path, data in phone_files().items()
-            if not (ROOT / path).exists() or (ROOT / path).read_bytes() != data]
-    bad += rule_problems()
+            (ROOT / path).write_bytes(png(data) if isinstance(data, Image.Image) else data)
+        (ROOT / ICO).write_bytes(ico())
+    bad = []
+    for path, data in files.items():
+        if not (ROOT / path).exists():
+            bad.append(f"{path}: missing")
+        elif isinstance(data, Image.Image):
+            bad += image_problems(path, data)
+        elif (ROOT / path).read_bytes() != data:
+            bad.append(f"{path}: stale")
+    bad += ico_problems() + catalog_problems()
     for line in bad:
         print(line, file=sys.stderr)
     if bad and args.check:
-        print("stale: run python3 -I docs/branding/tim/build_icons.py", file=sys.stderr)
+        print("stale: run python3 docs/branding/tim/build_icons.py", file=sys.stderr)
     return 1 if bad else 0
 
 

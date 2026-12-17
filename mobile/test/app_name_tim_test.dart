@@ -115,7 +115,7 @@ void main() {
     expect(
       adaptive,
       contains(
-        '<background android:drawable="@color/ic_launcher_background"/>',
+        '<background android:drawable="@drawable/ic_launcher_background"/>',
       ),
     );
     expect(
@@ -127,12 +127,20 @@ void main() {
     expect(
       adaptive,
       contains(
-        '<monochrome android:drawable="@drawable/ic_launcher_foreground"/>',
+        '<monochrome android:drawable="@drawable/ic_launcher_monochrome"/>',
       ),
     );
+    // The frame's grey gradient behind the navy tile (#5611); the themed icon is the T alone.
+    final background = _read('$res/drawable/ic_launcher_background.xml');
+    expect(background, contains('android:startColor="#FFF6F6F7"'));
+    expect(background, contains('android:endColor="#FFD3D4D8"'));
     expect(
-      _read('$res/values/ic_launcher_background.xml'),
-      contains('#14223C'),
+      _read('$res/drawable/ic_launcher_foreground.xml'),
+      contains('#FF14223C'),
+    );
+    expect(
+      _read('$res/drawable/ic_launcher_monochrome.xml'),
+      isNot(contains('#14223C')),
     );
     expect(_read('$res/drawable/ic_stat_tim.xml'), contains('#FFFFFFFF'));
     // The status bar draws the small icon as a silhouette: the white T, never the navy launcher tile.
