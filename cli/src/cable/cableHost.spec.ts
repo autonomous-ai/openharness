@@ -4241,6 +4241,25 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(told).toEqual(['answered r1 q1', 'fleet answer', 'answered r1 q2', 'fleet reviewed'])
   })
 
+  // #5598 review: a refused send is not an answer, and with the dial answering again it would count one answer twice.
+  it('an answer refused before it was sent counts nothing; one sent counts once', async () => {
+    const fleet = port({
+      answer: vi.fn(() => false),
+      answerReviewed: vi.fn(async () => ({ ok: false as const, error: 'That machine is unavailable.', unsent: true as const })),
+    })
+    const answered = vi.fn()
+    const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
+    const reviewed = () => host.answerReviewed({ agentId: 'r1', requestId: 'q2', questions: [], answers: {}, selections: {} })
+    expect(host.answer('r1', 'q1', { k: 'v' })).toBe(false)
+    expect(await reviewed()).toMatchObject({ ok: false, unsent: true })
+    expect(answered).not.toHaveBeenCalled()
+    vi.mocked(fleet.answer).mockReturnValue(true)
+    vi.mocked(fleet.answerReviewed).mockResolvedValue({ ok: true, pending: true })
+    expect(host.answer('r1', 'q1', { k: 'v' })).toBe(true)
+    expect(await reviewed()).toEqual({ ok: true, pending: true })
+    expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
+  })
+
   it('an answer told that throws changes nothing the dial does', async () => {
     const fleet = port()
     const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered: () => { throw new Error('count failed') } }))
