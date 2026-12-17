@@ -4,7 +4,7 @@
  * fails if a connection could open or reach another account's terminal it should not, if what it sends could reach
  * anything but its window, or if a share, machine, connection or another program's words could leave in a line.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WindowRelay, WindowRelaySink } from '../core/api.js'
 import { encryptDownFrameFor, encryptRpcResult } from '../lib/e2ee/applicationFrames.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
@@ -473,6 +473,91 @@ describe("a share window for one of the account's own remote apps", () => {
       'remote_window_refused SHARING_ENDED',
     ])
     expect(measured.join(' ')).not.toMatch(/secret/)
+  })
+})
+
+describe("a window's share of this computer's backend link", () => {
+  // What the owner sends a window leaves by this computer's own backend link, whose per-minute budgets of each kind of
+  // terminal frame are the whole computer's (backend terminalRelay.ts `limits`): an owner flooding `terminal_error` or
+  // keyframes once spent them, and this computer's own remote terminals went dark (#5592 security review).
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(0) })
+  afterEach(() => { vi.useRealTimers() })
+
+  const MiB = 1024 * 1024
+  /** How many of `count` sends went on. */
+  const passed = (count: number, send: () => boolean) => {
+    let went = 0
+    for (let index = 0; index < count; index++) if (send()) went++
+    return went
+  }
+  const error = () => ({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_STREAM_NOT_FOUND' } })
+  const bytes = (kind: TerminalBinaryKind, size = 0) => encodeTerminalLocal({ ...clear(kind, ''), bytes: Buffer.alloc(size, 120),
+    ...(kind === TerminalBinaryKind.keyframe ? { cols: 80, rows: 24 } : {}) })!
+  const keyframe = bytes(TerminalBinaryKind.keyframe), sync = bytes(TerminalBinaryKind.sync), output = bytes(TerminalBinaryKind.output, 1)
+
+  it("passes on at most 1/32 of each of the link's budgets a minute, and says so once a window a minute", async () => {
+    const { sink } = await opened('c1')
+    measured.length = 0
+    // The link's 600 frames a minute of each terminal type, 600 keyframes, 1,200 syncs, 480,000 output frames.
+    expect(passed(600, () => sink.sendFrame(error()))).toBe(18)
+    expect(passed(600, () => sink.sendBinary(keyframe))).toBe(18)
+    expect(passed(1_200, () => sink.sendBinary(sync))).toBe(37)
+    expect(passed(15_001, () => sink.sendBinary(output))).toBe(15_000)
+    expect(measured).toEqual(['remote_window_capped json'])
+
+    // A minute on, each is whole again, and its bytes bind: 64 MiB a minute of each frame type and of keyframes, 512 MiB
+    // of output.
+    vi.setSystemTime(60_000)
+    const large = { type: 'terminal_closed', payload: { streamId: STREAM, text: 'x'.repeat(256 * 1024) } }
+    expect(passed(16, () => sink.sendFrame(large))).toBe(7)
+    expect(passed(16, () => sink.sendBinary(bytes(TerminalBinaryKind.keyframe, 256 * 1024)))).toBe(7)
+    expect(passed(128, () => sink.sendBinary(bytes(TerminalBinaryKind.output, 256 * 1024)))).toBe(63)
+    expect(measured).toEqual(['remote_window_capped json', 'remote_window_capped json'])
+    vi.setSystemTime(120_000)
+    expect(sink.sendBinary(keyframe)).toBe(true)
+    expect(passed(18, () => sink.sendBinary(keyframe))).toBe(17)
+    expect(measured.at(-1)).toBe('remote_window_capped keyframe')
+  })
+
+  it("sixteen windows flooding together leave this computer's own terminals half of every budget", async () => {
+    const sinks: WindowRelaySink[] = []
+    for (let index = 0; index < 16; index++) sinks.push((await opened(`c${index}`)).sink)
+    measured.length = 0
+    let errors = 0, keyframes = 0, syncs = 0, outputBytes = 0
+    const big = bytes(TerminalBinaryKind.output, 256 * 1024)
+    for (const sink of sinks) {
+      errors += passed(600, () => sink.sendFrame(error()))
+      keyframes += passed(600, () => sink.sendBinary(keyframe))
+      syncs += passed(1_200, () => sink.sendBinary(sync))
+      outputBytes += passed(128, () => sink.sendBinary(big)) * big.length
+    }
+    // What the link takes a minute (terminalRelay.ts `limits`), less what the windows took, is this computer's own.
+    expect(600 - errors).toBeGreaterThanOrEqual(300)
+    expect(600 - keyframes).toBeGreaterThanOrEqual(300)
+    expect(1_200 - syncs).toBeGreaterThanOrEqual(600)
+    expect(512 * MiB - outputBytes).toBeGreaterThanOrEqual(256 * MiB)
+    // One line a window: fixed words, no share, machine or connection.
+    expect(measured).toEqual(Array(16).fill('remote_window_capped json'))
+  })
+
+  it("an upload's progress passes once for each chunk the app sent, whatever the owner spent", async () => {
+    const { sink, session } = await opened('c1')
+    told.length = 0
+    expect(passed(600, () => sink.sendFrame(error()))).toBe(18)
+    // A 20 MiB file, the most the owner's daemon takes, is 80 chunks of 256 KiB, each acknowledged by one progress; the
+    // phone sends the next ones only as they come (mobile terminal_binary.dart `terminalUploadWindowBytes`), so a
+    // progress dropped would stop its upload.
+    const progress = { type: 'terminal_chunked_upload_progress', payload: { streamId: STREAM, bytesWritten: 1, totalBytes: 2 } }
+    for (let chunk = 0; chunk < 80; chunk++) {
+      await windows.binary('c1', clear(chunk % 2 ? TerminalBinaryKind.pasteFile : TerminalBinaryKind.imagePaste, 'chunk'))
+      expect(sink.sendFrame(progress)).toBe(true)
+    }
+    // A keystroke or a paste asks for none: one more is the owner's own, past its budget.
+    await windows.binary('c1', clear(TerminalBinaryKind.input, 'k'))
+    await windows.binary('c1', clear(TerminalBinaryKind.paste, 'p'))
+    expect(sink.sendFrame(progress)).toBe(false)
+    expect(session.sendBinary).toHaveBeenCalledTimes(82)
+    expect(told.filter(([, type]) => type === 'terminal_chunked_upload_progress')).toHaveLength(80)
   })
 })
 
