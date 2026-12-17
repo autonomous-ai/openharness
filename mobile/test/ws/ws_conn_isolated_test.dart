@@ -267,6 +267,49 @@ void main() {
     },
   );
 
+  test('what a window acts on is heard only sealed: the relay could have written it in the clear', () async {
+    final heard = StreamController<Map<String, dynamic>>();
+    addTearDown(() => unawaited(heard.close()));
+    final (_, link, _) = await sealed(onEvent: heard.add);
+    final events = StreamIterator(heard.stream);
+    addTearDown(events.cancel);
+
+    // What the window acts on itself (`sharing/shared_window.dart`): a shares read, typing
+    // stopped, a terminal ended. The computer seals everything it passes on of a window.
+    const acted = <(String, Map<String, dynamic>)>[
+      ('observer_share_changed', {}),
+      ('terminal_closed', {'streamId': 's', 'code': 'WRITE_REMOVED'}),
+      ('terminal_error', {'requestId': 't', 'code': 'VIEW_ONLY'}),
+    ];
+    for (final (type, payload) in acted) {
+      link.send({'type': type, 'payload': payload});
+    }
+    // The relay's own word stays in the clear.
+    link.send({
+      'type': 'node_status',
+      'payload': {'online': true},
+    });
+    for (final (type, payload) in acted) {
+      link.send(link.machine!.target(type, payload));
+    }
+    final got = <Map<String, dynamic>>[];
+    for (var index = 0; index < 4; index++) {
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      got.add(events.current);
+    }
+    expect(got.map((event) => event['type']), [
+      'node_status',
+      for (final (type, _) in acted) type,
+    ]);
+    expect(got.map((event) => event['payload']), [
+      {'online': true},
+      for (final (_, payload) in acted) payload,
+    ]);
+  });
+
   test('with no session to seal it, nothing only a computer says of a window is heard', () async {
     final heard = StreamController<Map<String, dynamic>>();
     addTearDown(() => unawaited(heard.close()));
