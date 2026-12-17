@@ -347,6 +347,30 @@ void main() {
     await leave(tester);
   });
 
+  // Desktop `terminal_panel.dart` `_ControlBanner.title`: `busy` while the take is in flight.
+  testWidgets('write, watching: a take in flight says Taking control…', (
+    tester,
+  ) async {
+    await openShared(
+      tester,
+      watching: true,
+      heldBy: {'kind': 'desktop', 'name': 'Studio'},
+    );
+    final conn = windows.single;
+
+    final opens = opensOf(conn).length;
+    await tapTerminal(tester);
+    expect(opensOf(conn), hasLength(opens + 1));
+    expect(find.text('Taking control…'), findsOneWidget);
+    expect(find.text('Studio took control of this terminal'), findsNothing);
+    expect(find.text(paused), findsNothing);
+
+    await ready(tester);
+    expect(session().acceptsInput, isTrue);
+    expect(find.text('Taking control…'), findsNothing);
+    await leave(tester);
+  });
+
   testWidgets('write, watching: a scroll reads back, and takes nothing', (
     tester,
   ) async {
