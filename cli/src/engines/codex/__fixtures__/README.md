@@ -45,3 +45,82 @@ What the captures show:
   the newest 16 kept, and none once the working line is gone.
 - `hooks/list` (`codex app-server`) gives the PostToolUse block with matcher `request_user_input_async` the hash
   `sha256:abd75a0fd827dcb754f309c9083e9e90034af37f5b66c0a1a06f24ed06445af6` on both versions.
+
+## Codex 0.178.0 captures (#5623)
+
+Every `<screen>-0.178.0-<cols>x<rows>.txt` comes from a real codex-cli 0.178.0 on macOS (arm64), installed from npm
+into a scratch folder (`npm install --prefix <scratch>/codex-0.178.0 @openai/codex@0.178.0`), with fakes only:
+- **Homes.** Each run had a fresh throwaway `HOME` and `CODEX_HOME`, removed after. Its `config.toml` trusted the work
+  folder. A hand-written `version.json` (latest `0.178.0`, or `0.179.0` for the update prompt) meant no update check.
+  Every proxy variable pointed at a closed port on 127.0.0.1, so no request could leave the machine.
+- **The pane.** A private tmux server (`tmux -L`), its pane styled as a Harness pane: `window-style
+  bg=#181818,fg=#f5f5f5`, the stock theme in `cli/src/lib/hostTheme.ts`. With that style no `─` rule is drawn round
+  the composer. Codex was launched as Harness launches it, `codex --no-daemon -c tui.fullscreen_transcript=false`; the
+  daemon mismatch alone ran without `--no-daemon`. `COLORTERM=truecolor`, `LANG=en_US.UTF-8`.
+- **The model.** The local stub (`cli/evals/dial-skill/lib/codexStub.ts`) on 127.0.0.1, `startup: 'as-server'`. Its
+  `models` option chose the list `GET /v1/models` answers; its `headers` option sent `x-codex-primary-used-percent: 95`
+  (with a 300-minute window and a reset time) with each answer, for the nudge.
+- **Screens in a turn** used a custom `stub` provider, with the fake key given by env (`env_key`).
+- **Sign-in, the model screens and the nudge** need the built-in `openai` provider, so its `openai_base_url` and
+  `chatgpt_base_url` pointed at the stub:
+  - Sign-in had no login.
+  - The others had the stub's fake ChatGPT login (`dummyLogin`), refreshed by the stub alone
+    (`CODEX_REFRESH_TOKEN_URL_OVERRIDE`).
+  - A fake key by env does not sign the `openai` provider in on 0.178.0: it draws the sign-in screen.
+  - The nudge's home also set `features.enable_request_compression = false`, so the stub could read the turn's body,
+    which Codex otherwise compresses for a ChatGPT login.
+- **The fake MCP server** is a stdio JSON-RPC server in `[mcp_servers.fake]`. Its tool `publish` has no
+  `readOnlyHint`, so Codex asks before running it. Its tool `choose` is read-only and sends `elicitation/create` in form
+  mode while it runs: one required enum field, `colour`. Codex 0.178.0 defers MCP tools behind code mode, so the stub
+  calls them from `exec` as `tools.mcp__fake__<tool>(…)`.
+- **Format.** `tmux capture-pane -p -e -J -S -100`, taken once two captures 400 ms apart matched. SGR escapes and OSC 8
+  links are kept. Each screen was then left with Esc and Ctrl-C, never answered.
+- **Redactions.** The run's folder is written `<tmp>` and its `HOME` `<home>`. A path Codex cut at its end is written
+  `<tmp>…`. A path it wrapped over two lines keeps both lines, with `<tmp>` on the first. Nothing else was edited: model
+  names, the stub's words and the terminal's session id are as drawn.
+
+| File | Columns × rows | Shows | Reached by |
+|---|---|---|---|
+| `update-prompt-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Update available · 0.178.0 → 0.179.0`, `1. Update now (runs …)` / `2. Skip` / `3. Skip until next version`, `enter continue · esc skip` | `version.json` with `0.179.0`; the npm launcher sets `CODEX_MANAGED_BY_NPM`; no prompt argument |
+| `sign-in-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Choose how you want to use Codex.`, `> 1. Sign in with ChatGPT` … `3. Sign in another way`, `Press enter to continue` | the `openai` provider, no `auth.json`, no key |
+| `model-migration-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | the server's upgrade copy, `1. Try new model` / `2. Use existing model`, `enter/esc confirm · ⌃c quit` | `model = "gpt-5.4"`; the stub lists `gpt-5.4` with `upgrade: {model: "gpt-6-sol", migration_markdown}` and `gpt-6-sol`. The markdown is the stub's, worded as Codex's built-in copy |
+| `model-migration-required-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `GPT-5.4 is no longer available`, `… Switch to GPT-6 Sol to continue.`, `enter/esc continue · ⌃c quit`, no rows | `model = "gpt-5.4"`; the stub lists `gpt-6-sol` alone |
+| `rate-limit-nudge-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a turn: `Approaching rate limits`, `1. Switch to gpt-6-luna` / `2. Keep current model` / `3. Keep current model (never show again)`, `enter select · esc back` | `model = "gpt-6-sol"`; the stub lists `gpt-6-sol` and `gpt-6-luna` and sends the usage headers; one turn |
+| `request-user-input-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Question 1/1 (1 unanswered)`, two options and `None of the above`, `tab to add notes \| enter to submit answer \| esc to interrupt` | `features.default_mode_request_user_input = true`; the stub calls `request_user_input` |
+| `permissions-request-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Would you like to grant these permissions?`, `Permission rule: network`, rows 1-3 `Yes, …` and 4 `No, continue without permissions (d)` | `features.request_permissions_tool = true`, on-request, workspace-write; the stub calls `request_permissions` |
+| `approval-terminal-input-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Would you like to send input to terminal N?`, `Input: "hi\n"`, `1. Yes, proceed (y)` / `2. No, …` | on-request, workspace-write. The stub runs `cat` with a tty and `sandbox_permissions: "require_escalated"` (its approval answered `y`), then calls `write_stdin` |
+| `approval-patch-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Would you like to make the following edits?`, `Destination: <tmp>/work/notes.txt`, three rows | on-request with a read-only sandbox; the stub runs an `apply_patch` heredoc through `exec_command`. 0.178.0 refuses `approval_policy = "untrusted"` ("no longer supported") |
+| `mcp-tool-approval-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Field 1/1`, `Allow the fake MCP server to run tool "publish"?`, `1. Allow` … `4. Cancel`, `enter to submit \| esc to cancel` | the fake server's `publish`, on-request |
+| `mcp-elicitation-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Field 1/1 (1 required unanswered)`, `Server: fake`, `1. blue` / `2. green`, `enter to submit \| f6 to decline \| esc to cancel` | the fake server's `choose`, on-request |
+| `daemon-mismatch-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | `Background server has incompatible feature settings`, `1. Run without daemon this time` / `2. Restart with these settings (recommended)` / `› 3. Cancel`, no footer | a first `codex` (no `--no-daemon`) in the same throwaway home, quit once ready, leaves its background server running; then `codex --enable request_permissions_tool` |
+
+What the captures show:
+- The update prompt, the sign-in screen and the daemon mismatch are drawn under a ready composer, which Codex draws
+  while it starts. In-turn screens have the startup frames' composers in the scrollback above them. The model migration
+  screens fill the pane alone.
+- Sign-in's default on 0.178.0 is the provider wizard's: the heading `Choose how you want to use Codex.` and row 3
+  `Use an API key or another provider`: the Bedrock, GCP and gateway setup wizards are stable and on by default. The
+  paid-plan heading is not drawn.
+- At 60 columns the nudge drops its rows' descriptions, and `request_user_input` puts `esc to interrupt` on a line of
+  its own.
+- The network approval was not reached. The setup was `features.network_proxy` on, workspace-write with
+  `network_access = true`, and on-request. 0.178.0's managed proxy denied the unlisted host itself
+  (`"decision":"deny","source":"baseline_policy"`, `Domain not in allowlist`) and asked nothing. It is from source below.
+
+## From source (#5623)
+
+Screens no fake reaches. Each file is written from `codex-rs/tui/src` at `rust-v0.178.0`
+(`1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`), quoting the vendor's own insta snapshot where there is one. It is laid
+out on the frame of a capture: the header and the turn above the screen. It is plain text with no escapes. **The layout
+is assumed, not seen.**
+
+| File | Source | Strings from | Frame |
+|---|---|---|---|
+| `approval-network-0.178.0-from-source.txt` | `bottom_pane/approval_overlay.rs` | snapshot `approval_overlay__tests__network_exec_prompt` (100 columns) | `approval-terminal-input-0.178.0-100x30.txt`, its command `curl` |
+| `user-verification-0.178.0-from-source.txt` | `bottom_pane/user_verification.rs` | snapshot `user_verification__tests__user_verification_prompt` | `mcp-elicitation-0.178.0-100x30.txt`, an MCP call. Reaching it needs a plugin-service route and a signed device |
+| `workspace-owner-nudge-0.178.0-from-source.txt` | `chatwidget/rate_limits.rs` (`open_workspace_owner_nudge_prompt`), drawn as a picker by `bottom_pane/actionable_banner.rs` | snapshot `chatwidget__tests__workspace_member_credits_depleted_prompt` | `rate-limit-nudge-0.178.0-100x30.txt`, after a turn. Reaching it needs a real business workspace |
+| `windows-sandbox-0.178.0-from-source.txt` | `chatwidget/windows_sandbox_prompts.rs` (`open_windows_sandbox_enable_prompt`, non-admin allowed) | the source's strings; its header wrapped at 96 columns as the 120-column snapshot `windows_sandbox_required_enable_prompt` wraps at 116 | the header of `async-question-opened-0.175.0-windows-100x30.txt`, version written 0.178.0. Windows only |
+| `windows-sandbox-fallback-0.178.0-from-source.txt` | `chatwidget/windows_sandbox_prompts.rs` (`open_windows_sandbox_fallback_prompt`, non-admin allowed) | the source's strings, laid out as the snapshot `windows_sandbox_required_fallback_prompt` | the same. Windows only |
+
+The policy-required variants of the two Windows screens are in their snapshots: their first lines are `Your
+organization requires …`, and one of rows 1 and 2 is dropped.
