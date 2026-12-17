@@ -34,6 +34,10 @@ export const STOP_HOOK_GRACE_MS = 1_500
 export const HOOKS_KEPT = 512
 /** A held end with no hook for this long had its Stop lost: it goes on, as Orca's 2-minute rule does (R6). */
 export const HOOK_SILENCE_MS = 120_000
+/** A held end of a session that has sent its prompt hooks but no Stop yet goes on after this: an engine that sends none
+ *  (its hooks half installed) ends its turns from the transcript as before, and a first turn's StopFailure comes well
+ *  within it (R0, #5620). */
+export const FIRST_STOP_MS = 5_000
 /** Subagents counted at most: a start past it is not counted. */
 export const SUBAGENTS_MAX = 64
 /** Subagents running with no hook and no progress for this long lost a SubagentStop: none is counted (R5). */
@@ -52,6 +56,8 @@ interface HookTurn {
   /** It has sent a Stop in this daemon run, or a prompt hook when its engine's Stop closes its turns: its turns end by
    *  hook (R0). */
   endsByHook: boolean
+  /** It has sent a Stop in this daemon run: an end held for one waits HOOK_SILENCE_MS for it, not FIRST_STOP_MS (R6). */
+  stopSent?: true
   /** The turn's own end, read and held for its Stop, and when it was read. */
   held?: { end: LiveEvent; identity?: string; openedAt?: number; at: number }
   /** The turn a Stop came for before its end was read, by identity, or by the time the Stop ran when none of its turn
@@ -259,7 +265,7 @@ export function createTurnHooks({
       const turn = record(sessionId)
       // Taken before this Stop counts as a hook: the lead wrote on after its end was read (R5).
       const heldBeforeHook = !!turn.held && turn.held.at < turn.hookAt
-      turn.endsByHook = true
+      turn.endsByHook = turn.stopSent = true
       turn.hookAt = performance.now()
       if (status === 'interrupted') {
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
@@ -344,7 +350,7 @@ export function createTurnHooks({
   /**
    * The open turn's heartbeat. While subagents run, none is counted after SUBAGENT_TIMEOUT_MS with no hook and no
    * progress, and the held end goes on (R5); else an end held with no hook since for HOOK_SILENCE_MS lost its Stop,
-   * and goes on (R6).
+   * and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop yet.
    */
   const beat = (sessionId: string): void => {
     const turn = turns.get(sessionId)
@@ -355,8 +361,8 @@ export function createTurnHooks({
       deliver(sessionId)
       return
     }
-    if (!turn?.held || performance.now() - Math.max(turn.hookAt, turn.held.at) < HOOK_SILENCE_MS) return
-    log(`[turn] ${sid(sessionId)} ended by its transcript · no Stop in 2 min`)
+    if (!turn?.held || performance.now() - Math.max(turn.hookAt, turn.held.at) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)) return
+    log(`[turn] ${sid(sessionId)} ended by its transcript · no Stop in ${turn.stopSent ? '2 min' : `${FIRST_STOP_MS / 1_000} s`}`)
     deliver(sessionId)
   }
   return {
