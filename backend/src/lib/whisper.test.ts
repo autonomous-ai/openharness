@@ -109,6 +109,14 @@ describe('the Whisper client', () => {
     expect(calls.map((call) => call.body.language)).toEqual(['en', 'en'])
   })
 
+  it('cuts on a 20 ms grid of whole samples at another rate, as the daemon does: 220 at 11,025 Hz', async () => {
+    const clip = wavFile({ seconds: 40, rate: 11_025 })
+    // A silent frame at sample 297,000 (26.94 s), on the 220-sample grid and not on a 221-sample one.
+    clip.subarray(44).fill(0, 297_000 * 2, (297_000 + 220) * 2)
+    await whisper()(clip, 'en')
+    expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([297_000, 441_000 - 297_000])
+  })
+
   it('cuts silence at the latest frame that ends by 30 s and leaves the last piece 1 s at least: 60 s in three', async () => {
     // All frames tie: the latest wins, whose start is 30 s less one 20 ms frame; the second piece's search ends 1 s
     // before the clip does, at 59 s, so its cut is at 58.98 s.
