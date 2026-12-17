@@ -12,7 +12,8 @@ import { policy } from './submissionPolicy.js'
 export function questionPane(capture: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
-  const found = walkedChoice(capture) ?? goalProposal(capture, locateQuestionPane(capture))
+  const walked = walkedChoice(capture)
+  const found = walked ?? goalProposal(capture, locateQuestionPane(capture))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -23,13 +24,17 @@ export function questionPane(capture: string): PaneView {
   // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
   const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
-  return maskPaneView(view, capture, questionTab(capture, found.at))
+  // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
+  // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
+  // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
+  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
 interface WalkedChoice {
-  /** Its second row's words, drawn in one run while the cursor is on the first, the only time it is read: looked for in
-   *  the capture first, as the reader runs at every look. */
+  /** Words of its own, looked for in the capture first, as the reader runs at every look: its second row, drawn in one
+   *  run while the cursor is on the first, the only time it is read, or one word, which a theme colouring word by word
+   *  keeps whole (`Deny,`, `cloud`). */
   gate: string
   /** Its own title, fixed: a screen taller than its pane has its title out of it. */
   title: string
@@ -37,9 +42,9 @@ interface WalkedChoice {
   footer: RegExp
 }
 
-/** A row as offered, and as drawn whole ([drawn], a pattern's source): the cursor's `❯` (`›` or `>` where the terminal
- *  draws no `❯`) or its indent, the row, and any description two spaces or more after it. */
-const walkedRow = (label: string, drawn = label) =>
+/** A row as offered, and as drawn whole ([drawn], a pattern's source; else the label, escaped): the cursor's `❯` (`›` or
+ *  `>` where the terminal draws no `❯`) or its indent, the row, and any description two spaces or more after it. */
+const walkedRow = (label: string, drawn = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) =>
   ({ label, drawn: new RegExp(`^\\s*(?:([❯›>])\\s*)?${drawn}(?: {2,}\\S.*)?\\s*$`) })
 
 const WALKED_CHOICES: readonly WalkedChoice[] = [
@@ -60,6 +65,16 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
   { gate: 'No, keep ', title: 'Make auto mode your default permission mode?',
     footer: /^\s*(?:enter to confirm|Not answered yet · ↑\/↓ to choose) · esc to decline\s*$/,
     rows: [walkedRow('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
+  // Computer use's approval of a `request_access` call, drawn in the pane during the turn (computer-use-approval-2.1.351-
+  // from-source.txt): the title (88131673) and Deny (88131239) from the dialog's own strings, Allow (87903589) a shared
+  // string, assumed. Its body names the person's apps, never read.
+  { gate: 'Deny,', title: 'Claude wants these permissions', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [walkedRow('Allow for this session'), walkedRow('Deny, and tell Claude what to do differently')] },
+  // The hooks question `claude --cloud` asks in the local pane before its cloud session starts (cloud-launch-question-
+  // 2.1.351-from-source.txt): the title (88307876) and rows (88308527, 88307785; `Not now` shared). Its body lists the
+  // person's hook commands, never read. The other launch questions share its shape with rows of their own: none is read.
+  { gate: 'cloud', title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [walkedRow('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
 ]
 
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
@@ -67,7 +82,8 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
- * setup, auto mode's setup review in its two steps, and its offer to become the default. The shared parser reads
+ * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval and the
+ * cloud session's launch question. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
