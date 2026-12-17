@@ -1968,7 +1968,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const dialogs: DialogLook | null = scan && observed && herdr && scanLearnsApps(apps.platform) ? new DialogLook({
     // The open scan's own list: the look runs no `ps` of its own.
     processes: deps.dialogs?.processes ?? (() => scan.open.lastProcesses()),
-    listed: () => observed.listedPids(),
+    // Harness's own agents too, whose engines the core knows: tmux would say each pane is Harness's only after a read of
+    // its terminal and a listing.
+    listed: () => {
+      const pids = new Set(observed.listedPids())
+      for (const { processIdentity } of core.agents.live()) if (processIdentity) pids.add(processIdentity.pid)
+      return pids
+    },
     // herdr's agents with no session herdr lists itself: one another source holds by its pane is that source's.
     herdr: (): HerdrCandidate[] => registry.entries().flatMap(({ agent, source }) =>
       source === herdr && agent.sessionId === undefined && (agent.engine === 'claude' || agent.engine === 'codex')

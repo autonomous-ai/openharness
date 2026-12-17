@@ -17333,7 +17333,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const [HARNESS, OUTSIDE] = [4242, 4545]
         const { asked, reads } = fakeReads(HARNESS, OUTSIDE)
         const own = { agentId: 'h1', processIdentity: { pid: HARNESS, executable: 'claude', startMarker: `g${HARNESS}` } } as AgentView
-        const { port } = devices({ core: fakeCore({ dataDir, agents: { live: vi.fn(() => [own]) } }), dialogs: reads })
+        // One whose engine the core has not found yet names none.
+        const starting = { agentId: 'h2', processIdentity: null } as AgentView
+        const { port } = devices({ core: fakeCore({ dataDir, agents: { live: vi.fn(() => [own, starting]) } }), dialogs: reads })
         port.swarms(null)
         await plugged([NEEDS], async () => {
           await eventually(() => expect(asked.reads).toEqual([`%${OUTSIDE}`]))

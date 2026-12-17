@@ -28,7 +28,7 @@ export interface HerdrCandidate { agentId: string; engine: 'claude' | 'codex'; p
 export interface DialogLookDeps {
   /** The process list the open scan's last look read (OpenSessions.lastProcesses): with none, no look. */
   processes(): Promise<readonly RunningProcess[]> | null
-  /** Every process a listed agent holds, hooked or found by the scan (ObservedSource.listedPids). */
+  /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>
   herdr(): readonly HerdrCandidate[]
   /** A herdr pane's visible screen, cut to its bounds; null when it was not read. */
@@ -153,7 +153,8 @@ export class DialogLook implements HostSource {
   }
 
   /** The last dial went or the devices stop: every row closes and every record goes; a look under way rings nothing
-   *  more, and the next look starts anew. */
+   *  more, and the next look starts anew. The processes never read stay known, each while it runs: what made a process's
+   *  terminal does not change, and the next dial's first look walks none of them again. */
   clear(): void {
     this.epoch++
     this.running = undefined
@@ -161,7 +162,6 @@ export class DialogLook implements HostSource {
     this.full = false
     for (const r of this.records.values()) this.closeRow(r, 'dial')
     this.records.clear()
-    this.never.clear()
   }
 
   /** It lists no agent: a process at a dialog is a row only, until its first hook lists it. */
