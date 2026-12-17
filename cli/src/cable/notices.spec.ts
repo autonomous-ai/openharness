@@ -2723,10 +2723,12 @@ describe('the limits gate the sound, and the same text is the open card', () => 
 // there took it, or withdrawn as if never made (docs/plans/2026-12-17-notify-across-machines-design.md).
 describe('a notice offered to dials elsewhere', () => {
   const MIN = 61_000
-  const card = (q: string) => [{ key: 'notice', q, options: ['In Orca'] }]
+  const card = (q: string) => [{ key: 'notice', q, options: ['In Terminal'] }]
+  /** A desk whose agents are in a terminal no host names. */
+  const offering = (opts: Parameters<typeof desk>[0] = {}) => desk({ host: '', ...opts })
 
   it('counts an offered card only when a dial elsewhere took it', () => {
-    const { notices, state, counted } = desk({ connected: false })
+    const { notices, state, counted } = offering({ connected: false })
     const offer = notices.offer(notice(W(1)))
     expect(offer.pending).toBe(true)
     expect(offer.outcome).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' } })
@@ -2743,7 +2745,7 @@ describe('a notice offered to dials elsewhere', () => {
   })
 
   it('withdraws a card no dial took: nothing stored, counted as said, its minute free', () => {
-    const { notices, state, calls, counted, ends } = desk()
+    const { notices, state, calls, counted, ends } = offering()
     notices.notify(notice(W(1)))
     state.at = MIN
     counted.length = 0
@@ -2768,7 +2770,7 @@ describe('a notice offered to dials elsewhere', () => {
   })
 
   it('answers the same need with its open card at once, offering nothing', () => {
-    const { notices, state, calls, counted } = desk()
+    const { notices, state, calls, counted } = offering()
     notices.notify(notice(W(1)))
     state.at = MIN
     calls.length = 0
@@ -2783,7 +2785,7 @@ describe('a notice offered to dials elsewhere', () => {
   })
 
   it('counts a limited or not needed offer at once, offering nothing', () => {
-    const { notices, state, counted } = desk()
+    const { notices, state, counted } = offering()
     for (let n = 1; n <= NOTICE_OPEN_MAX; n++) notices.notify(notice(W(n)))
     counted.length = 0
     const limited = notices.offer(notice(W(11)))
@@ -2798,7 +2800,7 @@ describe('a notice offered to dials elsewhere', () => {
   })
 
   it('lists the open cards, held ones too, not those waiting for their agent', () => {
-    const { notices, state } = desk()
+    const { notices, state } = offering()
     notices.notify(notice(W(1), 'a'))
     state.held.add('b')
     notices.notify(notice(W(2), 'b'))
@@ -2809,7 +2811,7 @@ describe('a notice offered to dials elsewhere', () => {
   })
 
   it('says which cards leave the dial to wait for their agent', () => {
-    const { notices, state, aways, ends } = desk()
+    const { notices, state, aways, ends } = offering()
     notices.notify(notice(W(1), 'a'))
     state.at = MIN
     notices.notify(notice(VPN, 'a'))

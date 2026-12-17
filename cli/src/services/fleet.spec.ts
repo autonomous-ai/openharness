@@ -27,6 +27,7 @@ const lane = vi.hoisted(() => ({
   dialsChanged: vi.fn(),
   gone: new Set<(machineId: string) => void>(),
   alive: new Set<(machineId: string) => void>(),
+  opened: new Set<() => void>(),
   peers: new Map<string, { pub: string }>(),
 }))
 vi.mock('../device/deviceLink.js', () => ({
@@ -38,6 +39,7 @@ vi.mock('../device/deviceLink.js', () => ({
     onUndelivered() { return () => {} }
     onAlive(cb: (machineId: string) => void) { lane.alive.add(cb); return () => { lane.alive.delete(cb) } }
     onGone(cb: (machineId: string) => void) { lane.gone.add(cb); return () => { lane.gone.delete(cb) } }
+    onOpen(cb: () => void) { lane.opened.add(cb); return () => { lane.opened.delete(cb) } }
     stop() { lane.stop() }
     rpc(...args: [string, ...unknown[]]) { return lane.rpc(...args) }
     holdForSend(hold: boolean) { return lane.holdForSend(hold) }
@@ -247,16 +249,18 @@ describe('the notice lane (#5597)', () => {
     expect(lane.rpc).toHaveBeenCalledOnce()
   })
 
-  it('tells a gone and an alive machine', () => {
+  it('tells a gone and an alive machine, and the lane\'s socket opened', () => {
     const { fleet } = setup()
     const heard: unknown[] = []
     const stop = fleet.onLane((event) => heard.push(event))
     for (const cb of [...lane.gone]) cb('other')
     for (const cb of [...lane.alive]) cb('other')
+    for (const cb of [...lane.opened]) cb()
     stop()
     for (const cb of [...lane.gone]) cb('other')
     for (const cb of [...lane.alive]) cb('other')
-    expect(heard).toEqual([{ kind: 'gone', machineId: 'other' }, { kind: 'alive', machineId: 'other' }])
+    for (const cb of [...lane.opened]) cb()
+    expect(heard).toEqual([{ kind: 'gone', machineId: 'other' }, { kind: 'alive', machineId: 'other' }, { kind: 'open' }])
   })
 
   // Through the devices' guard a rejection is a failure of the fleet, and five in a minute switch it off: sixteen hosts on

@@ -23,13 +23,14 @@ function counter(from = 0xa0000000): () => string {
   return () => (next++).toString(16)
 }
 
-/** The desk with fake dependencies. */
-function desk(hex8 = counter()) {
+/** The desk with fake dependencies; the fleet places [placed]'s agents on their machines, PANE on M1 unless it says. */
+function desk(hex8 = counter(), placed: Record<string, string> = { [PANE.id]: M1 }) {
   const changes: RemoteChange[] = []
   const remote = new RemoteNotices({
     now: () => Date.now(),
     clock: () => WALL + Date.now(),
     hex8,
+    machineOf: (agentId) => placed[agentId] ?? '',
     setTimer: (ms, run) => {
       const timer = setTimeout(run, ms)
       return { cancel: () => clearTimeout(timer) }
@@ -81,37 +82,63 @@ describe('RemoteNotices', () => {
     ])
   })
 
-  it('refuses past forty cards, or a second post in a second, as limited', () => {
+  it('refuses past forty cards as limited', () => {
     const { remote, changes } = desk()
     expect(remote.post(M1, post(M1, ids(40).map((id) => card(id))))).toEqual({ taken: ids(40), limited: [] })
 
-    // Within the second every card is limited, one it holds too, and nothing changes.
-    vi.advanceTimersByTime(999)
-    expect(remote.post(M1, post(M1, [card('00000000'), card('000000ff')]))).toEqual({ taken: [], limited: ['00000000', '000000ff'] })
-    expect(changes).toHaveLength(1)
-
-    // At the second: a card it holds is refreshed, the forty-first is limited.
-    vi.advanceTimersByTime(1)
+    // A card it holds is refreshed, the forty-first is limited.
     expect(remote.post(M1, post(M1, [card('00000000'), card('000000ff')]))).toEqual({ taken: ['00000000'], limited: ['000000ff'] })
     expect(remote.held(M1)).toEqual(ids(40))
     expect(changes.at(-1)).toEqual({ rang: [], shown: [shown({ machineId: M1, id: '00000000' })], closed: [] })
 
-    // Another machine has forty of its own and a second of its own, in the same millisecond.
+    // Another machine has forty of its own.
     expect(remote.post(M2, post(M2, [card('000000ff')]))).toEqual({ taken: ['000000ff'], limited: [] })
     expect(remote.held(M2)).toEqual(['000000ff'])
   })
 
-  it('takes a restored post within the second, bounded by forty cards', () => {
+  // Two agents of one computer notifying in the same second both ring (the leader, 2026-12-18).
+  it('takes a burst of five posts from a machine, each rung once, then one a second', () => {
+    const { remote, changes } = desk()
+    for (const id of ids(5)) expect(remote.post(M1, post(M1, [card(id)]))).toEqual({ taken: [id], limited: [] })
+    expect(changes).toEqual(ids(5).map((id) => ({ rang: [shown({ machineId: M1, id })], shown: [], closed: [] })))
+
+    // The sixth in the same second is limited, every card of it, one it holds too, and nothing changes.
+    expect(remote.post(M1, post(M1, [card('00000000'), card('000000ff')]))).toEqual({ taken: [], limited: ['00000000', '000000ff'] })
+    expect(changes).toHaveLength(5)
+    // Another machine has a burst of its own.
+    expect(remote.post(M2, post(M2, [card('000000ff')]))).toEqual({ taken: ['000000ff'], limited: [] })
+
+    // One more a second on, and only one.
+    vi.advanceTimersByTime(999)
+    expect(remote.post(M1, post(M1, [card('000000ff')]))).toEqual({ taken: [], limited: ['000000ff'] })
+    vi.advanceTimersByTime(1)
+    expect(remote.post(M1, post(M1, [card('000000ff')]))).toEqual({ taken: ['000000ff'], limited: [] })
+    expect(remote.post(M1, post(M1, [card('000000fe')]))).toEqual({ taken: [], limited: ['000000fe'] })
+    expect(changes.at(-1)).toEqual({ rang: [shown({ machineId: M1, id: '000000ff' })], shown: [], closed: [] })
+  })
+
+  it('takes a restored post past the burst, bounded by forty cards', () => {
     const { remote } = desk()
     expect(remote.post(M1, post(M1, [card('00000000')]))).toEqual({ taken: ['00000000'], limited: [] })
-    vi.advanceTimersByTime(100)
     expect(remote.post(M1, post(M1, ids(40).map((id) => card(id)), true))).toEqual({ taken: ids(40), limited: [] })
-    vi.advanceTimersByTime(100)
-    expect(remote.post(M1, post(M1, [card('000000ff')], true))).toEqual({ taken: [], limited: ['000000ff'] })
+    for (let n = 0; n < 5; n++) expect(remote.post(M1, post(M1, [card('000000ff')], true))).toEqual({ taken: [], limited: ['000000ff'] })
 
-    // The restored posts did not count: a second after the first post, the next one is let through.
-    vi.advanceTimersByTime(800)
-    expect(remote.post(M1, post(M1, [card('00000000')]))).toEqual({ taken: ['00000000'], limited: [] })
+    // The restored posts did not count: four more of the burst are let through, and no fifth.
+    for (let n = 0; n < 4; n++) expect(remote.post(M1, post(M1, [card('00000000')]))).toEqual({ taken: ['00000000'], limited: [] })
+    expect(remote.post(M1, post(M1, [card('00000000')]))).toEqual({ taken: [], limited: ['00000000'] })
+  })
+
+  // A sync's answer that crossed the card's own post shows it first, restored: its own post rings it, once (final review).
+  it('rings a card first shown restored at its own post, once', () => {
+    const { remote, changes } = desk()
+    remote.post(M1, post(M1, [card('0000000a')], true))
+    expect(remote.post(M1, post(M1, [card('0000000a')]))).toEqual({ taken: ['0000000a'], limited: [] })
+    expect(remote.post(M1, post(M1, [card('0000000a')]))).toEqual({ taken: ['0000000a'], limited: [] })
+    expect(changes).toEqual([
+      { rang: [], shown: [shown({ row: 'ra0000000', id: '0000000a' })], closed: [] },
+      { rang: [shown({ row: 'ra0000000', id: '0000000a' })], shown: [], closed: [] },
+      { rang: [], shown: [shown({ row: 'ra0000000', id: '0000000a' })], closed: [] },
+    ])
   })
 
   it('never shows a restored card closed since', () => {
@@ -268,6 +295,22 @@ describe('RemoteNotices', () => {
     remote.post(M1, post(M1, [card('0000000f', { agent: OUTSIDE })]))
     expect(agentOf(M1, '0000000f')).toMatch(/^n[0-9a-f]{8}$/)
     expect(agentOf(M1, '0000000f')).not.toBe(outside)
+  })
+
+  // Only the sending machine's own pane agent: a card naming another computer's, or one the fleet has not placed, never
+  // hangs on that agent here (final review).
+  it('hangs a pane agent\'s card on it only when the fleet places it on the sending machine', () => {
+    const NOWHERE: NoticePostCard['agent'] = { ...OUTSIDE_2, pane: true }
+    const { remote, agentOf } = desk(counter(), { [PANE.id]: M2 })
+    remote.post(M1, post(M1, [card('0000000a'), card('0000000b'), card('0000000c', { agent: NOWHERE })]))
+    remote.post(M2, post(M2, [card('0000000a')]))
+    expect(agentOf(M2, '0000000a')).toBe(PANE.id)
+    // On M1 it is an agent outside a pane: an id of its own, shared by its cards.
+    const elsewhere = agentOf(M1, '0000000a')
+    expect(elsewhere).toMatch(/^n[0-9a-f]{8}$/)
+    expect(agentOf(M1, '0000000b')).toBe(elsewhere)
+    expect(agentOf(M1, '0000000c')).toMatch(/^n[0-9a-f]{8}$/)
+    expect(agentOf(M1, '0000000c')).not.toBe(elsewhere)
   })
 
   it('mints row and agent ids no other card has', () => {

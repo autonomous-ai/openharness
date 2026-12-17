@@ -1477,9 +1477,9 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(await host.openAgent('n1', undefined, 'r0a1b2c3d')).toEqual(ON)
     expect(await host.openAgent('n1', 'question')).toEqual(ON)
     expect(elsewhere.mock.calls).toEqual([['n1', 'r0a1b2c3d'], ['n1', undefined]])
-    // The person's tap is told, and ends there; nothing opened.
+    // The person's tap is told; nothing opened, and no failed open counted: saying where it is is its answer.
     expect(told).toEqual(['tapped n1'])
-    expect(openEnded.mock.calls).toEqual([['n1', { outcome: 'failed', code: 'unlisted' }]])
+    expect(openEnded).not.toHaveBeenCalled()
     // A swipe past it is only a look, and asks nothing.
     await host.openAgent('n1', undefined, undefined, true)
     expect(elsewhere).toHaveBeenCalledTimes(2)

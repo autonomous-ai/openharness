@@ -395,6 +395,18 @@ describe('the lane for the account\'s dials', () => {
     expect([...full.lines, ...sendOnly.lines].filter((line) => line.includes('dropped device_hello'))).toEqual([])
   })
 
+  // A dial host's lost machines are back once its own socket is (devices.ts): told at each open, a reconnect's too.
+  it('says each time its socket opens, after a drop too', async () => {
+    const { server, link } = await lane()
+    let opened = 0
+    link.onOpen(() => { opened += 1 })
+    await link.online()
+    expect(opened).toBe(1)
+    server.closeCurrent(1012)
+    await until('the reconnect', () => opened === 2, 4_000)
+    expect(server.sockets).toHaveLength(2)
+  })
+
   it('holds a send-only socket that says so, and says no dial', async () => {
     const { server, link } = await lane({ dials: () => 1 })
     await link.holdForSend(true)

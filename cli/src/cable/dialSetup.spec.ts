@@ -230,6 +230,19 @@ describe('createDialSetup', () => {
     expect(readSetup(start.dataDir)).toMatchObject({ dial: false, accountDial: true })
   })
 
+  // The list's dials change as computers plug theirs in and out: once marked, that is no first moment (final review).
+  it('reads no login shell again when the account\'s dial is seen once more', async () => {
+    const r = rig()
+    await r.setup.accountDialSeen()
+    expect(r.shells).toEqual([true])
+    expect(r.codexShells).toEqual([true])
+
+    await r.setup.accountDialSeen()
+
+    expect(r.shells).toEqual([true])
+    expect(r.codexShells).toEqual([true])
+  })
+
   it('a computer that never had a dial gets nothing, and claude is not looked for', async () => {
     const r = rig()
 

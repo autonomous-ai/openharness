@@ -98,7 +98,7 @@ import { herdrAppStatus } from '../testing/herdrAppStatus.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
 import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
-import type { Fleet, FleetDeps } from './fleet.js'
+import type { Fleet, FleetDeps, LaneEvent } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, LOCK_MAX_BYTES, LOCK_PER_SECOND,
@@ -22264,7 +22264,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
 
     it('sets up the skill and both plugins when the list shows a dial elsewhere', async () => {
       const claude = fakeClaude()
-      // Orca's homes still read, so the start's pass waits: the list's read is the first moment.
+      // Another app's homes still read, so the start's pass waits: the list's read is the first moment.
       const orcaHomes = fakeOrcaHomes()
       orcaHomes.held = true
       start({ core: reads(), peers: pinned, listen: fakeListener().listen, claude: claude.found, orcaHomes })
@@ -31477,6 +31477,8 @@ describe('the cards between computers of one account', () => {
     const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => list as typeof listed) }, agents: { advertised: vi.fn(() => sessions) } })
     const started = start({ core, peers: { get: (machineId) => machineId === B ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null }, ...over })
     await seen.fleet!.deps.machines.refresh()
+    // The fleet places every agent but h1 on B, as its router does once B listed them.
+    seen.fleet!.answers.machineOf = ((agentId: string) => agentId === 'h1' ? 'machine-1' : B) as never
     return { ...started, sessions }
   }
 
@@ -31498,10 +31500,10 @@ describe('the cards between computers of one account', () => {
       '[device] notice · refused · guest', '[device] notice · refused · not_owner', '[device] notice · refused · unpinned'])
   })
 
-  it('answers not sent to an answer for a card it no longer holds', async () => {
+  it('answers closed to an answer for a card it no longer holds', async () => {
     const { requests } = await linked()
-    expect(await requests.notice_answer({ id: ID, reply: 'Yes' }, from(B), never)).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
-    expect(await requests.notice_answer({ id: ID, close: true }, from(B), never)).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
+    expect(await requests.notice_answer({ id: ID, reply: 'Yes' }, from(B), never)).toEqual({ outcome: 'closed' })
+    expect(await requests.notice_answer({ id: ID, close: true }, from(B), never)).toEqual({ outcome: 'closed' })
   })
 
   it('takes a linked machine\'s post, answers its sync with the cards open here, and closes at its word', async () => {
@@ -31548,8 +31550,7 @@ describe('the cards between computers of one account', () => {
   /** The Needs you rows of B's cards. */
   const remoteRows = () => seen.host.needRows!().filter(({ id }) => /^r[0-9a-f]{8}$/.test(id))
   const asQuestion = (line: string) => [{ key: 'notice', q: line, options: [] }]
-  const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as
-    (event: { kind: 'gone' | 'alive'; machineId: string }) => void
+  const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as (event: LaneEvent) => void
 
   it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
     let now = 0
@@ -31727,6 +31728,20 @@ describe('the cards between computers of one account', () => {
     expect(host.describe(remoteRows()[0].agentId)).toMatchObject({ machine: 'that computer' })
   })
 
+  // Its computer holds the card no more (answered there, or closed): the row goes, and is never tried again (final review).
+  it('drops the row when its computer answers a Reply that the card is closed', async () => {
+    const { requests } = await linked()
+    lane((type) => type === 'notice_post' ? synced() : { ok: true, answer: { outcome: 'closed' } })
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [{ id, agentId }] = remoteRows()
+    const pinned = seen.host.replyPin!(id, agentId)
+    if (!pinned.ok) throw new Error(pinned.why)
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+    expect(remoteRows()).toEqual([])
+    await eventually(() => expect(calls('questionClose')).toEqual([[agentId, `shown:${id}`]]))
+  })
+
   it('sends a ✕ back and drops the row', async () => {
     const { requests } = await linked()
     const asked = lane((type) => type === 'notice_post' ? synced() : { ok: true, answer: { outcome: 'closed' } })
@@ -31793,6 +31808,59 @@ describe('the cards between computers of one account', () => {
     ])
     expect(remoteRows()).toMatchObject([{ text: 'Waiting · Deploy?', newAt: undefined }])
     expect(calls('question')).toHaveLength(1)
+  })
+
+  // A list row behind the fleet's own word: B said ready, so its row is no reason to lose it; another's still is (final
+  // review).
+  it('keeps a machine\'s cards when the fleet hears it ready while its list row still says offline', async () => {
+    vi.useFakeTimers()
+    const { requests } = await linked({ now: () => Date.now() })
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    await vi.advanceTimersByTimeAsync(0)
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: false }])
+    seen.fleet!.events!({ machineId: B, kind: 'state', state: 'ready' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toHaveLength(1)
+    seen.fleet!.events!({ machineId: C, kind: 'state', state: 'ready' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toEqual([])
+  })
+
+  // The lane's own socket dropped (a backend redeploy) said every machine gone: back, the machines the live list shows
+  // ready are back at once, not at the router's next ask (final review).
+  it('takes the machines the live list shows ready as back when the lane opens again', async () => {
+    vi.useFakeTimers()
+    const { requests } = await linked({ now: () => Date.now() })
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    // The sync the dial's attach asked has landed.
+    await vi.advanceTimersByTimeAsync(0)
+    onLane()({ kind: 'gone', machineId: B })
+    await vi.advanceTimersByTimeAsync(30_000)
+    onLane()({ kind: 'open' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toHaveLength(1)
+
+    // One the live list shows offline is still lost.
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: false }])
+    onLane()({ kind: 'gone', machineId: B })
+    onLane()({ kind: 'open' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toEqual([])
+  })
+
+  it('gives a pane agent\'s card a row of its own when the fleet does not place that agent on its computer', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    seen.fleet!.answers.machineOf = ((agentId: string) => agentId === AGENT2 ? C : '') as never
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT2, name: 'web', engine: 'claude', pane: true } })])
+    const [row] = remoteRows()
+    expect(row.agentId).toMatch(/^n[0-9a-f]{8}$/)
+    expect(row).toMatchObject({ where: 'web · Studio', newAt: expect.any(Number) })
   })
 
   it('counts it as a remote wait', async () => {

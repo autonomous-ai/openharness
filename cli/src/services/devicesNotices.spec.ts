@@ -131,6 +131,20 @@ describe('deviceNoticeRequests', () => {
     expect(answered).toHaveBeenCalledTimes(1)
   })
 
+  // A ✕ is no Reply sent again: within the wait after a Reply on the card it is applied, not told the Reply's outcome.
+  it('applies a ✕ that comes within the wait after a Reply on the same card', async () => {
+    let send!: (outcome: NoticeAnswerOutcome) => void
+    const answered = vi.fn((_from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> =>
+      'close' in answer ? Promise.resolve({ outcome: 'closed' }) : new Promise((resolve) => { send = resolve }))
+    const { requests } = setup({ answered })
+    const reply = requests.notice_answer({ id: ID, reply: 'Yes' }, own, never)
+    const close = requests.notice_answer({ id: ID, close: true }, own, never)
+    send({ outcome: 'sent' })
+    expect(await reply).toEqual({ outcome: 'sent' })
+    expect(await close).toEqual({ outcome: 'closed' })
+    expect(answered).toHaveBeenLastCalledWith(B, { id: ID, close: true })
+  })
+
   it('forgets an answer not sent, so the person may try again, and keeps one that failed as it went', async () => {
     const outcomes: Array<() => Promise<NoticeAnswerOutcome>> = [
       async () => ({ outcome: 'not sent', message: 'api did not answer.' }),
@@ -171,10 +185,11 @@ describe('answerNotice', () => {
     return { notices, replies, answer: (answer: NoticeAnswer) => answerNotice(notices, replies, answer) }
   }
 
-  it('answers not sent for a card it no longer holds, sending nothing', async () => {
+  // The host drops its row on `closed`: a card gone here is never tried again there (final review).
+  it('answers closed for a card it no longer holds, sending nothing', async () => {
     const { notices, replies, answer } = desk(undefined, undefined, [])
-    expect(await answer({ id: ID, reply: 'Yes' })).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
-    expect(await answer({ id: ID, close: true })).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
+    expect(await answer({ id: ID, reply: 'Yes' })).toEqual({ outcome: 'closed' })
+    expect(await answer({ id: ID, close: true })).toEqual({ outcome: 'closed' })
     expect(notices.ignored).not.toHaveBeenCalled()
     expect(replies.voice).not.toHaveBeenCalled()
   })
@@ -198,6 +213,7 @@ describe('answerNotice', () => {
     expect(replies.voice).toHaveBeenCalledWith(pin, 'Yes')
   })
 
+  // A card held here that takes no Reply (a proceeding one, one from no session): it stays, so it is not closed there.
   it.each<[PinAnswer, string]>([
     [{ ok: false, why: 'gone' }, 'Answered elsewhere.'],
     [{ ok: false, why: 'sending' }, 'Still sending.'],
