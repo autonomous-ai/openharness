@@ -13,6 +13,7 @@ import {
   clearDevicePresence,
   setDeviceDials,
   clearDeviceDials,
+  readDeviceDials,
   publishDeviceStatus,
   subscribeDeviceControl,
   publishDeviceControl,
@@ -158,6 +159,7 @@ export type MachineStatus = {
   reason?: string
   appEngine?: string   // which desktop app this COMPUTER drives ("cursor"); NOT the per-agent engine
   appState?: string    // 'open' | 'closed' | 'missing'
+  dial?: boolean       // a dial is attached to this machine's computer (#5597); on full lists only, as it is read, never pushed
 }
 export type MachineMeta = { name: string; authMode: MachineStatus['authMode']; remote: boolean }
 
@@ -173,7 +175,7 @@ export function buildMachineRow(
   online: boolean,
   meta: MachineMeta | undefined,
   app: { engine: string; state: string } | undefined,
-  extra: { status?: MachineLifecycleStatus; reason?: string } = {},
+  extra: { status?: MachineLifecycleStatus; reason?: string; dial?: boolean } = {},
 ): MachineStatus {
   return {
     machineId,
@@ -184,6 +186,7 @@ export function buildMachineRow(
     ...(extra.status ? { status: extra.status } : {}),
     ...(extra.reason ? { reason: extra.reason } : {}),
     ...(online && app ? { appEngine: app.engine, appState: app.state } : {}),
+    ...(extra.dial !== undefined ? { dial: extra.dial } : {}),
   }
 }
 
@@ -673,7 +676,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   const machineRow = (
     machineId: string,
     online: boolean,
-    extra: { status?: MachineLifecycleStatus; reason?: string } = {},
+    extra: { status?: MachineLifecycleStatus; reason?: string; dial?: boolean } = {},
   ): MachineStatus =>
     buildMachineRow(machineId, online, machineMeta.get(machineId), machineApp.get(machineId), extra)
   const sendMachines = (statuses: MachineStatus[], full = false): void => {
@@ -746,9 +749,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       }
     }
     // Seed the full current picture (presence keys = source of truth) so the list is right immediately.
-    // Presence and app state come back in one MGET each, instead of 2 GETs per machine.
+    // Presence, app state and dials come back in one MGET each, instead of 2 GETs per machine.
     const ids = [...wanted.keys()]
-    const [presence, appStates] = await Promise.all([getAgentPresenceMany(ids), getMachineAppStateMany(ids)])
+    const dialDevices = [...wanted.values()].flatMap((f) => f.computerDeviceId ? [f.computerDeviceId] : [])
+    const [presence, appStates, dials] = await Promise.all([getAgentPresenceMany(ids), getMachineAppStateMany(ids), readDeviceDials(dialDevices)])
     const statuses = await Promise.all(
       ids.map(async (machineId) => {
         const online = !!presence.get(machineId)
@@ -757,7 +761,9 @@ function relay(device: WebSocket, opts: RelayOpts): void {
         // an hour sees "Cursor open" immediately instead of waiting for the next transition.
         const app = online ? appStates.get(machineId) ?? null : null
         if (app) machineApp.set(machineId, app); else machineApp.delete(machineId)
-        return machineRow(machineId, online, { status: status === 'unknown' ? 'offline' as const : status })
+        const computer = wanted.get(machineId)!.computerDeviceId
+        const dial = computer !== null && (dials.get(computer) ?? 0) > 0
+        return machineRow(machineId, online, { status: status === 'unknown' ? 'offline' as const : status, dial })
       }),
     )
     if (gen === watchGen && !closed) sendMachines(statuses, true)

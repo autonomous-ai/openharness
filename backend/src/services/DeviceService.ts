@@ -1,4 +1,4 @@
-import { Prisma, type DeviceBinding } from '@prisma/client'
+import { Prisma, type DeviceBinding, type Machine } from '@prisma/client'
 import { prisma, machineAlive } from '../lib/prisma.js'
 import { sha256hex } from '../utils/crypto.js'
 import { logger } from '../utils/logger.js'
@@ -7,6 +7,8 @@ import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus } from '../li
 import { env } from '../config/env.js'
 import { AppError } from '../errors/index.js'
 import { HARNESS_CLI_CHIP } from '../lib/clientVersion.js'
+import { normalizeComputerId } from '../lib/deviceAuth.js'
+import { storedAutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 
 export interface DeviceView {
   deviceId: string
@@ -84,6 +86,13 @@ function toDeviceDetail(d: DeviceBinding, online: boolean): DeviceDetail {
  */
 export function computerDeviceId(userId: string, autonomousEnv: 'prod' | 'stag', computerId: string): string {
   return `cmp-${sha256hex(`${userId}:${autonomousEnv}:${computerId}`).slice(0, 24)}`
+}
+
+/** The device id of the computer a machine runs on, built from the machine's own owner, so another account's socket on
+ *  the same computer never counts as this one's; null for a machine with no computer. */
+export function machineComputerDeviceId(machine: Pick<Machine, 'userId' | 'autonomousEnv' | 'computerId'>): string | null {
+  const computerId = machine.computerId ? normalizeComputerId(machine.computerId) : null
+  return computerId ? computerDeviceId(machine.userId, storedAutonomousEnvironment(machine.autonomousEnv), computerId) : null
 }
 
 export const deviceService = {
@@ -166,7 +175,7 @@ export const deviceService = {
    *  Scoped to ONE Autonomous plane. The same person legitimately owns separate machines per environment,
    *  and showing them together would let a device select a machine its token cannot drive — the check
    *  `webWs` has always made and this plane could not, until it gained an authenticated env of its own. */
-  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag'): Promise<Array<{ machineId: string; name: string; authMode: 'self' | 'managed' | 'remote' | 'provider' | 'provider'; remote: boolean }>> {
+  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag'): Promise<Array<{ machineId: string; name: string; authMode: 'self' | 'managed' | 'remote' | 'provider' | 'provider'; remote: boolean; computerDeviceId: string | null }>> {
     const rows = await prisma.machine.findMany({
       where: { userId, ...(autonomousEnv ? { autonomousEnv } : {}), ...machineAlive },
       orderBy: { createdAt: 'asc' },
@@ -177,7 +186,10 @@ export const deviceService = {
       const authMode = r.authMode === 'managed' || r.authMode === 'remote' || r.authMode === 'provider' ? r.authMode : 'self'
       // `remote` here means "backed by the owner's own machine", which drives the device's
       // "Offline" badge. A provider machine is never offline in that sense, so it is NOT remote.
-      return { machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote' }
+      return {
+        machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote',
+        computerDeviceId: machineComputerDeviceId(r),
+      }
     })
   },
 
