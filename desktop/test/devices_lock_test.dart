@@ -341,6 +341,40 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
+    testWidgets(
+      'a registration that holds late sends the state, which is posted and '
+      'told again to a devices process that starts listening',
+      (tester) async {
+        // The Windows runner, while the session refuses its registration.
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async =>
+              throw PlatformException(code: 'not_heard', message: 'not yet'),
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final previous = appLog;
+        appLog = _RecordedLog();
+        addTearDown(() => appLog = previous);
+        final poster = FakePoster();
+        final app = await mount(tester, ChannelSessionLock(), poster);
+        expect(poster.posted, isEmpty, reason: 'nothing known at start');
+
+        // A retry holds: the runner sends the state it reads then.
+        await messenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('unlocked'),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        expect(poster.posted, [false]);
+
+        await status(tester, app, 'here', {'attached': true, 'notify': 'you'});
+        expect(poster.posted, [false, false]);
+      },
+    );
+
     test('asks the runner whether the session is locked now', () async {
       messenger.setMockMethodCallHandler(
         channel,

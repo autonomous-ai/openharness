@@ -248,6 +248,26 @@ void main() {
     }
   });
 
+  // Dart asked `state` once, at start, and heard `not_heard`: without the
+  // state sent when a retry holds, nothing would be posted until the next
+  // lock or unlock (devices_lock_test.dart posts what comes).
+  test('a registration that holds on a retry sends the state now', () {
+    final lock = runner('session_lock.cpp');
+    expect(lock, contains('if (registered_ && retries_ > 0)'));
+    expect(
+      lock,
+      contains(
+        'channel_->InvokeMethod(*locked ? "locked" : "unlocked", '
+        'nullptr)',
+      ),
+    );
+    expect(
+      'SessionLocked()'.allMatches(lock).length,
+      greaterThan(2),
+      reason: 'declared, read for `state`, and read for the late registration',
+    );
+  });
+
   // Microsoft documents WTSINFOEX_LEVEL1_W.SessionFlags as
   // WTS_SESSIONSTATE_LOCK 0x0, WTS_SESSIONSTATE_UNLOCK 0x1 and
   // WTS_SESSIONSTATE_UNKNOWN 0xFFFFFFFF. Read the other way round, a Pro's
