@@ -156,6 +156,10 @@ const WAIT_LINES: Record<string, string[]> = {
   resume: ['  This conversation has been inactive for 3 hours, so to continue, Claude has to re-read all 9 tokens.', '  ❯ Compact, then continue'],
   credits: ['  Opus now runs on usage credits. Switch models?', '    Continue with usage credits'],
   account: ["    Continue, and don't ask again for <account>", '    Change login'],
+  // Auto mode's classifier billing notice (#5640), read as `credits`: its title and its body's first line, never its
+  // footer, which is assumed.
+  auto_mode_billing: ['  Auto mode switched to its built-in safety check for this session',
+    '  You can keep working. The built-in check reviews actions before they run. It sends extra'],
 }
 
 describe("a waiting screen's words outside its live dialog (#5622)", () => {
@@ -213,16 +217,26 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
       expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
     })
 
-  // Two questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, read whole, its title, its rows
-  // and its footer; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with
-  // the rule over it, in each place that is not the live screen.
+  // The questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, auto mode's setup review and its
+  // default offer, each by its rows over its footer, the screen's last line; and the session goal proposal, titled by its
+  // own title over its row. Each is quoted here whole, with the rule over it, in each place that is not the live screen.
   const SETUP = [RULE, '  Set up iTerm2 split panes', '', '  To use native iTerm2 split panes for teammates, you need the it2 CLI tool.',
     '', '  ❯ Install it2 now   Uses pip to install the it2 CLI tool', '    Use tmux instead  Opens teammate panes in tmux',
     "    Cancel            Don't open teammates for now", '', '  ↑/↓ to navigate · enter to select · esc to cancel']
   const GOAL = [RULE, '  Claude proposes a goal', '', '  <condition>', '',
     '  Approving sets this as the session goal, like running /goal: after each turn a separate check', '',
     '  Claude continues with the current work while you decide.', '', '  ❯ 1. Set this goal', '', '  enter to confirm · esc to cancel']
-  const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL })
+  // Auto mode's setup review, both steps, and the offer to make auto mode the default (#5640): unnumbered rows, each
+  // screen's own footer.
+  const REVIEW = [RULE, '  Review proposed auto-mode setup', '', '  Environment', '    · - GitHub org: rig-fake-org', '',
+    '  ❯ Looks good — save it', '    Discard and exit', '', '  enter to confirm · esc to cancel']
+  const FLAGGED = [RULE, '  Review rules that skip checks', '', '   · Bash(rm -rf:*)', '', '  ❯ Remove them all',
+    '    Pick which to remove', '    Leave them', '', '  enter to confirm · esc to skip']
+  const OFFER = [RULE, '  Make auto mode your default permission mode?', '',
+    '  Auto mode lets Claude handle permission prompts automatically.', '', '  ❯ Yes, set auto mode as my default permission mode',
+    '    No, keep manual mode', '', '  enter to confirm · esc to decline']
+  const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL, 'auto mode setup review': REVIEW,
+    'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER })
   const nothingAsked = (capture: string) => {
     readsNothing(capture)
     expect(screen.inspect(capture).question).toBeNull()

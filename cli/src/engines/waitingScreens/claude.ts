@@ -265,19 +265,27 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'auto-mode-setup-review',
     since: '2.1.351',
     sources: ['need:8f5c567e', 'need:0c74d64a'],
-    outcome: { open: '#5640' },
+    outcome: {
+      read: 'question',
+      captures: [...sizes('auto-mode-setup-review', '2.1.351', SHAPES), ...sizes('auto-mode-setup-review-flagged', '2.1.351', SHAPES)],
+    },
   },
+  // Drawn at the launch; its footer turns to `Not answered yet` once a paste is dropped, captured at 100x30.
   {
     id: 'auto-mode-default-offer',
     since: '2.1.351',
     sources: ['need:5890aa6b'],
-    outcome: { open: '#5640' },
+    outcome: {
+      read: 'question',
+      captures: [...sizes('auto-mode-default-offer', '2.1.351', SHAPES), capture(`${ENG}/auto-mode-default-offer-paste-2.1.351-100x30.txt`, '2.1.351')],
+    },
   },
-  // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list.
+  // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list. Read as `credits`: continuing turns on
+  // usage credits, which `Stay in auto mode?` would not say.
   {
     id: 'auto-mode-billing-notice',
     since: '2.1.341',
     sources: ['need:5be4ad3a'],
-    outcome: { open: '#5640' },
+    outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
 ]

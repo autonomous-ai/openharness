@@ -1,11 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { composerState } from './composer.js'
 import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
 import type { QuestionRow } from '../facets/screen.js'
-import { rowKeys } from '../../lib/questionController.js'
+import { QuestionWatcher, rowKeys } from '../../lib/questionController.js'
+import type { RegisteredSession } from '../../lib/registry.js'
 import { questionControlStep } from '../worker/questionControlProtocol.js'
 import { screenReading } from '../worker/screenProtocol.js'
 
@@ -378,6 +379,172 @@ describe('the session goal proposal', () => {
     await createQuestionControl(async () => {}).apply(step, host)
     expect(keys).toEqual(['1'])
     expect(rowKeys('claude', step.row)).toEqual(['1'])
+  })
+})
+
+/** [capture] with its cursor moved from its first row to the row labelled [label], as the person's arrows move it. */
+const cursorOn = (capture: string, first: string, label: string) => capture.split('\n')
+  .map(line => stripVTControlCharacters(line).includes(first) ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
+
+/** The keys the worker's control and the core's own path send for [row], each checked against the protocol first. */
+const keysFor = async (row: QuestionRow) => {
+  const step = { kind: 'select' as const, row }
+  const keys: string[] = []
+  const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+  expect(questionControlStep(structuredClone(step))).toBe(true)
+  await createQuestionControl(async () => {}).apply(step, host)
+  expect(rowKeys('claude', row)).toEqual(keys)
+  return keys
+}
+
+/** What a reading asks, with the fields a question carries. */
+const asking = (capture: string) => {
+  const reading = screen.inspect(capture)
+  const view = reading.question?.kind === 'question' ? reading.question : null
+  return { dialog: reading.dialog, messageHold: reading.messageHold, teamHold: reading.teamHold, question: view?.question,
+    partial: view?.partial, permission: view?.permission, body: view?.dialog, typeRow: view?.typeRow, rows: view?.rows }
+}
+const walked = (...labels: string[]): QuestionRow[] =>
+  labels.map((label, index) => ({ number: String(index), label, checked: false, walk: 'down' }))
+const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
+  teamHold: 'team_waiting_user', question, partial: undefined, permission: undefined, body: undefined, typeRow: null, rows })
+
+/**
+ * Claude Code 2.1.351's auto mode setup review (#5640), real captures (__fixtures__/README.md): after `/auto-mode-setup`
+ * the scan's proposal replaces the prompt box in two steps, `Review proposed auto-mode setup` and, when the proposal
+ * removes allow rules, `Review rules that skip checks`. Each a question of Claude Code's own unnumbered rows, walked to
+ * with Down from the first, read only with the cursor there. Before, the `❯` row read as a draft, every message was held
+ * as a hidden prompt, or at 80 × 24 and 60 × 20 as a cut question with no rows, and nothing rang. The question is each
+ * step's own title, fixed, as a long proposal pushes it out of the pane; the body, the model's proposal or the person's
+ * allow rules, is never in the reading.
+ */
+describe('auto mode\'s setup review', () => {
+  const PROPOSAL = 'Review proposed auto-mode setup'
+  const FLAGGED = 'Review rules that skip checks'
+  const PROPOSAL_ROWS = walked('Looks good — save it', 'Discard and exit')
+  const FLAGGED_ROWS = walked('Remove them all', 'Pick which to remove', 'Leave them')
+  const REVIEWS: Array<[string, string, QuestionRow[]]> = [
+    ...['100x30', '80x24', '60x20'].map(size => [`auto-mode-setup-review-2.1.351-${size}.txt`, PROPOSAL, PROPOSAL_ROWS] as [string, string, QuestionRow[]]),
+    ...['100x30', '80x24', '60x20'].map(size => [`auto-mode-setup-review-flagged-2.1.351-${size}.txt`, FLAGGED, FLAGGED_ROWS] as [string, string, QuestionRow[]]),
+  ]
+
+  it('reads every setup review capture here', () => {
+    expect(REVIEWS.map(([name]) => name).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('auto-mode-setup-review-')).sort())
+  })
+
+  it.each(REVIEWS)('reads %s as the open question %s, its rows walked to, that holds every message', (name, title, rows) => {
+    expect(asking(own(name))).toEqual(walkedQuestion(title, rows))
+  })
+
+  it.each(REVIEWS)('reads %s with its title out of the pane as the same question', (name, title, rows) => {
+    const lines = own(name).split('\n')
+    const below = lines.slice(lines.findLastIndex(line => stripVTControlCharacters(line).trim() === title) + 1).join('\n')
+    expect(stripVTControlCharacters(below)).not.toContain(title)
+    expect(asking(below)).toEqual(walkedQuestion(title, rows))
+  })
+
+  it.each(REVIEWS)('reads none of %s\'s proposal or allow rules into the reading', (name) => {
+    expect(JSON.stringify(screen.inspect(own(name)))).not.toMatch(/rig-fake-org|npm test|rm -rf|Environment/)
+  })
+
+  it.each(REVIEWS)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 0, []], ['auto-mode-setup-review-2.1.351-100x30.txt', 1, ['Down']],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 0, []], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 1, ['Down']],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 2, ['Down', 'Down']],
+  ] as const)('answers %s\'s row %i through the protocol by walking Down to it from the first, then Enter', async (name, index, downs) => {
+    const view = screen.inspect(own(name)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])).toEqual([...downs, 'Enter'])
+  })
+
+  // The walk counts from the first row: with the cursor moved, an answer would land on another row, so the screen reads
+  // as it did before, asked of no one.
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 'Looks good', 'Discard and exit'],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Pick which to remove'],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Leave them'],
+  ])('reads %s with no question with the cursor moved from %s to %s', (name, first, label) => {
+    const moved = cursorOn(own(name), first, label)
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's offer to make auto mode the default permission mode (#5640), real captures
+ * (__fixtures__/README.md): drawn at the launch when the settings name another default mode, before the prompt box is
+ * ever drawn. A question of Claude Code's own unnumbered rows, walked to with Down from the first. Before, it held every
+ * message as a hidden prompt and nothing rang; and a message pasted into it is dropped, while a bare Enter answers Yes and
+ * writes the person's settings: read as a question, it holds every message until it is answered. Its No row names the
+ * current mode (`No, keep manual mode`, `No, keep plan mode`): read by its start, offered as `No, keep current mode`, the
+ * mode never in the reading.
+ */
+describe('the offer to make auto mode the default', () => {
+  const TITLE = 'Make auto mode your default permission mode?'
+  const YES = 'Yes, set auto mode as my default permission mode'
+  const ROWS = walked(YES, 'No, keep current mode')
+  const OFFERS = [...['100x30', '80x24', '60x20'].map(size => `auto-mode-default-offer-2.1.351-${size}.txt`),
+    'auto-mode-default-offer-paste-2.1.351-100x30.txt']
+
+  it('reads every default offer capture here', () => {
+    expect([...OFFERS].sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('auto-mode-default-offer-')).sort())
+  })
+
+  // The paste capture's footer is `Not answered yet · ↑/↓ to choose · esc to decline`, the others' `enter to confirm · esc
+  // to decline`.
+  it.each(OFFERS)('reads %s as an open question, its rows walked to, that holds every message', (name) => {
+    expect(asking(own(name))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it.each(['manual mode', 'accept edits', 'bypass permissions', 'plan mode'])('reads its No row naming %s as the same row, the mode never in the reading', (mode) => {
+    const capture = own('auto-mode-default-offer-2.1.351-100x30.txt').replace('No, keep manual mode', `No, keep ${mode}`)
+    expect(stripVTControlCharacters(capture)).toContain(`No, keep ${mode}`)
+    expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+    expect(JSON.stringify(screen.inspect(capture))).not.toContain(mode)
+  })
+
+  it.each(OFFERS)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  // Yes is Enter on the first row, where the screen opens its cursor; No is Down, then Enter, never a bare Enter.
+  it.each([[0, ['Enter']], [1, ['Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+    const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+  })
+
+  it('reads no question with the cursor on its No row', () => {
+    const moved = cursorOn(own('auto-mode-default-offer-2.1.351-100x30.txt'), YES, 'No, keep manual mode')
+    expect(stripVTControlCharacters(moved)).toContain('  ❯ No, keep manual mode')
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+
+  // Drawn at the launch, before any turn: the watch an attach opens reads it and rings it once, its title and rows offered.
+  it('rings once from the watch an attach opens', async () => {
+    vi.useFakeTimers()
+    try {
+      const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+      const onQuestion = vi.fn()
+      const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => own('auto-mode-default-offer-2.1.351-100x30.txt'),
+        hasDevice: () => true, onQuestion, readPane: (_session, capture) => {
+          const reading = screen.inspect(capture)
+          return { question: reading.question, dialog: reading.dialog }
+        } })
+      watcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(onQuestion).toHaveBeenCalledOnce()
+      expect(onQuestion.mock.calls[0][2]).toEqual([expect.objectContaining({ q: TITLE, options: [YES, 'No, keep current mode'], multi: false })])
+      watcher.stopAll()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
