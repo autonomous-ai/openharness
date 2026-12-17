@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { LaneOpened, LaneSeal, LaneSealed } from '../core/api.js'
 import { FAKE_COMPUTER_NAME } from '../__fixtures__/computerNameFake.js'
-import { DeviceLink, type DeviceFrame } from './deviceLink.js'
+import { DeviceLink, NOT_CONNECTED, type DeviceFrame } from './deviceLink.js'
 import { VERSION } from '../version.js'
 
 // A computer's name that is not its hostname, so the device-ws label shows which one it sends.
@@ -594,6 +594,41 @@ describe('the lane for the account\'s dials', () => {
       expect(await asked).toEqual(new Error('notice_post timed out'))
       expect(lines).toContain('device: notice_post timed out after 25000 ms')
     } finally { vi.useRealTimers() }
+  })
+
+  // A dial's attach syncs the other computers as its lane opens (cable/noticeSyncs.ts): failed at once, the sync waited a
+  // minute for its next try.
+  it('a request asked while the lane opens waits for it, and is answered', async () => {
+    const { server, seal, link } = await lane()
+    const opening = link.online()
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true })
+    let failed: Error | undefined
+    asked.catch((error: Error) => { failed = error })
+    await opening
+    await until('the request or its failure', () => failed !== undefined || seal.seal.mock.calls.some(([, frame]) => frame.type === 'notice_post'))
+    expect(failed).toBeUndefined()
+    const requestId = askedId(seal, LINKED, 'notice_post')
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, ok: true } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { n: 1 } } })
+    expect(await asked).toEqual({ requestId, ok: true })
+    expect(hellos(server)).toHaveLength(1)
+  })
+
+  it('a request whose lane does not open within its own time fails by name, having sent nothing', async () => {
+    // The token never comes, so the lane's dial never ends.
+    const { server, link, seal } = await lane({ auth: { accessToken: () => new Promise<string>(() => {}) } })
+    void link.online()
+    const started = Date.now()
+    const asked = await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 200 }).catch((error: Error) => error)
+    expect(asked).toEqual(new Error(NOT_CONNECTED))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.received).toEqual([])
+  })
+
+  it('a request with no lane open and none opening fails by name at once', async () => {
+    const { link } = await lane()
+    expect(await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true }).catch((error: Error) => error)).toEqual(new Error(NOT_CONNECTED))
   })
 })
 
