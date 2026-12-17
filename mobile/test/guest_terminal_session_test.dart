@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -292,5 +293,124 @@ void main() {
       reason: 'taken by the owner\'s other app, it waits for a person',
     );
     expect(s.status, TerminalSessionStatus.takenOver);
+  });
+
+  group('an upload through the carrying computer', () {
+    // The carrying computer passes the owner's progress on at most 9 a minute (#5592,
+    // `cli/src/sharing/remoteWindows.ts`). Each says every byte written so far, so the phone keeps
+    // more out ahead on a shared agent than on its own, and one progress carries the rest.
+
+    /// A session that controls its agent's terminal: a write guest's on another account's agent, or
+    /// the phone's own.
+    Future<(TerminalSession, String)> controlling({
+      bool guest = true,
+      bool disposeAtEnd = true,
+    }) async {
+      final s = session(guest: guest, disposeAtEnd: disposeAtEnd);
+      s.takeover = false;
+      await s.open();
+      final streamId = await ready(s);
+      await s.handleBinary(keyframe(streamId));
+      expect(s.acceptsInput, isTrue);
+      return (s, streamId);
+    }
+
+    List<int> chunksSent() => [
+      for (final frame in binaries)
+        if (frame.kind == TerminalBinaryKind.imagePaste) frame.seq,
+    ];
+
+    Future<void> answer(
+      TerminalSession s,
+      String streamId,
+      String type, [
+      Map<String, dynamic> payload = const {},
+    ]) async {
+      await s.handleFrame(type, {'streamId': streamId, ...payload});
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    for (final (label, guest, ahead) in [
+      ('a shared agent keeps 24 chunks out ahead', true, 24),
+      ('the phone\'s own agent keeps 4, as before', false, 4),
+    ]) {
+      test('$label, and one progress moves them all on', () async {
+        final (s, streamId) = await controlling(guest: guest);
+        final image = Uint8List(terminalUploadChunkBytes * 40 + 7);
+        final pasting = s.pasteImage(image);
+        await Future<void>.delayed(Duration.zero);
+        await answer(s, streamId, 'terminal_chunked_upload_begin_result', {
+          'accepted': true,
+        });
+        expect(chunksSent(), hasLength(ahead));
+
+        // One progress acknowledges every byte so far: the window moves on all of them.
+        await answer(s, streamId, 'terminal_chunked_upload_progress', {
+          'bytesWritten': terminalUploadChunkBytes * 20,
+          'totalBytes': image.length,
+        });
+        expect(chunksSent(), hasLength(min(20 + ahead, 41)));
+        expect(s.uploadProgress!.bytesWritten, terminalUploadChunkBytes * 20);
+
+        await answer(s, streamId, 'terminal_chunked_upload_progress', {
+          'bytesWritten': image.length,
+          'totalBytes': image.length,
+        });
+        expect(chunksSent(), [for (var seq = 0; seq < 41; seq++) seq]);
+        await answer(s, streamId, 'terminal_paste_image_result');
+        expect(await pasting, isTrue);
+        expect(sent('terminal_chunked_upload_cancel'), isEmpty);
+      });
+    }
+
+    test(
+      'ends on the paste\'s result, its last progress still held on the way',
+      () async {
+        final (s, streamId) = await controlling();
+        final image = Uint8List(terminalUploadChunkBytes * 24);
+        final pasting = s.pasteImage(image);
+        await Future<void>.delayed(Duration.zero);
+        await answer(s, streamId, 'terminal_chunked_upload_begin_result', {
+          'accepted': true,
+        });
+        expect(chunksSent(), hasLength(24));
+        await answer(s, streamId, 'terminal_paste_image_result');
+        expect(await pasting, isTrue);
+        expect(s.uploadProgress, isNull);
+        expect(sent('terminal_chunked_upload_cancel'), isEmpty);
+      },
+    );
+
+    test(
+      'still gives up after 30 s with no progress, here and on the owner',
+      () {
+        fakeAsync((async) {
+          late (TerminalSession, String) opened;
+          controlling(disposeAtEnd: false).then((value) => opened = value);
+          async.flushMicrotasks();
+          final (s, streamId) = opened;
+          final image = Uint8List(terminalUploadChunkBytes * 40);
+          bool? result;
+          s.pasteImage(image).then((value) => result = value);
+          async.flushMicrotasks();
+          s.handleFrame('terminal_chunked_upload_begin_result', {
+            'streamId': streamId,
+            'accepted': true,
+          });
+          async.flushMicrotasks();
+          expect(chunksSent(), hasLength(24));
+
+          async.elapse(const Duration(seconds: 29, milliseconds: 999));
+          expect(result, isNull);
+          async.elapse(const Duration(milliseconds: 1));
+          expect(result, isFalse);
+          expect(s.lastStalledUpload!.bytesWritten, 0);
+          expect(sent('terminal_chunked_upload_cancel'), [
+            {'streamId': streamId},
+          ]);
+          s.dispose();
+        });
+      },
+    );
   });
 }

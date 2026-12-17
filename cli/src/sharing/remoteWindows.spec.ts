@@ -11,6 +11,8 @@ import { wrapPayload } from '../lib/e2ee/core.js'
 import { sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { INPUT_PIECE_BYTES } from './input.js'
+import { RELAY_MESSAGES_PER_SECOND } from './relay.js'
 import { RemoteShareWindows, SHARED_WINDOW_OPEN, type RemoteAsker } from './remoteWindows.js'
 
 type Acquire = NonNullable<WindowRelay['acquireShare']>
@@ -23,7 +25,7 @@ const open = (requestId: unknown, machineId: unknown = 'om', shareId: unknown = 
   ({ type: 'shared_window_open', payload: { requestId, machineId, shareId } })
 /** The relay's own first frame, as relay.ts says a window opened and whether it types. */
 const connected = (readOnly: boolean) => ({ type: 'connected', payload: { machineId: 'om', e2ee: false, readOnly } })
-const spiedSession = () => ({ send: vi.fn(async () => {}), sendBinary: vi.fn(async () => {}), detach: vi.fn() })
+const spiedSession = () => ({ send: vi.fn(async () => {}), sendBinary: vi.fn(async (_frame: TerminalBinaryClear) => {}), detach: vi.fn() })
 const clear = (kind: TerminalBinaryKind, text: string): TerminalBinaryClear =>
   ({ kind, streamId: STREAM, seq: 1, bytes: Buffer.from(text), compressed: false })
 const terminalOpen = { type: 'terminal_open', payload: { requestId: 't', agentId: 'x', takeover: true, cols: 80, rows: 24, protocolVersion: 3 } }
@@ -544,39 +546,73 @@ describe("a window's share of this computer's backend link", () => {
 
   /** The owner's progress the app heard, each one's bytes written. */
   const heard = () => told.filter(([, type]) => type === 'terminal_chunked_upload_progress').map(([, , payload]) => payload.bytesWritten)
-  /** A window passes on one progress each 6,667 ms: 9 a minute, 1/64 of the link's 600. */
-  const EVERY = 6_667
+  /** A window passes on a progress at most each 3 s, but an upload's last; 5 at once, and one more each 15 s: never more
+   *  than 9 in any 60 s, 1/64 of the link's 600. */
+  const GAP = 3_000, REFILL = 15_000
 
-  it('a real 20 MiB upload goes through a window, its phone never waiting 30 s for a progress', async () => {
-    const { sink } = await opened('c1')
+  /** The chunks the phone keeps out ahead of the bytes the owner said it holds, on a shared window (mobile
+   *  terminal_binary.dart `terminalGuestUploadWindowBytes`). */
+  const PHONE_AHEAD = 24
+  /** The pieces this computer's Share relay lets wait before it refuses a window's input (relay.ts
+   *  `QUEUED_INPUT_MAX`): a chunk past them never reaches the owner. */
+  const RELAY_INPUT_WAITING_MAX = 256
+
+  /**
+   * A 20 MiB upload, the most the owner's daemon takes, as it really goes: the phone's chunks (mobile
+   * terminal_session.dart `_uploadBytes`), at most `PHONE_AHEAD` past the bytes it heard the owner holds; this computer's
+   * Share relay sending each in pieces of `INPUT_PIECE_BYTES`, one a message, 60 messages a second (relay.ts `pump`);
+   * and the owner answering each chunk a round trip after its last piece left, with every byte it holds. Its progress
+   * goes through the window, or, with no cap, straight to the phone.
+   */
+  async function upload20MiB(throughWindow: boolean) {
+    const window = throughWindow ? await opened('c1') : null
     told.length = 0
-    // The phone (mobile terminal_session.dart `_uploadBytes`): its chunks at most 4 ahead of the bytes the owner said it
-    // holds (`terminalUploadWindowBytes`), given up after 30 s with no progress (`uploadStallTimeout`). The owner
-    // answers each chunk a round trip later with every byte it holds. 20 MiB, the most the owner's daemon takes, is 80.
-    const total = 20 * MiB, chunks = total / CHUNK, ROUND_TRIP = 100
-    let sent = 0, acked = 0, lastHeard = 0, longest = 0
+    const total = 20 * MiB, chunks = total / CHUNK, ROUND_TRIP = 100, PIECE_MS = Math.ceil(1000 / RELAY_MESSAGES_PER_SECOND)
+    const block = Buffer.alloc(CHUNK, 120), start = Date.now()
+    let sent = 0, acked = 0, answered = 0, lastHeard = start, longest = 0, relayFree = start, mostWaiting = 0
+    const relayed = (frame: TerminalBinaryClear) => {
+      const now = Date.now(), pieces = Math.ceil(encodeTerminalLocal(frame)!.length / INPUT_PIECE_BYTES)
+      const leaves = Math.max(now, relayFree) + (pieces - 1) * PIECE_MS
+      relayFree = leaves + PIECE_MS
+      mostWaiting = Math.max(mostWaiting, (relayFree - now) / PIECE_MS)
+      setTimeout(() => {
+        const answer = progressOf(++answered * CHUNK, total)
+        if (window) window.sink.sendFrame(answer)
+        else told.push(['c1', answer.type, answer.payload])
+      }, leaves - now + ROUND_TRIP)
+    }
+    window?.session.sendBinary.mockImplementation(async (frame: TerminalBinaryClear) => { relayed(frame) })
     const send = async () => {
-      while (sent < chunks && sent - acked < 4) {
-        const index = sent++
-        await chunk(index)
-        setTimeout(() => sink.sendFrame(progressOf((index + 1) * CHUNK, total)), ROUND_TRIP)
+      while (sent < chunks && sent - acked < PHONE_AHEAD) {
+        const frame = { kind: TerminalBinaryKind.pasteFile, streamId: STREAM, seq: sent++, bytes: block, compressed: false }
+        if (window) await windows.binary('c1', frame)
+        else relayed(frame)
       }
     }
     await send()
     while (acked < chunks && vi.getTimerCount() > 0) {
       await vi.advanceTimersToNextTimerAsync()
-      const written = heard()
-      if (written.length === 0 || Number(written.at(-1)) / CHUNK === acked) continue
+      const written = Number(heard().at(-1) ?? 0)
+      if (written / CHUNK <= acked) continue
       longest = Math.max(longest, Date.now() - lastHeard)
       lastHeard = Date.now()
-      acked = Number(written.at(-1)) / CHUNK
+      acked = written / CHUNK
       await send()
     }
     expect(acked).toBe(chunks)
-    // One progress each 6,667 ms carries the phone 4 chunks on: the 80 in 21 of them, 133.5 s.
-    expect(heard()).toHaveLength(21)
-    expect(longest).toBe(EVERY)
-    expect(Date.now()).toBe(133_440)
+    return { took: Date.now() - start, longest, progress: heard().length, mostWaiting }
+  }
+
+  it('a real 20 MiB upload through a window takes as long as with no cap, its phone never waiting long for a progress', async () => {
+    // Paced one each 6,667 ms, a window's progress carried the phone's upload at 4 chunks a progress: 133 s for 20 MiB,
+    // where the relay's own pace takes 11 (#5592, the leader's ruling). The phone's window now moves on what one
+    // progress acknowledges, every byte so far, so a few a minute carry it at the relay's pace.
+    const uncapped = await upload20MiB(false)
+    const capped = await upload20MiB(true)
+    expect(uncapped).toEqual({ took: 10_963, longest: 219, progress: 80, mostWaiting: 192 })
+    expect(capped).toEqual({ took: 10_963, longest: 3_000, progress: 5, mostWaiting: 192 })
+    // The phone's chunks never fill the relay's queue: 64 pieces are left for what the person types meanwhile.
+    expect(capped.mostWaiting).toBeLessThanOrEqual(RELAY_INPUT_WAITING_MAX - 64)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -589,7 +625,7 @@ describe("a window's share of this computer's backend link", () => {
     // Each answers one of the app's chunks, held in place of the one before it.
     for (let index = 2; index <= 4; index++) expect(sink.sendFrame(progressOf(index * CHUNK, total))).toBe(false)
     expect(vi.getTimerCount()).toBe(1)
-    vi.advanceTimersByTime(EVERY - 1)
+    vi.advanceTimersByTime(GAP - 1)
     expect(heard()).toEqual([CHUNK])
     vi.advanceTimersByTime(1)
     expect(heard()).toEqual([CHUNK, 4 * CHUNK])
@@ -601,35 +637,67 @@ describe("a window's share of this computer's backend link", () => {
     expect(heard()).toEqual([CHUNK, 4 * CHUNK, 8 * CHUNK])
   })
 
+  it("an upload's last progress goes at once while the window has one to pass, and is never lost", async () => {
+    // The phone ends an upload on its last progress or its paste's result (mobile terminal_session.dart `_uploadBytes`):
+    // held 6.7 s, the last made every upload that long again.
+    const { sink } = await opened('c1')
+    told.length = 0
+    const total = 80 * CHUNK
+    for (let index = 0; index < 80; index++) await chunk(index)
+    expect(sink.sendFrame(progressOf(CHUNK, total))).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(sink.sendFrame(progressOf(2 * CHUNK, total))).toBe(false)
+    expect(sink.sendFrame(progressOf(total, total))).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(heard()).toEqual([CHUNK, total])
+
+    // With none left to pass, it is held until there is: 6 pass in the first 15 s, the next at 30 s.
+    vi.setSystemTime(120_000)
+    told.length = 0
+    for (let index = 0; index < 80; index++) await chunk(index)
+    for (let pass = 1; pass <= 6; pass++) {
+      expect(sink.sendFrame(progressOf(pass * CHUNK, total)), `pass ${pass}`).toBe(true)
+      vi.advanceTimersByTime(GAP)
+    }
+    expect(sink.sendFrame(progressOf(total, total))).toBe(false)
+    // The paste's result goes on meanwhile, and the last progress still follows it.
+    expect(sink.sendFrame({ type: 'terminal_paste_file_result', payload: { streamId: STREAM, path: '/p' } })).toBe(true)
+    vi.advanceTimersByTime(120_000 + 2 * REFILL - Date.now() - 1)
+    expect(heard()).toEqual([CHUNK, 2 * CHUNK, 3 * CHUNK, 4 * CHUNK, 5 * CHUNK, 6 * CHUNK])
+    vi.advanceTimersByTime(1)
+    expect(heard().at(-1)).toBe(total)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it("an upload's owed progress ends with it, whichever side ends it, and a late progress for it is dropped", async () => {
     // Chunks the owner never answered once piled up for the window's life, from uploads given up one after another, and
     // the owner could spend them at once (#5592 security recheck 2).
     const { sink } = await opened('c1')
     const total = 8 * CHUNK
-    const ends: Array<[end: () => unknown, after: number[]]> = [
-      // Its last progress, every byte written, and the owner's paste of it, the image's or the file's: the progress held
-      // still goes, as it may be the last, which the phone waits for.
-      [() => sink.sendFrame(progressOf(total, total)), [CHUNK, total]],
-      [() => sink.sendFrame({ type: 'terminal_paste_image_result', payload: { streamId: STREAM, outcome: 'clipboard' } }), [CHUNK, 2 * CHUNK]],
-      [() => sink.sendFrame({ type: 'terminal_paste_file_result', payload: { streamId: STREAM, path: '/p' } }), [CHUNK, 2 * CHUNK]],
+    const ends: Array<[end: () => unknown, after: number[], held: boolean]> = [
+      // Its last progress, every byte written, which goes at once in place of the one held, and the owner's paste of it,
+      // the image's or the file's: the progress held still goes, as it may be the last, which the phone waits for.
+      [() => sink.sendFrame(progressOf(total, total)), [CHUNK, total], false],
+      [() => sink.sendFrame({ type: 'terminal_paste_image_result', payload: { streamId: STREAM, outcome: 'clipboard' } }), [CHUNK, 2 * CHUNK], true],
+      [() => sink.sendFrame({ type: 'terminal_paste_file_result', payload: { streamId: STREAM, path: '/p' } }), [CHUNK, 2 * CHUNK], true],
       // An error that ends it (terminalStreamManager.ts), or its stream's close: the held progress goes nowhere.
-      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_CHUNKED_UPLOAD_INVALID' } }), [CHUNK]],
-      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_PASTE_IMAGE_FAILED' } }), [CHUNK]],
-      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_PASTE_FILE_FAILED' } }), [CHUNK]],
-      [() => sink.sendFrame({ type: 'terminal_closed', payload: { streamId: STREAM } }), [CHUNK]],
+      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_CHUNKED_UPLOAD_INVALID' } }), [CHUNK], false],
+      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_PASTE_IMAGE_FAILED' } }), [CHUNK], false],
+      [() => sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_PASTE_FILE_FAILED' } }), [CHUNK], false],
+      [() => sink.sendFrame({ type: 'terminal_closed', payload: { streamId: STREAM } }), [CHUNK], false],
       // The phone's cancel, its own or as it gives the upload up (mobile terminal_session.dart `_abandonUpload`), and its
       // next upload's begin, on the same stream, which a progress of this one would count bytes for.
-      [() => windows.frame('c1', { type: 'terminal_chunked_upload_cancel', payload: { streamId: STREAM } }), [CHUNK]],
-      [() => windows.frame('c1', { type: 'terminal_chunked_upload_begin', payload: { streamId: STREAM, totalBytes: total } }), [CHUNK]],
+      [() => windows.frame('c1', { type: 'terminal_chunked_upload_cancel', payload: { streamId: STREAM } }), [CHUNK], false],
+      [() => windows.frame('c1', { type: 'terminal_chunked_upload_begin', payload: { streamId: STREAM, totalBytes: total } }), [CHUNK], false],
     ]
-    for (const [index, [end, after]] of ends.entries()) {
+    for (const [index, [end, after, held]] of ends.entries()) {
       vi.advanceTimersByTime(60_000)
       told.length = 0
       for (let chunkIndex = 0; chunkIndex < 4; chunkIndex++) await chunk(chunkIndex)
       expect(sink.sendFrame(progressOf(CHUNK, total))).toBe(true)
       sink.sendFrame(progressOf(2 * CHUNK, total))
       await end()
-      expect(vi.getTimerCount(), `end ${index}`).toBe(after.length - 1)
+      expect(vi.getTimerCount(), `end ${index}`).toBe(held ? 1 : 0)
       sink.sendFrame(progressOf(3 * CHUNK, total))
       vi.advanceTimersByTime(60_000)
       expect(heard(), `end ${index}`).toEqual(after)
@@ -646,12 +714,12 @@ describe("a window's share of this computer's backend link", () => {
     await windows.frame('c1', { type: 'terminal_chunked_upload_cancel', payload: { streamId: other } })
     await windows.frame('c1', terminalOpen)
     expect(sink.sendFrame(progressOf(CHUNK, total))).toBe(true)
-    vi.advanceTimersByTime(EVERY)
+    vi.advanceTimersByTime(GAP)
     // A chunk of another stream is the phone's next upload: it uploads one at a time a pane, so this one is over.
     await chunk(0, other)
     expect(sink.sendFrame(progressOf(2 * CHUNK, total))).toBe(false)
     expect(sink.sendFrame(progressOf(CHUNK, total, other))).toBe(true)
-    vi.advanceTimersByTime(EVERY)
+    vi.advanceTimersByTime(GAP)
     expect(sink.sendFrame(progressOf(2 * CHUNK, total, other))).toBe(false)
     vi.advanceTimersByTime(60_000)
     expect(heard()).toEqual([CHUNK, CHUNK])
@@ -709,7 +777,7 @@ describe("a window's share of this computer's backend link", () => {
     const { sink } = await opened('c1')
     measured.length = 0
     for (let index = 0; index < 1_000; index++) await chunk(index)
-    const answered = (count: number) => passed(count, () => { vi.advanceTimersByTime(EVERY); return sink.sendFrame(progress) })
+    const answered = (count: number) => passed(count, () => { vi.advanceTimersByTime(REFILL); return sink.sendFrame(progress) })
     expect(answered(100)).toBe(80)
     // Its owner's answers spent them: the phone's next chunks are owed again, and the bound said once a window.
     for (let index = 0; index < 1_000; index++) await chunk(index)
@@ -717,12 +785,12 @@ describe("a window's share of this computer's backend link", () => {
     expect(measured).toEqual(['remote_window_owed_capped'])
   })
 
-  it("an owner's flood of upload progress passes one each 6,667 ms, its bytes counted in the link's progress budget", async () => {
+  it("an owner's flood of upload progress passes 9 in a minute, its bytes counted in the link's progress budget", async () => {
     const { sink } = await opened('c1')
     told.length = 0
     measured.length = 0
-    // A chunk of the phone's every 100 ms for a minute, each answered at once: 9 pass, the first at once and each other
-    // as it is due.
+    // A chunk of the phone's every 100 ms for a minute, each answered at once: 9 pass, the first at once, 5 in all each
+    // 3 s, then one each 15 s, the last as the minute ends.
     for (let at = 0; at < 60_000; at += 100) {
       await chunk(at)
       sink.sendFrame(progress)
@@ -730,14 +798,14 @@ describe("a window's share of this computer's backend link", () => {
     }
     expect(heard()).toHaveLength(9)
     // The link counts progress in a budget of its own, 64 MiB a minute: 1 MiB a window's minute. Padded, two pass. (The
-    // one held at the minute's end went at 60,003 ms, and began the window's next minute.)
+    // one held at the minute's end went at 60,000 ms, and began the window's next minute.)
     vi.advanceTimersByTime(120_000)
     told.length = 0
     for (let index = 0; index < 80; index++) await chunk(index)
     const large = { ...progress, payload: { ...progress.payload, text: 'x'.repeat(256 * 1024) } }
     for (let round = 0; round < 10; round++) {
       sink.sendFrame(large)
-      vi.advanceTimersByTime(EVERY)
+      vi.advanceTimersByTime(GAP)
     }
     expect(heard()).toHaveLength(2)
     expect(measured).toEqual(['remote_window_capped progress'])
@@ -821,10 +889,11 @@ describe("sixteen hostile windows against the link's own budgets", () => {
     })
     for (let index = 0; index < 16; index++) await hostile.open(`c${index}`, open(`r${index}`), owner)
 
-    // The owner's progress answers the upload's stream, which the other frames' closes and errors do not end.
+    // The owner's progress answers the upload's stream, which the other frames' closes and errors do not end, and each
+    // says every byte is written: an upload's last, which waits for no gap.
     const UPLOAD = '00000000-0000-4000-8000-000000000003'
-    const json = [...relay.TERMINAL_UP_TYPES].map((type) =>
-      ({ type, payload: type === 'terminal_chunked_upload_progress' ? { ...padded(size), streamId: UPLOAD } : padded(size) }))
+    const json = [...relay.TERMINAL_UP_TYPES].map((type) => ({ type, payload: type === 'terminal_chunked_upload_progress'
+      ? { ...padded(size), streamId: UPLOAD, bytesWritten: 1, totalBytes: 1 } : padded(size) }))
     json.push({ type: 'terminal_sync', payload: padded(size) }, { type: 'terminal_made_up', payload: padded(size) },
       { type: 'observer_share_changed', payload: padded(size) })
     const keyframeBytes = local(TerminalBinaryKind.keyframe, size), keyframeFrame = { type: 'terminal_keyframe', payload: padded(size) }
