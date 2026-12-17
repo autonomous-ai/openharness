@@ -162,7 +162,7 @@ void main() {
 
       expect(
         app.lastError,
-        'That tab holds 20 harnesses. Close one there to move this in.',
+        'That tab holds 128 harnesses. Close one there to move this in.',
       );
       expect(other.panes, contains(pane));
       expect(f.shows(_outside), isFalse);

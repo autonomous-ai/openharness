@@ -57,7 +57,7 @@ void main() {
   test(
     'every pane count offers distinct arrangements, not automatic aliases',
     () {
-      for (var count = 2; count <= AppNotifier.maxPanes; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         final seen = <String, PanePreset>{};
         final labels = <String>{};
         for (final preset in PanePreset.forCount(count)) {
@@ -89,7 +89,7 @@ void main() {
   test(
     'every offered arrangement fills the canvas with nonoverlapping panes',
     () {
-      for (var count = 2; count <= AppNotifier.maxPanes; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         for (final preset in PanePreset.forCount(count)) {
           final tiles = preset.tilesFor(count);
           final reason = '$count panes: ${preset.id}';

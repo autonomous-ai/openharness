@@ -1283,11 +1283,11 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   int get capacity {
-    if (placement == HarnessPlacement.newTab) return AppNotifier.maxPanes;
+    if (placement == HarnessPlacement.newTab) return app.harnessRoom(null);
     final target = app.swarms
         .where((swarm) => swarm.id == targetId)
         .firstOrNull;
-    return target == null ? 0 : AppNotifier.maxPanes - target.panes.length;
+    return target == null ? 0 : app.harnessRoom(target);
   }
 
   bool get canAccept => canSubmit(selected);
@@ -1388,7 +1388,7 @@ class SwarmSearchController extends ChangeNotifier {
                 swarm.id == targetId &&
                 !swarm.isUtility &&
                 !swarm.isOrchestrator &&
-                swarm.panes.length < AppNotifier.maxPanes,
+                !app.tabFull(swarm),
           )) &&
       (split == null || app.isPaneSplitCurrent(split!));
 
@@ -2555,7 +2555,7 @@ class SwarmSearchController extends ChangeNotifier {
                       swarm.id == targetId &&
                       !swarm.isUtility &&
                       !swarm.isOrchestrator &&
-                      swarm.panes.length < AppNotifier.maxPanes,
+                      !app.tabFull(swarm),
                 ))
       : !navigating &&
             history == null &&
@@ -2576,8 +2576,7 @@ class SwarmSearchController extends ChangeNotifier {
                               swarm.id == targetId &&
                               !swarm.isUtility &&
                               !swarm.isOrchestrator &&
-                              swarm.panes.length + _missingCount(row) <=
-                                  AppNotifier.maxPanes,
+                              _missingCount(row) <= app.harnessRoom(swarm),
                         )));
 
   SwarmSearchSelection? addHere() => adding || isGroupMode || isHelpMode

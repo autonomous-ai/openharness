@@ -693,11 +693,11 @@ class _AddHarnessesState extends State<_AddHarnesses> {
       // The pane goes into the shared tab as a person's add; that is what
       // sends share_add (once), and a refusal comes back here.
       SharedTabsFailure? refused;
-      // The desk keeps [deskMaxPanes] harnesses a tab; one more would exist
+      // A tab holds [deskMaxPanes] tiles; on the desk one more would exist
       // only here.
       final before = widget.app.swarms.where((s) => s.id == desk).firstOrNull;
       if (before != null &&
-          widget.app.deskTabFull(before) &&
+          widget.app.tabFull(before) &&
           !before.panes.any(
             (p) => p.machineId == h.machineId && p.agentId == h.agent.id,
           )) {
@@ -731,7 +731,7 @@ class _AddHarnessesState extends State<_AddHarnesses> {
           ) ??
           false;
       if (!landed) {
-        error = deskSwarm != null && widget.app.deskTabFull(deskSwarm)
+        error = deskSwarm != null && widget.app.tabFull(deskSwarm)
             ? _fullText
             : 'Couldn\'t add ${_plain(h.agent.name, 'the harness')} to the tab. Try again in a moment.';
         break;

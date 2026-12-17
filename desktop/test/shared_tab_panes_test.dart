@@ -543,7 +543,7 @@ void main() {
       await settleW(tester);
       expect(
         find.text(
-          'This tab already shows 20 harnesses. Close one, then try again.',
+          'This tab already shows 128 harnesses. Close one, then try again.',
         ),
         findsOneWidget,
       );
@@ -998,10 +998,36 @@ void main() {
       return (app, daemon);
     }
 
+    test('a person\'s harness past a full tab is refused in words, with no share_add', () async {
+      final (app, daemon) = await filled(deskMaxPanes);
+      await app.assignAgentToPane(
+        null,
+        'm',
+        extra,
+        swarmId: _deskTab,
+        focus: false,
+        intent: AttachIntent.person,
+      );
+      await _settle();
+      expect(
+        app.lastError,
+        'This tab holds 128 harnesses. Open another tab to add more.',
+      );
+      expect(daemon.named('share_add'), isEmpty);
+      expect(
+        app.swarms
+            .singleWhere((s) => s.id == _deskTab)
+            .panes
+            .where((p) => p.agentId != null),
+        hasLength(deskMaxPanes),
+      );
+    });
+
     test(
-      'a person\'s 21st harness is refused in words, with no share_add',
+      'tiles without a harness count: a full tab takes no harness beside them',
       () async {
-        final (app, daemon) = await filled(deskMaxPanes);
+        // One count bounds a tab, its tiles (#5612).
+        final (app, daemon) = await filled(deskMaxPanes - 3, empty: 3);
         await app.assignAgentToPane(
           null,
           'm',
@@ -1013,36 +1039,11 @@ void main() {
         await _settle();
         expect(
           app.lastError,
-          'This tab holds 20 harnesses. Close one, then try again.',
+          'This tab holds 128 harnesses. Open another tab to add more.',
         );
         expect(daemon.named('share_add'), isEmpty);
-        expect(
-          app.swarms
-              .singleWhere((s) => s.id == _deskTab)
-              .panes
-              .where((p) => p.agentId != null),
-          hasLength(20),
-        );
       },
     );
-
-    test('tiles without a harness do not count: the 20th harness lands beside them', () async {
-      final (app, daemon) = await filled(deskMaxPanes - 1, empty: 3);
-      await app.assignAgentToPane(
-        null,
-        'm',
-        extra,
-        swarmId: _deskTab,
-        focus: false,
-        intent: AttachIntent.person,
-      );
-      await _settle();
-      expect(app.lastError, isNull);
-      expect(
-        daemon.named('share_add').single['harness'],
-        containsPair('agentId', extra),
-      );
-    });
 
     test('a move into a full shared tab is refused like an add', () async {
       final (app, _) = await filled(deskMaxPanes);
@@ -1062,49 +1063,51 @@ void main() {
       );
       expect(
         app.lastError,
-        'That tab holds 20 harnesses. Close one there to move this in.',
+        'That tab holds 128 harnesses. Close one there to move this in.',
       );
     });
 
-    test('placement records a harness as seen only when its pane landed', () async {
-      final (app, daemon) = await filled(8);
-      // A tab at the window's own ceiling of tiles takes no new one, though it
-      // holds only 8 harnesses.
-      final tab = app.swarms.singleWhere((s) => s.id == _deskTab);
-      for (var i = 0; tab.panes.length < AppNotifier.maxPanes; i++) {
-        tab.panes.add(TerminalPane(id: 9000 + i, machineId: 'm'));
-      }
-      app.machineStates['ma']!.agents = [
-        for (final id in ['a1', 'a2'])
-          Agent(
-            id: id,
-            name: 'Harness $id',
-            engine: 'claude',
-            terminalAvailable: true,
-          ),
-      ];
-      daemon.shares = _shares(foreign: ['ma/a1', 'ma/a2']);
-      await app.sharedTabs.refresh();
-      await _settle();
-      expect(
-        tab.panes.any((p) => p.machineId == 'ma' && p.agentId == 'a2'),
-        isFalse,
-      );
-      // Nobody asked for it: no error either.
-      expect(app.lastError, isNull);
-      final store = app.deviceLibraryStorage!;
-      final placed =
-          jsonDecode((await store.read('shared_tabs.placed.bob'))!) as Map;
-      expect(placed[_tab], isNot(contains('ma\u0000a2')));
-      // Room again: it is placed now.
-      tab.panes.removeWhere((p) => p.agentId == null);
-      await app.sharedTabs.refresh();
-      await _settle();
-      expect(
-        tab.panes.any((p) => p.machineId == 'ma' && p.agentId == 'a2'),
-        isTrue,
-      );
-    });
+    test(
+      'placement records a harness as seen only when its pane landed',
+      () async {
+        final (app, daemon) = await filled(8);
+        // A full tab takes no new tile, though it holds only 8 harnesses.
+        final tab = app.swarms.singleWhere((s) => s.id == _deskTab);
+        for (var i = 0; tab.panes.length < deskMaxPanes; i++) {
+          tab.panes.add(TerminalPane(id: 9000 + i, machineId: 'm'));
+        }
+        app.machineStates['ma']!.agents = [
+          for (final id in ['a1', 'a2'])
+            Agent(
+              id: id,
+              name: 'Harness $id',
+              engine: 'claude',
+              terminalAvailable: true,
+            ),
+        ];
+        daemon.shares = _shares(foreign: ['ma/a1', 'ma/a2']);
+        await app.sharedTabs.refresh();
+        await _settle();
+        expect(
+          tab.panes.any((p) => p.machineId == 'ma' && p.agentId == 'a2'),
+          isFalse,
+        );
+        // Nobody asked for it: no error either.
+        expect(app.lastError, isNull);
+        final store = app.deviceLibraryStorage!;
+        final placed =
+            jsonDecode((await store.read('shared_tabs.placed.bob'))!) as Map;
+        expect(placed[_tab], isNot(contains('ma\u0000a2')));
+        // Room again: it is placed now.
+        tab.panes.removeWhere((p) => p.agentId == null);
+        await app.sharedTabs.refresh();
+        await _settle();
+        expect(
+          tab.panes.any((p) => p.machineId == 'ma' && p.agentId == 'a2'),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('chips', () {

@@ -31,7 +31,7 @@ Future<(AppNotifier, DeskApi, List<TerminalPane>)> _onDesk(
   MemoryStore? store,
 }) async {
   final api = DeskApi();
-  final app = createApp(store: store)..api = api;
+  final app = createApp(store: store, agents: deskMaxPanes)..api = api;
   addTearDown(app.dispose);
   final panes = _harnesses(app, count);
   await app.deskStartForTest();
@@ -419,10 +419,12 @@ void main() {
     );
   });
 
-  test('twenty harnesses and a viewer stay List here, and the desk gets 19 entries', () async {
-    final (app, api, _) = await _onDesk(deskMaxPanes);
+  test('past the counts it stores, a List tab stays List here, and the desk keeps its entries', () async {
+    // 127 harnesses and a viewer fill the tab; another window's 128th
+    // harness reaches it through the desk (#5612).
+    final (app, api, _) = await _onDesk(deskMaxPanes - 1);
     final tab = app.activeSwarm;
-    app.setPreset(deskMaxPanes, PanePreset.list);
+    app.setPreset(deskMaxPanes - 1, PanePreset.list);
     await _settle(app);
     api.batches.clear();
 
@@ -432,6 +434,20 @@ void main() {
         'agent': _agentFrame('a0', viewerUrl: 'http://127.0.0.1:4179/'),
       },
     });
+    await _settle(app);
+    expect(app.panes, hasLength(deskMaxPanes));
+    api.doc = DeskDoc(
+      revision: api.doc.revision + 1,
+      tabs: applyBackendDeskOps(api.doc.tabs, [
+        {
+          'op': 'pane.add',
+          'tabId': tab.id,
+          'machineId': 'm',
+          'agentId': 'a${deskMaxPanes - 1}',
+        },
+      ]),
+    );
+    await app.deskFetchForTest();
     await _settle(app);
 
     expect(app.panes, hasLength(deskMaxPanes + 1));

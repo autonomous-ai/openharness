@@ -17,12 +17,14 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
-/// The most harness panes the desk keeps in one tab, mirroring the backend's
-/// `DESK_MAX_PANES`; every cap this window applies to a desk tab reads it.
-/// A ceiling, not a target: how many fit is the window's call, since every
-/// terminal keeps its floor of 40 columns and 12 rows and the pane area
-/// scrolls past it. ⌘1–⌘9 select tabs, not panes, so the digits do not bound it.
-const int deskMaxPanes = 20;
+/// The one cap on a tab: the most panes it holds, signed in or out, mirroring
+/// the backend's `DESK_MAX_PANES` (the desk drops a `pane.add` past it) and
+/// the phone's `deskMaxPanes`. A tab counts its tiles, harnesses and viewers
+/// alike, so the desk's count of harnesses never binds first. A ceiling, not
+/// a target: every terminal keeps its floor of 40 columns and 12 rows and the
+/// pane area scrolls past it. ⌘1–⌘9 select tabs, not panes, so the digits do
+/// not bound it.
+const int deskMaxPanes = 128;
 
 /// The most tiles a tab lays out with the whole Layout palette or sizes by
 /// hand, mirroring the backend's `DESK_MAX_ARRANGED_TILES`. Past it a tab is

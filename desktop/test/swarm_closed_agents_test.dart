@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/swarm_navigation.dart';
@@ -203,7 +204,7 @@ void main() {
   );
 
   test('a full partial tab keeps its recovery until every view fits', () async {
-    final app = createApp();
+    final app = createApp(agents: deskMaxPanes + 1);
     addTearDown(app.dispose);
     await app.addAgentToSwarm('m', 'a0');
     await app.addAgentToSwarm('m', 'a1');
@@ -215,11 +216,11 @@ void main() {
     final swarmClosure = app.closedHistory.first.historyId;
     expect(app.reopenClosed(historyId: agentClosure), isTrue);
     final restored = app.activeSwarm;
-    for (var i = 3; i < AppNotifier.maxPanes + 1; i++) {
+    for (var i = 3; i < deskMaxPanes + 1; i++) {
       await app.addAgentToSwarm('m', 'a$i');
     }
     final before = restored.panes.toList();
-    expect(before, hasLength(AppNotifier.maxPanes - 1));
+    expect(before, hasLength(deskMaxPanes - 1));
     expect(app.canReopenClosed(swarmClosure), isFalse);
     expect(app.canReopenClosedSwarm, isFalse);
     app.reopenClosedSwarm(historyId: swarmClosure);
@@ -230,15 +231,15 @@ void main() {
     await app.closePane(restored.panes.last.id);
     expect(app.reopenClosed(historyId: swarmClosure), isTrue);
     expect(app.activeSwarm, same(restored));
-    expect(restored.panes, hasLength(AppNotifier.maxPanes));
+    expect(restored.panes, hasLength(deskMaxPanes));
     expect(
       restored.panes.map((pane) => pane.agentId).toSet(),
-      hasLength(AppNotifier.maxPanes),
+      hasLength(deskMaxPanes),
     );
-    expect(
-      restored.panes.skip(AppNotifier.maxPanes - 2).map((pane) => pane.agentId),
-      ['a1', 'a2'],
-    );
+    expect(restored.panes.skip(deskMaxPanes - 2).map((pane) => pane.agentId), [
+      'a1',
+      'a2',
+    ]);
     expect(app.closedHistory.single, isA<ClosedAgent>());
   });
 
@@ -266,13 +267,13 @@ void main() {
   test(
     'a full destination retains its closed agent until there is room',
     () async {
-      final app = createApp();
+      final app = createApp(agents: deskMaxPanes + 1);
       addTearDown(app.dispose);
       await app.addAgentToSwarm('m', 'a1');
       await app.addAgentToSwarm('m', 'a0');
       await app.closePane(app.focusedPaneId!);
       final id = app.closedHistory.single.historyId;
-      for (var i = 1; i <= AppNotifier.maxPanes; i++) {
+      for (var i = 1; i <= deskMaxPanes; i++) {
         await app.addAgentToSwarm('m', 'a$i');
       }
       expect(app.canReopenClosed(id), isFalse);
@@ -280,7 +281,7 @@ void main() {
       expect(app.closedHistory.single.historyId, id);
       await app.closePane(app.panes.first.id);
       expect(app.reopenClosed(historyId: id), isTrue);
-      expect(app.panes, hasLength(AppNotifier.maxPanes));
+      expect(app.panes, hasLength(deskMaxPanes));
       expect(app.focusedPane!.agentId, 'a0');
     },
   );
