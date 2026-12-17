@@ -104,19 +104,21 @@ describe('the Parakeet client', () => {
       call.write({ results: [final(' xin chào ')] })
       call.end()
     }
-    const audio = wavFile({ rate: 22_050, seconds: 2 })
+    // The longest clip the route lets through: 60 s at 16 kHz, 1.92 MB of PCM, goes up as 59 messages of 32 KB.
+    const audio = wavFile({ seconds: 60 })
+    const pcm = audio.subarray(44)
     expect(await local()(audio, 'vi')).toStrictEqual({ transcript: 'xin chào', outcome: 'text', ms: expect.any(Number) })
     expect(seen).toEqual([])
     expect(streamSeen).toHaveLength(1)
     const [config, ...chunks] = streamSeen[0]!.requests
     expect(config!.streaming_request).toBe('streaming_config')
     expect(config!.streaming_config!.interim_results).toBe(false)
-    expect(config!.streaming_config!.config).toMatchObject({ encoding: 'LINEAR_PCM', sample_rate_hertz: 22_050, language_code: 'vi-VN',
+    expect(config!.streaming_config!.config).toMatchObject({ encoding: 'LINEAR_PCM', sample_rate_hertz: 16_000, language_code: 'vi-VN',
       max_alternatives: 1, enable_automatic_punctuation: true, audio_channel_count: 1 })
     expect(chunks.map((chunk) => chunk.streaming_request)).toEqual(chunks.map(() => 'audio_content'))
-    expect(chunks.length).toBeGreaterThan(1)
+    expect(chunks).toHaveLength(Math.ceil(pcm.length / (32 * 1024)))
     for (const chunk of chunks) expect(chunk.audio_content!.length).toBeLessThanOrEqual(32 * 1024)
-    expect(Buffer.concat(chunks.map((chunk) => chunk.audio_content!))).toEqual(audio.subarray(44))
+    expect(Buffer.concat(chunks.map((chunk) => chunk.audio_content!))).toEqual(pcm)
     expect(streamSeen[0]!.metadata.get('function-id')).toEqual(['f3dff2bb-99f9-403d-a5f1-f574a757deb0'])
     expect(streamSeen[0]!.metadata.get('authorization')).toEqual(['Bearer test-nvidia-key'])
   })
@@ -170,6 +172,7 @@ describe('the Parakeet client', () => {
       call.end()
     }
     expect(await local()(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+    expect([seen.length, streamSeen.length]).toEqual([0, 2])
   })
 
   it('streaming: past its deadline is timeout, and the call is cancelled', async () => {
