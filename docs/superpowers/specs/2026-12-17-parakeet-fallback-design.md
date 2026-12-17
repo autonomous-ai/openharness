@@ -1,6 +1,7 @@
 # Parakeet as the fallback on an empty Deepgram answer (#5574)
 
-> Replaced (12-17, Diego, #5574 7801633787): the fallback is Whisper large-v3 through OpenRouter; see #5574 7801676039.
+> Replaced (12-17, Diego, #5574 7801633787 and 7802429220): the fallback is gpt-4o-transcribe through OpenRouter, sent the
+> clip's speech alone; see #5574 7801676039.
 
 ## Why
 
