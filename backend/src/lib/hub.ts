@@ -387,6 +387,10 @@ export function attachHubClient(
         else upSubs.set(machineId, unsub)
       })
       .catch(() => { /* logged in bus */ })
+  }
+  // A send-only client has no terminal, so it never subscribes to one; the first client after it that may have one does.
+  // A second subscribe while the first is in flight is dropped by the same check as above.
+  if (!opts.sendOnly && !terminalUpSubs.has(machineId)) {
     void subscribeTerminalUp(machineId, (packet) => deliverTerminalUpLocal(machineId, packet))
       .then((unsub) => {
         if (registry.clientsFor(machineId).length === 0 || terminalUpSubs.has(machineId)) unsub()
