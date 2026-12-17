@@ -26,6 +26,7 @@ import type { CodexRunEnd } from '../cable/hosts/codexQueue.js'
 import type { ClaudeAppSession } from '../cable/hosts/claudeAppStore.js'
 import type { CodexAppRead, CodexAppThread } from '../cable/hosts/codexAppThreads.js'
 import { CMUX_APP_BINARY, type CmuxClient, type CmuxInputState, type CmuxSession } from '../cable/hosts/cmuxCli.js'
+import type { DialogHostId } from '../cable/hosts/dialogLook.js'
 import { FOCUS_FAILS_MAX, FOCUS_POLL_MS } from '../cable/hosts/focusPoll.js'
 import { hcClientDeps, type HcClient, type HcPrompt, type HcSubscriber, type HcTerminal } from '../cable/hosts/hcClient.js'
 import { HcSource } from '../cable/hosts/hcSource.js'
@@ -43,6 +44,7 @@ import type { RexPane, RexReads } from '../cable/hosts/rex.js'
 import { FRESH_WITHIN_MS } from '../cable/hosts/outer.js'
 import { HostRegistry } from '../cable/hosts/registry.js'
 import { AppRings } from '../cable/hosts/select.js'
+import type { DialogHost } from '../cable/hosts/screenRead.js'
 import type { RunPs, TabTty } from '../cable/hosts/tabs.js'
 import { OUTER_EVERY_MS } from '../cable/hosts/tmux.js'
 import type { TabProcess } from '../cable/hosts/tabsType.js'
@@ -81,6 +83,7 @@ import { STOP_HOOK_GRACE_MS } from '../core/turns/turnHooks.js'
 import type { FleetEvent } from '../cable/machineFleet.js'
 import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
+import { CLAUDE_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
 import { externalReadFailed } from '../lib/sessionSearch/evidence.js'
 import { OpenSessions } from '../lib/sessionSearch/external.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
@@ -95,6 +98,7 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { FakeEye } from '../testing/fakeEye.js'
 import { fakePid } from '../testing/fakePid.js'
 import { herdrAppStatus } from '../testing/herdrAppStatus.js'
+import { RECORDED_HERDR } from '../testing/recordedHerdr.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
 import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
@@ -321,6 +325,8 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
+    /** No process list: a spec that has the dialog look read gives its own (DevicesDeps.dialogs). */
+    lastProcesses() { return null }
   },
   SessionRows: class {
     constructor(options: Record<string, unknown>) { readers.external = options }
@@ -841,7 +847,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -931,6 +937,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
       if (processGroups.held) await new Promise<void>((resolve) => { processGroups.land.push(resolve) })
       return processGroups.answer
     },
+    dialogs: over.dialogs,
   })
   const port = ports.devices as DevicesPort
   // Stopped once the spec ends, as the process stops them: a dial left attached on real timers keeps its 60 s scan, which
@@ -17219,6 +17226,335 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
         expect(calls('question')).toEqual([])
         expect(dialogs(counts)).toEqual({})
+      })
+    })
+
+    // A Claude Code or Codex in a person's own terminal, at a startup dialog no hook told of (#5624): the dialog look reads
+    // its pane after each open scan while a dial is attached. Its processes, terminals and panes are made up, and the hosts
+    // count every call; the screens are takeoverScreens.ts fixtures and herdr's recording, never a person's.
+    describe('a startup dialog outside a pane (#5624)', () => {
+      beforeEach(() => { vi.setSystemTime(NOON_UTC) })
+      const TRUST = 'Trust this folder?'
+      /** Words of the trust dialog's screen that its row's line does not have. */
+      const SCREEN_WORDS = 'Quick safety check'
+      const OPEN_SCAN_MS = 60_000
+      /** The makers of the terminals, each on none: tmux's server, kitty and WezTerm. */
+      const MAKERS: Record<DialogHostId, RunningProcess> = {
+        tmux: { pid: 10, ppid: 1, executable: 'tmux', args: 'tmux', generation: 'g10' },
+        kitty: { pid: 20, ppid: 1, executable: 'kitty', args: 'kitty', generation: 'g20' },
+        wezterm: { pid: 30, ppid: 1, executable: 'wezterm-gui', args: 'wezterm-gui', generation: 'g30' },
+      }
+      /** Claude Code [pid] right under [host]'s maker, on a terminal of its own. */
+      const claudeIn = (pid: number, host: DialogHostId): RunningProcess =>
+        ({ pid, ppid: MAKERS[host].pid, executable: 'claude', args: 'claude', generation: `g${pid}` })
+      /** The agent the look makes of Claude Code [pid]: its engine, pid and start. */
+      const outsideId = (pid: number) => observedAgentId('claude', `process:${pid}:g${pid}`)
+      /** The dialog counts alone. */
+      const dialogCounts = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_dialog_')))
+      /** The look's log lines, its rings' among them. */
+      const looked = () => logs.filter((line) => line.startsWith('[dialogs]'))
+      const LOOK = (found: number, read: number) => expect.stringMatching(new RegExp(`^\\[dialogs\\] look · ${found} found · ${read} read · \\d+ ms$`))
+
+      /**
+       * The look's reads as a spec gives them (DevicesDeps.dialogs): the processes the open scan listed, Claude Code [pids]
+       * in tmux among them, each process's terminal `pts/<pid>`, and the pane on each terminal, `%<pid>`, at the trust
+       * dialog. Every call is counted: each look's list, each terminal read and host listing by pid, each screen read and
+       * focus by pane. `add` puts one more Claude Code in.
+       */
+      const fakeReads = (...pids: number[]) => {
+        const table: RunningProcess[] = [...Object.values(MAKERS)]
+        const screens = new Map<string, string | null>()
+        const asked = { processes: 0, tty: [] as number[], panes: [] as number[], reads: [] as string[], focus: [] as string[] }
+        const add = (pid: number, host: DialogHostId = 'tmux'): void => {
+          table.push(claudeIn(pid, host))
+          screens.set(`%${pid}`, CLAUDE_TRUST_PROMPT)
+        }
+        for (const pid of pids) add(pid)
+        const host = (id: DialogHostId): DialogHost => ({
+          panes: async (found) => {
+            asked.panes.push(...found.map(({ pid }) => pid))
+            return new Map(found.map(({ pid }) => [pid, { adapter: id, id: `%${pid}` }]))
+          },
+          read: async ({ id }) => {
+            asked.reads.push(id)
+            return screens.get(id) ?? null
+          },
+          focus: async ({ id }) => {
+            asked.focus.push(id)
+            return true
+          },
+        })
+        const makers = new Set(Object.values(MAKERS).map(({ pid }) => pid))
+        const reads = {
+          processes: () => {
+            asked.processes++
+            return Promise.resolve(table)
+          },
+          tty: async (pid: number) => {
+            asked.tty.push(pid)
+            return makers.has(pid) ? undefined : `pts/${pid}`
+          },
+          hosts: { tmux: host('tmux'), wezterm: host('wezterm'), kitty: host('kitty') },
+        } satisfies DevicesDeps['dialogs']
+        return { add, asked, reads }
+      }
+
+      // The PO's first (2026-12-17): an agent a hook or the scan lists costs no read, at work or idle. The fourth process,
+      // which no list holds, shows the look ran.
+      it('a listed agent outside a pane gets 0 reads: one hooked and working, one hooked and idle, one found by the scan and idle', async () => {
+        const [WORKING, IDLE, SCANNED, UNLISTED] = [4242, 4343, 4444, 4545]
+        const { asked, reads } = fakeReads(WORKING, IDLE, SCANNED, UNLISTED)
+        const { port } = devices({ dialogs: reads })
+        port.observed(hook('turn-start'))
+        port.observed(hook('session-start', SESS_2))
+        readers.known.set('sess-3', 'terminal')
+        readers.owners.set('sess-3', { engine: 'claude', pid: SCANNED })
+        readers.rows.set('sess-3', { cwd: '/work/web', transcriptPath: null })
+        readers.working.set('sess-3', false)
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(asked.reads).toEqual([`%${UNLISTED}`]))
+          // Listed before the look: two by their hooks, one by the attach's scan, which the look follows.
+          expect((await host().listAgentSnapshot()).agents.map(({ id }) => id).sort())
+            .toEqual([ID, ID_2, observedAgentId('claude', 'sess-3')].sort())
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(asked.reads).toEqual([`%${UNLISTED}`, `%${UNLISTED}`]))
+          expect(asked.processes).toBe(2)
+          expect(asked.tty).toEqual([UNLISTED, MAKERS.tmux.pid])
+          expect(asked.panes).toEqual([UNLISTED, UNLISTED])
+          expect(rows().map(({ agentId }) => agentId)).toEqual([outsideId(UNLISTED)])
+        })
+      })
+
+      it('an unhooked Claude Code at its trust dialog in tmux rings Needs you: its line, in tmux, Claude Code\'s, counted once, logged by its kind alone', async () => {
+        const { add, asked, reads } = fakeReads()
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await eventually(() => expect(asked.processes).toBe(1))
+          // It comes after the dial: one there before the dial came is a row with no ring, as a pane's dialog is.
+          add(4545)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(DIALOG_ROW_ID),
+            agentId: outsideId(4545), engine: 'claude', kind: 'pane', act: '', text: TRUST, where: 'tmux' })]))
+          await eventually(() => expect(rang(needs)).toEqual([`${rows()[0].id} take`]))
+          expect(framed(needs, 'question')).toEqual([])
+          expect(JSON.stringify(needs.heard)).not.toContain(SCREEN_WORDS)
+        })
+        expect(dialogCounts(await counted(port))).toEqual({ dial_needs_dialog_trust: 1 })
+        // Fixed words, the kind and the counts: no pid, terminal, pane, agent id or word of the screen.
+        expect(looked()).toEqual(['[dialogs] trust · rang', LOOK(1, 1), '[dialogs] closed · dial'])
+        expect(logs.join('\n')).not.toContain(SCREEN_WORDS)
+      })
+
+      it('the same dialog again is the row already held: no second ring, no second count', async () => {
+        const { add, asked, reads } = fakeReads()
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await eventually(() => expect(asked.processes).toBe(1))
+          add(4545)
+          for (let look = 1; look <= 3; look++) {
+            await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+            await eventually(() => expect(asked.reads).toHaveLength(look))
+          }
+          expect(rows()).toHaveLength(1)
+          expect(rang(needs)).toHaveLength(1)
+        })
+        expect(dialogCounts(await counted(port))).toEqual({ dial_needs_dialog_trust: 1 })
+        expect(looked().filter((line) => line.startsWith('[dialogs] trust'))).toEqual(['[dialogs] trust · rang'])
+      })
+
+      // Through the noted copy of tmux's adapter the dial's own taps go through: the pane's process checked against the
+      // agent's, then the person's client switched to it.
+      it('a tap on its row opens its tmux pane through tmux, counted as a tap that opened, never answered on the dial', async () => {
+        // The person's tmux: the pane on the agent's terminal, its screen, its process, and one client of the person's.
+        const run = async (file: string, args: string[], timeoutMs: number) => {
+          orcaRuns.push([file, args, timeoutMs])
+          const stdout = args[0] === 'list-panes' ? '%3|/dev/pts/4545|4545|work|\n'
+            : args[0] === 'capture-pane' ? CLAUDE_TRUST_PROMPT
+              : args[0] === 'display-message' ? '4545|work|\n'
+                : args[0] === 'list-clients' ? '1794700050|4300|/dev/pts/2||work\n' : ''
+          return { code: 0, stdout }
+        }
+        readers.processes.mockResolvedValue([{ pid: 4545, ppid: 10, executable: 'claude' }, { pid: 10, ppid: 1, executable: 'tmux' }])
+        const { add, asked, reads } = fakeReads()
+        const { port } = devices({ orca: { ...orca, run }, dialogs: { processes: reads.processes, tty: reads.tty } })
+        port.swarms(null)
+        const tmuxRuns = () => orcaRuns.filter(([file]) => file === 'tmux').map(([, args, ms]) => [args.join(' '), ms])
+        await plugged([NEEDS], async ([needs]) => {
+          await eventually(() => expect(asked.processes).toBe(1))
+          add(4545)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: outsideId(4545), text: TRUST, where: 'tmux' })]))
+          expect(tmuxRuns()).toEqual([[expect.stringMatching(/^list-panes -a -F /), 10_000], ['capture-pane -p -e -J -t %3', 2_000]])
+          needs.say({ t: 'agent.open', agentId: outsideId(4545), id: rows()[0].id })
+          await eventually(() => expect(tmuxRuns().map(([args]) => args)).toContain('switch-client -c /dev/pts/2 -t %3'))
+        })
+        const counts = await counted(port)
+        expect(counts).toMatchObject({ dial_open_ok: 1, dial_needs_dialog_trust: 1 })
+        expect(Object.keys(counts).filter((name) => /^dial_(wait|value)_/.test(name))).toEqual([])
+      })
+
+      it('its first hook closes its row at once, and it is read no more', async () => {
+        const { asked, reads } = fakeReads(4242)
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: outsideId(4242), text: TRUST })]))
+          port.observed(hook('session-start'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(asked.processes).toBe(2))
+          expect(asked.reads).toEqual(['%4242'])
+        })
+        expect(looked()).toContain('[dialogs] closed · listed')
+      })
+
+      it('the last dial going closes every dialog row, and no look runs with no dial', async () => {
+        const { asked, reads } = fakeReads(4242, 4343)
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(rows()).toHaveLength(2))
+          void seen.host.watching!(false)
+          expect(rows()).toEqual([])
+          expect(looked().filter((line) => line.startsWith('[dialogs] closed'))).toEqual(['[dialogs] closed · dial', '[dialogs] closed · dial'])
+          await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+          expect(asked.processes).toBe(1)
+          // A scan the dial went during looks at nothing after it.
+          let land = (): void => {}
+          readers.ownersHeld = new Promise((resolve) => { land = resolve })
+          void seen.host.watching!(true)
+          await eventually(() => expect(readers.scans).toBe(2))
+          void seen.host.watching!(false)
+          land()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(asked.processes).toBe(1)
+        })
+      })
+
+      it('a dial that does not say needs is asked no question for it, and nothing is counted', async () => {
+        const { add, asked, reads } = fakeReads()
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([ROUND], async ([round]) => {
+          await eventually(() => expect(asked.processes).toBe(1))
+          add(4545)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: outsideId(4545), text: TRUST })]))
+          expect([framed(round, 'question'), framed(round, 'needs')]).toEqual([[], []])
+        })
+        expect(calls('question')).toEqual([])
+        expect(dialogCounts(await counted(port))).toEqual({})
+      })
+
+      // Windows' open scan learns no terminal (scannedApp.ts scanLearnsApps), and the observed agents' switch turns the
+      // whole outside view off.
+      it.each([['off', 'linux'], ['on', 'win32']] as const)('with the observed agents %s, on %s, nothing is read', async (observed, platform) => {
+        const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
+        switched.HARNESS_DEVICE_OBSERVED = observed === 'on'
+        onTestFinished(() => { switched.HARNESS_DEVICE_OBSERVED = true })
+        const { asked, reads } = fakeReads(4242)
+        devices({ orca: { ...orca, platform }, dialogs: reads })
+        void seen.host.watching!(true)
+        await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+        // The scan ran where the observed agents are on.
+        expect(readers.scans).toBe(observed === 'on' ? 3 : 0)
+        expect(asked).toEqual({ processes: 0, tty: [], panes: [], reads: [], focus: [] })
+      })
+
+      it('the dial\'s greeting never waits for the look', async () => {
+        const { asked, reads } = fakeReads(4242)
+        // A screen read that never ends: the attach's reads, which the greeting waits for, end all the same.
+        reads.hosts.tmux.read = ({ id }) => {
+          asked.reads.push(id)
+          return new Promise(() => {})
+        }
+        devices({ dialogs: reads })
+        let greeted = false
+        void Promise.resolve(seen.host.watching!(true)).then(() => { greeted = true })
+        await eventually(() => expect(asked.reads).toEqual(['%4242']))
+        await eventually(() => expect(greeted).toBe(true))
+      })
+
+      it('a throw in the look stops neither the scan nor the dial', async () => {
+        const { asked, reads } = fakeReads(4242)
+        const { port } = devices({ dialogs: reads, faults: ['fleet', 'dialogs'] })
+        readers.known.set('sess-9', 'terminal')
+        readers.owners.set('sess-9', { engine: 'codex', pid: 77 })
+        readers.rows.set('sess-9', { cwd: '/work/web', transcriptPath: null })
+        readers.working.set('sess-9', false)
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(async () => expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).toEqual([observedAgentId('codex', 'sess-9')]))
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          expect(readers.scans).toBe(2)
+        })
+        expect(asked.processes).toBe(0)
+        expect(logs).toContain('[devices] dialogs failed · Error')
+      })
+
+      // dialogLook.ts ends a look at a host's throw: the devices take it as that host's failure alone, and drop its error,
+      // which may hold the screen's words.
+      it('a host that throws costs the other hosts nothing: what it lists or reads is not read, and a tap it throws on did not open', async () => {
+        const { add, asked, reads } = fakeReads()
+        const fail = async (): Promise<never> => { throw new Error(SCREEN_WORDS) }
+        reads.hosts.tmux.panes = fail
+        reads.hosts.wezterm.read = fail
+        reads.hosts.kitty.focus = fail
+        add(4242)
+        add(3001, 'wezterm')
+        add(2001, 'kitty')
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(rows().map(({ agentId }) => agentId)).toEqual([outsideId(2001)]))
+          expect(openedLine(await host().openAgent(outsideId(2001), undefined, rows()[0].id))).toBe('kitty did not open it.')
+        })
+        expect(asked.reads).toEqual(['%2001'])
+        expect(looked()).toEqual(expect.arrayContaining(['[dialogs] tmux · not read', '[dialogs] wezterm · not read']))
+        expect(logs.join('\n')).not.toContain(SCREEN_WORDS)
+      })
+
+      it('a herdr agent with no session at its trust dialog rings under herdr\'s id, read through herdr\'s pane.read; one working, one with a session and one of another engine are not read', async () => {
+        const subs: HerdrSubscriber[] = []
+        const asked: unknown[][] = []
+        const recorded = (JSON.parse(RECORDED_HERDR.paneRead.answer) as { result: Record<string, unknown> }).result
+        const client: HerdrClient = {
+          ...herdr,
+          request: async (method, params) => {
+            asked.push([method, params])
+            if (method === 'agent.list') {
+              return { ok: true, result: { type: 'agent_list', agents: [
+                { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/api' },
+                { pane_id: 'w1:p2', agent: 'claude', agent_status: 'working', cwd: '/work/web' },
+                { pane_id: 'w1:p3', agent: 'claude', agent_status: 'idle', cwd: '/work/app', agent_session: { kind: 'id', agent: 'claude', value: 'sess-h' } },
+                { pane_id: 'w1:p4', agent: 'opencode', agent_status: 'idle', cwd: '/work/docs' },
+              ] } }
+            }
+            return method === 'pane.read' ? { ok: true, result: recorded } : { ok: false, fault: 'no_socket' }
+          },
+          subscribe: (_entries, to) => {
+            subs.push(to)
+            return { close: () => {} }
+          },
+          socketStamp: () => '1:1',
+        }
+        // No process list but herdr's own: the look runs, and herdr's agents are its only candidates.
+        const { port } = devices({ herdr: client, dialogs: { processes: () => Promise.resolve([]) } })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          subs[0].started()
+          await eventually(async () => expect((await host().listAgentSnapshot()).agents).toHaveLength(4))
+          const listed = (await host().listAgentSnapshot()).agents.map(({ id }) => id)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ text: TRUST, engine: 'claude', where: 'herdr' })]))
+          expect(listed).toContain(rows()[0].agentId)
+        })
+        expect(asked.filter(([method]) => method === 'pane.read')).toEqual([['pane.read', { pane_id: 'w1:p1', source: 'visible' }]])
       })
     })
 
