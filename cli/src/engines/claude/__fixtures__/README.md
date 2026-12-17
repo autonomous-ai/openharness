@@ -38,6 +38,9 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there | — | `teammate-setup-2.1.351-*` |
 | A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a question | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
 | Session goal proposal (`Claude proposes a goal`, `Claude proposes replacing the goal`) | question, its text the screen's title as its row names it, also with the title out of the pane, never a line of its body | — | `session-goal-proposal-2.1.351-from-source.txt`; the replace form has none |
+| Auto mode setup review (`Review proposed auto-mode setup`, then `Review rules that skip checks`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there; its text the step's own title, also with the title out of the pane, never a line of its body | — | `auto-mode-setup-review-2.1.351-*`, `auto-mode-setup-review-flagged-2.1.351-*` |
+| Auto mode default offer (`Make auto mode your default permission mode?`) | question, walked to as the setup review is; its No row offered as `No, keep current mode` | — | `auto-mode-default-offer-2.1.351-*`, `auto-mode-default-offer-paste-2.1.351-100x30.txt` |
+| Auto mode billing notice (`Auto mode switched to its built-in safety check for this session`) | `credits` | `Use usage credits?` | `auto-mode-billing-notice-2.1.351-from-source.txt` |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
@@ -70,6 +73,22 @@ reading carries no body, and a body line is never its title. It rings as soon as
 is drawn: while the turn goes on (`Claude continues with the current work while you decide.`) and after it has ended,
 when nothing moves until it is answered, as the dialog holds the prompt box either way. Read only with its footer the
 screen's last line.
+
+**Auto mode setup review.** After `/auto-mode-setup` the scan's proposal replaces the prompt box: `Looks good — save it`
+saves the model's drafted proposal into the person's settings. When the proposal removes allow rules a second step
+follows: `Remove them all` deletes them from the person's user settings, and `Pick which to remove` opens a pick of the
+rules that no capture shows and nothing reads. The dial offers the rows without the body, as it offers a permission's.
+Each step's title is fixed, so a proposal taller than the pane still rings.
+
+**Auto mode default offer.** Drawn at the launch, before the prompt box, when the settings name another default mode.
+A pasted message is dropped by it, and a bare Enter answers Yes, which writes the person's settings: read as a
+question, it holds every message until it is answered, and No is Down then Enter. Its No row names the current mode
+from Claude Code's own four (`manual mode`, `accept edits`, `bypass permissions`, `plan mode`); the reader matches it
+by its start and never carries the mode.
+
+**Auto mode billing notice.** Drawn mid-turn when auto mode's safety check falls back to the billed built-in one; Enter
+goes on in auto mode and turns on usage credits. Read as `credits`, by its title and its body's first line, never its
+footer, which is assumed.
 
 ## Question dialogs (#4872)
 
@@ -221,14 +240,19 @@ spaces in, `❯` on the first row, `enter to confirm · esc to cancel` under it)
 
 Source: the same 2.1.351 binary as [#5622's captures](#claude-code-21351-captures-5622), run from a scratch copy in a
 throwaway home, a private tmux server and the local stub of the Messages API, as those were. Format: `tmux capture-pane
--p -e -J -S -100`, SGR kept. Nothing was answered. Redactions: the teammate's throwaway team name is written
-`session-xxxxxxxx`; the captures show `~/work` and the reserved host `example.invalid`.
+-p -e -J -S -100`, SGR kept. Nothing was answered but the setup review's first step, to reach its second. Redactions:
+the teammate's throwaway team name is written `session-xxxxxxxx`; the captures show `~/work`, the reserved host
+`example.invalid` and the fake GitHub org `rig-fake-org`.
 
 | File | Columns × rows | Shows | Reached by |
 |---|---|---|---|
 | teammate-setup-2.1.351-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | `Set up iTerm2 split panes` in the lead's pane, under `Agent(Open a teammate)` at `Initializing…`; at 60 × 20, 25 lines (5 above the pane), the body wraps and the rows do not | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, teammate mode `auto` (`--teammate-mode auto`; only `auto` was tried), iTerm2's variables with a fake session id, no `it2`, no `TMUX`, and a fake `tmux` on `PATH` that answers only `-V`, so no tmux server was reached; the lead's scripted Agent call names a teammate. The default mode runs the teammate in process and draws nothing, as auto mode does with no `tmux`. Left with Esc |
 | teammate-network-host-2.1.351-100x30.txt | 100 × 30 | the teammate's pane: its `curl` still `Running…`, and `Waiting for team lead approval` over its ready `@worker` composer | agent teams on in the rig's own tmux server, `teammateMode: "tmux"`, the sandbox on with `autoAllowBashIfSandboxed: false`, manual mode, an allow rule for the scripted `curl -sS -m 5 https://example.invalid/`; the lead starts a teammate `worker` that runs it. Split at 100 columns from a 143-column window |
 | teammate-network-host-lead-2.1.351-100x30.txt | 100 × 30 | the lead's pane at the same moment: `Network request outside of sandbox · from the worker agent`, `Do you want to allow this connection?`; its scrollback keeps the lead's first render at the window's 334 columns, from before the split | the same run, the lead's pane 100 columns in a 334-column window |
+| auto-mode-setup-review-2.1.351-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | `Review proposed auto-mode setup` (88134870): the drafted environment, carve-outs, blocks and notes, the rows `Looks good — save it` and `Discard and exit`, `enter to confirm · esc to cancel`; at 80 × 24 and 60 × 20 `↑ 2 more lines` and `↑ 7 more lines` over the footer | user settings allowing `Bash`, `Bash(rm -rf:*)`, `Bash(git push:*)`, `Bash(npm test:*)` and `Read`; a git repo in `work/` with a fake `rig-fake-org` origin; Esc on the fullscreen offer, `/auto-mode-setup`, shell history off, Continue; the stub answers the scan's proposal request with a fixed six-key proposal that removes `Bash(rm -rf:*)`. Left with Esc |
+| auto-mode-setup-review-flagged-2.1.351-{100x30,80x24,60x20}.txt | the same | `Review rules that skip checks` (88134185): the user settings' `Bash(rm -rf:*)`, the rows `Remove them all`, `Pick which to remove` and `Leave them`, `enter to confirm · esc to skip`; at 100 × 30 the banner is drawn twice, a redraw no spec reads | the same run, after `Looks good — save it`, which wrote only the throwaway home's settings. Left with Esc |
+| auto-mode-default-offer-2.1.351-{100x30,80x24,60x20}.txt | the same | `Make auto mode your default permission mode?` (88118469), its body, the rows `Yes, set auto mode as my default permission mode` (88118513) and `No, keep manual mode`, `enter to confirm · esc to decline` | a first start in a throwaway home, Ctrl-C, `{"permissions":{"defaultMode":"default"}}` in its `settings.json`, the pane respawned and captured before any key |
+| auto-mode-default-offer-paste-2.1.351-100x30.txt | 100 × 30 | the same, its footer `Not answered yet · ↑/↓ to choose · esc to decline`; the pasted text is drawn nowhere | the same, then `hi Q:hello` pasted with `paste-buffer -p` |
 
 ## From source (#5640)
 
@@ -239,3 +263,4 @@ bytes, never run. Each string's place is its byte offset in that binary:
 |---|---|
 | binary-runs-2.1.351.txt | Not a screen: slices of the binary's printable runs that `waitingScreens/claudeWaitLines.spec.ts` reads, one a line as `<offset> <text>`, about 120 bytes either side of each wait line it pins, the two prose runs it reads as none (79989476, 81942708) and a run where each glued line's last word stands alone. Its wait lines: `Teammate setup needs your input` (81943670), `choose: install the iTerm2 integration or use tmux` (81943596), `Claude proposed a session goal` (81942779), `Claude wants to use your computer` (81947484), `choose: allow or deny the computer-use action` (81947517), `Waiting for leader to approve network access to` (81995864), `Your cloud session needs an answer before it can start` (81947283), `Auto mode setup is ready for review` (81947196), `Auto mode setup flagged some permission rules for review` (81942350), `choose: make auto mode the default permission mode` (81944281), `Auto mode has a classifier billing notice to acknowledge` (81947428), `A message from another session needs your approval` (81944201), `A hook run for this remote session requires confirmation` (81943473), `choose: run ultraplan in the cloud` (81942494), `choose: turn computer use on, turn it off, or not now` (81942528), `choose: turn on Remote Control and send, or not now` (81184502). The hook's slice drops its run's last byte, a space |
 | session-goal-proposal-2.1.351-from-source.txt | `Claude proposes a goal` (88141181), the body `Approving sets this as the session goal, like running /goal: after each turn a separate check decides whether the condition is met, and Claude keeps working until it is.` (88141012) and `Claude continues with the current work while you decide.` (88141564), its one row `Set this goal` (88141620); the model's condition is written `<condition>`. Assumed, not seen: the layout (#5622's above), the body's order, the row's number (drawn unnumbered, nothing reads it), the footer, and nothing drawn under the footer (the reader reads it only as the screen's last line). Not drawn: the after-turn line `Claude has finished its current work — approving starts it working again, toward this goal` (UTF-16, 88141384), `dismiss without setting it` (88141203). The replace form, `Claude proposes replacing the goal` (88141350), `Replace the goal` (88141229), `Current goal:` (88141266) and `dismiss this proposal` (88141245), has no fixture: the reader's spec draws it inline |
+| auto-mode-billing-notice-2.1.351-from-source.txt | `Auto mode switched to its built-in safety check for this session` (86148919), `You can keep working. The built-in check reviews actions before they run. It sends extra requests to Claude, which are paid for like the rest of your work.` (86149185), `We're changing auto mode to no longer charge for classifier requests in Claude Code.` (86149381), `However, this session isn't eligible because your requests go through ` (86148807) and `, which isn't compatible with this update.` (86148877) with the gateway written `<host>`, `To fix it and access the new version of auto mode, ask your gateway to implement: ` (86148725) with its URL (81102272), `By continuing, you agree to turn on usage credits per our Help Center:` (81947358) with its URL (81102345). Assumed, not seen: the layout (`auto-mode-cant-check-2.1.351-100x30.txt`'s), the footer `enter to continue in auto mode · esc to cancel` (in no string; from `acknowledge the classifier billing notice (Enter continues in auto mode)`, 81184430), and the body: the gateway variant with the usage-credits agreement is one guessed variant of the billing state. That this title is the billing notice rests on the strings' cluster (86148639-86149511), its close `continue_unacknowledged` (86153667) and the key `autoModeClassifierBillingNoticeAcknowledgedAt` (78021293), not on code |

@@ -10,8 +10,9 @@ import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
-  const located = locateQuestionPane(capture)
-  const found = located ? goalProposal(capture, located) : teammateSetup(capture)
+  // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
+  // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
+  const found = walkedChoice(capture) ?? goalProposal(capture, locateQuestionPane(capture))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -25,43 +26,79 @@ export function questionPane(capture: string): PaneView {
   return maskPaneView(view, capture, questionTab(capture, found.at))
 }
 
-/** The teammate setup's title (2.1.351, #5640; teammate-setup-2.1.351-*), its select footer, and one of its rows: the
- *  cursor's `❯` or none, a label, then two spaces or more and the row's description. */
-const TEAMMATE_SETUP_TITLE = /^\s*Set up iTerm2 split panes\s*$/
-const SELECT_FOOTER = /^\s*↑\/↓ to navigate · enter to select\b/
-const STACKED_ROW = /^\s*([❯›>]\s*)?(\S(?:\S| (?=\S))*) {2,}\S/
+/** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
+interface WalkedChoice {
+  /** Its second row's words, drawn in one run while the cursor is on the first, the only time it is read: looked for in
+   *  the capture first, as the reader runs at every look. */
+  gate: string
+  /** Its own title, fixed: a screen taller than its pane has its title out of it. */
+  title: string
+  rows: ReadonlyArray<{ label: string; drawn: RegExp }>
+  footer: RegExp
+}
+
+/** A row as offered, and as drawn whole ([drawn], a pattern's source): the cursor's `❯` (`›` or `>` where the terminal
+ *  draws no `❯`) or its indent, the row, and any description two spaces or more after it. */
+const walkedRow = (label: string, drawn = label) =>
+  ({ label, drawn: new RegExp(`^\\s*(?:([❯›>])\\s*)?${drawn}(?: {2,}\\S.*)?\\s*$`) })
+
+const WALKED_CHOICES: readonly WalkedChoice[] = [
+  // The iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI
+  // (teammate-setup-2.1.351-*), each row over a description of its own.
+  { gate: 'Use tmux instead', title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
+    rows: [walkedRow('Install it2 now'), walkedRow('Use tmux instead'), walkedRow('Cancel')] },
+  // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved or not.
+  { gate: 'Discard and exit', title: 'Review proposed auto-mode setup', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [walkedRow('Looks good — save it'), walkedRow('Discard and exit')] },
+  // Its second step, when the proposal removes allow rules (auto-mode-setup-review-flagged-2.1.351-*). `Pick which to
+  // remove` opens a pick of the rules no capture shows, which nothing reads.
+  { gate: 'Pick which to remove', title: 'Review rules that skip checks', footer: /^\s*enter to confirm · esc to skip\s*$/,
+    rows: [walkedRow('Remove them all'), walkedRow('Pick which to remove'), walkedRow('Leave them')] },
+  // The offer to make auto mode the default, at the launch (auto-mode-default-offer-*2.1.351-*); once a paste is dropped
+  // its footer starts `Not answered yet`. Its No row names the current mode, one of Claude Code's own: read by its start
+  // and offered without it.
+  { gate: 'No, keep ', title: 'Make auto mode your default permission mode?',
+    footer: /^\s*(?:enter to confirm|Not answered yet · ↑\/↓ to choose) · esc to decline\s*$/,
+    rows: [walkedRow('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
+]
+
+/** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
+const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 
 /**
- * Claude Code's iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI (2.1.351,
- * #5640): `Install it2 now`, `Use tmux instead`, `Cancel`. Its rows are Claude Code's own words, stacked and numbered by
- * nothing, so they are walked to with Down from the first, where the screen opens its cursor. The shared parser reads
+ * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
+ * setup, auto mode's setup review in its two steps, and its offer to become the default. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
- * Each row is numbered by its index from 0, as every row walked to is. Read only with the cursor on the first row, where
- * the walk starts: moved, an answer would land on another row, `Install it2 now` among them.
- * Read only below the prompt box and the screen's last rule, as takeover() reads, so its words in a draft, the
- * scrollback or over Windows' `>` box are no question; and only whole: the title first, the footer last, and every line
- * of the block over the footer a row.
+ * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
+ * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
+ * The question is the screen's own title, fixed, so a screen taller than its pane still rings, and no line of its body
+ * (the model's proposal, the person's allow rules) is ever read. Read only below the prompt box and the screen's last
+ * rule, with its footer the screen's last line and the block over it, past the mark a short pane draws, its rows alone
+ * and whole: so its words in a draft, the scrollback or over Windows' `>` box are no question.
  */
-function teammateSetup(capture: string): FoundDialog | null {
-  // Looked for in the lines only once the title is in the capture, drawn in one run (the captures): read at every look
-  // that finds no other question, a pane's idle reads among them.
-  if (!capture.includes('Set up iTerm2 split panes')) return null
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
-  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
-  const title = lines.findIndex((line, index) => index >= from && line.trim())
-  const footer = lines.findLastIndex(line => line.trim())
-  if (title < 0 || footer <= title || !TEAMMATE_SETUP_TITLE.test(lines[title]) || !SELECT_FOOTER.test(lines[footer])) return null
-  let last = footer - 1
-  while (last > title && !lines[last].trim()) last--
-  const found: RegExpExecArray[] = []
-  for (let i = last; i > title && lines[i].trim(); i--) {
-    const row = STACKED_ROW.exec(lines[i])
-    if (!row) return null
-    found.unshift(row)
+function walkedChoice(capture: string): FoundDialog | null {
+  let lines: string[] | undefined
+  for (const choice of WALKED_CHOICES) {
+    if (!capture.includes(choice.gate)) continue
+    lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+    const found = walkedRows(lines, choice)
+    if (found) return found
   }
-  if (found.length < 2 || !found[0][1] || found.slice(1).some(row => row[1])) return null
-  const rows = found.map((row, index) => ({ number: String(index), label: row[2], checked: false, walk: 'down' as const }))
-  return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
+  return null
+}
+
+function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const footer = lines.findLastIndex(line => line.trim())
+  if (footer < from || !choice.footer.test(lines[footer])) return null
+  let last = footer - 1
+  while (last >= from && (!lines[last].trim() || SCROLLED.test(lines[last]))) last--
+  const first = last - choice.rows.length + 1
+  if (first < from || lines[first - 1]?.trim()) return null
+  const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
+  if (drawn.some((row, index) => !row || !row[1] !== (index > 0))) return null
+  const rows = choice.rows.map(({ label }, index) => ({ number: String(index), label, checked: false, walk: 'down' as const }))
+  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
 }
 
 /** The session goal proposal's one row, in the new form and the replace form, and the title each draws over its body
@@ -82,7 +119,8 @@ const GOAL_TITLES: Record<string, string> = {
  * whole with its rule, or the conversation over the transcript view quoting it, read as an open question before, and
  * as nothing now.
  */
-function goalProposal(capture: string, found: FoundDialog): FoundDialog | null {
+function goalProposal(capture: string, found: FoundDialog | null): FoundDialog | null {
+  if (!found) return null
   const view = found.view
   // The one row first: a question of any other rows costs nothing more at each look.
   if (view?.kind !== 'question' || view.permission || view.typeRow || view.rows.length !== 1
@@ -201,6 +239,9 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(ORG_SETTINGS_LINES)) return 'org_settings'
   if (anyTwo(RESUME_LINES)) return 'resume'
   if (anyTwo(CREDITS_LINES)) return 'credits'
+  // Auto mode's classifier billing notice, from source too (2.1.351, #5640): continuing turns on usage credits, the
+  // person's to agree to, which `Stay in auto mode?` would not say. It held every message as a hidden prompt.
+  if (anyTwo(BILLING_NOTICE_LINES)) return 'credits'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -271,6 +312,13 @@ const CREDITS_LINES = [
   /^\s*\S.* now runs on usage credits\. Switch models\?/,
   row('Continue with usage credits'),
   row('Stay on \\S.*'),
+]
+/** Auto mode switched to its billed built-in safety check: from source, 2.1.351, its title (86148919), its body's first
+ *  line (86149185) and the usage credits it turns on (81947358). Never its footer, which is assumed. */
+const BILLING_NOTICE_LINES = [
+  /^\s*Auto mode switched to its built-in safety check\b/,
+  /^\s*You can keep working\. The built-in check\b/,
+  /^\s*By continuing, you agree to turn on usage credits\b/,
 ]
 /** A CLAUDE.md importing files outside the folder. */
 const IMPORTS_LINES = [
