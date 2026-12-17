@@ -305,6 +305,28 @@ describe('DialogLook', () => {
     expect(r.calls.panes).toHaveLength(1)
   })
 
+  it('a listed process below it closes its row at recheck, one the look that made its record did not see too', async () => {
+    const w = world()
+    const codex = inTmux(w, mac(200, 10, NODE, `node ${CODEX_JS}`), CODEX_TRUST_PROMPT)
+    const claude = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
+    w.rows!.push(mac(101, 100, '/bin/zsh', '/bin/zsh -c hook'))
+    const r = rig(w)
+    await looks(r, 0, 0)
+    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(codex, 'codex'), idOf(claude)])
+    // npm's launcher starts Codex's native child after the look that made its record: the next look's table has it.
+    w.rows!.push(mac(201, 200, CODEX_NATIVE))
+    await looks(r, 1, 1)
+    // Codex's first hook names its native child, Claude Code's a shell below it.
+    w.listed = new Set([201, 101])
+    r.look.recheck()
+    expect(r.clears).toEqual([
+      [idOf(codex, 'codex'), `${idOf(codex, 'codex')}:trust:1`],
+      [idOf(claude), `${idOf(claude)}:trust:1`],
+    ])
+    await looks(r, 2, 40)
+    expect(r.calls.reads).toHaveLength(4)
+  })
+
   // Every hook rechecks (devices.ts): with nothing held, it asks no list at all.
   it('recheck asks no list while it holds nothing, the listed processes only for a process and herdr\'s only for a herdr agent', async () => {
     const w = world()

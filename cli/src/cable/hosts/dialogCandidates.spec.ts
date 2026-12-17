@@ -87,6 +87,16 @@ describe('dialogCandidates', () => {
     expect(candidates(served, [700])).toEqual([])
   })
 
+  it('a listed process below it holds it, whatever its program: Codex\'s daemon its first TUI started, a hook\'s shell', () => {
+    // Codex 0.167+: the first TUI starts the daemon, which runs every hook, below it until that TUI exits.
+    const daemon = [...PANE, mac(900, 12, '/opt/homebrew/bin/codex', 'codex'),
+      mac(901, 900, `${HOME}/.codex/packages/app-server-daemon/current/bin/codex`, `${HOME}/.codex/packages/app-server-daemon/current/bin/codex app-server --managed-daemon`)]
+    expect(candidates(daemon).map(({ pid }) => pid)).toEqual([900])
+    expect(candidates(daemon, [901])).toEqual([])
+    const shell = [...PANE, mac(100, 12, CLAUDE_NATIVE), mac(101, 100, '/bin/zsh', '/bin/zsh -c hook')]
+    expect(candidates(shell, [101])).toEqual([])
+  })
+
   it('a process with no start is no candidate', () => {
     expect(candidates([...PANE, mac(100, 12, CLAUDE_NATIVE, CLAUDE_NATIVE, null)])).toEqual([])
   })
