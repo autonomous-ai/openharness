@@ -349,6 +349,9 @@ const ENDED_MS = 10_500
 const GONE_MS = 1_000
 /** How long the cable waits for the devices' listener to open: it opens in a few milliseconds. */
 const LISTENER_WAIT_MS = 1_000
+/** How long a notice of a session the devices do not know waits for the core's view to name its agent: a local round
+ *  trip, within the time a notice has to answer (devicesListener.ts NOTICE_ANSWER_MS). */
+const NOTICE_VIEW_WAIT_MS = 1_000
 /** How long after the dial's own continue link to a Claude app session an attach is that link's echo: the app attaches
  *  the session it shows within about a second. Also how long any move of the dial sets the Claude app's settle aside. */
 const ATTACH_ECHO_MS = 2_000
@@ -4520,8 +4523,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return answer
   }
   /** An agent's notice: rung on a dial here as always, and posted to the account's dials elsewhere too; with none here,
-   *  posted to those alone, and answered once one took it. With no dial anywhere, `no dial` at once. */
+   *  posted to those alone, and answered once one took it. With no dial anywhere, `no dial` at once.
+   *
+   *  A session no Harness agent holds in the core's view is read once more first, NOTICE_VIEW_WAIT_MS at most: the
+   *  devices' own process reads that view as a dial's list is built, so with no dial here a Harness agent made since was
+   *  unknown, and its card went to the hosts as an outside session's. */
   const noticeAsked = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
+    const known = core.agents.advertised().some((session) => session.engine === ask.engine && session.sessionId === ask.sessionId)
+    if (!deps.refresh || !ask.engine || !ask.sessionId || known) return noticeNow(ask)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_VIEW_WAIT_MS) })
+    return Promise.race([deps.refresh(), late]).then(() => {
+      clearTimeout(timer)
+      return noticeNow(ask)
+    })
+  }
+  const noticeNow = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
     let answer: NoticeReply | Promise<NoticeReply> = { result: 'no dial' }
     part.call('notices', () => {
       // Only a session's notice: none other is ever nudged or reminded. Nor one of Clarify's turn: with a dial or with
