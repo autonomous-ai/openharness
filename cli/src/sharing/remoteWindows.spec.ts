@@ -7,6 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WindowRelay, WindowRelaySink } from '../core/api.js'
 import { encryptDownFrameFor, encryptRpcResult } from '../lib/e2ee/applicationFrames.js'
+import { wrapPayload } from '../lib/e2ee/core.js'
+import { sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { RemoteShareWindows, SHARED_WINDOW_OPEN, type RemoteAsker } from './remoteWindows.js'
@@ -495,49 +497,40 @@ describe("a window's share of this computer's backend link", () => {
     ...(kind === TerminalBinaryKind.keyframe ? { cols: 80, rows: 24 } : {}) })!
   const keyframe = bytes(TerminalBinaryKind.keyframe), sync = bytes(TerminalBinaryKind.sync), output = bytes(TerminalBinaryKind.output, 1)
 
-  it("passes on at most 1/32 of each of the link's budgets a minute, and says so once a window a minute", async () => {
+  it("passes on at most 1/64 of each of the link's budgets a minute of its own, and says so once a window a minute", async () => {
     const { sink } = await opened('c1')
     measured.length = 0
     // The link's 600 frames a minute of each terminal type, 600 keyframes, 1,200 syncs, 480,000 output frames.
-    expect(passed(600, () => sink.sendFrame(error()))).toBe(18)
-    expect(passed(600, () => sink.sendBinary(keyframe))).toBe(18)
-    expect(passed(1_200, () => sink.sendBinary(sync))).toBe(37)
-    expect(passed(15_001, () => sink.sendBinary(output))).toBe(15_000)
+    expect(passed(600, () => sink.sendFrame(error()))).toBe(9)
+    expect(passed(600, () => sink.sendBinary(keyframe))).toBe(9)
+    expect(passed(1_200, () => sink.sendBinary(sync))).toBe(18)
+    expect(passed(7_501, () => sink.sendBinary(output))).toBe(7_500)
     expect(measured).toEqual(['remote_window_capped json'])
 
-    // A minute on, each is whole again, and its bytes bind: 64 MiB a minute of each frame type and of keyframes, 512 MiB
-    // of output.
+    // A minute on, each is whole again, and its bytes bind as the link counts them, sealed: 64 MiB a minute of each
+    // frame type and of keyframes, 512 MiB of output. 128 KiB of text is 174,808 bytes on the link.
     vi.setSystemTime(60_000)
-    const large = { type: 'terminal_closed', payload: { streamId: STREAM, text: 'x'.repeat(256 * 1024) } }
-    expect(passed(16, () => sink.sendFrame(large))).toBe(7)
-    expect(passed(16, () => sink.sendBinary(bytes(TerminalBinaryKind.keyframe, 256 * 1024)))).toBe(7)
-    expect(passed(128, () => sink.sendBinary(bytes(TerminalBinaryKind.output, 256 * 1024)))).toBe(63)
+    const large = { type: 'terminal_closed', payload: { streamId: STREAM, text: 'x'.repeat(128 * 1024) } }
+    expect(passed(16, () => sink.sendFrame(large))).toBe(5)
+    expect(passed(16, () => sink.sendBinary(bytes(TerminalBinaryKind.keyframe, 256 * 1024)))).toBe(3)
+    expect(passed(128, () => sink.sendBinary(bytes(TerminalBinaryKind.output, 256 * 1024)))).toBe(31)
     expect(measured).toEqual(['remote_window_capped json', 'remote_window_capped json'])
     vi.setSystemTime(120_000)
     expect(sink.sendBinary(keyframe)).toBe(true)
-    expect(passed(18, () => sink.sendBinary(keyframe))).toBe(17)
+    expect(passed(9, () => sink.sendBinary(keyframe))).toBe(8)
     expect(measured.at(-1)).toBe('remote_window_capped keyframe')
   })
 
-  it("sixteen windows flooding together leave this computer's own terminals half of every budget", async () => {
-    const sinks: WindowRelaySink[] = []
-    for (let index = 0; index < 16; index++) sinks.push((await opened(`c${index}`)).sink)
-    measured.length = 0
-    let errors = 0, keyframes = 0, syncs = 0, outputBytes = 0
-    const big = bytes(TerminalBinaryKind.output, 256 * 1024)
-    for (const sink of sinks) {
-      errors += passed(600, () => sink.sendFrame(error()))
-      keyframes += passed(600, () => sink.sendBinary(keyframe))
-      syncs += passed(1_200, () => sink.sendBinary(sync))
-      outputBytes += passed(128, () => sink.sendBinary(big)) * big.length
-    }
-    // What the link takes a minute (terminalRelay.ts `limits`), less what the windows took, is this computer's own.
-    expect(600 - errors).toBeGreaterThanOrEqual(300)
-    expect(600 - keyframes).toBeGreaterThanOrEqual(300)
-    expect(1_200 - syncs).toBeGreaterThanOrEqual(600)
-    expect(512 * MiB - outputBytes).toBeGreaterThanOrEqual(256 * MiB)
-    // One line a window: fixed words, no share, machine or connection.
-    expect(measured).toEqual(Array(16).fill('remote_window_capped json'))
+  it('counts JSON and binary keyframes in one budget, and JSON and binary output in one, as the link does', async () => {
+    // adapterWs.ts counts a `terminal_keyframe` frame and a keyframe's bytes in the one `terminal_keyframe` budget, and
+    // the same of output: a window that counted them apart passed on twice its share (#5592 security recheck).
+    const { sink } = await opened('c1')
+    const keyframeFrame = { type: 'terminal_keyframe', payload: { streamId: STREAM, data: 'k' } }
+    const outputFrame = { type: 'terminal_output', payload: { streamId: STREAM, data: 'o' } }
+    expect(passed(5, () => sink.sendBinary(keyframe)) + passed(5, () => sink.sendFrame(keyframeFrame))).toBe(9)
+    expect(passed(7_000, () => sink.sendBinary(output)) + passed(501, () => sink.sendFrame(outputFrame))).toBe(7_500)
+    // Neither spent the budget of the other JSON frames.
+    expect(passed(9, () => sink.sendFrame(error()))).toBe(9)
   })
 
   it("an upload's progress passes once for each chunk the app sent, whatever the owner spent", async () => {
@@ -558,6 +551,121 @@ describe("a window's share of this computer's backend link", () => {
     expect(sink.sendFrame(progress)).toBe(false)
     expect(session.sendBinary).toHaveBeenCalledTimes(82)
     expect(told.filter(([, type]) => type === 'terminal_chunked_upload_progress')).toHaveLength(80)
+  })
+})
+
+describe("sixteen hostile windows against the link's own budgets", () => {
+  // The backend's own guard and lists (terminalRelay.ts), and each frame put in its budget and measured as adapterWs.ts
+  // does: a JSON frame by its type, if a terminal one it relays, as its sealed JSON's bytes; a binary frame by its kind,
+  // as its sealed frame's bytes. The windows' frames are sealed here as the gateway seals them (e2ee manager.ts
+  // `wrapTarget`, `wrapTerminalBinary`). Whatever the owners send, the link keeps half of every budget for this
+  // computer's own terminals, in frames and in bytes, in any minute the link counts.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(0) })
+  afterEach(() => { vi.useRealTimers() })
+
+  interface Guard { allow(type: string, bytes: number): boolean }
+  interface BackendRelay {
+    TerminalRateGuard: new (now?: () => number) => Guard
+    TERMINAL_UP_TYPES: ReadonlySet<string>
+    TERMINAL_ENVELOPE_MAX_BYTES: number
+  }
+  const backendRelay = async () =>
+    await import(new URL('../../../backend/src/lib/terminalRelay.ts', import.meta.url).href) as BackendRelay
+  /** A budget of the link, as its guard keeps it: how many empty frames a fresh minute takes, and its largest frame. */
+  const budgetOf = (relay: BackendRelay, type: string) => {
+    const fresh = new relay.TerminalRateGuard(() => 0)
+    let frames = 0
+    while (fresh.allow(type, 0)) frames++
+    let low = 0, high = 2 ** 32
+    while (low < high) {
+      const size = Math.ceil((low + high) / 2)
+      if (new relay.TerminalRateGuard(() => 0).allow(type, size)) low = size
+      else high = size - 1
+    }
+    return { frames, bytes: low }
+  }
+  /** adapterWs.ts: a binary frame's budget by its kind; any other kind goes nowhere. */
+  const BINARY_BUDGETS = new Map<TerminalBinaryKind, string>([[TerminalBinaryKind.output, 'terminal_output'],
+    [TerminalBinaryKind.keyframe, 'terminal_keyframe'], [TerminalBinaryKind.sync, 'terminal_sync']])
+
+  /** A payload whose JSON is `size` bytes, as an owner pads one. */
+  const padded = (size: number) => {
+    const base = Buffer.byteLength(JSON.stringify({ streamId: STREAM, text: '' }))
+    return { streamId: STREAM, text: 'x'.repeat(Math.max(0, size - base)) }
+  }
+  /** A terminal's bytes of `kind` whose local frame is `size` bytes, or the smallest. */
+  const local = (kind: TerminalBinaryKind, size: number) => {
+    const meta = kind === TerminalBinaryKind.keyframe ? 28 : 24
+    return encodeTerminalLocal({ ...clear(kind, ''), bytes: Buffer.alloc(kind === TerminalBinaryKind.sync ? 0 : Math.max(0, size - 12 - meta), 120),
+      ...(kind === TerminalBinaryKind.keyframe ? { cols: 80, rows: 24 } : {}) })!
+  }
+
+  it.each([
+    // Many small frames, which the frame counts bind; and frames padded to a quarter MiB, which the byte counts bind.
+    ['frames', 0],
+    ['bytes', 256 * 1024],
+  ])('by %s', async (_spend, size) => {
+    const relay = await backendRelay()
+    const key = new Uint8Array(32).fill(7)
+    let jsonCounter = 0, binaryCounter = 0
+    const spent = new Map<string, { frames: number; bytes: number }>()
+    const onLink = (budget: string, bytes: number) => {
+      const used = spent.get(budget) ?? { frames: 0, bytes: 0 }
+      used.frames++; used.bytes += bytes
+      spent.set(budget, used)
+    }
+    const sinks: WindowRelaySink[] = []
+    const hostile = new RemoteShareWindows({
+      acquire: async (_machineId, _shareId, sink) => { sinks.push(sink); sink.sendFrame(connected(false)); return spiedSession() },
+      toClient: (_connId, type, payload) => {
+        const frame = { type, payload: wrapPayload(key, 'p', jsonCounter++, type, undefined, payload) }
+        const bytes = Buffer.byteLength(JSON.stringify(frame), 'utf8')
+        if (relay.TERMINAL_UP_TYPES.has(type) && bytes <= relay.TERMINAL_ENVELOPE_MAX_BYTES) onLink(type, bytes)
+      },
+      binaryToClient: (_connId, frame) => {
+        const sealed = sealTerminalBinary(key, binaryCounter++, frame)
+        const budget = BINARY_BUDGETS.get(frame.kind)
+        if (sealed && budget) onLink(budget, sealed.length)
+      },
+      measure: () => {},
+    })
+    for (let index = 0; index < 16; index++) await hostile.open(`c${index}`, open(`r${index}`), owner)
+
+    const json = [...relay.TERMINAL_UP_TYPES].map((type) => ({ type, payload: padded(size) }))
+    json.push({ type: 'terminal_sync', payload: padded(size) }, { type: 'terminal_made_up', payload: padded(size) },
+      { type: 'observer_share_changed', payload: padded(size) })
+    const keyframeBytes = local(TerminalBinaryKind.keyframe, size), keyframeFrame = { type: 'terminal_keyframe', payload: padded(size) }
+    const outputBytes = local(TerminalBinaryKind.output, size), outputFrame = { type: 'terminal_output', payload: padded(size) }
+    const syncBytes = local(TerminalBinaryKind.sync, 0)
+    const others = [local(TerminalBinaryKind.input, size), local(TerminalBinaryKind.paste, size)]
+    const flood = (sink: WindowRelaySink) => {
+      for (let round = 0; round < 40; round++) {
+        for (const frame of json) sink.sendFrame(frame)
+        sink.sendBinary(keyframeBytes); sink.sendFrame(keyframeFrame)
+        for (const other of others) sink.sendBinary(other)
+      }
+      for (let round = 0; round < 1_300; round++) sink.sendBinary(syncBytes)
+      for (let round = 0; round < (size ? 160 : 16_000); round++) {
+        sink.sendBinary(outputBytes)
+        if (round % 50 === 0) sink.sendFrame(outputFrame)
+      }
+    }
+    // The windows' minutes began at their open; the link's begins at the first frame it counts, the last instant of
+    // theirs: one minute of the link's holds two of each window's.
+    vi.setSystemTime(59_999)
+    for (const sink of sinks) flood(sink)
+    vi.setSystemTime(60_000)
+    for (const sink of sinks) flood(sink)
+
+    // The owners reached each kind of budget: output, keyframes, syncs and the other JSON frames'.
+    for (const budget of ['terminal_output', 'terminal_keyframe', 'terminal_sync', 'terminal_capabilities_result']) {
+      expect(spent.has(budget), budget).toBe(true)
+    }
+    for (const [budget, used] of spent) {
+      const whole = budgetOf(relay, budget)
+      expect(used.frames, `${budget} frames`).toBeLessThanOrEqual(whole.frames / 2)
+      expect(used.bytes, `${budget} bytes`).toBeLessThanOrEqual(whole.bytes / 2)
+    }
   })
 })
 
