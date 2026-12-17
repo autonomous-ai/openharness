@@ -69,7 +69,8 @@
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
 // (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
-// account the session goes on with (see `ACCOUNT`), `!queued` (Codex) queues a question under its working line as
+// account the session goes on with (see `ACCOUNT`), `!bypass` (Claude Code) draws the bypass mode warning (see
+// `bypassWarning`), `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
 // in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
 // until the test writes `<name>.release` (see the directive), `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
@@ -1306,6 +1307,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const ACCOUNT = [' This session belongs to another account', '', ` Started as ${ACCOUNT_EMAIL}`, ` Logged in as ${ACCOUNT_EMAIL}`, '',
     ' ❯ Exit Claude Code', '   Change login', `   Copy to ${ACCOUNT_EMAIL} and continue`,
     `   Continue, and don't ask again for ${ACCOUNT_EMAIL} → ${ACCOUNT_EMAIL}`, '', ' enter to confirm · esc to exit']
+  // `!bypass` (Claude Code): the warning 2.1.351 draws at `--dangerously-skip-permissions` until the person accepts it
+  // (#5622), as its capture holds it, colors kept: read from the file as the directive runs, from its last rule down, the
+  // capture's blank rows under it left out, as they are the pane's.
+  const BYPASS_CAPTURE = new URL('../../src/engines/claude/__fixtures__/bypass-warning-2.1.351-80x24.txt', import.meta.url)
+  const bypassWarning = () => {
+    const rows = readFileSync(BYPASS_CAPTURE, 'utf8').split('\n')
+    const plain = (row) => row.replace(/\x1b\[[0-9;]*m/g, '').trim()
+    while (rows.length && !plain(rows.at(-1))) rows.pop()
+    const lines = rows.slice(rows.findLastIndex((row) => /^─+$/.test(plain(row))))
+    // Its last row leaves its gray on: the composer drawn after it is in the pane's own colors.
+    return [...lines.slice(0, -1), `${lines.at(-1)}\x1b[0m`]
+  }
   // Every key a dialog takes, one per line (`question-keys-<engine>` in the test's root): what reached the
   // engine, whoever typed it. A test can arm `question-keys-<engine>.signal`, `{ pid, signal, after, delayMs? }`:
   // once `after` keys in all have reached a dialog, the engine signals that process before it acts on the
@@ -1362,6 +1375,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? [rule, ...ACCOUNT]
+      : dialog.kind === 'bypass' ? dialog.lines
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
           ...['Accept', 'Decline'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
@@ -1477,9 +1491,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
         } else if (key === '\t') { dialog.review = true; dialog.cursor = 0; drawDialog() }
         continue
       }
-      // The account dialog takes only Esc here: its rows are the person's to choose, and no test chooses one. The real
-      // one exits Claude Code on Esc; this one closes the dialog and goes on, so the test reads the pane after it.
-      if (dialog.kind === 'account') {
+      // The account dialog and the bypass warning take only Esc here: their rows are the person's to choose, and no test
+      // chooses one. The real ones exit Claude Code on Esc; these close the dialog and go on, so the test reads the pane
+      // after it.
+      if (dialog.kind === 'account' || dialog.kind === 'bypass') {
         if (key === '\x1b') settle(null)
         continue
       }
@@ -2358,6 +2373,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
       })
       say('(account kept)\r\n')
       await finish('(account kept)')
+      return
+    }
+    if (engine === 'claude' && directive?.[1] === 'bypass') {
+      // Drawn a moment into the turn, as `!account`'s dialog is, so the daemon reads it as this turn's. Esc closes it.
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      await new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'bypass', lines: bypassWarning(), cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
+      say('(bypass declined)\r\n')
+      await finish('(bypass declined)')
       return
     }
     if (engine === 'claude' && directive?.[1] === 'elicit') {
