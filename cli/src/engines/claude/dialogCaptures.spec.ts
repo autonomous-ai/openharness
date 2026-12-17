@@ -335,12 +335,33 @@ describe('the session goal proposal', () => {
     expect(JSON.stringify(screen.inspect(replace))).not.toMatch(/Current goal|ship the release/)
   })
 
-  // Cut over its body, as a pane too short for the dialog cuts its top: open, and too little to announce, never titled
-  // by a line of its body.
-  it.each([2, 3])('reads it with its first %i lines cut as an open question too little to announce', (cut) => {
+  // Cut over its body, as a pane too short for the dialog cuts its top: still titled by its own title, which its row
+  // names, never by a line of its body. Held but not titled, it rang nothing: a cut view is announced only by a hook's
+  // question, which SetGoal sends none of.
+  it.each([2, 3])('reads it with its first %i lines cut as the same open question', (cut) => {
     const short = GOAL.split('\n').slice(cut).join('\n')
-    expect(read(short)).toEqual({ ...asked(''), partial: true })
+    expect(read(short)).toEqual(asked('Claude proposes a goal'))
     expect(JSON.stringify(screen.inspect(short))).not.toContain('<condition>')
+  })
+
+  // The condition is the model's own words, any length: 12 lines of it in a 20-row pane cut the title, in either form.
+  it.each([
+    ['Claude proposes a goal', '  ❯ 1. Set this goal', ROW],
+    ['Claude proposes replacing the goal', '  ❯ 1. Replace the goal', { ...ROW, label: 'Replace the goal' }],
+  ] as const)('reads a proposal whose tall condition cuts its title as %s, by its row', (title, row, answer) => {
+    const condition = Array.from({ length: 12 }, (_, index) => `  step ${index + 1} of the condition the model wrote`)
+    const lines = swap(swap(GOAL, '  <condition>', condition), '  ❯ 1. Set this goal', [row]).split('\n')
+    const last = lines.findLastIndex(line => line.trim())
+    const tall = lines.slice(last - 19, last + 1).join('\n')
+    expect(stripVTControlCharacters(tall)).not.toContain('Claude proposes')
+    expect(read(tall)).toEqual(asked(title, answer))
+    expect(JSON.stringify(screen.inspect(tall))).not.toContain('of the condition')
+  })
+
+  // Its row's number is assumed: drawn unnumbered, the shared parser reads no row and nothing asks. A capture that shows
+  // it so turns this red.
+  it('reads no question with its row drawn unnumbered', () => {
+    expect(screen.inspect(swap(GOAL, '  ❯ 1. Set this goal', ['  ❯ Set this goal']))).toMatchObject({ question: null })
   })
 
   it('reads it as a reading the worker\'s protocol carries to the core', () => {
