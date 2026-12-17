@@ -52,6 +52,10 @@ part of Ken's "the dial rings when an agent waits".
 - **Leader01, 2026-12-17, on the plan:** go. At a short pane, computer use's "This terminal is too small…" notice rings
   with its title and every row "answer on the computer"; if #5647's mark can't express that, it reads nothing there and
   goes under Found. Ultraplan's capture: a fake origin, every proxy refused, Esc only, never Run.
+- **Leader01, 2026-12-18, on T4:** ultraplan cannot be reached with fakes (`/ultraplan` is held back by a server-side
+  gate) and its rows are not in the strings. It is read by its title alone, with every row "answer on the computer",
+  so it rings and the dial sends nothing. Its fixture is from source with the rows written `<row>`, and the README says
+  the rows are unknown. If #5647's mark can't carry it, it is recorded as reported, not read, under Found. No new item.
 
 ## Design
 
