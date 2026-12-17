@@ -10815,12 +10815,12 @@ class AppNotifier extends ChangeNotifier {
   )..onBinaryFrame = onBinary;
 
   /// The account's own computers that may carry another account's harness, in the machine list's
-  /// order: on, linked, none another account shares with this one and none a team computer.
+  /// order: on, linked and none a team computer. Another account's machines are never in
+  /// [machines] ([_applySharedMachines]).
   List<String> _carryingComputers() => [
     for (final machine in machines)
       if (machineStates[machine.machineId] case final state?
-          when !machine.shared &&
-              machine.sessionKind != 'team' &&
+          when machine.sessionKind != 'team' &&
               state.nodeOnline == true &&
               !state.needsLink)
         machine.machineId,
