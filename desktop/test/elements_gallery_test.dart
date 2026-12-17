@@ -41,6 +41,7 @@ import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
@@ -166,6 +167,8 @@ Future<void> _decodePictures(WidgetTester tester, AssetBundle bundle) async {
     final assets = await AssetManifest.loadFromAssetBundle(bundle);
     await Future.wait([
       for (final picture in [
+        // The About box's icon.
+        'assets/app_icon.png',
         // The device cards' photographs.
         'assets/devices/harness-front.webp',
         'assets/devices/harness-square.png',
@@ -349,7 +352,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 9400);
+  tester.view.physicalSize = const Size(760, 9700);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -756,6 +759,11 @@ class _Gallery extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          section(
+            'about',
+            'About box: TIM - Tmux IMproved, its rows from the shortcut table',
+            [const AboutTimBox(version: '1.4.77')],
+          ),
           section('browser-setup', 'Set up Browser', [
             const SizedBox(
               width: 500,

@@ -73,10 +73,10 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      final about = find.byType(AboutDialog);
+      final about = find.byKey(const ValueKey('about-tim'));
       expect(about, findsOneWidget);
       expect(
-        find.descendant(of: about, matching: find.text('Tim')),
+        find.descendant(of: about, matching: find.text('TIM - Tmux IMproved')),
         findsOneWidget,
       );
       expect(
