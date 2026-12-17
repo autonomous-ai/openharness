@@ -1087,6 +1087,19 @@ export class QuestionWatcher {
     this.endTurn(sessionId)
   }
 
+  /**
+   * A pane Harness opened, seen before its conversation binds (core/main.ts `agentHere`: a create, a fork, a resume, a
+   * restore, a scan): read from its launch on this path, so a screen the engine waits on the person at before any hook
+   * (an update, a sign-in, a trust question) rings as a turn's dialog does (#5650). Nothing reads it otherwise: no turn
+   * runs, and the attach comes only with the bind. Under the key a bound row's reads take later: its session id for a
+   * resume, else its agent id, which the registry resolves too. A bound row is never read here, so neither is a pane
+   * whose engine sent any hook, a wait among them.
+   */
+  readLaunch(session: RegisteredSession): void {
+    if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
+    this.readAgain(session.sessionId || session.agentId)
+  }
+
   /** A window of reads from now, unless a turn's own watch runs: that reads until its turn ends. */
   private readAgain(sessionId: string): void {
     if (!this.watching.has(sessionId) || this.readsLeft.has(sessionId)) this.openWindow(sessionId)
