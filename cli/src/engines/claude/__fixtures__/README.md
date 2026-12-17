@@ -124,14 +124,17 @@ then Enter (#5648). Its body says what computer use may do (control the allowed 
 offers the rows without it. No fake reaches it, so its fixture is from source. A pane too short for the whole question
 may draw `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer
 use on.` in its place, perhaps without `Turn on`. That form is unseen, so it is read by the notice's first sentence over
-its footer (#5648): its rows are never read, and the dial is offered all three, each answered on the computer, so
-nothing is sent over rows the person cannot see. The notice wins over rows drawn under it.
+its footer (#5648), under the title or at the top of a pane that cuts it, and read on across the lines a narrow pane
+wraps it onto: its rows are never read, and the dial is offered all three, each answered on the computer, so nothing
+is sent over rows the person cannot see. The notice wins over rows drawn under it; lower in another screen, as a goal
+the model proposes, it is that screen's body, and that screen reads as itself.
 
 **Ultraplan cloud choice.** Drawn in the session's pane as a prompt runs `/ultraplan`, before any cloud session starts.
 At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows it, and no string names its rows: their
 number, labels and order are unknown, and the fixture draws three `<row>`. It is read by its title over its footer
-alone (#5648): no row, cursor or count is read, and the dial is offered one fixed row, `Choose`, answered on the
-computer. So it rings, and nothing is sent from the dial. A pane too short for its title reads nothing.
+alone (#5648), the title at the top of the screen: no row, cursor or count is read, and the dial is offered one fixed
+row, `Choose`, answered on the computer. So it rings, and nothing is sent from the dial. A pane too short for its title
+reads nothing, and the title lower in another screen is that screen's body.
 
 **Remote Control send choice.** Drawn in the session's pane when `/send-to-project` finds Remote Control off. `Turn on
 Remote Control and send` turns Remote Control on, a lasting setting, and sends the session to a Claude Project: answered

@@ -945,6 +945,11 @@ describe('computer use\'s on/off choice too small for its pane', () => {
     expect(asking(narrow)).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
+  // The notice counts only under its title or at the top of the screen: a pane that cuts the title leaves it at the top.
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
   it('reads none of the notice into the reading', () => {
     const capture = own(NAME)
     expect(stripVTControlCharacters(capture)).toContain('too small to show the whole question')
