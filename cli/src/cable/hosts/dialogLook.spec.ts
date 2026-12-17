@@ -478,6 +478,36 @@ describe('DialogLook', () => {
     expect(r.calls.herdrReads).toEqual(['w1-1'])
   })
 
+  it('a herdr agent herdr says works keeps its record and is not read: its back-off goes on, and a row it had closes as working', async () => {
+    const w = world()
+    const agent: HerdrCandidate = { agentId: 'herdr-agent-1', engine: 'claude', pane: 'w1-1', working: false }
+    // Every read fails: counted as one with no dialog, and said once.
+    const r = rig(w)
+    const readAt: number[] = []
+    for (let minute = 0; minute < 60; minute++) {
+      w.herdr = [{ ...agent, working: minute % 2 === 1 }]
+      const before = r.calls.herdrReads.length
+      await looks(r, minute, minute)
+      if (r.calls.herdrReads.length > before) readAt.push(minute)
+    }
+    expect(readAt).toEqual([0, 2, 4, 8, 16, 32])
+    expect(r.logs.filter((line) => !line.startsWith('[dialogs] look'))).toEqual(['[dialogs] herdr · not read'])
+
+    // At its dialog, then answered: herdr says it works, and its row closes at the recheck herdr's change makes. Back at
+    // a dialog, it rings as another one.
+    const d = rig(w)
+    w.herdr = [agent]
+    w.herdrScreens.set('w1-1', CLAUDE_TRUST_PROMPT)
+    await looks(d, 0, 0)
+    w.herdr = [{ ...agent, working: true }]
+    d.look.recheck()
+    expect(d.clears).toEqual([['herdr-agent-1', 'herdr-agent-1:trust:1']])
+    expect(d.logs).toContain('[dialogs] closed · working')
+    w.herdr = [agent]
+    await looks(d, 1, 1)
+    expect(d.rings.map(([, requestId]) => requestId)).toEqual(['herdr-agent-1:trust:1', 'herdr-agent-1:trust:2'])
+  })
+
   it('clear closes every row, and a look under way rings nothing after it', async () => {
     const w = world()
     const shown = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
