@@ -11,6 +11,7 @@ import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart' show ConnectionStatus;
 import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
+import 'package:harness_mobile/phone/find_models.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/terminal_action_column.dart';
@@ -650,6 +651,29 @@ void main() {
       await shutDown(tester);
     },
   );
+
+  testWidgets("no models over another account's agent", (tester) async {
+    await launch(tester);
+    await openShared(tester, 'Fix login');
+    await ownerAnswers(tester);
+
+    await openFind(tester);
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(TerminalSearchOverlay),
+            matching: find.byType(TextField),
+          )
+          .first,
+      ':',
+    );
+    await frames(tester);
+
+    // The models are the owner's machine's, run on the owner's account: not this one's to pick.
+    expect(find.byType(FindModels), findsNothing);
+    expect(tester.takeException(), isNull);
+    await shutDown(tester);
+  });
 
   testWidgets("dimmed while the owner's computer is offline", (tester) async {
     await launch(tester);
