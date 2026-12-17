@@ -112,8 +112,8 @@ describe('desk ops — the merge rule', () => {
   })
 
   it('a List layout is kept whole', () => {
-    // The Desktop's List writes `list` for every count 2..128 (127 entries) and nothing else in presets; the backend
-    // stores layout ids as opaque strings, so it keeps them as sent.
+    // The Desktop's List writes `list` for every count 2..20 (DESK_MAX_ARRANGED_TILES) and nothing else in presets. The
+    // schema takes keys up to 128 and the backend stores layout ids as opaque strings: all 127 here are kept as sent.
     const presets = Object.fromEntries(Array.from({ length: 127 }, (_, i) => [String(i + 2), 'list']))
     const layout: DeskLayout = { presets, sizes: { '4:manual': tiles(4) } }
     const r = applyDeskOp([tab('a', panesOf(4))], { op: 'tab.layout', id: 'a', layout })
@@ -444,7 +444,8 @@ describe('desk routes', () => {
 
   it('takes the realistic fullest desk in one seed under 2 MiB', async () => {
     // 24 tabs of 128 panes as apps make them: a 32-character tab id, an 80-character name, a machine id of
-    // sha256[:32], a UUID agent id, List written for every count, 16 arrangements of 20 tiles in thirds.
+    // sha256[:32], a UUID agent id, `list` for every count 2 to 128 (more than the Desktop's List writes, 2 to 20), 16
+    // arrangements of 20 tiles in thirds.
     mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [] })
     mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
     const third = 1 / 3
