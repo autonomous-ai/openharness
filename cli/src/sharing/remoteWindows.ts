@@ -65,6 +65,28 @@ const UPLOAD_CHUNK_BYTES = 256 * 1024
 const UPLOAD_PROGRESS_PER_SECOND = TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES / UPLOAD_CHUNK_BYTES
 const SECOND_MS = 1_000
 /**
+ * The most chunks a window holds owed: 80, the largest upload's. A pane uploads one file at a time (the phone refuses a
+ * second, and so does the owner's daemon), so a window, one pane's, owes one upload's chunks, and the phone keeps 4 of
+ * them out ahead. But a progress dropped here leaves its chunk owed while the phone goes on by the next one's bytes, so
+ * a real upload can owe more than 4, never more than its chunks. Past it a chunk is not counted: a phone sending them
+ * without end lets its owner pass one second's progress, no more (#5592 security recheck 2).
+ */
+const UPLOAD_OWED_MAX = UPLOAD_PROGRESS_PER_SECOND
+/** The phone gives an upload up after 30 s with no progress, and cancels it (mobile terminal_session.dart
+ *  `uploadStallTimeout`, `_abandonUpload`). Its chunks are owed nothing once 30 s passed here since its last chunk or
+ *  progress, its cancel heard or not. The phone's wait starts after it sends a chunk or hears a progress, so here it
+ *  never ends sooner than the phone's. */
+const UPLOAD_GIVE_UP_MS = 30_000
+/** The phone's cancel of its upload, its own or as it gives one up. */
+const UPLOAD_CANCEL = 'terminal_chunked_upload_cancel'
+/** The owner's word that an upload is over (terminalStreamManager.ts): its paste's result, or its stream's close. Its
+ *  last progress, every byte written, ends it too. */
+const UPLOAD_ENDS: ReadonlySet<string> = new Set(['terminal_paste_image_result', 'terminal_paste_file_result', 'terminal_closed'])
+/** The owner's errors that end an upload: a malformed chunk drops it, and the paste of a whole one failed. Not another
+ *  error on its stream, such as a keystroke's, which leaves the upload going. */
+const UPLOAD_ERRORS: ReadonlySet<unknown> = new Set(['TERMINAL_CHUNKED_UPLOAD_INVALID', 'TERMINAL_PASTE_IMAGE_FAILED',
+  'TERMINAL_PASTE_FILE_FAILED'])
+/**
  * What the owner sends a window leaves by this computer's own backend link, which counts a terminal's frames in
  * per-minute budgets of the whole computer's, one a kind (backend terminalRelay.ts `limits`, adapterWs.ts): an owner
  * flooding `terminal_error` or keyframes spent them, and this computer's own remote terminals went dark (#5592 security
@@ -117,7 +139,7 @@ const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
 export type RemoteWindowCode = 'NOT_ALLOWED' | 'BUSY' | 'SHARING_ENDED' | 'ACCESS_REMOVED' | 'OWNER_OFFLINE' | 'SHARE_UNAVAILABLE'
 /** Fixed words, each a line of the gateway's log: never a share, a machine or a connection. */
 export type RemoteWindowMeasure = 'remote_window_opened' | `remote_window_refused ${RemoteWindowCode}`
-  | `remote_window_closed ${RemoteWindowCode}` | `remote_window_capped ${Paced}`
+  | `remote_window_closed ${RemoteWindowCode}` | `remote_window_capped ${Paced}` | 'remote_window_owed_capped'
 /** Who sent a frame, as the gateway's session says: `accountOwner` is this account's own app (a `web` session whose
  *  pairing is no shared machine's), never a guest of this computer, a device or a machine shared with this account. */
 export interface RemoteAsker { accountOwner: boolean; transport: 'relay' | 'p2p' }
@@ -134,19 +156,36 @@ interface RemoteWindow {
   requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
   /** What it passed on since `minuteAt`, each budget's frames and bytes, and whether a drop was said this minute. */
   minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
-  /** Upload chunks the app sent that the owner has not yet acknowledged: as many progress frames pass, and of them
-   *  `UPLOAD_PROGRESS_PER_SECOND` at most since `secondAt`. */
-  uploads: number; secondAt: number; progressInSecond: number
+  /** The app's upload the owner may still acknowledge, and of its progress `UPLOAD_PROGRESS_PER_SECOND` at most pass
+   *  since `secondAt`. Whether the owed bound was said, once a window. */
+  upload: OwedUpload | null; secondAt: number; progressInSecond: number; owedCapped: boolean
 }
+
+/** An upload on `streamId`: `owed` its chunks the owner has not yet acknowledged, as many progress frames as pass; `at`
+ *  its last chunk or progress. */
+interface OwedUpload { streamId: string; owed: number; at: number }
 
 const unused = (): Record<Paced, { frames: number; bytes: number }> => ({ json: { frames: 0, bytes: 0 },
   output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 } })
 
-/** Whether the owner may answer one more of the app's chunks with a progress this second. */
-const progressOwed = (window: RemoteWindow, now: number): boolean => {
-  if (now - window.secondAt >= SECOND_MS) { window.secondAt = now; window.progressInSecond = 0 }
-  return window.uploads > 0 && window.progressInSecond < UPLOAD_PROGRESS_PER_SECOND
+/** The window's upload, unless the phone has given it up. */
+const liveUpload = (window: RemoteWindow, now: number): OwedUpload | null => {
+  if (window.upload && now - window.upload.at > UPLOAD_GIVE_UP_MS) window.upload = null
+  return window.upload
 }
+
+/** Whether the owner may answer one more of the app's chunks on `streamId` with a progress this second. */
+const progressOwed = (window: RemoteWindow, streamId: unknown, now: number): boolean => {
+  if (now - window.secondAt >= SECOND_MS) { window.secondAt = now; window.progressInSecond = 0 }
+  const upload = liveUpload(window, now)
+  return upload !== null && upload.streamId === streamId && upload.owed > 0
+    && window.progressInSecond < UPLOAD_PROGRESS_PER_SECOND
+}
+
+/** Whether the owner's frame ends the upload on its stream. */
+const endsUpload = (type: string, payload: Record<string, unknown>): boolean =>
+  type === UPLOAD_PROGRESS ? Number(payload.bytesWritten) >= Number(payload.totalBytes)
+    : type === 'terminal_error' ? UPLOAD_ERRORS.has(payload.code) : UPLOAD_ENDS.has(type)
 
 const payloadOf = (frame: Record<string, unknown>): Record<string, unknown> =>
   typeof frame.payload === 'object' && frame.payload !== null ? frame.payload as Record<string, unknown> : {}
@@ -172,13 +211,26 @@ export class RemoteShareWindows {
 
   /** Any other frame of a connection that asked for a window: to that window, once it is open. */
   async frame(connId: string, frame: Record<string, unknown>): Promise<void> {
-    await this.windows.get(connId)?.session?.send(frame)
+    const window = this.windows.get(connId)
+    if (window?.upload && frame.type === UPLOAD_CANCEL && payloadOf(frame).streamId === window.upload.streamId) window.upload = null
+    await window?.session?.send(frame)
   }
 
   async binary(connId: string, clear: TerminalBinaryClear): Promise<void> {
     const window = this.windows.get(connId)
-    if (window?.session && UPLOAD_KINDS.has(clear.kind)) window.uploads++
+    if (window?.session && UPLOAD_KINDS.has(clear.kind)) this.owe(window, clear.streamId)
     await window?.session?.sendBinary(clear)
+  }
+
+  /** One more of the app's chunks the owner may answer, up to `UPLOAD_OWED_MAX`. A chunk of another stream is the
+   *  phone's next upload, as it uploads one at a time a pane: the one before it is over. */
+  private owe(window: RemoteWindow, streamId: string): void {
+    const now = Date.now()
+    let upload = liveUpload(window, now)
+    if (upload?.streamId !== streamId) upload = window.upload = { streamId, owed: 0, at: now }
+    upload.at = now
+    if (upload.owed < UPLOAD_OWED_MAX) { upload.owed++; return }
+    if (!window.owedCapped) { window.owedCapped = true; this.deps.measure('remote_window_owed_capped') }
   }
 
   /** The connection left, or its session went: its window with it, and it reaches the core again. */
@@ -227,7 +279,7 @@ export class RemoteShareWindows {
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
     const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
-      used: unused(), capped: false, uploads: 0, secondAt: Date.now(), progressInSecond: 0 }
+      used: unused(), capped: false, upload: null, secondAt: Date.now(), progressInSecond: 0, owedCapped: false }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {
@@ -243,7 +295,10 @@ export class RemoteShareWindows {
         const type = sent.type
         if (!heard(type)) return false
         const payload = payloadOf(sent)
-        if (!this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload))) return false
+        const passed = this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload), payload.streamId)
+        // After its own last progress passed, and whether or not the word passes: the owner said the upload is over.
+        if (window.upload && window.upload.streamId === payload.streamId && endsUpload(type, payload)) window.upload = null
+        if (!passed) return false
         this.deps.toClient(connId, type, payload)
         return true
       },
@@ -284,16 +339,17 @@ export class RemoteShareWindows {
   /** Whether `window` may pass on one more frame of `paced` this minute, counted if so. A JSON frame's size is measured
    *  only while the budget has room, and one frame refused spends it until the minute turns, so a flood past it, in
    *  frames or in bytes, costs a comparison a frame. The first drop of a minute is said. */
-  private passes(window: RemoteWindow, paced: Paced, size: number | (() => number)): boolean {
+  private passes(window: RemoteWindow, paced: Paced, size: number | (() => number), streamId?: unknown): boolean {
     const now = Date.now()
     if (now - window.minuteAt >= MINUTE_MS) { window.minuteAt = now; window.used = unused(); window.capped = false }
     const used = window.used[paced], limit = PER_MINUTE[paced]
-    // A progress answers one of the app's chunks; one that answers none, or comes past the second's, spends nothing.
-    const owed = paced !== 'progress' || progressOwed(window, now)
+    // A progress answers one of the app's chunks on its stream; one that answers none, or comes past the second's,
+    // spends nothing.
+    const owed = paced !== 'progress' || progressOwed(window, streamId, now)
     const bytes = !owed || used.frames >= limit.frames ? Infinity : typeof size === 'number' ? size : size()
     if (used.bytes + bytes <= limit.bytes) {
       used.frames++; used.bytes += bytes
-      if (paced === 'progress') { window.uploads--; window.progressInSecond++ }
+      if (paced === 'progress') { window.upload!.owed--; window.upload!.at = now; window.progressInSecond++ }
       return true
     }
     if (owed) used.frames = limit.frames
