@@ -126,6 +126,8 @@ const DELIVERABLE = new Set(['message', 'cancel', 'question_response'])
 export const SESSION_GONE = 'E2EE_SESSION_GONE'
 /** What a sealed-only request to a machine with no pinned key fails with, before anything is sent (see `rpc`). */
 export const NOT_LINKED = 'NOT_LINKED'
+/** What a request fails with when the lane's socket is not open, nor opened by the dial under way within its time. */
+export const NOT_CONNECTED = 'NOT_CONNECTED'
 
 /** A turn, stop or answer that did not reach its machine, for the dial to say so (deviceFleet.ts). */
 export interface Undelivered { machineId: string; type: string; agentId?: string; requestId?: string }
@@ -654,7 +656,8 @@ export class DeviceLink {
   }
 
   /**
-   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply.
+   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply. Asked as the lane
+   * opens, it waits for the socket within its own time (`opened`).
    *
    * `machineId` names the machine to ask; omitted means the attached one. Passing it is what makes an RPC
    * to a machine the dial is not currently rendering possible at all — the backend routes a device frame
@@ -668,7 +671,9 @@ export class DeviceLink {
    */
   async rpc(type: string, payload: Record<string, unknown> = {}, machineId = '', options: { sealedOnly?: true; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
     if (options.sealedOnly && !this.opts.peer(machineId)) throw new Error(NOT_LINKED)
-    if (this.ws?.readyState !== WebSocket.OPEN) throw new Error('not connected')
+    const timeoutMs = options.timeoutMs ?? (type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS)
+    const opening = this.now()
+    await this.opened(timeoutMs)
     if (machineId) await this.establish(machineId)
     // Never in the clear to a linked machine: `send()` seals only for a session that is up, and one can go
     // between the handshake and here (a refusal, an offline notice, a pin made meanwhile). Decided in the
@@ -678,7 +683,8 @@ export class DeviceLink {
     const requestId = randomUUID()
 
     const target = machineId || this.attached
-    const waitMs = options.timeoutMs ?? (type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS)
+    // What the socket's opening took is the request's own time too.
+    const waitMs = timeoutMs - (this.now() - opening)
     // A list to a machine already quiet fails as soon as it has been quiet QUIET_MS; one heard from meanwhile waits on.
     const heard = this.heardAt.get(target)
     const quietMs = type === 'agents_list' && this.sessions.get(target)?.ready ? Math.ceil(Math.max(RPC_TIMEOUT_MS, (heard ?? -Infinity) + QUIET_MS - this.now())) : waitMs
@@ -702,6 +708,23 @@ export class DeviceLink {
   }
 
   // ── connection ──────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The lane's socket open: at once when it is, else once the dial under way opens it, waited [ms] at most, joined and
+   * never polled. A dial's attach syncs the account's other computers as its lane opens, and a send-only lane is held as
+   * its first notice is posted: failed then, a sync waited a minute for its next try. NOT_CONNECTED with no socket open
+   * in time, or none being opened.
+   */
+  private async opened(ms: number): Promise<void> {
+    const dialing = this.dialing
+    if (this.ws?.readyState !== WebSocket.OPEN && dialing) {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms) })
+      await Promise.race([dialing.catch(() => {}), late])
+      clearTimeout(timer)
+    }
+    if (this.ws?.readyState !== WebSocket.OPEN) throw new Error(NOT_CONNECTED)
+  }
 
   /**
    * A socket of the kind the lane is held for now. A dial under way is joined first: it opens the kind asked for when
