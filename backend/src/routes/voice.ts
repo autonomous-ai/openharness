@@ -58,8 +58,8 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 const PER_MINUTE = 10
 const MINUTE_MS = 60_000
 
-/** The longest clip Parakeet is asked: the daemon's segment length. Each call is one message, so a longer clip would be a
- *  huge one to NVIDIA, and a failed call gives its seconds back, so the quota would not bound how often it is sent. */
+/** The longest clip Parakeet is asked: the daemon's single segment, at most 60 s. Each call sends the whole clip as one
+ *  message to NVIDIA, so without this bound a single upload could make that message as large as the route accepts. */
 const PARAKEET_MAX_MS = 60_000
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {

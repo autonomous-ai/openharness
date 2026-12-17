@@ -18,7 +18,10 @@ Decisions so far, on #5574:
 - A heard, single-segment clip in any language a hosted Parakeet model serves, which Deepgram answers with no words,
   gets one more try by Parakeet before the dial says "Didn't catch that".
 - The outcome of every fallback is logged as numbers only: model, lang, ms, chars, outcome. Never the text.
-- No key, a failure or a timeout changes nothing the person sees: the retry is Deepgram's, as it is today.
+- No key, a failure or a timeout changes nothing the person sees: the upload goes on to Deepgram. Today only a raised
+  clip gets a retry, and for it that is the unraised Deepgram retry it would have had. For an unraised clip it repeats
+  the request Deepgram already answered empty: a known cost, paid only while Parakeet fails, and seen as the fallback
+  line's `status`.
 
 ## Non-goals
 
@@ -93,9 +96,12 @@ Decisions so far, on #5574:
   - `transcribeWithParakeet(audio: Buffer, lang)`: reads the WAV's rate and its PCM data, then makes one `Recognize`
     call with a 5 s deadline. It returns `{ transcript, outcome, ms, status? }`.
     - `outcome` is `text`, `empty`, `timeout` or `failed`. `status` is the gRPC status name, for example `NOT_FOUND`
-      or `UNAUTHENTICATED`.
-    - It never throws, and the transcript is trimmed.
-    - The gRPC client is created once and reused.
+      or `UNAUTHENTICATED`, or a fixed name for a failure outside the call, never an error's message: `AUDIO` (a WAV
+      with no whole 16-bit mono sample), `CLIENT` (the client, its credentials or its metadata could not be made, for
+      example a key with illegal characters) or `RESPONSE` (the answer could not be read).
+    - It never throws, and the transcript is trimmed. `NVIDIA_API_KEY` is trimmed where it is read.
+    - The gRPC client, its TLS credentials included, is created on the first call, never at import, and reused. Its
+      idle timeout is 5 min, not grpc-js's 30, since a NAT may drop a quiet connection sooner.
 - **`routes/voice.ts`:**
   - Reads `fallback` from the query; only `1` counts.
   - **With `fallback=1`, `parakeetFallback(lang)` and a clip of at most 60 s (the daemon's segment):** calls
@@ -103,6 +109,8 @@ Decisions so far, on #5574:
     - Logs `voice-stt fallback { user, model, lang, ms, chars, outcome, status? }`.
     - On `text` or `empty`, answers `{ transcript, lang }`. On `failed` or `timeout`, the same upload goes on to
       Deepgram as any other, so a raised clip's unraised retry (#5173) still finds the words when Parakeet is down.
+      After that fall-through, the plain `voice-stt` line's `sttMs` and the Server-Timing `stt` include Parakeet's
+      wait; the fallback line's `ms` is Parakeet's part.
     - The quota commit, its release and the usage counting are as on the Deepgram path.
   - **Otherwise:** Deepgram, as today.
   - **Every success answer** gains `fallback: boolean`, from `parakeetFallback(lang)`, which says whether an empty

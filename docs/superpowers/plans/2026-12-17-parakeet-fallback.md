@@ -611,3 +611,5 @@ Windows and Linux, which add a query flag and read a field), the red-then-green 
 2. **The first real call** is in production after the deploy. The builder watches the first `voice-stt fallback`
    lines and posts their outcome and ms on #5574 (never the text), and says at once if the first is `NOT_FOUND` or an
    auth error (`UNAUTHENTICATED`, `PERMISSION_DENIED`). Check 3 in Verification is not run before the deploy.
+3. After the final review (M2): a failed or timed-out fallback falls through to Deepgram for the same upload; the Global
+   Constraints' and Task 3's "answers 200 with no words / releases" text is superseded by this.
