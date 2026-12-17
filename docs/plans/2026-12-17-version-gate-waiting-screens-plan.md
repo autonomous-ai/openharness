@@ -496,6 +496,16 @@ after checking a newer one. The `AFTER_NEWEST` comment and `codexVersionBucket` 
 
 ---
 
+### Task 13: A new source's capture is at or after its version (effort: high, after Tasks 5, 10, 11; added on PR #5636)
+
+**Files:** Modify `cli/src/engines/waitingScreens/verify.ts`, `verify.spec.ts`.
+
+The spec's rule 8 (Leader01, 2026-12-17). Red first in `verify.spec.ts`: a snapshot above the baseline whose new source
+(with a `version`, and, separately, a Codex-like source with none, first listed in that snapshot) is mapped by a `read`
+screen whose only capture is older than that version must give the problem
+`screen <id>: source <source id> is from <version>, but no capture is at or after it`; a capture at that version, or
+a `notAWait` screen, gives none. Then the code. Run the waitingScreens specs and `npm run typecheck`.
+
 ## Verification
 
 **End to end** (the Mac Studio; no backend, no account: the lister reads public GitHub, the check reads committed

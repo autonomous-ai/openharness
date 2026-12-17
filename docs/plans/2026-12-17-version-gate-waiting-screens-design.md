@@ -50,6 +50,8 @@ screens already open today.
   (`cable/ringCounts.ts`), which covers both quota stops and Codex's "Selected model is at capacity"; Codex's
   request_user_input is `open: '#5623'`, since its only capture (`lib/__fixtures__/question-codex.txt`) states no Codex
   version, so #5623 captures it on its pinned version.
+- Leader01, 2026-12-17, on PR #5636 (Ken's "each new one gets a capture and a reader"): a source newer than the
+  baseline maps to a screen with a capture (or a from-source fixture) at or after the source's version (rule 8).
 - Ken, through the PO's map: the three parts of #5622, #5623 and #5625.
 
 ## Design
@@ -168,6 +170,10 @@ naming the screen or source and what is missing:
    (Ledger) reads it as that kind.
 6. Every `notAWait` has a reason.
 7. Every ledger `sources` id exists in some committed snapshot of that engine.
+8. Every source new since the baseline that a `read` screen maps (with or without `fromSource`) has, in that screen, a
+   capture at or above the source's version: each new one gets a capture and a reader, never only an older capture
+   of the screen it joins. A source's version is its own `version` (Claude Code's CHANGELOG section), else the lowest
+   version among the engine's committed snapshots that list it (Codex). A `notAWait` screen needs no capture.
 
 `cli/src/engines/waitingScreens/check.spec.ts` asserts `verifyProblems` is empty for each engine at its
 `NEWEST_VERIFIED_*`. It runs in PR CI with the CLI's vitest suite.
