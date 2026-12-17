@@ -198,6 +198,49 @@ describe('createDialUsage', () => {
     expect(count('dial_active_installation_days')).toBe(1)
   })
 
+  it('a new dial on the day it is first plugged in, with no agent running, unplugged before any, once ever (#5604)', () => {
+    const s = fileSink()
+    const r = rig(undefined, s)
+    r.usage.attached(true)
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    // Past the first agent's hour with none ever running: no first agent, and still the day's new dial.
+    r.usage.attached(false)
+    vi.advanceTimersByTime(3_600_001)
+    expect(r.prefixed('dial_first_agent_first_')).toEqual([])
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    r.usage.attached(true)
+    vi.setSystemTime(Date.now() + DAY_MS)
+    r.usage.attached(false)
+    r.usage.attached(true)
+    r.usage.used()
+    r.usage.noticed('claude', 'shown', 'waiting')
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    // A restart: the sink outlives the process, and its one flag is the one from before.
+    r.usage.stop()
+    const next = rig(undefined, s)
+    next.usage.attached(true)
+    next.usage.connectedToday()
+    expect(next.count('dial_first_attach_installations')).toBe(1)
+  })
+
+  it('the first plug-in at the sign-in read, and never on a computer whose mark is spent (#5604)', () => {
+    const read = rig()
+    read.usage.connectedToday()
+    expect(read.count('dial_first_attach_installations')).toBe(1)
+
+    const s = fileSink()
+    s.sink.firstEver('attached')
+    const { usage, count } = rig(undefined, s)
+    usage.attached(true)
+    vi.advanceTimersByTime(DAY_MS - Date.now() % DAY_MS)
+    usage.used()
+    usage.noticed('codex', 'shown', 'proceeding')
+    usage.connectedToday()
+    expect(count('dial_first_attach_installations')).toBe(0)
+    // Each of the five still says connected, as before.
+    expect(count('dial_connected_installation_days')).toBe(5)
+  })
+
   it('first agent buckets at 59 999, 60 000, 180 000, 600 000 ms and none_1h', () => {
     const cases: Array<[number, string]> = [
       [59_999, 'under_1m'], [60_000, '1m_to_3m'], [180_000, '3m_to_10m'], [600_000, 'over_10m']]
