@@ -81,13 +81,19 @@ done.
    that sets the active flag can say that it counts active.
 4. **Active returns.** At each day's close, when the day is active, for each L in 1, 7, 28: if the day L days earlier is
    in `activeDays`, add `dial_active_d{L}_returning_installations` on this day; then the day joins `activeDays`.
-5. **New dials.** At a day's close, if any `dial_first_agent_first_<bucket>_installations` is set that day and the day
-   carries `dial_funnel_connected_installation_days` (devices that count active), the day is the computer's new-dial
-   day: add `dial_new_installations`, and `dial_new_active_installations` when the day is also active. The gateway keeps
-   the date as `newDialDay` in its local record only. At each later active day D, if D − L is `newDialDay` for L in 1,
-   7, 28, add `dial_new_d{L}_returning_installations` on D. A new dial counts on the day its first agent reached the
-   dial (or an hour after its attach with one running), which can be a later day than its first plug-in: accepted
-   (leader).
+5. **New dials: the first plug-in day** (Ken, 2026-12-17: "muốn cắm dial là ghi nhận ngày đầu tiên"; change of item).
+   - **Devices.** The first day a dial is ever connected, the devices set a once-ever flag,
+     `dial_first_attach_installations`. It is set in the one place that sets the connected and funnel flags
+     (`connected()`), so the attach, the sign-in read that finds a dial already attached, a use and a shown notice all
+     count, whichever comes first, with or without an agent running. The devices' file keeps the mark as it keeps its
+     other once-ever marks (`firstEver`), as a new `attachedBefore` mark: a file made fresh takes it from `hadDial()`,
+     as `connectedBefore` does, and a file from before this release reads it as its `connectedBefore` or `hadDial()`.
+     So a computer that connected a dial before this release never counts as new.
+   - **Gateway.** At a day's close, if `dial_first_attach_installations` is set that day and the day carries
+     `dial_funnel_connected_installation_days` (devices that count active), the day is the computer's new-dial day: add
+     `dial_new_installations`, and `dial_new_active_installations` when the day is also active. The gateway keeps the date
+     as `newDialDay` in its local record only. At each later active day D, if D − L is `newDialDay` for L in 1, 7, 28,
+     add `dial_new_d{L}_returning_installations` on D. `dial_first_agent_first_*` stays as it is for its own rows.
 6. **Review.** A "Funnel" section in each of outside-the-team and team, under the `<5` rule:
    - Connected (computer-days): `dial_funnel_connected_installation_days`
    - Active: used the dial or a notice shown (computer-days): `dial_active_installation_days`
@@ -97,8 +103,8 @@ done.
 
    Rows with nothing hide, as every review row does. A limits line says: the funnel counts only computers on a CLI that
    counts active (from the release that carries this change, 2026-12-18); before it, the Used and Return rows are the
-   used-only numbers (voice, open, a press); a new dial counts on the day its first agent reached the dial (or an hour
-   after its attach with one running), which can be a later day than its first plug-in; a return is active on exactly
+   used-only numbers (voice, open, a press); a new dial counts on the day its dial is first plugged in, and a computer
+   that connected a dial before that release never counts as new; a return is active on exactly
    day N+L, not within L days, as the used returns are (leader), so D7 is not "within a week"; D7 and D28 fill in as the
    days pass.
 7. **Release order** (leader): the backend that knows the new names deploys first, then the CLI, the same evening
@@ -107,7 +113,7 @@ done.
 
 ## Design (docs/feature-design-rules.md)
 
-1. **Growth:** 10 new names a computer-day at most (2 device flags, 8 gateway-derived), each a 0/1 flag, in the one daily
+1. **Growth:** 11 new names a computer-day at most (3 device flags, 8 gateway-derived), each a 0/1 flag, in the one daily
    report; daily totals in `product_usage_totals`, deleted by the existing 396-day TTL. On the computer: `activeDays`, at
    most 35 dates, pruned by the existing `validDay` window as `usedDays` is, and `newDialDay`, one date or none, dropped
    past the same window. Nothing new to delete on the backend.
