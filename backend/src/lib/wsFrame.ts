@@ -7,9 +7,9 @@ export type FrameSocket = 'web' | 'device' | 'manager' | 'adapter' | 'agent-mess
 /**
  * A text frame from a socket, as its handler reads it: a plain object, or null.
  *
- * Every handler reads fields (`frame.type`, `frame.t`) right after parsing, outside any catch, so a frame that parses to
- * null, a number, a string or an array is dropped here exactly like one that doesn't parse. Each drop is counted by
- * socket kind only, never by what the frame carried.
+ * Every handler reads fields (`frame.type`, `frame.t`) right after parsing, most of them outside any catch, so a frame
+ * that parses to null, a number, a string or an array is dropped here exactly like one that doesn't parse. Each drop is
+ * counted by socket kind only, never by what the frame carried.
  */
 export function parseFrame<T extends object = Record<string, unknown>>(raw: RawData, socket: FrameSocket): T | null {
   try {
