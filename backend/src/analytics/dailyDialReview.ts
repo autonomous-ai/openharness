@@ -44,8 +44,10 @@ const RING_SOURCE_LABELS = { harness: 'a Harness pane', hook: "an outside agent'
 const RING_KIND_LABELS = { quota: 'a usage limit', capacity: 'model at capacity', other: 'any other failure' } as const satisfies
   Record<DialRingFailedKind, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
-// 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3).
-const COHORT_NAMES = new Set<string>(['dial_used_installation_days', 'dial_used_outside_app_installation_days'])
+// 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3). The funnel's active
+// and new-dial days are its returns' day N the same way (docs/plans/2026-12-17-dial-active-funnel-design.md, Design 3).
+const COHORT_NAMES = new Set<string>(['dial_used_installation_days', 'dial_used_outside_app_installation_days',
+  'dial_active_installation_days', 'dial_new_installations'])
 const COHORT_READ_DAYS = READ_DAYS + Math.max(...RETURN_DAYS)
 type MarginMetric = typeof DIAL_USAGE_MARGIN_METRICS[number]
 /** Each flag the margins are written for (lib/productHealth.ts), by its name in the review. */
@@ -59,7 +61,7 @@ const withTeam = (names: Set<string>) => [...names].flatMap(name => [name, `staf
 /** Every dial and voice name, outside the team and the team's. */
 export const DIAL_REVIEW_METRICS = withTeam(NAMES)
 
-/** The 28 complete days before [now] of DIAL_REVIEW_METRICS, and the 28 before those of the used days. Plain `$match`es:
+/** The 28 complete days before [now] of DIAL_REVIEW_METRICS, and the 28 before those of COHORT_NAMES. Plain `$match`es:
  * Prisma sends `in` as `$expr`, which no index bounds (backend/AGENTS.md rule 3). Bounded by the (day, name) unique index:
  * one row a day and name at most. */
 export async function readDialRows(db: Pick<PrismaClient, 'productUsageTotal'>, now: Date): Promise<Row[]> {
@@ -251,6 +253,22 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         ...line(`Used outside the app on day N (N+${lag} complete)`, computerDays(usedOutside, lag)),
         ...line(`Outside the app, again on N+${lag}`, computerDays(`dial_d${lag}_returning_outside_app_installations`)),
       ]) },
+      // docs/plans/2026-12-17-dial-active-funnel-design.md, Decided 6: only CLIs that count active set the funnel's flags,
+      // so its rows are read against each other, not against Who uses a dial or Return. A new dial is once ever a computer.
+      { name: 'Funnel (day, d7 and d28 are return days N+L; day N is L days earlier)', rows: [
+        ...line('Connected (computer-days)', computerDays('dial_funnel_connected_installation_days')),
+        ...line('Active: used the dial or a notice shown (computer-days)', computerDays('dial_active_installation_days')),
+        ...RETURN_DAYS.flatMap(lag => [
+          ...line(`Active on day N (N+${lag} complete)`, computerDays('dial_active_installation_days', lag)),
+          ...line(`Again on N+${lag}`, computerDays(`dial_active_d${lag}_returning_installations`)),
+        ]),
+        ...line('New dials (distinct computers)', distinct(sum('dial_new_installations'))),
+        ...line('New dials active that day (distinct computers)', distinct(sum('dial_new_active_installations'))),
+        ...RETURN_DAYS.flatMap(lag => [
+          ...line(`New dials on day N (N+${lag} complete)`, distinct(sum('dial_new_installations', lag))),
+          ...line(`New dials active again on N+${lag}`, distinct(sum(`dial_new_d${lag}_returning_installations`))),
+        ]),
+      ] },
     ].filter(section => section.rows.length)
   }
 
@@ -310,6 +328,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       "A clip carries no build, so a testing: build's dial clips count outside the team.",
       'Any cell under 5 computers, and the events beside it, shows "<5"; a 7- or 28-day column of computer-days goes by its largest day.',
       'day is the last complete UTC day; d7 and d28 the 7 and 28 complete days before today.',
+      'Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A new dial counts on the day its dial is first plugged in, and a computer that connected a dial before that release never counts as new. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.',
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
       "Rings and passing states: each wait and failed turn counts once it settles, up to 30 s after it rang, on that day. Cleared within 5 s means its state ended with nothing of the person between: no answer, tap, voice or Reply from the dial, no prompt of theirs, no window over it, the person not with the agent. A permission prompt answered in the agent's own terminal, and a prompt typed to an agent no hook of Harness's follows (another app's list), cannot be told and read as cleared. A failed turn told twice is one ring.",

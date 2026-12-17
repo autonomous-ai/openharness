@@ -3,7 +3,8 @@
 // knows (outside the app, returns, the period flags, the waits). docs/plans/2026-11-23-dial-usage-counts-design.md.
 import { statSync } from 'node:fs'
 import { DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_USAGE_FILE_MAX_BYTES, DIAL_USAGE_FILE_VERSION,
-  DIAL_USAGE_MAX_COUNT, DIAL_WAIT_BUCKETS, DIAL_WAIT_RAW_METRICS, type DialFileMetric, type DialUsageMetric } from '../lib/dialUsageContract.js'
+  DIAL_USAGE_MAX_COUNT, DIAL_WAIT_BUCKETS, DIAL_WAIT_RAW_METRICS, type DialFileMetric,
+  type DialUsageMetric } from '../lib/dialUsageContract.js'
 import { jsonObject, readState } from '../lib/secureState.js'
 
 type DialCounts = Partial<Record<DialFileMetric, number>>
@@ -17,9 +18,12 @@ export interface DialStamp { mtimeMs: number; size: number }
  * the last one's. `closedThrough`: the newest day whose close is done; a day open at a baseline is at or before it,
  * so its close derives nothing. `baseline`: the next merge takes the file as sent. `usedDays`, `usedOutsideDays`,
  * `valueDays`: the closed days the dial was used, used outside the app, got value, for the returns and period flags.
+ * `activeDays`: the closed days active, for the active returns. `newDialDay`: the day of the computer's new dial, for
+ * its returns. Both stay in this record and are never sent (docs/plans/2026-12-17-dial-active-funnel-design.md).
  */
 export interface DialRecord { series: number | null; sent: Record<string, DialCounts>; earlierWaits: Record<string, DialCounts>
-  closedThrough: string | null; baseline: boolean; usedDays: string[]; usedOutsideDays: string[]; valueDays: string[] }
+  closedThrough: string | null; baseline: boolean; usedDays: string[]; usedOutsideDays: string[]; valueDays: string[]
+  activeDays: string[]; newDialDay: string | null }
 export interface DialAdd { metric: DialUsageMetric; day: string; value: number }
 
 const DAY = 86_400_000
@@ -98,7 +102,8 @@ export function readDialFile(file: string, validDay: (day: string) => boolean, l
 
 /** [baseline]: the first merge takes the file as sent, so nothing it held before is reported. */
 export function freshDialRecord(baseline: boolean): DialRecord {
-  return { series: null, sent: {}, earlierWaits: {}, closedThrough: null, baseline, usedDays: [], usedOutsideDays: [], valueDays: [] }
+  return { series: null, sent: {}, earlierWaits: {}, closedThrough: null, baseline, usedDays: [], usedOutsideDays: [],
+    valueDays: [], activeDays: [], newDialDay: null }
 }
 
 /** A record read back from the gateway's queue file: each field rebuilt, anything else dropped. */
@@ -117,8 +122,9 @@ export function cleanDialRecord(value: unknown, validDay: (day: string) => boole
     // Kept past the window and ahead of the clock: forgetting it would reopen, and send again, every day it closed.
     closedThrough: calendarDay(value.closedThrough) ? value.closedThrough : null,
     baseline: value.baseline === true, usedDays: days(value.usedDays), usedOutsideDays: days(value.usedOutsideDays),
-    // A queue file from before the value counts has none, so reads as [].
-    valueDays: days(value.valueDays) }
+    // A queue file from before the value counts, or the active funnel, has none of them, so reads as [] and null.
+    valueDays: days(value.valueDays), activeDays: days(value.activeDays),
+    newDialDay: typeof value.newDialDay === 'string' && validDay(value.newDialDay) ? value.newDialDay : null }
 }
 
 /**
@@ -131,7 +137,8 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
   validDay: (day: string) => boolean }): { record: DialRecord; adds: DialAdd[] } {
   const adds: DialAdd[] = []
   const usedDays = record.usedDays.filter(at.validDay), usedOutsideDays = record.usedOutsideDays.filter(at.validDay)
-  const valueDays = record.valueDays.filter(at.validDay)
+  const valueDays = record.valueDays.filter(at.validDay), activeDays = record.activeDays.filter(at.validDay)
+  let newDialDay = record.newDialDay !== null && at.validDay(record.newDialDay) ? record.newDialDay : null
   let closedThrough = latest(record.closedThrough, shift(at.closeBefore, -1))
   if (record.baseline) {
     // Sharing turned on again, or another account: what the file holds is taken as sent, and the days still open
@@ -141,7 +148,8 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
       sent[day] = { ...counts }
       closedThrough = latest(closedThrough, day)
     }
-    return { record: { series: file.series, sent, earlierWaits: {}, closedThrough, baseline: false, usedDays, usedOutsideDays, valueDays }, adds }
+    return { record: { series: file.series, sent, earlierWaits: {}, closedThrough, baseline: false, usedDays,
+      usedOutsideDays, valueDays, activeDays, newDialDay }, adds }
   }
   const newSeries = file.series !== record.series
   const sent: Record<string, DialCounts> = {}, earlierWaits: Record<string, DialCounts> = {}
@@ -200,6 +208,23 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
       if (first(valueDays, 28)) add('dial_value_28d_installations', day)
       valueDays.push(day)
     }
+    // A new dial counts on the day its dial is first plugged in (Decided 5). The funnel's base stays required, so a day
+    // from older devices, which cannot say whether it was active, is none (Decided 3). Its day stays in this record,
+    // never sent.
+    const active = counts.dial_active_installation_days === 1
+    if (counts.dial_funnel_connected_installation_days === 1 && counts.dial_first_attach_installations === 1) {
+      newDialDay = day
+      add('dial_new_installations', day)
+      if (active) add('dial_new_active_installations', day)
+    }
+    if (active) {
+      for (const lag of RETURN_LAGS) {
+        const cohort = shift(day, -lag)
+        if (activeDays.includes(cohort)) add(`dial_active_d${lag}_returning_installations`, day)
+        if (newDialDay === cohort) add(`dial_new_d${lag}_returning_installations`, day)
+      }
+      activeDays.push(day)
+    }
     // Its use can be on the day before, as a wait can end past midnight, or unseen, as an unplug before a send returns:
     // an answer on the dial alone makes the day a used one for its waits.
     const waitsUsed = used || DIAL_WAIT_BUCKETS.some(b => earlier[`dial_wait_dial_${b}`] || counts[`dial_wait_dial_${b}`])
@@ -210,5 +235,6 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
     }
     if (waited) add(waitsUsed ? 'dial_wait_used_day_installation_days' : 'dial_wait_unused_day_installation_days', day)
   }
-  return { record: { series: file.series, sent, earlierWaits, closedThrough, baseline: false, usedDays, usedOutsideDays, valueDays }, adds }
+  return { record: { series: file.series, sent, earlierWaits, closedThrough, baseline: false, usedDays, usedOutsideDays,
+    valueDays, activeDays, newDialDay }, adds }
 }

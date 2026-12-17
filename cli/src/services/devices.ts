@@ -574,7 +574,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if ((core.agents.byAgent(key)?.engine ?? TERMINAL_ENGINE) !== TERMINAL_ENGINE) stoppedGone(key, 'place')
     }
     if (core.agents.advertised().length > 0) count((usage) => usage.agentsPresent(true))
-    if (dialOn) part.call('dialUsage', () => usageFile.add('dial_connected_installation_days'))
+    if (dialOn) count((usage) => usage.connectedToday())
   })
   const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh }).fleet, FLEET_FALLBACKS)
 
