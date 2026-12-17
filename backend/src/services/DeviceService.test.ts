@@ -151,6 +151,18 @@ describe('what a send-only lane reads', () => {
     expect(machineFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { machineId: 'mac', userId: 'u1', autonomousEnv: 'prod' } }))
   })
 
+  // A machine's API key is its data-plane credential: a list read on every lane's connect and list change never loads it.
+  it("never loads a machine's API key", async () => {
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac' }])
+    machineFindFirst.mockResolvedValue({ ...row, machineId: 'mac' })
+    await deviceService.machinesForUser('u1', 'prod', 16)
+    await deviceService.machineForUser('u1', 'mac', 'prod')
+    for (const [{ select }] of [...machineFindMany.mock.calls, ...machineFindFirst.mock.calls]) {
+      expect(select).toEqual(expect.any(Object))
+      expect(select).not.toHaveProperty('apiKey')
+    }
+  })
+
   it('finds no machine the list would leave out', async () => {
     machineFindFirst.mockResolvedValueOnce(null)
     expect(await deviceService.machineForUser('u1', 'theirs', 'prod')).toBeNull()

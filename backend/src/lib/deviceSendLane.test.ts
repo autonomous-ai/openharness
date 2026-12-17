@@ -274,6 +274,47 @@ it('holds at most 16 machines, letting go of the one it used longest ago', async
   expect(downTo('n17')).toEqual([{ type: 'e2e_hello', machineId: 'n17', payload: {} }])
 })
 
+// Security recheck: a machine that leaves its owner's list (deleted, given to another account) is let go, and the lane's
+// next frame to it is checked again, never sent on the hold it had.
+it('lets go of a held machine that leaves its list, and reads it again on its next frame', async () => {
+  const device = await open('&lane=send')
+  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: {} })
+  await flush()
+  expect(connOn('m1', device)).toBeDefined()
+  // m1 is no longer u1's.
+  m.machinesForUser.mockImplementation(async (userId: string) =>
+    (await m.list(userId)).filter((r) => (r as { machineId: string }).machineId !== 'm1'))
+  m.machineForUser.mockImplementation(async (userId: string, machineId: string) => machineId === 'm1' ? null : m.machine(userId, machineId))
+  m.listChanged!({ reason: 'deleted' })
+  await vi.advanceTimersByTimeAsync(250)
+  await flush()
+  expect(connOn('m1', device)).toBeUndefined()
+  m.machineForUser.mockClear()
+  device.send.mockClear()
+  device.frame({ type: 'notice_post', machineId: 'm1', payload: SEALED })
+  await flush()
+  expect(m.machineForUser).toHaveBeenCalledWith('u1', 'm1', 'prod')
+  expect(device.sent()).toEqual([{ type: 'error', message: 'NOT_YOUR_MACHINE' }])
+  expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: {} }])
+})
+
+// Security recheck: a frame whose machine the database cannot read is answered at once, so the CLI never waits out its
+// timeout for it.
+it('answers at once a frame whose machine cannot be read, and holds no machine for it', async () => {
+  const device = await open('&lane=send')
+  device.send.mockClear()
+  m.machineForUser.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  device.frame({ type: 'notice_post', machineId: 'm1', payload: SEALED })
+  await flush()
+  expect(device.sent()).toEqual([{ type: 'error', message: 'UNAVAILABLE' }])
+  expect(connOn('m1', device)).toBeUndefined()
+  expect(downTo('m1')).toEqual([])
+  // Once the database answers again, the next frame goes through.
+  device.frame({ type: 'notice_post', machineId: 'm1', payload: SEALED })
+  await flush()
+  expect(downTo('m1')).toEqual([{ type: 'notice_post', machineId: 'm1', payload: SEALED }])
+})
+
 it('sends a machine the e2e handshake and the sealed notices', async () => {
   const device = await open('&lane=send')
   const frames = [
