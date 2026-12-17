@@ -4637,12 +4637,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** An agent's notice: rung on a dial here as always, and posted to the account's dials elsewhere too; with none here,
    *  posted to those alone, and answered once one took it. With no dial anywhere, `no dial` at once.
    *
-   *  A session no Harness agent holds in the core's view is read once more first, NOTICE_VIEW_WAIT_MS at most: the
-   *  devices' own process reads that view as a dial's list is built, so with no dial here a Harness agent made since was
-   *  unknown, and its card went to the hosts as an outside session's. */
+   *  A card for the hosts alone (no dial here, and hosts elsewhere) of a session no Harness agent holds in the core's
+   *  view is read once more first, NOTICE_VIEW_WAIT_MS at most: the devices' own process reads that view as a dial's
+   *  list is built, so with no dial here a Harness agent made since was unknown, and its card went to the hosts as an
+   *  outside session's. Any other notice goes on at once. */
   const noticeAsked = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
-    const known = core.agents.advertised().some((session) => session.engine === ask.engine && session.sessionId === ask.sessionId)
-    if (!deps.refresh || !ask.engine || !ask.sessionId || known) return noticeNow(ask)
+    if (!deps.refresh || !ask.engine || !ask.sessionId || cable.isConnected || hosts().length === 0) return noticeNow(ask)
+    if (core.agents.advertised().some((session) => session.engine === ask.engine && session.sessionId === ask.sessionId)) return noticeNow(ask)
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_VIEW_WAIT_MS) })
     return Promise.race([deps.refresh(), late]).then(() => {

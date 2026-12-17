@@ -205,6 +205,8 @@ export class DeviceLink {
   private readonly aliveListeners = new Set<(machineId: string) => void>()
   private readonly goneListeners = new Set<(machineId: string) => void>()
   private readonly openListeners = new Set<() => void>()
+  /** Each request and session waiting for the lane's socket to open (`opened`): settled at once with an error by `stop`. */
+  private readonly openWaits = new Set<(err?: Error) => void>()
   /**
    * The select in flight, for the machine it asked: settled when `machine_selected` or `machine_select_error` for that
    * machine lands, so callers can await the attach rather than poll for it. One at a time, because the backend answers
@@ -549,6 +551,8 @@ export class DeviceLink {
     this.heldOpen = false
     this.sendHeld = false
     this.teardown('daemon stopping')
+    // No socket opens after this: what waits for one fails now, not at the end of its time.
+    for (const settle of [...this.openWaits]) settle(new Error(NOT_CONNECTED))
   }
 
   /** Fire-and-forget. Dropped with a line rather than thrown: a turn is not worth an unhandled rejection. */
@@ -680,6 +684,9 @@ export class DeviceLink {
     const timeoutMs = options.timeoutMs ?? (type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS)
     const opening = this.now()
     await this.opened(timeoutMs)
+    // What the socket's opening took is the request's own time too; the handshake below has a time of its own.
+    const waitMs = timeoutMs - (this.now() - opening)
+    if (waitMs <= 0) throw new Error(NOT_CONNECTED)
     if (machineId) await this.establish(machineId)
     // Never in the clear to a linked machine: `send()` seals only for a session that is up, and one can go
     // between the handshake and here (a refusal, an offline notice, a pin made meanwhile). Decided in the
@@ -689,8 +696,6 @@ export class DeviceLink {
     const requestId = randomUUID()
 
     const target = machineId || this.attached
-    // What the socket's opening took is the request's own time too.
-    const waitMs = timeoutMs - (this.now() - opening)
     // A list to a machine already quiet fails as soon as it has been quiet QUIET_MS; one heard from meanwhile waits on.
     const heard = this.heardAt.get(target)
     const quietMs = type === 'agents_list' && this.sessions.get(target)?.ready ? Math.ceil(Math.max(RPC_TIMEOUT_MS, (heard ?? -Infinity) + QUIET_MS - this.now())) : waitMs
@@ -724,8 +729,15 @@ export class DeviceLink {
   private opened(ms: number): Promise<void> {
     if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve()
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { stop(); reject(new Error(NOT_CONNECTED)) }, ms)
-      const stop = this.onOpen(() => { clearTimeout(timer); stop(); resolve() })
+      const settle = (err?: Error): void => {
+        clearTimeout(timer)
+        unheard()
+        this.openWaits.delete(settle)
+        if (err) reject(err); else resolve()
+      }
+      const timer = setTimeout(() => settle(new Error(NOT_CONNECTED)), ms)
+      const unheard = this.onOpen(() => settle())
+      this.openWaits.add(settle)
     })
   }
 
