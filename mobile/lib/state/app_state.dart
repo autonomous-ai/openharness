@@ -10860,6 +10860,7 @@ class AppNotifier extends ChangeNotifier {
       onChanged: () => _sharedWindowChanged(pane, window),
       onFrame: (type, payload) => pane.session?.handleFrame(type, payload),
       onBinary: (frame) => _sharedBinary(pane, frame),
+      askTerminal: () => _reopenSharedPane(pane),
       onShareChanged: () => _sharedShareChanged(pane, window),
     );
     await _sharedAgents.add(pane, window);
@@ -10928,10 +10929,33 @@ class AppNotifier extends ChangeNotifier {
     if (_pausedAt != null) _pocketTerminal(pane);
     final kept = _keptScreens.remove(key);
     if (kept != null) terminal.seedScreen(kept);
+    // Before the page hears of the change: its bar reads [SharedWindow.terminalStopped].
+    terminal.addListener(() => _sharedTerminalChanged(window, terminal));
     terminal.addListener(notifyListeners);
     notifyListeners();
     await terminal.open(waitForViewportSize: true);
   }
+
+  /// What [terminal]'s change tells its [window] (Desktop `SharedTerminalWatch._update`): it runs,
+  /// or the owner's machine answered that it does not — a stream it closed with a reason, a refused
+  /// open (Desktop `sharedTerminalStopped`). A lost connection is no answer: the bar says
+  /// Reconnecting for it. Anything else leaves the window's word as it was.
+  void _sharedTerminalChanged(SharedWindow window, TerminalSession terminal) {
+    switch (terminal.status) {
+      case TerminalSessionStatus.controlling:
+        window.terminalStopped = false;
+      case TerminalSessionStatus.error when !terminal.lostWithTransport:
+      case TerminalSessionStatus.closed when terminal.errorMessage != null:
+        window.terminalStopped = true;
+      default:
+        break;
+    }
+  }
+
+  /// Whether [pane]'s owner's terminal answered that it is not running, across the asks for it
+  /// again ([SharedWindow.terminalStopped]).
+  bool sharedTerminalStopped(TerminalPane pane) =>
+      _sharedAgents.of(pane)?.terminalStopped ?? false;
 
   /// [pane]'s session again, as [window] now says it may type, on the same window: the stream the
   /// last one held went with what changed.

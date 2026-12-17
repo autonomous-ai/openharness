@@ -2107,26 +2107,14 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// What the bar says of another account's agent, most urgent first (desktop `SharedPaneStatus`).
   static _SharedState _sharedStateOf(
-    SharedWindowStatus? status,
-    TerminalSession? session,
-  ) {
+    SharedWindowStatus? status, {
+    required bool terminalStopped,
+  }) {
     if (status == SharedWindowStatus.ended) return _SharedState.ended;
     if (status != SharedWindowStatus.live) return _SharedState.reconnecting;
-    if (session != null && _sharedStopped(session)) {
-      return _SharedState.notRunning;
-    }
+    if (terminalStopped) return _SharedState.notRunning;
     return _SharedState.live;
   }
-
-  /// The owner's terminal answered that it is not running, as opposed to not having opened yet: a
-  /// stream it closed with a reason, a refused open (desktop `sharedTerminalStopped`). A lost
-  /// connection is not an answer: the bar says Reconnecting for it.
-  static bool _sharedStopped(TerminalSession session) =>
-      switch (session.status) {
-        TerminalSessionStatus.error => !session.lostWithTransport,
-        TerminalSessionStatus.closed => session.errorMessage != null,
-        _ => false,
-      };
 
   /// The guest holding [session]'s terminal ([TerminalSession.heldByGuest]) as the daemon names
   /// them, cut after 24 characters as a person counts them, for the reason [_windowName] gives.
@@ -3655,7 +3643,14 @@ class _TerminalPageState extends State<TerminalPage>
                             // it ended and its Retry.
                             if (shared)
                               _SharedBar(
-                                state: _sharedStateOf(sharedStatus, session),
+                                state: _sharedStateOf(
+                                  sharedStatus,
+                                  terminalStopped:
+                                      pane != null &&
+                                      widget.notifier.sharedTerminalStopped(
+                                        pane,
+                                      ),
+                                ),
                                 viewOnly: sharedViewOnly,
                                 ended: _facts?.sharedEnded,
                                 onRetry:

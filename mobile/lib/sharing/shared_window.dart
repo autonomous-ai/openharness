@@ -63,6 +63,7 @@ class SharedWindow {
     required this.onChanged,
     required this.onFrame,
     required this.onBinary,
+    required this.askTerminal,
     this.onShareChanged,
   });
 
@@ -88,6 +89,9 @@ class SharedWindow {
   /// The owner says the share changed; the carrying computer read it and it is Can control now.
   final void Function()? onShareChanged;
 
+  /// Asks for the owner's terminal again, politely, while [terminalStopped].
+  final void Function() askTerminal;
+
   /// How long a computer has to answer the open before the next is tried.
   static const openTimeout = Duration(seconds: 15);
 
@@ -95,6 +99,10 @@ class SharedWindow {
   /// [_awayCeiling].
   static const _awayFirst = Duration(seconds: 1);
   static const _awayCeiling = Duration(seconds: 30);
+
+  /// How often a terminal that is not running is asked for again (Desktop
+  /// `SharedTerminalWatch.retryEvery`).
+  static const terminalRetryEvery = Duration(seconds: 10);
 
   SharedWindowStatus get status => _status;
   SharedWindowStatus _status = SharedWindowStatus.connecting;
@@ -126,6 +134,24 @@ class SharedWindow {
   bool _closed = false;
   Timer? _reopen;
   int _awayWaits = 0;
+  Timer? _terminalRetry;
+
+  /// Whether the owner's machine answered that the terminal is not running, as the app tells it
+  /// (Desktop `SharedTerminalWatch`): an owner who restarts the harness keeps its agent id, so the
+  /// same open succeeds once there is a pane to stream, and it is asked for every
+  /// [terminalRetryEvery] while this window is live and in front. Sticky: each ask passes through
+  /// `opening`, and the bar must not flash Live between them. Only a running terminal clears it.
+  bool get terminalStopped => _terminalStopped;
+  bool _terminalStopped = false;
+  set terminalStopped(bool stopped) {
+    if (_over) return;
+    _terminalStopped = stopped;
+    if (stopped) {
+      _armTerminalRetry();
+    } else {
+      _stopTerminalRetry();
+    }
+  }
 
   bool get _over => _closed || _status == SharedWindowStatus.ended;
 
@@ -161,6 +187,7 @@ class SharedWindow {
     _paused = true;
     _reopen?.cancel();
     _reopen = null;
+    _stopTerminalRetry();
   }
 
   /// Back in front: whatever waited is asked at once, and a window no computer carries looks again.
@@ -174,6 +201,8 @@ class SharedWindow {
     }
     conn.reconnectNow();
     if (conn.isReady && _status != SharedWindowStatus.live) _ask();
+    // The app asks for the terminal at once on the way back; then every [terminalRetryEvery].
+    _armTerminalRetry();
   }
 
   /// False, and nothing sent, unless live.
@@ -364,6 +393,23 @@ class SharedWindow {
     await onFrame(type, payload);
   }
 
+  /// One clock per window, and only while live and in front: [askTerminal] goes out on the
+  /// carrying connection, which only a live window has.
+  void _armTerminalRetry() {
+    if (!_terminalStopped ||
+        _paused ||
+        _over ||
+        _status != SharedWindowStatus.live) {
+      return;
+    }
+    _terminalRetry ??= Timer.periodic(terminalRetryEvery, (_) => askTerminal());
+  }
+
+  void _stopTerminalRetry() {
+    _terminalRetry?.cancel();
+    _terminalRetry = null;
+  }
+
   void _ownerAway(String code) {
     _set(SharedWindowStatus.ownerAway);
     _reopen?.cancel();
@@ -406,6 +452,7 @@ class SharedWindow {
     _opening = false;
     _reopen?.cancel();
     _reopen = null;
+    _stopTerminalRetry();
     final conn = _conn;
     _conn = null;
     _carrier = null;
@@ -413,6 +460,7 @@ class SharedWindow {
   }
 
   void _set(SharedWindowStatus status) {
+    if (status != SharedWindowStatus.live) _stopTerminalRetry();
     if (_status == status) return;
     _status = status;
     onChanged();
