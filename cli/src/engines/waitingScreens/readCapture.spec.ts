@@ -80,6 +80,9 @@ describe('readCapture', () => {
     expect(readCapture('claude', { file: TAKEOVER, export: 'CLAUDE_ACCOUNT_PROMPT', key: 'x', version: '0.0.0' }, 'account')).toBe('missing')
     expect(readCapture('codex', { file: QUOTA, export: 'QUOTA_CASES', version: '0.0.0' }, 'quota')).toBe('missing')
     expect(readCapture('codex', row('No such row'), 'quota')).toBe('missing')
+    // A row is one engine's words: another engine's ledger names no row of its own with it.
+    expect(readCapture('claude', row('Codex no time'), 'quota')).toBe('missing')
+    expect(readCapture('codex', row('Claude weekly limit'), 'quota')).toBe('missing')
     // An export that is neither a screen nor the quota table.
     expect(readCapture('codex', { file: QUOTA, export: 'AT_A', version: '0.0.0' }, 'quota')).toBe('missing')
     // Inherited names are no exports.
