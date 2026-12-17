@@ -3631,84 +3631,77 @@ class _TerminalPageState extends State<TerminalPage>
                       top: 0,
                       left: 0,
                       right: 0,
+                      // ⚠️ No "take control" band: a tap or a scroll on a terminal held
+                      // elsewhere takes it — see `onInputTap` and [_onScrollTakeControl].
                       child: _SlideAway(
                         progress: _chrome.header,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TerminalTitle(
-                              sample: SampleMode.maybeOf(context) != null,
-                              name:
-                                  agent?.displayName ?? _cachedAgentName ?? '',
-                              place: shared
-                                  ? _sharedDetail(agent, machine)
-                                  : _placeOf(agent, machine),
-                              branch:
-                                  agent?.gitContext?.branchLabel ??
-                                  agent?.displayProject?.branch,
-                              // In the sample the guide line says it, once is enough.
-                              asking: SampleMode.maybeOf(context) != null
-                                  ? null
-                                  : _askingElsewhere(),
-                              onHold: _openLastHarness,
-                              onFind: _openSearch,
-                              // The paired daemon at the title's right end: its
-                              // sprite, a tap from its sheet. Nothing outside the
-                              // signed-in shell (the sample). See `daemon_chip.dart`.
-                              daemon: const DaemonChip(
-                                margin: EdgeInsets.only(left: 12),
-                              ),
-                              // Only over a screen: with none, [_MachineAway] says it
-                              // in the terminal's place, and saying it twice is noise.
-                              away:
-                                  machineAway && (session?.hasScreen ?? false),
-                              onTap: () {
-                                // The agent as it is NOW, not as this build read it: a fact the
-                                // page does not rebuild for (a Stop queued for after it finishes)
-                                // still has to be right in the menu that opens.
-                                final current =
-                                    widget.notifier
-                                        .stateOf(widget.machineId)
-                                        ?.agents
-                                        .where((a) => a.id == widget.agentId)
-                                        .firstOrNull ??
-                                    agent;
-                                if (current == null) return;
-                                _showActions(
-                                  machineName:
-                                      machine?.machine.displayName ?? '',
-                                  agent: current,
-                                  session: session,
-                                );
-                              },
-                            ),
-                            // Another account's agent: the Desktop bar's state, `View only`, why
-                            // it ended and its Retry.
-                            if (shared)
-                              _SharedBar(
-                                state: _sharedStateOf(
-                                  sharedStatus,
-                                  terminalStopped:
+                        child: TerminalTitle(
+                          sample: SampleMode.maybeOf(context) != null,
+                          name: agent?.displayName ?? _cachedAgentName ?? '',
+                          place: shared
+                              ? _sharedDetail(agent, machine)
+                              : _placeOf(agent, machine),
+                          branch:
+                              agent?.gitContext?.branchLabel ??
+                              agent?.displayProject?.branch,
+                          // In the sample the guide line says it, once is enough.
+                          asking: SampleMode.maybeOf(context) != null
+                              ? null
+                              : _askingElsewhere(),
+                          onHold: _openLastHarness,
+                          onFind: _openSearch,
+                          // The paired daemon at the title's right end: its
+                          // sprite, a tap from its sheet. Nothing outside the
+                          // signed-in shell (the sample). See `daemon_chip.dart`.
+                          daemon: const DaemonChip(
+                            margin: EdgeInsets.only(left: 12),
+                          ),
+                          // Only over a screen: with none, [_MachineAway] says it
+                          // in the terminal's place, and saying it twice is noise.
+                          away: machineAway && (session?.hasScreen ?? false),
+                          // Another account's agent: the Desktop bar's state, `View only`, why
+                          // it ended and its Retry.
+                          below: shared
+                              ? _SharedBar(
+                                  state: _sharedStateOf(
+                                    sharedStatus,
+                                    terminalStopped:
+                                        pane != null &&
+                                        widget.notifier.sharedTerminalStopped(
+                                          pane,
+                                        ),
+                                  ),
+                                  viewOnly: sharedViewOnly,
+                                  ended: _facts?.sharedEnded,
+                                  onRetry:
                                       pane != null &&
-                                      widget.notifier.sharedTerminalStopped(
-                                        pane,
-                                      ),
-                                ),
-                                viewOnly: sharedViewOnly,
-                                ended: _facts?.sharedEnded,
-                                onRetry:
-                                    pane != null &&
-                                        sharedStatus ==
-                                            SharedWindowStatus.ended &&
-                                        _facts?.sharedPermission != null
-                                    ? () => unawaited(
-                                        widget.notifier.retrySharedPane(pane),
-                                      )
-                                    : null,
-                              ),
-                            // ⚠️ No "take control" band: a tap or a scroll on a terminal held
-                            // elsewhere takes it — see `onInputTap` and [_onScrollTakeControl].
-                          ],
+                                          sharedStatus ==
+                                              SharedWindowStatus.ended &&
+                                          _facts?.sharedPermission != null
+                                      ? () => unawaited(
+                                          widget.notifier.retrySharedPane(pane),
+                                        )
+                                      : null,
+                                )
+                              : null,
+                          onTap: () {
+                            // The agent as it is NOW, not as this build read it: a fact the
+                            // page does not rebuild for (a Stop queued for after it finishes)
+                            // still has to be right in the menu that opens.
+                            final current =
+                                widget.notifier
+                                    .stateOf(widget.machineId)
+                                    ?.agents
+                                    .where((a) => a.id == widget.agentId)
+                                    .firstOrNull ??
+                                agent;
+                            if (current == null) return;
+                            _showActions(
+                              machineName: machine?.machine.displayName ?? '',
+                              agent: current,
+                              session: session,
+                            );
+                          },
                         ),
                       ),
                     ),
