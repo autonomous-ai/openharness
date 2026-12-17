@@ -1,5 +1,5 @@
 import { activity } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -10,7 +10,10 @@ import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
-  const found = locateQuestionPane(capture)
+  // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
+  // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
+  const walked = walkedChoice(capture)
+  const found = walked ?? goalProposal(capture, locateQuestionPane(capture))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -21,7 +24,146 @@ export function questionPane(capture: string): PaneView {
   // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
   const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
-  return maskPaneView(view, capture, questionTab(capture, found.at))
+  // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
+  // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
+  // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
+  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+}
+
+/** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
+interface WalkedChoice {
+  /** Its own title, fixed: a screen taller than its pane has its title out of it. */
+  title: string
+  rows: ReadonlyArray<{ label: string; drawn: RegExp; onComputer?: true }>
+  footer: RegExp
+}
+
+/** A row as offered, and as drawn whole ([drawn], a pattern's source; else the label, escaped): the cursor's `❯` (`›` or
+ *  `>` where the terminal draws no `❯`) or its indent, the row, and any description two spaces or more after it. */
+const walkedRow = (label: string, drawn = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) =>
+  ({ label, drawn: new RegExp(`^\\s*(?:([❯›>])\\s*)?${drawn}(?: {2,}\\S.*)?\\s*$`) })
+/** A row answered on the computer (facets/screen.ts `onComputer`): one that installs software or changes a lasting
+ *  setting. A dial answers only a one-session allow or a decline (the PO's rule on #5647, #5640). */
+const onComputer = (label: string) => ({ ...walkedRow(label), onComputer: true as const })
+
+const WALKED_CHOICES: readonly WalkedChoice[] = [
+  // The iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI
+  // (teammate-setup-2.1.351-*), each row over a description of its own. `Install it2 now` installs a package, and `Use
+  // tmux instead` sets the teammate mode, not a one-session allow: both answered on the computer.
+  { title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
+    rows: [onComputer('Install it2 now'), onComputer('Use tmux instead'), walkedRow('Cancel')] },
+  // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved into the
+  // person's settings on the computer, or not.
+  { title: 'Review proposed auto-mode setup', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Looks good — save it'), walkedRow('Discard and exit')] },
+  // Its second step, when the proposal removes allow rules (auto-mode-setup-review-flagged-2.1.351-*). `Pick which to
+  // remove` opens a pick of the rules no capture shows, which nothing reads. Both change the person's settings, on the
+  // computer.
+  { title: 'Review rules that skip checks', footer: /^\s*enter to confirm · esc to skip\s*$/,
+    rows: [onComputer('Remove them all'), onComputer('Pick which to remove'), walkedRow('Leave them')] },
+  // The offer to make auto mode the default, at the launch (auto-mode-default-offer-*2.1.351-*); once a paste is dropped
+  // its footer starts `Not answered yet`. Its No row names the current mode, one of Claude Code's own: read by its start
+  // and offered without it. Yes writes the default, on the computer.
+  { title: 'Make auto mode your default permission mode?',
+    footer: /^\s*(?:enter to confirm|Not answered yet · ↑\/↓ to choose) · esc to decline\s*$/,
+    rows: [onComputer('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
+  // Computer use's approval of a `request_access` call, drawn in the pane during the turn (computer-use-approval-2.1.351-
+  // from-source.txt): the title (88131673) and Deny (88131239) from the dialog's own strings, Allow (87903589) a shared
+  // string, assumed. Its body names the person's apps, never read. Allow is for this session alone: the dial answers both.
+  { title: 'Claude wants these permissions', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [walkedRow('Allow for this session'), walkedRow('Deny, and tell Claude what to do differently')] },
+  // The hooks question `claude --cloud` asks in the local pane before its cloud session starts (cloud-launch-question-
+  // 2.1.351-from-source.txt): the title (88307876) and rows (88308527, 88307785; `Not now` shared). Its body lists the
+  // person's hook commands, never read. The other launch questions share its shape with rows of their own: none is read.
+  // Yes runs those hooks for every cloud session started here, a lasting setting answered on the computer.
+  { title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
+]
+
+/** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
+const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
+
+/**
+ * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
+ * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval and the
+ * cloud session's launch question. The shared parser reads
+ * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
+ * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
+ * The question is the screen's own title, fixed, so a screen taller than its pane still rings, and no line of its body
+ * (the model's proposal, the person's allow rules) is ever read. Read only below the prompt box and the screen's last
+ * rule, with its footer the screen's last line and the block over it, past the mark a short pane draws, its rows alone
+ * and whole: so its words in a draft, the scrollback or over Windows' `>` box are no question.
+ */
+function walkedChoice(capture: string): FoundDialog | null {
+  // The gate, as the reader runs at every look: the capture's last line, the only one stripped of its colour, against
+  // each screen's footer, which walkedRows requires there too. So the gate never misses a screen the reader would read,
+  // and needs no word of a row, which a theme colouring word by word splits (#5640).
+  const last = lastLine(capture)
+  let lines: string[] | undefined
+  for (const choice of WALKED_CHOICES) {
+    if (!choice.footer.test(last)) continue
+    lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+    const found = walkedRows(lines, choice)
+    if (found) return found
+  }
+  return null
+}
+
+/** The capture's last line with any text, stripped of its colour, read back from the end: the screen's footer, if any. */
+function lastLine(capture: string): string {
+  for (let end = capture.length; end > 0;) {
+    const start = capture.lastIndexOf('\n', end - 1) + 1
+    const line = stripAnsi(capture.slice(start, end)).replace(/\u00a0/g, ' ')
+    if (line.trim()) return line
+    end = start - 1
+  }
+  return ''
+}
+
+function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const footer = lines.findLastIndex(line => line.trim())
+  if (footer < from || !choice.footer.test(lines[footer])) return null
+  let last = footer - 1
+  while (last >= from && (!lines[last].trim() || SCROLLED.test(lines[last]))) last--
+  const first = last - choice.rows.length + 1
+  if (first < from || lines[first - 1]?.trim()) return null
+  const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
+  if (drawn.some((row, index) => !row || !row[1] !== (index > 0))) return null
+  const rows = choice.rows.map(({ label, onComputer }, index) =>
+    ({ number: String(index), label, checked: false, walk: 'down' as const, ...onComputer && { onComputer } }))
+  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
+}
+
+/** The session goal proposal's one row, in the new form and the replace form, and the title each draws over its body
+ *  (2.1.351, #5640; from source: 88141620 under 88141181, 88141229 under 88141350). */
+const GOAL_TITLES: Record<string, string> = {
+  'Set this goal': 'Claude proposes a goal',
+  'Replace the goal': 'Claude proposes replacing the goal',
+}
+
+/**
+ * Claude Code's session goal proposal (2.1.351, #5640; session-goal-proposal-2.1.351-from-source.txt), the model's
+ * SetGoal tool asking the person: one numbered row under a body of the model's condition, and in the replace form the
+ * person's earlier goal after `Current goal:`. The shared parser reads its row, but took the line over it, a line of
+ * the body, as its question, which could be either of those. So the question is the screen's title, named by the row,
+ * which reads no line of the body and holds when a long condition pushes the title out of the pane: read as cut there,
+ * it was held and rang nothing, as only a hook's question announces a cut view and SetGoal sends none. The body is
+ * never carried. Read only with its footer the screen's last line, as the live screen draws it: a draft that typed it
+ * whole with its rule, or the conversation over the transcript view quoting it, read as an open question before, and
+ * as nothing now.
+ */
+function goalProposal(capture: string, found: FoundDialog | null): FoundDialog | null {
+  if (!found) return null
+  const view = found.view
+  // The one row first: a question of any other rows costs nothing more at each look.
+  if (view?.kind !== 'question' || view.permission || view.typeRow || view.rows.length !== 1
+    || !Object.hasOwn(GOAL_TITLES, view.rows[0].label)) return found
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  if (lines.slice(found.at + 1).some(line => line.trim())) return null
+  const { dialog: _body, ...asked } = view
+  return { ...found, view: { ...asked, question: GOAL_TITLES[view.rows[0].label] } }
 }
 
 function startsAtRowOne(capture: string): boolean {
@@ -132,6 +274,9 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(ORG_SETTINGS_LINES)) return 'org_settings'
   if (anyTwo(RESUME_LINES)) return 'resume'
   if (anyTwo(CREDITS_LINES)) return 'credits'
+  // Auto mode's classifier billing notice, from source too (2.1.351, #5640): continuing turns on usage credits, the
+  // person's to agree to, which `Stay in auto mode?` would not say. It held every message as a hidden prompt.
+  if (anyTwo(BILLING_NOTICE_LINES)) return 'credits'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -202,6 +347,13 @@ const CREDITS_LINES = [
   /^\s*\S.* now runs on usage credits\. Switch models\?/,
   row('Continue with usage credits'),
   row('Stay on \\S.*'),
+]
+/** Auto mode switched to its billed built-in safety check: from source, 2.1.351, its title (86148919), its body's first
+ *  line (86149185) and the usage credits it turns on (81947358). Never its footer, which is assumed. */
+const BILLING_NOTICE_LINES = [
+  /^\s*Auto mode switched to its built-in safety check\b/,
+  /^\s*You can keep working\. The built-in check\b/,
+  /^\s*By continuing, you agree to turn on usage credits\b/,
 ]
 /** A CLAUDE.md importing files outside the folder. */
 const IMPORTS_LINES = [

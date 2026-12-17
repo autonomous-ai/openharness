@@ -1,7 +1,7 @@
 {
   "engine": "claude",
   "version": "2.1.351",
-  "vendorRef": "anthropics/claude-code@v2.1.351 f137c10a150190fd550ee3c79f04e5e9dbbb3976",
+  "vendorRef": "anthropics/claude-code@v2.1.351 f137c10a150190fd550ee3c79f04e5e9dbbb3976 + @anthropic-ai/claude-code-linux-x64@2.1.351 sha512-/P3ZLAFSDDfeEs2Uo3HSZ/g1RPOdNJ4Jl5n+aGNiFbvDyazzBlUj7AP+CX876oRwCgfTugSvRz5AG74gL7JdYg==",
   "sources": [
     {
       "id": "1.0.33:82f9bc26",
@@ -2834,6 +2834,231 @@
       "version": "2.1.98",
       "where": "CHANGELOG.md ## 2.1.98",
       "text": "Added `--exclude-dynamic-system-prompt-sections` flag to print mode for improved cross-user prompt caching"
+    },
+    {
+      "id": "need:00091cac",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude proposed a session goal"
+    },
+    {
+      "id": "need:0525d6a3",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to publish Publish input missing required fields"
+    },
+    {
+      "id": "need:0c74d64a",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode setup flagged some permission rules for review"
+    },
+    {
+      "id": "need:1bb8fc0e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: turn on Remote Control and send, or not now"
+    },
+    {
+      "id": "need:214286fc",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Teammate setup needs your input"
+    },
+    {
+      "id": "need:23ea736e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Your cloud session needs an answer before it can start"
+    },
+    {
+      "id": "need:2498dcd8",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to copy files from another artifact into this one."
+    },
+    {
+      "id": "need:39b9bbad",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to exit plan mode"
+    },
+    {
+      "id": "need:46cc3ad3",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: the project this session is sent to"
+    },
+    {
+      "id": "need:4b74f6bf",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: run ultraplan in the cloud"
+    },
+    {
+      "id": "need:4d4da9ad",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude needs your input"
+    },
+    {
+      "id": "need:51e8d999",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "A hook run for this remote session requires confirmation"
+    },
+    {
+      "id": "need:5890aa6b",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: make auto mode the default permission mode"
+    },
+    {
+      "id": "need:5b95957e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "An MCP server needs your input"
+    },
+    {
+      "id": "need:5be4ad3a",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode has a classifier billing notice to acknowledge"
+    },
+    {
+      "id": "need:66e479fa",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to use your computer"
+    },
+    {
+      "id": "need:6aad0c83",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to read the database of your artifact at"
+    },
+    {
+      "id": "need:72f38503",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": " yourself, or run /ship again. as you, ready for review"
+    },
+    {
+      "id": "need:7e5366b5",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Plan ready for review"
+    },
+    {
+      "id": "need:80c46b7e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode couldn't check this action, so it needs your approval"
+    },
+    {
+      "id": "need:86fc7742",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: allow or deny the computer-use action"
+    },
+    {
+      "id": "need:89298259",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude Code needs your input"
+    },
+    {
+      "id": "need:89b3a104",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: install the iTerm2 integration or use tmux"
+    },
+    {
+      "id": "need:8b3bc030",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "This command needs your approval"
+    },
+    {
+      "id": "need:8f5c567e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode setup is ready for review"
+    },
+    {
+      "id": "need:926ffd1b",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to run a cloud scheduled task now, under your claude.ai account."
+    },
+    {
+      "id": "need:96d61c8c",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "confirm: the message sent to the project"
+    },
+    {
+      "id": "need:a5136f82",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to edit a document in the database of"
+    },
+    {
+      "id": "need:a60b19ba",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode can't check actions in this session, so this one needs your approval"
+    },
+    {
+      "id": "need:aaf06026",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: retry on fallback model or edit prompt"
+    },
+    {
+      "id": "need:ae8b6b80",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to create a new artifact on claude.ai. aead d2e"
+    },
+    {
+      "id": "need:b701fe47",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to upload a file to this artifact."
+    },
+    {
+      "id": "need:bc5985b1",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Waiting for leader to approve network access to"
+    },
+    {
+      "id": "need:c1e3d419",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "confirm: turning Remote Control on to send"
+    },
+    {
+      "id": "need:cd7af22e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: pick again explicitly with a fresh 'name [ref]', or message the lead"
+    },
+    {
+      "id": "need:ceefc83f",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: stay in auto mode, which can't check actions here, or leave it"
+    },
+    {
+      "id": "need:d0af6c70",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode's safety check didn't clear this action, so it needs your approval"
+    },
+    {
+      "id": "need:d40808f2",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Creating, changing or running a cloud scheduled task needs your approval"
+    },
+    {
+      "id": "need:d422aa8f",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to use these apps"
+    },
+    {
+      "id": "need:d7553921",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Jumppin_write_failed needs your input"
+    },
+    {
+      "id": "need:dbcbac90",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "A message from another session needs your approval"
+    },
+    {
+      "id": "need:dc80b806",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: sign in to an MCP server"
+    },
+    {
+      "id": "need:e589e4a5",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: continue on usage credits or switch models"
+    },
+    {
+      "id": "need:e6ea9c62",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": " needs your input"
+    },
+    {
+      "id": "need:f9c91ac0",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: turn computer use on, turn it off, or not now"
     }
   ]
 }

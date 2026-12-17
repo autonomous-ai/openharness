@@ -266,6 +266,7 @@ e2e/gridSwitchDriver.spec.ts
 e2e/harnessLocal.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
+engines/claude/dialogCaptures.spec.ts
 engines/claude/lists.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts

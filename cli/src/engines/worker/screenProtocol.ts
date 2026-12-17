@@ -1,8 +1,9 @@
 /** Private, stateless screen reads. A worker receives text, never a terminal handle. */
-import type { PaneView, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
+import type { PaneView, PersonDialog, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
 import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
 import { QUEUED_KEYS } from './questionControlProtocol.js'
+import { BEFORE_CONVERSATION } from '../kit/screen.js'
 
 export const SCREEN_VERSION = 1
 export const SCREEN_READ = 'engine_screen_read'
@@ -27,11 +28,14 @@ export function screenCapture(value: unknown): value is string {
   return text(value) && Buffer.byteLength(value) <= SCREEN_CAPTURE_BYTES
 }
 
+// A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
+// (2.1.351, #5640): row 0 only with a walk. A row answered on the computer is marked `onComputer: true` alone (#5640).
 function questionRow(value: unknown): value is QuestionRow {
-  return record(value) && fields(value, ['number', 'label', 'checked', 'walk'])
-    && typeof value.number === 'string' && /^[1-9]\d?$/.test(value.number)
+  return record(value) && fields(value, ['number', 'label', 'checked', 'walk', 'onComputer'])
+    && typeof value.number === 'string' && (/^[1-9]\d?$/.test(value.number) || (value.number === '0' && value.walk !== undefined))
     && text(value.label) && typeof value.checked === 'boolean'
     && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
+    && (value.onComputer === undefined || value.onComputer === true)
 }
 
 function questionView(value: unknown): value is PaneView {
@@ -78,7 +82,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'queued']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'queued']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -90,6 +94,10 @@ export function screenReading(value: unknown): value is ScreenReading {
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
+    // Drawn before any conversation only beside a dialog of that set, so no question sits beside it: the core closes or
+    // deletes an unused chat on this flag alone (#5640).
+    && (value.beforeConversation === undefined
+      || (value.beforeConversation === true && BEFORE_CONVERSATION.has(value.dialog as PersonDialog)))
     && queuedReading(value.queued)
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)

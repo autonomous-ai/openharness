@@ -25,6 +25,12 @@ export interface QuestionRow {
    * would send digits into a dialog that numbers nothing and select nothing at all.
    */
   walk?: 'right' | 'down'
+  /**
+   * Set only on a row whose answer installs software or changes a lasting setting (#5640): offered on every client with
+   * "answer on the computer", and never keyed from one. Only a one-session allow or a decline is answered from a dial;
+   * the person answers this row in the agent's terminal.
+   */
+  onComputer?: true
 }
 
 export interface QuestionView {
@@ -108,6 +114,9 @@ export interface ScreenReading {
   teamHold: string | null
   /** The dialog on screen that waits on the person; null under a question, which is answered as one. */
   dialog: PersonDialog | null
+  /** Present, and `true`, only beside a dialog of a kind the engine draws before it takes a first prompt (#5640): the
+   *  core closes or deletes an unused chat held there by this flag alone, and names no kind. Absent otherwise. */
+  beforeConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
 }

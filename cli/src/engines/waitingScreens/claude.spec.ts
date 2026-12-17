@@ -10,6 +10,15 @@ it(`Claude Code ${NEWEST_VERIFIED_CLAUDE} has every waiting screen read`, () => 
   expect(verifyProblems('claude', NEWEST_VERIFIED_CLAUDE, CLAUDE_SCREENS, readSnapshots('claude'), WAITING_SCREENS_BASELINE.claude, readCapture)).toEqual([])
 })
 
+// #5640 read the screens it could; these five binary wait lines are not read, and #5648 holds them open. Each is mapped
+// by a screen that says so, so none is left to the baseline unnamed.
+const OPEN_5648 = ['need:f9c91ac0', 'need:4b74f6bf', 'need:1bb8fc0e', 'need:dbcbac90', 'need:51e8d999']
+it('maps the five unread binary waits to screens open on #5648', () => {
+  const open = CLAUDE_SCREENS.filter((screen) => 'open' in screen.outcome && screen.outcome.open === '#5648')
+  expect(open.flatMap((screen) => screen.sources).sort()).toEqual([...OPEN_5648].sort())
+  expect(CLAUDE_SCREENS.filter((screen) => 'open' in screen.outcome && screen.outcome.open !== '#5648')).toEqual([])
+})
+
 it('a version past the baseline with a bullet no screen maps does not count as verified', () => {
   const base = readSnapshots('claude').find((snapshot) => snapshot.version === WAITING_SCREENS_BASELINE.claude)!
   const next: Snapshot = {

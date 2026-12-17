@@ -1,4 +1,5 @@
-// Claude Code's waiting screens (#5625): each screen Harness names, the CHANGELOG sources it maps, and its outcome.
+// Claude Code's waiting screens (#5625): each screen Harness names, the CHANGELOG and binary sources it maps (#5640),
+// and its outcome.
 // Only the check's spec (claude.spec.ts) imports it. A new screen's entry comes with its capture and reader, or its
 // reason, as docs/engines.md says ("Verifying a new Claude Code or Codex version"). Capture paths are under cli/src;
 // each capture's version is stated from its file name, its README or the banner it shows.
@@ -13,6 +14,8 @@ const sizes = (name: string, version: string, shapes: readonly string[]) =>
 // each string's byte offset.
 const FROM_SOURCE = "the Claude Code 2.1.351 binary's strings (#5622)"
 const fromSource = (name: string): Capture => capture(`${ENG}/${name}-2.1.351-from-source.txt`, '2.1.351')
+// #5640's from-source fixtures, built the same way.
+const FROM_SOURCE_5640 = "the Claude Code 2.1.351 binary's strings (#5640)"
 const SHAPES = ['100x30', '80x24', '60x20']
 
 export const CLAUDE_SCREENS: readonly Screen[] = [
@@ -218,58 +221,82 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: { read: 'renderer', captures: sizes('fullscreen-offer', '2.1.351', SHAPES) },
   },
-  // Waits #5622 found in the 2.1.351 binary's strings but does not read; #5640 reads them.
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {
     id: 'teammate-setup',
     since: '2.1.186',
-    sources: ['2.1.186:4b7ecf68'],
-    outcome: { open: '#5640' },
+    sources: ['2.1.186:4b7ecf68', 'need:214286fc', 'need:89b3a104'],
+    outcome: { read: 'question', captures: sizes('teammate-setup', '2.1.351', SHAPES) },
   },
   {
     id: 'session-goal-proposal',
     since: '2.1.351',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:00091cac'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('session-goal-proposal')] },
   },
-  // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog.
+  // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog. The binary's
+  // `Claude wants to use these apps` (need:d422aa8f) is not mapped: it sits among the computer-use module's literals,
+  // apart from the dialog's own strings (the 88131xxx cluster), and where it is drawn is unknown, so it stays a baseline
+  // source (#5640).
   {
     id: 'computer-use-approval',
     since: '2.1.243',
-    sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7'],
-    outcome: { open: '#5640' },
+    sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7', 'need:66e479fa', 'need:86fc7742'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('computer-use-approval')] },
   },
   // A teammate in a pane of its own, held until its lead allows a sandboxed host.
   {
     id: 'teammate-network-host',
     since: '2.1.351',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:bc5985b1'],
+    outcome: {
+      notAWait:
+        'the teammate\'s composer stays ready under its `Waiting for team lead approval` box, its turn going on ' +
+        '(teammate-network-host-2.1.351-100x30.txt); the approval is answered in the lead\'s pane, which already ' +
+        'rings as an open question with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
+    },
   },
+  // Asked in the local pane at `claude --cloud`'s launch, before the cloud session starts; the hooks question is the one
+  // whose strings sit together in full.
   {
     id: 'cloud-launch-question',
     since: '2.1.351',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:23ea736e'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('cloud-launch-question')] },
   },
   // The setup scan's proposal, ready or with flagged rules: one screen.
   {
     id: 'auto-mode-setup-review',
     since: '2.1.351',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:8f5c567e', 'need:0c74d64a'],
+    outcome: {
+      read: 'question',
+      captures: [...sizes('auto-mode-setup-review', '2.1.351', SHAPES), ...sizes('auto-mode-setup-review-flagged', '2.1.351', SHAPES)],
+    },
   },
+  // Drawn at the launch; its footer turns to `Not answered yet` once a paste is dropped, captured at 100x30.
   {
     id: 'auto-mode-default-offer',
     since: '2.1.351',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:5890aa6b'],
+    outcome: {
+      read: 'question',
+      captures: [...sizes('auto-mode-default-offer', '2.1.351', SHAPES), capture(`${ENG}/auto-mode-default-offer-paste-2.1.351-100x30.txt`, '2.1.351')],
+    },
   },
-  // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list.
+  // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list. Read as `credits`: continuing turns on
+  // usage credits, which `Stay in auto mode?` would not say.
   {
     id: 'auto-mode-billing-notice',
     since: '2.1.341',
-    sources: [],
-    outcome: { open: '#5640' },
+    sources: ['need:5be4ad3a'],
+    outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
+  // The five waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
+  // open, the baseline's own state, not grandfathered.
+  { id: 'computer-use-toggle', since: '2.1.351', sources: ['need:f9c91ac0'], outcome: { open: '#5648' } },
+  { id: 'ultraplan-cloud-choice', since: '2.1.351', sources: ['need:4b74f6bf'], outcome: { open: '#5648' } },
+  { id: 'remote-control-send-choice', since: '2.1.351', sources: ['need:1bb8fc0e'], outcome: { open: '#5648' } },
+  { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },
+  { id: 'remote-hook-confirmation', since: '2.1.351', sources: ['need:51e8d999'], outcome: { open: '#5648' } },
 ]

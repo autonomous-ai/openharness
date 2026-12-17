@@ -1,5 +1,6 @@
 // Claude Code's waiting-screen sources (#5625): the CHANGELOG bullets that add or change a screen that can wait on the
-// person. Claude Code ships no source, so its CHANGELOG is the one vendor text that names its screens.
+// person. Claude Code ships no source, so its CHANGELOG is one of two vendor texts that name its screens; the binary's
+// wait lines are the other (claudeWaitLines.ts, #5640), as no bullet named eight of 2.1.351's waits.
 import { createHash } from 'node:crypto'
 import { parseVersion, versionAtLeast } from '../kit/runtime.js'
 import type { Source } from './ledger.js'

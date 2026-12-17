@@ -14,13 +14,15 @@ const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, titl
   ['100x30', '80x24', '60x20'].map(size => [`${screenName}-2.1.351-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
 
 /** Screens no capture reached (#5622): built from the 2.1.351 binary's own strings (__fixtures__/README.md), with a
- *  person's values as `<account>`, `<model>`, `<setting>` and `N`. The account dialog at 2.1.351 has no title among its
- *  strings, so its first line stands in for one. */
+ *  person's values as `<account>`, `<model>`, `<setting>`, `<host>` and `N`. The account dialog at 2.1.351 has no title
+ *  among its strings, so its first line stands in for one. Auto mode's classifier billing notice (#5640) reads as
+ *  `credits`: continuing turns on usage credits. */
 const FROM_SOURCE: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
   ['org-settings-2.1.351-from-source.txt', 'org_settings', 'org_settings_open', /^\s*Managed settings require approval/],
   ['resume-2.1.351-from-source.txt', 'resume', 'resume_open', /^\s*Continue this conversation\?/],
   ['credits-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*\S+ now runs on usage credits\. Switch models\?/],
   ['account-2.1.351-from-source.txt', 'account', 'account_open', /^\s*Started as\b/],
+  ['auto-mode-billing-notice-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*Auto mode switched to its built-in safety check\b/],
 ]
 
 const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
