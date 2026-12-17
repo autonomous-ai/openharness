@@ -220,4 +220,32 @@ void main() {
       expect(window, contains('session_lock_->HandleMessage(message, wparam)'));
     },
   );
+
+  // WTSRegisterSessionNotification fails (RPC_S_INVALID_BINDING) when the app
+  // starts before Remote Desktop Services is ready, as an app restored at
+  // sign-in can: nothing would be heard, and nothing would say so.
+  test('a refused registration is retried every 5 s for a minute, and until '
+      'it holds the state says it is not heard', () {
+    final lock = runner('session_lock.cpp');
+    for (final text in [
+      'constexpr UINT_PTR kRegisterTimer = 0x4854;',
+      'constexpr UINT kRegisterRetryMs = 5000;',
+      'constexpr int kRegisterRetries = 12;',
+      '::SetTimer(window_, kRegisterTimer, kRegisterRetryMs, nullptr)',
+      'message == WM_TIMER',
+      '::KillTimer(window_, timer_)',
+      '"not_heard"',
+    ]) {
+      expect(lock, contains(text), reason: text);
+    }
+    expect(
+      'kRegisterRetries'.allMatches(lock).length,
+      greaterThan(1),
+      reason: 'the bound is kept, not only declared',
+    );
+    // Its own timer: the window's others are RequestQuit's and the fonts'.
+    for (final other in ['flutter_window.cpp', 'fonts.cpp']) {
+      expect(runner(other), isNot(contains('0x4854')), reason: other);
+    }
+  });
 }

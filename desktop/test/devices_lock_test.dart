@@ -14,6 +14,7 @@ import 'package:harness/app_shell.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/session_lock.dart';
 import 'package:harness/devices/devices_lock.dart';
+import 'package:harness/logging/app_log.dart';
 import 'package:harness/state/app_state.dart';
 
 import 'boot_flow_widget_test.dart' show makeNotifier;
@@ -54,6 +55,19 @@ class FakePoster implements DevicesLockPoster {
     held.add(end);
     return end.future;
   }
+}
+
+class _RecordedLog implements AppLog {
+  final lines = <String>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('$category: $message');
 }
 
 void main() {
@@ -200,6 +214,24 @@ void main() {
 
     test('a runner with no lock source, as on Linux, says nothing', () async {
       expect(await ChannelSessionLock().locked(), isNull);
+    });
+
+    test('a runner that hears no lock says so in one line, once', () async {
+      // The Windows runner, while the session refuses its registration.
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async =>
+            throw PlatformException(code: 'not_heard', message: 'not yet'),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final previous = appLog;
+      final log = _RecordedLog();
+      appLog = log;
+      addTearDown(() => appLog = previous);
+      final lock = ChannelSessionLock();
+      expect(await lock.locked(), isNull);
+      expect(await lock.locked(), isNull);
+      expect(log.lines, ['devices: session lock · not heard']);
     });
 
     test('hears the runner\'s locked and unlocked', () async {
