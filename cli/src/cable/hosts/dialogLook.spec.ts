@@ -181,6 +181,22 @@ describe('DialogLook', () => {
     expect(r.clears).toEqual([])
   })
 
+  // Codex 0.167+'s daemon runs a listed session whose client TUI is not known yet: any outside Codex may be that one.
+  it('while a listed Codex session\'s client is not known, no outside Codex is walked or read; Claude Code is', async () => {
+    const w = world()
+    const codex = inTmux(w, mac(200, 10, NODE, `node ${CODEX_JS}`), CODEX_TRUST_PROMPT)
+    const claude = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
+    let unknown = true
+    const r = rig(w, { codexClientUnknown: () => unknown })
+    await looks(r, 0, 0)
+    expect(r.calls.tty).toEqual([100, 10])
+    expect(r.calls.reads).toEqual(['%100'])
+    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(claude)])
+    unknown = false
+    await looks(r, 1, 1)
+    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(claude), idOf(codex, 'codex')])
+  })
+
   it('a kind the screen readers add later rings outside a pane with no change here', async () => {
     const w = world()
     const agent = inTmux(w, mac(100, 10, CLAUDE), IDLE)

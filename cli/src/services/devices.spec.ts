@@ -17244,9 +17244,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         kitty: { pid: 20, ppid: 1, executable: 'kitty', args: 'kitty', generation: 'g20' },
         wezterm: { pid: 30, ppid: 1, executable: 'wezterm-gui', args: 'wezterm-gui', generation: 'g30' },
       }
-      /** Claude Code [pid] right under [host]'s maker, on a terminal of its own. */
-      const claudeIn = (pid: number, host: DialogHostId): RunningProcess =>
-        ({ pid, ppid: MAKERS[host].pid, executable: 'claude', args: 'claude', generation: `g${pid}` })
+      /** [engine]'s process [pid] right under [host]'s maker, on a terminal of its own. */
+      const engineIn = (pid: number, host: DialogHostId, engine: 'claude' | 'codex'): RunningProcess =>
+        ({ pid, ppid: MAKERS[host].pid, executable: engine, args: engine, generation: `g${pid}` })
       /** The agent the look makes of Claude Code [pid]: its engine, pid and start. */
       const outsideId = (pid: number) => observedAgentId('claude', `process:${pid}:g${pid}`)
       /** The dialog counts alone. */
@@ -17260,14 +17260,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
        * The look's reads as a spec gives them (DevicesDeps.dialogs): the processes the open scan listed, Claude Code [pids]
        * in tmux among them, each process's terminal `pts/<pid>`, and the pane on each terminal, `%<pid>`, at the trust
        * dialog. Every call is counted: each look's list, each terminal read and host listing by pid, each screen read and
-       * focus by pane. `add` puts one more Claude Code in.
+       * focus by pane. `add` puts one more Claude Code in, or a Codex.
        */
       const fakeReads = (...pids: number[]) => {
         const table: RunningProcess[] = [...Object.values(MAKERS)]
         const screens = new Map<string, string | null>()
         const asked = { processes: 0, tty: [] as number[], panes: [] as number[], reads: [] as string[], focus: [] as string[] }
-        const add = (pid: number, host: DialogHostId = 'tmux'): void => {
-          table.push(claudeIn(pid, host))
+        const add = (pid: number, host: DialogHostId = 'tmux', engine: 'claude' | 'codex' = 'claude'): void => {
+          table.push(engineIn(pid, host, engine))
           screens.set(`%${pid}`, CLAUDE_TRUST_PROMPT)
         }
         for (const pid of pids) add(pid)
@@ -17341,6 +17341,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await eventually(() => expect(asked.reads).toEqual([`%${OUTSIDE}`]))
           expect(asked.tty).toEqual([OUTSIDE, MAKERS.tmux.pid])
           expect(asked.panes).toEqual([OUTSIDE])
+        })
+      })
+
+      // Codex 0.167+ runs a `codex` typed in tmux as a client of its daemon, which runs every hook: the hook names the
+      // daemon, and the lookup the TUI on the terminal.
+      it('a Codex its daemon runs, in tmux, gets 0 reads: while its client is asked, and once it is known', async () => {
+        const [DAEMON, TUI, CLAUDE] = [900, 4646, 4545]
+        const lookups: Array<(answers: ReadonlyArray<{ client?: { app: string; tty?: string; pid?: number } } | undefined>) => void> = []
+        readers.servedLookup.mockImplementationOnce(() => () => new Promise((resolve) => { lookups.push(resolve) }))
+        const { add, asked, reads } = fakeReads(CLAUDE)
+        add(TUI, 'tmux', 'codex')
+        const { port } = devices({ dialogs: reads })
+        port.observed(hook('session-start', { engine: 'codex', sessionId: 'thread-1', callerPid: DAEMON, hostHints: {} }))
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(asked.reads).toEqual([`%${CLAUDE}`]))
+          expect(lookups).toHaveLength(1)
+          lookups[0]([{ client: { app: 'terminal-app', tty: '/dev/ttys046', pid: TUI } }])
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(asked.reads).toEqual([`%${CLAUDE}`, `%${CLAUDE}`]))
+          expect(asked.tty).toEqual([CLAUDE, MAKERS.tmux.pid])
+          expect(asked.panes).toEqual([CLAUDE, CLAUDE])
         })
       })
 

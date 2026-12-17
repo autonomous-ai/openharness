@@ -9842,6 +9842,42 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(apps).not.toContain('iterm')
     expect(tty).not.toHaveBeenCalled()
   })
+
+  // The dialog look reads no process a listed agent holds (#5624): a session its daemon runs is held by its client TUI,
+  // which is on a terminal, while the daemon and its hooks are on none.
+  it('listedPids holds its client: its one TUI, the TUIs all in one app, or one in tmux and the client it is seen through', async () => {
+    const t = served()
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 500]))
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[1].answer([{ client: { app: 'terminal-app' }, clients: [{ pid: 501, generation: 'g501' }, { pid: 502 }] }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 501, 502]))
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[2].answer([{ client: { app: 'terminal-app', tty: '/dev/ttys007', pid: 600 }, nest: 'tmux',
+      pane: { adapter: 'tmux', id: '%3:503' }, clients: [{ pid: 503 }] }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 600, 503]))
+  })
+
+  it('its client is unknown while its lookup runs, once it failed, and while it names none: then any outside Codex may be it', async () => {
+    const t = served()
+    expect(t.src.codexClientUnknown()).toBe(false)
+    t.src.ingest(t.codex('session-start'))
+    expect(t.src.codexClientUnknown()).toBe(true)
+    await t.asks[0].fail()
+    expect(t.src.codexClientUnknown()).toBe(true)
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[1].answer([{}])
+    expect(t.src.codexClientUnknown()).toBe(true)
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[2].answer([{ client: CLIENT }])
+    expect(t.src.codexClientUnknown()).toBe(false)
+    // A Codex no daemon runs is placed by its hints: its caller is its own TUI.
+    t.src.ingest(t.codex('session-start', { sessionId: 'other', callerPid: 700 }))
+    expect(t.src.codexClientUnknown()).toBe(true)
+    await t.asks[3].answer([undefined])
+    expect(t.src.codexClientUnknown()).toBe(false)
+  })
 })
 
 // Only a person's prompt moves the dial: not one another session sent, nor the turn of words the dial delivered.
