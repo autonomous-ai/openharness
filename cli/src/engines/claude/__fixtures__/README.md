@@ -56,11 +56,12 @@ has stopped, over a ready prompt, the same notice as the sandbox host's; the sto
 **Not a wait.** A teammate's network host: a teammate in a pane of its own asks to reach a host outside the sandbox.
 Its pane draws `Waiting for team lead approval` over its ready composer, and its turn goes on
 (`teammate-network-host-2.1.351-100x30.txt`). The approval is the lead's: the lead's pane draws `Network request outside
-of sandbox · from the worker agent` and reads as an open question, `Do you want to allow this connection?` with its own
-rows, so it rings (`teammate-network-host-lead-2.1.351-100x30.txt`). Noted, not items: the lead's prompt reads as a
-question, not a permission; its row 2 carries the host (`Yes, and don't ask again for example.invalid`); the lead's pane
-reads `draft: true` with the dialog drawn (not looked into); the teammate's pane reads `idle: true` while its `Running…`
-is drawn; and after the teammate's command gave up, both panes kept the request drawn.
+of sandbox · from the worker agent` and reads as an approval, `Do you want to allow this connection?` with its own
+rows, declined by `No, and tell Claude what to do differently` (#5623), so it rings
+(`teammate-network-host-lead-2.1.351-100x30.txt`). Noted, not items: its row 2 carries the host (`Yes, and don't ask
+again for example.invalid`); the lead's pane reads `draft: true` with the dialog drawn (not looked into); the
+teammate's pane reads `idle: true` while its `Running…` is drawn; and after the teammate's command gave up, both panes
+kept the request drawn.
 
 **Teammate setup.** Drawn in the lead's pane when it opens a teammate in iTerm2 without the `it2` CLI, the Agent call
 waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
