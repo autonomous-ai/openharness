@@ -175,6 +175,19 @@ void main() {
         expect(listener.heard, isEmpty);
       });
 
+      test(
+        'a socket this account may not connect to is not its devices\'',
+        () async {
+          // Another account's socket, owner only, which the kernel refuses at
+          // the connect: this account's own with no permission at all stands in
+          // for it, as no test can be another account.
+          final listener = await listen(mode: 0);
+          expect(await poster().post(true), 'unproven');
+          expect(listener.heard, isEmpty);
+          expect(log.lines, ['devices: devices lock · unproven']);
+        },
+      );
+
       test('a link to a private socket is not the socket', () async {
         final elsewhere = await Directory('/tmp').createTemp('hlock-');
         addTearDown(() => elsewhere.delete(recursive: true));
