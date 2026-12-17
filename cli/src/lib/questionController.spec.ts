@@ -4,7 +4,7 @@ import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
 import type { PaneAsk, PaneView, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -138,12 +138,13 @@ describe('asynchronous question evidence', () => {
     const SAVE = { number: '0', label: 'Save it', checked: false, walk: 'down' as const, onComputer: true as const }
     const KEEP = { number: '1', label: 'Keep it', checked: false, walk: 'down' as const, onComputer: true as const }
     const only: QuestionView = { kind: 'question', question: 'Save the setup?', multi: false, typeRow: null, rows: [SAVE, KEEP] }
-    const run = async (question: PaneView, answers: Record<string, string>, native: boolean) => {
+    const run = async (question: PaneView, answers: Record<string, string>, native: boolean,
+      reviewed: Partial<QuestionAnswerPayload> = {}) => {
       const apply = vi.fn(async () => true), sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
       const controller = new AskQuestionController({ getSession: () => row(), capture: async () => capture,
         readQuestion: async () => question, sendKey, sendText, acquireControl: () => vi.fn(), wait: async () => {},
         questionControlFor: () => native ? { apply } : undefined })
-      const result = await controller.answer({ agentId: 'agent', answers })
+      const result = await controller.answer({ agentId: 'agent', answers, ...reviewed })
       expect(apply).not.toHaveBeenCalled(); expect(sendKey).not.toHaveBeenCalled(); expect(sendText).not.toHaveBeenCalled()
       return result
     }
@@ -168,11 +169,35 @@ describe('asynchronous question evidence', () => {
       }
     })
 
+    const multi: QuestionView = { ...only, multi: true, rows: [{ number: '1', label: 'Lint', checked: false },
+      { number: '2', label: 'Save it', checked: false, onComputer: true }] }
+
     it('keys no multi-choice answer that would toggle one', async () => {
-      const multi: QuestionView = { ...only, multi: true, rows: [{ number: '1', label: 'Lint', checked: false },
-        { number: '2', label: 'Save it', checked: false, onComputer: true }] }
       expect(await run(multi, { 'Save the setup?': 'Lint, Save it' }, true))
         .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+    })
+
+    // A reviewed answer names the rows as it was offered them: one naming a row by its bare label names no option.
+    it('keys no reviewed answer naming one by its bare label: it matches no option', async () => {
+      const expectedQuestions = [{ key: 'Save the setup?', q: 'Save the setup?', multi: false,
+        options: ['Save it (answer on the computer)', 'Keep it (answer on the computer)'] }]
+      expect(await run(only, { 'Save the setup?': 'Save it' }, true, { expectedQuestions }))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'That answer matches no option.' })
+    })
+
+    it('keys no reviewed multi-choice answer that would toggle one', async () => {
+      const expectedQuestions = [{ key: 'Save the setup?', q: 'Save the setup?', multi: true,
+        options: ['Lint', 'Save it (answer on the computer)'] }]
+      expect(await run(multi, { 'Save the setup?': 'Lint, Save it (answer on the computer)' }, true,
+        { expectedQuestions, selectedLabels: { 'Save the setup?': ['Lint', 'Save it (answer on the computer)'] } }))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+    })
+
+    // The refusal is seen in the log, by the session alone: never the row's words.
+    it('says in the log that it typed nothing, naming no row', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await run(only, { 'Save the setup?': 'Save it' }, true)
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[question] agent answer names a row answered on the computer, nothing typed')
     })
   })
 
