@@ -3253,6 +3253,8 @@ static void button_on_the_clock_shows_the_waiting_card(void) {
     pro_app_button_hold();
     CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && pod_ui_card_up(&U));
     CHECK(!strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
+    pro_app_button_press();   // the person asked for it: the next press sets it aside at once
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
     // None waiting: the room under the clock, as it was.
     notif_room();
     const int depth = U.nav.depth;
@@ -3305,8 +3307,8 @@ static void alert_ends_the_rest_screen_under_its_lock(void) {
 
 // Diego's rule (2026-12-17, #5553): a Needs you that waits is always shown, over the rest screen too. The rest due with
 // a card set aside (the button, the swipe up from the bottom) or one that never took the screen: the first waiting card
-// comes up in the clock's place, as the tap on the clock opens it, drawn at once and its whole text asked at the render
-// task's next pass; no rest screen is counted.
+// comes up in the clock's place by itself, as a row that takes the screen (its first 0.7 s take no press), drawn at once
+// and its whole text asked at the render task's next pass; no rest screen is counted.
 static void card_aside_c1(void) {   // c1 took the screen by itself, then the button set it aside once its 0.7 s were over
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
@@ -3334,6 +3336,13 @@ static void rest_due_shows_the_waiting_card(void) {
     CHECK(!pro_app_asleep() && BEEPS == 0 && m.rests == 0 && pro_app_test_take_dirty());
     pro_app_tick();   // the render task's next pass, which the redraw wakes
     CHECK(LOCK_DEPTH == 0 && asked < 8 && NT.n == asked + 1 && !strcmp(NT.id[asked], "c1"));
+    const uint32_t came = now;
+    now = came + HT_NEEDS_DEAD_MS - 1;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U));
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
     // One that never took the screen, in Notices, comes the same way.
     needs_setup();
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
@@ -3367,16 +3376,34 @@ static void swipe_aside_then_rest_shows_the_card(void) {
 }
 
 // Locked and dark with a card set aside: the unlock lights the glass onto that card, not the clock, counted as an unlock
-// and no rest screen, with no beep.
+// and no rest screen, with no beep; nobody asked for it, so its first 0.7 s take no press. A touch under 2 s old holds it
+// back, as it holds a row that takes the screen: the clock, and the card at the tick that clears it.
 static void unlock_lights_onto_the_waiting_card(void) {
     field_measures_t m;
     card_aside_c1();
+    now += HT_NEEDS_QUIET_MS;   // the computer locks later than the press's quiet
     pro_app_host_sleep();
     CHECK(pro_app_asleep());
     pro_app_host_wake();
     pro_app_field_measures(&m);
     CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
     CHECK(m.wakes_unlock == 1 && m.rests == 0 && BEEPS == 0);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U));
+    now += HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
+    change_touch();
+    const uint32_t touched = now;
+    pro_app_host_sleep();
+    pro_app_host_wake();
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    now = touched + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    now = touched + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1") && !pro_app_asleep());
 }
 
 // Nothing waiting on the person, a row that waits on nobody included: the clock, as before, counted once.
