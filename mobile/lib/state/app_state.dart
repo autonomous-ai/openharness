@@ -11043,14 +11043,24 @@ class AppNotifier extends ChangeNotifier {
     await _attachSession(pane, intent: AttachIntent.automatic);
   }
 
+  /// The grant each shared window last saw in the shares, where it differs from the one it opened
+  /// under ([SharedWindow.grant]).
+  final _sharedGrantSeen = Expando<SharedHarness>('sharedGrantSeen');
+
   /// Each shared pane's window against its grant as the shares now say (desktop panel
-  /// `didUpdateWidget`): a grant gone ends it; one whose id, owner key or permission changed opens
-  /// it again, but for write taken back from a window that reads already.
+  /// `didUpdateWidget`): a grant gone ends it; one whose id, owner key or permission changed since
+  /// the shares were last read opens it again, but for write taken back from a window that reads
+  /// already.
+  ///
+  /// ⚠️ **Against the last grant seen, not the one it opened under.** Write taken back, then the
+  /// shares saying read, then write given back: against the open's grant the last read changed
+  /// nothing, and the pane stayed View only.
   void _syncSharedPanes() {
     for (final pane in _sharedAgents.panes.toList()) {
       final window = _sharedAgents.of(pane)!;
-      final was = window.grant;
+      final was = _sharedGrantSeen[window] ?? window.grant;
       final grant = _sharedGrant(pane.machineId, pane.agentId);
+      _sharedGrantSeen[window] = grant;
       if (grant == null) {
         // A share the carrying computer already said ended keeps its own word.
         if (window.status == SharedWindowStatus.ended) continue;
