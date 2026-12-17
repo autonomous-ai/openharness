@@ -27,13 +27,14 @@ import 'desk_sync.dart';
 /// deleted here, [createTabFor]/[addToTab] for the two `+`s on the tabs
 /// panel, and [renameTab]/[closeTab] for holding a tab's chip in Find.
 ///
-/// What is NOT on the desk stays per device, as it does on a window: which tab
-/// is open ([activeTabId]) is this phone's own, and so is the agent within it.
+/// What is NOT on the desk stays per device, as it does on a window: the tab
+/// picked ([activeTabId]) is this phone's own, and so is the agent within it.
 class PhoneDesk {
   PhoneDesk({
     required this.read,
     required this.write,
     required this.onChanged,
+    this.onPicked,
     this.onRefused,
     this.pollInterval = safetyNetInterval,
     this.writeMaxBytes = deskWriteMaxBytes,
@@ -65,6 +66,11 @@ class PhoneDesk {
 
   /// The app has tabs it did not have a moment ago: rebuild.
   final VoidCallback onChanged;
+
+  /// The pick ([activeTabId]) changed, to this tab or null for All: keep it,
+  /// so the next launch opens in it. Handed every change but [restore]'s,
+  /// which is already what is kept.
+  final void Function(String? tabId)? onPicked;
 
   /// A write the desk refused for good was dropped, and the tabs show the
   /// desk's again: the person is told a tab change did not sync. Called at
@@ -126,22 +132,35 @@ class PhoneDesk {
   /// True before [ensure] too: nothing has been asked for, so nothing is coming.
   bool get settled => _joining == null;
 
-  /// The tab the phone is in, or null for the agents no tab holds (and for a
-  /// phone whose desk is empty). Device-local by decision — see the class note.
+  /// The tab picked — Find's chip and Home's tab alike — or null for All (and
+  /// for a phone whose desk is empty). Device-local by decision — see the class
+  /// note.
   String? get activeTabId => _activeTabId;
   String? _activeTabId;
+
+  /// The one way the pick moves, so every move is handed on to be kept.
+  void _pick(String? tabId) {
+    if (_activeTabId == tabId) return;
+    _activeTabId = tabId;
+    onPicked?.call(tabId);
+  }
 
   /// A tab was picked by hand. The screen answers by opening an agent of that
   /// tab; nothing else here moves.
   void select(String? tabId) {
     if (_activeTabId == tabId) return;
-    _activeTabId = tabId;
+    _pick(tabId);
     onChanged();
   }
 
   /// The screen worked out which tab it is showing. Silent: this is called from
   /// a build, and it is a record of what is already drawn, not a change to draw.
-  void note(String? tabId) => _activeTabId = tabId;
+  void note(String? tabId) => _pick(tabId);
+
+  /// The pick the previous run kept, read back at launch. Taken only while
+  /// nothing is picked — a pick made since is newer — and not handed on: it is
+  /// already what is kept.
+  void restore(String tabId) => _activeTabId ??= tabId;
 
   // ── reading ──────────────────────────────────────────────────────────────
 
@@ -277,12 +296,11 @@ class PhoneDesk {
   /// ([newTab], [openNextAgentInNewTab]) — a tab made for one agent is named
   /// after it, which is what a window does with a tab it opens.
   ///
-  /// [tabId] is a tab the person picked for this agent before asking for it —
-  /// Find narrowed to a tab when New Harness was tapped — and it wins over the
-  /// tab the phone is in, which the agent ON SCREEN decides (`AgentHome`) and
-  /// so still names the tab Find was opened over. The phone is in the picked tab
-  /// from here, as it is after [createTabFor]. A tab closed on another computer
-  /// while the form was open falls back to the tab the phone is in.
+  /// [tabId] is the tab the agent joins — Find's chip, or on All the tab of the
+  /// agent on screen; a fork's source tab — else the pick. Making an agent moves
+  /// no pick: a tab handed in on All would otherwise take the phone off All. A
+  /// tab closed on another computer while the form was open falls back to the
+  /// pick.
   ///
   /// [newTab] is the `+` at the end of Find's tab chips: the agent opens a tab
   /// of its own ([createTabFor]), the way the desktop's `+` opens a New Tab that
@@ -311,10 +329,8 @@ class PhoneDesk {
       createTabFor(agent, name: wantedName ?? name);
       return null;
     }
-    final (:tab, :picked) = _adoptingTab(tabId);
+    final tab = _adoptingTab(tabId);
     if (tab == null) return null;
-    // Before the write, so the notice it makes already has the phone in the tab.
-    if (picked) _activeTabId = tab.id;
     return _add(tab, pane);
   }
 
@@ -323,26 +339,23 @@ class PhoneDesk {
   /// before anything is made — the desktop's rule. Changes nothing.
   String? refusalForNewAgent({String? tabId, bool newTab = false}) {
     if (!_state.enabled || newTab || _newTabForNextAgent) return null;
-    final tab = _adoptingTab(tabId).tab;
+    final tab = _adoptingTab(tabId);
     return tab != null && tab.panes.length >= deskMaxPanes
         ? tabFullForNewText
         : null;
   }
 
-  /// The tab [adopt] puts an agent in: the one picked, when it is still on the
-  /// desk, else the one the phone is in.
-  ({DeskTab? tab, bool picked}) _adoptingTab(String? tabId) {
-    final picked = tabId == null
+  /// The tab [adopt] puts an agent in: the one handed in, when it is still on
+  /// the desk, else the pick.
+  DeskTab? _adoptingTab(String? tabId) {
+    final handed = tabId == null
         ? null
         : _state.synced.where((t) => t.id == tabId).firstOrNull;
-    if (picked != null) return (tab: picked, picked: true);
+    if (handed != null) return handed;
     final active = _activeTabId;
-    return (
-      tab: active == null
-          ? null
-          : _state.synced.where((t) => t.id == active).firstOrNull,
-      picked: false,
-    );
+    return active == null
+        ? null
+        : _state.synced.where((t) => t.id == active).firstOrNull;
   }
 
   /// A new tab holding [agent] alone, and the phone is in it from here.
@@ -374,10 +387,9 @@ class PhoneDesk {
       },
       {'op': 'pane.add', 'tabId': id, ...pane.toJson()},
     ]);
-    // In it, because the person made it to be in it. Written directly rather
-    // than through [select] so this does not notify twice — [_queue] already
-    // has.
-    _activeTabId = id;
+    // In it, because the person made it to be in it. Through [_pick] rather
+    // than [select] so this does not notify twice — [_queue] already has.
+    _pick(id);
     return id;
   }
 
@@ -418,7 +430,7 @@ class PhoneDesk {
     if (!_state.enabled) return;
     if (!_state.synced.any((t) => t.id == tabId)) return;
     // Before the write, so the notice it makes already has the phone out of it.
-    if (_activeTabId == tabId) _activeTabId = null;
+    if (_activeTabId == tabId) _pick(null);
     _queue([
       {'op': 'tab.close', 'id': tabId},
     ]);
@@ -622,7 +634,8 @@ class PhoneDesk {
     // Not [pause]: a sign-out is not a pocket, and the next sign-in arms the net.
     _stopPolling();
     _joining = null;
-    _activeTabId = null;
+    // All, handed on so the kept pick goes too: the next account is not in it.
+    _pick(null);
     _newTabForNextAgent = false;
     _state.reset();
   }
