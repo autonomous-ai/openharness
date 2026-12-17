@@ -1,8 +1,9 @@
 /** Private, stateless screen reads. A worker receives text, never a terminal handle. */
-import type { PaneView, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
+import type { PaneView, PersonDialog, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
 import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
 import { QUEUED_KEYS } from './questionControlProtocol.js'
+import { BEFORE_CONVERSATION } from '../kit/screen.js'
 
 export const SCREEN_VERSION = 1
 export const SCREEN_READ = 'engine_screen_read'
@@ -93,9 +94,10 @@ export function screenReading(value: unknown): value is ScreenReading {
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
-    // Drawn before any conversation only as a dialog is, so no question sits beside it: the core closes or deletes an
-    // unused chat on this flag alone (#5640).
-    && (value.beforeConversation === undefined || (value.beforeConversation === true && value.dialog !== null))
+    // Drawn before any conversation only beside a dialog of that set, so no question sits beside it: the core closes or
+    // deletes an unused chat on this flag alone (#5640).
+    && (value.beforeConversation === undefined
+      || (value.beforeConversation === true && BEFORE_CONVERSATION.has(value.dialog as PersonDialog)))
     && queuedReading(value.queued)
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)
