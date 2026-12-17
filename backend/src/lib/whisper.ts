@@ -28,6 +28,19 @@ const PIECE_SECONDS = 30
 const CUT_WINDOW_SECONDS = 5
 const FRAMES_PER_SECOND = 50
 
+/**
+ * Whisper invents words on silence: on 12-17 (#5574) a 55.7 s vi clip padded with 4.3 s of digital silence came back
+ * whole plus 15 made-up words, a channel's outro. So only voice is sent. A 20 ms frame is voiced when its RMS is at
+ * least VOICED_FLOOR and VOICED_SHARE of the clip's 95th-percentile frame: the dial's noise floor in the logs runs
+ * ~200-670 while speech frames run in the thousands, and the share is relative so a quiet speaker still counts. The
+ * clip is trimmed to VOICE_MARGIN_FRAMES (300 ms) before its first voiced frame and after its last, and a piece with
+ * no voiced frame is not sent.
+ */
+const VOICED_FLOOR = 200
+const VOICED_SHARE = 0.1
+const VOICED_PERCENTILE = 0.95
+const VOICE_MARGIN_FRAMES = 15
+
 /** Whether an empty answer can be tried again by Whisper: a key, in every language. */
 export function whisperFallback(): boolean {
   return openRouterKey() !== undefined
@@ -42,6 +55,44 @@ export type WhisperOutcome = 'text' | 'empty' | 'timeout' | 'failed'
 export interface WhisperResult { transcript: string; outcome: WhisperOutcome; ms: number; status?: string }
 export type WhisperTranscriber = (audio: Buffer, lang: string) => Promise<WhisperResult>
 
+/** A frame is the whole samples of 20 ms, as the daemon frames them: 160 at 8 kHz, the least rate a WAV is taken at. */
+const frameOf = (rate: number) => Math.floor(rate / FRAMES_PER_SECOND)
+
+/** The sum of the squares of a frame's samples, `from` its first. */
+function energy(pcm: Buffer, from: number, frame: number): number {
+  let squares = 0
+  for (let i = from; i < from + frame; i++) {
+    const s = pcm.readInt16LE(i * 2)
+    squares += s * s
+  }
+  return squares
+}
+
+interface Voice { from: number; to: number; heard: (from: number, to: number) => boolean }
+
+/**
+ * The samples worth sending, `from` to `to`, and whether a stretch of them has a voiced frame; null when none has.
+ * Bounds are in samples.
+ */
+function voice(pcm: Buffer, rate: number): Voice | null {
+  const frame = frameOf(rate)
+  const rms = Array.from({ length: Math.floor(pcm.length / 2 / frame) },
+    (_, k) => Math.sqrt(energy(pcm, k * frame, frame) / frame))
+  const sorted = rms.toSorted((a, b) => a - b)
+  const loud = sorted[Math.floor(VOICED_PERCENTILE * (sorted.length - 1))] ?? 0
+  const threshold = Math.max(VOICED_FLOOR, VOICED_SHARE * loud)
+  const voiced = rms.map((value) => value >= threshold)
+  const first = voiced.indexOf(true)
+  if (first < 0) return null
+  const last = voiced.lastIndexOf(true)
+  return {
+    from: Math.max(0, first - VOICE_MARGIN_FRAMES) * frame,
+    to: Math.min(pcm.length / 2, (last + 1 + VOICE_MARGIN_FRAMES) * frame),
+    // Every frame that overlaps the stretch counts.
+    heard: (from, to) => voiced.slice(Math.floor(from / frame), Math.ceil(to / frame)).includes(true),
+  }
+}
+
 /** Where 16-bit samples are cut: each piece at most 30 s, the last one whatever remains, 1 s at least. */
 function cuts(pcm: Buffer, rate: number): number[] {
   const samples = pcm.length / 2
@@ -50,7 +101,7 @@ function cuts(pcm: Buffer, rate: number): number[] {
   // The search stops 1 s before the clip ends: a last piece of a frame or two may be refused, or heard as words that
   // were never said. A piece's window still has 4 s at least, as only a clip longer than 30 s from `start` is cut.
   const lastCut = samples - rate
-  const frame = Math.floor(rate / FRAMES_PER_SECOND) // whole samples, as the daemon frames; 160 at 8 kHz, the least
+  const frame = frameOf(rate)
   const at: number[] = []
   for (let start = 0; samples - start > pieceSamples; ) {
     let cut = start + pieceSamples
@@ -58,11 +109,7 @@ function cuts(pcm: Buffer, rate: number): number[] {
     // Frames on the piece's own grid; the latest of equally quiet ones wins, keeping the piece as long as it can be.
     const end = Math.min(start + pieceSamples, lastCut)
     for (let from = start + Math.ceil(windowSamples / frame) * frame; from + frame <= end; from += frame) {
-      let squares = 0
-      for (let i = from; i < from + frame; i++) {
-        const s = pcm.readInt16LE(i * 2)
-        squares += s * s
-      }
+      const squares = energy(pcm, from, frame)
       if (squares <= quietest) {
         quietest = squares
         cut = from
@@ -110,6 +157,8 @@ export function createWhisper(target: {
     if (!key) return { transcript: '', outcome: 'failed', ms: 0 }
     const wav = wavPcm(audio)
     if (!wav) return { transcript: '', outcome: 'failed', ms: 0, status: 'AUDIO' }
+    const speech = voice(wav.pcm, wav.sampleRate)
+    if (!speech) return { transcript: '', outcome: 'empty', ms: 0 }
     const send = target.fetch ?? fetch
     const started = performance.now()
     const controller = new AbortController()
@@ -143,8 +192,12 @@ export function createWhisper(target: {
       return text.trim()
     }
 
-    const bounds = [0, ...cuts(wav.pcm, wav.sampleRate), wav.pcm.length / 2]
-    const pieces = bounds.slice(1).map((end, i) => wav.pcm.subarray(bounds[i]! * 2, end * 2))
+    // Cut from the voice alone. Some piece is always sent: every voiced frame lies between `from` and `to`.
+    const sent = wav.pcm.subarray(speech.from * 2, speech.to * 2)
+    const bounds = [0, ...cuts(sent, wav.sampleRate), sent.length / 2].map((at) => speech.from + at)
+    const pieces = bounds.slice(1).flatMap((end, i) =>
+      speech.heard(bounds[i]!, end) ? [wav.pcm.subarray(bounds[i]! * 2, end * 2)] : [])
+    // The whole clip's length, trimmed or not: the deadline only bounds the wait.
     const seconds = wav.pcm.length / 2 / wav.sampleRate
     return new Promise<WhisperResult>((resolve) => {
       // The first end wins: the deadline, a piece's failure, or every piece's words. Then the calls still open stop.
