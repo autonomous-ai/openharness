@@ -135,6 +135,24 @@ const SERVICES = {
   'whisper-large-v3': (w) => whisper('whisper-large-v3', w),
 }
 
+// Every clip is kept, for reproducing what a service heard (#5617: Whisper's inventions on real clips with pauses):
+// the WAV and a sidecar .json (service, ms, text or error) in ~/.config/dial-stt/clips/, folder 700 and files 600,
+// outside every repo. Nothing of a clip goes to the log but the line above. A failed save never fails the answer.
+const CLIPS = path.join(os.homedir(), '.config/dial-stt/clips')
+function keepClip(service, wav, out) {
+  try {
+    fs.mkdirSync(CLIPS, { recursive: true, mode: 0o700 })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const base = path.join(CLIPS, `${stamp}-${service}`)
+    fs.writeFileSync(`${base}.wav`, wav, { mode: 0o600 })
+    const seconds = wav.length > 44 ? Math.round(((wav.length - 44) / 32000) * 10) / 10 : 0
+    fs.writeFileSync(`${base}.json`, JSON.stringify({ at: new Date().toISOString(), service, seconds, ms: out.ms ?? null,
+      text: out.text ?? null, error: out.error ?? null }, null, 2) + '\n', { mode: 0o600 })
+  } catch {
+    console.log('clip not kept')
+  }
+}
+
 const page = fs.readFileSync(path.join(here, 'index.html'))
 http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
@@ -147,9 +165,11 @@ http.createServer((req, res) => {
   let size = 0
   req.on('data', (c) => { size += c.length; if (size > MAX_BODY) req.destroy(); else chunks.push(c) })
   req.on('end', async () => {
+    const wav = Buffer.concat(chunks)
     let out
-    try { out = await SERVICES[m[1]](Buffer.concat(chunks)) } catch { out = { error: 'Failed' } }
+    try { out = await SERVICES[m[1]](wav) } catch { out = { error: 'Failed' } }
     console.log(`${m[1]}: ${out.error ?? 'ok'}${out.ms !== undefined ? `, ${out.ms} ms` : ''}`)
+    keepClip(m[1], wav, out)
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify(out))
   })
