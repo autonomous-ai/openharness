@@ -168,6 +168,23 @@ void main() {
   });
 
   test(
+    'a row with a field of the wrong type is skipped, the rest kept',
+    () async {
+      backend.serve([
+        {..._row('n'), 'name': 7},
+        {..._row('s'), 'status': true},
+        {
+          ..._row('k'),
+          'sessionKind': const ['team'],
+        },
+        _row('om'),
+      ]);
+
+      expect(ids(await api.harnessShares()), ['om']);
+    },
+  );
+
+  test(
     'reads at most once in 15 minutes unless a push says the shares changed',
     () async {
       backend.serve([_row('om')]);
