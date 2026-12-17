@@ -177,6 +177,7 @@ panel:226-229, 382-386).
 | Share windows a phone holds | 1 per attached shared pane, at most 4; a shared agent is never warmed | new, the phone |
 | Share windows one computer carries for remote apps | 1 per connection, at most 16 | new, `remoteWindows.ts` |
 | End-to-end sessions one computer holds | 64, every remote app together | `manager.ts:93`, unchanged |
+| Relay budget of a window's output | the carrying computer's per-minute terminal budgets on its backend link, shared with the member's own remote terminals there | `backend/src/lib/terminalRelay.ts:70`, unchanged |
 | Input frame, pieces, pace, queue | 512 KiB, 32,832-byte pieces, 60 messages a second, 256 waiting | `relay.ts:51-59`, `input.ts:13-24`, unchanged |
 
 - Reads happen on the existing triggers only.
