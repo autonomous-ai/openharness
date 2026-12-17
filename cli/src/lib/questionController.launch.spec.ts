@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { screenFor } from '../engines/screens.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_UPDATE_PROMPT } from './__fixtures__/takeoverScreens.js'
-import { BACK_OFF_MIN, LAUNCH_READ_MS, QuestionWatcher, dialogRequestId, type QuestionWatcherDeps } from './questionController.js'
+import { BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type QuestionWatcherDeps } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -219,6 +219,98 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(t.calls).toEqual([['rekey', 'a1', 's1']])
       expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=7'])
       expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
+  describe('a row gone, the records kept, and no client', () => {
+    it('a row gone at a read ends its launch read, and its record goes', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.state.row = undefined
+      await t.advance(POLL_MS * 3)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · gone · reads=2'])
+      t.state.row = t.row
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(2 + 7)
+      t.watcher.stopAll()
+    })
+
+    it('a row gone by its due read ends it there, with no read and no timer left', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      t.state.row = undefined
+      await t.advance(2 * MINUTE)
+      expect(t.reads).toHaveLength(7)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · gone · reads=7'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it(`past ${LAUNCHES_MAX} launches the oldest record goes: a scan's next look reads it again`, async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const rows = new Map<string, RegisteredSession>()
+      const reads: string[] = []
+      const watcher = new QuestionWatcher({ getSession: (id) => rows.get(id), capture: async (target) => { reads.push(target); return NONE },
+        readPane: () => ({ question: null, dialog: null }), hasDevice: () => true, onQuestion: () => {} })
+      for (let i = 0; i <= LAUNCHES_MAX; i++) {
+        const row = { agentId: `a${i}`, sessionId: '', boundAt: null, engine: 'codex', active: true, registeredAt: 1, primaryRuntimeKey: `tmux:%${i}` } as RegisteredSession
+        rows.set(row.agentId, row)
+        watcher.readLaunch(row)
+      }
+      await vi.advanceTimersByTimeAsync(15_000)
+      reads.length = 0
+      watcher.readLaunch(rows.get('a1')!)
+      watcher.readLaunch(rows.get('a0')!)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(reads.filter((target) => target === 'a0')).toHaveLength(7)
+      expect(reads.filter((target) => target === 'a1')).toHaveLength(0)
+      watcher.stopAll()
+    })
+
+    it('with no client from its launch, no read is spent; the client that comes gets one window', async () => {
+      const t = launching('codex')
+      t.state.device = false
+      t.watcher.readLaunch(t.row)
+      await t.advance(15 * MINUTE)
+      expect(t.reads).toEqual([])
+      t.state.device = true
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(7)
+      t.watcher.stopAll()
+    })
+
+    it('with no client at a due read, no read is spent and no clock runs; the client that comes gets one window, and the back-off goes on', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      t.state.device = false
+      await t.advance(5 * MINUTE)
+      expect(t.reads).toHaveLength(7)
+      expect(vi.getTimerCount()).toBe(0)
+      t.state.device = true
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(14)
+      await t.advance(2 * MINUTE + 10_000)
+      expect(t.reads).toHaveLength(15)
+      t.watcher.stopAll()
+    })
+
+    it('stopAll leaves no timer and no launch read', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      expect(vi.getTimerCount()).toBe(1)
+      t.watcher.stopAll()
+      expect(vi.getTimerCount()).toBe(0)
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(14)
+      t.watcher.stopAll()
     })
   })
 })
