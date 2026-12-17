@@ -2401,9 +2401,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // "Working…" looks like from the outside.
     if (event.kind === 'state') {
       void cable.syncMachines()
-      // A computer shown offline is lost: its cards here close a minute on, unless it is back (#5597).
+      // A computer shown offline is lost: its cards here close a minute on, unless it is back (#5597). One said ready is not
+      // lost by its row, which may be behind. Not back by this word alone either: a change of the live list is said ready
+      // under the machine the dial has selected (deviceFleet.ts), whatever that machine's state; its row says that.
       if (event.state === 'offline') remote.lost(event.machineId)
-      for (const m of machines.list().machines) if (m.state === 'offline') remote.lost(m.machineId)
+      for (const m of machines.list().machines) {
+        if (m.state === 'offline' && !(event.state === 'ready' && m.machineId === event.machineId)) remote.lost(m.machineId)
+      }
       return
     }
     // Noted as this computer's cards are, so the Pro's library row says the state the card left rather than idle.
@@ -2840,6 +2844,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     clock: Date.now,
     hex8: () => randomBytes(4).toString('hex'),
     setTimer: noticeTimer,
+    // The fleet off places no agent: its cards are outside agents' then.
+    machineOf: (agentId) => {
+      try {
+        return fleet?.machineOf(agentId) ?? ''
+      } catch {
+        return ''
+      }
+    },
     changed: (change) => part.call('dial', () => remoteChanged(change)),
   })
   const syncs = new NoticeSyncs({
@@ -2858,8 +2870,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     log,
   })
   // Another computer out of reach on the lane: its cards here close a minute on, unless it is back. One the live list shows
-  // come up is back, and asked for its cards.
-  fleet?.onLane(({ kind, machineId }) => part.call('dial', () => kind === 'gone' ? remote.lost(machineId) : remote.back(machineId)))
+  // come up is back, and asked for its cards. The lane's own socket open again (a backend redeploy said every machine
+  // gone): each the live list shows ready is back, rather than at the router's next ask.
+  fleet?.onLane((event) => part.call('dial', () => {
+    if (event.kind === 'open') {
+      for (const m of machines.list().machines) if (m.state === 'ready') remote.back(m.machineId)
+    } else if (event.kind === 'gone') remote.lost(event.machineId)
+    else remote.back(event.machineId)
+  }))
   machines.onOnline((machineId) => part.call('dial', () => {
     remote.back(machineId)
     syncs.online(machineId)
@@ -2973,6 +2991,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (told?.outcome === 'sent' || told?.outcome === 'held') {
         part.call('dial', () => remote.done(card.row))
         return told.outcome === 'held' ? { ok: true, queued: true } : { ok: true }
+      }
+      // Its computer holds it no more: it goes here too, never to be tried again.
+      if (told?.outcome === 'closed') {
+        part.call('dial', () => remote.done(card.row))
+        return { ok: false, message: 'Answered elsewhere.' }
       }
       return { ok: false, message: told?.message ?? 'Not sent. Try again.' }
     } catch {

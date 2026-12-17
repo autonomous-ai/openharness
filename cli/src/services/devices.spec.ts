@@ -31863,6 +31863,17 @@ describe('the cards between computers of one account', () => {
     expect(row).toMatchObject({ where: 'web · Studio', newAt: expect.any(Number) })
   })
 
+  it('gives a pane agent\'s card a row of its own while the fleet places no agent, or fails', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    delete seen.fleet!.answers.machineOf
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT2, name: 'web', engine: 'claude', pane: true } })])
+    seen.fleet!.answers.machineOf = (() => { throw new Error('lost') }) as never
+    await post(requests, [farCard({ id: '0a1b2c3e', agent: { id: AGENT, name: 'api', engine: 'claude', pane: true } })])
+    expect(remoteRows().map(({ agentId }) => agentId)).toEqual([expect.stringMatching(/^n[0-9a-f]{8}$/), expect.stringMatching(/^n[0-9a-f]{8}$/)])
+  })
+
   it('counts it as a remote wait', async () => {
     vi.useFakeTimers()
     const { requests, port } = await linked({ now: () => Date.now() })

@@ -1441,9 +1441,9 @@ export class DaemonCableHost implements CableHost {
       if (counted) this.wiring.tapped?.(agentId, rowId)
     }
     // Another computer's card, tapped or its question opened: it opens nothing, and says where it is. A swipe only looks.
+    // Saying so is the tap's answer, never a failed open.
     const elsewhere = swipe ? undefined : this.wiring.elsewhere?.(agentId, rowId)
     if (elsewhere !== undefined) {
-      if (counted) this.openEnded(agentId, { outcome: 'failed', code: 'unlisted' })
       return Promise.resolve({ ok: false as const, line: { kind: 'on_machine' as const, name: elsewhere } })
     }
     // A Needs you row outlives its outside agent's listing (an engine stopped mid-turn, #5545): a person's tap on that row

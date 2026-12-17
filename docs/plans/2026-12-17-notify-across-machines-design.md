@@ -197,7 +197,7 @@ old backend leaves `notify` answering `no dial` at once.
   of its own, keyed by B's machine id and its session, named as above. A tap on either shows `On <B's machine name>`
   and opens nothing (the host cannot open B's app). The card offers Reply and ✕; no Clarify (it needs the agent's own
   app, on B). At most 40 remote
-  cards a sending machine, 1 post a second a sending machine; past either, `limited`. Counted as today's remote wait
+  cards a sending machine, a burst of 5 posts, refilled 1 a second, a sending machine; past either, `limited`. Counted as today's remote wait
   (`dial_ring_wait_remote`), with no content.
 - **Built:** the host asks its dials the card as the question `shown:<row>`, its row `r` and 8 hex, which they only show.
 - **Built:** a tap toasts `On {name}` (`on_machine`), rather than showing it on the card.
@@ -255,6 +255,7 @@ today's `main` and rebased onto #5598 when it lands.
 - **Q2**: restored posts skip the per-second rate. They are still bounded by the 40 cards and deduped by id.
 - **Q3**: no dial took the card and a host answered `limited` (its 40 cards or its rate): `notify` prints `limited`, as
   a local limit does, and the card is withdrawn.
+- **Changed after the final review (leader, 2026-12-18):** the rate is a burst of 5, refilled 1 a second, so two agents notifying in one second both ring.
 - **Q4**: before the release, a throwaway backend with a test account, and a read-only look at the Mac Studio's trust.
   After both releases, the real check from the Mac Studio, at Ken's "ready".
 - **Q5**: moot, as there is no push.

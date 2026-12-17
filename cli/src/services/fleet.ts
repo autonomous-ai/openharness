@@ -77,6 +77,8 @@ export interface FleetRouting {
   release(immediate?: boolean): void
 }
 
+/** A machine gone on the lane or alive on it, or the lane's own socket open (DeviceLink.onOpen). */
+export type LaneEvent = { kind: 'gone' | 'alive'; machineId: string } | { kind: 'open' }
 /** What a notice asks another computer of the account, sealed for it alone (#5597). */
 export type LaneAskType = 'notice_post' | 'notice_answer' | 'notice_close'
 /** A notice request's outcome: its machine's answer, or why there was none (its code, an older CLI's UNSUPPORTED,
@@ -103,8 +105,9 @@ export interface Fleet extends FleetRouting {
   dialsChanged(): void
   /** Read the list once, unless it was read within 45 s: it was shown stale. */
   readList(): void
-  /** Each machine that went away on the lane, or answered under its own session. Returns how to stop hearing. */
-  onLane(listener: (event: { kind: 'gone' | 'alive'; machineId: string }) => void): () => void
+  /** Each machine that went away on the lane, or answered under its own session, and the lane's socket opening. Returns
+   *  how to stop hearing. */
+  onLane(listener: (event: LaneEvent) => void): () => void
   stop(): void
 }
 
@@ -292,7 +295,8 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     onLane: (listener) => {
       const stopGone = link.onGone((machineId) => listener({ kind: 'gone', machineId }))
       const stopAlive = link.onAlive((machineId) => listener({ kind: 'alive', machineId }))
-      return () => { stopGone(); stopAlive() }
+      const stopOpen = link.onOpen(() => listener({ kind: 'open' }))
+      return () => { stopGone(); stopAlive(); stopOpen() }
     },
     stop: () => {
       if (machineListTimer) clearInterval(machineListTimer)

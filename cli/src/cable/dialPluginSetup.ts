@@ -62,7 +62,8 @@ const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], DialSetupCo
 export function oneAtATime<T>(run: (attached: boolean) => Promise<T>): (attached?: boolean) => Promise<T> {
   let running: Promise<T> | undefined
   let rerun: { attached: boolean; result: Promise<T> } | undefined
-  const begin = (attached: boolean): Promise<T> => (running = run(attached).finally(() => { running = undefined }))
+  // Still running while a rerun is queued: one asked between this run's end and the rerun's start joins the rerun.
+  const begin = (attached: boolean): Promise<T> => (running = run(attached).finally(() => { if (!rerun) running = undefined }))
   return (attached = false) => {
     if (!running) return begin(attached)
     if (rerun) {

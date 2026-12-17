@@ -63,12 +63,13 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
    * laneAsk), and the host reads that second answer: so the same host's answer to the same card, while the host still
    * waits for one, is answered as the first was, and its words are never sent twice. One not sent is forgotten as it is
    * told, so the person may try again; one that failed as it went is kept, as its words may have gone
-   * (cable/replySends.ts). Another host's answer to the card is its own: the card's state answers it.
+   * (cable/replySends.ts). Another host's answer to the card is its own: the card's state answers it. So is a ✕ after a
+   * Reply, or a Reply after a ✕: each kind is kept apart.
    */
   const answerOnce = (from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> => {
     const now = deps.now()
     for (const [key, { at }] of answers) if (now - at >= NOTICE_POST_WAIT_MS) answers.delete(key)
-    const key = `${from} ${answer.id}`
+    const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'reply'}`
     const kept = answers.get(key)
     if (kept) return kept.outcome
     const outcome = deps.answered(from, answer)
@@ -108,11 +109,12 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
 
 /** A host's Reply or ✕ on a card open here, from any computer noticeSender accepts: a card's home that started again
  *  keeps no record of the hosts it posted to. A Reply is pinned and sent as a press on a dial here is
- *  (cable/cableHost.ts replyPin, sendReply). */
+ *  (cable/cableHost.ts replyPin, sendReply). A card no longer held here is answered closed, so the host drops its row;
+ *  one held that takes no Reply now (still being sent, a proceeding one) is not sent, and stays there. */
 export async function answerNotice(notices: Pick<Notices, 'open' | 'pin' | 'ignored'>, replies: Pick<ReplySends, 'voice'>,
   answer: NoticeAnswer): Promise<NoticeAnswerOutcome> {
   const card = notices.open().find(({ id }) => id === answer.id)
-  if (!card) return { outcome: 'not sent', message: ANSWERED_ELSEWHERE }
+  if (!card) return { outcome: 'closed' }
   if ('close' in answer) {
     notices.ignored(answer.id)
     return { outcome: 'closed' }

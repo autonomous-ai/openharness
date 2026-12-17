@@ -111,10 +111,11 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
   /** The homes first, so an attach records the dial before the plugins read it. A plugin this moment turned on has
    *  Claude Code's skill follow in the same moment, not a scan later. Codex's plugin last, over the Codex homes the
    *  skill setup serves after it. */
-  const moment = async (homesStep: () => void, attached = false): Promise<void> => {
+  const moment = async (homesStep: () => boolean | void, attached = false): Promise<void> => {
     // Not waited for, and before the passes, which a left command can hold up.
     void watchLeftCommands(deps.dataDir, deps.log)
-    homesStep()
+    // A homes step that says no moment runs no pass.
+    if (homesStep() === false) return
     if (await plugin.pass(attached)) homes.scanned([])
     await codexPlugin.pass(attached)
   }
@@ -122,7 +123,8 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
   return {
     started: () => moment(() => homes.started()),
     attached: () => moment(() => homes.attached(), true),
-    // The first moment the plugins are wanted, as at a first attach: the login shell's PATH is read at once.
+    // The first moment the plugins are wanted, as at a first attach: the login shell's PATH is read at once. Once
+    // recorded, a dial elsewhere plugged in or out is no moment: the scans keep the plugins.
     accountDialSeen: () => moment(() => homes.accountDialSeen(), true),
     scanned: (owners) => moment(() => homes.scanned(owners)),
     vscode: () => homes.vscode(),

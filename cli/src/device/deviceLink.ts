@@ -202,6 +202,7 @@ export class DeviceLink {
   private readonly undeliveredListeners = new Set<(what: Undelivered) => void>()
   private readonly aliveListeners = new Set<(machineId: string) => void>()
   private readonly goneListeners = new Set<(machineId: string) => void>()
+  private readonly openListeners = new Set<() => void>()
   /**
    * The select in flight, for the machine it asked: settled when `machine_selected` or `machine_select_error` for that
    * machine lands, so callers can await the attach rather than poll for it. One at a time, because the backend answers
@@ -295,6 +296,13 @@ export class DeviceLink {
   onGone(cb: (machineId: string) => void): () => void {
     this.goneListeners.add(cb)
     return () => this.goneListeners.delete(cb)
+  }
+
+  /** Hear each time the lane's socket opens, a reconnect's too: the machines its last socket's close said gone may be up
+   *  (devices.ts). Returns how to stop hearing. */
+  onOpen(cb: () => void): () => void {
+    this.openListeners.add(cb)
+    return () => this.openListeners.delete(cb)
   }
 
   /** Hear each turn, stop or answer that did not reach its machine. Returns how to stop hearing. */
@@ -813,6 +821,7 @@ export class DeviceLink {
         // this computer's agents in-process, exactly as it did.
         this.deviceHello(sendOnly)
         this.armPing()
+        for (const cb of this.openListeners) cb()
         resolve()
       }
       const cleanup = (): void => {

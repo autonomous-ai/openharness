@@ -49,8 +49,9 @@ export interface DialHomeSetup {
   started(): void
   /** The first dial of the fleet attached. */
   attached(): void
-  /** Another machine of the account showed a dial: as attached(), but recorded as the account's, never as one here. */
-  accountDialSeen(): void
+  /** Another machine of the account showed a dial: as attached(), but recorded as the account's, never as one here.
+   *  Whether it was recorded now: once it is, the dials coming and going on the list set nothing up anew. */
+  accountDialSeen(): boolean
   /** The open scan read these owners. */
   scanned(owners: Iterable<RolloutOwner>): void
   /** A dial attached here once or another machine of the account showed one, and `disable` has not removed [engine];
@@ -546,9 +547,10 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     },
 
     accountDialSeen() {
-      if (!readRecord() || !marked('accountDial')) return
+      if (!readRecord() || record.accountDial || !marked('accountDial')) return false
       readAgents()
       run(startPass)
+      return true
     },
 
     scanned(owners) {

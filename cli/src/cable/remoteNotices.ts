@@ -8,8 +8,10 @@ import type { NoticePost, NoticePostCard } from './noticeFrames.js'
 
 /** The cards one sending machine may hold here: its own desk keeps forty (notices.ts NOTICES_PENDING_MAX). */
 export const REMOTE_CARDS_MAX = 40
-/** One post a second for each sending machine, so a burst rings once. Restored posts aside (the leader's Q2): they
- *  never ring, and the forty cards bound them. */
+/** Each sending machine's posts: a burst of five, refilled one a second, so two agents notifying in one second both ring
+ *  and a flood rings once a second (the leader, 2026-12-18). Restored posts aside (the leader's Q2): they never ring,
+ *  and the forty cards bound them. */
+export const REMOTE_POST_BURST = 5
 export const REMOTE_POST_MS = 1_000
 /** A sending machine lost this long has its cards closed: a lane that drops and comes back sooner keeps them. */
 export const REMOTE_LOSS_MS = 60_000
@@ -35,6 +37,8 @@ export interface RemoteNoticesDeps {
   clock(): number                  // wall-clock ms
   hex8(): string
   setTimer(ms: number, run: () => void): { cancel(): void }
+  /** The machine the fleet places an agent on, or '' for none it knows. */
+  machineOf(agentId: string): string
   changed(change: RemoteChange): void
 }
 
@@ -42,8 +46,10 @@ export class RemoteNotices {
   /** Each sending machine's cards by their id, which only that machine makes unique. None for a machine with no card. */
   private readonly machines = new Map<string, Map<string, RemoteCard>>()
   private readonly rows = new Map<string, RemoteCard>()
-  /** The last post of each sending machine that the rate let through, restored posts aside. */
-  private readonly posted = new Map<string, number>()
+  /** The rows rung here: one first shown restored (a sync's answer that crossed its post) rings at its own post, once. */
+  private readonly rung = new Set<string>()
+  /** Each sending machine's posts left of its burst, as of [at], restored posts aside. */
+  private readonly rate = new Map<string, { posts: number; at: number }>()
   /** Each sending machine's closes of cards not held here, oldest first, with when they came. */
   private readonly closes = new Map<string, Map<string, number>>()
   private readonly losses = new Map<string, { cancel(): void }>()
@@ -55,11 +61,7 @@ export class RemoteNotices {
   post(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     this.back(machineId)
     const now = this.deps.now()
-    if (!post.restored) {
-      const last = this.posted.get(machineId)
-      if (last !== undefined && now - last < REMOTE_POST_MS) return { taken: [], limited: post.cards.map(({ id }) => id) }
-      this.posted.set(machineId, now)
-    }
+    if (!post.restored && !this.allowed(machineId, now)) return { taken: [], limited: post.cards.map(({ id }) => id) }
     const mine = this.machines.get(machineId) ?? new Map<string, RemoteCard>()
     const rang: RemoteCard[] = []
     const shown: RemoteCard[] = []
@@ -72,7 +74,7 @@ export class RemoteNotices {
         const fresh = remoteCard(machineId, card, held.row, held.agentId, held.at)
         mine.set(card.id, fresh)
         this.rows.set(fresh.row, fresh)
-        shown.push(fresh)
+        this.show(fresh, card.sound && !post.restored, rang, shown)
         taken.push(card.id)
         continue
       }
@@ -83,12 +85,11 @@ export class RemoteNotices {
         limited.push(card.id)
         continue
       }
-      const fresh = remoteCard(machineId, card, this.mint('r', (row) => this.rows.has(row)), this.agentOf(card.agent, mine),
-        this.deps.clock())
+      const fresh = remoteCard(machineId, card, this.mint('r', (row) => this.rows.has(row)),
+        this.agentOf(machineId, card.agent, mine), this.deps.clock())
       mine.set(card.id, fresh)
       this.rows.set(fresh.row, fresh)
-      if (card.sound && !post.restored) rang.push(fresh)
-      else shown.push(fresh)
+      this.show(fresh, card.sound && !post.restored, rang, shown)
       taken.push(card.id)
     }
     if (mine.size > 0) this.machines.set(machineId, mine)
@@ -160,12 +161,30 @@ export class RemoteNotices {
     this.losses.clear()
   }
 
+  /** A post the rate lets through: one of [machineId]'s burst, refilled one a second. */
+  private allowed(machineId: string, now: number): boolean {
+    const last = this.rate.get(machineId)
+    const posts = last ? Math.min(REMOTE_POST_BURST, last.posts + (now - last.at) / REMOTE_POST_MS) : REMOTE_POST_BURST
+    if (posts < 1) return false
+    this.rate.set(machineId, { posts: posts - 1, at: now })
+    return true
+  }
+
+  /** [card] to the dials: rung when [rings] and its row has not rung here yet, else shown. */
+  private show(card: RemoteCard, rings: boolean, rang: RemoteCard[], shown: RemoteCard[]): void {
+    if (rings && !this.rung.has(card.row)) {
+      this.rung.add(card.row)
+      rang.push(card)
+    } else shown.push(card)
+  }
+
   private cardsOf(machineId: string): RemoteCard[] {
     return [...this.machines.get(machineId)?.values() ?? []]
   }
 
   private drop(card: RemoteCard): void {
     this.rows.delete(card.row)
+    this.rung.delete(card.row)
     const mine = this.machines.get(card.machineId)
     mine?.delete(card.id)
     if (mine?.size === 0) this.machines.delete(card.machineId)
@@ -189,11 +208,11 @@ export class RemoteNotices {
   }
 
   /** A pane agent of the sending machine is a fleet agent here too, so its card hangs on it and waits behind its open
-   *  question. An agent outside a pane has no row here: an id of its own on this machine, shared by its cards, while it
-   *  has any. */
-  private agentOf(agent: NoticePostCard['agent'], mine: ReadonlyMap<string, RemoteCard>): string {
-    if (agent.pane) return agent.id
-    for (const card of mine.values()) if (!card.agent.pane && card.agent.id === agent.id) return card.agentId
+   *  question: only one the fleet places on that machine, as the post's word alone could name any agent here. Any other
+   *  has no row here: an id of its own on this machine, shared by its cards, while it has any. */
+  private agentOf(machineId: string, agent: NoticePostCard['agent'], mine: ReadonlyMap<string, RemoteCard>): string {
+    if (agent.pane && this.deps.machineOf(agent.id) === machineId) return agent.id
+    for (const card of mine.values()) if (card.agent.id === agent.id && card.agentId !== agent.id) return card.agentId
     return this.mint('n', (id) => this.cards().some(({ agentId }) => agentId === id))
   }
 
