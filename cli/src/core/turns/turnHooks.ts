@@ -41,6 +41,9 @@ export const SUBAGENT_TIMEOUT_MS = 600_000
 /** A failed or cancelled turn's end: no recap follows it (lib/commander.ts). */
 const abortedEnd = (): LiveEvent => ({ type: 'turn_ended', payload: { aborted: true } })
 
+/** A failed turn's card (core/turns/funnel.ts announceTurnAborted), and its engine's name. */
+interface Failure { engine: string; card: string }
+
 /** What a session's hooks have said of its turn. One a session. When the daemon read or heard something (`held.at`,
  *  `hookAt`, `progressAt`) is on the monotonic clock: it times the waits, which a wall clock set back would stretch. */
 interface HookTurn {
@@ -53,8 +56,8 @@ interface HookTurn {
   /** The turn a Stop came for before its end was read, by identity, or by the time the Stop ran when none of its turn
    *  was read yet: that end goes on as it is read (R2). */
   awaited?: string | number
-  /** That turn failed: its end goes on aborted. */
-  awaitedFailed?: boolean
+  /** That turn failed: its end goes on aborted, after this card, once. */
+  awaitedFailure?: Failure
   /** When its latest end or wait hook reached the daemon: an engine still sending them has not lost the Stop. */
   hookAt: number
   /** When the hook of the wait on the person ran, while it is open (R4). */
@@ -111,14 +114,20 @@ export function createTurnHooks({
   const turns = new Map<string, HookTurn>()
   /** The person is no longer waited on (R4): its turn ended, a question closed, or the pane read clear. */
   const waitOver = (sessionId: string): void => { const turn = turns.get(sessionId); if (turn) turn.waitAt = undefined }
-  /** The held end goes to the funnel, its turn closed and its wait over before: what the funnel runs on it reads so. A
-   *  failed turn's end goes aborted, as a cancel's (lib/commander.ts): no recap, no finished ring. */
-  const deliver = (sessionId: string, aborted = false): boolean => {
+  /** A failed turn's end: its card goes first, as every other engine's failure does, and the end aborted, as a cancel's
+   *  (lib/commander.ts), so no recap follows to ring it finished too. Only with its end: a card for an end gone on
+   *  already would ring that turn twice. */
+  const failedEnd = (sessionId: string, { engine, card }: Failure): LiveEvent => {
+    announceTurnAborted(sessionId, engine, card)
+    return abortedEnd()
+  }
+  /** The held end goes to the funnel, its turn closed and its wait over before: what the funnel runs on it reads so. */
+  const deliver = (sessionId: string, failure?: Failure): boolean => {
     const turn = turns.get(sessionId)
     if (!turn?.held) return false
     const { end } = turn.held
     turn.held = turn.waitAt = undefined
-    emit(sessionId, [aborted ? abortedEnd() : end])
+    emit(sessionId, [failure ? failedEnd(sessionId, failure) : end])
     return true
   }
   /** The session's record, made the newest. The oldest makes room, its held end delivered first. */
@@ -163,7 +172,11 @@ export function createTurnHooks({
     const out: LiveEvent[] = []
     for (const event of events) {
       if (event.type === 'turn_started' && turn.held) { out.push(turn.held.end); turn.held = undefined }
-      if (event.type === 'turn_ended' && ofAwaited && turn.awaitedFailed) { out.push(abortedEnd()); continue }
+      if (event.type === 'turn_ended' && ofAwaited && turn.awaitedFailure) {
+        out.push(failedEnd(sessionId, turn.awaitedFailure))
+        turn.awaitedFailure = undefined
+        continue
+      }
       if (event.type !== 'turn_ended' || event.payload.aborted || atOnce) { out.push(event); continue }
       turn.held = { end: event, identity: read.turn?.identity, openedAt: read.turn?.openedAt, at: performance.now() }
     }
@@ -177,7 +190,7 @@ export function createTurnHooks({
   }
   /** The lead's subagents run: work goes on with nothing in its transcript (lib/turnActivity.ts). */
   const atWork = (sessionId: string): boolean => !!turns.get(sessionId)?.subagents
-  const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'announceTurnAborted'> = {
+  const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'awaitEnd' | 'deliverHeldEnd' | 'announceTurnAborted'> = {
     turnState: (sessionId) => {
       const parser = liveParsers.get(sessionId)
       return parser && parser.engine === resolve(sessionId)?.engine ? parser.snapshot() : undefined
@@ -196,11 +209,6 @@ export function createTurnHooks({
     emit,
     graceMs: STOP_HOOK_GRACE_MS,
     heldEnd: (sessionId) => turns.get(sessionId)?.held,
-    awaitEnd: (sessionId, identity, aborted) => {
-      const turn = turns.get(sessionId)
-      if (turn) { turn.awaited = identity; turn.awaitedFailed = aborted }
-    },
-    deliverHeldEnd: deliver,
     subagentsRun: atWork,
   }
   /** A hook's time, unless its session holds a time later than now: one taken before the wall clock was set back (an NTP
@@ -265,13 +273,18 @@ export function createTurnHooks({
       const failed = (error: unknown): void => {
         console.error(`[hooks] ${session.engine} stop hook failed:`, errorKind(error))
       }
+      const failure = (card: string | undefined): Failure | undefined => card === undefined ? undefined : { engine: session.engine, card }
       const context: HookTurnContext = { ...hookTurns, heldBeforeHook,
         turnState: id => current() ? hookTurns.turnState(id) : undefined,
         closeTurn: (id, identity) => current() && hookTurns.closeTurn(id, identity),
         noteEngineStopped: id => { if (current()) hookTurns.noteEngineStopped(id) },
         emit: (id, events) => { if (current()) emit(id, events) },
-        deliverHeldEnd: (id, aborted) => current() && deliver(id, aborted),
-        announceTurnAborted: (id, message) => { if (current()) announceTurnAborted(id, session.engine, message) },
+        awaitEnd: (id, identity, card) => {
+          const awaiting = turns.get(id)
+          if (awaiting) { awaiting.awaited = identity; awaiting.awaitedFailure = failure(card) }
+        },
+        deliverHeldEnd: (id, card) => current() && deliver(id, failure(card)),
+        announceTurnAborted: (id, card) => { if (current()) announceTurnAborted(id, session.engine, card) },
       }
       try { void Promise.resolve(onStop(context, { sessionId, status, reason, firedAt })).catch(failed) } catch (error) { failed(error) }
       return

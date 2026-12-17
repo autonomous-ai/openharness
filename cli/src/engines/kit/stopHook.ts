@@ -24,10 +24,10 @@ export async function closeTurnOnStop(
   { sessionId, status, reason, firedAt }: HookStop,
 ): Promise<void> {
   const hook = status === 'error' ? 'StopFailure' : 'Stop'
-  // A failure with a card ends its turn aborted, as every other pane engine's does (engines/otherEngines.ts STOP_RULES):
-  // the card rings it failed, and no recap follows to ring it finished too. A hook too old to send the kind says none.
-  const card = failureCard(status, reason), failed = card !== undefined
-  const announce = (): void => { if (card) announceTurnAborted(sessionId, card) }
+  // A failure with a card ends its turn aborted, after that card, as every other pane engine's does
+  // (engines/otherEngines.ts STOP_RULES): the card rings it failed, and no recap follows to ring it finished too. A hook
+  // too old to send the kind says none.
+  const card = failureCard(status, reason)
   // A lead whose subagents run has not finished: its end stays held, and its first Stop with none running, after its
   // wrap-up, ends the turn. A failure ends it whatever runs.
   if (hook === 'Stop' && subagentsRun(sessionId)) { console.log(`[turn] ${sid(sessionId)} Stop left its turn open · subagents run`); return }
@@ -62,7 +62,7 @@ export async function closeTurnOnStop(
   }
   // None of its turn read yet (its tail lags, or an attach is reading the transcript): the turn opened by the time it
   // ran is its own, and that turn's end goes on as it is read, in the drain below or after it.
-  if (!held && !arrived?.turnOpen && firedAt !== undefined) awaitEnd(sessionId, firedAt, failed)
+  if (!held && !arrived?.turnOpen && firedAt !== undefined) awaitEnd(sessionId, firedAt, card)
   await drain(sessionId)
   // A Stop hook is the one precise "the engine stopped writing" signal we get. When the mirror is
   // HOLDING a turn-end for finished async sub-agents, this is what tells it the wrap-up message is
@@ -74,23 +74,18 @@ export async function closeTurnOnStop(
   if (heldBeforeHook) { await new Promise(resolve => setTimeout(resolve, graceMs)); await drain(sessionId) }
   // The end the transcript read for this Stop's turn goes on.
   const end = heldEnd(sessionId)
-  if (end && ofIt(end) && deliverHeldEnd(sessionId, failed)) { announce(); return }
+  if (end && ofIt(end) && deliverHeldEnd(sessionId, card)) return
   const open = turnState(sessionId)
-  if (!open?.turnOpen || stale || !ofIt(open)) {
-    // Its end already went on, or goes on as it is read: a failure's card alone. None when it is about an earlier turn,
-    // or ran before the turn here opened.
-    if (!open?.turnOpen && !stale && !end) announce()
-    leftAsLater(open, end); return
-  }
+  if (!open?.turnOpen || stale || !ofIt(open)) { leftAsLater(open, end); return } // its end already went on → nothing to do
   // Still open: the Stop hook beats the transcript's final text by about 200 ms (lib/commander.ts). Its end goes on
   // the moment it is read; none within the grace and a re-poll, and only then a force-close of a wedged turn, whose
   // assistant text is on disk by now.
-  announce()
-  awaitEnd(sessionId, open.identity, failed)
+  awaitEnd(sessionId, open.identity, card)
   await new Promise(resolve => setTimeout(resolve, graceMs)); await drain(sessionId)
   const st = turnState(sessionId)
   if (st?.turnOpen && ofIt(st) && closeTurn(sessionId, st.identity)) {
     console.log(`[turn] ${sid(sessionId)} force-closed by ${hook} hook (after grace)`)
-    emit(sessionId, [{ type: 'turn_ended', payload: failed ? { aborted: true } : {} }])
+    if (card !== undefined) announceTurnAborted(sessionId, card)
+    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : { aborted: true } }])
   } else leftAsLater(st)
 }

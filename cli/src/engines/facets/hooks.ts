@@ -31,12 +31,12 @@ export interface HookTurnContext {
   /** The turn whose end the transcript has read and core holds for its Stop. */
   heldEnd(sessionId: string): { identity?: string; openedAt?: number } | undefined
   /** A Stop came before its turn's end: the end of this open turn (its identity), or, when no turn of it was read yet,
-   *  of the turn opened by the time the Stop ran (its `firedAt`), goes on as it is read, not held, and aborted when its
-   *  turn failed. */
-  awaitEnd(sessionId: string, turn: string | number, aborted: boolean): void
-  /** The held end goes to the funnel, aborted when its turn failed. False when none is held. */
-  deliverHeldEnd(sessionId: string, aborted: boolean): boolean
-  /** The turn failed: one error card, which rings as failed (core/turns/funnel.ts). */
+   *  of the turn opened by the time the Stop ran (its `firedAt`), goes on as it is read, not held. A failed turn's
+   *  ([failure]: its card's words) goes on aborted, after that card. */
+  awaitEnd(sessionId: string, turn: string | number, failure?: string): void
+  /** The held end goes to the funnel; a failed turn's ([failure]) aborted, after its card. False when none is held. */
+  deliverHeldEnd(sessionId: string, failure?: string): boolean
+  /** A failed turn the Stop closes itself: its card, which rings as failed (core/turns/funnel.ts), before its end. */
   announceTurnAborted(sessionId: string, message: string): void
   /** Subagents of the session run: a Stop leaves its turn open. */
   subagentsRun(sessionId: string): boolean
