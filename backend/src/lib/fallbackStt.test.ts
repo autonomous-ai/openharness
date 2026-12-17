@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWhisper, voicedAudio, WHISPER_TARGET, whisperFallback } from './whisper.js'
+import { createFallbackStt, FALLBACK_TARGET, sttFallback, voicedAudio } from './fallbackStt.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -30,8 +30,8 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers() })
 
-const whisper = (deadlineMs = 10_000, deadlineMsPerSecond = 0) =>
-  createWhisper({ endpoint: ENDPOINT, key: () => env.JEV_OPENROUTER_API_KEY?.trim() || undefined, deadlineMs, deadlineMsPerSecond,
+const fallback = (deadlineMs = 10_000, deadlineMsPerSecond = 0) =>
+  createFallbackStt({ endpoint: ENDPOINT, key: () => env.JEV_OPENROUTER_API_KEY?.trim() || undefined, deadlineMs, deadlineMsPerSecond,
     fetch: stubFetch as unknown as typeof fetch })
 
 /** A call that answers only when its signal aborts, and then by rejecting as fetch does. */
@@ -91,34 +91,34 @@ function readWav(base64: string): { rate: number; channels: number; bits: number
 
 describe('the production client', () => {
   it('asks OpenRouter on the trimmed key, in 5 s plus 250 ms a second of the clip', () => {
-    expect(WHISPER_TARGET).toStrictEqual({
+    expect(FALLBACK_TARGET).toStrictEqual({
       endpoint: 'https://openrouter.ai/api/v1/audio/transcriptions',
       key: expect.any(Function),
       deadlineMs: 5_000,
       deadlineMsPerSecond: 250,
     })
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
-    expect(WHISPER_TARGET.key()).toBe(KEY)
+    expect(FALLBACK_TARGET.key()).toBe(KEY)
   })
 })
 
-describe('whisperFallback', () => {
+describe('sttFallback', () => {
   it('is on with a key, for every language, and off with none or whitespace alone', () => {
-    expect(whisperFallback()).toBe(true)
+    expect(sttFallback()).toBe(true)
     env.JEV_OPENROUTER_API_KEY = undefined
-    expect(whisperFallback()).toBe(false)
+    expect(sttFallback()).toBe(false)
     env.JEV_OPENROUTER_API_KEY = ' \n'
-    expect(whisperFallback()).toBe(false)
+    expect(sttFallback()).toBe(false)
   })
 })
 
-describe('the Whisper client', () => {
+describe('the fallback client', () => {
   it('posts the clip as a 16-bit mono WAV with the model, the language and the bearer key', async () => {
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     // Another chunk before the samples and a 24 kHz rate: the piece is rebuilt with a 44-byte header at the clip's rate.
     const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
     const clip = spoken(2, 24_000, fllr)
-    const result = await whisper()(clip, 'vi')
+    const result = await fallback()(clip, 'vi')
     expect(result).toStrictEqual({ transcript: 'piece 0', outcome: 'text', ms: expect.any(Number) })
     expect(calls).toHaveLength(1)
     const [{ url, init, body }] = calls
@@ -126,7 +126,7 @@ describe('the Whisper client', () => {
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })
     expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model'])
-    expect(body.model).toBe('openai/whisper-large-v3')
+    expect(body.model).toBe('openai/gpt-4o-transcribe')
     expect(body.language).toBe('vi')
     expect(body.input_audio.format).toBe('wav')
     const piece = readWav(body.input_audio.data)
@@ -136,49 +136,49 @@ describe('the Whisper client', () => {
 
   it('sends a whole minute of unbroken speech in one call, uncut', async () => {
     const clip = spoken(60)
-    expect((await whisper()(clip, 'en')).transcript).toBe('piece 0')
+    expect((await fallback()(clip, 'en')).transcript).toBe('piece 0')
     expect(calls).toHaveLength(1)
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
   })
 
   it('sends no silence before the speech or after it but 200 ms', async () => {
     const trailing = made(14, [10, 14, 0])
-    await whisper()(trailing, 'vi')
+    await fallback()(trailing, 'vi')
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(trailing).subarray(0, 10.2 * 32_000))
 
     calls = []
     const leading = made(14, [0, 4, 0])
-    await whisper()(leading, 'vi')
+    await fallback()(leading, 'vi')
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(leading).subarray(3.8 * 32_000))
   })
 
   it('a tail of noise under the floor is not sent, as silence is not', async () => {
-    await whisper()(made(14, [10, 14, 150]), 'vi')
+    await fallback()(made(14, [10, 14, 150]), 'vi')
     expect(sentSamples()).toEqual([10.2 * 16_000])
   })
 
   it('a tail of hum under three times the clip\'s quiet is not sent, though over the floor', async () => {
-    await whisper()(made(14, [0, 10, 20_000], [10, 14, 1_000]), 'vi')
+    await fallback()(made(14, [0, 10, 20_000], [10, 14, 1_000]), 'vi')
     expect(sentSamples()).toEqual([10.2 * 16_000])
   })
 
   it('a quiet speaker over a quieter room is still heard: the threshold is relative, with a floor', async () => {
     const clip = made(9, [0, 9, 150], [2, 7, 500])
-    expect((await whisper()(clip, 'vi')).transcript).toBe('piece 0')
+    expect((await fallback()(clip, 'vi')).transcript).toBe('piece 0')
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(1.8 * 32_000, 7.2 * 32_000))
   })
 
   it('sends the speech alone: not the taps that start and end a dial recording, the silence or the room after', async () => {
     // A full-scale tap of two frames at each end, 1 s of silence, 10 s of speech at 3,000 and 4 s of room at 450.
     const clip = made(15.08, [0, 0.04, 32_767], [0.04, 1.04, 0], [1.04, 11.04, 3_000], [11.04, 15.04, 450], [15.04, 15.08, 32_767])
-    await whisper()(clip, 'vi')
+    await fallback()(clip, 'vi')
     expect(sentSamples()).toHaveLength(1)
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.84 * 32_000, 11.24 * 32_000))
   })
 
   it('a pause of 0.8 s or more is never sent: the speech around each goes up joined in order, in one call', async () => {
     const clip = made(20, [5, 8, 0], [12, 16, 0])
-    await whisper()(clip, 'vi')
+    await fallback()(clip, 'vi')
     const at = (from: number, to = 20) => pcmOf(clip).subarray(from * 32_000, to * 32_000)
     const joined = Buffer.concat([at(0, 5.2), at(7.8, 12.2), at(15.8)])
     expect(sentSamples()).toEqual([13.8 * 16_000])
@@ -198,7 +198,7 @@ describe('the Whisper client', () => {
 
   it('room noise in a pause is not sent', async () => {
     const clip = made(13, [0, 13, 3_000], [5, 8, 450])
-    await whisper()(clip, 'vi')
+    await fallback()(clip, 'vi')
     expect(readWav(calls[0]!.body.input_audio.data).pcm)
       .toEqual(Buffer.concat([pcmOf(clip).subarray(0, 5.2 * 32_000), pcmOf(clip).subarray(7.8 * 32_000)]))
   })
@@ -206,7 +206,7 @@ describe('the Whisper client', () => {
   it('a clip with no speech is empty QUIET, with no call: silence, noise, or room with a tap at each end', async () => {
     const tapped = made(10, [0, 10, 450], [0, 0.04, 32_767], [9.96, 10, 32_767])
     for (const clip of [made(40, [0, 40, 0]), made(40, [0, 40, 150]), tapped]) {
-      expect(await whisper()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: 0, status: 'QUIET' })
+      expect(await fallback()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: 0, status: 'QUIET' })
       expect(voicedAudio(pcmOf(clip), 16_000)).toBeNull()
     }
     expect(stubFetch).not.toHaveBeenCalled()
@@ -214,19 +214,19 @@ describe('the Whisper client', () => {
 
   it('an answer with no words is empty, with no status', async () => {
     answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
-    expect(await whisper()(spoken(40), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+    expect(await fallback()(spoken(40), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
   })
 
   it('an answer with another HTTP status is failed with that status, and none of its words', async () => {
     answer = async () => json({ error: { message: `Insufficient credits for ${KEY}` } }, 402)
-    const result = await whisper()(spoken(40), 'vi')
+    const result = await fallback()(spoken(40), 'vi')
     expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: '402' })
     expect(JSON.stringify(result)).not.toContain(KEY)
   })
 
   it('a network error is failed NETWORK, with none of its words', async () => {
     answer = async () => { throw new TypeError(`fetch failed: Bearer ${KEY}`) }
-    const result = await whisper()(spoken(1), 'vi')
+    const result = await fallback()(spoken(1), 'vi')
     expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'NETWORK' })
     expect(JSON.stringify(result)).not.toContain(KEY)
   })
@@ -234,7 +234,7 @@ describe('the Whisper client', () => {
   it('an answer that is not JSON, or has no string text, is failed RESPONSE', async () => {
     for (const body of [new Response('<html>busy</html>', { status: 200 }), json({ usage: {} }), json({ text: 5 }), json(null)]) {
       answer = async () => body
-      expect(await whisper()(spoken(1), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'RESPONSE' })
+      expect(await fallback()(spoken(1), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'RESPONSE' })
     }
   })
 
@@ -244,7 +244,7 @@ describe('the Whisper client', () => {
     answer = (index, signal) => { signals.push(signal); return hang(index, signal) }
     let result: unknown
     // 1 s plus 100 ms for each of 40 s: 5 s.
-    void whisper(1_000, 100)(spoken(40), 'vi').then((r) => { result = r })
+    void fallback(1_000, 100)(spoken(40), 'vi').then((r) => { result = r })
     await vi.advanceTimersByTimeAsync(4_999)
     expect(result).toBeUndefined()
     expect(signals.map((signal) => signal.aborted)).toEqual([false])
@@ -255,7 +255,7 @@ describe('the Whisper client', () => {
 
   it('a clip that is not 16-bit mono PCM, or has no whole sample, is failed AUDIO with no call', async () => {
     for (const clip of [wavFile({ seconds: 0 }), wavFile({ channels: 2 }), wavFile({ bits: 8 })]) {
-      expect(await whisper()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0, status: 'AUDIO' })
+      expect(await fallback()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0, status: 'AUDIO' })
     }
     expect(stubFetch).not.toHaveBeenCalled()
   })
@@ -263,7 +263,7 @@ describe('the Whisper client', () => {
   it('with no key it fails with no call', async () => {
     for (const key of [undefined, ' \n']) {
       env.JEV_OPENROUTER_API_KEY = key
-      expect(await whisper()(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0 })
+      expect(await fallback()(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0 })
     }
     expect(stubFetch).not.toHaveBeenCalled()
   })
