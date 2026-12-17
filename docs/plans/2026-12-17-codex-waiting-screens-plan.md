@@ -190,8 +190,8 @@ it('answers the models it is told', async () => {
   `./__fixtures__/`, with Codex's leaks:
 
 ```ts
-const LEAKS = [/\/Users\//, /\/private\//, /\/home\//, /\/var\/folders\//, /C:\\Users/i, /\bsk-[A-Za-z0-9_-]{16,}/,
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[a-z]{2,}/]
+const LEAKS = [/\/Users\//, /\/private\//, /\/home\//, /\/var\/folders\//, /\b[A-Z]:[\\/]Users\b/i,
+  /\bsk-[A-Za-z0-9_-]{16,}/, /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[a-z]{2,}/]
 it('holds no home, account, key or machine path in any Codex fixture (#5623)', () => { /* readdir, LEAKS each */ expect(found).toEqual([]) })
 ```
 
