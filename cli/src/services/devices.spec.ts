@@ -3648,7 +3648,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     port.observed(hook('turn-start'))
     port.observed(hook('needs-input'))
     expect(Object.keys(port).filter((member) => /approval/i.test(member))).toEqual([])
-    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBe(false)
+    // Nothing to tell: the dial has its in-app line for it, never "did not answer" (#5598 review).
+    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBe(true)
     expect(await host().answerReviewed({ agentId: ID, requestId: 'approval:r1', questions: [], answers: { approval: 'Allow' }, selections: {} }))
       .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
     expect(core.questions.answer).not.toHaveBeenCalled()

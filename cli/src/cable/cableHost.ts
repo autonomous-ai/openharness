@@ -1603,9 +1603,11 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.lastRouted())
   }
 
-  /** False when the router refused it: its agent's machine is not known, or has no lane (#5598). */
+  /** False when the router refused it: its agent's machine is not known, or has no lane (#5598). True for an agent
+   *  outside Harness, which nothing reaches: the dial has its in-app line for it, never "did not answer", which a dial
+   *  on a window's tab, not knowing it is another app's, would show (#5598 review). */
   stopTurn(agentId: string): boolean | Promise<boolean> {
-    return !this.outside(agentId) && this.viaFleet((r) => r.stopTurn(agentId))
+    return !!this.outside(agentId) || this.viaFleet((r) => r.stopTurn(agentId))
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -1624,9 +1626,9 @@ export class DaemonCableHost implements CableHost {
     }))
   }
 
-  /** False when refused, as `stopTurn`. */
+  /** False when refused, and true for an agent outside Harness, as `stopTurn`. */
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
-    if (this.outside(agentId)) return false
+    if (this.outside(agentId)) return true
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
       if (sent) this.answered(agentId, requestId)
       return sent
