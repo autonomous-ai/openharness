@@ -95,9 +95,10 @@ tester each, all at once:
 - checks that share a build in one group; the local gates in a group of their own, since the PR waits on them.
 
 One or two checks, or all on one machine: one tester. Local groups start under the machine gate; a shared machine or
-device holds one tester at a time. Each brief names its group, its checks, the group's name as its isolation slot, the
-head SHA and the main checkout's path. Each tester runs in its own worktree at that head, so landing fixes and a rebase
-never change code under a running check; remove it when the tester reports.
+device holds one tester at a time. A group the leader gives a tester of the tab (Shared turns in builder.md) runs there,
+and its report on the issue stands for that group's. Each brief names its group, its checks, the group's name as its
+isolation slot, the head SHA and the main checkout's path. Each tester runs in its own worktree at that head, so landing
+fixes and a rebase never change code under a running check; remove it when the tester reports.
 
 **The pull request beside the testers.** Before they start: fetch the base; if the branch conflicts, rebase first
 (below). Push (`git push -u origin <branch>`) and open the PR as a draft, its body after the template, with the tab's
