@@ -22,7 +22,7 @@ vi.mock('../lib/prisma.js', () => ({
 vi.mock('../lib/bus.js', () => ({ getDevicePresence, consumeNewIdQuota, publishDeviceStatus }))
 
 import { Prisma } from '@prisma/client'
-import { deviceService } from './DeviceService.js'
+import { computerDeviceId, deviceService } from './DeviceService.js'
 
 const device = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: 'row1',
@@ -117,6 +117,17 @@ describe('machinesForUser', () => {
     machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac', name: 'Mac', sessionKind: 'computer' },
       { ...row, machineId: 'mac-team', name: 'Mac · Team', sessionKind: 'team' }, { ...row, machineId: 'older', name: 'Older' }])
     expect((await deviceService.machinesForUser('u1')).map(m => m.machineId)).toEqual(['mac', 'older'])
+  })
+
+  // Where its dials are kept (#5597): the device id the computer's own socket has, built from the row's owner, environment
+  // and computer, so another account's socket on the same computer never counts. A machine with no computer has none.
+  it("names each machine's computer by the device id its socket keeps its dials under", async () => {
+    const row = { userId: 'u1', autonomousEnv: 'prod', authMode: 'remote', billingStatus: 'not_required', createdAt: new Date('2026-01-01') }
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac', computerId: 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA' },
+      { ...row, machineId: 'cloud', authMode: 'managed' }, { ...row, machineId: 'odd', computerId: 'not-a-computer' }])
+    expect((await deviceService.machinesForUser('u1')).map(m => [m.machineId, m.computerDeviceId])).toEqual([
+      ['mac', computerDeviceId('u1', 'prod', 'a'.repeat(32))], ['cloud', null], ['odd', null],
+    ])
   })
 })
 
