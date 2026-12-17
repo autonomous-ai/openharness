@@ -122,6 +122,18 @@ describe('a send-only commander', () => {
     // The node still drops what it holds for the connection (its sealed session).
     expect(bus.publishDown).toHaveBeenCalledWith(machineId, { connId: lane.connId, frame: { type: '__client_disconnected', payload: {} } })
   })
+
+  it('first on a replica, it subscribes to the machine\'s answers but not its terminal; the next client that has a terminal does', () => {
+    const machineId = `hub-send-terminal-${Date.now()}`
+    bus.subscribeUp.mockClear()
+    bus.subscribeTerminalUp.mockClear()
+    const lane = attachHubClient(socket([]), machineId, 'commander', { sendOnly: true })
+    expect(bus.subscribeUp).toHaveBeenCalledWith(machineId, expect.any(Function))
+    expect(bus.subscribeTerminalUp).not.toHaveBeenCalled()
+    const web = attachHubClient(socket([]), machineId, 'web')
+    expect(bus.subscribeTerminalUp).toHaveBeenCalledWith(machineId, expect.any(Function))
+    lane.detach(); web.detach()
+  })
 })
 
 describe('sendClientsControl coalescing', () => {

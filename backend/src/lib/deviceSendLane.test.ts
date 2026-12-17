@@ -65,6 +65,9 @@ import * as bus from './bus.js'
 import { touchDeviceOnlineDay } from './dailyTracking.js'
 import { deviceService } from '../services/index.js'
 import { AppError } from '../errors/index.js'
+import { env } from '../config/env.js'
+import { ensureMachineReady } from './machineLifecycle.js'
+import { prisma } from './prisma.js'
 
 class Socket extends EventEmitter {
   readyState = 1; bufferedAmount = 0
@@ -212,4 +215,58 @@ it.each(['SEND', 'sends', '', 'send%20'])('reads lane=%j as the ordinary socket'
   expect(m.resolve).toHaveBeenCalledWith('u1', 'prod', 'a'.repeat(32), 'computer')
   expect(bus.setDevicePresence).toHaveBeenCalledWith('dial-1', expect.any(String))
   expect(connOn('m1', device)).not.toHaveProperty('sendOnly')
+})
+
+it('is refused past the device limit of live lanes for one user, never another user, and a closed one frees its place', async () => {
+  const limit = env.HARNESS_DEVICE_LIMIT
+  env.HARNESS_DEVICE_LIMIT = 2
+  try {
+    const first = await open('&lane=send')
+    await open('&lane=send')
+    const refused = raw()
+    handleDeviceUpgrade(request('&lane=send'), refused as never, Buffer.alloc(0))
+    await flush()
+    expect(String(refused.write.mock.calls[0]?.[0])).toMatch(/^HTTP\/1\.1 429 /)
+    expect(m.upgrade).toHaveBeenCalledTimes(2)
+    // Another user's lane opens.
+    m.auth.mockResolvedValueOnce({ sub: 'u2', email: 'u2@example.com', role: 'user', autonomousEnv: 'prod' })
+    expect(connOn('m3', await open('&lane=send'))).toBeDefined()
+    // A closed lane frees its place.
+    first.close()
+    await flush()
+    expect(connOn('m1', await open('&lane=send'))).toBeDefined()
+    expect(m.upgrade).toHaveBeenCalledTimes(4)
+  } finally {
+    env.HARNESS_DEVICE_LIMIT = limit
+  }
+})
+
+it('refuses a machine select: it holds every machine from the start, and a select could wake one', async () => {
+  const device = await open('&lane=send')
+  device.send.mockClear()
+  device.frame({ type: 'machine_select', payload: { machineId: 'm1' } })
+  await flush()
+  expect(device.sent()).toEqual([{ type: 'machine_select_error', payload: { machineId: 'm1', error: 'SEND_ONLY_LANE' } }])
+  expect(prisma.machine.findUnique).not.toHaveBeenCalled()
+  expect(ensureMachineReady).not.toHaveBeenCalled()
+})
+
+it('is reaped from a socket that closed unseen without a count to the node', async () => {
+  const dead = new Socket()
+  dead.readyState = 3
+  attachHubClient(dead as never, 'm-reap', 'commander', { sendOnly: true })
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(registry.clientsFor('m-reap')).toEqual([])
+  expect(bus.setAgentClientCount).not.toHaveBeenCalled()
+})
+
+it('a dial socket writes no dials from a hello that arrives after it closed', async () => {
+  const device = await open('')
+  expect(bus.setDeviceDials).toHaveBeenCalledWith('dial-1', expect.any(String), 0)
+  device.close()
+  await flush()
+  vi.mocked(bus.setDeviceDials).mockClear()
+  device.frame({ type: 'device_hello', payload: { ...CLI_HELLO.payload, dials: 2 } })
+  await flush()
+  expect(bus.setDeviceDials).not.toHaveBeenCalled()
 })
