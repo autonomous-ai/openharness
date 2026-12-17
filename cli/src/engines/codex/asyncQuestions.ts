@@ -21,7 +21,10 @@ const QUEUED_HEADER = /^• Queued follow-up inputs$/
 const SUBMITTED_WORDS = '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)'
 /** The rest of that header where a narrow pane wraps it, two columns in (80 columns wraps `immediately)`). */
 const HEADER_WRAP = /^ {2}(?!↳ )\S/
-const QUESTIONS = /^ {2}\? \d+ questions?$/
+/** `? N question(s)`, and for the last 20 s of the 30 s timer Codex starts as it queues one, a countdown after it, `· 20s`
+ *  down to `· 1s` (0.175.0 to 0.178.0). Its end changes nothing, the question still waits: read without it, the line went
+ *  missing 10 s in and the row closed under a question still open (dry run of 2026-12-17). */
+const QUESTIONS = /^ {2}\? \d+ questions?(?: · \d{1,2}s)?$/
 const ANSWER_HINT = /^ {4}(\S.*?) to answer$/
 const EDIT_HINT = /^ {4}\S.*? edit last queued message$/
 /** An entry under either header: `↳ > <title>` a question answered, `↳ <text>` a message. */
