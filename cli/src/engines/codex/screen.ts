@@ -68,8 +68,10 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   const last = below.slice(-4)
   const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
     && own.some(line => last.some(text => line.test(text)))
+  // Under an approval's footer only verification's own rows name it: an MCP approval draws `Cancel this request`
+  // too, and the server's message or a reply above it may hold Verify's words. The waiting view has no footer.
+  if (asked) return USER_VERIFICATION_ROWS.every(line => last.some(text => line.test(text))) ? 'verify' : null
   if (anyTwo(USER_VERIFICATION_LINES)) return 'verify'
-  if (asked) return null
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
@@ -160,9 +162,9 @@ const SIGN_IN_LINES = [
 /** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
  *  plugin's: its two rows, their keys as the keymap names them; and once Verify starts the computer's Touch ID check,
  *  the view that waits on it, with no rows. */
+const USER_VERIFICATION_ROWS = [row('Verify and approve(?: \\(\\S+\\))?'), row('Cancel this request(?: \\(\\S+\\))?')]
 const USER_VERIFICATION_LINES = [
-  row('Verify and approve(?: \\(\\S+\\))?'),
-  row('Cancel this request(?: \\(\\S+\\))?'),
+  ...USER_VERIFICATION_ROWS,
   /^\s*Waiting for verification…\s*$/,
   /^\s*Press \S+ to cancel this request\s*$/,
 ]
@@ -177,12 +179,14 @@ const DAEMON_LINES = [
   row('Restart with these settings(?: \\((?:recommended|disabled)\\))?'),
 ]
 /** The failed reconnect to the background server, mid-session (chatwidget/reconnect.rs, rust-v0.178.0): its title,
- *  its subtitle and its two rows. `Try again` alone is other pickers' too. */
+ *  its subtitle by its own part, and its two rows, numbered and with no description. `Try again` alone is other
+ *  pickers' too, `Exit` with a description is the quit confirm's (app/input.rs), and a reply may start `Check that the
+ *  server is running.` */
 const RECONNECT_LINES = [
   /^\s*Couldn't reconnect to the app server\s*$/,
-  /^\s*Check that the server is running\./,
-  row('Try again'),
-  row('Exit'),
+  /\bCopy unsent work before exiting\./,
+  /^\s*(?:›\s*)?1\.\s*Try again\s*$/,
+  /^\s*(?:›\s*)?2\.\s*Exit\s*$/,
 ]
 /** Codex's page on its Windows sandbox, which both sandbox prompts link: alone on its line, or after `Learn more`. */
 const SANDBOX_LINK = /^\s*(?:Learn more )?<https:\/\/developers\.openai\.com\/codex\/windows>\s*$/
