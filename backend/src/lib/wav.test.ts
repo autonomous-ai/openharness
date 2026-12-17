@@ -30,6 +30,17 @@ describe('wavPcm', () => {
     expect(wavPcm(streamed)?.pcm).toEqual(streamed.subarray(44))
   })
 
+  it('sends whole 16-bit samples only, and nothing when not one is whole', () => {
+    // A data chunk of odd size ends in half a sample, which LINEAR_PCM cannot carry.
+    const odd = Buffer.concat([wavFile(), Buffer.from([5])])
+    odd.writeUInt32LE(odd.length - 44, 40)
+    expect(wavPcm(odd)?.pcm).toEqual(odd.subarray(44, odd.length - 1))
+    const half = Buffer.concat([wavFile({ seconds: 0 }), Buffer.from([5])])
+    half.writeUInt32LE(1, 40)
+    expect(wavPcm(half)).toBeNull()
+    expect(wavPcm(wavFile({ seconds: 0 }))).toBeNull()
+  })
+
   it('refuses what LINEAR_PCM mono cannot carry', () => {
     expect(wavPcm(wavFile({ channels: 2 }))).toBeNull()
     expect(wavPcm(wavFile({ bits: 8 }))).toBeNull()
