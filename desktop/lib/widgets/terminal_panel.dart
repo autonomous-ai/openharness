@@ -494,6 +494,12 @@ class _TerminalPanelState extends State<TerminalPanel>
     super.deactivate();
   }
 
+  /// Shown and not muted by a [TickerMode] above it. A shown pane that is
+  /// muted (a tile culled out of view, #5612; a terminal under its shared
+  /// tab's Comments) is laid out at the size it is shown at and draws nothing,
+  /// as one hidden at its shown size.
+  bool get _onScreen => widget.visible && (_tickerMode?.value.enabled ?? false);
+
   void _updateTickerMode() {
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -734,12 +740,14 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Gated on [_followTail], which is kept as "the view is showing its end",
     // so a pane the reader has scrolled up in — or one restored to a saved
     // position — is not at the end, and is never followed.
-    // Visible only. A parked pane holds the offset it was left at while output
-    // arrives behind it — `swarm_screen_test` pins that — and comes back to the
-    // end through `_afterTerminalMounted`, which is where returning is handled.
-    if (_followTail && widget.visible) {
+    // On screen only. A parked pane holds the offset it was left at while
+    // output arrives behind it — `swarm_screen_test` pins that — and comes
+    // back to the end through `_afterTerminalMounted`, which is where
+    // returning is handled. A muted one lays out nothing to jump to: its
+    // renderer catches up when it is painted again.
+    if (_followTail && _onScreen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !widget.visible) return;
+        if (!mounted || !_onScreen) return;
         if (!_followTail || !_scrollController.hasClients) return;
         final position = _scrollController.position;
         if (position.pixels != position.maxScrollExtent) {
@@ -1264,11 +1272,11 @@ class _TerminalPanelState extends State<TerminalPanel>
             (renderSize.height - MediaQuery.paddingOf(context).vertical) ~/
             cellSize.height;
         widget.session.reportViewport(cols, rows);
-        // Hidden here means laid out at its shown size, but its renderer
-        // reports nothing while hidden: it takes that size here, so showing
+        // Hidden or muted here means laid out at its shown size, but its
+        // renderer reports nothing then: it takes that size here, so showing
         // it resizes no pty (a reconnect's keyframe restores the measured
         // size above, so that keeps it too).
-        if (!widget.visible) widget.session.resize(cols, rows);
+        if (!_onScreen) widget.session.resize(cols, rows);
       }
       if (!widget.visible) return;
       if (scrollToEnd && _followTail && _find == null) {
@@ -2377,6 +2385,8 @@ class _TerminalPanelState extends State<TerminalPanel>
   void _rememberFollowTail() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
+    // Never laid out (mounted muted, out of view): it is still at its end.
+    if (!position.hasContentDimensions) return;
     _followTail = position.maxScrollExtent - position.pixels < 1;
   }
 

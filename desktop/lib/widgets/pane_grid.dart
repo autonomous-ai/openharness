@@ -10,7 +10,8 @@ import 'dart:typed_data';
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart' show mapEquals, setEquals;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -362,11 +363,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// is under the person's pointer.
   bool _sizedByHand = false;
 
-  /// What the last build culled against, and the shown panes it painted
-  /// (#5612): a scroll that changes which are painted rebuilds the canvas,
-  /// and only the tiles that flipped rebuild; any other scroll rebuilds none.
+  /// What the last build culled against, and the shown panes painted now
+  /// (#5612). A scroll that changes which are painted tells only the layers
+  /// of the tiles that flipped ([_PaneLayer.inView]): it rebuilds no pane and
+  /// not the canvas.
   _Cull? _cull;
-  Set<int> _onstage = const {};
+  final _inView = ValueNotifier<Set<int>>(const {});
 
   /// The area's scroll offsets now: zero along an axis not yet attached.
   Offset get _areaOffset => Offset(
@@ -375,10 +377,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   );
 
   void _onAreaScrolled() {
-    final cull = _cull;
-    if (cull != null && !setEquals(cull.onstageAt(_areaOffset), _onstage)) {
-      setState(() {});
-    }
+    if (_cull case final cull?) _setInView(cull.onstageAt(_areaOffset));
+  }
+
+  void _setInView(Set<int> onstage) {
+    if (!setEquals(onstage, _inView.value)) _inView.value = onstage;
   }
 
   /// List's divider mid-drag (#5308): the block drawn for that agent's row
@@ -624,6 +627,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     _idleFocus.dispose();
     _scroll.dispose();
     _horizontalScroll.dispose();
+    _inView.dispose();
     super.dispose();
   }
 
@@ -857,8 +861,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // this frame lays out at. A reveal corrects them telling no listener:
         // above, already applied, or on the first layout once the area
         // attaches, from zero, to the offsets read here before it does. The
-        // scroll views hold them inside the canvas. The rest are laid out at
-        // the size they are shown at, as List's other rows.
+        // scroll views hold them inside the canvas. The rest stay shown and
+        // laid out at their rectangle, their layers culled.
         final cull = _cull = _Cull(
           rectangles,
           canvas: canvas,
@@ -866,14 +870,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           floor: minimum,
           focused: app.focusedPaneId,
         );
-        final onstage = _onstage = cull.onstageAt(
-          _scroll.hasClients ? _areaOffset : _revealedFrom(Offset.zero),
+        _setInView(
+          cull.onstageAt(
+            _scroll.hasClients ? _areaOffset : _revealedFrom(Offset.zero),
+          ),
         );
-        hiddenAtShownSize = {
-          ...hiddenAtShownSize,
-          for (final id in rectangles.keys)
-            if (!onstage.contains(id)) id,
-        };
         final retainedIds = app.allPanes.map((pane) => pane.id).toSet();
         _inputLayers.removeWhere((id, _) => !retainedIds.contains(id));
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -947,11 +948,13 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         pane.id,
                                         () => GlobalKey<_PaneLayerState>(),
                                       ),
+                                      id: pane.id,
+                                      inView: _inView,
                                       session: pane.session,
-                                      visible: onstage.contains(pane.id),
+                                      visible: rectangles.containsKey(pane.id),
                                       presentation: _presentation(
                                         pane,
-                                        onstage.contains(pane.id),
+                                        rectangles.containsKey(pane.id),
                                         hiddenAtShownSize.contains(pane.id),
                                       ),
                                       child: _PaneCell(
@@ -959,7 +962,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         notifier: app,
                                         pane: pane,
                                         dragging: widget.dragging,
-                                        visible: onstage.contains(pane.id),
+                                        visible: rectangles.containsKey(
+                                          pane.id,
+                                        ),
                                         hiddenAtShownSize: hiddenAtShownSize
                                             .contains(pane.id),
                                         swarmMode: true,
@@ -1516,15 +1521,27 @@ class _PresetCells extends StatelessWidget {
 
 /// A hidden view retains its last configuration and geometry. Status changes
 /// update a replaced session; showing it applies fresh machine/agent metadata.
+///
+/// A shown tile out of view is culled the same way (#5612): not painted, its
+/// tickers and focus off. It follows the scroll by itself through [inView],
+/// changing only that and keeping its child, so a scroll rebuilds no pane and
+/// not the canvas. Its terminal stays shown at its rectangle and takes its
+/// size there while muted ([TerminalPanel]). What it presents is taken when it
+/// is painted again.
 class _PaneLayer extends StatefulWidget {
   const _PaneLayer({
     super.key,
+    required this.id,
+    required this.inView,
     required this.session,
     required this.visible,
     required this.presentation,
     required this.child,
   });
 
+  /// The pane's id, and the shown panes painted now.
+  final int id;
+  final ValueListenable<Set<int>> inView;
   final TerminalSession? session;
   final bool visible;
   final Object? presentation;
@@ -1536,12 +1553,27 @@ class _PaneLayer extends StatefulWidget {
 
 class _PaneLayerState extends State<_PaneLayer> {
   final _focus = FocusNode(canRequestFocus: false, skipTraversal: true);
-  late Widget _layer = _buildLayer();
+
+  /// The child drawn, and what it was taken with.
+  late Widget _child;
+  late bool _shown;
+  late TerminalSession? _session;
+  late Object? _presented;
+
+  late bool _painted;
+  late Widget _layer;
+
+  bool get _paintedNow =>
+      widget.visible && widget.inView.value.contains(widget.id);
 
   @override
   void initState() {
     super.initState();
-    prepareInput(widget.visible);
+    _take();
+    _painted = _paintedNow;
+    _layer = _buildLayer();
+    widget.inView.addListener(_onInView);
+    prepareInput(_painted);
   }
 
   void prepareInput(bool visible) {
@@ -1552,12 +1584,37 @@ class _PaneLayerState extends State<_PaneLayer> {
   @override
   void didUpdateWidget(_PaneLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    prepareInput(widget.visible);
-    if (oldWidget.visible != widget.visible ||
-        oldWidget.presentation != widget.presentation ||
-        !identical(oldWidget.session, widget.session)) {
+    if (!identical(oldWidget.inView, widget.inView)) {
+      oldWidget.inView.removeListener(_onInView);
+      widget.inView.addListener(_onInView);
+    }
+    _sync();
+  }
+
+  void _onInView() {
+    if (_paintedNow != _painted) setState(_sync);
+  }
+
+  void _sync() {
+    final painted = _paintedNow;
+    prepareInput(painted);
+    final culled = widget.visible && !painted;
+    final taken =
+        widget.visible != _shown ||
+        !identical(widget.session, _session) ||
+        (!culled && widget.presentation != _presented);
+    if (taken) _take();
+    if (taken || painted != _painted) {
+      _painted = painted;
       _layer = _buildLayer();
     }
+  }
+
+  void _take() {
+    _child = widget.child;
+    _shown = widget.visible;
+    _session = widget.session;
+    _presented = widget.presentation;
   }
 
   @override
@@ -1568,18 +1625,19 @@ class _PaneLayerState extends State<_PaneLayer> {
 
   @override
   void dispose() {
+    widget.inView.removeListener(_onInView);
     _focus.dispose();
     super.dispose();
   }
 
   Widget _buildLayer() => Offstage(
-    offstage: !widget.visible,
+    offstage: !_painted,
     child: TickerMode(
-      enabled: widget.visible,
+      enabled: _painted,
       child: Focus.withExternalFocusNode(
         focusNode: _focus,
         includeSemantics: false,
-        child: widget.child,
+        child: _child,
       ),
     ),
   );
