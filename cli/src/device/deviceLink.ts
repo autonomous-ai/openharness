@@ -85,6 +85,12 @@ const QUIET_MS = 30_000
 const PING_EVERY_MS = 15_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
+/**
+ * How long a socket stays up before its backoff starts again. One closed sooner (a refusal right after open, a subscribe
+ * that failed) is no working lane: reset on open, its backoff stayed at a second and it dialled once a second for as
+ * long as the backend kept closing it (#5597).
+ */
+const STEADY_MS = 10_000
 
 /**
  * A machine's session is thrown away on the far side's word ("session unknown", a new epoch) at most this
@@ -174,6 +180,8 @@ export class DeviceLink {
   private attached = ''
   private wanted = ''
   private attempts = 0
+  /** When the lane's socket opened (`now`), or null with none open: whether it stayed up STEADY_MS. */
+  private openedAt: number | null = null
   private reconnectTimer: NodeJS.Timeout | null = null
   /**
    * The dial in progress, from its token read to its socket opening. A caller meanwhile joins it: two dials at once
@@ -447,6 +455,11 @@ export class DeviceLink {
       this.heardAt.delete(machineId)
       this.opts.seal.drop(machineId)
     }
+    this.failWaiting(machineId)
+  }
+
+  /** Fail at once every request still waiting on [machineId], and only that machine's, as its session is gone. */
+  private failWaiting(machineId: string): void {
     for (const [requestId, waiter] of [...this.pending]) {
       if (waiter.machineId !== machineId) continue
       this.pending.delete(requestId)
@@ -783,7 +796,7 @@ export class DeviceLink {
       const onError = (err: Error): void => { cleanup(); reject(err) }
       const onOpen = (): void => {
         cleanup()
-        this.attempts = 0
+        this.openedAt = this.now()
         this.state = 'ready'
         // `e2ee_data` says this side can decrypt an encrypted `*_result` — which it can, through the
         // gateway's session (gateway/lane.ts). Advertising it before that was true would turn a clean
@@ -1008,6 +1021,7 @@ export class DeviceLink {
 
     const ws = this.ws
     this.ws = null
+    this.openedAt = null
     this.attached = ''
     this.state = 'idle'
     try { ws?.close() } catch { /* already gone */ }
@@ -1017,6 +1031,7 @@ export class DeviceLink {
 
   private onClose(code: number): void {
     this.opts.log(`device: closed (${code})`)
+    if (this.openedAt !== null && this.now() - this.openedAt >= STEADY_MS) this.attempts = 0
     this.teardown(`socket closed (${code})`)
     if (!this.wantsLane()) return
     // 401/403 after the one refresh above is a decision, not a hiccup: stop, and let the cabled machine
@@ -1159,9 +1174,12 @@ export class DeviceLink {
       this.refused(from, this.sentBefore.get(from), n)
       return
     }
-    // What it names is reported whatever the limit says: the limit gates only the drop (review 2 on #2356).
+    // What it names is reported whatever the limit says: the limit gates only the drop (review 2 on #2356). A request
+    // waiting on it is never answered either, so it fails now rather than at its timeout (#5597): the drop did that
+    // already when the limit allowed it.
     this.refused(from, this.sent.get(from), n)
     this.renew(from, session, 'it no longer knows this session')
+    this.failWaiting(from)
   }
 
   /**
