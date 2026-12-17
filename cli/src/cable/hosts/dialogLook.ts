@@ -52,8 +52,11 @@ export const LOOK_READS_MAX = 8
 export const LOOK_TTYS_MAX = 16
 /** No read begins once a look has run this long: the rest wait for the next look. */
 export const LOOK_MS = 20_000
-/** Processes and herdr agents kept, the oldest dropped first. */
+/** Processes and herdr agents kept: past it, a new one is kept only once one goes, so those kept keep their back-off. */
 export const RECORDS_MAX = 64
+/** Processes never read (Harness's own pane, a terminal no host the look reads made), kept by pid and start alone,
+ *  outside RECORDS_MAX, so none is walked again while it runs: past it the oldest is forgotten, and walked again. */
+export const NEVER_MAX = 256
 /** Minutes from each read with no dialog to the next, the last repeated: 6 reads the first hour, 2 an hour after. */
 export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
 
@@ -65,9 +68,9 @@ const MAKERS = 4
 const HOSTS: readonly DialogHostId[] = ['tmux', 'wezterm', 'kitty']
 
 type Engine = 'claude' | 'codex'
-/** Why a row closed: two reads with no dialog, its process gone, a list holding it, the last dial gone, past
- *  RECORDS_MAX, or herdr saying its agent works, its dialog answered. */
-type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'full' | 'working'
+/** Why a row closed: two reads with no dialog, its process gone, a list holding it (or its pane Harness's own), the
+ *  last dial gone, or herdr saying its agent works, its dialog answered. */
+type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'working'
 
 interface BaseRecord {
   readonly agentId: string
@@ -82,8 +85,6 @@ interface BaseRecord {
   shown: number
   /** Its open row. */
   row?: { kind: PersonDialog; requestId: string; at: number }
-  /** Never read: Harness's own pane, or a terminal no host the look reads made. */
-  never?: true
   /** Each host and cause it has logged: once each. */
   readonly said: Set<string>
 }
@@ -114,8 +115,12 @@ const processAgentId = (c: DialogCandidate): string => observedAgentId(c.engine,
 
 export class DialogLook implements HostSource {
   readonly id = 'dialogs'
-  /** In the order they came: the first is the oldest, dropped past RECORDS_MAX. */
+  /** At most RECORDS_MAX. */
   private readonly records = new Map<string, DialogRecord>()
+  /** The processes never read, `<pid>:<start>`, in the order they came: at most NEVER_MAX, each until it is gone. */
+  private readonly never = new Set<string>()
+  /** The last look left a candidate out, past RECORDS_MAX: said once as it fills, not at each look. */
+  private full = false
   private running: Promise<void> | undefined
   /** Each process's parent in the last look's list, its pids alone: what a recheck finds a listed process below. */
   private parents: ReadonlyMap<number, Pick<ProcessName, 'pid' | 'ppid'>> = new Map()
@@ -153,8 +158,10 @@ export class DialogLook implements HostSource {
     this.epoch++
     this.running = undefined
     this.parents = new Map()
+    this.full = false
     for (const r of this.records.values()) this.closeRow(r, 'dial')
     this.records.clear()
+    this.never.clear()
   }
 
   /** It lists no agent: a process at a dialog is a row only, until its first hook lists it. */
@@ -203,7 +210,7 @@ export class DialogLook implements HostSource {
     this.parents = new Map(rows.map(({ pid, ppid }) => [pid, { pid, ppid }]))
     this.update(rows, look.start)
     const due = [...this.records.values()]
-      .filter((r) => !r.never && !(r.of === 'herdr' && r.working) && r.dueAt <= look.start)
+      .filter((r) => !(r.of === 'herdr' && r.working) && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
     await this.findTerminals(due, names, table, look)
     const panes = await this.listPanes(due, look)
@@ -223,9 +230,10 @@ export class DialogLook implements HostSource {
   }
 
   /** Records of processes gone, now listed or no longer herdr's to give, dropped with their rows; one made for each
-   *  candidate new, due at once. */
+   *  candidate new, due at once, while fewer than RECORDS_MAX are kept, and none for a process never read. */
   private update(rows: readonly RunningProcess[], start: number): void {
     const live = new Set(rows.map((row) => `${row.pid}:${row.generation}`))
+    for (const key of this.never) if (!live.has(key)) this.never.delete(key)
     const candidates = new Map(dialogCandidates(rows, this.deps.listed()).map((c) => [processAgentId(c), c]))
     const herdr = this.herdrAgents()
     for (const r of this.records.values()) {
@@ -233,17 +241,24 @@ export class DialogLook implements HostSource {
       else if (!live.has(`${r.pid}:${r.generation}`)) this.drop(r, 'exit')
       else if (!candidates.has(r.agentId)) this.drop(r, 'listed')
     }
+    let full = false
+    const add = (r: DialogRecord): void => {
+      if (this.records.size < RECORDS_MAX) this.records.set(r.agentId, r)
+      else full = true
+    }
     const fresh = () => ({ dueAt: start, quiet: 0, misses: 0, shown: 0, said: new Set<string>() })
     for (const [agentId, c] of candidates) {
-      if (this.records.has(agentId)) continue
-      this.add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation, ...fresh() })
+      if (this.records.has(agentId) || this.never.has(`${c.pid}:${c.generation}`)) continue
+      add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation, ...fresh() })
     }
     for (const agent of herdr.values()) {
       if (!this.records.has(agent.agentId)) {
         const { agentId, engine, pane, working } = agent
-        this.add({ of: 'herdr', agentId, engine, pane, working, ...fresh() })
+        add({ of: 'herdr', agentId, engine, pane, working, ...fresh() })
       }
     }
+    if (full && !this.full) this.deps.log('[dialogs] full')
+    this.full = full
   }
 
   /** herdr's agents with no session, by herdr's id. */
@@ -266,9 +281,11 @@ export class DialogLook implements HostSource {
     r.quiet = 0
   }
 
-  private add(r: DialogRecord): void {
-    this.records.set(r.agentId, r)
-    if (this.records.size > RECORDS_MAX) this.drop(this.records.values().next().value!, 'full')
+  /** A process never to be read: kept by its pid and start alone, its record dropped. */
+  private forget(r: ProcessRecord): void {
+    this.never.add(`${r.pid}:${r.generation}`)
+    if (this.never.size > NEVER_MAX) this.never.delete(this.never.values().next().value!)
+    this.drop(r, 'listed')
   }
 
   private drop(r: DialogRecord, why: Closed): void {
@@ -304,7 +321,7 @@ export class DialogLook implements HostSource {
       }
       const made = (await readMadeBy([r.pid], names, tty, HOSTS)).get(r.pid)
       if (!made) {
-        if (!unanswered) r.never = true
+        if (!unanswered) this.forget(r)
         continue
       }
       // The maker is one of the process's parents in the same table, so the window below it is in the chain.
@@ -347,7 +364,7 @@ export class DialogLook implements HostSource {
         }
         r.pane = undefined
         this.say(r, host, pane)
-        if (pane === 'harness') r.never = true
+        if (pane === 'harness') this.forget(r)
         else this.noDialog(r, look.start)
       }
     }
