@@ -37,4 +37,4 @@ The leader picked the runner over an Xcode select, so there is one way to do it.
 
 ## Not in it
 
-The Harness Max's baked app icons (`gen_app_icons.py --max`) are not rebaked here, because Max work waits. The website and the README logo stay as they are.
+The website and the README logo stay as they are. The Harness Max's baked app icons are rebaked here (`gen_app_icons.py --max`, the leader's call (a), issuecomment-7798175110), so one icon stays everywhere; they reach a Max only when Diego says to flash.
