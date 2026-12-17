@@ -57,7 +57,23 @@ async function deepgram(lang, wav) {
   return { ms: r.ms, text, error: text ? undefined : 'No words' }
 }
 
+// OpenRouter's speech-to-text (docs: openrouter.ai/docs/guides/overview/multimodal/stt): a JSON body with the
+// audio as base64 in input_audio, the text in `text`. Used for the Whisper row whenever OPENROUTER_API_KEY is set.
+async function openrouter(model, wav) {
+  const k = keys().OPENROUTER_API_KEY
+  const r = await post('https://openrouter.ai/api/v1/audio/transcriptions',
+    { Authorization: `Bearer ${k}`, 'Content-Type': 'application/json' },
+    JSON.stringify({ model, input_audio: { data: Buffer.from(wav).toString('base64'), format: 'wav' } }))
+  if (r.error) return r
+  if (r.status === 402) return { ms: r.ms, error: 'No credit on the OpenRouter account' }
+  if (r.status !== 200) return { ms: r.ms, error: words(r.status) }
+  const text = r.json?.text ?? ''
+  return { ms: r.ms, text, error: text ? undefined : 'No words' }
+}
+
 async function whisper(model, wav) {
+  if (keys().OPENROUTER_API_KEY) return openrouter(`openai/${model}`, wav)
+  if (model !== 'gpt-4o-transcribe') return { error: 'Needs OPENROUTER_API_KEY' }
   const k = keys().OPENAI_API_KEY
   if (!k) return { error: 'No key' }
   const form = new FormData()
@@ -115,6 +131,7 @@ const SERVICES = {
   'parakeet-en': (w) => parakeet('en', w),
   'parakeet-vi': (w) => parakeet('vi', w),
   'whisper': (w) => whisper('gpt-4o-transcribe', w),
+  'whisper-large-v3': (w) => whisper('whisper-large-v3', w),
 }
 
 const page = fs.readFileSync(path.join(here, 'index.html'))
