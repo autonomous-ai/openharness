@@ -311,6 +311,11 @@ interface RelayOpts {
   autonomousEnv: 'prod' | 'stag'
   /** Cloudflare `CF-IPCountry` at the upgrade (lib/clientGeo.ts); undefined off-Cloudflare. */
   countryCode?: string
+  /** The send-only lane (`lane=send`, #5597): a computer with no dial that only sends the account's notices to the
+   *  machines that have one. It is no device: no row, no presence, dials or device day, no app state seeded and no
+   *  machine restored; its hello changes nothing. It is a commander on every machine of its owner that no node counts
+   *  and that hears only what is addressed to it (registry `sendOnly`), and it still hears the machine list. */
+  sendOnly?: boolean
 }
 
 /** Hook from server.ts `upgrade` for `/api/device-ws`.
@@ -339,11 +344,14 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
   let computerId: string | undefined
   let label: string | undefined
   let autonomousEnv: 'prod' | 'stag' = 'prod'
+  // Only the exact value: anything else is the ordinary socket of today.
+  let sendOnly = false
   try {
     const params = new URL(req.url ?? '', 'http://x').searchParams
     computerId = normalizeComputerId(params.get('computer') ?? '') ?? undefined
     label = params.get('label') || undefined
     autonomousEnv = parseAutonomousEnvironment(params.get('autonomousEnv'))
+    sendOnly = params.get('lane') === 'send'
   } catch { deny(); return }
   // Required: without it there is no stable identity to hang the device row on, and every reconnect
   // would mint a new one.
@@ -361,7 +369,8 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
       deny()
       return
     }
-    const device = await deviceService.resolveOrCreateForComputer(
+    // A send-only lane is no device, so it has no row, and no device ceiling or new-id rate refuses it.
+    const device = sendOnly ? null : await deviceService.resolveOrCreateForComputer(
       user.sub,
       user.autonomousEnv,
       computerId!,
@@ -369,11 +378,12 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
     )
     wss.handleUpgrade(req, socket, head, (ws) =>
       relay(ws, {
-        userId: device.userId,
-        deviceId: device.deviceId,
+        userId: device?.userId ?? user.sub,
+        deviceId: device?.deviceId ?? null,
         autonomousEnv: user.autonomousEnv,
         // Where this device is, per Cloudflare (absent off-Cloudflare); lands on the daily presence row.
         countryCode: countryCodeFromHeaders(req.headers),
+        sendOnly,
       }))
   })().catch((err) => {
     if (err instanceof AppError) { denyWith(err.statusCode, upgradeStatusText(err.statusCode)); return }
@@ -392,6 +402,7 @@ function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
 
 function relay(device: WebSocket, opts: RelayOpts): void {
   const { userId } = opts
+  const sendOnly = opts.sendOnly === true
   // Never arm timers/subscriptions on a socket that already died — nothing would fire to clear them.
   if (device.readyState !== WebSocket.OPEN) {
     logger.warn('device relay entered on a non-open socket — skipping', { userId, deviceId: opts.deviceId })
@@ -412,7 +423,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   const machineRemote = new Map<string, boolean>()        // machineId → authMode === 'remote'
   let activeMachineId: string | null = null               // the RENDERED/interacted machine (confirmed after bindMachine)
   let activeBinding: Machine | null = null
-  let deviceMultiMachine = false                          // firmware cap: hold N machines at once vs single-attach
+  // Firmware cap: hold N machines at once vs single-attach. A send-only lane holds every machine from the start.
+  let deviceMultiMachine = sendOnly
   let deviceId = opts.deviceId              // may be (re)set by device_hello
   let closed = false
   const activeClient = (): HubClient | null => (activeMachineId ? commanderClients.get(activeMachineId) ?? null : null)
@@ -433,7 +445,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   // Attach/detach a per-machine commander client onto this one device socket. attachHubClient keys clients
   // by (machineId, connId) NOT by socket, so N of them coexist on one socket (each its own up:{machineId} sub).
   const attachCommander = (machineId: string, remote: boolean): HubClient => {
-    const c = attachHubClient(device, machineId, 'commander')
+    const c = attachHubClient(device, machineId, 'commander', { sendOnly })
     commanderClients.set(machineId, c)
     machineRemote.set(machineId, remote)
     if (deviceId) registry.setClientDeviceId(machineId, c.connId, deviceId)
@@ -468,7 +480,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     return true
   }
 
-  logger.info('device relay open (per-user)', { userId })
+  logger.info('device relay open (per-user)', { userId, ...(sendOnly ? { lane: 'send' } : {}) })
 
   // ── Device presence (per-DEVICE: one key + refresh loop per connection; token-scoped supersede) ───
   // Feeds the web's `devices_status` (webWs.watchDevices). The token makes teardown safe when the
@@ -749,10 +761,15 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       }
     }
     // Seed the full current picture (presence keys = source of truth) so the list is right immediately.
-    // Presence, app state and dials come back in one MGET each, instead of 2 GETs per machine.
+    // Presence, app state and dials come back in one MGET each, instead of 2 GETs per machine. A send-only lane shows no
+    // machine to a person, so it reads no app state.
     const ids = [...wanted.keys()]
     const dialDevices = [...wanted.values()].flatMap((f) => f.computerDeviceId ? [f.computerDeviceId] : [])
-    const [presence, appStates, dials] = await Promise.all([getAgentPresenceMany(ids), getMachineAppStateMany(ids), readDeviceDials(dialDevices)])
+    const [presence, appStates, dials] = await Promise.all([
+      getAgentPresenceMany(ids),
+      sendOnly ? new Map<string, { engine: string; state: string }>() : getMachineAppStateMany(ids),
+      readDeviceDials(dialDevices),
+    ])
     const statuses = await Promise.all(
       ids.map(async (machineId) => {
         const online = !!presence.get(machineId)
@@ -1095,6 +1112,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   }
 
   const handleHello = (msg: CommanderMsg): void => {
+    // A send-only lane is no device: whatever its hello says (a device id, its dials, its caps) gives it no presence,
+    // no dials and no device row, and it already holds every machine. Its deviceId stays null for its whole life, which
+    // also keeps it from the machine restore, a voice resume and the active-machine mirror.
+    if (sendOnly) return
     const payload = payloadOf(msg)
     const chip = typeof payload.chip === 'string' ? payload.chip : null
     // A CLI's version is never firmware (spec, 2026-11-27): an older CLI still sends its version as

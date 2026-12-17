@@ -82,7 +82,7 @@ export function deliverUpLocal(machineId: string, msg: UpBusMsg): void {
     // frame is not a broadcast. Without this, `e2e_status_result` etc. never reach a paired device
     // (commanders are filtered by `!commanderEligible` and by the `_result` suppression).
     if (!msg.targetConnId) {
-      if (c.guest || c.relayIsolated) return                           // a guest or background relay hears only what is addressed to it
+      if (c.guest || c.relayIsolated || c.sendOnly) return             // a guest, background relay or send-only lane hears only what is addressed to it
       if (c.kind === 'web' && msg.webEligible === false) return        // device-only frame (forwardToCommander)
       if (c.kind === 'commander' && !msg.commanderEligible) return     // preserve COMMANDER_FORWARD filter
       // RPC replies (`<x>_result`) are answered to the device directly by deviceWs (trimmed); the
@@ -306,7 +306,7 @@ setInterval(() => {
   for (const c of clients) {
     if (!orphaned.has(c.socket)) continue
     logger.warn('hub reaping client on a closed socket', { machineId: c.machineId, kind: c.kind, connId: c.connId })
-    detachConn(c.machineId, c.connId)
+    detachConn(c.machineId, c.connId, c.sendOnly === true)
   }
 }, LIVENESS_TICK_MS).unref?.()
 
@@ -354,7 +354,9 @@ export async function startPodRoutes(): Promise<() => void> {
 }
 
 /** Register a client socket into the hub. The caller still owns the socket's 'message' handler. */
-export function attachHubClient(socket: WebSocket, machineId: string, kind: ClientKind, opts: { guest?: boolean; relayIsolated?: boolean } = {}): HubClient {
+export function attachHubClient(
+  socket: WebSocket, machineId: string, kind: ClientKind, opts: { guest?: boolean; relayIsolated?: boolean; sendOnly?: boolean } = {},
+): HubClient {
   const connId = randomUUID()
   ;(socket as Alive).__hubLastAlive = Date.now()
   // Wired ONCE per socket because a web socket re-attaches on every agent switch. Note this does NOT
@@ -362,6 +364,7 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
   wireLiveness(socket)
   const first = registry.addClient({
     connId, machineId, kind, socket, ...(opts.guest ? { guest: true } : {}), ...(opts.relayIsolated ? { relayIsolated: true } : {}),
+    ...(opts.sendOnly ? { sendOnly: true as const } : {}),
   })
   if (podRoutes) void recordConnOwners([connId], registry.PROCESS_ID)
 
@@ -391,7 +394,9 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
       })
       .catch(() => { /* logged in bus */ })
   }
-  sendClientsControl(machineId, kind === 'commander')
+  // A send-only client changes no count (registry.clientCounts skips it), so it has nothing to tell the node. A
+  // commander's join would also bump the join generation, and each node would replay its live state to every commander.
+  if (!opts.sendOnly) sendClientsControl(machineId, kind === 'commander')
 
   const sendDown = (frame: Frame): void => {
     // Fast-path: if THIS instance holds the agent's control manager socket (co-located), send the
@@ -432,15 +437,15 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
       // the route. This makes a real transport drop release the lease promptly
       // instead of waiting for the 30-second heartbeat expiry.
       sendDown({ type: '__client_disconnected', payload: {} })
-      detachConn(machineId, connId)
+      detachConn(machineId, connId, opts.sendOnly === true)
     },
   }
 }
 
-/** Remove one client and republish the count. Dropping the LAST client for an agent also releases its
- *  `up:{machineId}` subscription — the heartbeat reaper needs the same teardown, so it lives here rather
- *  than inside the HubClient closure. */
-function detachConn(machineId: string, connId: string): void {
+/** Remove one client and republish the count, unless it was send-only and so never counted. Dropping the LAST client
+ *  for an agent also releases its `up:{machineId}` subscription — the heartbeat reaper needs the same teardown, so it
+ *  lives here rather than inside the HubClient closure. */
+function detachConn(machineId: string, connId: string, sendOnly: boolean): void {
   const last = registry.removeClient(machineId, connId)
   if (podRoutes) void forgetConnOwner(connId)
   if (last) {
@@ -449,5 +454,5 @@ function detachConn(machineId: string, connId: string): void {
     const terminalUnsub = terminalUpSubs.get(machineId)
     if (terminalUnsub) { terminalUnsub(); terminalUpSubs.delete(machineId) }
   }
-  sendClientsControl(machineId)
+  if (!sendOnly) sendClientsControl(machineId)
 }
