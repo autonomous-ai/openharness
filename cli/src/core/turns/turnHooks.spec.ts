@@ -509,7 +509,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     run.hooks.transcript('s1', END, { turn: { ...turn } })
   }
 
-  it('an engine that has sent no Stop (one older than the event, or its first turn): every read goes on as it came, the same array', () => {
+  it('a session none of whose hooks came in this daemon run (an engine older than the event, or one running before the daemon): every read goes on as it came, the same array', () => {
     const { deps, hooks } = setup(engine)
     hooks.transcript('s1', END, { turn: turnOf('t1') })
     hooks.transcript('s1', TEXT, { replay: true })
@@ -517,10 +517,56 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(vi.mocked(deps.emit).mock.calls).toEqual([['s1', END], ['s1', TEXT, { replay: true }], ['s1', START, { resumed: true }]])
     expect(vi.mocked(deps.emit).mock.calls[0][1]).toBe(END)
     expect(hooks.held('s1')).toBe(false)
-    // A prompt hook alone proves nothing about the Stop.
+  })
+
+  // A Codex Stop closes nothing (R2): its prompt hook says nothing of how its turns end.
+  it.runIf(engine === 'codex')('a prompt hook alone leaves its turns to their reads', () => {
+    const { deps, hooks } = setup(engine)
     hooks.onPromptHook('s1', 1_000)
     hooks.transcript('s1', END, { turn: turnOf('t1') })
-    expect(deps.emit).toHaveBeenLastCalledWith('s1', END)
+    expect(deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+    expect(hooks.withheld('s1')).toBe(false)
+  })
+
+  // #5620: a pane's first turn, the main case a 401 "run /login" on its first prompt, rang as finished and not as
+  // failed: its turns ended by hook only from its first Stop, so that turn's end went on before its StopFailure came.
+  /** A session whose engine has run its prompt hook alone in this daemon run, its first turn read to its end. */
+  const firstTurn = () => {
+    const run = setup(engine)
+    run.hooks.onPromptHook('s1', 1_000)
+    run.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 1_100) })
+    return run
+  }
+  stopRule('a first turn, only its prompt hook heard: its end waits for its StopFailure, which rings it failed, once', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const run = firstTurn()
+    expect(run.hooks.held('s1')).toBe(true)
+    run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'authentication_failed', firedAt: 2_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', ABORT]])
+    expect(run.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'Signed out: run /login')
+    expect(vi.mocked(run.deps.announceTurnAborted).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(run.deps.emit).mock.invocationCallOrder[1])
+  })
+
+  stopRule('a first turn, only its prompt hook heard: its Stop ends it once, as finished', async () => {
+    const run = firstTurn()
+    run.hooks.onTurnStop({ sessionId: 's1', firedAt: 2_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', END]])
+    expect(run.deps.announceTurnAborted).not.toHaveBeenCalled()
+  })
+
+  // Its hooks run, but a Stop can still be lost: R6 ends that turn as it ends every later one.
+  stopRule('a first turn whose Stop never comes: its end goes on at the first beat 2 minutes after it was read', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const run = firstTurn()
+    vi.advanceTimersByTime(HOOK_SILENCE_MS - 1); run.hooks.beat('s1')
+    expect(run.hooks.held('s1')).toBe(true)
+    vi.advanceTimersByTime(1); run.hooks.beat('s1')
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', END]])
+    expect(run.hooks.held('s1')).toBe(false)
+    expect(log.mock.calls.map(call => String(call[0]))).toEqual(['[turn] s1 ended by its transcript · no Stop in 2 min'])
   })
 
   stopRule('a normal turn: its end is read and held, the turn reads open, and its Stop delivers it once', async () => {
@@ -839,7 +885,8 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     cardThenEnd(lead, 'API overloaded or down')
   })
 
-  // An engine's first Stop of this daemon run finds its turn's end gone on already, as no end was held for a Stop yet:
+  // A Stop, the first hook of its session this daemon run heard (its turn began before the daemon did), finds its turn's
+  // end gone on already, as no end was held for a Stop yet:
   // its recap rings that turn, and a card after it would ring it a second time and draw a turn over as one still to
   // start. Nor does a failure about an earlier turn touch the turn open now.
   stopRule('a StopFailure whose end went on before it, or about an earlier turn: no card, and nothing more ends', async () => {
@@ -1112,6 +1159,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     it('a wait hook run before the latest prompt hook opens nothing', () => {
       const run = waiting()
       run.hooks.onPromptHook('s1', 3_000)
+      parse(run, 't1')
       run.hooks.onWait({ sessionId: 's1', firedAt: 2_000 })
       expect(run.lease.snapshot('s1')!.state).toBe('working')
       expect(run.deps.tell).not.toHaveBeenCalled()
