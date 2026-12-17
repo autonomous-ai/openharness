@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { screenFor } from '../engines/screens.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_UPDATE_PROMPT } from './__fixtures__/takeoverScreens.js'
-import { BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type QuestionWatcherDeps } from './questionController.js'
+import { BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type QuestionView, type QuestionWatcherDeps } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -429,6 +429,28 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       const asked = ids(t.calls, 'question')
       expect(asked).toHaveLength(2)
       expect(new Set(asked).size).toBe(1)
+      t.watcher.stopAll()
+    })
+
+    // An approval keeps no id by its words, so a device's join, after the bind, asked it again under a new id: the dial
+    // rang twice and the first id was never closed there (review m3). Its whole body unchanged, it is the one rung.
+    it('an approval asked before the bind keeps its id when a device joins after it, and an answer to that id is to it', async () => {
+      const t = launching('claude')
+      t.state.screen = APPROVAL
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      t.watcher.reset()
+      await t.advance(POLL_MS * 2)
+      const asked = ids(t.calls, 'question')
+      expect(asked).toHaveLength(2)
+      expect(new Set(asked).size).toBe(1)
+      expect(t.calls.filter(([what]) => what === 'gone')).toEqual([])
+      const view = screenFor('claude').inspect(APPROVAL).question as QuestionView
+      expect(t.watcher.heldRequestId('s1', view)).toBe(asked[0])
+      // Another approval is never taken for it.
+      const other = screenFor('claude').inspect(fixture('permission-claude-edit.txt')).question as QuestionView
+      expect(t.watcher.heldRequestId('s1', other)).toBeUndefined()
       t.watcher.stopAll()
     })
 
