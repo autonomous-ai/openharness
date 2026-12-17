@@ -169,9 +169,9 @@ function makeHost(over: Partial<CableHost> = {}) {
     activeSwarm: () => 't1',
     describe: (id) => { const a = AGENTS.find((x) => x.id === id); return a ? { name: a.name, engine: a.engine ?? '', machine: a.machine ?? '' } : undefined },
     sendTurn: vi.fn(),
-    stopTurn: vi.fn(),
+    stopTurn: vi.fn(() => true),
     scrolled: vi.fn(),
-    answer: vi.fn(),
+    answer: vi.fn(() => true),
     focus: vi.fn(),
     openAgent: vi.fn(),
     forkAgent: async (id) => ({ ok: true as const, agentId: `${id}-fork` }),
@@ -15058,6 +15058,148 @@ describe('what the dial cannot do for an agent', () => {
       await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(2))
     } finally { await session.stop() }
   })
+
+  // #5598: the router refused them (B's agent, with the fleet failing), and the dial was told nothing: words, a Stop or
+  // an answer read as sent. The router's refusal is told as its agent not answering.
+  it('a refused turn.send, turn.stop or answer is told as a toast naming its agent; one taken is not', async () => {
+    const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'office-imac', reason: 'unreachable' }))
+    const stopTurn = vi.fn(() => false)
+    const answer = vi.fn(() => false)
+    const { session, port } = await greeted(caps({ sendTurn, stopTurn, answer }))
+    try {
+      await session.question('a2', 'q1', [{ key: 'k', q: 'Ship?', options: ['yes', 'no'] }])
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(3))
+      expect(toasts(port)).toEqual(Array(3).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+      sendTurn.mockReturnValue({ ok: true }); stopTurn.mockReturnValue(true); answer.mockReturnValue(true)
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2))
+      await settle()
+      expect(toasts(port)).toHaveLength(3)
+    } finally { await session.stop() }
+  })
+
+  // A router that asked the core again whose agent it is answers later (fleetRouter.ts placeLocal): refused, told all the
+  // same.
+  it('a turn.stop or answer the router refuses later is told as a toast too', async () => {
+    const stopTurn = vi.fn(async () => false)
+    const answer = vi.fn(async () => false)
+    const { session, port } = await greeted(caps({ stopTurn, answer }))
+    try {
+      await session.question('a2', 'q1', [{ key: 'k', q: 'Ship?', options: ['yes', 'no'] }])
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      expect(toasts(port)).toEqual(Array(2).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+    } finally { await session.stop() }
+  })
+
+  // A question Codex queued while it works (#5520), or the next held in its place, is answered by the same frames as
+  // any: on another machine the router refuses, it fails by name too, and is answered again once that machine is back.
+  it.each<[string, string, (session: CableSession) => Promise<void>]>([
+    ['queued', 'qu_1', async () => {}],
+    ['held in the place of the one queued before it', 'qu_2', (session) =>
+      session.hold('a2', 'qu_2', [{ key: 'k', q: 'Ship today?', options: ['yes', 'no'] }], true)],
+  ])('a question %s, its answer refused, is told by name and answered again', async (_, id, next) => {
+    const unavailable = 'That machine is unavailable. Check its connection.'
+    const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () =>
+      ({ ok: false, error: unavailable, unsent: true }))
+    const answer = vi.fn(() => false)
+    const { session, port } = await greeted(caps({ answerReviewed, answer }))
+    try {
+      await session.question('a2', 'qu_1', [{ key: 'k', q: 'Ship?', options: ['yes', 'no'] }])
+      await next(session)
+      port.say({ t: 'question.read', agentId: 'a2', requestId: 'read-1' })
+      await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+      const { token } = port.sent.find((m) => m.t === 'question.state')!
+      expect(port.sent.find((m) => m.t === 'question.state')).toMatchObject({ ok: true, id })
+      const submit = { t: 'answer.reviewed', agentId: 'a2', requestId: 'send-1', token, choices: [1] }
+      port.say(submit)
+      await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+      expect(port.sent.filter((m) => m.t === 'answer.receipt')).toEqual([
+        { t: 'answer.receipt', agentId: 'a2', token, requestId: 'send-1', ok: false, error: unavailable }])
+      port.say({ t: 'answer', agentId: 'a2', requestId: id, answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(toasts(port)).toEqual([
+        { t: 'toast', text: 'Not sent: Device firm… did not answer.' }]))
+      answerReviewed.mockResolvedValue({ ok: true, pending: true })
+      port.say(submit)
+      await vi.waitFor(() => expect(port.types().filter((t) => t === 'answer.receipt')).toHaveLength(2))
+      expect(port.sent.filter((m) => m.t === 'answer.receipt').at(-1)).toMatchObject({ ok: true, pending: true })
+      expect(answerReviewed.mock.calls.map(([sent]) => sent.requestId)).toEqual([id, id])
+    } finally { await session.stop() }
+  })
+
+  // #5598 review: the pane delivery's own outcomes are not the router's refusal. Its `unknown` may have put the words in
+  // the pane already, and "Not sent" there would have them said twice (paneDelivery.ts sendTold).
+  it('a turn.send the pane delivery answers is not told as the router\'s refusal; the router\'s still is', async () => {
+    const sendTurn = vi.fn(async (): Promise<SendOutcome> => ({ ok: false, message: 'a2 did not answer.' }))
+    const { session, port } = await greeted(caps({ sendTurn }))
+    try {
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+      await settle()
+      expect(toasts(port)).toEqual([])
+      sendTurn.mockResolvedValue({ ok: false, machine: 'office-imac', reason: 'unreachable' })
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast', text: 'Not sent: Device firm… did not answer.' }]))
+    } finally { await session.stop() }
+  })
+
+  // #5598 review: a host that cannot describe the agent (the fleet off) left the toast with no name, "Not sent:  did not
+  // answer.". The ring the dial holds names it; an agent it does not hold is refused by the app.
+  it('a refusal for an agent the host cannot describe names it from the dial\'s ring, else says the app refused it', async () => {
+    const stopTurn = vi.fn(() => false)
+    const { session, port } = await greeted(caps({ stopTurn, describe: () => undefined }))
+    try {
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'turn.stop', agentId: 'unlisted' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      expect(toasts(port)).toEqual([
+        { t: 'toast', text: 'Not sent: Device firm… did not answer.' },
+        { t: 'toast', text: 'Not sent: Tim refused it.' },
+      ])
+    } finally { await session.stop() }
+  })
+
+  // #5598 review: whether its agent is outside Harness was read once the words came back, so one that left the list
+  // while its source refused them was told the router's refusal. Decided before the words go, as voice's is.
+  it('a turn.send to an agent outside Harness that leaves the list meanwhile is not told as the router\'s refusal', async () => {
+    let listed = true
+    let refuse: (sent: SendOutcome) => void = () => {}
+    const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { refuse = resolve }))
+    const { session, port } = await greeted(caps({ sendTurn, hostOf: (id) => (listed ? HOSTS[id] : undefined) }))
+    try {
+      port.say({ t: 'turn.send', agentId: 'a1', text: 'hi' })
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+      listed = false
+      refuse({ ok: false, reason: 'a1 did not answer.' })
+      await settle()
+      expect(toasts(port)).toEqual([])
+    } finally { await session.stop() }
+  })
+
+  // #5598 review: on a window's tab the host names no app for any agent (hostOf), yet the dial may still hold an
+  // outside agent from the machine list, whose send answers with its own reason. Asked of the host, it is not the
+  // router's.
+  it('a turn.send to an outside agent with no app named on a window\'s tab is not told as the router\'s refusal',
+    async () => {
+      const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'studio', reason: 'it runs outside Harness' }))
+      const { session, port } = await greeted(caps({ sendTurn, hostOf: () => undefined, runsOutside: () => true }))
+      try {
+        port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+        await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+        await settle()
+        expect(toasts(port)).toEqual([])
+      } finally { await session.stop() }
+    })
 
   it('focus without f sends no toast, does not call host.focus, and marks the agent seen', async () => {
     const host = caps()

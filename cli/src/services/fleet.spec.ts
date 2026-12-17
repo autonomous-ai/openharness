@@ -8,7 +8,8 @@ import type { MachineListCache } from '../device/machineList.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { routeVoiceTask, type RouteDecision, type RouterAgent } from '../lib/voiceRouter.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { FAIL, type BackendNotice, type CoreApi } from '../core/api.js'
+import { FAIL, ServiceUnavailableError, type BackendNotice, type CoreApi } from '../core/api.js'
+import { createPartGuard } from './devicesGuard.js'
 import { FLEET_FALLBACKS, startFleet, type Fleet, type FleetDeps } from './fleet.js'
 
 // The lane is a cloud socket and the pinned keys a file under the data folder: neither in a test.
@@ -351,5 +352,21 @@ describe('the fleet failing', () => {
     for (const member of ['agentTotal', 'describe', 'machineOf', 'knows', 'isLocalAgent', 'sendTurn', 'hasLane', 'release'] as const) {
       expect(FLEET_FALLBACKS[member], member).toBe(FAIL)
     }
+  })
+
+  // #5598 review: these answer at once, or later when the router asks the core again whose agent it is. One that failed
+  // later went past the guard: never counted toward switching the fleet off, and never unavailable, so the dial did not
+  // route by itself and ⌘K was not told the fleet was down.
+  it('answers a delivery that fails after the router asked the core again as one that fails at once', async () => {
+    const log = vi.fn()
+    const late = () => Promise.reject(new Error('the core went away'))
+    const fleet = { sendTurn: late, stopTurn: late, answer: late, routeSend: late } as unknown as Fleet
+    const guarded = createPartGuard({ log }).start('fleet', () => fleet, FLEET_FALLBACKS)!
+    for (const failing of [() => guarded.sendTurn('r1', 'hi'), () => guarded.stopTurn('r1'), () => guarded.answer('r1', 'q', {})]) {
+      await expect(failing()).rejects.toBeInstanceOf(ServiceUnavailableError)
+    }
+    expect(await guarded.routeSend('r1', 'hi')).toEqual(FLEET_FALLBACKS.routeSend)
+    expect(log.mock.calls.map(([line]) => line)).toEqual(['sendTurn', 'stopTurn', 'answer', 'routeSend']
+      .map((member) => `[devices] fleet.${member} failed · Error`))
   })
 })

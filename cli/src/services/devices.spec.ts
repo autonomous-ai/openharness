@@ -2140,11 +2140,15 @@ describe('⌘K, the Wi-Fi device\'s borrowed walk, the voice router and stopping
     const { port } = start()
     seen.fleet!.answers = { routeSend: () => ({ ok: false, machine: 'mac-mini', reason: 'the last request to it did not come back' }) }
     await port.routeSend('far', 'go')
+    const noRoute = 'its machine cannot be reached from here'
+    seen.fleet!.answers = { routeSend: () => ({ ok: false, machine: '', reason: noRoute }) }
+    await port.routeSend('ghost', 'go')
     // A fleet that fails answers with its fallback.
     seen.fleet!.answers = { routeSend: () => { throw new Error('lost') } }
     expect(await port.routeSend('far', 'go')).toEqual({ ok: false, machine: '', reason: 'the fleet service is unavailable' })
     expect(logs).toEqual(expect.arrayContaining([
       '[route] ⌘K → far · bytes=2 · REFUSED: the last request to it did not come back',
+      '[route] ⌘K → ghost · bytes=2 · REFUSED: its machine cannot be reached from here',
       '[route] ⌘K → far · bytes=2 · REFUSED: the fleet service is unavailable',
     ]))
   })
@@ -3644,7 +3648,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     port.observed(hook('turn-start'))
     port.observed(hook('needs-input'))
     expect(Object.keys(port).filter((member) => /approval/i.test(member))).toEqual([])
-    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBeUndefined()
+    // Nothing to tell: the dial has its in-app line for it, never "did not answer" (#5598 review).
+    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBe(true)
     expect(await host().answerReviewed({ agentId: ID, requestId: 'approval:r1', questions: [], answers: { approval: 'Allow' }, selections: {} }))
       .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
     expect(core.questions.answer).not.toHaveBeenCalled()
@@ -25400,6 +25405,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     // The fleet's router takes the answer to the core: the devices hear of it from the host alone.
     it('with the fleet on, a question answered on the dial is a dial wait and use', async () => {
       const { port } = start({ core: harnessAgent() })
+      // Counted as the router takes them: an answer it sent, a reviewed one as it is handed on (#5598 review).
+      seen.fleet!.answers = { answer: () => true, answerReviewed: async (_answer: unknown, handing: () => void) => {
+        handing()
+        return { ok: true, pending: true }
+      } }
       seen.host.watching!(true)
       port.card(question('q1'))
       host().answer('h1', 'q1', { q: 'yes' })

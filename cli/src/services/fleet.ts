@@ -48,14 +48,20 @@ export interface FleetRouting {
   machineOf(agentId: string): string
   knows(agentId: string): boolean
   isLocalAgent(agentId: string): boolean
-  sendTurn(agentId: string, text: string): SendResult
+  /** A Promise only when the core is asked again whose agent it is (fleetRouter.ts placeLocal), as for stopTurn and
+   *  answer. */
+  sendTurn(agentId: string, text: string): SendResult | Promise<SendResult>
   lastRouted(): RouterContinuity | undefined
   /** Plain words to [agentId] delivered outside sendTurn: who the person is talking to (the router's spokeTo). */
   spokeTo(agentId: string): void
-  stopTurn(agentId: string): void
+  /** False when refused: the agent's machine is not known, has no lane, or did not answer its last request. Nothing
+   *  was sent. */
+  stopTurn(agentId: string): boolean | Promise<boolean>
   canSpeakQuestion(agentId: string): boolean
-  answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt>
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void
+  /** [handing]: told as the answer is handed on, never for a refusal (fleetRouter.ts). */
+  answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt>
+  /** False when refused, as `stopTurn`. */
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
   updateAgent(agentId: string, model?: string, effort?: string): void
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>>
   recentAsks(agentId: string): Promise<string[]>
@@ -75,7 +81,7 @@ export interface FleetRouting {
  *  the cards the other machines send, and stopping the lane to them. */
 export interface Fleet extends FleetRouting {
   routeTask(text: string): Promise<RouteAnswer>
-  routeSend(agentId: string, text: string): SendResult
+  routeSend(agentId: string, text: string): SendResult | Promise<SendResult>
   /** The other machines' cards, for the dial. Returns how to stop hearing them. */
   onEvent(listener: (event: FleetEvent) => void): () => void
   stop(): void
@@ -217,7 +223,7 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     spokeTo: (agentId) => router.spokeTo(agentId),
     stopTurn: (agentId) => router.stopTurn(agentId),
     canSpeakQuestion: (agentId) => router.canSpeakQuestion(agentId),
-    answerReviewed: (answer) => router.answerReviewed(answer),
+    answerReviewed: (answer, handing) => router.answerReviewed(answer, handing),
     answer: (agentId, requestId, answers) => router.answer(agentId, requestId, answers),
     updateAgent: (agentId, model, effort) => router.updateAgent(agentId, model, effort),
     recentSummaries: (agentId) => router.recentSummaries(agentId),
