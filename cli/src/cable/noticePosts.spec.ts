@@ -19,7 +19,7 @@ const closeOf = (id = ID) => ({ machineId: SELF, ids: [id] })
 interface Ask {
   machineId: string; type: string; payload: Record<string, unknown>; timeoutMs: number
   answer(payload: Record<string, unknown>): void
-  fail(error: Error): void
+  fail(error: unknown): void
 }
 
 function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = []) {
@@ -60,18 +60,20 @@ describe('NoticePosts', () => {
   afterEach(() => { vi.useRealTimers() })
 
   it('answers taken at the first host that takes it', async () => {
-    const t = setup()
+    const t = setup([A, C, D])
     const seen = t.post()
-    expect(t.asks.map(({ machineId, type, payload, timeoutMs }) => ({ machineId, type, payload, timeoutMs }))).toEqual([
-      { machineId: A.machineId, type: 'notice_post', payload: { kind: 'post', machineId: SELF, restored: false, cards: [card()] }, timeoutMs: 15_000 },
-      { machineId: C.machineId, type: 'notice_post', payload: { kind: 'post', machineId: SELF, restored: false, cards: [card()] }, timeoutMs: 15_000 },
-    ])
+    expect(t.asks.map(({ machineId, type, payload, timeoutMs }) => ({ machineId, type, payload, timeoutMs }))).toEqual(
+      [A, C, D].map(({ machineId }) => ({
+        machineId, type: 'notice_post', payload: { kind: 'post', machineId: SELF, restored: false, cards: [card()] }, timeoutMs: 15_000,
+      })))
     expect(t.posts.lastTakenAt()).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(100)
+    t.to(C.machineId)[0].answer({ taken: [], limited: [ID], dial: true })
+    await vi.advanceTimersByTimeAsync(400)
     t.to(A.machineId)[0].answer(took(ID))
     await flush()
-    // C has not answered: the take is enough, with no wait for the rest of the 3 s.
-    expect(seen.result).toMatchObject({ taken: true, limited: false, stale: false })
+    // D has not answered: the take is enough, with no wait for the rest of the 3 s, and C's limit no longer counts.
+    expect(seen.result).toEqual({ taken: true, limited: false, missed: ['Desk'], stale: false })
     expect(t.posts.lastTakenAt()).toBe(START + 500)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -272,9 +274,11 @@ describe('NoticePosts', () => {
     expect(t.logs.slice(2)).toEqual(['[device] notice · post · error', '[device] notice · post · UNSUPPORTED'])
 
     t.posts.closed(ID)
-    for (const ask of t.asks.filter((a) => a.type === 'notice_close')) ask.fail(new Error('E2EE_SESSION_GONE'))
+    t.to(A.machineId, 'notice_close')[0].fail(new Error('E2EE_SESSION_GONE'))
+    t.to(C.machineId, 'notice_close')[0].fail(new Error('E2EE_SESSION_GONE'))
+    t.to(D.machineId, 'notice_close')[0].fail(`${D.name} is gone`)
     await flush()
-    expect(t.logs.slice(4)).toEqual(['[device] notice · close · E2EE_SESSION_GONE'])
+    expect(t.logs.slice(4)).toEqual(['[device] notice · close · E2EE_SESSION_GONE', '[device] notice · close · error'])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([ID, SELF, A.machineId, A.name, D.name, AGENT].join('|')))
   })
 })
