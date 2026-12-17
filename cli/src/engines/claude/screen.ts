@@ -2,7 +2,7 @@ import { activity } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
-import { assembleScreen } from '../kit/screen.js'
+import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
@@ -71,9 +71,10 @@ export const paneModal = (capture: string) => readModal('claude', capture, takeo
 export const screen: EngineScreen = {
   inspect: capture => {
     const modal = paneModal(capture)
-    // The account dialog's rows name the person's accounts (#5479): never a question to offer a dial, a window or the
-    // phone, however its rows are drawn. Numbered over a select footer, the shared parser reads one.
-    return assembleScreen('claude', capture, inspectRuntimePane(capture), modal === 'account' ? null : questionPane(capture),
+    // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
+    // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
+    // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
+    return assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
   },
 }
@@ -87,13 +88,14 @@ function takeover(capture: string): PaneTakeover | null {
   // drawn in its place: looked for anywhere on the screen.
   const composer = claudeBoxBottom(lines)
   const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
+  const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
   if (claudeRewindMenuOpen(capture)) return 'rewind'
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Which account a resumed session goes on with (2.1.347, #5479): the person's to answer, with accounts on its rows.
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
-  if (ACCOUNT_LINES.filter(line => shown(line)).length >= 2) return 'account'
+  if (anyTwo(ACCOUNT_LINES)) return 'account'
   // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
   if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
@@ -101,7 +103,15 @@ function takeover(capture: string): PaneTakeover | null {
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
   if (shown(/New MCP servers? found in this project/i, /^\s*(?:❯\s*)?Continue without using this MCP server\s*$/)
     || shown(/new MCP servers found in this project/i, /Select any you wish to enable/i)) return 'trust'
+  // Whether to load files a CLAUDE.md or .claude/rules imports from outside the folder (2.1.351, #5622): a third trust.
+  if (anyTwo(IMPORTS_LINES)) return 'trust'
   if (shown(/^\s*Select login method:\s*$/, /^\s*(?:❯\s*)?1\. Claude account with subscription\b/)) return 'sign_in'
+  // Three screens at the launch that wait on the person (2.1.351, #5622), each by any two of its own lines, as the account
+  // dialog is: the bypass warning held every message as a hidden prompt, the API key's was read as a permission prompt,
+  // which the generic check further on would still read it as, and the fullscreen offer's bullet as a question.
+  if (anyTwo(BYPASS_LINES)) return 'bypass'
+  if (anyTwo(API_KEY_LINES)) return 'api_key'
+  if (anyTwo(RENDERER_LINES)) return 'renderer'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -110,6 +120,33 @@ const ACCOUNT_LINES = [
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Change login\s*$/,
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Copy to \S/,
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Continue, and don['’]t ask again\b/,
+]
+/** The waiting screens' own lines (2.1.351, #5622), title first: a title or body line by its start, a row whole, with or
+ *  without its `❯` and number. `No, exit` and `Not now` are drawn by other screens too, so they never count. */
+const row = (label: string) => new RegExp(`^\\s*(?:❯\\s*)?(?:\\d+\\.\\s*)?${label}\\s*$`)
+/** `claude --dangerously-skip-permissions` the first time. */
+const BYPASS_LINES = [
+  /^\s*WARNING: Claude Code running in Bypass Permissions mode\b/,
+  /^\s*By proceeding, you accept all responsibility\b/,
+  row('Yes, I accept'),
+]
+/** An `ANTHROPIC_API_KEY` Claude Code has not been told to use or not. */
+const API_KEY_LINES = [
+  /^\s*Detected a custom API key in your environment\b/,
+  /^\s*Do you want to use this API key\?/,
+  row('No \\(recommended\\)'),
+]
+/** The offer of the fullscreen renderer. */
+const RENDERER_LINES = [
+  /^\s*Try the new fullscreen renderer\?/,
+  row('Yes, try it'),
+  /^\s*· Flicker-free output:/,
+]
+/** A CLAUDE.md importing files outside the folder. */
+const IMPORTS_LINES = [
+  /^\s*Allow external CLAUDE\.md file imports\?/,
+  row('Yes, allow external imports'),
+  row('No, disable external imports'),
 ]
 
 /**

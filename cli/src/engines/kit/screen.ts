@@ -13,6 +13,11 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
  *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
 const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 'trust', 'sign_in', 'update', 'model',
   'bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer'])
+/** The one test for a takeover that waits on the person: named on the reading, and, for Claude Code, never read as a
+ *  question too, its rows the person's (#5479's account dialog; the fullscreen offer read its bullet as one, #5622). */
+export function personDialogOf(modal: PaneModal): PersonDialog | null {
+  return modal && PERSON_DIALOGS.has(modal) ? modal as PersonDialog : null
+}
 /** What a TUI at work shows under its spinner or in its footer. */
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
@@ -29,7 +34,7 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i.test(footer)
     || (typesWhileBusy && pane.idle && !question && ESC_TO_INTERRUPT.test(footer))
-  const dialog = !question && modal && PERSON_DIALOGS.has(modal) ? modal as PersonDialog : null
+  const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog }
 }
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
