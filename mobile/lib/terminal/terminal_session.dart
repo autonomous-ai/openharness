@@ -379,6 +379,11 @@ class TerminalSession extends ChangeNotifier {
   /// desktop names a taker. Null when not watching, from an older daemon, or when the holder never
   /// introduced itself — "another app", then — and once the holder let go (`terminal_free`).
   TerminalClientDescriptor? heldBy;
+
+  /// The holder of a watched terminal let it go (`terminal_free`), so nobody controls it until
+  /// someone takes it, and the band says so (the desktop's). Reset by every open and every end of
+  /// a stream ([_endStream]): a taker is somebody, and only the next open says who holds it now.
+  bool holderLeft = false;
   int cols = 80;
   int rows = 24;
 
@@ -700,10 +705,7 @@ class TerminalSession extends ChangeNotifier {
     _lastResizeFlushAt = null;
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
+    _endStream();
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -1083,6 +1085,7 @@ class TerminalSession extends ChangeNotifier {
         // read only. The desktop's rule.
         if (!_matchesStream(payload) || !watching) return true;
         heldBy = null;
+        holderLeft = true;
         notifyListeners();
         return true;
       case 'terminal_closed':
@@ -2636,15 +2639,16 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// Forgets what described the stream that just ended, on every way one ends: nobody watches a
-  /// stream that is gone. Left standing, [watching] and [heldBy] outlived it: a closed pane a guest
-  /// held read as held by nobody's guest, a failed one still named the desktop after a guest took
-  /// the terminal, and either way a plain pick took it from the guest (`AppNotifier.selectAgent`).
-  /// Only the next open can say who holds it now.
+  /// stream that is gone. Left standing, [watching], [heldBy] and [holderLeft] outlived it: a
+  /// closed pane a guest held read as held by nobody's guest, a failed one still named the desktop
+  /// after a guest took the terminal, and either way a plain pick took it from the guest
+  /// (`AppNotifier.selectAgent`). Only the next open can say who holds it now.
   void _endStream() {
     streamId = null;
     linkMode = null;
     watching = false;
     heldBy = null;
+    holderLeft = false;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an

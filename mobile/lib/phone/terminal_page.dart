@@ -2070,6 +2070,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Who holds the terminal, in the Desktop band's words. The holder's name comes from another
   /// account's daemon: plain, one line, cut as [_guestName] cuts it.
   String _takenTitle(TerminalSession session) {
+    if (session.holderLeft) return 'Nobody controls this terminal';
     final holder = session.takenOverBy ?? session.heldBy;
     if (holder == null) return 'Another app took control of this terminal';
     final characters = plainSharedText(
