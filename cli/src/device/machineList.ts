@@ -22,10 +22,12 @@ interface OwnerMachine {
   hostname?: unknown
   status?: unknown
   authMode?: unknown
+  dial?: unknown
 }
 
-/** A fleet row plus the flag the wheel needs; `local` is derived here and nowhere else. */
-export type ListedMachine = FleetMachine & { local: boolean }
+/** A fleet row plus the flag the wheel needs; `local` is derived here and nowhere else. `dial`: a dial is attached on
+ *  that machine now, as the backend says of the owner's own rows (#5597). */
+export type ListedMachine = FleetMachine & { local: boolean; dial?: true }
 
 /**
  * Compare two computer ids the way the backend stores them.
@@ -75,6 +77,10 @@ export class MachineListCache {
   private lastWrittenContent = ''
   private lastWrittenAt = 0
   private readonly listeners = new Set<(body: Record<string, unknown> | null) => void>()
+  private readonly dialListeners = new Set<() => void>()
+  private readonly onlineListeners = new Set<(machineId: string) => void>()
+  /** The rows with `dial`, as last told: a list that says the same again tells nobody. */
+  private dialSet = ''
   /** The read in flight, which every refresh meanwhile shares. */
   private reading: Promise<{ status: number; body: Record<string, unknown> } | null> | null = null
 
@@ -92,6 +98,7 @@ export class MachineListCache {
   ) {
     this.path = machineListCachePath(dataDir)
     this.loadCache()
+    this.dialSet = this.dials()
   }
 
   /**
@@ -106,6 +113,32 @@ export class MachineListCache {
   private tell(body: Record<string, unknown> | null): void {
     for (const listener of this.listeners) {
       try { listener(body) } catch { /* a listener's failure is its own */ }
+    }
+  }
+
+  /** Be told each time the set of rows with a dial changes, by a read or by a live row. Returns the unsubscribe. */
+  onDial(listener: () => void): () => void {
+    this.dialListeners.add(listener)
+    return () => { this.dialListeners.delete(listener) }
+  }
+
+  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`). A read never tells it:
+   *  a REST snapshot is no edge. Returns the unsubscribe. */
+  onOnline(listener: (machineId: string) => void): () => void {
+    this.onlineListeners.add(listener)
+    return () => { this.onlineListeners.delete(listener) }
+  }
+
+  private dials(): string {
+    return this.machines.filter((m) => m.dial).map((m) => m.machineId).sort().join('\n')
+  }
+
+  private tellDial(): void {
+    const next = this.dials()
+    if (next === this.dialSet) return
+    this.dialSet = next
+    for (const listener of this.dialListeners) {
+      try { listener() } catch { /* a listener's failure is its own */ }
     }
   }
 
@@ -203,6 +236,7 @@ export class MachineListCache {
     this.fetchedAt = Date.now()
     this.saveCache()
     this.tell(body)
+    this.tellDial()
     return true
   }
 
@@ -219,6 +253,8 @@ export class MachineListCache {
       authMode,
       // Derived, never declared — the same rule the desktop app follows.
       local: sameComputer(typeof r.computerId === 'string' ? r.computerId : '', mine),
+      // Only `true` counts: a backend older than the flag sends none, which reads as no dial.
+      ...(r.dial === true ? { dial: true as const } : {}),
     }
   }
 
@@ -229,20 +265,34 @@ export class MachineListCache {
    * stays grey for up to a minute. This is the stream that fixes that, and it is why the socket is worth
    * holding while the dial is plugged in.
    *
-   * Presence only: the name, the auth mode and which row is local all keep coming from REST, which is the
-   * source that knows them. Returns true when something actually changed, so the caller can push a wheel
-   * that differs and stay silent about one that does not.
+   * Presence, and `dial` where a row says it: the name, the auth mode and which row is local all keep coming
+   * from REST, which is the source that knows them. The full list's rows carry `dial`; a single `node_status`
+   * row does not, and leaves it as it was. Returns true when presence actually changed, so the caller can push
+   * a wheel that differs and stay silent about one that does not (the wheel draws no dial).
    */
-  applyLive(rows: Array<{ machineId?: unknown; online?: unknown }>): boolean {
+  applyLive(rows: Array<{ machineId?: unknown; online?: unknown; dial?: unknown }>): boolean {
     let changed = false
     let unknown = false
+    const cameOnline: string[] = []
     for (const r of rows) {
       const id = typeof r.machineId === 'string' ? r.machineId : ''
       if (!id) continue
       const row = this.machines.find((m) => m.machineId === id)
       if (!row) { unknown = true; continue }
       const next = r.online === true ? 'ready' : 'offline'
-      if (row.state !== next) { row.state = next; changed = true }
+      if (row.state !== next) {
+        row.state = next
+        changed = true
+        if (next === 'ready') cameOnline.push(id)
+      }
+      if (r.dial === true) row.dial = true
+      else if (r.dial === false) delete row.dial
+    }
+    this.tellDial()
+    for (const id of cameOnline) {
+      for (const listener of this.onlineListeners) {
+        try { listener(id) } catch { /* a listener's failure is its own */ }
+      }
     }
     // A machine nobody has heard of means the account gained one since the last read. Go and find out
     // what it is called rather than inventing a row from a presence frame.
@@ -267,6 +317,7 @@ export class MachineListCache {
     this.fetchedAt = 0
     this.saveCache()
     this.tell(null)
+    this.tellDial()
   }
 
   /** So a daemon that starts offline still draws the list the user saw last time. */
