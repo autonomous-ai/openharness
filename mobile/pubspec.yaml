@@ -145,7 +145,7 @@ flutter:
     - assets/engine-icons/
     # Each connected service's icon for Settings ▸ Connectors, PNG only (cli/scripts/connector-assets.mjs).
     - assets/connector-icons/
-    # The real app icon, Tim's, shown on the sign-in and bootstrapping screens: the full-bleed 256 cut, written with
+    # The real app icon, Tim's, shown on the sign-in and bootstrapping screens: the framed 256, written with
     # every launcher slot by `docs/branding/tim/build_icons.py` (#5407).
     - assets/app_icon.png
     # The marks on the welcome screen's two accounts (`phone/welcome/sign_in_provider_button.dart`),

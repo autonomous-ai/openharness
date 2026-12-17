@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><title>Tim, framed, 1024 master</title>
+  <defs>
+    <linearGradient id="frame-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#DCDCDC"/>
+      <stop offset="1" stop-color="#BDBDBD"/>
+    </linearGradient>
+    <!-- An inner shadow: the shape's alpha moved down by dy and blurred, cut from the shape, in the flood colour. -->
+    <filter id="frame-edge" x="0" y="0" width="1" height="1">
+      <feOffset in="SourceAlpha" dy="3"/>
+      <feGaussianBlur stdDeviation="1.5" result="moved"/>
+      <feComposite in="SourceAlpha" in2="moved" operator="out" result="band"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.9"/>
+      <feComposite in2="band" operator="in"/>
+      <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode/></feMerge>
+    </filter>
+  </defs>
+  <path id="frame" fill="url(#frame-fill)" filter="url(#frame-edge)" d="M352.2,0H671.8C773.21,0 823.92,0 878.5,17.26C938.1,38.95 985.05,85.9 1006.74,145.5C1024,200.08 1024,250.79 1024,352.2V671.8C1024,773.21 1024,823.92 1006.74,878.5C985.05,938.1 938.1,985.05 878.5,1006.74C823.92,1024 773.21,1024 671.8,1024H352.2C250.79,1024 200.08,1024 145.5,1006.74C85.9,985.05 38.95,938.1 17.26,878.5C0,823.92 0,773.21 0,671.8V352.2C0,250.79 0,200.08 17.26,145.5C38.95,85.9 85.9,38.95 145.5,17.26C200.08,0 250.79,0 352.2,0Z"/>
+  <rect id="tile" fill="#14223C" x="163.84" y="163.84" width="696.32" height="696.32" rx="76.6"/>
+  <path id="t" fill="#5FCB9F" d="M468.13,163.84H488.32V468.13H860.16V488.32H488.32V860.16H468.13Z"/>
+</svg>
