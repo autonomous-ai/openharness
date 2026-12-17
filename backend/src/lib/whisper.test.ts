@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  createWhisper, WHISPER_DEADLINE_MS, WHISPER_DEADLINE_MS_PER_SECOND, WHISPER_ENDPOINT, WHISPER_MODEL, whisperFallback,
-} from './whisper.js'
+import { createWhisper, WHISPER_TARGET, whisperFallback } from './whisper.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -69,10 +67,15 @@ function readWav(base64: string): { rate: number; channels: number; bits: number
 }
 
 describe('the production client', () => {
-  it('asks OpenRouter for whisper-large-v3, 5 s plus 250 ms a second of the clip', () => {
-    expect(WHISPER_ENDPOINT).toBe('https://openrouter.ai/api/v1/audio/transcriptions')
-    expect(WHISPER_MODEL).toBe('openai/whisper-large-v3')
-    expect([WHISPER_DEADLINE_MS, WHISPER_DEADLINE_MS_PER_SECOND]).toEqual([5_000, 250])
+  it('asks OpenRouter on the trimmed key, in 5 s plus 250 ms a second of the clip', () => {
+    expect(WHISPER_TARGET).toStrictEqual({
+      endpoint: 'https://openrouter.ai/api/v1/audio/transcriptions',
+      key: expect.any(Function),
+      deadlineMs: 5_000,
+      deadlineMsPerSecond: 250,
+    })
+    env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
+    expect(WHISPER_TARGET.key()).toBe(KEY)
   })
 })
 

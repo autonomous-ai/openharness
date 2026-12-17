@@ -7,15 +7,15 @@ import { env } from '../config/env.js'
 import { wavPcm } from './wav.js'
 
 export const WHISPER_MODEL = 'openai/whisper-large-v3'
-export const WHISPER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
+const WHISPER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
  * The clip's deadline grows with it (#5574, as in #5630): 5 s plus 250 ms a second of audio, so the route's longest
  * clip, 60 s, gets 20 s. Real calls on 12-17 answered a 3.6 s clip in 1.1-1.9 s and a 28 s piece in 3.5 s; the pieces
  * of a 56 s clip in 2.6-4.4 s at once. A clip past its deadline falls through to Deepgram, so the base stays short
  * rather than lengthening every failing wait.
  */
-export const WHISPER_DEADLINE_MS = 5_000
-export const WHISPER_DEADLINE_MS_PER_SECOND = 250
+const WHISPER_DEADLINE_MS = 5_000
+const WHISPER_DEADLINE_MS_PER_SECOND = 250
 
 /**
  * The longest piece sent in one call. On 12-17 (#5574) OpenRouter's whisper-large-v3 returned 191 of ~726 chars for a
@@ -144,14 +144,16 @@ class PieceFailed {
   constructor(readonly status: string) {}
 }
 
-export function createWhisper(target: {
+export interface WhisperTarget {
   endpoint: string
   key: () => string | undefined
   /** The whole clip's deadline: this, plus `deadlineMsPerSecond` for each second of it. */
   deadlineMs: number
   deadlineMsPerSecond: number
   fetch?: typeof fetch
-}): WhisperTranscriber {
+}
+
+export function createWhisper(target: WhisperTarget): WhisperTranscriber {
   return async (audio, lang) => {
     const key = target.key()
     if (!key) return { transcript: '', outcome: 'failed', ms: 0 }
@@ -219,9 +221,12 @@ export function createWhisper(target: {
   }
 }
 
-export const transcribeWithWhisper: WhisperTranscriber = createWhisper({
+/** What the route's client is built from, exported so a test pins it. */
+export const WHISPER_TARGET: WhisperTarget = {
   endpoint: WHISPER_ENDPOINT,
   key: openRouterKey,
   deadlineMs: WHISPER_DEADLINE_MS,
   deadlineMsPerSecond: WHISPER_DEADLINE_MS_PER_SECOND,
-})
+}
+
+export const transcribeWithWhisper: WhisperTranscriber = createWhisper(WHISPER_TARGET)
