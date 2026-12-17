@@ -42,9 +42,15 @@ it('no baseline snapshot', () => {
 })
 
 it('open past the baseline', () => {
-  const ledger: Screen[] = [{ id: 'new-prompt', since: '0.175.0', sources: [NEW_PROMPT.id], outcome: { open: '#5623' } }]
+  expect(atBaseline([approval({ since: '0.175.0', outcome: { open: '#5623' } })])).toEqual([
+    'screen approval: open, but since 0.175.0 is above the baseline 0.174.0',
+  ])
+})
+
+it('a new source an open screen maps does not count as verified', () => {
+  const ledger: Screen[] = [{ id: 'held', since: BASELINE, sources: [APPROVAL.id, NEW_PROMPT.id], outcome: { open: '#5623' } }]
   expect(verifyProblems('codex', '0.175.0', ledger, [base, next], BASELINE, read)).toEqual([
-    'screen new-prompt: open, but since 0.175.0 is above the baseline 0.174.0',
+    'screen held: open, but source view:NewPrompt is new since the baseline 0.174.0',
   ])
 })
 
