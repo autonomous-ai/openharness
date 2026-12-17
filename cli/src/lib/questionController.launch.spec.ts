@@ -209,6 +209,55 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('a read of the launch\'s key that finds its row bound, before its attach, hands over and reads nothing', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind('s1', false)
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(2)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1']])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=2'])
+      // The attach then reads it under the session, as the dialog it rang: no second ring, and its close under its id.
+      t.watcher.linger('s1', 'attach')
+      await t.advance(POLL_MS * 3)
+      t.state.screen = NONE
+      await t.advance(POLL_MS * 3)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
+      t.watcher.stopAll()
+    })
+
+    it('a launch key left unread for want of a client hands over when one comes after the bind, and is not read', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.state.device = false
+      await t.advance(11 * MINUTE)
+      t.bind('s1', false)
+      t.state.device = true
+      t.watcher.clientCame()
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(2)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1']])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=2'])
+    })
+
+    it('a launch capped before its bind ends there with no second line, and nothing moves', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(2 * 60 * MINUTE)
+      t.watcher.stop('a1')
+      t.bind()
+      await t.advance(15_000)
+      t.watcher.readLaunch(t.row)
+      await t.advance(60 * MINUTE)
+      expect(t.reads).toHaveLength(12 + 7)
+      expect(t.calls).toEqual([])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · cap · reads=12'])
+    })
+
     it('a due read whose row is bound, before its attach, hands over and reads nothing', async () => {
       const t = launching('codex')
       t.watcher.readLaunch(t.row)
@@ -298,6 +347,20 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       await t.advance(2 * MINUTE + 10_000)
       expect(t.reads).toHaveLength(15)
       t.watcher.stopAll()
+    })
+
+    it('panes launched apart keep their own steps on the one timer', async () => {
+      const t = launching('codex')
+      const other = { ...t.row, agentId: 'a2', primaryRuntimeKey: 'tmux:%2' } as RegisteredSession
+      const get = t.deps.getSession
+      t.deps.getSession = (id) => id === 'a2' ? other : get(id)
+      t.watcher.readLaunch(t.row)
+      await t.advance(30_000)
+      t.watcher.readLaunch(other)
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads.filter((read) => read.target === 'a1')).toHaveLength(12)
+      expect(t.reads.filter((read) => read.target === 'a2')).toHaveLength(12)
+      expect(vi.getTimerCount()).toBe(0)
     })
 
     it('stopAll leaves no timer and no launch read', async () => {
