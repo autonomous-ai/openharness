@@ -897,6 +897,10 @@ describe('an answer reviewed on a device', () => {
     expect(handing).not.toHaveBeenCalled()
     expect(await router.answerReviewed({ ...multi, selections: {} }, handing)).toEqual({ ok: true, pending: true })
     expect(handing).toHaveBeenCalledTimes(1)
+    // A hand-off that throws handed nothing on: never told, so never counted.
+    vi.mocked(fleet.answerReviewed!).mockImplementationOnce(() => { throw new Error('lane gone') })
+    await expect(router.answerReviewed({ ...multi, selections: {} }, handing)).rejects.toThrow('lane gone')
+    expect(handing).toHaveBeenCalledTimes(1)
     expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV'] } })).toEqual({ ok: true, pending: true })
     // No fleet at all: a remote agent heard from cannot be answered.
     const alone = new FleetRouter(localOf())

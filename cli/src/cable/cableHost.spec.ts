@@ -4264,6 +4264,24 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
   })
 
+  // #5598 review: the fleet's router told it was handing the answer on, then failed, and this host's own router handed it
+  // on again: one answer counted twice.
+  it('an answer the fleet failed after telling it, then this host\'s router handed on, counts once', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'local-1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    const fleet = port({ answerReviewed: vi.fn(async (_answer: unknown, handing?: () => void) => {
+      handing?.()
+      throw unavailable()
+    }) })
+    const answered = vi.fn()
+    const w = wiring({ fleet: () => fleet, answered, answerReviewed: vi.fn(async () => true) })
+    const host = new DaemonCableHost(w)
+    expect(await host.answerReviewed({ agentId: 'local-1', requestId: 'q', questions: [], answers: {}, selections: {} }))
+      .toEqual({ ok: true })
+    expect(w.answerReviewed).toHaveBeenCalledTimes(1)
+    expect(answered.mock.calls).toEqual([['local-1', 'q']])
+  })
+
   it('an answer told that throws changes nothing the dial does', async () => {
     const fleet = port()
     const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered: () => { throw new Error('count failed') } }))
