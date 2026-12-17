@@ -9,25 +9,44 @@ import type { Source } from './ledger.js'
 const MIN_RUN = 12
 const MAX_LINE = 80
 
+const ascii = (b: number) => b >= 0x20 && b <= 0x7e
+
+// The bundle keeps UTF-16LE strings beside its one-byte ones, and an ASCII unit of one (`f\0i\0`) reads as printable,
+// so a run took a neighbour's first byte (2.1.351, 81375091: `… this artifact.f`). #5640.
+const opensUtf16 = (bytes: Uint8Array, i: number) => bytes[i + 1] === 0 && ascii(bytes[i + 2]) && bytes[i + 3] === 0
+
 /**
- * The bytes of the printable character at `i`, or 0: ASCII `0x20-0x7E`, or a whole UTF-8 sequence for a code point
- * from U+00A0 up (no C1 control, no overlong form, no surrogate).
+ * The bytes at the start of a run at `i` that are the last unit of a UTF-16LE string just before it, or 0. Only units
+ * of U+2000-U+20FF reach a run, `…` and `•` whole (0x26 0x20) and `’`, `“` or `—` by their high byte, a space
+ * (2.1.351, 86758073: `start…` glued `& ` to ` yourself, …`). #5640.
+ */
+function utf16Tail(bytes: Uint8Array, i: number): number {
+  if (bytes[i - 1] === 0 && ascii(bytes[i - 2]) && bytes[i + 1] === 0x20) return 2
+  if (bytes[i] === 0x20 && bytes[i - 1] > 0 && bytes[i - 1] < 0x20 && bytes[i - 2] === 0 && ascii(bytes[i - 3])) return 1
+  return 0
+}
+
+// A UTF-8 continuation byte's six bits, or -1.
+const continuation = (b: number) => ((b & 0xc0) === 0x80 ? b & 0x3f : -1)
+
+/**
+ * The bytes of the printable character at `i`, or 0: ASCII `0x20-0x7E` that opens no UTF-16LE string, or a whole
+ * UTF-8 sequence for a code point from U+00A0 up (no C1 control, no overlong form, no surrogate).
  */
 function printableWidth(bytes: Uint8Array, i: number): number {
   const b = bytes[i]
-  if (b >= 0x20 && b <= 0x7e) return 1
+  if (b >= 0x20 && b <= 0x7e) return bytes[i + 1] === 0 && opensUtf16(bytes, i) ? 0 : 1
   if (b < 0xc2 || b > 0xf4) return 0
-  const next = (k: number) => ((bytes[i + k] & 0xc0) === 0x80 ? bytes[i + k] & 0x3f : -1)
-  const b1 = next(1)
+  const b1 = continuation(bytes[i + 1])
   if (b1 < 0) return 0
   if (b <= 0xdf) return (((b & 0x1f) << 6) | b1) >= 0xa0 ? 2 : 0
-  const b2 = next(2)
+  const b2 = continuation(bytes[i + 2])
   if (b2 < 0) return 0
   if (b <= 0xef) {
     const cp = ((b & 0x0f) << 12) | (b1 << 6) | b2
     return cp >= 0x800 && (cp < 0xd800 || cp > 0xdfff) ? 3 : 0
   }
-  const b3 = next(3)
+  const b3 = continuation(bytes[i + 3])
   if (b3 < 0) return 0
   const cp = ((b & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3
   return cp >= 0x10000 && cp <= 0x10ffff ? 4 : 0
@@ -49,7 +68,14 @@ export function printableRuns(bytes: Uint8Array): string[] {
       i++
       continue
     }
-    if (start < 0) start = i
+    if (start < 0) {
+      const tail = utf16Tail(bytes, i)
+      if (tail > 0) {
+        i += tail
+        continue
+      }
+      start = i
+    }
     chars++
     i += width
   }
@@ -60,11 +86,11 @@ export function printableRuns(bytes: Uint8Array): string[] {
 // A run that holds none of these holds no wait line, so it is never split: most of the binary is code.
 const SHAPE_WORDS = /needs (?:your|an answer)|for review|to acknowledge|requires confirmation|Claude (?:wants to|proposed) |Waiting for |choose: |confirm: /
 
-// Where a glued string starts: a capital right after a lowercase letter, a digit or a closing mark, but never after a
-// lone `i` or `e` that begins a word (`iTerm2`); a `/` or `(` between a letter and a lowercase one (`plan/ship`,
-// `now(file`); the words Claude Code opens a wait's line with; a flag's name.
+// Where a glued string starts: a capital right after a lowercase letter, a digit or a closing mark, unless it goes on a
+// word (`capitalInWord`); a `/` or `(` between a letter and a lowercase one (`plan/ship`, `now(file`); the words
+// Claude Code opens a wait's line with; a flag's name.
 const STRING_START =
-  /(?<=[a-z0-9.?!:)\]}"'’”])(?<!(?<![A-Za-z0-9])[ie])[A-Z]|(?<=[A-Za-z])[/(](?=[a-z])|(?:choose|confirm|answer): |(?:bot_protected_)?tengu_/g
+  /(?<=[a-z0-9.?!:)\]}"'’”])[A-Z]|(?<=[A-Za-z])[/(](?=[a-z])|(?:choose|confirm|answer): |(?:bot_protected_)?tengu_/g
 
 // A fixed tail ends the line. Only the run's end or a glued neighbour (a letter, a digit, `/` or `:`) may follow it: a
 // space or punctuation means the tail is inside prose.
@@ -80,9 +106,32 @@ const WAITING_GAP = / (?:to|for)(?= [A-Z])/
 // The characters of an identifier, so a word is whole only where none touches it.
 const IDENTIFIER_CHAR = /[A-Za-z0-9_:-]/
 
+/**
+ * Whether the capital at `i` goes on the word before it rather than starting a glued string: after a lone `i` or `e`
+ * that begins a word (`iTerm2`), after at most four lowercase letters since a capital (`GitHub`, `PowerShell`), or after
+ * at most three since the word's start when a second capital follows (`macOS`). A split there cut 2.1.351's
+ * `… such as a GitHub event, …` (80097371) to a line (#5640). `toAuto`, two strings glued, still splits.
+ */
+function capitalInWord(run: string, i: number): boolean {
+  let from = i
+  while (from > 0 && run[from - 1] >= 'a' && run[from - 1] <= 'z') from--
+  const lower = i - from
+  if (lower === 0) return false
+  const before = from > 0 ? run[from - 1] : ' '
+  if (before >= 'A' && before <= 'Z') return lower <= 4
+  if (/[A-Za-z0-9]/.test(before)) return false
+  if (lower === 1 && (run[from] === 'i' || run[from] === 'e')) return true
+  const after = run[i + 1] ?? ''
+  return lower <= 3 && after >= 'A' && after <= 'Z'
+}
+
 function stringStarts(run: string): number[] {
   const starts = [0]
-  for (const match of run.matchAll(STRING_START)) if (match.index > 0) starts.push(match.index)
+  for (const match of run.matchAll(STRING_START)) {
+    if (match.index === 0) continue
+    if (match[0].length === 1 && match[0] >= 'A' && match[0] <= 'Z' && capitalInWord(run, match.index)) continue
+    starts.push(match.index)
+  }
   return starts
 }
 
@@ -98,7 +147,8 @@ function wholeWordIn(runs: readonly string[], word: string): boolean {
   return false
 }
 
-type Found = { at: number; text: string; glued?: { head: string; word: string } }
+// `lead`: the characters from the start of the string a head stands in to the head, which count toward its 80.
+type Found = { at: number; text: string; lead?: number; glued?: { head: string; word: string } }
 
 function linesOfRun(run: string): Found[] {
   const starts = stringStarts(run)
@@ -113,6 +163,9 @@ function linesOfRun(run: string): Found[] {
   for (const match of run.matchAll(OPEN_HEAD)) {
     const at = match.index
     if (!startSet.has(at) && run[at - 1] !== ' ') continue
+    // A head inside a sentence is measured from the sentence's start, so prose that only holds a head is no line
+    // (2.1.351, 89041578: `… Compare the file with what Claude proposed yourself, or discard it.`). #5640.
+    const lead = at - starts.findLast((start) => start <= at)!
     let end = starts.find((start) => start > at) ?? run.length
     if (match[0].startsWith('Waiting for ')) {
       const from = at + match[0].length
@@ -124,8 +177,8 @@ function linesOfRun(run: string): Found[] {
     const space = text.lastIndexOf(' ')
     const word = text.slice(space + 1)
     // A key glued on the last word (`modepeer_inbound_approval`): the word is cut where the runs show it ends.
-    if (/[_:-]/.test(word)) found.push({ at, text, glued: { head: text.slice(0, space + 1), word } })
-    else if (text.length <= MAX_LINE) found.push({ at, text })
+    if (/[_:-]/.test(word)) found.push({ at, text, lead, glued: { head: text.slice(0, space + 1), word } })
+    else if (lead + text.length <= MAX_LINE) found.push({ at, text })
   }
   return found.sort((a, b) => a.at - b.at)
 }
@@ -143,16 +196,16 @@ export function claudeWaitLines(runs: readonly string[]): string[] {
   const lines = new Set<string>()
   for (const run of runs) {
     if (!SHAPE_WORDS.test(run)) continue
-    for (const { text, glued } of linesOfRun(run)) {
+    for (const { text, lead = 0, glued } of linesOfRun(run)) {
       if (!glued) {
         lines.add(text)
         continue
       }
-      const lead = /^[^_:-]*/.exec(glued.word)![0]
-      for (let length = lead.length; length > 0; length--) {
-        if (!isWhole(lead.slice(0, length))) continue
-        const cut = glued.head + lead.slice(0, length)
-        if (cut.length <= MAX_LINE) lines.add(cut)
+      const letters = /^[^_:-]*/.exec(glued.word)![0]
+      for (let length = letters.length; length > 0; length--) {
+        if (!isWhole(letters.slice(0, length))) continue
+        const cut = glued.head + letters.slice(0, length)
+        if (lead + cut.length <= MAX_LINE) lines.add(cut)
         break
       }
     }
