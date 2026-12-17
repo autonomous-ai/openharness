@@ -2066,7 +2066,12 @@ class _PaneCell extends StatelessWidget {
         valueListenable: appearancePrefsStore,
         builder: (context, prefs, _) => LayoutBuilder(
           builder: (context, constraints) {
-            if (visible) pane.lastViewSize = constraints.biggest;
+            // Laid out at the size it is shown at, culled ones too: a tab
+            // switched away keeps every tile there, so none is remounted when
+            // it comes back.
+            if (visible || hiddenAtShownSize) {
+              pane.lastViewSize = constraints.biggest;
+            }
             return _build(context, prefs);
           },
         ),
