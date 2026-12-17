@@ -928,7 +928,7 @@ class WsConn {
       );
       return;
     }
-    await _dispatch(plain);
+    await _dispatch(plain, inClear: payload['__e2e'] is! Map);
     // After, not before: for `terminal_ready` the session learns its streamId from
     // the frame itself, and anything the plugin derives from it (its own
     // `terminal_link_mode`) must land once that has happened.
@@ -955,10 +955,28 @@ class WsConn {
     unawaited(_channel?.sink.close());
   }
 
-  Future<void> _dispatch(Map<String, dynamic> message) async {
+  /// Answers that open what only the machine may open. One that came through the relay in the clear
+  /// (which the relay could have written) is heard only as a refusal: a daemon from before them
+  /// refuses in the clear.
+  static const _sealedAnswers = {'shared_window_open_result'};
+
+  /// [inClear]: a relay frame that arrived unsealed on a connection with an E2EE session.
+  Future<void> _dispatch(
+    Map<String, dynamic> message, {
+    bool inClear = false,
+  }) async {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
     final requestId = payload['requestId'];
     if (requestId is String && _pending.containsKey(requestId)) {
+      if (inClear &&
+          payload['error'] == null &&
+          _sealedAnswers.contains(message['type'])) {
+        appLog.warn(
+          'ws',
+          'dropped ${message['type']} in the clear · ${_short(machineId)}',
+        );
+        return;
+      }
       final pending = _pending.remove(requestId)!;
       pending.timer.cancel();
       if (payload['error'] != null) {
