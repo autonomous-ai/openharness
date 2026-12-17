@@ -13118,13 +13118,39 @@ describe('ObservedSource and a question Codex queued outside a pane', () => {
   const queued = (summary = 'Which database?'): ObservedAsked =>
     ({ engine: 'codex', sessionId: 'c1', event: 'asked', tool: 'request_user_input_async', summary })
   /** c1's turn under way, its question queued 10 s in. */
-  const waiting = () => {
-    const s = setup()
+  const waiting = (over: Partial<ObservedDeps> = {}) => {
+    const s = setup(over)
     s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: ROLLOUT }))
     s.clock.t += 10_000
     s.src.ingest(queued())
     return { ...s, id: observedAgentId('codex', 'c1') }
   }
+
+  // Codex runs no Stop for a turn that fails, and none for one stopped with Esc before its Interrupt hook: its owner
+  // reading idle is that turn's end, as it is with no question, and the question goes with its turn.
+  it.each([
+    ['failed', 'Selected model is at capacity. Please try a different model.', 'error'],
+    ['ended', null, 'done'],
+  ] as const)('its turn that %s with no hook ends it once its owner reads idle', async (_, failure, state) => {
+    const s = waiting({ turnFailure: async () => (failure === null ? null : { failure, turn: 'turn-1' }) })
+    s.open.set('c1', 'terminal')
+    s.owners.set('c1', { pid: 100, engine: 'codex' })
+    s.working.set('c1', false)
+    s.clock.t += 2_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe(state)
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
+    expect(s.src.failureOf(s.id)).toBe(failure ?? undefined)
+  })
+
+  it('holds while its owner reads busy: Codex works on', async () => {
+    const s = waiting()
+    s.open.set('c1', 'terminal')
+    s.owners.set('c1', { pid: 100, engine: 'codex' })
+    s.clock.t += 2_000
+    await s.src.checkWorking()
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+  })
 
   it('waits while its rollout grows past the settle: Codex works on', async () => {
     const s = waiting()
