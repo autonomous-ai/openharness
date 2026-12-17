@@ -4,10 +4,10 @@
  * would leave open: each engine drains what is unread first, waits a grace, and closes only what is
  * still open — or, for an error, announces why. Claude Code's and Codex's declare theirs as hooks
  * (engines/hooks.ts); the other engines' as Stop rules (engines/otherEngines.ts `STOP_RULES`), applied here
- * with what their worker does to their parsers (core/engines/otherStreams.ts). Once Claude Code or Codex has sent a
- * Stop, the end its transcript reads of a turn is held here for that turn's Stop; their wait hooks withdraw
- * Working while the person is waited on; and Claude Code's subagent hooks keep a lead's turn open while its
- * subagents run (docs/plans/2026-11-16-hook-driven-agent-status-plan.md, Turn rules).
+ * with what their worker does to their parsers (core/engines/otherStreams.ts). Once Claude Code has sent a prompt
+ * hook or a Stop, or Codex a Stop, the end its transcript reads of a turn is held here for that turn's Stop; their
+ * wait hooks withdraw Working while the person is waited on; and Claude Code's subagent hooks keep a lead's turn
+ * open while its subagents run (docs/plans/2026-11-16-hook-driven-agent-status-plan.md, Turn rules).
  *
  * Moved verbatim out of the hook server's options in `runForeground` (the core boundary, step 9:
  * docs/design/2026-10-03-harnessd.md).
@@ -49,7 +49,8 @@ interface Failure { engine: string; card: string }
 interface HookTurn {
   /** When its engine ran its latest prompt hook: a Stop run before it is about an earlier turn. */
   promptAt?: number
-  /** It has sent a Stop in this daemon run, so its engine sends them: its turns end by hook (R0). */
+  /** It has sent a Stop in this daemon run, or a prompt hook when its engine's Stop closes its turns: its turns end by
+   *  hook (R0). */
   endsByHook: boolean
   /** The turn's own end, read and held for its Stop, and when it was read. */
   held?: { end: LiveEvent; identity?: string; openedAt?: number; at: number }
@@ -148,6 +149,9 @@ export function createTurnHooks({
     turn.promptAt = firedAt
     // A new prompt: a SubagentStop that was lost keeps the count no longer (R5).
     turn.subagents = 0
+    // Its hooks run, so an engine whose Stop closes its turns sends one for this turn: its end waits for it, the first
+    // turn's too, whose StopFailure (a 401 on the first prompt) found it gone on as a finished turn (R0, #5620).
+    if (hooksFor(resolve(sessionId)?.engine)?.onStop) turn.endsByHook = true
   }
   /** Every transcript read of a session, on its way to the funnel (R1): a turn's end waits for its Stop. */
   const transcript = (sessionId: string, events: LiveEvent[], read: TranscriptRead = {}): void => {
