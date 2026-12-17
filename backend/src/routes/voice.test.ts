@@ -562,14 +562,16 @@ describe('POST /api/voice/stt', () => {
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
     })
 
-    it('says once at start that the fallback is off with no key', async () => {
+    it('says once at start that the fallback is off with no key, whitespace alone being none', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       env.NVIDIA_API_KEY = undefined
+      await (await build()).close()
+      env.NVIDIA_API_KEY = ' \n'
       await (await build()).close()
       env.NVIDIA_API_KEY = 'test-nvidia-key'
       await (await build()).close()
       expect(info.mock.calls.filter(([line]) => String(line).startsWith('parakeet fallback')))
-        .toEqual([['parakeet fallback off: no NVIDIA_API_KEY']])
+        .toEqual([['parakeet fallback off: no NVIDIA_API_KEY'], ['parakeet fallback off: no NVIDIA_API_KEY']])
     })
   })
 
