@@ -3644,7 +3644,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     port.observed(hook('turn-start'))
     port.observed(hook('needs-input'))
     expect(Object.keys(port).filter((member) => /approval/i.test(member))).toEqual([])
-    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBeUndefined()
+    expect(host().answer(ID, 'approval:r1', { approval: 'Allow' })).toBe(false)
     expect(await host().answerReviewed({ agentId: ID, requestId: 'approval:r1', questions: [], answers: { approval: 'Allow' }, selections: {} }))
       .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
     expect(core.questions.answer).not.toHaveBeenCalled()

@@ -4142,6 +4142,36 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect((await host.listAgentsFlat()).map((a) => a.id)).toEqual(['local-1'])
   })
 
+  // #5598: this host's own router has no lane. Another machine's agent, never placed by it (r1) or placed only by a
+  // card that came while the fleet failed too (r9), went to this computer's core, which dropped it, and the dial heard
+  // ok.
+  it('refuses another machine\'s agent while the fleet is unavailable, never touching this computer', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'local-1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    const thrown = () => { throw unavailable() }
+    const fleet = port({ sendTurn: vi.fn(thrown), stopTurn: vi.fn(thrown), answer: vi.fn(thrown),
+      noteAgent: vi.fn(thrown), isLocalAgent: vi.fn(thrown), answerReviewed: vi.fn(async () => thrown()) })
+    const w = wiring({ fleet: () => fleet })
+    const host = new DaemonCableHost(w)
+    host.noteAgent('other', 'r9')
+    for (const id of ['r1', 'r9']) {
+      expect(host.sendTurn(id, 'hi')).toMatchObject({ ok: false })
+      expect(host.stopTurn(id)).toBe(false)
+      expect(host.answer(id, 'q', { k: 'v' })).toBe(false)
+      expect(await host.answerReviewed({ agentId: id, requestId: 'q', questions: [], answers: {}, selections: {} }))
+        .toMatchObject({ ok: false, error: 'That machine is unavailable. Check its connection.' })
+      expect(await host.activityText(id)).toBeNull()
+    }
+    expect(w.sendTurn).not.toHaveBeenCalled()
+    expect(w.stopTurn).not.toHaveBeenCalled()
+    expect(w.answer).not.toHaveBeenCalled()
+    // This computer's own agent still goes to its door, and says so.
+    expect(host.stopTurn('local-1')).toBe(true)
+    expect(host.answer('local-1', 'q', { k: 'v' })).toBe(true)
+    expect(w.stopTurn).toHaveBeenCalledWith('local-1')
+    expect(w.answer).toHaveBeenCalledWith('local-1', 'q', { k: 'v' })
+  })
+
   it('lets any other failure through, as before: only an unavailable fleet is routed around', async () => {
     const host = new DaemonCableHost(wiring({ fleet: () => port({
       knows: vi.fn(() => { throw new TypeError('a bug') }),
@@ -4789,7 +4819,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     // Harness, whatever its id, approves nothing, and the fleet never hears of it.
     it('an answer or a reviewed answer for an agent outside Harness, an approval\'s id or not, reaches nothing', async () => {
       const { host, fleet, heard } = setup()
-      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBeUndefined()
+      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBe(false)
       expect(await host.answerReviewed({ agentId: 'o1', requestId: 'approval:8', questions: [], answers: { approval: 'Allow' }, selections: {} }))
         .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
       expect(fleet.answer).not.toHaveBeenCalled()
