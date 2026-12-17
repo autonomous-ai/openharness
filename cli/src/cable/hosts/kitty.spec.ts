@@ -9,10 +9,10 @@ import type { Place } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
 import {
-  createKittyAdapter, createKittyTabAdapter, FOCUS_CALLS_MAX, kittyFinder, LISTENING_MAX, listeningSockets, type KittyDeps,
-  type ListeningDeps,
+  createKittyAdapter, createKittyTabAdapter, FOCUS_CALLS_MAX, kittyFinder, KITTYS_ASKED_MAX, LISTENING_MAX, listeningSockets,
+  type KittyDeps, type ListeningDeps,
 } from './kitty.js'
-import { MAX_TEXT, RUN_TIMEOUT_MS } from './orca.js'
+import { MAX_TEXT } from './orca.js'
 import { parseProcessNames, type ProcessName } from './scannedApp.js'
 import { cutScreen, SCREEN_BOUNDS, type DialogFound } from './screenRead.js'
 
@@ -1045,8 +1045,8 @@ const { lsof } = byProcess
 const LISTENER = Number(lsof.listener.args[3])
 const ITS_CLIENT = Number(lsof.client.args[3])
 const LISTENER_PATH = '/private/tmp/ka'
-/** A recorded argv as listeningSockets runs it, with the run's time. */
-const listed = ([file, ...args]: readonly string[]): Call => ({ file, args, timeoutMs: RUN_TIMEOUT_MS })
+/** A recorded argv as listeningSockets runs it, in a screen read's time: the look that asks it has 20 s for all. */
+const listed = ([file, ...args]: readonly string[]): Call => ({ file, args, timeoutMs: SCREEN_BOUNDS.timeoutMs })
 /** The recorded `ss -xlnH`, run from where the PATH has it. */
 const SS_RUN: Call = { ...listed(byProcess.ss.args), file: '/usr/bin/ss' }
 
@@ -1132,6 +1132,19 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     asked.length = 0
     expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [OFF, MAKER] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
     expect(asked).toEqual([OFF, MAKER])
+  })
+
+  it('at most 4 kittys asked a call; a process whose kittys were not all asked is not read', async () => {
+    const asked: number[] = []
+    const { adapter } = recorder({ listening: async (pid) => { asked.push(pid); return [] } })
+    const found = [1, 2, 3].map((i): DialogFound => ({ pid: 2000 + i, tty: `pts/${i}`, window: 2100 + i, makers: [2200 + i, 2300 + i] }))
+    // A kitty asked already this call is answered again without asking.
+    const again: DialogFound = { pid: 2004, tty: 'pts/4', window: 2104, makers: [2201] }
+    expect(await adapter.dialogPanes([...found, again])).toEqual(new Map([
+      [2001, 'no socket'], [2002, 'no socket'], [2003, 'not read'], [2004, 'no socket'],
+    ]))
+    expect(asked).toEqual([2201, 2301, 2202, 2302])
+    expect(KITTYS_ASKED_MAX).toBe(4)
   })
 
   it('kitty with remote control off listens on nothing: no socket', async () => {
@@ -1256,6 +1269,14 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     expect(await listeningSockets(MAKER, linux.deps)).toEqual(['/tmp/kitty'])
     expect(await listeningSockets(IN_KITTY_OFF.makers[0], linux.deps)).toEqual([])
     expect(linux.runs).toEqual([SS_RUN, SS_RUN])
+  })
+
+  it('listeningSockets: one ss a reader, however many processes it reads', async () => {
+    const linux = onLinux()
+    const read = listeningSockets(linux.deps)
+    expect(await read(MAKER)).toEqual(['/tmp/kitty'])
+    expect(await read(IN_KITTY_OFF.makers[0])).toEqual([])
+    expect(linux.runs).toEqual([SS_RUN])
   })
 
   it('listeningSockets: none when they cannot be read', async () => {
