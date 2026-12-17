@@ -32446,6 +32446,22 @@ describe('the cards between computers of one account', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Only a card offered to the hosts alone is posted as its agent's: a dial here rings it as it always has, and with no
+  // host there is nowhere to post it.
+  for (const [dials, here, result] of [[[B], true, 'shown'], [[], false, 'no dial']] as const) {
+    it(`answers an outside session's notice at once, reading no core view, ${here ? 'with a dial here' : 'with no dial host'}`, async () => {
+      const refresh = vi.fn(async () => {})
+      const { listener } = await home(dials, { refresh })
+      dialHere(here)
+      refresh.mockImplementation(() => new Promise<void>(() => {}))
+      refresh.mockClear()
+      const answer = listener.notice({ ...ASK, sessionId: 's-out' })
+      expect(answer).not.toBeInstanceOf(Promise)
+      expect(answer).toMatchObject({ result })
+      expect(refresh).not.toHaveBeenCalled()
+    })
+  }
+
   it('answers no dial, stores nothing, and names each host that did not answer in 3 s', async () => {
     vi.useFakeTimers()
     const { listener } = await home([B, E], { now: () => Date.now() })

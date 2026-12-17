@@ -2335,9 +2335,10 @@ class GitPlanTests(unittest.TestCase):
         stop, observed = "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts"
         watch = "cli/src/devices/client.ts"
         # A card between two computers of one account (#5597): the frames, the host's cards, the home's posts, the
-        # syncs, the devices' requests and who the dial hosts are.
+        # syncs, the devices' requests, who the dial hosts are, and the lane and fleet that carry it.
         between = ("cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts", "cli/src/cable/noticePosts.ts",
-                   "cli/src/cable/noticeSyncs.ts", "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts")
+                   "cli/src/cable/noticeSyncs.ts", "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                   "cli/src/device/deviceLink.ts", "cli/src/services/fleet.ts", "cli/src/device/deviceFleet.ts")
         # The listener's client side, which the watch's notify, the `notify` command and a stop's report ask through,
         # its path, and the `harness device` command that runs `notify`, `claude stop` and `codex stop`.
         asks, socket, device = ("cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",

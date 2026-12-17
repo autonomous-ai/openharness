@@ -669,6 +669,55 @@ describe('the lane for the account\'s dials', () => {
     expect(seal.hello).not.toHaveBeenCalled()
     expect(server.sockets).toEqual([])
   })
+
+  // A request's own time counts the wait for its socket, never its E2EE handshake, which has a time of its own.
+  it('leaves a request its whole time after a slow handshake', async () => {
+    let now = 0
+    const { server, link, lines } = await lane({ welcome: false, now: () => now })
+    await link.online()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 25_000 }).catch((error: Error) => error)
+      await settles('the hello', () => server.received.some((frame) => frame.type === 'e2e_hello'))
+      now += 10_000
+      await vi.advanceTimersByTimeAsync(10_000)
+      server.send({ type: 'e2e_welcome', machineId: LINKED, payload: { ephPub: 'E' } })
+      await settles('the request', () => server.received.some((frame) => frame.type === 'notice_post'))
+      await vi.advanceTimersByTimeAsync(24_999)
+      expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await asked).toEqual(new Error('notice_post timed out'))
+      expect(lines).toContain('device: notice_post timed out after 25000 ms')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('fails a request by name, having sent nothing, when the wait for its socket took its whole time', async () => {
+    let now = 0
+    const { server, seal, link } = await lane({ now: () => now })
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 5_000 }).catch((error: Error) => error)
+    now += 5_000
+    await link.online()
+    expect(await asked).toEqual(new Error(NOT_CONNECTED))
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.forMachines()).toEqual([])
+  })
+
+  // The daemon stopping ends the lane for good: nothing waiting for it to open waits out its time.
+  it('fails a request and a session waiting for the lane at once when it stops, and leaves no timer', async () => {
+    const { link, seal } = await lane()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const outcomes: unknown[] = []
+      void link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true }).catch((error: Error) => { outcomes.push(error) })
+      void link.establish(LINKED).catch((error: Error) => { outcomes.push(error) })
+      expect(vi.getTimerCount()).toBe(2)
+      link.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(outcomes).toEqual([new Error(NOT_CONNECTED), new Error(NOT_CONNECTED)])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(seal.hello).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
 })
 
 /** The request id the gateway was handed to seal for a machine's `type`, the nth such. */
