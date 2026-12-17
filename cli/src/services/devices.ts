@@ -576,7 +576,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (core.agents.advertised().length > 0) count((usage) => usage.agentsPresent(true))
     if (dialOn) count((usage) => usage.connectedToday())
   })
-  const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh }).fleet, FLEET_FALLBACKS)
+  /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
+  let dialOn = false
+  // The lane's hello says 1 while one is (#5597): the backend reads the count only as above 0, and `watching` is told for
+  // the first dial and the last alone, so it is exact for all it drives.
+  const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh, dials: () => (dialOn ? 1 : 0) }).fleet, FLEET_FALLBACKS)
 
   // ── the window bridges ─────────────────────────────────────────────────────────────────────────────
   //
@@ -3105,8 +3109,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // as long as a dial is attached, for a change that seldom comes. A part of its own: a throw on its path costs the dial
   // nothing.
   const orcaReads = deps.orcaReads ?? createOrcaReads(apps)
-  /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
-  let dialOn = false
   /** Orca's ring as the attached dial has it: its members with their Orca panes at the last check, and whether a change
    *  during the read under way asks for one more. A new one at each detach, so a read from before it lands on nothing. */
   let orcaRing: { members?: ReadonlySet<string>; again: boolean } = { again: false }
@@ -3994,6 +3996,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  and its rows come to the dials with the change it tells. */
   const dialAttached = (on: boolean): Promise<void> => {
     dialOn = on
+    fleet?.dialsChanged()
     needs.attached(on)
     for (const timer of attached) clearInterval(timer)
     attached = []
