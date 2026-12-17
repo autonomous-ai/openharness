@@ -2999,7 +2999,10 @@ export class ObservedSource implements HostSource {
       // Fixed words: never the session.
       this.deps.log('[observed] subagent count reset · no event in 10 min')
     }
-    const ownerEnds = (e: Entry): boolean => e.agent.state === 'working' && e.heldStop === undefined && !e.subagents
+    // A queued question waits only within its turn, and a turn that fails runs no Stop: its owner reading idle ends it, and
+    // the question with it, or its row stood until the next prompt and the failure never rang (#5621).
+    const ownerEnds = (e: Entry): boolean => (e.agent.state === 'working' || e.askedTool === QUEUED_ASK)
+      && e.heldStop === undefined && !e.subagents
     // Each with its latest start as the reads begin: a start heard while they run is the next turn's, left to it.
     const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude')
       && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS).map((e) => ({ e, begun: e.begun }))
