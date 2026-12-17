@@ -23,6 +23,7 @@ const dialogLines = {
   // Codex's own screens that wait on the person (#5623).
   'daemon': "Fix Codex's server?",
   'sandbox': 'Set up the sandbox?',
+  'verify': "Verify it's you?",
 };
 
 /// One agent stopped mid-turn to ask the person something.

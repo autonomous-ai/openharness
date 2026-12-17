@@ -74,7 +74,7 @@ export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
 export const DIAL_NEEDS_DIALOG_KINDS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key',
   'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
   // Codex's own screens that wait on the person (#5623).
-  'daemon', 'sandbox'] as const
+  'daemon', 'sandbox', 'verify'] as const
 /** What ended an outside agent's wait on a prompt its own hook told of, in the devices' 3 s check: its approved shell
  *  command's process started, or its transcript grew past the prompt
  *  (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md). */
