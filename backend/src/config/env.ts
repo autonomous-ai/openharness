@@ -260,7 +260,7 @@ const envSchema = z.object({
   // Harness's own OpenRouter key, spent on ⌘B's Jev decisions for people with no key of their own
   // (routes/jevRoute.ts). Optional here, but the route fails CLOSED without it. Give it its own key with
   // a credit limit on OpenRouter: that limit is the budget, the route's per-account caps only spread it.
-  // It also pays the voice route's Whisper fallback (lib/whisper.ts, #5574), which is off without it.
+  // It also pays the voice route's STT fallback (lib/fallbackStt.ts, #5574), which is off without it.
   JEV_OPENROUTER_API_KEY: z.string().optional(),
   // Decisions a day across every account, on top of each account's own cap: at an average ⌘B (~$0.00017),
   // the default is about $34 a day. A decision at the route's size bounds costs several times that, so the

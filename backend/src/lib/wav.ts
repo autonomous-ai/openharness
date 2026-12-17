@@ -26,7 +26,7 @@ export function wavDurationMs(audio: Buffer): number | null {
 }
 
 /**
- * The clip's rate and its samples, for a recognizer that takes 16-bit mono PCM (Whisper, #5574), or null when
+ * The clip's rate and its samples, for what reads 16-bit mono PCM (the STT fallback, #5574), or null when
  * the clip is not that.
  *
  * The samples are found by walking the chunks, not at byte 44: a WAV the dial did not write can hold another chunk

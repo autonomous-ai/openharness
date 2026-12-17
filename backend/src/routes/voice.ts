@@ -24,11 +24,12 @@
  *      Deepgram is called and given back when Deepgram fails. Only PCM WAV is taken, so that length is
  *      known from the bytes (wavDurationMs).
  *
- * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript can be tried again by Whisper
- * large-v3 through OpenRouter (lib/whisper.ts), in any language: JEV_OPENROUTER_API_KEY is set. The daemon's one retry of
- * a heard clip then sends `fallback=1`, and that upload goes to Whisper instead of Deepgram, paid on OpenRouter's key
- * and bounded by the same three checks, for a clip of at most WHISPER_MAX_MS. Its seconds are kept when Whisper
- * answered, words or none. When it failed or timed out, the same upload goes on to Deepgram as any other does.
+ * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript can be tried again by
+ * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set. The
+ * daemon's one retry of a heard clip then sends `fallback=1`, and that upload goes to the fallback instead of Deepgram,
+ * paid on OpenRouter's key and bounded by the same three checks, for a clip of at most FALLBACK_MAX_MS. Its seconds are
+ * kept when the fallback answered, words or none (a clip with no speech is answered empty without a call). When it
+ * failed or timed out, the same upload goes on to Deepgram as any other does.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -40,7 +41,7 @@ import multipart from '@fastify/multipart'
 import { VOICE_WAV_LANGS, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
-import { WHISPER_MODEL, transcribeWithWhisper, whisperFallback } from '../lib/whisper.js'
+import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from '../lib/voiceQuota.js'
 import { voiceIncrements, voiceSurface } from '../lib/voiceUsage.js'
@@ -58,10 +59,9 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 const PER_MINUTE = 10
 const MINUTE_MS = 60_000
 
-/** The longest clip Whisper is asked: the daemon's single segment, at most 60 s. The clip goes up in pieces of at most
- *  30 s, all at once, so without this bound a single upload could send as much as the route accepts in as many calls.
- *  The clip's deadline grows with it, so this also bounds the wait, at 20 s. */
-const WHISPER_MAX_MS = 60_000
+/** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. Without this bound a single upload
+ *  could send as much as the route accepts. The clip's deadline grows with it, so this also bounds the wait, at 20 s. */
+const FALLBACK_MAX_MS = 60_000
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
@@ -83,7 +83,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
   const perMinute = createRateLimiter('voice-stt', MINUTE_MS, PER_MINUTE)
 
-  if (!whisperFallback()) logger.info('whisper fallback off: no JEV_OPENROUTER_API_KEY')
+  if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
   app.post(VOICE_STT_PATH, async (req, reply) => {
     const userId = req.user?.sub ?? ''
@@ -168,21 +168,21 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const quotaMs = since(quotaStarted)
     const query = req.query as { lang?: unknown; fallback?: unknown } | undefined
     const lang = pickLang(query?.lang)
-    const offered = whisperFallback()
+    const offered = sttFallback()
     // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
-    const viaWhisper = query?.fallback === '1' && offered && durationMs <= WHISPER_MAX_MS
+    const viaFallback = query?.fallback === '1' && offered && durationMs <= FALLBACK_MAX_MS
     const started = performance.now()
     const timed = (sttMs: number) => reply.header('server-timing',
       `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)
     try {
       let transcript: string | undefined
-      if (viaWhisper) {
+      if (viaFallback) {
         // It never throws, and its result carries no error's words: only a status to log.
-        const result = await transcribeWithWhisper(audio, lang)
+        const result = await transcribeFallback(audio, lang)
         if (result.outcome === 'text' || result.outcome === 'empty') transcript = result.transcript
         logger.info('voice-stt fallback', {
           user: userId,
-          model: WHISPER_MODEL,
+          model: FALLBACK_MODEL,
           lang,
           ms: result.ms,
           chars: transcript?.length ?? 0,
@@ -190,8 +190,8 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
           ...(result.status ? { status: result.status } : {}),
         })
       }
-      // Whisper down, out of credit or past its deadline: the upload goes to Deepgram as any other, so a raised clip's
-      // unraised Deepgram retry (#5173), which this one is, still finds the words.
+      // The fallback down, out of credit or past its deadline: the upload goes to Deepgram as any other, so a raised
+      // clip's unraised Deepgram retry (#5173), which this one is, still finds the words.
       const viaDeepgram = transcript === undefined
       if (transcript === undefined) {
         // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
@@ -211,7 +211,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       }
       // The user is logged, the words are not. A transcript is the most private thing this service sees,
       // and the useful diagnostics — did it arrive, how big, what language, did it come back empty — do
-      // not require keeping it. A clip Whisper answered has only its fallback line above.
+      // not require keeping it. A clip the fallback answered has only its fallback line above.
       if (viaDeepgram) {
         logger.info('voice-stt', {
           user: userId,

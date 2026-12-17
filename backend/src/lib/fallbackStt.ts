@@ -1,4 +1,4 @@
-// Whisper large-v3 through OpenRouter: the voice route's fallback when Deepgram answers a heard dial clip with no words
+// gpt-4o-transcribe through OpenRouter: the voice route's fallback when Deepgram answers a heard dial clip with no words
 // (#5574). Paid on JEV_OPENROUTER_API_KEY. It never logs (the route writes the fallback line), never throws, and its
 // result never carries the key or a provider's words: only the HTTP status, or a fixed one for a clip it cannot send
 // (AUDIO), an answer it cannot read (RESPONSE), a call that got no answer (NETWORK) or a clip with no speech (QUIET).
@@ -6,21 +6,22 @@
 import { env } from '../config/env.js'
 import { wavPcm } from './wav.js'
 
-export const WHISPER_MODEL = 'openai/whisper-large-v3'
-const WHISPER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
+/** Chosen on 12-17 (#5574): in real calls it took a whole 55.7 s vi clip and 43.9 s en, 99% of the words, none made up. */
+export const FALLBACK_MODEL = 'openai/gpt-4o-transcribe'
+const FALLBACK_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
  * The clip's deadline grows with it (#5574, as in #5630): 5 s plus 250 ms a second of audio, so the route's longest
- * clip, 60 s, gets 20 s. Real calls on 12-17 answered a 3.6 s clip in 1.1-1.9 s and a 28 s one in 3.5 s. A clip past its
- * deadline falls through to Deepgram, so the base stays short rather than lengthening every failing wait.
+ * clip, 60 s, gets 20 s. A clip past its deadline falls through to Deepgram, so the base stays short rather than
+ * lengthening every failing wait.
  */
-const WHISPER_DEADLINE_MS = 5_000
-const WHISPER_DEADLINE_MS_PER_SECOND = 250
+const FALLBACK_DEADLINE_MS = 5_000
+const FALLBACK_DEADLINE_MS_PER_SECOND = 250
 
 const FRAMES_PER_SECOND = 50
 /**
- * A transcriber invents words where no one speaks: on 12-17 (#5574) a 55.7 s vi clip padded with 4.3 s of digital
- * silence came back whole plus 15 made-up words, a channel's outro, and Diego's own test had whole invented sentences at
- * pauses inside a clip. So only speech goes up, and never a pause:
+ * A transcriber invents words where no one speaks: on 12-17 (#5574) Whisper large-v3 answered a 55.7 s vi clip padded
+ * with 4.3 s of digital silence whole plus 15 made-up words, a channel's outro, and Diego's own test had whole invented
+ * sentences at pauses inside a clip. So only speech goes up, and never a pause:
  * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR, NOISE_TIMES the clip's 20th-percentile frame (its
  *   quiet between words) and VOICED_SHARE of its 95th-percentile frame (its voice). The dial's noise floor in the logs
  *   runs ~200-670 while speech frames run in the thousands: a room at 450 under speech at 3,000 is not voice, and the
@@ -37,8 +38,8 @@ const SPEECH_RUN_FRAMES = 16
 const PAUSE_MS = 800
 const PAD_MS = 200
 
-/** Whether an empty answer can be tried again by Whisper: a key, in every language. */
-export function whisperFallback(): boolean {
+/** Whether an empty answer can be tried again by the fallback: a key, in every language. */
+export function sttFallback(): boolean {
   return openRouterKey() !== undefined
 }
 
@@ -47,9 +48,9 @@ function openRouterKey(): string | undefined {
   return env.JEV_OPENROUTER_API_KEY?.trim() || undefined
 }
 
-export type WhisperOutcome = 'text' | 'empty' | 'timeout' | 'failed'
-export interface WhisperResult { transcript: string; outcome: WhisperOutcome; ms: number; status?: string }
-export type WhisperTranscriber = (audio: Buffer, lang: string) => Promise<WhisperResult>
+export type FallbackOutcome = 'text' | 'empty' | 'timeout' | 'failed'
+export interface FallbackResult { transcript: string; outcome: FallbackOutcome; ms: number; status?: string }
+export type FallbackTranscriber = (audio: Buffer, lang: string) => Promise<FallbackResult>
 
 /** Which 20 ms frames of 16-bit mono `pcm` are speech: voiced, in a run of SPEECH_RUN_FRAMES or more. */
 function speechFrames(pcm: Buffer, frame: number): boolean[] {
@@ -122,7 +123,7 @@ function wavOf(pcm: Buffer, rate: number): Buffer {
   return Buffer.concat([head, pcm])
 }
 
-export interface WhisperTarget {
+export interface FallbackTarget {
   endpoint: string
   key: () => string | undefined
   /** The clip's deadline: this, plus `deadlineMsPerSecond` for each second of it as it came. */
@@ -131,7 +132,7 @@ export interface WhisperTarget {
   fetch?: typeof fetch
 }
 
-export function createWhisper(target: WhisperTarget): WhisperTranscriber {
+export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
   return async (audio, lang) => {
     const key = target.key()
     if (!key) return { transcript: '', outcome: 'failed', ms: 0 }
@@ -146,7 +147,7 @@ export function createWhisper(target: WhisperTarget): WhisperTranscriber {
     const controller = new AbortController()
     let timedOut = false
     // A failure once the deadline has aborted the call is the deadline's.
-    const failed = (status: string): WhisperResult =>
+    const failed = (status: string): FallbackResult =>
       timedOut ? { transcript: '', outcome: 'timeout', ms: ms() } : { transcript: '', outcome: 'failed', ms: ms(), status }
     const timer = setTimeout(() => {
       timedOut = true
@@ -160,7 +161,7 @@ export function createWhisper(target: WhisperTarget): WhisperTranscriber {
           method: 'POST',
           headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
           body: JSON.stringify({
-            model: WHISPER_MODEL,
+            model: FALLBACK_MODEL,
             input_audio: { data: wavOf(speech, wav.sampleRate).toString('base64'), format: 'wav' },
             language: lang,
           }),
@@ -189,11 +190,11 @@ export function createWhisper(target: WhisperTarget): WhisperTranscriber {
 }
 
 /** What the route's client is built from, exported so a test pins it. */
-export const WHISPER_TARGET: WhisperTarget = {
-  endpoint: WHISPER_ENDPOINT,
+export const FALLBACK_TARGET: FallbackTarget = {
+  endpoint: FALLBACK_ENDPOINT,
   key: openRouterKey,
-  deadlineMs: WHISPER_DEADLINE_MS,
-  deadlineMsPerSecond: WHISPER_DEADLINE_MS_PER_SECOND,
+  deadlineMs: FALLBACK_DEADLINE_MS,
+  deadlineMsPerSecond: FALLBACK_DEADLINE_MS_PER_SECOND,
 }
 
-export const transcribeWithWhisper: WhisperTranscriber = createWhisper(WHISPER_TARGET)
+export const transcribeFallback: FallbackTranscriber = createFallbackStt(FALLBACK_TARGET)
