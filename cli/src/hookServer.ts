@@ -135,7 +135,7 @@ export interface HookServerHandlers {
   onTurnStop?: (body: {
     sessionId: string
     status?: string
-    /** A Claude Code StopFailure's kind, as its hook sends it (CLAUDE_STOP_FAILURE_KINDS, unchecked here). */
+    /** A Claude Code StopFailure's kind: one of CLAUDE_STOP_FAILURE_KINDS. */
     reason?: string
     transcriptPath?: string
     /** When the engine ran the hook; absent from a hook client too old to say. */
@@ -628,9 +628,10 @@ export function startHookServer(
         break
       case 'turn-stop': {
         const identity = paneReadIdentity(owner)
-        const reason = body.reason && (CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : codeOrLength(body.reason))
+        // Claude Code's own kinds alone reach the core; any other text a hook sends, as `unknown`.
+        const reason = body.reason === undefined ? undefined : CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : 'unknown'
         console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}${reason ? ` · reason=${reason}` : ''}`)
-        const stop = { sessionId, status: body.status, reason: body.reason, transcriptPath: body.transcriptPath, ...at }
+        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at }
         if (handlers.stopHookDelayMs) setTimeout(() => {
           if (paneReadIdentity(registry.byAgent(owner.agentId)) === identity) handlers.onTurnStop?.(stop)
         }, handlers.stopHookDelayMs)
