@@ -56,9 +56,13 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
 }
 
 /** Which screen that waits on the person these lines are, each by any two of its own lines: a pane under 70 columns
- *  wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623). */
+ *  wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623). One of them
+ *  is among the last four lines, its rows or footer: with no live composer the last `›` row is the person's message
+ *  in the history, so the agent's reply under it, quoting a screen, comes before the view Codex draws at the bottom. */
 function waitingScreen(below: string[]): PaneTakeover | null {
+  const last = below.filter(text => text.trim()).slice(-4)
   const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
+    && own.some(line => last.some(text => line.test(text)))
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
