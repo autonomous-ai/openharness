@@ -1,5 +1,7 @@
 # Parakeet fallback (#5574) Implementation Plan
 
+> Replaced (12-17, Diego, #5574 7801633787): the fallback is Whisper large-v3 through OpenRouter; see #5574 7801676039.
+
 > **For agentic workers:** execute this plan as [docs/joining/phases.md](../../joining/phases.md) phase 3 says, task by
 > task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

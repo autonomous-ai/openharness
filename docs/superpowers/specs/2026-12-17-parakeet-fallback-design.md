@@ -1,5 +1,7 @@
 # Parakeet as the fallback on an empty Deepgram answer (#5574)
 
+> Replaced (12-17, Diego, #5574 7801633787): the fallback is Whisper large-v3 through OpenRouter; see #5574 7801676039.
+
 ## Why
 
 Diego's Vietnamese voice turns on the Pro sometimes end with "Didn't catch that". The audio reaches Deepgram whole, and
