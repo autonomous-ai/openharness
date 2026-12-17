@@ -601,22 +601,25 @@ describe('process-owned hook server', () => {
   })
 
   // #5620: the kind of a Claude Code StopFailure decides its card's words (engines/kit/stopHook.ts).
-  it('hands a StopFailure\'s kind on, and logs it when it is one of Claude Code\'s own, else as a code or a length', async () => {
+  // The core reads Claude Code's own kinds alone: any other text a hook sends reaches it as `unknown`, and a hook too old
+  // to send one sends none.
+  it('hands a StopFailure\'s kind on and logs it, one that is not Claude Code\'s own as unknown', async () => {
     const onTurnStop = vi.fn()
     const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
     vi.spyOn(registry, 'bySession').mockReturnValue(agent)
     vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
     const { base, headers } = await start({ onTurnStop, resolveHookAgent: async () => agent })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    for (const reason of ['server_error', 'rate_limit', '/Users/sentinel/x']) {
+    for (const reason of ['server_error', 'rate_limit', '/Users/sentinel/x', undefined]) {
       await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify({
         engine: 'claude', sessionId: 'real-session', status: 'error', reason, tmuxPane: '%1', callerPid: 123 }) })
     }
-    expect(onTurnStop.mock.calls.map(([stop]) => stop.reason)).toEqual(['server_error', 'rate_limit', '/Users/sentinel/x'])
+    expect(onTurnStop.mock.calls.map(([stop]) => stop.reason)).toEqual(['server_error', 'rate_limit', 'unknown', undefined])
     expect(log.mock.calls.map((call) => call.map(String).join(' ')).filter((line) => line.includes('turn-stop'))).toEqual([
       '[hooks] real-ses turn-stop · status=error · reason=server_error',
       '[hooks] real-ses turn-stop · status=error · reason=rate_limit',
-      '[hooks] real-ses turn-stop · status=error · reason=text(17)',
+      '[hooks] real-ses turn-stop · status=error · reason=unknown',
+      '[hooks] real-ses turn-stop · status=error',
     ])
   })
 
