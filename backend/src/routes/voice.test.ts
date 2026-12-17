@@ -163,9 +163,9 @@ const send = (app: FastifyInstance, file: Buffer, user = 'user-1', contentType =
   })
 }
 
-/** A 3 s clip posted with [query] as the whole query string. */
-const ask = (app: FastifyInstance, query: string, user = 'user-1', extra: Record<string, string> = {}) => {
-  const { payload, headers } = multipart(wav(3))
+/** A clip of [seconds] (3 s unless said) posted with [query] as the whole query string. */
+const ask = (app: FastifyInstance, query: string, user = 'user-1', extra: Record<string, string> = {}, seconds = 3) => {
+  const { payload, headers } = multipart(wav(seconds))
   return app.inject({
     method: 'POST',
     url: `${VOICE_STT_PATH}?${query}`,
@@ -460,6 +460,8 @@ describe('POST /api/voice/stt', () => {
       const lines = JSON.stringify(logged.map((spy) => spy.mock.calls))
       expect(lines).not.toContain('xin')
       expect(lines).not.toContain('test-nvidia-key')
+      // The fallback line is the upload's only line: it was not sent to Deepgram.
+      expect(logged[1]).not.toHaveBeenCalledWith('voice-stt', expect.anything())
       expect(usedSeconds('user-1')).toBe(3)
       expect(statuses()).toEqual(['committed'])
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
@@ -505,7 +507,17 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeWithParakeet).not.toHaveBeenCalled()
     })
 
-    it('a failed or timed-out fallback answers 200 with no words, names its status, and gives the seconds back', async () => {
+    it('a clip past the daemon\'s 60 s segment goes to Deepgram, even with fallback=1', async () => {
+      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 61)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+      expect(transcribeWithParakeet).not.toHaveBeenCalled()
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
+      // 60 s itself is a whole segment, and still asks.
+      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 60)).json().data.transcript).toBe('xin chào')
+      expect(transcribeWithParakeet).toHaveBeenCalledOnce()
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
+    })
+
+    it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       transcribeWithParakeet
         .mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'NOT_FOUND' })
@@ -513,22 +525,38 @@ describe('POST /api/voice/stt', () => {
       for (let i = 0; i < 2; i++) {
         const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
         expect(res.statusCode).toBe(200)
-        expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
+        expect(res.json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+        expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(i + 1)
       }
+      expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'vi')
       expect(info.mock.calls.filter(([line]) => line === 'voice-stt fallback')).toEqual([
         ['voice-stt fallback', { user: 'user-1', model: 'parakeet-ctc-0.6b-vi', lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: 'NOT_FOUND' }],
         ['voice-stt fallback', { user: 'user-1', model: 'parakeet-ctc-0.6b-vi', lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
       ])
+      // Each upload then has the Deepgram path's own line, as any upload Deepgram answers.
+      expect(info.mock.calls.filter(([line]) => line === 'voice-stt')).toHaveLength(2)
+      expect(usedSeconds('user-1')).toBe(6)
+      expect(statuses()).toEqual(['committed', 'committed'])
+      expect(recordVoiceUsage).toHaveBeenCalledTimes(2)
+    })
+
+    it('a failed fallback whose Deepgram call fails too answers 502 and gives the seconds back', async () => {
+      transcribeWithParakeet.mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'UNAVAILABLE' })
+      transcribeWavWithDeepgram.mockRejectedValueOnce(new Error('Deepgram HTTP 500'))
+      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)).statusCode).toBe(502)
       expect(usedSeconds('user-1')).toBe(0)
-      expect(statuses()).toEqual(['released', 'released'])
+      expect(statuses()).toEqual(['released'])
       expect(recordVoiceUsage).not.toHaveBeenCalled()
-      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
     })
 
     it('an empty fallback keeps its seconds: Parakeet heard the clip and answered', async () => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       transcribeWithParakeet.mockResolvedValueOnce({ transcript: '', outcome: 'empty', ms: 700 })
       const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
       expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
+      // Its answer stands: Deepgram, which already found no words, is not asked again.
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(info).not.toHaveBeenCalledWith('voice-stt', expect.anything())
       expect(usedSeconds('user-1')).toBe(3)
       expect(statuses()).toEqual(['committed'])
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
