@@ -1473,7 +1473,9 @@ export interface WindowFocus {
  *  the owner, on this computer or through the owner's own app, may manage them. */
 export const DEVICES_REQUESTS = ['harness_devices_list', 'harness_device_settings', 'pet_preview', 'pet_apply', 'pet_reset', 'pet_status',
   // A window's frames they answer (`SERVICE_WS_FRAMES`): ⌘K's, and its answer to a spoken task.
-  'devices_ws'] as const
+  'devices_ws',
+  // The cards between the account's computers (services/devicesNotices.ts): from another of them alone, sealed.
+  'notice_post', 'notice_answer', 'notice_close'] as const
 
 /**
  * The core's calls into the devices: what the windows on this computer said that the dial follows, the

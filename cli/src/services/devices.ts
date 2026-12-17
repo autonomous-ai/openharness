@@ -16,7 +16,7 @@
  * The Wi-Fi device is a service of its own beside these (services/wifi.ts), in the same process, on a link
  * of its own: it rides the gateway's sessions, and borrows the dial's walk and stroke through the core.
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -106,6 +106,9 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
+import { NoticePosts } from '../cable/noticePosts.js'
+import { NoticeSyncs } from '../cable/noticeSyncs.js'
+import { RemoteNotices } from '../cable/remoteNotices.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
@@ -128,6 +131,8 @@ import { createWindowRouter } from '../cable/windowRoute.js'
 import { WindowSelection } from '../cable/windowSelection.js'
 import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
+import { accountDialHosts, linkedIn, linkedMachines } from '../lib/accountDial.js'
+import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
@@ -148,6 +153,7 @@ import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
 import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { answerNotice, deviceNoticeRequests, laneAsks, postCard } from './devicesNotices.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_NO_ROUTE, TURN_UNANSWERED } from './fleetRouter.js'
 
@@ -279,6 +285,8 @@ export interface DevicesDeps {
   /** For this service's tests: how a tap brings an app forward on Windows; `harness-pty`'s raise when unset
    *  (cable/hosts/windowsRaise.ts). */
   windowsRaise?: WindowsRaise
+  /** For this service's tests: the machines pinned here (lib/e2ee/machinePeers.ts); this computer's when unset. */
+  peers?: Pick<MachinePeerStore, 'get'>
 }
 
 /** ⌘K's answer while the fleet is not running: it never started, so there is no list to weigh. */
@@ -2758,6 +2766,48 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The words reached: its quota row goes from every dial (#5343), so a press again after a reconnect finds none.
     quotaReplied: (agentId, id) => quotaGone(agentId, 'replied', id),
   })
+
+  // ── the cards between computers of one account (#5597) ─────────────────────────────────────────────
+  //
+  // A dial host shows the account's other computers' cards (RemoteNotices) and asks each for its open ones (NoticeSyncs);
+  // the card's home offers its cards to the account's dial hosts (NoticePosts) and answers their Reply or ✕ here. Each
+  // request goes sealed on the fleet's lane, to a computer of the account that is pinned here alone.
+  const linked = linkedIn(deps.peers ?? new MachinePeerStore())
+  /** This computer's machine id, which another computer checks against its sealed session's. */
+  const self = (): string => core.machine.id()
+  const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
+  const noticeAsk = laneAsks(fleet)
+  const remote = new RemoteNotices({
+    now: monotonic,
+    clock: Date.now,
+    hex8: () => randomBytes(4).toString('hex'),
+    setTimer: noticeTimer,
+    // Held here, and on no dial yet: the dials are told of them with their rows.
+    changed: () => {},
+  })
+  const posts = new NoticePosts({
+    hosts: () => accountDialHosts(machines.list().machines, linked),
+    ask: noticeAsk,
+    // A sync's cards are restored, which never ring.
+    open: () => notices.open().map((card) => postCard(card, cableHost.describe(card.agentId)?.name, false)),
+    self,
+    now: monotonic,
+    setTimer: noticeTimer,
+    log,
+  })
+  const syncs = new NoticeSyncs({
+    machines: () => linkedMachines(machines.list().machines, linked),
+    dialHere: () => dialOn,
+    held: (machineId) => remote.held(machineId),
+    ask: (machineId, payload, timeoutMs) => noticeAsk(machineId, 'notice_post', payload, timeoutMs),
+    apply: (machineId, { post, gone }) => {
+      remote.post(machineId, post)
+      remote.close(machineId, gone)
+    },
+    self,
+    now: monotonic,
+    log,
+  })
   /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep
    *  their waits, for its leaving answers none of its asks (Ken, 2026-12-07; a plain card since
    *  docs/plans/2026-12-08-dial-needs-list-design.md). Only its leaving, never a turn's start, which cannot tell whether
@@ -5022,6 +5072,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       codexSwitches.clear()
       endHookCalls()
       dialAttached(false)
+      remote.stop()
       await cable.stop()
       fleet?.stop()
       shutdownVoiceRouter()
@@ -5074,5 +5125,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     harness_devices_list: answer('harness_devices_list'), harness_device_settings: answer('harness_device_settings'),
     pet_preview: local('pet_preview'), pet_apply: local('pet_apply'), pet_reset: local('pet_reset'), pet_status: local('pet_status'),
     devices_ws: (payload, asker) => windowFrame(payload, asker),
+    ...deviceNoticeRequests({
+      self,
+      listed: (machineId) => machines.find(machineId) !== undefined,
+      linked,
+      posted: (from, post) => ({ ...remote.post(from, post), dial: dialOn }),
+      synced: (_from, sync) => posts.synced(sync),
+      closed: (from, ids) => remote.close(from, ids),
+      answered: (_from, answer) => answerNotice(notices, replySends, answer),
+      now: monotonic,
+      log,
+    }),
   }
 }
