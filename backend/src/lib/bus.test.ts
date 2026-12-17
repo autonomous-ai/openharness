@@ -256,7 +256,7 @@ describe('resumeVoiceUpload', () => {
     expect(await bus.resumeVoiceUpload('dial-1')).toEqual({ meta, pcm: Buffer.from([1, 2]) })
   })
 
-  // The device socket reads the meta's fields with no catch around it (deviceWs.ts handleVoiceResume).
+  // A resume reads the meta's fields (deviceWs.ts handleVoiceResume).
   it('finds nothing parked when the stored meta is not a JSON object', async () => {
     for (const stored of ['null', '1', '"x"', '[]']) {
       pub.get.mockResolvedValueOnce(stored); pub.getBuffer.mockResolvedValueOnce(Buffer.from([1, 2]))

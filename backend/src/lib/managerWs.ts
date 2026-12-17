@@ -235,8 +235,7 @@ export function attachManager(ws: WebSocket, managerId: string, poolKind: 'contr
     markCpuKind(frameKind('manager-ws', frame.t, MANAGER_FRAME_TYPES))
     switch (frame.t) {
       case 'up': {
-        // Fan-out reads the inner frame's type outside any catch (hub.ts deliverUpLocal): an up with no frame is dropped,
-        // as on the machine socket (adapterWs.ts).
+        // An up carries the frame to relay: one without it is dropped, as on the machine socket (adapterWs.ts).
         if (!frame.frame) break
         // Tap project lifecycle to maintain machine_agents (plan cap) — replaces the old /proxy
         // response tap; works for BOTH web and device WS create/delete.

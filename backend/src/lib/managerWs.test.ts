@@ -145,7 +145,7 @@ describe('manager node readiness', () => {
     ws.emit('close')
   })
 
-  // Fan-out reads the inner frame's type outside any catch (hub.ts deliverUpLocal).
+  // Fan-out reads the inner frame's type (hub.ts deliverUpLocal).
   it('drops an up frame that carries no inner frame, as the machine socket does, and relays the next', () => {
     const ws = new FakeManagerSocket()
     attachManager(ws as never, 'manager-4', 'control')
