@@ -55,7 +55,7 @@
  * 'claude-like 100001; true'`; a third, user `v`'s (uid 1001), with remote control on at `unix:/tmp/kitty-v`. Every
  * command ran as `u`, from outside kitty. The macOS rows (`lsof`) were recorded the same day on macOS 27.2.1 (lsof
  * 4.91), with no kitty: node listener A at a path in a scratch folder, and its child B listening at its own path and
- * connected to A.
+ * connected to A. The folder is shortened here to `/private/tmp`: A's path is `/private/tmp/ka`, B's `/private/tmp/kb`.
  */
 export const RECORDED_KITTY = {
   source: 'recorded',
@@ -427,14 +427,14 @@ export const RECORDED_KITTY = {
         args: ['/usr/sbin/lsof', '-a', '-p', '84370', '-U', '-F', 'n'],
         code: 0,
         stdout:
-          'p84370\nf12\nn/private/tmp/claude-502/s/839956984710/scratchpad/ka\nf13\nn->0x24211edaf539ff0f\n' +
-          'f14\nn/private/tmp/claude-502/s/839956984710/scratchpad/ka\nf18\nn->0x224e29e9274b7eb2\n',
+          'p84370\nf12\nn/private/tmp/ka\nf13\nn->0x24211edaf539ff0f\n' +
+          'f14\nn/private/tmp/ka\nf18\nn->0x224e29e9274b7eb2\n',
       },
       client: {
         args: ['/usr/sbin/lsof', '-a', '-p', '84373', '-U', '-F', 'n'],
         code: 0,
         stdout:
-          'p84373\nf1\nn->0xf064c155dc6cdcf8\nf12\nn/private/tmp/claude-502/s/839956984710/scratchpad/kb\n' +
+          'p84373\nf1\nn->0xf064c155dc6cdcf8\nf12\nn/private/tmp/kb\n' +
           'f13\nn->0x14c0e40d4fc95033\n',
       },
       none: { args: ['/usr/sbin/lsof', '-a', '-p', '999999', '-U', '-F', 'n'], code: 1, stdout: '' },

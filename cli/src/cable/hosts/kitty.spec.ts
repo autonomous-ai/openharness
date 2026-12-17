@@ -1044,7 +1044,7 @@ const { lsof } = byProcess
 /** The two node listeners of the macOS recording, and A's path, which both its rows name. */
 const LISTENER = Number(lsof.listener.args[3])
 const ITS_CLIENT = Number(lsof.client.args[3])
-const LISTENER_PATH = '/private/tmp/claude-502/s/839956984710/scratchpad/ka'
+const LISTENER_PATH = '/private/tmp/ka'
 /** A recorded argv as listeningSockets runs it, with the run's time. */
 const listed = ([file, ...args]: readonly string[]): Call => ({ file, args, timeoutMs: RUN_TIMEOUT_MS })
 /** The recorded `ss -xlnH`, run from where the PATH has it. */
@@ -1246,7 +1246,7 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     const mac = onMac()
     expect(await listeningSockets(LISTENER, mac.deps)).toEqual([LISTENER_PATH])
     // Its client listens at its own path; its connection to the listener names no path.
-    expect(await listeningSockets(ITS_CLIENT, mac.deps)).toEqual(['/private/tmp/claude-502/s/839956984710/scratchpad/kb'])
+    expect(await listeningSockets(ITS_CLIENT, mac.deps)).toEqual(['/private/tmp/kb'])
     expect(await listeningSockets(Number(lsof.none.args[3]), mac.deps)).toEqual([])
     expect(mac.runs).toEqual([lsof.listener, lsof.client, lsof.none].map(({ args }) => listed(args)))
     const linux = onLinux()
