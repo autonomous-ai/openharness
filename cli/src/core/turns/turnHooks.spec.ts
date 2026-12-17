@@ -785,6 +785,67 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(run.deps.emit).toHaveBeenCalledTimes(2)
   })
 
+  // #5620: a pane's Claude Code turn that ended on an API error drew a finished tile and never rang as failed. Its
+  // failure takes every other pane engine's path: one error card, and the turn's end aborted, so no recap follows.
+  stopRule('a StopFailure of an API error: one error card, and its end aborted, held, read after it or force-closed', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const held = await hookDriven()
+    held.hooks.transcript('s1', END, { turn: turnOf('t1') })
+    held.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(held.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API overloaded or down')
+    // Its end read after it, by the turn open as it came.
+    const late = await hookDriven()
+    const turn = parse(late, 't1')
+    late.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'authentication_failed' })
+    await vi.advanceTimersByTimeAsync(200)
+    end(late, turn)
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(late.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(late.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'Signed out: run /login')
+    // Its end read after it, by the time it ran, when none of its turn was read yet.
+    const unread = await hookDriven()
+    unread.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 3_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    unread.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 2_000) })
+    expect(unread.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...START, ...TEXT, ...ABORT])
+    expect(unread.deps.announceTurnAborted).toHaveBeenCalledOnce()
+    // None read within the grace: force-closed.
+    const wedged = await hookDriven()
+    const open = parse(wedged, 't1')
+    wedged.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'model_not_found' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(open.turnOpen).toBe(false)
+    expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(wedged.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API error')
+    // Its end went on already: the card alone.
+    const gone = await hookDriven()
+    gone.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'unknown' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(gone.deps.emit).not.toHaveBeenCalled()
+    expect(gone.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API error')
+  })
+
+  // A quota stop keeps its own row (the harness-device plugin's quota report), and a hook too old to say the kind says
+  // nothing of one.
+  stopRule('a Stop, a quota StopFailure and one with no kind: no card, and the end as before', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const stop of [{}, { status: 'error', reason: 'rate_limit' }, { status: 'error' }]) {
+      const held = await hookDriven()
+      held.hooks.transcript('s1', END, { turn: turnOf('t1') })
+      held.hooks.onTurnStop({ sessionId: 's1', ...stop })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      const wedged = await hookDriven()
+      parse(wedged, 't1')
+      wedged.hooks.onTurnStop({ sessionId: 's1', ...stop })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect([held, wedged].flatMap(run => vi.mocked(run.deps.announceTurnAborted).mock.calls)).toEqual([])
+    }
+  })
+
   stopRule('a Stop heard twice, or two at once, ends the turn once', async () => {
     const run = await hookDriven()
     run.hooks.transcript('s1', END, { turn: turnOf('t1') })
