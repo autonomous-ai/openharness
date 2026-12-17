@@ -680,6 +680,9 @@ class AppNotifier extends ChangeNotifier {
     onChanged: notifyListeners,
     // Read when it fires, not now: the shell that says so comes up later.
     onRefused: () => onDeskWriteRefused?.call(),
+    // Every move of the pick is kept for the next launch, All included (which
+    // deletes the key) — sign-out's among them.
+    onPicked: (tabId) => lastOpenedAgent.rememberTab(tabId),
   );
 
   /// Set by the phone shell: a tab change the desk refused for good was
@@ -781,22 +784,21 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The tab this phone counts itself in, moved to the first one still shown when a profile hides it
-  /// — the desktop's `_ensureProfileFocus`, for the reason that matters most on a phone: a harness
-  /// made here joins that tab ([PhoneDesk.adopt]), and must not land in one the phone no longer
-  /// shows. Silent ([PhoneDesk.note]): the caller notifies.
+  /// The tab picked, moved to the first one still shown when a profile hides it — the desktop's
+  /// `_ensureProfileFocus`, for the reason that matters most on a phone: a harness made here joins
+  /// that tab ([PhoneDesk.adopt]), and must not land in one the phone no longer shows. Silent
+  /// ([PhoneDesk.note]): the caller notifies. Kept through [PhoneDesk.onPicked].
   void _keepActiveDeskTabShown() {
     final active = _desk.activeTabId;
     if (active == null) return;
-    // ⚠️ Nothing to judge before the desk has answered: the profile lands from disk long before the
-    // tabs do from the network, and an empty list would read as "the tab is hidden" and lose the
-    // tab the last run was in.
-    if (_desk.tabs.isEmpty) return;
+    // ⚠️ Only a tab the desk still has. Before the desk has answered there are none: the profile
+    // lands from disk long before the tabs do from the network, and an empty list would read as
+    // "the tab is hidden" and lose the tab the last run was in. And a tab closed elsewhere already
+    // reads as All ([activeDeskTabId]); reviving it as the first shown tab would pick one nobody did.
+    if (!_desk.tabs.any((tab) => tab.id == active)) return;
     final shown = profileDeskTabs;
     if (shown.any((tab) => tab.id == active)) return;
-    final first = shown.firstOrNull?.id;
-    _desk.note(first);
-    _rememberDeskTab(first);
+    _desk.note(shown.firstOrNull?.id);
   }
 
   /// The profile kept from the last run. Disk only, and off the launch's critical path: the screen
@@ -810,30 +812,41 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The tab the phone is in, or null for an agent no tab holds.
-  String? get activeDeskTabId => _desk.activeTabId;
+  /// The tab picked — Find's chip and Home's tab alike — or null for All.
+  ///
+  /// Once the desk has answered, a pick this phone does not show (closed on another computer, or
+  /// hidden by the profile) reads as All. Before that it stands: an empty desk is not yet an
+  /// answer, and the id the last run kept must survive the launch. Reading never writes — the kept
+  /// id is judged afresh by the next launch.
+  String? get activeDeskTabId {
+    final picked = _desk.activeTabId;
+    if (picked == null || !_desk.settled) return picked;
+    return profileDeskTabs.any((tab) => tab.id == picked) ? picked : null;
+  }
 
   /// Whether the desk's first read has come back — see [PhoneDesk.settled].
   bool get deskSettled => _desk.settled;
 
-  /// A tab picked by hand, in the tabs panel — set as the agent chosen there
-  /// is opened, so the swipe walks that tab from then on.
-  void selectDeskTab(String? tabId) {
-    _desk.select(tabId);
-    _rememberDeskTab(tabId);
+  /// A tab picked by hand — Find's chip, or All — kept for the next launch.
+  void selectDeskTab(String? tabId) => _desk.select(tabId);
+
+  /// Home opened an agent and found it in tab [tabId] (null: no tab this phone shows holds it).
+  /// The pick follows it only out of a tab: on All, or inside the picked tab, nothing moves.
+  /// Silent ([PhoneDesk.note]): Home calls it from a build.
+  ///
+  /// False when there is nothing to judge by yet — the desk has not answered — so Home asks again
+  /// once it has. A pick the desk no longer shows reads as All, and so moves nothing either.
+  bool noteDeskTab(String? tabId) {
+    final picked = _desk.activeTabId;
+    if (picked == null) return true;
+    if (!_desk.settled || _desk.tabs.isEmpty) return false;
+    if (!profileDeskTabs.any((tab) => tab.id == picked)) return true;
+    if (picked != tabId) _desk.note(tabId);
+    return true;
   }
 
-  /// The tab the screen has worked out it is showing — see [PhoneDesk.note].
-  void noteDeskTab(String? tabId) {
-    _desk.note(tabId);
-    _rememberDeskTab(tabId);
-  }
-
-  /// Kept for the next launch to fall back on — see [LastOpenedAgent.rememberTab]. Only a real
-  /// tab: an agent opened from search, in none, leaves the last tab standing.
-  void _rememberDeskTab(String? tabId) {
-    if (tabId != null) lastOpenedAgent.rememberTab(tabId);
-  }
+  /// The pick the last run kept, read back at launch — see [PhoneDesk.restore].
+  void restoreDeskTab(String tabId) => _desk.restore(tabId);
 
   /// Whether the desk can be WRITTEN to — what the two `+`s on the tabs panel
   /// are drawn on. False before the first read answers, and on a backend with

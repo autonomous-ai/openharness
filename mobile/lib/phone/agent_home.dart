@@ -334,11 +334,9 @@ class _AgentHomeState extends State<AgentHome>
     final last = await StartupTrace.time('home.readLastAgent', record.read);
     final tabId = await lastTab;
     if (!mounted) return;
-    // The tab the phone was in last run, for [_firstOfLastTab] — unless one was already chosen on
-    // this run while the record was being read.
-    if (tabId != null && widget.notifier.activeDeskTabId == null) {
-      widget.notifier.noteDeskTab(tabId);
-    }
+    // The tab picked last run, for [_firstOfLastTab]. A pick made on this run while the record was
+    // being read is newer, and [AppNotifier.restoreDeskTab] keeps it.
+    if (tabId != null) widget.notifier.restoreDeskTab(tabId);
     // ⚠️ The deadline is NOT ended here. This read takes milliseconds, and ending it here left the
     // waits it exists for — an agent list that never arrives, after the machine is up — with no end
     // at all. It ends when the screen stops waiting ([_endLaunchWait]).

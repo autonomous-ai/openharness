@@ -35,7 +35,6 @@ void main() {
           ],
         );
     addTearDown(shown.dispose);
-    shown.noteDeskTab('t1');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

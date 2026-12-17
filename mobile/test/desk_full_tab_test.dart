@@ -128,7 +128,7 @@ void main() {
     final conn = _Conn();
     final app = await deskApp(conn, opensTerminals: false, tabs: [fullTab()]);
     addTearDown(app.dispose);
-    app.noteDeskTab('full');
+    app.selectDeskTab('full');
 
     final error = await app.createAgent('m', engine: 'claude', folder: '/work');
     await pumpEventQueue();
@@ -272,7 +272,7 @@ void main() {
     );
     addTearDown(app.dispose);
     await app.projectHistory.select('m', '/work');
-    app.noteDeskTab('t2');
+    app.selectDeskTab('t2');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

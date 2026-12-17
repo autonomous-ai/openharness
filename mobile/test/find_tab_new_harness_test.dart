@@ -27,8 +27,8 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    // What the home screen records under the harness on screen.
-    app.noteDeskTab('t1');
+    // The tab picked: Find opens on Desktop.
+    app.selectDeskTab('t1');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -190,7 +190,7 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    app.noteDeskTab('t1');
+    app.selectDeskTab('t1');
     await tester.pumpWidget(MaterialApp(home: PickUpPage(notifier: app)));
     await tester.pump();
     await pickTab(tester, 'Docker');
