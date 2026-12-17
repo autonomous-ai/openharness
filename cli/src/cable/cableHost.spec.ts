@@ -1109,9 +1109,9 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     expect(fleet.sendTurn).not.toHaveBeenCalled()
   })
 
-  it('drops a turn for an agent it has never listed rather than guessing a machine', async () => {
-    // Falling back to the selected machine here is how a turn lands on the wrong computer. The local
-    // wiring is the only safe default: it is the machine the cable can vouch for.
+  it('refuses a turn for an agent it has never listed rather than guessing a machine', async () => {
+    // Falling back to the selected machine here is how a turn lands on the wrong computer, and to this computer how it is
+    // dropped by a core that has no such agent while the dial is told it was sent (#5598): it is refused, by name.
     AGENTS.length = 0
     const sendTurn = vi.fn()
     const fleet = crossFleet({ other: [{ id: 'r1', name: 'api' }] })
@@ -1119,9 +1119,9 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     await settled(host)
     await host.selectMachine('other')
 
-    host.sendTurn('ghost', 'where does this go?')
+    expect(host.sendTurn('ghost', 'where does this go?')).toMatchObject({ ok: false })
     expect(fleet.sendTurn).not.toHaveBeenCalled()
-    expect(sendTurn).toHaveBeenCalledWith('ghost', 'where does this go?')
+    expect(sendTurn).not.toHaveBeenCalled()
   })
 
   it('holds a machine’s last good list through a failure instead of blanking its tiles', async () => {
@@ -4193,7 +4193,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
   it('an answer on the dial is told before the fleet\'s router takes it, never for an agent outside Harness', async () => {
     const told: string[] = []
     const fleet = port({
-      answer: vi.fn(() => { told.push('fleet answer') }),
+      answer: vi.fn(() => { told.push('fleet answer'); return true }),
       answerReviewed: vi.fn(async () => { told.push('fleet reviewed'); return { ok: true as const, pending: true } }),
     })
     const answered = vi.fn((agentId: string, requestId: string) => { told.push(`answered ${agentId} ${requestId}`) })

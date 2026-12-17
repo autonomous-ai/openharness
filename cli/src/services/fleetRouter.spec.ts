@@ -8,7 +8,7 @@ import { deriveTurnSummary } from '../lib/deviceRecap.js'
 import { FULL_TEXT_MAX_BYTES, maskFullText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
-import { FleetRouter, type FleetLocal } from './fleetRouter.js'
+import { FleetRouter, TURN_NO_ROUTE, type FleetLocal } from './fleetRouter.js'
 import { DeviceFleet } from '../device/deviceFleet.js'
 
 vi.mock('../lib/transcriptActivity.js', () => ({ transcriptActivityAt: vi.fn(async () => null) }))
@@ -134,7 +134,8 @@ describe('which machine an agent is on', () => {
     expect(router.knows('r1')).toBe(true)
     expect(router.knows('ghost')).toBe(false)
     expect(router.isLocalAgent('local-1')).toBe(true)
-    expect(router.isLocalAgent('ghost')).toBe(true)
+    // Never this computer's by default: an agent no list placed is refused, never handed to this computer (#5598).
+    expect(router.isLocalAgent('ghost')).toBe(false)
     expect(router.isLocalAgent('r1')).toBe(false)
     // A machine is said by its id: its name (office-imac) is a person's, or the computer's.
     expect(log).toHaveBeenCalledWith('cable: other → 1 agents')
@@ -470,13 +471,12 @@ describe('a turn, delivered and said so', () => {
     expect(router.sendTurn('local-1', 'hello')).toEqual({ ok: true })
     expect(local.sendTurn).toHaveBeenCalledWith('local-1', 'hello')
     expect(router.lastRouted()?.agentId).toBe('local-1')
-    // Never guessed onto another machine: an id never listed goes to this computer's door.
-    router.sendTurn('ghost', 'where does this go?')
-    expect(local.sendTurn).toHaveBeenLastCalledWith('ghost', 'where does this go?')
+    // Never guessed onto any machine: an id never listed, and not this computer's, is refused (#5598).
+    expect(router.sendTurn('ghost', 'where does this go?')).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    expect(router.sendTurn('', 'nobody')).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    expect(local.sendTurn).toHaveBeenCalledTimes(1)
     expect(fleet.sendTurn).toHaveBeenCalledTimes(1)
-    // An empty id is delivered, but is not a conversation.
-    router.sendTurn('', 'nobody')
-    expect(router.lastRouted()?.agentId).toBe('ghost')
+    expect(router.lastRouted()?.agentId).toBe('local-1')
     // Words the devices delivered by the core's own delivery are told it (cableHost.ts sendTurn, #5497).
     router.spokeTo('r1')
     expect(router.lastRouted()?.agentId).toBe('r1')
@@ -531,10 +531,10 @@ describe('a turn, delivered and said so', () => {
     const local = localOf({ updateAgent }, [session('a1', 1, 'claude')])
     const router = new FleetRouter(local, fleet)
     await settled(router)
-    router.stopTurn('r1'); router.stopTurn('a1')
+    expect(router.stopTurn('r1')).toBe(true); expect(router.stopTurn('a1')).toBe(true)
     expect(fleet.stopTurn).toHaveBeenCalledWith('other', 'r1')
     expect(local.stopTurn).toHaveBeenCalledWith('a1')
-    router.answer('r1', 'q', { k: 'v' }); router.answer('a1', 'q', { k: 'v' })
+    expect(router.answer('r1', 'q', { k: 'v' })).toBe(true); expect(router.answer('a1', 'q', { k: 'v' })).toBe(true)
     expect(fleet.answer).toHaveBeenCalledWith('other', 'r1', 'q', { k: 'v' })
     expect(local.answer).toHaveBeenCalledWith('a1', 'q', { k: 'v' })
     router.updateAgent('r1', 'opus', 'high'); router.updateAgent('a1', 'sonnet')
@@ -542,6 +542,61 @@ describe('a turn, delivered and said so', () => {
     expect(updateAgent).toHaveBeenCalledWith('a1', 'sonnet', undefined)
     // A daemon with no model switch: nothing happens.
     new FleetRouter(localOf()).updateAgent('a1', 'opus')
+  })
+
+  // #5598: the dial's host routed by a router with no lane when the fleet failed, and an agent of B's read as this
+  // computer's: its words went to this computer's core, which dropped them, and the dial was told they were sent.
+  it('refuses an agent it cannot place, or whose machine it has no lane to, and never touches this computer', async () => {
+    const log = vi.fn()
+    const local = localOf({ log, answerReviewed: vi.fn(async () => true), updateAgent: vi.fn(), listModels: vi.fn(async () => []) },
+      [session('a1', 1, 'claude')])
+    const router = new FleetRouter(local)
+    // r9's machine is known only from a card it sent; ghost's not at all.
+    router.noteAgent('other', 'r9')
+    const reviewed: ReviewedAnswer = { agentId: 'r9', requestId: 'q', questions: [], answers: {}, selections: {} }
+    for (const id of ['ghost', 'r9']) {
+      expect(router.isLocalAgent(id)).toBe(false)
+      expect(router.sendTurn(id, 'hi')).toEqual({ ok: false, machine: id === 'r9' ? 'other' : '', reason: TURN_NO_ROUTE })
+      expect(router.stopTurn(id)).toBe(false)
+      expect(router.answer(id, 'q', { k: 'v' })).toBe(false)
+      expect(await router.answerReviewed({ ...reviewed, agentId: id }))
+        .toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
+      router.updateAgent(id, 'opus')
+      expect(await router.recentSummaries(id)).toEqual([])
+      expect(await router.recentAsks(id)).toEqual([])
+      expect(await router.listModels(id)).toEqual([])
+      expect(router.canSpeakQuestion(id)).toBe(false)
+    }
+    for (const door of ['sendTurn', 'stopTurn', 'answer', 'answerReviewed', 'updateAgent', 'recent', 'recentAsks', 'listModels'] as const) {
+      expect(local[door], door).not.toHaveBeenCalled()
+    }
+    expect(router.lastRouted()).toBeUndefined()
+    // One line a refusal, by its kind: never the words, nor more of an id than its first 8.
+    expect(log.mock.calls.map(([line]) => line)).toEqual(['ghost', 'r9'].flatMap((id) => {
+      const why = id === 'r9' ? 'no lane' : 'no machine'
+      return ['turn', 'stop', 'answer', 'answer'].map((what) => `cable: refused a ${what} for ${id} — ${why}`)
+    }))
+    // This computer's own agent, before any list has named it, still goes to its door.
+    expect(router.isLocalAgent('a1')).toBe(true)
+    expect(router.sendTurn('a1', 'hello')).toEqual({ ok: true })
+    expect(router.stopTurn('a1')).toBe(true)
+    expect(local.sendTurn).toHaveBeenCalledWith('a1', 'hello')
+    expect(local.stopTurn).toHaveBeenCalledWith('a1')
+  })
+
+  it('refuses an agent no list placed even with a lane, asking no machine', async () => {
+    const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
+    const local = localOf({}, [session('fresh', 1, 'claude')])
+    const router = new FleetRouter(local, fleet)
+    // Started here a moment ago, before any list: this computer's sessions hold it, so it is this computer's.
+    expect(router.isLocalAgent('fresh')).toBe(true)
+    await settled(router)
+    expect(router.sendTurn('ghost', 'hi')).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    expect(router.stopTurn('ghost')).toBe(false)
+    expect(router.answer('ghost', 'q', { k: 'v' })).toBe(false)
+    expect(await router.answerReviewed({ agentId: 'ghost', requestId: 'q', questions: [], answers: {}, selections: {} }))
+      .toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
+    for (const call of [fleet.sendTurn, fleet.stopTurn, fleet.answer, local.sendTurn, local.stopTurn, local.answer]) expect(call).not.toHaveBeenCalled()
   })
 
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
@@ -579,7 +634,7 @@ describe('a turn, delivered and said so', () => {
     expect(await router.recentAsks('a1')).toEqual(['what next?'])
     expect(await router.listModels('r1')).toEqual(['m1'])
     expect(await router.listModels('a1')).toEqual(['opus'])
-    expect(await new FleetRouter(localOf()).listModels('a1')).toEqual([])
+    expect(await new FleetRouter(localOf({}, [session('a1', 1)])).listModels('a1')).toEqual([])
   })
 
   describe('a key in a stored turn', () => {
@@ -741,7 +796,8 @@ describe('an answer reviewed on a device', () => {
     expect(await router.answerReviewed(answer)).toEqual({ ok: true })
     answerReviewed.mockResolvedValue(false)
     expect(await router.answerReviewed(answer)).toEqual({ ok: false, error: 'Could not confirm the answer. Check the terminal.' })
-    expect(await new FleetRouter(localOf()).answerReviewed(answer)).toEqual({ ok: false, error: 'Update Harness to answer this question.' })
+    expect(await new FleetRouter(localOf({}, [session('a1', 1)])).answerReviewed(answer))
+      .toEqual({ ok: false, error: 'Update Harness to answer this question.', unsent: true })
   })
 
   it('takes spoken free text only for a known local agent that can confirm it', async () => {
@@ -758,7 +814,7 @@ describe('an answer reviewed on a device', () => {
     expect(unconfirmed.canSpeakQuestion('a1')).toBe(false)
     const spoken = { ...answer, freeTextKeys: ['scope'] }
     expect(await router.answerReviewed(spoken)).toEqual({ ok: true })
-    expect(await router.answerReviewed({ ...spoken, agentId: 'r1' })).toEqual({ ok: false, error: 'Use the terminal to type this answer.' })
+    expect(await router.answerReviewed({ ...spoken, agentId: 'r1' })).toEqual({ ok: false, error: 'Use the terminal to type this answer.', unsent: true })
     expect(await router.answerReviewed({ ...answer, freeTextKeys: [] })).toEqual({ ok: true })
   })
 
@@ -774,15 +830,16 @@ describe('an answer reviewed on a device', () => {
     expect(await router.answerReviewed(remote)).toEqual({ ok: true, pending: true })
     expect(fleet.answerReviewed).toHaveBeenCalledWith('other', remote)
     fleet.reachable = () => ({ ok: false, at: Date.now() })
-    expect(await router.answerReviewed(remote)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.' })
+    expect(await router.answerReviewed(remote)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
     fleet.reachable = () => ({ ok: true, at: Date.now() })
     const multi = { ...remote, questions: [{ ...remote.questions[0], multi: true }] }
-    expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV, UTF-8'] } })).toEqual({ ok: false, error: 'Use the terminal for this multi-select answer.' })
+    expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV, UTF-8'] } }))
+      .toEqual({ ok: false, error: 'Use the terminal for this multi-select answer.', unsent: true })
     expect(await router.answerReviewed({ ...multi, selections: {} })).toEqual({ ok: true, pending: true })
     expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV'] } })).toEqual({ ok: true, pending: true })
     // No fleet at all: a remote agent heard from cannot be answered.
     const alone = new FleetRouter(localOf())
     alone.noteAgent('other', 'r1')
-    expect(await alone.answerReviewed(remote)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.' })
+    expect(await alone.answerReviewed(remote)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
   })
 })
