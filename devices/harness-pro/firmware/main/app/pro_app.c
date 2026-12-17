@@ -1083,7 +1083,7 @@ void pro_app_field_measures(field_measures_t *out)
 }
 
 // The rest due (pod_glue.h): the rest screen, counted each time it comes up, or the Needs you card that waits, drawn in
-// its place as the tap on the clock draws it (#5553). The caller holds the lock. False: no rest screen, as it was up
+// its place as a row that takes the screen is (#5553). The caller holds the lock. False: no rest screen, as it was up
 // already, a card shows, or Talk or the update keeps it away.
 static bool rest_begin(void)
 {

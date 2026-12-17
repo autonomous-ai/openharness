@@ -386,8 +386,9 @@ static bool need_screen(const char *screen)
 }
 
 // rest:need | rest:need:aside: the rest due over fw's room with the Needs you rows waiting (Diego, 2026-12-17, #5553):
-// not the clock but the first waiting card, billing-migrate, opened as pod_ui_rest_begin opens it (this tool does not
-// link the glue): one in Notices, or (:aside) set aside by the swipe up from the bottom, the rest due 10 min later.
+// not the clock but the first waiting card, billing-migrate, opened by the take with the clock up as
+// pod_ui_rest_begin's is (this tool does not link the glue): one in Notices, or (:aside) set aside by the swipe up from
+// the bottom, the rest due 10 min later.
 static bool rest_need_screen(const char *screen)
 {
     const bool aside = !strcmp(screen, "rest:need:aside");
@@ -397,8 +398,9 @@ static bool rest_need_screen(const char *screen)
         if (!pod_card_open(&M, &N.card, "n1", T0, &r)) return false;
         pod_card_close(&M, &N.card, T0, &r);   // the swipe up from the bottom (pod_glue.c card_lift)
     }
-    int first;
-    return ht_needs_waiting(&M.needs, &first) && pod_card_open(&M, &N.card, M.needs.row[first].id, T0, &r);
+    ht_needs_guard_t guard = pod_card_guard(&M, false, false, false, false, 0, T0);
+    guard.rest = true;   // pod_glue.c needs_guard
+    return pod_card_take(&M, &N.card, &guard, T0, &r);
 }
 
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).

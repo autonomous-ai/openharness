@@ -1251,26 +1251,16 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
-// The first Needs you card that waits, opened as the band's tap opens it: by the person, so with no dead time. False:
-// none waits.
-static bool card_first_waiting(pod_ui_t *u, uint32_t now_ms)
-{
-    int first;
-    if (!ht_needs_waiting(&u->model.needs, &first)) return false;
-    card_open(u, u->model.needs.row[first].id, now_ms);
-    return true;
-}
-
-// A Needs you that waits is always shown, never the clock (Diego, 2026-12-17, #5553): its card comes up in the clock's
-// place, opened as the tap on the clock would open it. The tap's open, not one by itself with its 0.7 s with no touch:
-// the rest comes only after 10 min with no touch, or at the unlock on a dark glass, so no finger is on its way to the
-// screen under it.
+// A Needs you that waits is always shown, never the clock (Diego, 2026-12-17, #5553): the clock comes up, and the take
+// that replaces it with a waiting card (pod_ui_needs_take, at every frame and tick) runs at once. Nobody asked for that
+// card, so it comes as a row that takes the screen does: after a touch under 2 s old, and with its first 0.7 s taking
+// no touch, as a tap aimed at the clock or the screen under it would land on its buttons.
 void pod_ui_rest_begin(pod_ui_t *u, uint32_t now_ms)
 {
     if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
-    if (card_first_waiting(u, now_ms)) return;
     u->rest = true;
     u->dirty = true;
+    (void)pod_ui_needs_take(u, now_ms);
 }
 
 void pod_ui_rest_end(pod_ui_t *u)
@@ -1281,12 +1271,13 @@ void pod_ui_rest_end(pod_ui_t *u)
 }
 
 // A Needs you card that waits is what the person finds, as the band's tap opens it: never hidden behind the clock
-// (Diego, 2026-12-16, #5553). None: the screen under the clock.
+// (Diego, 2026-12-16, #5553). The person asked for it, so it takes a touch at once. None: the screen under the clock.
 void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
 {
     if (!u->rest) return;
     pod_ui_rest_end(u);
-    (void)card_first_waiting(u, now_ms);
+    int first;
+    if (ht_needs_waiting(&u->model.needs, &first)) card_open(u, u->model.needs.row[first].id, now_ms);
 }
 
 bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }
