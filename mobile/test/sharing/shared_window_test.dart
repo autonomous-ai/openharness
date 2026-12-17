@@ -218,7 +218,10 @@ void main() {
     });
   });
 
-  test('a computer that does not answer in 30 s: owner away there, asked again on its wait', () {
+  // Its open may still run there (a slow list of shares, then its relay's 15 s for the owner), and a
+  // computer carries one window a connection (remoteWindows.ts): asked again on the same connection
+  // it answers BUSY, and the phone passed it over, to noComputer and no timer.
+  test('a computer that does not answer in 30 s: owner away there, asked again on a fresh connection to it', () {
     fakeAsync((async) {
       final shared = window();
       unawaited(shared.open());
@@ -232,11 +235,24 @@ void main() {
       expect(dial.dialled, ['m1']);
 
       async.elapse(const Duration(seconds: 1));
+      expect(m1.forcedRedials, 1);
+      expect(m1.payloadsOf(sharedWindowOpen), hasLength(1));
+      m1.up();
       expect(m1.payloadsOf(sharedWindowOpen), hasLength(2));
       m1.answer(readOnly: false);
       async.flushMicrotasks();
       expect(shared.status, SharedWindowStatus.live);
       expect(dial.dialled, ['m1']);
+
+      // The same from a pocket: back in front, a fresh connection asks.
+      m1.lose();
+      m1.up();
+      async.elapse(SharedWindow.openTimeout);
+      expect(shared.status, SharedWindowStatus.ownerAway);
+      shared.pause();
+      shared.resume();
+      expect(m1.forcedRedials, 2);
+      expect(m1.payloadsOf(sharedWindowOpen), hasLength(3));
     });
   });
 
