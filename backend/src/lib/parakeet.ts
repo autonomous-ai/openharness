@@ -1,5 +1,5 @@
 // NVIDIA's hosted Parakeet: the voice route's fallback when Deepgram answers a heard dial clip with no words (#5574).
-// One gRPC Recognize call per clip, paid on NVIDIA_API_KEY. It never logs (the route writes the fallback line), never
+// One gRPC call per clip, paid on NVIDIA_API_KEY: Recognize or StreamingRecognize, as the model's row says. It never logs (the route writes the fallback line), never
 // throws, and its result never carries the key or an error's words: only the gRPC status name, or a fixed one for a
 // failure before the call (AUDIO, CLIENT) or in reading its answer (RESPONSE).
 
@@ -12,29 +12,43 @@ export const PARAKEET_ADDRESS = 'grpc.nvcf.nvidia.com:443'
 export const PARAKEET_DEADLINE_MS = 5_000
 /** A fallback is rare and comes after long quiet, and a NAT may drop an idle connection well before grpc-js's 30 min. */
 const PARAKEET_IDLE_MS = 5 * 60_000
+/** A streamed clip goes up in messages of at most this many bytes: a 60 s clip at 16 kHz is about 60 of them. */
+const PARAKEET_CHUNK_BYTES = 32 * 1024
+
+/** Each hosted function serves only one of Riva's two calls. */
+export type ParakeetCall = 'streaming' | 'unary'
 
 /**
- * One row per hosted model, with the Riva `language_code` it takes for each dial language it serves:
+ * One row per hosted model, with the call it serves and the Riva `language_code` it takes for each dial language:
  * - parakeet-ctc-0.6b-vi: https://build.nvidia.com/nvidia/parakeet-ctc-0_6b-vi/api
  * - parakeet-tdt-0.6b: https://build.nvidia.com/nvidia/parakeet-tdt-0_6b/api
- * The function ids and codes were read from those pages, not from a call. A wrong id shows `status=NOT_FOUND` on the
- * route's fallback line, and a refused code `INVALID_ARGUMENT`. Japanese has no hosted model, so no row.
+ * The calls and codes are from real calls on 12-17 (#5574): the vi function answers unary Recognize with
+ * INVALID_ARGUMENT for every code and serves only StreamingRecognize, with `vi-VN` (`vi` is refused). The European
+ * function serves only unary Recognize and refuses `en-US` (INVALID_ARGUMENT, or no answer), while `en` works; de, fr,
+ * es and it work short or with a region, so all take the short code. A wrong id shows `status=NOT_FOUND` on the route's
+ * fallback line, and a refused code `INVALID_ARGUMENT`. Japanese has no hosted model, so no row.
  */
-export const PARAKEET_MODELS: ReadonlyArray<{ model: string; functionId: string; languageCodes: Readonly<Record<string, string>> }> = [
-  { model: 'parakeet-ctc-0.6b-vi', functionId: 'f3dff2bb-99f9-403d-a5f1-f574a757deb0', languageCodes: { vi: 'vi-VN' } },
+export const PARAKEET_MODELS: ReadonlyArray<{
+  model: string
+  functionId: string
+  call: ParakeetCall
+  languageCodes: Readonly<Record<string, string>>
+}> = [
+  { model: 'parakeet-ctc-0.6b-vi', functionId: 'f3dff2bb-99f9-403d-a5f1-f574a757deb0', call: 'streaming', languageCodes: { vi: 'vi-VN' } },
   {
     model: 'parakeet-tdt-0.6b',
     functionId: '2b940e91-a70e-4483-a958-d50408b96589',
-    languageCodes: { en: 'en-US', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT' },
+    call: 'unary',
+    languageCodes: { en: 'en', de: 'de', fr: 'fr', es: 'es', it: 'it' },
   },
 ]
 
-export interface ParakeetRoute { model: string; functionId: string; languageCode: string }
+export interface ParakeetRoute { model: string; functionId: string; languageCode: string; call: ParakeetCall }
 
 /** The model that serves the dial's `lang`. Own keys only, so a `lang` such as `constructor` finds no row. */
 export function parakeetModel(lang: string): ParakeetRoute | undefined {
-  for (const { model, functionId, languageCodes } of PARAKEET_MODELS) {
-    if (Object.hasOwn(languageCodes, lang)) return { model, functionId, languageCode: languageCodes[lang]! }
+  for (const { model, functionId, call, languageCodes } of PARAKEET_MODELS) {
+    if (Object.hasOwn(languageCodes, lang)) return { model, functionId, languageCode: languageCodes[lang]!, call }
   }
   return undefined
 }
@@ -53,18 +67,29 @@ export type ParakeetOutcome = 'text' | 'empty' | 'timeout' | 'failed'
 export interface ParakeetResult { transcript: string; outcome: ParakeetOutcome; ms: number; status?: string }
 export type ParakeetTranscriber = (audio: Buffer, lang: string) => Promise<ParakeetResult>
 
-interface RecognizeResponse { results: Array<{ alternatives: Array<{ transcript: string }> }> }
-type Recognize = (
-  request: unknown,
-  metadata: grpc.Metadata,
-  options: grpc.CallOptions,
-  done: (error: grpc.ServiceError | null, response?: RecognizeResponse) => void,
-) => void
+type Result = { alternatives: Array<{ transcript: string }> }
+interface RecognizeResponse { results: Result[] }
+interface StreamingRecognizeResponse { results: Array<Result & { is_final: boolean }> }
+interface RivaClient {
+  Recognize(
+    request: unknown,
+    metadata: grpc.Metadata,
+    options: grpc.CallOptions,
+    done: (error: grpc.ServiceError | null, response?: RecognizeResponse) => void,
+  ): void
+  StreamingRecognize(metadata: grpc.Metadata, options: grpc.CallOptions): grpc.ClientDuplexStream<unknown, StreamingRecognizeResponse>
+}
 
 /** Every result's first alternative, trimmed, the empty ones dropped: a long clip comes back as one result per pause. */
-function words(response: RecognizeResponse): string {
-  return response.results.map((result) => result.alternatives[0]?.transcript.trim() ?? '').filter(Boolean).join(' ')
+function words(results: Result[]): string {
+  return results.map((result) => result.alternatives[0]?.transcript.trim() ?? '').filter(Boolean).join(' ')
 }
+
+function answered(transcript: string, ms: number): ParakeetResult {
+  return transcript ? { transcript, outcome: 'text', ms } : { transcript: '', outcome: 'empty', ms }
+}
+
+const unreadable = (ms: number): ParakeetResult => ({ transcript: '', outcome: 'failed', ms, status: 'RESPONSE' })
 
 /** Only the status name: an error's details can echo the request, the key included. */
 function failure(error: grpc.ServiceError, ms: number): ParakeetResult {
@@ -76,7 +101,7 @@ function failure(error: grpc.ServiceError, ms: number): ParakeetResult {
 export function createParakeet(target: { address: string; credentials: () => grpc.ChannelCredentials; deadlineMs: number }): ParakeetTranscriber {
   // The client, its credentials included, is made on the first call that sends and reused after: one channel per
   // backend process, and nothing of it made at import, where a throw would stop the voice routes from loading.
-  let recognize: Recognize | undefined
+  let client: RivaClient | undefined
   return async (audio, lang) => {
     const route = parakeetModel(lang)
     const key = nvidiaKey()
@@ -87,34 +112,64 @@ export function createParakeet(target: { address: string; credentials: () => grp
     const ms = () => Math.round(performance.now() - started)
     return new Promise<ParakeetResult>((resolve) => {
       try {
-        if (!recognize) {
-          const client = new (loadRivaAsr())(target.address, target.credentials(), { 'grpc.client_idle_timeout_ms': PARAKEET_IDLE_MS })
-          recognize = (client.Recognize as Recognize).bind(client)
-        }
+        client ??= new (loadRivaAsr())(target.address, target.credentials(), {
+          'grpc.client_idle_timeout_ms': PARAKEET_IDLE_MS,
+        }) as unknown as RivaClient
         const metadata = new grpc.Metadata()
         metadata.set('function-id', route.functionId)
         metadata.set('authorization', `Bearer ${key}`)
-        const request = {
-          config: {
-            encoding: 'LINEAR_PCM',
-            sample_rate_hertz: wav.sampleRate,
-            language_code: route.languageCode,
-            max_alternatives: 1,
-            enable_automatic_punctuation: true,
-            audio_channel_count: 1,
-          },
-          audio: wav.pcm,
+        const options = { deadline: Date.now() + target.deadlineMs }
+        const config = {
+          encoding: 'LINEAR_PCM',
+          sample_rate_hertz: wav.sampleRate,
+          language_code: route.languageCode,
+          max_alternatives: 1,
+          enable_automatic_punctuation: true,
+          audio_channel_count: 1,
         }
-        recognize(request, metadata, { deadline: Date.now() + target.deadlineMs }, (error, response) => {
-          // Called on its own tick, so a throw here would be uncaught: it would end the process, not this call.
+        if (route.call === 'unary') {
+          client.Recognize({ config, audio: wav.pcm }, metadata, options, (error, response) => {
+            // Called on its own tick, so a throw here would be uncaught: it would end the process, not this call.
+            try {
+              if (error) return resolve(failure(error, ms()))
+              resolve(answered(response ? words(response.results) : '', ms()))
+            } catch {
+              resolve(unreadable(ms()))
+            }
+          })
+          return
+        }
+        // The same config and deadline as unary; interim results off, so only final ones are sent, and the end of
+        // the stream is the whole answer.
+        const call = client.StreamingRecognize(metadata, options)
+        const finals: Result[] = []
+        let settled = false
+        const settle = (result: ParakeetResult) => {
+          if (settled) return
+          settled = true
+          resolve(result)
+        }
+        // Its handlers run on grpc-js's ticks, so a throw there would be uncaught. One that cannot read the answer
+        // cancels the call, which would otherwise run on to its deadline.
+        const guarded = <A extends unknown[]>(read: (...args: A) => void) => (...args: A) => {
           try {
-            if (error) return resolve(failure(error, ms()))
-            const transcript = response ? words(response) : ''
-            resolve(transcript ? { transcript, outcome: 'text', ms: ms() } : { transcript: '', outcome: 'empty', ms: ms() })
+            read(...args)
           } catch {
-            resolve({ transcript: '', outcome: 'failed', ms: ms(), status: 'RESPONSE' })
+            settle(unreadable(ms()))
+            call.cancel()
           }
-        })
+        }
+        call.on('data', guarded((response: StreamingRecognizeResponse) => {
+          finals.push(...response.results.filter((result) => result.is_final))
+        }))
+        call.on('end', guarded(() => settle(answered(words(finals), ms()))))
+        // Every failure, the deadline and a cancel included, ends here; grpc-js has then closed the call.
+        call.on('error', (error: grpc.ServiceError) => settle(failure(error, ms())))
+        call.write({ streaming_config: { config, interim_results: false } })
+        for (let at = 0; at < wav.pcm.length; at += PARAKEET_CHUNK_BYTES) {
+          call.write({ audio_content: wav.pcm.subarray(at, at + PARAKEET_CHUNK_BYTES) })
+        }
+        call.end()
       } catch {
         // A client that cannot be made (protos missing from the build, no TLS, a bad target) or a key grpc-js will not
         // send is a failed fallback, not a 500. A fixed status: grpc-js's message for a bad header quotes the key.

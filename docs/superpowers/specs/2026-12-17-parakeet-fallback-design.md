@@ -40,14 +40,18 @@ Decisions so far, on #5574:
 
 - **The hosted API.** NVIDIA's build.nvidia.com API runs under its API Trial Service Terms. Diego takes them: the Pro
   is in trial use and Parakeet is only the fallback.
-- **The call.** It is gRPC only: `riva.asr.RivaSpeechRecognition/Recognize` at `grpc.nvcf.nvidia.com:443`.
+- **The call.** It is gRPC only, at `grpc.nvcf.nvidia.com:443`. Each function serves one call (the real calls of 12-17):
+  the vi function only `riva.asr.RivaSpeechRecognition/StreamingRecognize` (unary `Recognize` is `INVALID_ARGUMENT`),
+  the European one only unary `Recognize`. The row names its call.
   - TLS, with metadata `function-id` and `authorization: Bearer <NVIDIA_API_KEY>`.
   - `RecognitionConfig`: `encoding=LINEAR_PCM`, `sample_rate_hertz` from the WAV header, `language_code` from the table's row,
     `max_alternatives=1`, `enable_automatic_punctuation=true`, `audio_channel_count=1`.
-  - The audio is the WAV's PCM data.
+  - The audio is the WAV's PCM data. Streaming sends `streaming_config` (that config, `interim_results=false`) first,
+    then the PCM in messages of at most 32 KB, and joins the final results as unary joins its results.
   - Each model's function id is in the table, as NVIDIA's API pages show it. NVIDIA can change
     it, so it lives in the table, and a `NOT_FOUND` status is logged as such.
-  - The call has not been run, because no one on the tab holds the key. The first real call is the proof.
+  - The first shipped table, with codes and calls from NVIDIA's pages, failed on the real calls of 12-17: vi needs
+    streaming, and the European function refuses `en-US` but takes `en`. The table below is from those calls.
 - **Rule 9.** TypeScript only. The client is `@grpc/grpc-js` with `@grpc/proto-loader` (the leader's pick 1), and
   NVIDIA's MIT proto files are vendored under `backend/src/lib/riva/`: `riva_asr.proto`, `riva_audio.proto`,
   `riva_common.proto` from `nvidia-riva/common`, with their license.
@@ -82,19 +86,19 @@ Decisions so far, on #5574:
 - **`lib/parakeet.ts`** (new): `PARAKEET_MODELS`, the table, one row per hosted model (decided: comment 7795004776),
   each with its function id and a `language_code` per dial language:
 
-  | Model (hosted) | Function id | Languages → `language_code` | Source |
-  |---|---|---|---|
-  | `parakeet-ctc-0.6b-vi` | `f3dff2bb-99f9-403d-a5f1-f574a757deb0` | vi → `vi-VN` | build.nvidia.com/nvidia/parakeet-ctc-0_6b-vi/api |
-  | `parakeet-tdt-0.6b` (25 European languages) | `2b940e91-a70e-4483-a958-d50408b96589` | en → `en-US`, de → `de-DE`, fr → `fr-FR`, es → `es-ES`, it → `it-IT` | build.nvidia.com/nvidia/parakeet-tdt-0_6b/api |
+  | Model (hosted) | Function id | Call | Languages → `language_code` | Source |
+  |---|---|---|---|---|
+  | `parakeet-ctc-0.6b-vi` | `f3dff2bb-99f9-403d-a5f1-f574a757deb0` | streaming | vi → `vi-VN` (`vi` is refused) | build.nvidia.com/nvidia/parakeet-ctc-0_6b-vi/api |
+  | `parakeet-tdt-0.6b` (25 European languages) | `2b940e91-a70e-4483-a958-d50408b96589` | unary | en → `en`, de → `de`, fr → `fr`, es → `es`, it → `it` (short codes; `en-US` is refused) | build.nvidia.com/nvidia/parakeet-tdt-0_6b/api |
 
   - **ja:** no hosted Parakeet function was found (the Japanese model is on Hugging Face only), so it gets no row: no
     call, and "Didn't catch that".
-  - **Verification:** the ids and codes were read from NVIDIA's API pages through a search, not from a call. The first
-    real fallback of each row proves them. A wrong id logs `status=NOT_FOUND`, and a refused code logs
+  - **Verification:** the ids were read from NVIDIA's API pages; the calls and codes are from the real calls of 12-17
+    (#5574). A wrong id logs `status=NOT_FOUND`, and a refused code logs
     `status=INVALID_ARGUMENT`, on the fallback line.
   - `parakeetFallback(lang)`: whether a row exists and a key is set.
-  - `transcribeWithParakeet(audio: Buffer, lang)`: reads the WAV's rate and its PCM data, then makes one `Recognize`
-    call with a 5 s deadline. It returns `{ transcript, outcome, ms, status? }`.
+  - `transcribeWithParakeet(audio: Buffer, lang)`: reads the WAV's rate and its PCM data, then makes one call, the
+    row's `Recognize` or `StreamingRecognize`, with a 5 s deadline. It returns `{ transcript, outcome, ms, status? }`.
     - `outcome` is `text`, `empty`, `timeout` or `failed`. `status` is the gRPC status name, for example `NOT_FOUND`
       or `UNAUTHENTICATED`, or a fixed name for a failure outside the call, never an error's message: `AUDIO` (a WAV
       with no whole 16-bit mono sample), `CLIENT` (the client, its credentials or its metadata could not be made, for
@@ -159,7 +163,8 @@ Decisions so far, on #5574:
   - no `fallback` goes to Deepgram;
   - the success answer carries `fallback` true for vi and for en (a non-vi row) with a key, false for ja and with no
     key;
-  - `fallback=1` with en calls the European model's function id with `en-US` (the non-vi row, red then green);
+  - `fallback=1` with en calls the European model (the non-vi row, red then green); `lib/parakeet.test.ts` pins its
+    unary call with `en`, and vi's streaming call with `vi-VN`;
   - a Parakeet failure or timeout goes on to Deepgram, whose words answer; an empty Parakeet answer does not;
   - the quota is committed.
 - **CLI, `voiceSegments.spec`:**
