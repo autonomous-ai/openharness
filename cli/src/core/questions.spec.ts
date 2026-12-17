@@ -486,6 +486,24 @@ describe('questions', () => {
     expect(asking.openQuestionFrames()).toEqual([])
     expect(asking.monitorActivity('s7')).toBe('idle')
   })
+
+  // The recaps hold back a turn's "done" while a question waits in its session (lib/agentNotifications.ts): told the
+  // hand-over, they hold it back for the session's first turn while the moved dialog still waits (#5650, review m2).
+  it('tells the recaps the hand-over: the question is answered under the agent id and asked under the session, once', () => {
+    const bound = { agentId: 'a7', sessionId: 's7', engine: 'claude' } as RegisteredSession
+    const { asking } = setup({
+      resolve: (id) => id === 'a7' || id === 's7' ? bound : agents.get(id),
+      agentIdFor: (id) => id === 's7' ? 'a7' : agents.get(id)?.agentId ?? id,
+    })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const heard = vi.fn()
+    asking.hearQuestions(heard)
+    const watcher = given(asking.questionWatcher)
+    watcher.onDialog!('a7', 'd7', 'trust')
+    watcher.onRekey!('a7', 's7')
+    watcher.onRekey!('a7', 's7')
+    expect(heard.mock.calls).toEqual([['asked', 'a7', 'd7'], ['answered', 'a7', 'd7'], ['asked', 's7', 'd7']])
+  })
 })
 
 describe('question_response', () => {
