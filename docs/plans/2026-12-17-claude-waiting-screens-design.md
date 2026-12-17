@@ -94,7 +94,7 @@ wait". It is the one list. A screen is added there with its reader in the same c
 | Managed settings | `org_settings` | `Approve org settings?` | from source |
 | Held message from another session | `held_message` | `Deliver a held message?` | 2.1.351 |
 | MCP elicitation, form and URL | `mcp_input` | `Answer an MCP server` | 2.1.351 |
-| Costly resume | `resume` | `Resume this session?` | from source |
+| Costly resume | `resume` | `Resume this conversation?` | from source |
 | Usage credits, model consent (`<model> now runs on usage credits. Switch models?`) | `credits` | `Use usage credits?` | from source |
 | Trial ended (`Add funds to continue with usage credits`) | question | — | from source |
 | Stale reset ("Your usage limit has reset") | `limit_reset` only if the binary shows a second line of its own; otherwise Found, not done (the hook rings it outside a pane) | `Continue after reset` | from source |

@@ -55,7 +55,7 @@ sandbox network notice stops ringing, and every `agent_needs_input` outside a pa
     - `org_settings`: `Approve org settings?`
     - `held_message`: `Deliver a held message?`
     - `mcp_input`: `Answer an MCP server`
-    - `resume`: `Resume this session?`
+    - `resume`: `Resume this conversation?`
     - `credits`: `Use usage credits?`
     - `limit_reset`: `Continue after reset` (only with Task 0's line)
     - `auto_mode`: `Stay in auto mode?`
@@ -266,7 +266,7 @@ Every list below that names `limit_reset` names it only if Task 0 found its line
     | `org_settings_open` | `${name} is asking you to approve your organization's settings. Answer it in its terminal, then send the message again.` |
     | `held_message_open` | `${name} is asking whether to deliver a message from another session. Answer it in its terminal, then send the message again.` |
     | `mcp_input_open` | `${name} has an MCP server asking for your input. Answer it in its terminal, then send the message again.` |
-    | `resume_open` | `${name} is asking whether to resume this session. Answer it in its terminal, then send the message again.` |
+    | `resume_open` | `${name} is asking whether to resume this conversation. Answer it in its terminal, then send the message again.` |
     | `credits_open` | `${name} is asking whether to use usage credits. Answer it in its terminal, then send the message again.` |
     | `limit_reset_open` (only with Task 0's line) | `${name} is asking whether to continue now that its usage limit has reset. Answer it in its terminal, then send the message again.` |
     | `auto_mode_open` | `${name} is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.` |

@@ -16,7 +16,7 @@ export const DIALOG_LINES: KnownLines<PersonDialog> = {
   org_settings: 'Approve org settings?',
   held_message: 'Deliver a held message?',
   mcp_input: 'Answer an MCP server',
-  resume: 'Resume this session?',
+  resume: 'Resume this conversation?',
   credits: 'Use usage credits?',
   auto_mode: 'Stay in auto mode?',
   renderer: 'Try fullscreen?',

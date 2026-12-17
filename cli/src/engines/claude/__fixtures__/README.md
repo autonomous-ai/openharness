@@ -24,7 +24,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Managed settings | `org_settings` | `Approve org settings?` | `org-settings-2.1.351-from-source.txt` |
 | Held message from another session | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
 | MCP elicitation, form and URL | `mcp_input` | `Answer an MCP server` | `mcp-elicitation-form-2.1.351-*`, `mcp-elicitation-url-2.1.351-*` |
-| Costly resume (`Continue this conversation?`) | `resume` | `Resume this session?` | `resume-2.1.351-from-source.txt` |
+| Costly resume (`Continue this conversation?`) | `resume` | `Resume this conversation?` | `resume-2.1.351-from-source.txt` |
 | Usage credits (`<model> now runs on usage credits. Switch models?`) | `credits` | `Use usage credits?` | `credits-2.1.351-from-source.txt` |
 | Trial ended (`Add funds to continue with usage credits`) | question, its text the line `Your Claude Code trial has ended.` | — | `trial-ended-2.1.351-from-source.txt` |
 | Stale reset (`Your usage limit has reset`) | not read in a pane: one line of its own, a status line answered by sending a prompt; outside a pane the hook rings it (`quota_auto_resume_stale`) | — | none |
