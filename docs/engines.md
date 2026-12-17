@@ -35,9 +35,10 @@ in the tmux session environment, never in argv or a file. Needs tmux ≥ 3.2.
 
 ## Verifying a new Claude Code or Codex version
 
-Harness runs a Claude Code or Codex version past `NEWEST_VERIFIED_CLAUDE` (`cli/src/devices/claudePlugin.ts`) or
-`NEWEST_VERIFIED_CODEX` (`cli/src/devices/codexPlugin.ts`) only once every screen where it waits on the person is read.
-A verified version is that exact version: the check reads the snapshot of that version string, nothing else.
+`NEWEST_VERIFIED_CLAUDE` (`cli/src/devices/claudePlugin.ts`) and `NEWEST_VERIFIED_CODEX`
+(`cli/src/devices/codexPlugin.ts`) move to a newer Claude Code or Codex only once every screen where it waits on the
+person is read. A verified version is that exact version: the check reads the snapshot of that version string, nothing
+else.
 
 1. From `cli/`, run `npx tsx scripts/list-waiting-screens.ts <claude|codex> <version>`. It needs `git` and the
    network, on macOS or Linux. Commit `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written.
