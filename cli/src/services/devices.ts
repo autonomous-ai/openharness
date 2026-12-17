@@ -4860,7 +4860,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Committed, through the fleet's router — the dial's own dispatch — so a remote agent is reached on its
     // own machine instead of being looked for in this computer's registry.
     routeSend: async (agentId, text): Promise<SendResult> => {
-      const sent = fleet?.routeSend(agentId, text) ?? { ok: false as const, machine: '', reason: NO_AGENT_LIST }
+      const sent = await fleet?.routeSend(agentId, text) ?? { ok: false as const, machine: '', reason: NO_AGENT_LIST }
       if (sent.ok) rung((rings) => rings.acted(agentId))
       // The refused machine's name stays in the reply: the fleet's router logs that machine by its id.
       log(`[route] ⌘K → ${sid(agentId)} · bytes=${Buffer.byteLength(text, 'utf8')}`

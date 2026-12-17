@@ -100,6 +100,12 @@ const unsent = (error: string): AnswerReceipt => ({ ok: false, error, unsent: tr
 interface Lane { machineId: string; fleet: MachineFleet }
 /** What a refusal's log line calls each thing refused. */
 const REFUSED = { turn: 'a turn', stop: 'a Stop', answer: 'an answer' } as const
+/** How long a send waits on the core to say whether an agent no list placed is this computer's: a core that does not
+ *  answer by then is one that does not hold it. */
+const PLACE_WAIT_MS = 2_000
+/** [then] of [value] now, or once it resolves: only an agent the core is asked about again waits (placeLocal). */
+export const when = <T, R>(value: T | Promise<T>, then: (value: T) => R): R | Promise<R> =>
+  value instanceof Promise ? value.then(then) : then(value)
 
 /** Each other machine's agents, as last read. `asked` throttles the round; `at` ages the answer; `refusedSince` is the
  *  machine's first refusal of a list since its last good one. */
@@ -361,6 +367,20 @@ export class FleetRouter implements FleetRouting {
     return this.local.sessions().some((s) => s.agentId === agentId)
   }
 
+  /** isLocalAgent for what reaches an agent, the core asked once more for one no list placed and its copy here does not
+   *  hold: the devices read that copy at the dial's tick, so an agent created a moment ago was refused (#5598, Linux
+   *  e2e). Still fail closed: one the core does not hold, or a core that cannot be asked, is not this computer's. */
+  private placeLocal(agentId: string): boolean | Promise<boolean> {
+    const local = this.isLocalAgent(agentId)
+    const refresh = this.local.refresh
+    if (local || !agentId || this.machineOf(agentId) || !refresh) return local
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), PLACE_WAIT_MS)
+      void refresh().then(() => this.isLocalAgent(agentId), () => false)
+        .then((placed) => { clearTimeout(timer); resolve(placed) })
+    })
+  }
+
   /** The lane to another machine's agent, or undefined when it has no known machine or this router no lane: a refusal,
    *  logged by its kind when [what] names one. Asked only of an agent that is not this computer's. */
   private laneTo(agentId: string, what?: keyof typeof REFUSED): Lane | undefined {
@@ -552,8 +572,12 @@ export class FleetRouter implements FleetRouting {
    *
    * Callers that do not care may ignore the result; nothing here changes for them.
    */
-  sendTurn(agentId: string, text: string): SendResult {
-    if (!this.isLocalAgent(agentId)) {
+  sendTurn(agentId: string, text: string): SendResult | Promise<SendResult> {
+    return when(this.placeLocal(agentId), (local) => this.sendPlaced(agentId, text, local))
+  }
+
+  private sendPlaced(agentId: string, text: string, local: boolean): SendResult {
+    if (!local) {
       const machineId = this.machineOf(agentId)
       const machine = this.knownAgents.get(agentId)?.machine || machineId.slice(0, 8)
       const lane = this.laneTo(agentId, 'turn')
@@ -597,12 +621,14 @@ export class FleetRouter implements FleetRouting {
   }
 
   /** False when refused: its agent's machine is not known, has no lane, or did not answer its last request. */
-  stopTurn(agentId: string): boolean {
-    if (this.isLocalAgent(agentId)) { this.local.stopTurn(agentId); return true }
-    const lane = this.laneTo(agentId, 'stop')
-    if (!lane || this.unanswered(agentId, lane, 'stop')) return false
-    lane.fleet.stopTurn(lane.machineId, agentId)
-    return true
+  stopTurn(agentId: string): boolean | Promise<boolean> {
+    return when(this.placeLocal(agentId), (local) => {
+      if (local) { this.local.stopTurn(agentId); return true }
+      const lane = this.laneTo(agentId, 'stop')
+      if (!lane || this.unanswered(agentId, lane, 'stop')) return false
+      lane.fleet.stopTurn(lane.machineId, agentId)
+      return true
+    })
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -616,7 +642,12 @@ export class FleetRouter implements FleetRouting {
   async answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt> {
     if (answer.freeTextKeys?.length && !this.canSpeakQuestion(answer.agentId))
       return unsent('Use the terminal to type this answer.')
-    if (!this.isLocalAgent(answer.agentId)) {
+    // Placed at once when it can be: [handing] is then told before this returns, as the dial's counts expect.
+    return when(this.placeLocal(answer.agentId), (local) => this.answerPlaced(answer, local, handing))
+  }
+
+  private async answerPlaced(answer: ReviewedAnswer, local: boolean, handing?: () => void): Promise<AnswerReceipt> {
+    if (!local) {
       const lane = this.laneTo(answer.agentId, 'answer')
       if (!lane || this.unanswered(answer.agentId, lane, 'answer')) return unsent(MACHINE_UNAVAILABLE)
       const { machineId, fleet } = lane
@@ -637,12 +668,14 @@ export class FleetRouter implements FleetRouting {
   }
 
   /** False when refused, as `stopTurn`. */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
-    if (this.isLocalAgent(agentId)) { this.local.answer(agentId, requestId, answers); return true }
-    const lane = this.laneTo(agentId, 'answer')
-    if (!lane || this.unanswered(agentId, lane, 'answer')) return false
-    lane.fleet.answer(lane.machineId, agentId, requestId, answers)
-    return true
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
+    return when(this.placeLocal(agentId), (local) => {
+      if (local) { this.local.answer(agentId, requestId, answers); return true }
+      const lane = this.laneTo(agentId, 'answer')
+      if (!lane || this.unanswered(agentId, lane, 'answer')) return false
+      lane.fleet.answer(lane.machineId, agentId, requestId, answers)
+      return true
+    })
   }
 
   updateAgent(agentId: string, model?: string, effort?: string): void {
@@ -653,7 +686,7 @@ export class FleetRouter implements FleetRouting {
 
   /** The last few turns, newest first, in the shape the dial's tile draws: a headline and a body. */
   async recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>> {
-    const raw = this.isLocalAgent(agentId)
+    const raw = await this.placeLocal(agentId)
       ? await this.local.recent(agentId, 3)
       : await this.readThere(agentId, (fleet, machineId) => fleet.recentSummaries(machineId, agentId))
     // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind a dial's restore,
@@ -673,14 +706,14 @@ export class FleetRouter implements FleetRouting {
    * says where the next one belongs — off the end.
    */
   async recentAsks(agentId: string): Promise<string[]> {
-    const raw = this.isLocalAgent(agentId)
+    const raw = await this.placeLocal(agentId)
       ? await this.local.recentAsks(agentId)
       : await this.readThere(agentId, (fleet, machineId) => fleet.recentAsks(machineId, agentId))
     return raw.map((a) => (a || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
   }
 
   async listModels(agentId: string): Promise<string[]> {
-    if (!this.isLocalAgent(agentId)) return this.readThere(agentId, (fleet, id) => fleet.listModels(id, agentId))
+    if (!await this.placeLocal(agentId)) return this.readThere(agentId, (fleet, id) => fleet.listModels(id, agentId))
 
     const models = (await this.local.listModels?.(agentId)) ?? []
     return models.map((m) => m.id).filter(Boolean)

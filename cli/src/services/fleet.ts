@@ -48,17 +48,19 @@ export interface FleetRouting {
   machineOf(agentId: string): string
   knows(agentId: string): boolean
   isLocalAgent(agentId: string): boolean
-  sendTurn(agentId: string, text: string): SendResult
+  /** A Promise only when the core is asked again whose agent it is (fleetRouter.ts placeLocal), as for stopTurn and
+   *  answer. */
+  sendTurn(agentId: string, text: string): SendResult | Promise<SendResult>
   lastRouted(): RouterContinuity | undefined
   /** Plain words to [agentId] delivered outside sendTurn: who the person is talking to (the router's spokeTo). */
   spokeTo(agentId: string): void
   /** False when refused: the agent's machine is not known, or has no lane. Nothing was sent. */
-  stopTurn(agentId: string): boolean
+  stopTurn(agentId: string): boolean | Promise<boolean>
   canSpeakQuestion(agentId: string): boolean
   /** [handing]: told just before the answer is handed on, never for a refusal (fleetRouter.ts). */
   answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt>
   /** False when refused, as `stopTurn`. */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
   updateAgent(agentId: string, model?: string, effort?: string): void
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>>
   recentAsks(agentId: string): Promise<string[]>
@@ -78,7 +80,7 @@ export interface FleetRouting {
  *  the cards the other machines send, and stopping the lane to them. */
 export interface Fleet extends FleetRouting {
   routeTask(text: string): Promise<RouteAnswer>
-  routeSend(agentId: string, text: string): SendResult
+  routeSend(agentId: string, text: string): SendResult | Promise<SendResult>
   /** The other machines' cards, for the dial. Returns how to stop hearing them. */
   onEvent(listener: (event: FleetEvent) => void): () => void
   stop(): void

@@ -645,6 +645,14 @@ describe('a turn, delivered and said so', () => {
     // A core that cannot be asked holds nothing new: refused.
     refresh.mockRejectedValue(new Error('the core went away'))
     expect(await router.sendTurn('ghost', 'hi')).toMatchObject({ ok: false, reason: TURN_NO_ROUTE })
+    // Nor one that does not answer: waited on for 2 s at most.
+    vi.useFakeTimers()
+    try {
+      refresh.mockReturnValue(new Promise(() => {}))
+      const late = router.sendTurn('ghost', 'hi')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await late).toMatchObject({ ok: false, reason: TURN_NO_ROUTE })
+    } finally { vi.useRealTimers() }
   })
 
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {

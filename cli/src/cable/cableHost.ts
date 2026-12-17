@@ -26,7 +26,7 @@ import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
 import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
-import { FleetRouter } from '../services/fleetRouter.js'
+import { FleetRouter, when } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
@@ -1604,7 +1604,7 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when the router refused it: its agent's machine is not known, or has no lane (#5598). */
-  stopTurn(agentId: string): boolean {
+  stopTurn(agentId: string): boolean | Promise<boolean> {
     return !this.outside(agentId) && this.viaFleet((r) => r.stopTurn(agentId))
   }
 
@@ -1618,11 +1618,12 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when refused, as `stopTurn`. */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
     if (this.outside(agentId)) return false
-    const sent = this.viaFleet((r) => r.answer(agentId, requestId, answers))
-    if (sent) this.answered(agentId, requestId)
-    return sent
+    return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
+      if (sent) this.answered(agentId, requestId)
+      return sent
+    })
   }
 
   /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the

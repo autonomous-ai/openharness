@@ -566,13 +566,13 @@ export interface CableHost {
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
   /** False when refused: nothing was sent, and the dial is told. */
-  stopTurn(agentId: string): boolean
+  stopTurn(agentId: string): boolean | Promise<boolean>
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
    * and travels verbatim, but for half an emoji the dial read as '?', put back — re-deriving it, or keying it by the
    * requestId, is how a rename at either end becomes an answer nobody gave.
    */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
   answerReviewed?(answer: ReviewedAnswer): Promise<AnswerReceipt>
   canSpeakQuestion?(agentId: string): boolean
   /** What the dial may do with an agent of the machine list, as letters of s v f a; undefined (an older host, a
@@ -2385,7 +2385,7 @@ export class CableSession {
           await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
-        if (!this.host.stopTurn(agentId)) await this.notAnswered(agentId)
+        if (!await this.host.stopTurn(agentId)) await this.notAnswered(agentId)
         return
       }
       case 'draft.command': {
@@ -2451,7 +2451,7 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
           if (!asked) { await this.toast({ kind: 'answer_here' }); return }
-          if (!this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
+          if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
       }
