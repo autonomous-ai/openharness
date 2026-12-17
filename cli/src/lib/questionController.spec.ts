@@ -1454,4 +1454,14 @@ describe('a dialog that counts down to an automatic block (#5599)', () => {
     const warned = (words: string) => id(edited(wide, COMMAND, `${COMMAND} ⚠ ${words}\n`))
     expect(warned('this deletes\n the folder')).not.toBe(warned('this deletes\n the home folder'))
   })
+
+  // A heredoc or a commit message can start a command's line with `⚠` and hold a clock: only the clock may go.
+  it('keeps every word of a command line that starts with a warning and holds a clock', () => {
+    const run = (lines: string) => id(edited(wide, COMMAND, lines))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n'))
+    expect(run(' ⚠ deploy in 1:30\n')).not.toBe(run(' ⚠ release in 1:30\n'))
+    expect(run(' ⚠ backup at 10:30:00\n')).not.toBe(run(' ⚠ backup at 11:30:00\n'))
+    expect(run(' ⚠ wait in 1:30\n sleep 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n sleep 6s\n'))
+    expect(run(' ⚠ wait in 1:30\n 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n 6s\n'))
+  })
 })
