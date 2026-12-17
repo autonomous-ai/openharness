@@ -74,7 +74,8 @@ beforeEach(() => {
   streamAnswer = (call) => call.end()
 })
 
-const local = (deadlineMs = 10_000) => createParakeet({ address, credentials: () => grpc.credentials.createInsecure(), deadlineMs })
+const local = (deadlineMs = 10_000, deadlineMsPerSecond = 0) =>
+  createParakeet({ address, credentials: () => grpc.credentials.createInsecure(), deadlineMs, deadlineMsPerSecond })
 
 describe('the Parakeet client', () => {
   it('has a row for vi, by streaming with vi-VN, and for en, de, fr, es and it, unary with short codes; none for ja', async () => {
@@ -241,6 +242,25 @@ describe('the Parakeet client', () => {
     expect(seen).toHaveLength(1)
   })
 
+  it('both calls: the deadline grows with the clip', async () => {
+    // #5574: NVIDIA's vi stream took 7.7 s for a 56 s clip, past a fixed 5 s. Here an answer 300 ms late misses a
+    // 0.5 s clip's 100 ms and makes a 10 s clip's 1.05 s.
+    const late = 300
+    streamAnswer = (call) => setTimeout(() => {
+      if (call.cancelled) return
+      call.write({ results: [final('xin chào')] })
+      call.end()
+    }, late)
+    answer = (call, done) => setTimeout(() => {
+      if (!call.cancelled) done(null, { results: [{ alternatives: [{ transcript: 'hello' }] }] })
+    }, late)
+    for (const lang of ['vi', 'en']) {
+      expect((await local(50, 100)(wavFile({ seconds: 0.5 }), lang)).outcome).toBe('timeout')
+      expect((await local(50, 100)(wavFile({ seconds: 10 }), lang)).outcome).toBe('text')
+    }
+    expect([seen.length, streamSeen.length]).toEqual([2, 2])
+  })
+
   it('unary: a gRPC error is failed with its status name, and nothing of its details', async () => {
     for (const status of ['NOT_FOUND', 'UNAUTHENTICATED'] as const) {
       answer = (_call, done) => done({ code: grpc.status[status], details: 'Bearer test-nvidia-key xin chào' })
@@ -252,7 +272,8 @@ describe('the Parakeet client', () => {
   })
 
   it('nobody listening is failed, UNAVAILABLE, and does not throw', async () => {
-    const nobody = createParakeet({ address: '127.0.0.1:1', credentials: () => grpc.credentials.createInsecure(), deadlineMs: 10_000 })
+    const nobody = createParakeet({ address: '127.0.0.1:1', credentials: () => grpc.credentials.createInsecure(),
+      deadlineMs: 10_000, deadlineMsPerSecond: 0 })
     for (const lang of ['vi', 'en']) {
       expect(await nobody(wavFile(), lang)).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'UNAVAILABLE' })
     }
@@ -260,10 +281,12 @@ describe('the Parakeet client', () => {
 
   it('a client it cannot make is failed with CLIENT, and does not throw', async () => {
     // As when the protos are missing from the build: the route must get an answer, not an exception.
-    const broken = createParakeet({ address, credentials: () => ({}) as grpc.ChannelCredentials, deadlineMs: 10_000 })
+    const broken = createParakeet({ address, credentials: () => ({}) as grpc.ChannelCredentials, deadlineMs: 10_000,
+      deadlineMsPerSecond: 0 })
     expect(await broken(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'CLIENT' })
     // Credentials made on the first call, so one that cannot be made fails that call, not the backend's start.
-    const noTls = createParakeet({ address, credentials: () => { throw new Error('no TLS') }, deadlineMs: 10_000 })
+    const noTls = createParakeet({ address, credentials: () => { throw new Error('no TLS') }, deadlineMs: 10_000,
+      deadlineMsPerSecond: 0 })
     expect(await noTls(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'CLIENT' })
     expect(seen).toEqual([])
     expect(streamSeen).toEqual([])
