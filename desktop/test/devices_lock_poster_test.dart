@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/posix_file_mode.dart';
 import 'package:harness/devices/devices_lock.dart';
 import 'package:harness/logging/app_log.dart';
+import 'package:harness/ws/windows_pipe.dart';
 
 import 'support/pipe_daemon.dart';
 
@@ -206,11 +207,35 @@ void main() {
         final watch = Stopwatch()..start();
         final outcome = await poster(bound: const Duration(milliseconds: 200))
             .post(true);
-        expect(outcome, 'failed');
+        expect(outcome, 'failed · timeout');
         expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
         expect(listener.heard, ['POST / {"type":"lock"}']);
-        expect(log.lines, ['devices: devices lock · failed']);
+        expect(log.lines, ['devices: devices lock · failed · timeout']);
       });
+
+      test(
+        'a connection closed with no answer fails with no errno to name',
+        () async {
+          final server = await ServerSocket.bind(
+            InternetAddress(socket(), type: InternetAddressType.unix),
+            0,
+          );
+          addTearDown(server.close);
+          PosixFileMode.chmod(socket(), 0x180);
+          server.listen((connection) {
+            // Read the whole request, so the close is a clean end of it.
+            final heard = <int>[];
+            connection.listen((bytes) {
+              heard.addAll(bytes);
+              if (utf8.decode(heard).endsWith('{"type":"lock"}')) {
+                connection.destroy();
+              }
+            });
+          });
+          expect(await poster().post(true), 'failed · error');
+          expect(log.lines, ['devices: devices lock · failed · error']);
+        },
+      );
 
       test('this computer\'s poster finds devices.sock in the data folder, as the CLI names it', () async {
         final listener = await listen();
@@ -249,10 +274,14 @@ void main() {
         return daemon;
       }
 
-      DevicesLockPoster poster() => DevicesLockPoster.pipe(
+      DevicesLockPoster poster({
+        PipeDialer dial = dialStandIn,
+        Duration bound = devicesLockBound,
+      }) => DevicesLockPoster.pipe(
         () => dir.path,
-        dial: dialStandIn,
+        dial: dial,
         isWindows: false,
+        bound: bound,
       );
 
       test(
@@ -283,6 +312,38 @@ void main() {
         final daemon = await devices();
         await daemon.close();
         expect(await poster().post(true), 'no listener');
+      });
+
+      test('an answer that never comes is given up within the bound', () async {
+        final daemon = await devices();
+        // The record's pipe, held by a listener that never answers.
+        final path = daemon.path;
+        await daemon.close();
+        final listener = await _Listener.at(path);
+        listeners.add(listener);
+        listener.silent = true;
+        final outcome = await poster(bound: const Duration(milliseconds: 200))
+            .post(true);
+        expect(outcome, 'failed · timeout');
+        expect(listener.heard, ['POST / {"type":"lock"}']);
+        expect(log.lines, ['devices: devices lock · failed · timeout']);
+      });
+
+      test('a failure names the Windows error, or none it has not', () async {
+        await devices();
+        expect(
+          await poster(dial: (path) async => throw PipeOpenFailed(path, 5))
+              .post(true),
+          'failed · error 5',
+        );
+        expect(
+          await poster(dial: (path) async => throw PipeBusy(path)).post(false),
+          'failed · error',
+        );
+        expect(log.lines, [
+          'devices: devices lock · failed · error 5',
+          'devices: devices unlock · failed · error',
+        ]);
       });
     },
     skip: Platform.isWindows
