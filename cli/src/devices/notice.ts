@@ -7,12 +7,15 @@
  * A card stays until its agent closes it: `--list` shows the caller's open cards and `--done <id>|all` closes them
  * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md). In Clarify's turn the agent asks in its own app, so a
  * notice there rings nothing and answers `not needed` (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
+ * With no devices running here and a dial on another linked machine of the account, it wakes them first
+ * (docs/plans/2026-12-17-notify-across-machines-design.md).
  */
 import { basename } from 'node:path'
 import {
   composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
   parseNotice, type NoticeAsk,
 } from '../lib/dialNotice.js'
+import { ACCOUNT_MACHINES_MAX, readAccountDialHosts, type AccountMachine } from '../lib/accountDial.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { askDevices } from './listenerClient.js'
 
@@ -25,8 +28,53 @@ export interface NoticeDeps {
   out(line: string): void
   err(line: string): void
   /** `askDevices` by default; [options.why] hears the reason for a null. */
-  ask?: (message: { type: string } & Record<string, unknown>, options?: { maxBytes?: number; why?: (reason: string) => void }) =>
+  ask?: (message: { type: string } & Record<string, unknown>, options?: { maxBytes?: number; timeoutMs?: number; why?: (reason: string) => void }) =>
     Promise<Record<string, unknown> | number | null>
+  /** The account's other linked machines with a dial: `readAccountDialHosts` of [dataDir] by default. */
+  hosts?: () => AccountMachine[]
+  /** Starts the devices within [ms], true once they answered: `wakeDevices` by default. */
+  wake?: (ms: number) => Promise<boolean>
+}
+
+/** How long a notice waits for the devices to start, and then for their answer: a dial host's 3 s take, with margin. */
+const NOTICE_WAIT_MS = 5_000
+
+/** The longest machine name a `missed` list names. */
+const MISSED_NAME_MAX = 64
+
+/**
+ * Starts this computer's devices: the core starts them on demand for a devices request, so `harness_devices_list`, the
+ * lightest, asked as a tool (agentClient/daemon.ts), within [ms]. True when they answered it. Loaded only for a wake,
+ * so a notice with its devices running pays nothing for it.
+ */
+export async function wakeDevices(dataDir: string, ms: number): Promise<boolean> {
+  const [{ openDaemon, whereFor }, { savedDaemonPort }, { env }] = await Promise.all([
+    import('../agentClient/daemon.js'), import('../lib/daemonRecord.js'), import('../config/env.js'),
+  ])
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<false>((done) => { timer = setTimeout(() => done(false), ms) })
+  // The line's opening has no bound of its own: the race gives it one, and a line that opens after it is closed.
+  const opening = openDaemon({ ...whereFor(undefined), dataDir, port: savedDaemonPort(dataDir, env.PORT) })
+  const answered = opening.then(async (daemon) => {
+    try {
+      const reply = await daemon.request('harness_devices_list', {}, ms)
+      return reply.error === undefined
+    } finally { daemon.close() }
+  }).catch(() => false)
+  try {
+    return await Promise.race([answered, late])
+  } finally {
+    clearTimeout(timer)
+    opening.then((daemon) => daemon.close(), () => {})
+  }
+}
+
+/** The names of the hosts that did not take a card, from another process's answer: a list of at most 16, each a name
+ *  of 1 to 64 letters with no control character. Anything else names none. */
+function missedNames(missed: unknown): string[] {
+  if (!Array.isArray(missed) || missed.length > ACCOUNT_MACHINES_MAX) return []
+  return missed.filter((name): name is string =>
+    typeof name === 'string' && name.length > 0 && name.length <= MISSED_NAME_MAX && !/\p{Cc}/u.test(name))
 }
 
 /** A card's age as `--list` prints it: seconds under a minute, minutes under an hour, else hours. */
@@ -92,8 +140,19 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   if (masked > 0) deps.err(`harness device notify: ${masked} ${masked === 1 ? 'secret' : 'secrets'} masked as [secret]`)
   // The whole text, for a dial that shows more than the line: sent only when the line cut it.
   const full = composeNotice(question.text, suggest?.text, state, NOTICE_FULL)
+  const notice = { type: 'notice', text, ...(full !== text && { full }), ...caller }
   let reason: string | undefined
-  const answer = await ask({ type: 'notice', text, ...(full !== text && { full }), ...caller }, { why: (said) => { reason = said } })
+  const why = (said: string) => { reason = said }
+  let answer = await ask(notice, { timeoutMs: NOTICE_WAIT_MS, why })
+  // No devices run here: when another machine of the account has a dial, they start to send it there.
+  if (reason === 'no listener' && (deps.hosts ?? (() => readAccountDialHosts(deps.dataDir)))().length > 0) {
+    const woke = await (deps.wake ?? ((ms) => wakeDevices(deps.dataDir, ms)))(NOTICE_WAIT_MS)
+    if (woke) {
+      reason = undefined
+      answer = await ask(notice, { timeoutMs: NOTICE_WAIT_MS, why })
+    }
+    if (!woke || reason === 'no listener') reason = `devices did not start in ${NOTICE_WAIT_MS / 1000} s`
+  }
   const said = typeof answer === 'object' ? answer?.result : undefined
   // The listener's own rate (429) refuses a loop of notices before the devices hear them: over a limit all the same.
   const result = answer === 429 ? 'limited' : isNoticeResult(said) ? said : 'no dial'
@@ -110,5 +169,8 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   // A no dial says why, so a failed run shows which one it was. Not for `no listener`: an agent's shell would see it
   // each time no devices run. Only `notify` writes it: dial-watch's stderr is the Device app's log, attach promises none.
   if (reason && reason !== 'no listener') deps.err(`harness device notify: ${reason}`)
+  if (result === 'no dial' && typeof answer === 'object') {
+    for (const name of missedNames(answer?.missed)) deps.err(`harness device notify: ${name} did not answer`)
+  }
   return 0
 }
