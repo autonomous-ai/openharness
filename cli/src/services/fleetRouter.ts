@@ -376,6 +376,8 @@ export class FleetRouter implements FleetRouting {
     if (local || !agentId || this.machineOf(agentId) || !refresh) return local
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), PLACE_WAIT_MS)
+      // A wait on a core that does not answer never keeps the devices' process from exiting.
+      timer.unref?.()
       void refresh().then(() => this.isLocalAgent(agentId), () => false)
         .then((placed) => { clearTimeout(timer); resolve(placed) })
     })
