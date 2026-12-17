@@ -12,7 +12,7 @@ import grpc from '@grpc/grpc-js'
 import loader from '@grpc/proto-loader'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const PORT = 8787
+const PORT = Number(process.env.STT_PORT) || 8787
 const KEYS_FILE = path.join(os.homedir(), '.config/dial-stt/keys.env')
 const MAX_BODY = 8 * 1024 * 1024 // 4 min of 16 kHz mono 16-bit, with room
 const CALL_MS = 60_000
@@ -66,6 +66,7 @@ async function openrouter(model, wav) {
     JSON.stringify({ model, input_audio: { data: Buffer.from(wav).toString('base64'), format: 'wav' } }))
   if (r.error) return r
   if (r.status === 402) return { ms: r.ms, error: 'No credit on the OpenRouter account' }
+  if (r.status === 404 && /guardrail/i.test(r.json?.error?.message ?? '')) return { ms: r.ms, error: 'Blocked by a guardrail in the OpenRouter workspace' }
   if (r.status !== 200) return { ms: r.ms, error: words(r.status) }
   const text = r.json?.text ?? ''
   return { ms: r.ms, text, error: text ? undefined : 'No words' }
@@ -140,7 +141,7 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     return res.end(page)
   }
-  const m = req.method === 'POST' && /^\/transcribe\?service=([a-z-]+)$/.exec(req.url ?? '')
+  const m = req.method === 'POST' && /^\/transcribe\?service=([a-z0-9-]+)$/.exec(req.url ?? '')
   if (!m || !SERVICES[m[1]]) { res.writeHead(404); return res.end() }
   const chunks = []
   let size = 0
