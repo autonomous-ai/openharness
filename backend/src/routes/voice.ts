@@ -59,9 +59,14 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 const PER_MINUTE = 10
 const MINUTE_MS = 60_000
 
-/** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. Without this bound a single upload
- *  could send as much as the route accepts. The clip's deadline grows with it, so this also bounds the wait, at 29 s. */
+/** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. This bounds its length, and so
+ *  the wait, as the clip's deadline grows with it, at 29 s; FALLBACK_MAX_BYTES bounds its size. */
 const FALLBACK_MAX_MS = 60_000
+/** The largest clip the fallback is asked: 60 s of mono 16-bit at 48 kHz, the highest rate the route takes, plus room
+ *  for the header. The clip goes up whole, base64 in one JSON request, copies the voice budget does not count, so
+ *  without this a stereo or 32-bit header would make a minute 2-4 times larger (23 MB at 48 kHz stereo 32-bit). A
+ *  larger clip goes to Deepgram as any upload does. */
+const FALLBACK_MAX_BYTES = 60 * 48_000 * 2 + 64 * 1024
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
@@ -171,6 +176,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const offered = sttFallback()
     // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
     const viaFallback = query?.fallback === '1' && offered && durationMs <= FALLBACK_MAX_MS
+      && audio.length <= FALLBACK_MAX_BYTES
     const started = performance.now()
     const timed = (sttMs: number) => reply.header('server-timing',
       `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)
