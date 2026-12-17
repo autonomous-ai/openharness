@@ -15100,6 +15100,21 @@ describe('what the dial cannot do for an agent', () => {
     } finally { await session.stop() }
   })
 
+  // #5598 review: on a window's tab the host names no app for any agent (hostOf), yet the dial may still hold an
+  // outside agent from the machine list, whose send answers with its own reason. Asked of the host, it is not the
+  // router's.
+  it('a turn.send to an outside agent with no app named on a window\'s tab is not told as the router\'s refusal',
+    async () => {
+      const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'studio', reason: 'it runs outside Harness' }))
+      const { session, port } = await greeted(caps({ sendTurn, hostOf: () => undefined, runsOutside: () => true }))
+      try {
+        port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+        await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+        await settle()
+        expect(toasts(port)).toEqual([])
+      } finally { await session.stop() }
+    })
+
   it('focus without f sends no toast, does not call host.focus, and marks the agent seen', async () => {
     const host = caps()
     const { session, port } = await greeted(host)
