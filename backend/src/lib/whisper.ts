@@ -9,10 +9,10 @@ import { wavPcm } from './wav.js'
 export const WHISPER_MODEL = 'openai/whisper-large-v3'
 export const WHISPER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
- * The clip's deadline grows with it (#5574, as #5630 did for Parakeet): 5 s plus 250 ms a second of audio, so the
- * route's longest clip, 60 s, gets 20 s. Real calls on 12-17 answered a 3.6 s clip in 1.1-1.9 s and a 28 s piece in
- * 3.5 s; the pieces of a 56 s clip in 2.6-4.4 s at once. A clip past its deadline falls through to Deepgram, so the
- * base stays short rather than lengthening every failing wait.
+ * The clip's deadline grows with it (#5574, as in #5630): 5 s plus 250 ms a second of audio, so the route's longest
+ * clip, 60 s, gets 20 s. Real calls on 12-17 answered a 3.6 s clip in 1.1-1.9 s and a 28 s piece in 3.5 s; the pieces
+ * of a 56 s clip in 2.6-4.4 s at once. A clip past its deadline falls through to Deepgram, so the base stays short
+ * rather than lengthening every failing wait.
  */
 export const WHISPER_DEADLINE_MS = 5_000
 export const WHISPER_DEADLINE_MS_PER_SECOND = 250

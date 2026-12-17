@@ -1,4 +1,4 @@
-// A PCM WAV built byte by byte, for the tests of what the backend reads out of one (wav.ts, parakeet.ts).
+// A PCM WAV built byte by byte, for the tests of what the backend reads out of one (wav.ts, whisper.ts).
 
 /**
  * A PCM WAV of `seconds` of varied, non-zero samples (defaults: 0.5 s, 16 kHz, mono, 16-bit), so a test that

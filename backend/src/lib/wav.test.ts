@@ -10,7 +10,7 @@ function chunk(id: string, body: Buffer): Buffer {
   return Buffer.concat([head, body, Buffer.alloc(body.length % 2)])
 }
 
-// #5574: Parakeet takes raw samples and their rate, so the backend must find them in a WAV it did not write.
+// #5574: Whisper's pieces are cut from the samples at their rate, so the backend must find them in a WAV it did not write.
 describe('wavPcm', () => {
   it('the rate and samples of a 44-byte header', () => {
     const file = wavFile({ rate: 22_050 })

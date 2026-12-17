@@ -1,5 +1,5 @@
 import * as esbuild from 'esbuild'
-import { cpSync, readdirSync, statSync } from 'fs'
+import { readdirSync, statSync } from 'fs'
 import { join } from 'path'
 
 function getAllTsFiles(dir, fileList = []) {
@@ -28,8 +28,6 @@ try {
     outExtension: { '.js': '.js' },
     logLevel: 'info',
   })
-  // Dockerfile.k8s ships only dist/, and the Parakeet client reads its protos at run time (#5574).
-  cpSync('src/lib/riva', join(outdir, 'lib/riva'), { recursive: true })
   console.log('✓ Build completed successfully')
 } catch (error) {
   console.error('✗ Build failed:', error)
