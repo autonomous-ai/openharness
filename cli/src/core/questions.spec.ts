@@ -471,6 +471,9 @@ describe('questions', () => {
     expect(asking.pendingQuestion('s7')).toMatchObject({ text: 'Ship it?' })
     expect(asking.pendingQuestion('a7')).toBeNull()
     expect(asking.openQuestionFrames()).toEqual([asked])
+    // A hand-over with nothing left under the agent's id takes nothing from the session.
+    watcher.onRekey('a7', 's7')
+    expect(asking.monitorActivity('s7')).toBe('needsInput')
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
     asking.reannounceRemote('joined')
