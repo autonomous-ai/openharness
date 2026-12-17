@@ -282,9 +282,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   })?
   _newAgent() {
     final showing = widget.showing;
+    // The account's own machines only: another account's harness on screen is never a place to
+    // start one (#5592), so the command's own pick goes instead.
     final here = showing == null
         ? null
-        : widget.notifier.stateOf(showing.machineId);
+        : widget.notifier.machineStates[showing.machineId];
     final ready = here != null && here.nodeOnline != false && !here.needsLink;
     // The `New Harness` command's own pick (`phoneSearchCommands`), opened here rather than
     // through the command so the picked tab goes with it.
