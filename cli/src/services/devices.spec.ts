@@ -1284,6 +1284,22 @@ describe('the dial stream, for Orca\'s Harness Device plugin (docs/specs/2026-11
     ])
   })
 
+  // #5597: the lane's hello says whether a dial is greeted here, so the account's other computers post their notices to
+  // it, and a first dial reads the list (fleet.ts). One state, the dial's: the fleet tells `watching` for the first dial
+  // and the last alone, and the backend reads the count only as above 0.
+  it('tells the fleet a dial attaching and the last going, its hello saying 1 then 0', () => {
+    const listener = fakeListener()
+    start({ listen: listener.listen })
+    const fleet = seen.fleet!
+    const told: number[] = []
+    fleet.answers = { dialsChanged: () => { told.push(fleet.deps.dials()) } }
+    expect(fleet.deps.dials()).toBe(0)
+    seen.host.watching!(true)
+    seen.host.watching!(false)
+    expect(told).toEqual([1, 0])
+    expect(fleet.calls.filter(([member]) => member === 'dialsChanged')).toHaveLength(2)
+  })
+
   it('the stream\'s open, its end and its count go to the devices\' log', async () => {
     vi.useFakeTimers()
     const listener = fakeListener()
