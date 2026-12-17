@@ -38,7 +38,10 @@ import '../voice_fakes.dart';
 ///
 ///     PHONE_RENDER_DIR=/tmp/renders flutter test test/render/phone_screens_render_test.dart
 ///
-/// macOS only: it loads SF Mono and SF Pro from /Library/Fonts.
+/// macOS only: it loads SF Mono and SF Pro from /Library/Fonts, the static
+/// faces with their true weights. A Mac without them installed falls back to the
+/// system's own SF (/System/Library/Fonts/SFNSMono.ttf and SFNS.ttf), which every
+/// Mac has, so the suite still draws text rather than failing on a missing file.
 final _outDir = Platform.environment['PHONE_RENDER_DIR'];
 
 /// Claude Code, mid-turn, the way its TUI draws on a phone-width terminal.
@@ -141,6 +144,16 @@ Future<void> _loadFont(
   await loader.load();
 }
 
+/// The static SF faces when installed in /Library/Fonts, for their true weights;
+/// else the system's variable SF, which every Mac has.
+Future<void> _loadSf(
+  String family,
+  List<String> files, {
+  required String system,
+}) => File('/Library/Fonts/${files.first}').existsSync()
+    ? _loadFont(family, files)
+    : _loadFont(family, [system], dir: '/System/Library/Fonts');
+
 Future<void> _loadFonts() async {
   const mono = [
     'SF-Mono-Regular.otf',
@@ -155,10 +168,10 @@ Future<void> _loadFonts() async {
     'SF-Pro-Text-Bold.otf',
   ];
   for (final family in ['.AppleSystemUIFontMonospaced', 'SF Mono']) {
-    await _loadFont(family, mono);
+    await _loadSf(family, mono, system: 'SFNSMono.ttf');
   }
   for (final family in ['.AppleSystemUIFont', 'SF Pro Text']) {
-    await _loadFont(family, sans);
+    await _loadSf(family, sans, system: 'SFNS.ttf');
   }
   // The icons still on screen (the mic's glyph, the key bar), from the package in the pub cache.
   final lucide =
