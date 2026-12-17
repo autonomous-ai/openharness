@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
+import type { PersonDialog } from '../engines/facets/screen.js'
 import { TERMINAL_ENGINE } from '../engines/types.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
@@ -48,6 +49,7 @@ import { createCmuxAppAdapter } from '../cable/hosts/cmuxApp.js'
 import { CMUX_EVENTS, cmuxLogFiles, createCmuxFocus, type CmuxFront, type CmuxLogFiles } from '../cable/hosts/cmuxFocus.js'
 import { CmuxSource } from '../cable/hosts/cmuxSource.js'
 import { createCursorFolderAdapter, isFolder } from '../cable/hosts/cursorFolder.js'
+import { DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
 import { watchNearest } from '../cable/hosts/folderWatch.js'
 import { FOCUS_FAILS_MAX, startFocusPoll, type FocusPoll } from '../cable/hosts/focusPoll.js'
 import { createCodexAppAdapter } from '../cable/hosts/codexApp.js'
@@ -81,6 +83,7 @@ import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
+import { type DialogHost, SCREEN_BOUNDS } from '../cable/hosts/screenRead.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
 import { pagesOf } from '../cable/hosts/select.js'
 import { createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
@@ -146,7 +149,8 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalProviders } from '../lib/sessionSearch/externals/index.js'
-import { fileStamp, listProcesses, processAlive } from '../lib/sessionSearch/externals/support.js'
+import { fileStamp, listProcesses, processAlive, processView } from '../lib/sessionSearch/externals/support.js'
+import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
 import { storePackageFolder, storePackageLook } from '../lib/windows/storePackage.js'
 import { createTally, createTierDecider, type Tier, type TierDecision, type TierInput } from '../lib/notifyTier.js'
@@ -289,6 +293,9 @@ export interface DevicesDeps {
   windowsRaise?: WindowsRaise
   /** For this service's tests: the machines pinned here (lib/e2ee/machinePeers.ts); this computer's when unset. */
   peers?: Pick<MachinePeerStore, 'get'>
+  /** For this service's tests: what the dialog look reads (cable/hosts/dialogLook.ts), the open scan's process list, a
+   *  process's terminal, the hosts' panes and screens, and herdr's; this computer's when unset. */
+  dialogs?: Partial<Pick<DialogLookDeps, 'processes' | 'tty' | 'hosts' | 'herdrRead'>>
 }
 
 /** ⌘K's answer while the fleet is not running: it never started, so there is no list to weigh. */
@@ -410,14 +417,19 @@ function orcaHomesCache(now: () => number, log: (line: string) => void): OrcaHom
   return createOrcaHomesCache({ read: () => readOrcaHomes(system), now, log })
 }
 
-/** This computer's agents outside a pane, read with ⌘P's readers (services/externalSessions.ts) in the daemon's own homes
- *  and Orca's account homes, and how the dial's voice and tap reach them. */
-function observedSource(
-  dataDir: string, platform: NodeJS.Platform, log: (line: string) => void, orcaHomes: Pick<OrcaHomesCache, 'get'>,
-  actions: ObservedActions, tty: ObservedDeps['tty'], scanned: ObservedDeps['scanned'], herdrTerminal: ObservedDeps['herdrTerminal'],
-  outer: ObservedDeps['outer'], ptyOwnerOf: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'>,
-  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>,
-): ObservedSource {
+/** What the open scan reads this computer's sessions with: ⌘P's readers (services/externalSessions.ts) in the daemon's own
+ *  homes and Orca's account homes, and one `OpenSessions`. */
+interface OpenScan {
+  places: ReturnType<typeof observedPlaces>
+  providers: ReturnType<typeof externalProviders>
+  open: OpenSessions
+}
+
+/** The scan, which tells [listed] each process list one of its looks reads: the dialog look takes its candidates from it,
+ *  so it runs no `ps` listing of its own (#5624). */
+function openScan(
+  orcaHomes: Pick<OrcaHomesCache, 'get'>, log: (line: string) => void, listed: (list: Promise<readonly RunningProcess[]>) => void,
+): OpenScan {
   // Worked out at each read: a home the person moved is adopted while the daemon runs, and Orca's follow its last read.
   const places = observedPlaces({
     claudeRoots: () => claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR),
@@ -425,6 +437,31 @@ function observedSource(
     orca: () => orcaHomes.get(),
   })
   const providers = externalProviders(undefined, places)
+  // Each look's own view, as OpenSessions makes one (its readers and list are its defaults'), whose one list it reads
+  // (support.ts processView) is told.
+  const view = (): ProcessView => {
+    const seen = processView(undefined, processAlive, listProcesses)
+    return {
+      ...seen,
+      list: () => {
+        const list = seen.list()
+        listed(list)
+        return list
+      },
+    }
+  }
+  return { places, providers, open: new OpenSessions({ providers, log, view }) }
+}
+
+/** This computer's agents outside a pane, read with the open scan's readers, and how the dial's voice and tap reach
+ *  them. */
+function observedSource(
+  dataDir: string, platform: NodeJS.Platform, log: (line: string) => void, orcaHomes: Pick<OrcaHomesCache, 'get'>,
+  { places, providers, open }: OpenScan,
+  actions: ObservedActions, tty: ObservedDeps['tty'], scanned: ObservedDeps['scanned'], herdrTerminal: ObservedDeps['herdrTerminal'],
+  outer: ObservedDeps['outer'], ptyOwnerOf: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'>,
+  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>,
+): ObservedSource {
   // Each engine's own folders, which its transcripts are read in.
   const answerRoots: Record<AnswerEngine, () => string[]> = {
     claude: () => places.claude.roots(),
@@ -436,7 +473,7 @@ function observedSource(
     platform,
     processes: listProcesses,
     alive: processAlive,
-    openSessions: new OpenSessions({ providers, log }),
+    openSessions: open,
     sessionRows: new SessionRows({ providers, excluded: [dataDir], log }),
     excluded: [dataDir],
     // Asked for the engines lastAnswer.ts reads alone (observed.ts), and read only inside their own folders: a hook can
@@ -1160,7 +1197,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const orca = new Set(orcaCodexHomes().map(({ home }) => home))
     return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
   }
-  const observed = env.HARNESS_DEVICE_OBSERVED ? observedSource(core.dataDir, apps.platform, log, orcaHomes, {
+  /** The process list the open scan's last look read while a dial is attached, which the dialog look takes: kept no
+   *  longer than the dial, for it holds every process's command line (#5624). */
+  let scanList: Promise<readonly RunningProcess[]> | null = null
+  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => { if (dialOn) scanList = list }) : null
+  const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
     // mod's first poll, and a voice start then is no "Restart" (observed.ts voiceRefusal); its words wait for the wake's.
@@ -1232,6 +1273,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The dial went, or the devices began to stop, while Orca was read (up to its 5 s): the scan is an attached dial's alone.
     if (stopped || !dialOn) return
     await source.scanOpen()
+    // The dialog look reads the process list this scan read (#5624), for a dial still attached. Not waited for: the dial's
+    // greeting waits for the attach's scan, and a look's reads take up to LOOK_MS.
+    if (dialogs && dialOn && !stopped) void partEnd('dialogs', () => dialogs.look())
   }
   /** herdr's agents, hook or no hook, listed and followed over herdr's own socket (docs/specs/2026-11-16-device-herdr.md).
    *  It runs only while a dial is attached, as the open scan does, behind the observed agents' switch, on every platform:
@@ -1958,9 +2002,50 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The settle of the app in front: a filter that throws costs the devices nothing, and the devices stopping cancels it.
     appTimer: timerIn('dial'),
   })
+  /** A host's dialog reads through its adapter: its panes by tty or window, its screen in SCREEN_BOUNDS, and a tap's focus
+   *  through the copy in `adapters` the dial's own taps go through, so the focus poll takes it as the dial's move. */
+  const adapterHost = (adapter: { id: string; dialogPanes: DialogHost['panes']; readScreen?: HostAdapter['readScreen'] }): DialogHost => {
+    const noted = adapters.find(({ id }) => id === adapter.id)!
+    return {
+      panes: (found) => adapter.dialogPanes(found),
+      read: (pane) => adapter.readScreen!(pane, SCREEN_BOUNDS),
+      focus: (pane) => noted.focus(pane),
+    }
+  }
+  /** A Claude Code or Codex at a startup dialog in the person's own tmux, WezTerm, kitty or herdr, which no hook told of
+   *  (#5624, docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md): read after each open scan while a dial is
+   *  attached, behind the observed agents' switch, where the scan learns terminals (macOS and Linux). Its row rings as a
+   *  Harness pane's dialog does, and a tap on it opens the pane through the look (`kept`, #5545's route). */
+  const dialogs: DialogLook | null = scan && observed && herdr && scanLearnsApps(apps.platform) ? new DialogLook({
+    // The open scan's own list: the look runs no `ps` listing of its own.
+    processes: deps.dialogs?.processes ?? (() => scanList),
+    // Harness's own agents too, whose engines the core knows: tmux would say each pane is Harness's only after a read of
+    // its terminal and a listing.
+    listed: () => {
+      const pids = new Set(observed.listedPids())
+      for (const { processIdentity } of core.agents.live()) if (processIdentity) pids.add(processIdentity.pid)
+      return pids
+    },
+    codexClientUnknown: () => observed.codexClientUnknown(),
+    // herdr's agents with no session herdr lists itself: one another source holds by its pane is that source's.
+    herdr: (): HerdrCandidate[] => registry.entries().flatMap(({ agent, source }) =>
+      source === herdr && agent.sessionId === undefined && (agent.engine === 'claude' || agent.engine === 'codex')
+        ? [{ agentId: agent.id, engine: agent.engine, pane: herdr.paneAt(agent.id)!, working: agent.state === 'working' }] : []),
+    // Each host's failure is that host's alone: the look takes a rejection as a read that failed (dialogLook.ts).
+    herdrRead: deps.dialogs?.herdrRead ?? ((pane) => herdrAdapter.readScreen!({ adapter: herdrAdapter.id, id: pane }, SCREEN_BOUNDS)),
+    tty: deps.dialogs?.tty ?? readTtyName,
+    hosts: deps.dialogs?.hosts ?? { tmux: adapterHost(tmux), wezterm: adapterHost(wezterm), kitty: adapterHost(kitty) },
+    ring: (agentId, requestId, line, kind) => log(`[dialogs] ${kind} · ${dialogRang(agentId, requestId, line, kind).said}`),
+    clear: (agentId, requestId) => {
+      needs.paneClosed(agentId, requestId)
+      needsChanged()
+    },
+    now: Date.now,
+    log,
+  }) : null
   // What the dial lists with no window, or with one in the apps view: this computer's harness agents, and the ones outside
-  // a pane unless switched off.
-  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats].filter((source) => source !== null))
+  // a pane unless switched off. The dialog look lists none, and keeps the process behind each of its rows for a tap.
+  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats, dialogs].filter((source) => source !== null))
   cableHost.setRegistry(registry)
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
@@ -2639,8 +2724,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
     clarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(rowEntries.get(agentId)),
     place: (agentId, host) => {
-      const entry = rowEntries.get(agentId)
-      return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
+      // A process at a startup dialog is on no list: the look keeps it, in its terminal, while its row is open (#5624).
+      const agent = rowEntries.get(agentId)?.agent ?? dialogs?.kept(agentId)
+      return agent ? agentPlaceName(agent) : hostDisplayName(host)
     },
     engineOf: (agentId) => (rowEntries.get(agentId)?.agent ?? cableHost.describe(agentId))?.engine ?? '',
     claimed: (id) => notices.claimed(id),
@@ -2662,6 +2748,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       needsSaying = false
       void cable.syncNeeds()
     })
+  }
+  /** A dialog the engine waits on, in a Harness pane (#5479) or outside one (#5624): a row with its fixed [line], no Reply
+   *  and no question for any dial, as nothing here answers it. Counted by its kind only when it rings a dial that says
+   *  `needs`. Whether it rang, came quiet or was the row already held, which each caller logs by the kind alone, never
+   *  the line or the screen, and whether it rang such a dial. */
+  const dialogRang = (agentId: string, requestId: string, line: string, kind: PersonDialog): { said: ReturnType<Needs['pane']>; rang: boolean } => {
+    const said = needs.pane(agentId, requestId, line, 'dialog')
+    const rang = said === 'rang' && cable.wantsNeeds()
+    if (rang) count((usage) => usage.needsDialog(kind))
+    needsChanged()
+    return { said, rang }
   }
   /** That agent's quota row goes ([id]: only while it is that row), for [why]: said in fixed words, as its making is, so a
    *  row that left the dials is seen in the log (#5343). */
@@ -3058,7 +3155,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (QUOTA_ROW_ID.test(rowId) || STOPPED_ROW_ID.test(rowId) || REMOTE_ROW_ID.test(rowId)) return
     const row = needRows().find(({ id }) => id === rowId)
     if (row?.agentId !== agentId) return
-    usage.answeredOnDial(row.kind === 'wait' ? `outside:${agentId}` : questionWait(agentId, questionsOpen.get(agentId)!))
+    if (row.kind === 'wait') {
+      usage.answeredOnDial(`outside:${agentId}`)
+      return
+    }
+    // A pane's row with no question open: a startup dialog outside a pane (#5624), a process's or herdr's, which rang no
+    // wait, and whose tap opened the pane it is answered in.
+    const open = questionsOpen.get(agentId)
+    if (open !== undefined) usage.answeredOnDial(questionWait(agentId, open))
   }
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its
    *  own alone. */
@@ -3314,6 +3418,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   if (observed && orcaChats) observed.onChange(() => part.call('orca-chat', () => heardChats(observed, orcaChats)))
   observed?.onChange(() => part.call('dial', outsideTurn))
   herdr?.onChange(() => part.call('dial', outsideTurn))
+  // A hook or the scan listing a process the dialog look holds, or herdr naming its agent's session, closes its row at
+  // once, not at the next look (#5624).
+  observed?.onChange(() => part.call('dialogs', () => dialogs?.recheck()))
+  herdr?.onChange(() => part.call('dialogs', () => dialogs?.recheck()))
   // Before the dial's look, which then sees each session the scan found in the terminal it runs in.
   hcSource?.onChange(() => part.call('observed', () => observed!.placeHerdr()))
   hcSource?.onChange(() => part.call('dial', outsideTurn))
@@ -4272,6 +4380,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // or closed, again. Closed as the last goes, an older dial that comes next is not asked it. A second dial coming or
     // going does not reach here: the fleet tells `watching` for the first and the last alone.
     if (!on) part.call('dial', showWaits)
+    // The last dial going closes every dialog row, and a look under way rings nothing more (#5624): the stop detaches too.
+    // The scan's process list goes with it.
+    if (!on) scanList = null
+    if (!on && dialogs) part.call('dialogs', () => dialogs.clear())
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
     // The last one going ends no card (Ken, 2026-12-07): the person's cards wait for the next dial. A Harness agent's
@@ -4730,22 +4842,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     const question = cableQuestionFor(frame as Parameters<typeof cableQuestionFor>[0])
-    // A dialog the engine waits on (#5479): its row's fixed line, with no Reply and no question for any dial, as nothing
-    // here answers it. Counted by its kind only when it rings a dial that says `needs`: the core says it again as a dial
-    // comes and after a repaint's miss, which is the row already held ('same'). The log names the kind, never the line.
+    // A dialog the engine waits on (#5479): the core says it again as a dial comes and after a repaint's miss, which is the
+    // row already held ('same').
     if (question?.dialog) {
       const { agentId, requestId, dialog } = question
       questionsOpen.set(agentId, requestId)
       queuedOpen.delete(agentId)
-      const said = needs.pane(agentId, requestId, dialogLine(dialog), 'dialog')
+      const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
-      if (said === 'rang' && cable.wantsNeeds()) {
-        count((usage) => usage.needsDialog(dialog))
-        questionRang(agentId, requestId)
-      }
+      if (rang) questionRang(agentId, requestId)
       cableHost.harness.noteCard(agentId, 'question')
       log(`[device] dialog · ${dialog} · ${said}`)
-      needsChanged()
       return
     }
     if (question) {

@@ -3,6 +3,7 @@ library;
 
 import 'agent_output_stats.dart';
 import 'agent_git_context.dart';
+import 'shared_text.dart';
 
 enum MachineAuthMode { managed, remote, self, provider }
 
@@ -64,6 +65,46 @@ class CurrentUserProfile {
   }
 }
 
+/// One harness another account shares with this one, on its owner's machine (a grant of
+/// `GET /api/harness-shares`), as the desktop reads it.
+class SharedHarness {
+  const SharedHarness({
+    required this.id,
+    required this.agentId,
+    required this.name,
+    this.engine,
+    this.ownerPublicKey,
+    this.permission = 'read',
+  });
+
+  final String id, agentId, name;
+  final String? engine;
+  final String? ownerPublicKey;
+
+  /// `'write'` when the owner let this account control the harness, else `'read'` (#5035).
+  final String permission;
+
+  bool get canWrite => permission == 'write';
+
+  /// Null for a grant missing what opening it needs; its name and engine made plain, being another
+  /// account's.
+  static SharedHarness? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'], agentId = raw['agentId'], name = raw['name'];
+    if (id is! String || agentId is! String || name is! String) return null;
+    final engine = raw['engine'], ownerPublicKey = raw['ownerPublicKey'];
+    return SharedHarness(
+      id: id,
+      agentId: agentId,
+      name: plainSharedText(name),
+      engine: engine is String ? plainSharedText(engine) : null,
+      ownerPublicKey: ownerPublicKey is String ? ownerPublicKey : null,
+      // Anything but an explicit write is read: an older backend names none.
+      permission: raw['permission'] == 'write' ? 'write' : 'read',
+    );
+  }
+}
+
 /// Control-plane machine (GET /api/machines).
 class Machine {
   final String machineId;
@@ -81,6 +122,11 @@ class Machine {
   /// `share`).
   final bool shared;
 
+  /// Who owns a [shared] machine, and the harnesses on it shared with this account
+  /// (`GET /api/harness-shares`); null and none for the account's own.
+  final String? ownerName;
+  final List<SharedHarness> shares;
+
   /// How its computer signed in on its last connect: `team` for a Harness
   /// Team account, whose agents are not this person's own.
   final String? sessionKind;
@@ -95,6 +141,8 @@ class Machine {
     this.hostname,
     this.status,
     this.shared = false,
+    this.ownerName,
+    this.shares = const [],
     this.sessionKind,
   });
 
@@ -102,23 +150,33 @@ class Machine {
       ? name!
       : 'machine-${machineId.length > 8 ? machineId.substring(0, 8) : machineId}';
 
-  factory Machine.fromJson(Map<String, dynamic> j) => Machine(
-    machineId: j['machineId'] as String,
-    apiKey: j['apiKey'] as String? ?? '',
-    computerId: j['computerId'] as String?,
-    authMode: MachineAuthMode.values.firstWhere(
-      (m) => m.name == j['authMode'],
-      orElse: () => MachineAuthMode.managed,
-    ),
-    engine: j['engine'] as String?,
-    name: j['name'] as String?,
-    hostname: j['hostname'] as String?,
-    status: j['status'] as String?,
-    shared: j['shared'] == true || j['share'] is Map,
-    sessionKind: j['sessionKind'] as String?,
-  );
+  factory Machine.fromJson(Map<String, dynamic> j) {
+    final shared = j['shared'] == true || j['share'] is Map;
+    final name = j['name'] as String?, ownerName = j['ownerName'];
+    return Machine(
+      machineId: j['machineId'] as String,
+      apiKey: j['apiKey'] as String? ?? '',
+      computerId: j['computerId'] as String?,
+      authMode: MachineAuthMode.values.firstWhere(
+        (m) => m.name == j['authMode'],
+        orElse: () => MachineAuthMode.managed,
+      ),
+      engine: j['engine'] as String?,
+      // Another account's names are made plain before anything keeps them.
+      name: shared && name != null ? plainSharedText(name) : name,
+      hostname: j['hostname'] as String?,
+      status: j['status'] as String?,
+      shared: shared,
+      ownerName: ownerName is String ? plainSharedText(ownerName) : null,
+      shares: [
+        if (j['shares'] case final List rows)
+          for (final row in rows) ?SharedHarness.fromJson(row),
+      ],
+      sessionKind: j['sessionKind'] as String?,
+    );
+  }
 
-  Machine copyWith({String? name}) => Machine(
+  Machine copyWith({String? name, List<SharedHarness>? shares}) => Machine(
     machineId: machineId,
     apiKey: apiKey,
     computerId: computerId,
@@ -128,6 +186,8 @@ class Machine {
     hostname: hostname,
     status: status,
     shared: shared,
+    ownerName: ownerName,
+    shares: shares ?? this.shares,
     sessionKind: sessionKind,
   );
 }

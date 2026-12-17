@@ -230,6 +230,25 @@ class TerminalSession extends ChangeNotifier {
   /// for a viewer that never takes control and so is never anyone's taker.
   final TerminalClientDescriptor? client;
 
+  /// A `read` grant's session on another account's agent (#5592): it watches and never types, as
+  /// the Desktop's shared pane (`readOnly: !write`, `desktop/lib/sharing/shared_harness_panel.dart`).
+  ///
+  /// ⚠️ **Its opens never say `takeover`.** An open with no key is read on the owner's read path
+  /// (#5035, answer 3); one that takes is input, which the carrying computer's relay answers
+  /// `VIEW_ONLY` on a read share (`cli/src/sharing/relay.ts`), and the pane would fail. And it
+  /// takes no input whatever a ready says ([acceptsInput]), so no key, size, paste, upload,
+  /// message or scroll leaves the phone.
+  final bool readOnly;
+
+  /// A session on another account's agent, carried by one of this account's own computers (#5592).
+  ///
+  /// Unless [readOnly], every open says `takeover`, `true` included: the owner's daemon takes an
+  /// open as a write guest's only when it says either (`cli/src/sharing/owner.ts`), and absent,
+  /// which the phone's own opens use for `true`, keeps it on the read path. It never takes on an
+  /// arrival ([armArrival]), only when a person asks, and keeps watching whoever takes the
+  /// terminal from it, as the Desktop's shared pane does (`keepWatchingAfterTakeover`).
+  final bool guest;
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
@@ -246,6 +265,8 @@ class TerminalSession extends ChangeNotifier {
     this.uploadStallTimeout = const Duration(seconds: 30),
     this._takeover = true,
     this.scrollMemory,
+    this.readOnly = false,
+    this.guest = false,
   }) {
     terminal = _newTerminal();
   }
@@ -296,8 +317,9 @@ class TerminalSession extends ChangeNotifier {
 
   /// A person arrives on this agent (opening the app, a swipe): the next open is polite, and the
   /// session takes the terminal once that open is answered, unless a guest of a write-shared
-  /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
-  /// never by the owner's phone coming to the page.
+  /// harness holds it (#5035), or this session is a guest's ([guest]), which only watches. A guest
+  /// is only ever taken from by the owner's own Take control, never by the owner's phone coming to
+  /// the page.
   ///
   /// ⚠️ **It rides only an open a person's gesture sent**: one still out with no answer yet, or one
   /// about to go. Every automatic open lowers it ([takeover], `AppNotifier._reattachPane`,
@@ -357,6 +379,11 @@ class TerminalSession extends ChangeNotifier {
   /// desktop names a taker. Null when not watching, from an older daemon, or when the holder never
   /// introduced itself — "another app", then — and once the holder let go (`terminal_free`).
   TerminalClientDescriptor? heldBy;
+
+  /// The holder of a watched terminal let it go (`terminal_free`), so nobody controls it until
+  /// someone takes it, and the band says so (the desktop's). Reset by every open and every end of
+  /// a stream ([_endStream]): a taker is somebody, and only the next open says who holds it now.
+  bool holderLeft = false;
   int cols = 80;
   int rows = 24;
 
@@ -595,7 +622,9 @@ class TerminalSession extends ChangeNotifier {
       streamId != null &&
       // A watcher draws the terminal but never types into it — the daemon would refuse the frame
       // anyway, and a keystroke that vanishes reads as a broken pane. See [watching].
-      !watching;
+      !watching &&
+      // Nor does a read grant, even on a ready that says it controls. See [readOnly].
+      !readOnly;
 
   /// Whether this session is the one driving the far terminal right now — the claim [takeover] is
   /// about, held rather than asked for. A session opening or resyncing is on its way to it and is
@@ -676,10 +705,7 @@ class TerminalSession extends ChangeNotifier {
     _lastResizeFlushAt = null;
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
+    _endStream();
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -753,8 +779,10 @@ class TerminalSession extends ChangeNotifier {
       'cols': cols,
       'rows': rows,
       'compression': const ['zlib', 'none'],
-      // Only ever sent as `false`: absent is the takeover every daemon understands — see [takeover].
-      if (!takeover) 'takeover': false,
+      // The phone's own opens send it only as `false`: absent is the takeover every daemon
+      // understands — see [takeover]. A guest's say it either way ([guest]), and a read grant's
+      // never ([readOnly]).
+      if (!readOnly && (guest || !takeover)) 'takeover': takeover,
       if (client != null) 'client': client!.toJson(),
     };
     var sent = await send('terminal_open', openPayload);
@@ -974,7 +1002,9 @@ class TerminalSession extends ChangeNotifier {
         _armHeartbeat();
         _armInitialKeyframeWatchdog();
         if (arrival) {
-          if (watching && heldBy?.kind != 'guest') {
+          // A guest's arrival watches whoever holds the owner's terminal: only a person's take takes
+          // it ([guest]).
+          if (!guest && watching && heldBy?.kind != 'guest') {
             takeover = true;
             unawaited(reopen(force: true));
           }
@@ -1055,6 +1085,7 @@ class TerminalSession extends ChangeNotifier {
         // read only. The desktop's rule.
         if (!_matchesStream(payload) || !watching) return true;
         heldBy = null;
+        holderLeft = true;
         notifyListeners();
         return true;
       case 'terminal_closed':
@@ -1078,10 +1109,12 @@ class TerminalSession extends ChangeNotifier {
         _endStream();
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver && takenOverBy?.kind == 'guest') {
+        if (takenOver &&
+            (takenOverBy?.kind == 'guest' || (guest && !readOnly))) {
           // A guest of a write-shared harness took it: the owner keeps watching what the guest
-          // does rather than a blank pane (#5035). Polite, so it takes nothing and needs no
-          // cooldown; a person's Take control is what takes the terminal back.
+          // does rather than a blank pane (#5035). And a guest keeps watching whoever took it
+          // ([guest]). Polite, so it takes nothing and needs no cooldown; a person's Take control
+          // is what takes the terminal back.
           takeover = false;
           unawaited(reopen());
         } else if (takenOver && _takenBySelf(takenOverBy)) {
@@ -1863,7 +1896,8 @@ class TerminalSession extends ChangeNotifier {
   /// pane — a second call while one is active is refused immediately, matching the daemon's own
   /// "an upload is already in progress" rejection.
   ///
-  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them. A
+  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them, on a
+  /// [guest] session [terminalGuestUploadWindowBytes], as its ACKs come far fewer. A
   /// chunk lost on the way (a P2P link dropped with chunks in its buffer, say) is never asked for
   /// again, and the daemon waits for it for as long as the stream lives; without an ACK for
   /// [uploadStallTimeout], the upload is given up rather than left showing its last percentage.
@@ -1932,11 +1966,13 @@ class TerminalSession extends ChangeNotifier {
       return false;
     }
 
+    final window = guest
+        ? terminalGuestUploadWindowBytes
+        : terminalUploadWindowBytes;
     var offset = 0;
     var seq = 0;
     while (offset < bytes.length && !upload.finished.isCompleted) {
-      while (offset - upload.acked >= terminalUploadWindowBytes &&
-          !upload.finished.isCompleted) {
+      while (offset - upload.acked >= window && !upload.finished.isCompleted) {
         final moved = await _awaitUploadAck(upload);
         if (!current()) return false;
         if (!moved) return _abandonUpload(currentStreamId, stalled: true);
@@ -2606,15 +2642,16 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// Forgets what described the stream that just ended, on every way one ends: nobody watches a
-  /// stream that is gone. Left standing, [watching] and [heldBy] outlived it: a closed pane a guest
-  /// held read as held by nobody's guest, a failed one still named the desktop after a guest took
-  /// the terminal, and either way a plain pick took it from the guest (`AppNotifier.selectAgent`).
-  /// Only the next open can say who holds it now.
+  /// stream that is gone. Left standing, [watching], [heldBy] and [holderLeft] outlived it: a
+  /// closed pane a guest held read as held by nobody's guest, a failed one still named the desktop
+  /// after a guest took the terminal, and either way a plain pick took it from the guest
+  /// (`AppNotifier.selectAgent`). Only the next open can say who holds it now.
   void _endStream() {
     streamId = null;
     linkMode = null;
     watching = false;
     heldBy = null;
+    holderLeft = false;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an

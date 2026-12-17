@@ -40,8 +40,11 @@ in the tmux session environment, never in argv or a file. Needs tmux ≥ 3.2.
 person is read. A verified version is that exact version: the check reads the snapshot of that version string, nothing
 else.
 
-1. From `cli/`, run `npx tsx scripts/list-waiting-screens.ts <claude|codex> <version>`. It needs `git` and the
-   network, on macOS or Linux. Commit `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written.
+1. From `cli/`, run `npx tsx scripts/list-waiting-screens.ts <claude|codex> <version>`. It needs `git`, `npm`, `tar`
+   and the network, on macOS or Linux. For Claude Code it also downloads the binary of one fixed package,
+   `@anthropic-ai/claude-code-linux-x64@<version>`, about 317 MB unpacked, into the same temporary folder, and lists
+   its wait lines (`need:` sources) beside the CHANGELOG's. Commit
+   `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written.
 2. Raise `NEWEST_VERIFIED_CLAUDE` or `NEWEST_VERIFIED_CODEX` in the working tree and run
    `npx vitest run src/engines/waitingScreens`. Its problems are the new sources.
 3. Give each new source a screen in `cli/src/engines/waitingScreens/<engine>.ts`:

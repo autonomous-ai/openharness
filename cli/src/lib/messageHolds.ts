@@ -4,7 +4,8 @@ export type { MessageHold } from '../engines/facets/screen.js'
 
 const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'question_open', 'menu_open', 'rewind_picker_open',
   'transcript_open', 'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
-  'prompt_hidden', 'screen_unreadable', 'account_open'])
+  'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open', 'held_message_open',
+  'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open'])
 
 /**
  * The holds that can be passing: an engine still starting draws nothing yet, a redraw can be caught
@@ -59,8 +60,9 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
         ? 'Codex has a search open, where a message would become what it searches for. Close it with Esc in its terminal, then send the message again.'
         : `${name} is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. Close it with ctrl+c in its terminal, then send the message again.`
     case 'trust_open':
-      // The folder's trust, or Claude Code's question about an MCP server the folder brings (engines/claude/screen.ts).
-      return `${name} is asking whether to trust this folder or an MCP server it brings. Answer it in its terminal, then send the message again.`
+      // The folder's trust, Claude Code's question about an MCP server the folder brings, or about the files outside it
+      // its CLAUDE.md imports (#5622) (engines/claude/screen.ts).
+      return `${name} is asking whether to trust this folder, an MCP server it brings or files it imports. Answer it in its terminal, then send the message again.`
     case 'update_prompt_open':
       return `${name} is asking whether to update. Answer it in its terminal, then send the message again.`
     case 'model_prompt_open':
@@ -70,6 +72,25 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
     case 'account_open':
       // Claude Code's own dialog (2.1.347): the session was started under another Claude account (#5479).
       return `${name} is asking which Claude account to use. Answer it in its terminal, then send the message again.`
+    // Claude Code's other screens that wait on the person (#5622), each answered only in its terminal.
+    case 'bypass_open':
+      return `${name} is asking whether to allow bypass mode. Answer it in its terminal, then send the message again.`
+    case 'api_key_open':
+      return `${name} is asking whether to use an API key. Answer it in its terminal, then send the message again.`
+    case 'org_settings_open':
+      return `${name} is asking you to approve your organization's settings. Answer it in its terminal, then send the message again.`
+    case 'held_message_open':
+      return `${name} is asking whether to deliver a message from another session. Answer it in its terminal, then send the message again.`
+    case 'mcp_input_open':
+      return `${name} has an MCP server asking for your input. Answer it in its terminal, then send the message again.`
+    case 'resume_open':
+      return `${name} is asking whether to resume this conversation. Answer it in its terminal, then send the message again.`
+    case 'credits_open':
+      return `${name} is asking whether to use usage credits. Answer it in its terminal, then send the message again.`
+    case 'auto_mode_open':
+      return `${name} is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.`
+    case 'renderer_open':
+      return `${name} is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.`
     case 'popup_open':
       return `${name} message not sent. Close suggestions with Esc in its terminal, then retry.`
     case 'prompt_hidden':

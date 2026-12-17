@@ -268,7 +268,8 @@ export interface PurgeDeps {
   /** Erases what else Harness keeps of the harness (its creation requests), after its conversation and before
    *  [deleted]. Rejecting refuses the delete and keeps the archive, so the delete can be asked again. */
   eraseRecords?(session: RegisteredSession): Promise<void>
-  /** A fresh read of the pane says the engine is waiting at its folder-trust question (Codex's "Do you trust the contents of this directory?"). */
+  /** A fresh read of the pane says the engine is waiting at a screen it draws before any conversation (the reading's
+   *  `beforeConversation`, #5640). */
   atFolderTrust?(session: RegisteredSession): Promise<boolean>
   /** A fresh read of the pane says nothing is running, nothing is asked and the composer is empty (`teamHold` null, not busy). */
   atEmptyComposer?(session: RegisteredSession): Promise<boolean>

@@ -40,6 +40,7 @@ class TerminalTitle extends StatelessWidget {
     this.asking,
     this.onHold,
     this.daemon,
+    this.below,
     this.away = false,
     this.sample = false,
   });
@@ -68,6 +69,10 @@ class TerminalTitle extends StatelessWidget {
   /// block. It takes its own taps, keeps its own gap from the names, and draws nothing — taking no
   /// room — outside the signed-in shell or with daemons off.
   final Widget? daemon;
+
+  /// A line of the page's straight under the names, across the page and above the fade into the
+  /// terminal: another account's shared bar, as the Desktop's sits under its header.
+  final Widget? below;
 
   /// The harness's machine is away (`phoneMachineAway`) and the screen under the title is the last
   /// one it sent: `computer offline` at the right end, under [asking] when there is one (see
@@ -267,6 +272,7 @@ class TerminalTitle extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         title,
+        ?below,
         IgnorePointer(
           child: Container(
             height: 12,

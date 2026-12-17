@@ -20,8 +20,11 @@ const queuedKey = (value: unknown): value is QueuedKey => QUEUED_KEYS.includes(v
 export const questionControlEnvelope = (payload: Record<string, unknown>, names: string[]) => controlEnvelope(payload, QUESTION_CONTROL_VERSION, names)
 const digit = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d?$/.test(value)
 const text = (value: unknown): value is string => typeof value === 'string' && Buffer.byteLength(value) <= 32768 && !/[\x00-\x09\x0b-\x1f\x7f]/.test(value)
+// A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
+// (2.1.351, #5640): row 0 only with a walk. A key is never `0` (questionControlAction), so no step types it.
 const row = (value: unknown): value is QuestionRow => record(value) && fields(value, ['number', 'label', 'checked', 'walk'])
-  && digit(value.number) && typeof value.label === 'string' && value.label.length <= 262144 && typeof value.checked === 'boolean'
+  && (digit(value.number) || (value.number === '0' && value.walk !== undefined))
+  && typeof value.label === 'string' && value.label.length <= 262144 && typeof value.checked === 'boolean'
   && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
 export function questionControlStep(value: unknown): value is QuestionStep {
   if (!record(value) || !controlSize(value)) return false

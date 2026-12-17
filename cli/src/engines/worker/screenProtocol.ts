@@ -1,8 +1,9 @@
 /** Private, stateless screen reads. A worker receives text, never a terminal handle. */
-import type { PaneView, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
+import type { PaneView, PersonDialog, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
 import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
 import { QUEUED_KEYS } from './questionControlProtocol.js'
+import { BEFORE_CONVERSATION } from '../kit/screen.js'
 
 export const SCREEN_VERSION = 1
 export const SCREEN_READ = 'engine_screen_read'
@@ -14,8 +15,10 @@ export const SCREEN_CAPTURE_BYTES = 256 * 1024
 export const SCREEN_REPLY_BYTES = 1024 * 1024
 const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_open', 'transcript_open',
   'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
-  'prompt_hidden', 'screen_unreadable', 'account_open']
-const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model']
+  'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open',
+  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open']
+const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
+  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer']
 const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max
@@ -25,11 +28,14 @@ export function screenCapture(value: unknown): value is string {
   return text(value) && Buffer.byteLength(value) <= SCREEN_CAPTURE_BYTES
 }
 
+// A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
+// (2.1.351, #5640): row 0 only with a walk. A row answered on the computer is marked `onComputer: true` alone (#5640).
 function questionRow(value: unknown): value is QuestionRow {
-  return record(value) && fields(value, ['number', 'label', 'checked', 'walk'])
-    && typeof value.number === 'string' && /^[1-9]\d?$/.test(value.number)
+  return record(value) && fields(value, ['number', 'label', 'checked', 'walk', 'onComputer'])
+    && typeof value.number === 'string' && (/^[1-9]\d?$/.test(value.number) || (value.number === '0' && value.walk !== undefined))
     && text(value.label) && typeof value.checked === 'boolean'
     && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
+    && (value.onComputer === undefined || value.onComputer === true)
 }
 
 function questionView(value: unknown): value is PaneView {
@@ -76,7 +82,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'queued']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'queued']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -88,6 +94,10 @@ export function screenReading(value: unknown): value is ScreenReading {
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
+    // Drawn before any conversation only beside a dialog of that set, so no question sits beside it: the core closes or
+    // deletes an unused chat on this flag alone (#5640).
+    && (value.beforeConversation === undefined
+      || (value.beforeConversation === true && BEFORE_CONVERSATION.has(value.dialog as PersonDialog)))
     && queuedReading(value.queued)
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)

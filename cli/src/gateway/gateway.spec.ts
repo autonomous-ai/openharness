@@ -12,10 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackendSocket } from '../backendSocket.js'
 import type { Asker, GatewayEvents } from '../core/api.js'
 import * as C from '../lib/e2ee/core.js'
-import { deriveTerminalBinaryKey, sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { bindMessageRequest } from '../testing/socketCore.js'
-import { dispatchDown, gatewayOf, relaySocket, upstreamOf } from '../testing/relaySocket.js'
+import { dispatchDown, gatewayOf, pairedClient, relaySocket, upstreamOf } from '../testing/relaySocket.js'
 import type { DeviceLogTrustOutcome } from '../lib/e2ee/deviceLogSyncer.js'
 import { unknownHelloReader, unpairedHandler } from './start.js'
 import { StateFileUnreadable } from '../lib/secureState.js'
@@ -78,31 +77,6 @@ type Frame = Record<string, unknown>
 const queuedFor = (socket: BackendSocket, connId: string): Frame[] =>
   upstreamOf(socket).queue.map((item) => item.msg as { targetConnId?: string; frame?: Frame })
     .filter((msg) => msg.targetConnId === connId).map((msg) => msg.frame!)
-
-/** A paired client with a live session on `connId`: it proves its identity with a hello and reads the
- *  welcome, as the phone app does, so what it seals opens under the gateway's real session. */
-async function pairedClient(socket: BackendSocket, connId: string, opts: { role?: 'web' | 'device'; label?: string; shared?: boolean; machineId?: string } = {}) {
-  const gateway = gatewayOf(socket)
-  const identity = C.newIdentity()
-  const pub = C.b64e(identity.pub)
-  const store = (gateway.e2ee as unknown as { store: { addPaired(pub: string, label: string, at: number, role: string, peer?: { shared?: boolean; kind?: 'machine'; machineId?: string }): void } }).store
-  store.addPaired(pub, opts.label ?? 'Dee’s phone', Date.now(), opts.role ?? 'web', { shared: opts.shared, ...(opts.machineId ? { kind: 'machine', machineId: opts.machineId } : {}) })
-  const eph = C.newEphemeral()
-  await dispatchDown(socket, { type: 'e2e_hello', payload: { identityPub: pub, ephPub: C.b64e(eph.pub), sig: C.b64e(C.helloSig(identity.priv, MACHINE, eph.pub)) } }, connId)
-  // The latest: a second hello on a connection replaces its session.
-  const welcome = queuedFor(socket, connId).filter((frame) => frame.type === 'e2e_welcome').at(-1)!
-  const p = welcome.payload as Record<string, string>
-  const keys = C.sessionKeys(eph.priv, C.b64d(p.ephPub), MACHINE, eph.pub, C.b64d(p.ephPub))
-  let sent = 0
-  let sentBinary = 0
-  return {
-    pub,
-    seal: (type: string, payload: Record<string, unknown>): Frame => ({ type, payload: C.wrapPayload(keys.c2s, 'p', sent++, type, undefined, payload) }),
-    /** Terminal bytes, sealed as the app seals a keystroke. */
-    sealBinary: (frame: TerminalBinaryClear): Uint8Array => sealTerminalBinary(deriveTerminalBinaryKey(keys.c2s), sentBinary++, frame)!,
-    open: (frame: Frame): unknown => C.unwrapPayload(keys.s2c, (frame.payload as C.WrappedPayload).__e2e, String(frame.type), undefined),
-  }
-}
 
 describe('a remote client, as the core hears it', () => {
   it('is registered with the role and label its session proved, and forgotten when the relay says it left', async () => {

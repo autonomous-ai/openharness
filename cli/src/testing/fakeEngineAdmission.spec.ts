@@ -236,7 +236,8 @@ describe('the fake engines\' hook settings', () => {
 })
 
 // Claude Code reads its `.claude.json` past a leading BOM, as it reads its settings: the trust it holds counts, and the
-// answer to its question is saved with the rest of the file.
+// answer to its question is saved with the rest of the file. Its question highlights `No, exit` first, so trusting the
+// folder is Down then Enter, as in the real CLI (#5624).
 describe('the fake Claude Code\'s `trustPrompt` over a `.claude.json` that starts with a BOM', () => {
   it('asks nothing in a folder it trusts', async () => {
     const claude = start('claude', { config: { trustPrompt: true },
@@ -250,7 +251,8 @@ describe('the fake Claude Code\'s `trustPrompt` over a `.claude.json` that start
       folder = cwd
       return `﻿${JSON.stringify({ numStartups: 3, projects: { '/elsewhere': { hasTrustDialogAccepted: true } } })}`
     } })
-    claude.type('')
+    // Down, then the Enter type adds.
+    claude.type('\x1b[B')
     await claude.hooked('SessionStart')
     expect(JSON.parse(readFileSync(join(root, 'home', '.claude.json'), 'utf8'))).toEqual({
       numStartups: 3, projects: { '/elsewhere': { hasTrustDialogAccepted: true }, [folder]: { hasTrustDialogAccepted: true } },

@@ -97,14 +97,15 @@ describe('codexServed', () => {
       .toEqual([{ client: { app: 'terminal-app', tty: '/dev/ttys005', pid: 500 } }])
   })
 
-  it('never guesses: none in the folder, two there in two apps, or one whose parents name no app leaves the client unknown', async () => {
+  // The TUIs found are given beside no client: one of them is its client, so the dialog look reads none (#5624).
+  it('never guesses: none in the folder, two there in two apps, or one whose parents name no app leaves the client unknown, the TUIs found beside', async () => {
     const tmux = [row(30, 1, '/opt/homebrew/bin/tmux'), row(31, 30, '-zsh'), row(800, 31, BREW, 'codex')]
     const d = deps([...TERMINAL_TUI, ...ITERM_TUI, ...tmux, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], {
       500: { tty: 'ttys005', cwd: '/work/app' }, 600: { tty: 'ttys009', cwd: '/work/app' },
       800: { tty: 'ttys012', cwd: '/work/tmux' },
     })
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }, { pid: 900, cwd: '/work/none' }, { pid: 900, cwd: '/work/tmux' },
-      { pid: 900 }], d)).toEqual([{}, {}, {}, {}])
+      { pid: 900 }], d)).toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }, {}, { clients: [{ pid: 800 }] }, {}])
   })
 
   it('places a session at the app when every TUI on a terminal in its folder is in that one app, with no tab', async () => {
@@ -124,7 +125,7 @@ describe('codexServed', () => {
     const tmux = [row(30, 1, '/opt/homebrew/bin/tmux'), row(31, 30, '-zsh'), row(800, 31, BREW, 'codex')]
     const d = deps([...TERMINAL_TUI, ...tmux, row(900, 1, DAEMON_BIN, DAEMON_ARGS)],
       { 500: { tty: 'ttys005', cwd: '/work/app' }, 800: { tty: 'ttys012', cwd: '/work/app' } })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{ clients: [{ pid: 500 }, { pid: 800 }] }])
   })
 
   it('never guesses past a TUI whose folder could not be read: it may be a second one in the session\'s', async () => {
@@ -147,7 +148,8 @@ describe('codexServed', () => {
   it('reads each TUI\'s terminal once a lookup, for every ask in its folder: the scan asks for every session at once', async () => {
     const d = deps([...TERMINAL_TUI, ...ITERM_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)],
       { 500: { tty: 'ttys005', cwd: '/work/app' }, 600: { tty: 'ttys009', cwd: '/work/app' } })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }, { pid: 900, cwd: '/work/app' }], d)).toEqual([{}, {}])
+    const both = { clients: [{ pid: 500 }, { pid: 600 }] }
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }, { pid: 900, cwd: '/work/app' }], d)).toEqual([both, both])
     expect(d.tty.mock.calls).toEqual([[500], [600]])
   })
 
@@ -254,30 +256,32 @@ describe('codexServed in tmux or herdr inside an app', () => {
   it('leaves it on no app\'s page when the lookup names no app, the maker read names none or fails, or no lookup is given', async () => {
     const rows = [...TMUX_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)]
     const ask = [{ pid: 900, cwd: '/work/app' }]
-    expect(await codexServed(ask, nestingDeps(rows, 'tmux', {}))).toEqual([{}])
+    // Its one TUI beside, as the dialog look reads none of a listed session's (#5624).
+    const tui = [{ clients: [{ pid: 700 }] }]
+    expect(await codexServed(ask, nestingDeps(rows, 'tmux', {}))).toEqual(tui)
     const none = nestingDeps(rows, 'tmux')
     none.madeBy.mockResolvedValue(new Map())
-    expect(await codexServed(ask, none)).toEqual([{}])
+    expect(await codexServed(ask, none)).toEqual(tui)
     expect(none.nested).not.toHaveBeenCalled()
     const failed = nestingDeps(rows, 'tmux')
     failed.madeBy.mockRejectedValue(new Error('ps failed'))
-    expect(await codexServed(ask, failed)).toEqual([{}])
+    expect(await codexServed(ask, failed)).toEqual(tui)
     expect(failed.nested).not.toHaveBeenCalled()
     // A maker no lookup by process is for: Zellij's needs its session's name from the hints (its own item).
     const zellij = nestingDeps(rows, 'zellij')
-    expect(await codexServed(ask, zellij)).toEqual([{}])
+    expect(await codexServed(ask, zellij)).toEqual(tui)
     expect(zellij.nested).not.toHaveBeenCalled()
-    expect(await codexServed(ask, deps(rows, IN_APP))).toEqual([{}])
+    expect(await codexServed(ask, deps(rows, IN_APP))).toEqual(tui)
   })
 
   it('asks no lookup by process for two TUIs in the folder: one in tmux and one in Terminal, or both in tmux', async () => {
     const mixed = nestingDeps([...TERMINAL_TUI, ...TMUX_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], 'tmux', GHOSTTY,
       { 500: { tty: 'ttys005', cwd: '/work/app' }, ...IN_APP })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], mixed)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], mixed)).toEqual([{ clients: [{ pid: 500 }, { pid: 700 }] }])
     expect(mixed.madeBy).not.toHaveBeenCalled()
     const both = nestingDeps([...TMUX_TUI, ...inMux('/opt/homebrew/bin/tmux', 800, 40), row(900, 1, DAEMON_BIN, DAEMON_ARGS)],
       'tmux', GHOSTTY, { ...IN_APP, 800: { tty: 'ttys011', cwd: '/work/app' } })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], both)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], both)).toEqual([{ clients: [{ pid: 700 }, { pid: 800 }] }])
     expect(both.madeBy).not.toHaveBeenCalled()
   })
 })
@@ -320,7 +324,7 @@ describe('codexServed on Windows', () => {
     expect(d.cwds.mock.calls).toEqual([[[420]]])
   })
 
-  it('its folder unread, none; two TUIs there in VS Code, VS Code with no tab; a `codex queue` among them, none', async () => {
+  it('its folder unread, none; two TUIs there in VS Code, VS Code with no tab; a `codex queue` among them, no app, both beside', async () => {
     const unread = winDeps([...vscodeTui(), daemon(421, 5)], {})
     expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], unread)).toEqual([{}])
     // Ken's VM, 2026-11-27 (#4663 step 10): two VS Code terminals in one folder. VS Code holds whichever is the client.
@@ -328,10 +332,10 @@ describe('codexServed on Windows', () => {
     const two = winDeps([...vscodeTui(), daemon(421, 5), ...second], { 420: 'C:\\work\\dial', 440: 'C:\\work\\dial' })
     expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], two)).toEqual([{ client: { app: 'vscode' }, clients: [{ pid: 420 }, { pid: 440 }] }])
     // Harness's own `codex queue` has no terminal to tell it from a TUI on Windows, and its parents name no app: never a
-    // guess between them.
+    // guess between them, each given as one that may be its client.
     const queue = winDeps([...vscodeTui(), daemon(421, 5), win(450, 1, 6, NATIVE, `${NATIVE} queue --thread x`)],
       { 420: 'C:\\work\\dial', 450: 'C:\\work\\dial' })
-    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], queue)).toEqual([{}])
+    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], queue)).toEqual([{ clients: [{ pid: 420 }, { pid: 450 }] }])
   })
 
   it('a second TUI whose folder could not be read, an elevated one: none, never the one in the folder', async () => {

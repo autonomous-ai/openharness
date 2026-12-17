@@ -33,6 +33,18 @@
  * pane), then `spawn --new-window -- sleep 100000` (window 1, pane 3); `list-clients` was read 2 s after each. `list`
  * right after the split said pane 2 was tab 1's active pane while `list-clients` still said 1: a pane split from the
  * CLI is not focused until the GUI moves. `hostname` is the container's.
+ *
+ * How a pane's screen was read (`getText`, `getTextMissing`, for a startup dialog outside a pane:
+ * docs/plans/2026-12-17-startup-dialogs-outside-pane-plan.md, Task 3): recorded 2026-12-17 in a disposable
+ * `ubuntu:24.04` container (`--platform linux/arm64`, native, Podman on macOS), from the release's Ubuntu 22.04 arm64
+ * `.deb` (`download.arm64`, its sha256 checked), with procps 2:4.0.4-4ubuntu3.3 from the archive. User `u` (uid 1001),
+ * the config of the first recording's form with its socket's folder made 0700 (the server refuses one others can write
+ * to), and `wezterm-mux-server` started headless with it (window 0, pane 0, 80x24). `spawn --window-id 0 -- sh -c 'cat
+ * <a file of CLAUDE_TRUST_PROMPT's bytes>; exec sleep 100000'` made pane 1 (80x24, on `/dev/pts/1`), and `get-text`
+ * was read once the prompt's last line showed; every call as in the first recording. What it shows: each row ends in
+ * `\r\n`, each colour reset is written `ESC ( B` then `ESC [ 0 m` (as `tput sgr0` does), a line wider than the pane is
+ * the two rows it shows (no join), and the rows below the cursor come too, blank. The screen is a fixture's, never a
+ * person's.
  */
 export const RECORDED_WEZTERM = {
   source: 'recorded',
@@ -388,5 +400,45 @@ export const RECORDED_WEZTERM = {
     exitCode: 1,
     stdout: '',
     stderr: '02:13:11.306  ERROR  wezterm > unexpected response Ok(ErrorResponse(ErrorResponse { reason: "Error: pane 99 not found" })); terminating\n',
+  },
+  /** `get-text --pane-id 1 --escapes` of pane 1 at `cat` of CLAUDE_TRUST_PROMPT's bytes (header, "How a pane's
+   *  screen was read"): its default range, the visible screen. Exit 0, stderr empty, its stdout whole. */
+  getText: {
+    argv: ['wezterm', 'cli', '--no-auto-start', 'get-text', '--pane-id', '1', '--escapes'],
+    exitCode: 0,
+    stdout:
+      '\u001b[38;5;220m───────────────────────────────────────────────────────────────────────────────\u001b(B\u001b[0m\u001b[38;5;220m─\r\n' +
+      '\u001b(B\u001b[0m\u001b[38;5;220m────────────────────\r\n' +
+      '\u001b[39m \u001b(B\u001b[0;1m\u001b[38;5;220mAccessing workspace:\r\n' +
+      '\r\n' +
+      '\u001b(B\u001b[0m \u001b(B\u001b[0;1m/tmp/project\r\n' +
+      '\r\n' +
+      '\u001b(B\u001b[0m Quick safety check: Is this a project you created or one you trust? (Like your\u001b(B\u001b[0m \r\n' +
+      '\u001b(B\u001b[0mown code, a well-known open\r\n' +
+      ' source project, or work from your team). If not, take a moment to review what’\u001b(B\u001b[0ms\r\n' +
+      '\u001b(B\u001b[0m in this folder first.\r\n' +
+      '\r\n' +
+      ' Claude Code’ll be able to read, edit, and execute files here.\r\n' +
+      '\r\n' +
+      ' \u001b(B\u001b[0;2mSecurity guide\r\n' +
+      '\r\n' +
+      '\u001b(B\u001b[0m \u001b[38;5;153m❯\u001b[39m \u001b[38;5;153mNo, exit\r\n' +
+      '\u001b[39m   Yes, I trust this folder\r\n' +
+      '\r\n' +
+      ' \u001b(B\u001b[0;2m\u001b[3mEnter to confirm · Esc to cancel\r\n' +
+      '\r\n' +
+      '\r\n' +
+      '\r\n' +
+      '\r\n' +
+      '\r\n' +
+      '\u001b(B\u001b[0m\n',
+    stderr: '',
+  },
+  /** `get-text --pane-id 99 --escapes`, a pane the server does not have: exit 1, nothing on stdout. */
+  getTextMissing: {
+    argv: ['wezterm', 'cli', '--no-auto-start', 'get-text', '--pane-id', '99', '--escapes'],
+    exitCode: 1,
+    stdout: '',
+    stderr: '09:01:49.097  ERROR  wezterm > unexpected response Ok(ErrorResponse(ErrorResponse { reason: "Error: no such pane 99" })); terminating\n',
   },
 } as const

@@ -35,18 +35,20 @@ export class InOwnTmux {
     return InOwnTmux.begin(d, folder, ['new-window', '-d', '-t', `${session}:`], options)
   }
 
+  /**
+   * Claude Code or Codex in a new session, [session], started in [folder] with no shell between and not waited for: one
+   * at a startup dialog (`IsolatedDaemon.create({ trustPrompt: true })`) runs no hook until the person answers it. Its
+   * pane's id.
+   */
+  static atDialog(d: IsolatedDaemon, session: string, folder: string, engine: 'claude' | 'codex'): Promise<string> {
+    return openPane(d, folder, ['new-session', '-d', '-s', session], [engine === 'claude' ? d.env.CLAUDE_PATH! : d.env.CODEX_PATH!])
+  }
+
   /** [made] is the tmux command that makes its pane. */
   private static async begin(d: IsolatedDaemon, folder: string, made: readonly string[], { resume, env = {} }: OwnTmuxOptions = {}):
     Promise<InOwnTmux> {
-    const cwd = join(d.projectsDir, folder)
-    mkdirSync(cwd, { recursive: true })
     const from = d.hookLog().length
-    // The private server's environment is the daemon's allowlist (src/testing/daemonEnvironment.ts): no host hint
-    // from the developer's shell reaches the pane.
-    const variables = { ...Object.fromEntries(ENGINE_ENV.map((name) => [name, d.env[name]])), ...env }
-    const pane = await d.tmux.run(...made, '-P', '-F', '#{pane_id}', '-c', cwd,
-      ...Object.entries(variables).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
-      d.env.CLAUDE_PATH!, ...(resume === undefined ? [] : ['--resume', resume]))
+    const pane = await openPane(d, folder, made, [d.env.CLAUDE_PATH!, ...(resume === undefined ? [] : ['--resume', resume])], env)
     // Its conversation, as its SessionStart hook named it: the only engine starting now, or, going on in one, that one's.
     const started = new RegExp(`claude pid=(\\d+) SessionStart\\(${resume === undefined ? 'startup' : 'resume'}\\) session=(${resume ?? '\\S+'}) ran`)
     const [, pid, sessionId] = await until(`${folder} to run its SessionStart hook`, () => started.exec(d.hookLog().slice(from)), 30_000, 100)
@@ -58,6 +60,19 @@ export class InOwnTmux {
     await this.d.tmux.run('send-keys', '-t', this.pane, '-l', text)
     await this.d.tmux.run('send-keys', '-t', this.pane, 'Enter')
   }
+}
+
+/** A pane the tmux command [made] makes in [folder] under the projects, running [command] with the engine's variables
+ *  and [env]; its id. */
+async function openPane(d: IsolatedDaemon, folder: string, made: readonly string[], command: readonly string[],
+  env: Readonly<Record<string, string>> = {}): Promise<string> {
+  const cwd = join(d.projectsDir, folder)
+  mkdirSync(cwd, { recursive: true })
+  // The private server's environment is the daemon's allowlist (src/testing/daemonEnvironment.ts): no host hint
+  // from the developer's shell reaches the pane.
+  const variables = { ...Object.fromEntries(ENGINE_ENV.map((name) => [name, d.env[name]])), ...env }
+  return d.tmux.run(...made, '-P', '-F', '#{pane_id}', '-c', cwd,
+    ...Object.entries(variables).flatMap(([name, value]) => ['-e', `${name}=${value}`]), ...command)
 }
 
 /**

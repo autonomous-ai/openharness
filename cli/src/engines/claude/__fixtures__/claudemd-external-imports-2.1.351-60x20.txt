@@ -1,0 +1,20 @@
+
+[38;5;220m────────────────────────────────────────────────────────────
+[39m  [1m[38;5;220mAllow[0m [1m[38;5;220mexternal[0m [1m[38;5;220mCLAUDE.md[0m [1m[38;5;220mfile[0m [1m[38;5;220mimports?
+
+[0m  This project's CLAUDE.md or .claude/rules imports files
+  outside the current working directory. Never allow this
+  for third-party repositories.
+
+  [38;5;248mExternal[39m [38;5;248mimports:
+[39m  [38;5;248m [39m [38;5;248m<home>/outside.md
+
+[39m  [38;5;248mImportant:[39m [38;5;248mOnly[39m [38;5;248muse[39m [38;5;248mClaude[39m [38;5;248mCode[39m [38;5;248mwith[39m [38;5;248mfiles[39m [38;5;248myou[39m [38;5;248mtrust.
+[39m  [38;5;248mAccessing[39m [38;5;248muntrusted[39m [38;5;248mfiles[39m [38;5;248mmay[39m [38;5;248mpose[39m [38;5;248msecurity[39m [38;5;248mrisks
+[39m  [38;5;248m]8;id=zaxmda;https://code.claude.com/docs/en/security\https://code.claude.com/docs/en/security]8;;\
+
+[39m  [38;5;153m❯[39m [38;5;153mNo,[39m [38;5;153mdisable[39m [38;5;153mexternal[39m [38;5;153mimports
+[39m    Yes, allow external imports
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mdisable
+

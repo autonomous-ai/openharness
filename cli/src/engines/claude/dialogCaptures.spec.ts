@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { stripVTControlCharacters } from 'node:util'
+import { describe, expect, it, vi } from 'vitest'
 import { composerState } from './composer.js'
+import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
+import type { QuestionStep } from '../facets/questionControl.js'
+import type { QuestionRow, ShapedQuestion } from '../facets/screen.js'
+import { AskQuestionController, QuestionWatcher, rowKeys } from '../../lib/questionController.js'
+import type { RegisteredSession } from '../../lib/registry.js'
+import { questionControlStep } from '../worker/questionControlProtocol.js'
+import { screenReading } from '../worker/screenProtocol.js'
 
 /**
  * Claude Code's question dialog in its fullscreen renderer, which keeps no history: in a pane shorter than the dialog,
@@ -75,8 +83,10 @@ describe('a Claude Code question dialog, cut or whole', () => {
 describe('the menu after a turn that ended on a usage limit', () => {
   const LIMIT_MENU = ['usage-limit-menu-2.1.346-100x30.txt', 'usage-limit-menu-2.1.346-80x24.txt', 'usage-limit-menu-2.1.346-60x20.txt']
 
+  const LIMIT_MENU_351 = ['usage-limit-menu-2.1.351-100x30.txt', 'usage-limit-menu-2.1.351-80x24.txt', 'usage-limit-menu-2.1.351-60x20.txt']
+
   it('reads every usage-limit capture here', () => {
-    expect([...LIMIT_MENU].sort())
+    expect([...LIMIT_MENU, ...LIMIT_MENU_351].sort())
       .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('usage-limit-')).sort())
   })
 
@@ -96,27 +106,724 @@ describe('the menu after a turn that ended on a usage limit', () => {
     expect(view?.kind === 'question' && view.rows.map(row => row.label))
       .toEqual(['Stop and wait for limit to reset', 'Wait here, then continue at Dec 17 at', 'Upgrade your plan'])
   })
+
+  // The same menu in 2.1.351 (#5622). At 60 columns row 2 reads only to `…at Dec 20 at`: its time is lost to the
+  // OSC 8 link the line carries, which the reader keeps. Found, not done: only what reads right today is pinned.
+  it.each(LIMIT_MENU_351)('reads 2.1.351\'s %s as an open question that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    const time = name.includes('-80x24') ? '3:55pm' : '3:54pm'
+    const wait = name.includes('-60x20') ? expect.stringMatching(/^Wait here, then continue automatically at Dec 20 at/)
+      : `Wait here, then continue automatically at Dec 20 at ${time}`
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
+        rows: ['Stop and wait for limit to reset', wait, 'Upgrade your plan'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's menu when a Pro plan's Claude Code trial has ended (#5622), built from the binary's own strings
+ * (`Your Claude Code trial has ended.` at byte 88419175, its title and its one row beside it; __fixtures__/README.md):
+ * an open question, as the usage-limit menu is, and never the usage-credits dialog. Built title above body, as the
+ * other from-source screens are, the reader takes the body, the line over the row, as its question.
+ */
+describe('the menu after a Claude Code trial has ended', () => {
+  it('reads the from-source menu as an open question that holds every message', () => {
+    const read = screen.inspect(own('trial-ended-2.1.351-from-source.txt'))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      rows: view?.rows.map(row => row.label) })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user',
+        question: 'Your Claude Code trial has ended.', rows: ['Add funds to continue with usage credits'] })
+  })
 })
 
 /**
  * Claude Code's own dialogs at its launch, that wait on the person (#5479): the folder's trust in a folder it has not
- * seen, and its login method in a home with no sign-in. Real captures of 2.1.347 in a throwaway home (__fixtures__/README.md).
- * Each holds every message and names its kind, and is no question: its rows are the person's, never offered as a Reply.
+ * seen, and its login method in a home with no sign-in. Real captures of 2.1.347 in a throwaway home (__fixtures__/README.md),
+ * and of 2.1.351 (#5622): the trust dialog again, and the approval of one or several MCP servers a project's `.mcp.json`
+ * names, read as trust. Each holds every message and names its kind, and is no question: its rows are the person's,
+ * never offered as a Reply.
  */
 describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
   const LAUNCH_DIALOGS: ReadonlyArray<readonly [string, 'trust' | 'sign_in', 'trust_open' | 'sign_in_open']> = [
     ...['100x30', '80x24', '60x20'].map(size => [`trust-2.1.347-${size}.txt`, 'trust', 'trust_open'] as const),
     ...['100x30', '80x24', '60x20'].map(size => [`sign-in-2.1.347-${size}.txt`, 'sign_in', 'sign_in_open'] as const),
+    ['trust-2.1.351-100x30.txt', 'trust', 'trust_open'],
+    ...['one', 'several'].flatMap(servers => ['100x30', '80x24', '60x20']
+      .map(size => [`mcp-approve-${servers}-2.1.351-${size}.txt`, 'trust', 'trust_open'] as const)),
   ]
 
   it('reads every launch dialog capture here', () => {
     expect(LAUNCH_DIALOGS.map(([name]) => name).sort())
-      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in)-/.test(name)).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name)).sort())
   })
 
   it.each(LAUNCH_DIALOGS)('reads %s as the %s dialog, held, and no question', (name, dialog, messageHold) => {
     const read = screen.inspect(own(name))
     expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: read.question })
       .toEqual({ dialog, messageHold, teamHold: 'team_waiting_user', question: null })
+  })
+})
+
+/**
+ * A teammate's permission prompt, drawn in its lead's pane (#5622): Claude Code 2.1.351 with agent teams on, the worker
+ * agent asking to run a command. Real captures (__fixtures__/README.md). Its row 2 names a folder and wraps onto a line
+ * of its own, and was read as no prompt at all. The redaction wrote that folder shorter than it was, so where row 2's
+ * wrap falls is the original's: its label is pinned only as far as the folder. In the 60-column capture the folder took
+ * the two lines under row 2, written `<home>/work` on the first (__fixtures__/README.md).
+ */
+describe('a teammate\'s permission prompt in its lead\'s pane', () => {
+  const TEAMMATE = ['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
+
+  it('reads every teammate capture here', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-permission-'))
+    expect([...TEAMMATE].sort()).toEqual(names.sort())
+  })
+
+  it.each(TEAMMATE)('reads %s as a permission prompt that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    const rows = view?.rows ?? []
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, permission: view?.permission,
+      question: view?.question, numbers: rows.map(row => row.number), labels: rows.map(row => row.label) })
+      .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
+        question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
+        labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
+ * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
+ * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
+ * first, then Enter: a row's `number` is its index from 0, as every row walked to is numbered, and the worker's
+ * protocols carry it (a reading's rows and an answer's step). Read only with its cursor on the first row, where the walk
+ * starts. Before, the `❯` row read as a draft and nothing rang.
+ */
+describe('the teammate setup in the lead\'s pane', () => {
+  const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
+  const ROWS: QuestionRow[] = [
+    { number: '0', label: 'Install it2 now', checked: false, walk: 'down', onComputer: true },
+    { number: '1', label: 'Use tmux instead', checked: false, walk: 'down', onComputer: true },
+    { number: '2', label: 'Cancel', checked: false, walk: 'down' },
+  ]
+
+  it('reads every teammate setup capture here', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-setup-'))
+    expect([...SETUP].sort()).toEqual(names.sort())
+  })
+
+  it.each(SETUP)('reads %s as an open question, its rows walked to, that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      partial: view?.partial, permission: view?.permission, rows: view?.rows, typeRow: view?.typeRow })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Set up iTerm2 split panes',
+        partial: undefined, permission: undefined, typeRow: null, rows: ROWS })
+  })
+
+  it.each(SETUP)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  // Cancel as the core hands it to the worker: the step passes the protocol, and the worker walks Down from the first
+  // row, where the screen opens its cursor, then presses Enter.
+  it.each([[2, ['Down', 'Down']]] as const)(
+    'answers row %i through the protocol by walking Down to it from the first, then Enter', async (index, downs) => {
+      const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
+      const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[index] : ROWS[index] }
+      const keys: string[] = []
+      const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+      expect(questionControlStep(structuredClone(step))).toBe(true)
+      await createQuestionControl(async () => {}).apply(step, host)
+      expect(keys).toEqual([...downs, 'Enter'])
+      // The core's own path, taken with no worker control for the session, sends the same keys.
+      expect(rowKeys('claude', step.row)).toEqual([...downs, 'Enter'])
+    })
+
+  // `Install it2 now` installs software, and `Use tmux instead` sets the teammate mode, not a one-session allow: both
+  // are answered on the computer, and no path sends a key for them (#5640).
+  it.each([0, 1])('sends no key for row %i, answered on the computer', (index) => {
+    const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[index] : ROWS[0])
+  })
+
+  // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`
+  // among them, so the screen reads as it did before, held and asked of no one.
+  it.each(['Use tmux instead', 'Cancel'])('reads no question with the cursor on %s', (label) => {
+    const moved = own('teammate-setup-2.1.351-100x30.txt').split('\n')
+      .map(line => line.includes('Install') ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null, messageHold: 'prompt_hidden' })
+  })
+})
+
+/**
+ * A teammate held until its lead allows a host outside the sandbox (#5640): not a wait in the teammate's pane. Real
+ * captures of both panes at one moment (__fixtures__/README.md). The teammate's box sits over its ready composer while
+ * its turn goes on; the approval is the lead's, whose pane reads as an open question with the screen's own title and
+ * rows, and rings.
+ */
+describe('a teammate\'s network host', () => {
+  it('reads every network host capture here', () => {
+    expect(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-network-host-')).sort())
+      .toEqual(['teammate-network-host-2.1.351-100x30.txt', 'teammate-network-host-lead-2.1.351-100x30.txt'])
+  })
+
+  it('reads the teammate\'s pane as a ready prompt, waiting on no one', () => {
+    const read = screen.inspect(own('teammate-network-host-2.1.351-100x30.txt'))
+    expect({ dialog: read.dialog, messageHold: read.messageHold, question: read.question, idle: read.pane.idle })
+      .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
+  })
+
+  it('reads the lead\'s pane as an open question that holds every message', () => {
+    const read = screen.inspect(own('teammate-network-host-lead-2.1.351-100x30.txt'))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      rows: view?.rows.map(row => row.label) })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Do you want to allow this connection?',
+        rows: ['Yes', 'Yes, and don\'t ask again for example.invalid', 'No, and tell Claude what to do differently'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's session goal proposal (#5640), built from the binary's own strings (`Claude proposes a goal` at
+ * byte 88141181, its body and its one row beside it; __fixtures__/README.md): the model's SetGoal tool asking the person
+ * to set a goal for the session. A question, titled by the screen's own title. Before, the title was the line over the
+ * row, a line of the body, and the body carries the model's condition and, in the replace form, the person's earlier
+ * goal: neither reaches the title, a row or the reading, which carries no body. It rings as soon as it is drawn, while
+ * the turn goes on and after it has ended, as it holds the prompt box either way.
+ */
+describe('the session goal proposal', () => {
+  const GOAL = own('session-goal-proposal-2.1.351-from-source.txt')
+  const ROW: QuestionRow = { number: '1', label: 'Set this goal', checked: false }
+  const read = (capture: string) => {
+    const reading = screen.inspect(capture)
+    const view = reading.question?.kind === 'question' ? reading.question : null
+    return { dialog: reading.dialog, messageHold: reading.messageHold, teamHold: reading.teamHold, question: view?.question,
+      partial: view?.partial, permission: view?.permission, body: view?.dialog, typeRow: view?.typeRow, rows: view?.rows }
+  }
+  const asked = (question: string, row = ROW) => ({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user',
+    question, partial: undefined, permission: undefined, body: undefined, typeRow: null, rows: [row] })
+  /** [capture] with each line that is [from] replaced by [to], however many lines. */
+  const swap = (capture: string, from: string, to: string[]) =>
+    capture.split('\n').flatMap(line => stripVTControlCharacters(line) === from ? to : [line]).join('\n')
+
+  it('reads the from-source proposal as an open question, titled by the screen, that holds every message', () => {
+    expect(read(GOAL)).toEqual(asked('Claude proposes a goal'))
+    expect(JSON.stringify(screen.inspect(GOAL))).not.toContain('<condition>')
+  })
+
+  // The turn's state is assumed: Claude Code's spinner over the dialog, and the line the binary keeps for after the turn
+  // (UTF-16 at 88141384) in place of `Claude continues with the current work while you decide.`.
+  it('reads it the same while the turn goes on and once it has ended', () => {
+    const running = ['⏺ Running the tests.', '', '✻ Pondering… (12s · esc to interrupt)', '', ...GOAL.split('\n')].slice(0, 30).join('\n')
+    expect(read(running)).toEqual(asked('Claude proposes a goal'))
+    const ended = swap(GOAL, '  Claude continues with the current work while you decide.',
+      ['  Claude has finished its current work — approving starts it working again, toward this goal'])
+    expect(read(ended)).toEqual(asked('Claude proposes a goal'))
+  })
+
+  it('finds its title and row over a long condition the pane wrapped, a numbered line among it', () => {
+    const condition = ['  Every test in the cli package passes on macOS, Linux and Windows, the typecheck is clean, and the',
+      '  coverage of each changed file does not drop below its baseline, checked in this order:',
+      '  1. the unit tests, 2. the end-to-end tests, 3. the coverage report']
+    const long = swap(GOAL, '  <condition>', condition)
+    expect(read(long)).toEqual(asked('Claude proposes a goal'))
+    expect(JSON.stringify(screen.inspect(long))).not.toMatch(/Every test|coverage|end-to-end/)
+  })
+
+  // The replace form has no fixture: its title (88141350), its row (88141229) and `Current goal:` (88141266), the earlier
+  // goal after it, drawn here in place of the new form's, the earlier goal last over the row, where the title was taken.
+  it('reads the replace form by its own title and row, the earlier goal never in the reading', () => {
+    const replace = swap(swap(swap(GOAL, '  Claude proposes a goal', ['  \u001b[1mClaude proposes replacing the goal\u001b[0m']),
+      '  Claude continues with the current work while you decide.', ['  Current goal: ship the release by Friday']),
+    '  ❯ 1. Set this goal', ['  \u001b[38;5;153m❯\u001b[39m \u001b[38;5;248m1.\u001b[39m \u001b[38;5;153mReplace the goal\u001b[39m'])
+    expect(read(replace)).toEqual(asked('Claude proposes replacing the goal', { ...ROW, label: 'Replace the goal' }))
+    expect(JSON.stringify(screen.inspect(replace))).not.toMatch(/Current goal|ship the release/)
+  })
+
+  // Cut over its body, as a pane too short for the dialog cuts its top: still titled by its own title, which its row
+  // names, never by a line of its body. Held but not titled, it rang nothing: a cut view is announced only by a hook's
+  // question, which SetGoal sends none of.
+  it.each([2, 3])('reads it with its first %i lines cut as the same open question', (cut) => {
+    const short = GOAL.split('\n').slice(cut).join('\n')
+    expect(read(short)).toEqual(asked('Claude proposes a goal'))
+    expect(JSON.stringify(screen.inspect(short))).not.toContain('<condition>')
+  })
+
+  // The condition is the model's own words, any length: 12 lines of it in a 20-row pane cut the title, in either form.
+  it.each([
+    ['Claude proposes a goal', '  ❯ 1. Set this goal', ROW],
+    ['Claude proposes replacing the goal', '  ❯ 1. Replace the goal', { ...ROW, label: 'Replace the goal' }],
+  ] as const)('reads a proposal whose tall condition cuts its title as %s, by its row', (title, row, answer) => {
+    const condition = Array.from({ length: 12 }, (_, index) => `  step ${index + 1} of the condition the model wrote`)
+    const lines = swap(swap(GOAL, '  <condition>', condition), '  ❯ 1. Set this goal', [row]).split('\n')
+    const last = lines.findLastIndex(line => line.trim())
+    const tall = lines.slice(last - 19, last + 1).join('\n')
+    expect(stripVTControlCharacters(tall)).not.toContain('Claude proposes')
+    expect(read(tall)).toEqual(asked(title, answer))
+    expect(JSON.stringify(screen.inspect(tall))).not.toContain('of the condition')
+  })
+
+  // Its row's number is assumed: drawn unnumbered, the shared parser reads no row and nothing asks. A capture that shows
+  // it so turns this red.
+  it('reads no question with its row drawn unnumbered', () => {
+    expect(screen.inspect(swap(GOAL, '  ❯ 1. Set this goal', ['  ❯ Set this goal']))).toMatchObject({ question: null })
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(GOAL)))).toBe(true)
+  })
+
+  // Its one row is numbered: the step passes the protocol, and its number selects and submits it. It sets this session's
+  // goal alone, a one-session choice, so the dial answers it (#5640).
+  it('answers its row through the protocol with the row\'s number', async () => {
+    const view = screen.inspect(GOAL).question
+    const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[0] : ROW }
+    const keys: string[] = []
+    const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+    expect(questionControlStep(structuredClone(step))).toBe(true)
+    await createQuestionControl(async () => {}).apply(step, host)
+    expect(keys).toEqual(['1'])
+    expect(rowKeys('claude', step.row)).toEqual(['1'])
+  })
+})
+
+/** [capture] with its cursor moved from its first row to the row labelled [label], as the person's arrows move it. */
+const cursorOn = (capture: string, first: string, label: string) => capture.split('\n')
+  .map(line => stripVTControlCharacters(line).includes(first) ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
+
+/** The keys the worker's control and the core's own path send for [row], each checked against the protocol first. */
+const keysFor = async (row: QuestionRow) => {
+  const step = { kind: 'select' as const, row }
+  const keys: string[] = []
+  const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+  expect(questionControlStep(structuredClone(step))).toBe(true)
+  await createQuestionControl(async () => {}).apply(step, host)
+  expect(rowKeys('claude', row)).toEqual(keys)
+  return keys
+}
+
+/** A row answered only on the computer (#5640): the worker's protocol takes no step naming it, so no key for it
+ *  reaches the worker. The core's drive refuses it before that (the dial's answers below, questionController.spec.ts). */
+const refusedByProtocol = (row: QuestionRow) => {
+  expect(row.onComputer).toBe(true)
+  expect(questionControlStep(structuredClone({ kind: 'select' as const, row }))).toBe(false)
+}
+
+/** What a reading asks, with the fields a question carries. */
+const asking = (capture: string) => {
+  const reading = screen.inspect(capture)
+  const view = reading.question?.kind === 'question' ? reading.question : null
+  return { dialog: reading.dialog, messageHold: reading.messageHold, teamHold: reading.teamHold, question: view?.question,
+    partial: view?.partial, permission: view?.permission, body: view?.dialog, typeRow: view?.typeRow, rows: view?.rows }
+}
+/** The walked rows answered only on the computer (#5640): each installs software or changes a lasting setting. Every
+ *  other walked row is a one-session allow or a decline, answered from the dial. */
+const ON_COMPUTER = new Set(['Install it2 now', 'Use tmux instead', 'Looks good — save it', 'Remove them all',
+  'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions'])
+const walked = (...labels: string[]): QuestionRow[] => labels.map((label, index) =>
+  ({ number: String(index), label, checked: false, walk: 'down', ...ON_COMPUTER.has(label) ? { onComputer: true } : {} }))
+const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
+  teamHold: 'team_waiting_user', question, partial: undefined, permission: undefined, body: undefined, typeRow: null, rows })
+
+/**
+ * Claude Code 2.1.351's auto mode setup review (#5640), real captures (__fixtures__/README.md): after `/auto-mode-setup`
+ * the scan's proposal replaces the prompt box in two steps, `Review proposed auto-mode setup` and, when the proposal
+ * removes allow rules, `Review rules that skip checks`. Each a question of Claude Code's own unnumbered rows, walked to
+ * with Down from the first, read only with the cursor there. Before, the `❯` row read as a draft, every message was held
+ * as a hidden prompt, or at 80 × 24 and 60 × 20 as a cut question with no rows, and nothing rang. The question is each
+ * step's own title, fixed, as a long proposal pushes it out of the pane; the body, the model's proposal or the person's
+ * allow rules, is never in the reading.
+ */
+describe('auto mode\'s setup review', () => {
+  const PROPOSAL = 'Review proposed auto-mode setup'
+  const FLAGGED = 'Review rules that skip checks'
+  const PROPOSAL_ROWS = walked('Looks good — save it', 'Discard and exit')
+  const FLAGGED_ROWS = walked('Remove them all', 'Pick which to remove', 'Leave them')
+  type Review = [string, string, QuestionRow[]]
+  const REVIEWS: Review[] = [
+    ...['100x30', '80x24', '60x20'].map((size): Review => [`auto-mode-setup-review-2.1.351-${size}.txt`, PROPOSAL, PROPOSAL_ROWS]),
+    ...['100x30', '80x24', '60x20'].map((size): Review => [`auto-mode-setup-review-flagged-2.1.351-${size}.txt`, FLAGGED,
+      FLAGGED_ROWS]),
+  ]
+
+  it('reads every setup review capture here', () => {
+    expect(REVIEWS.map(([name]) => name).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('auto-mode-setup-review-')).sort())
+  })
+
+  it.each(REVIEWS)('reads %s as the open question %s, its rows walked to, that holds every message', (name, title, rows) => {
+    expect(asking(own(name))).toEqual(walkedQuestion(title, rows))
+  })
+
+  it.each(REVIEWS)('reads %s with its title out of the pane as the same question', (name, title, rows) => {
+    const lines = own(name).split('\n')
+    const below = lines.slice(lines.findLastIndex(line => stripVTControlCharacters(line).trim() === title) + 1).join('\n')
+    expect(stripVTControlCharacters(below)).not.toContain(title)
+    expect(asking(below)).toEqual(walkedQuestion(title, rows))
+  })
+
+  it.each(REVIEWS)('reads none of %s\'s proposal or allow rules into the reading', (name) => {
+    expect(JSON.stringify(screen.inspect(own(name)))).not.toMatch(/rig-fake-org|npm test|rm -rf|Environment/)
+  })
+
+  it.each(REVIEWS)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 1, ['Down']], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 2, ['Down', 'Down']],
+  ] as const)('answers %s\'s row %i through the protocol by walking Down to it from the first, then Enter', async (name, index, downs) => {
+    const view = screen.inspect(own(name)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])).toEqual([...downs, 'Enter'])
+  })
+
+  // `Looks good — save it` and `Remove them all` write the person's settings, and `Pick which to remove` opens a pick of
+  // them: answered on the computer, and no path sends a key for them (#5640).
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 0], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 0],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 1],
+  ] as const)('sends no key for %s\'s row %i, answered on the computer', (name, index) => {
+    const view = screen.inspect(own(name)).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])
+  })
+
+  // The walk counts from the first row: with the cursor moved, an answer would land on another row, so the screen reads
+  // as it did before, asked of no one.
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 'Looks good', 'Discard and exit'],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Pick which to remove'],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Leave them'],
+  ])('reads %s with no question with the cursor moved from %s to %s', (name, first, label) => {
+    const moved = cursorOn(own(name), first, label)
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's offer to make auto mode the default permission mode (#5640), real captures
+ * (__fixtures__/README.md): drawn at the launch when the settings name another default mode, before the prompt box is
+ * ever drawn. A question of Claude Code's own unnumbered rows, walked to with Down from the first. Before, it held every
+ * message as a hidden prompt and nothing rang; and a message pasted into it is dropped, while a bare Enter answers Yes and
+ * writes the person's settings: read as a question, it holds every message until it is answered. Its No row names the
+ * current mode (`No, keep manual mode`, `No, keep plan mode`): read by its start, offered as `No, keep current mode`, the
+ * mode never in the reading.
+ */
+describe('the offer to make auto mode the default', () => {
+  const TITLE = 'Make auto mode your default permission mode?'
+  const YES = 'Yes, set auto mode as my default permission mode'
+  const ROWS = walked(YES, 'No, keep current mode')
+  const OFFERS = [...['100x30', '80x24', '60x20'].map(size => `auto-mode-default-offer-2.1.351-${size}.txt`),
+    'auto-mode-default-offer-paste-2.1.351-100x30.txt']
+
+  it('reads every default offer capture here', () => {
+    expect([...OFFERS].sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('auto-mode-default-offer-')).sort())
+  })
+
+  // The paste capture's footer is `Not answered yet · ↑/↓ to choose · esc to decline`, the others' `enter to confirm · esc
+  // to decline`.
+  it.each(OFFERS)('reads %s as an open question, its rows walked to, that holds every message', (name) => {
+    expect(asking(own(name))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it.each(['manual mode', 'accept edits', 'bypass permissions', 'plan mode'])(
+    'reads its No row naming %s as the same row, the mode never in the reading', (mode) => {
+      const capture = own('auto-mode-default-offer-2.1.351-100x30.txt').replace('No, keep manual mode', `No, keep ${mode}`)
+      expect(stripVTControlCharacters(capture)).toContain(`No, keep ${mode}`)
+      expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+      expect(JSON.stringify(screen.inspect(capture))).not.toContain(mode)
+    })
+
+  it.each(OFFERS)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  // No is Down, then Enter, never a bare Enter, which answers Yes on the first row, where the screen opens its cursor.
+  it('answers its No row through the protocol with Down, then Enter', async () => {
+    const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[1] : ROWS[1])).toEqual(['Down', 'Enter'])
+  })
+
+  // Yes writes the person's default permission mode: answered on the computer, and no path sends a key for it (#5640).
+  it('sends no key for its Yes row, answered on the computer', () => {
+    const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+  })
+
+  it('reads no question with the cursor on its No row', () => {
+    const moved = cursorOn(own('auto-mode-default-offer-2.1.351-100x30.txt'), YES, 'No, keep manual mode')
+    expect(stripVTControlCharacters(moved)).toContain('  ❯ No, keep manual mode')
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+
+  // Drawn at the launch, before any turn: the watch an attach opens reads it and rings it once, its title and rows offered.
+  it('rings once from the watch an attach opens', async () => {
+    expect(await ringsOnAttach(own('auto-mode-default-offer-2.1.351-100x30.txt')))
+      .toEqual([[expect.objectContaining({ q: TITLE, options: [`${YES} (answer on the computer)`, 'No, keep current mode'],
+        multi: false })]])
+  })
+})
+
+/** What the watch an attach opens rings for [capture], drawn at the launch before any turn: each announcement's questions. */
+const ringsOnAttach = async (capture: string) => {
+  vi.useFakeTimers()
+  try {
+    const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+    const onQuestion = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => capture,
+      hasDevice: () => true, onQuestion, readPane: (_session, pane) => {
+        const reading = screen.inspect(pane)
+        return { question: reading.question, dialog: reading.dialog }
+      } })
+    watcher.linger('s1', 'attach')
+    await vi.advanceTimersByTimeAsync(10_000)
+    watcher.stopAll()
+    return onQuestion.mock.calls.map(call => call[2])
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+/** [capture] with every line down to its title, [title], gone, as a body taller than the pane pushes it out. */
+const titleOut = (capture: string, title: string) => {
+  const lines = capture.split('\n')
+  const below = lines.slice(lines.findLastIndex(line => stripVTControlCharacters(line).trim() === title) + 1).join('\n')
+  expect(stripVTControlCharacters(below)).not.toContain(title)
+  return below
+}
+
+/**
+ * Claude Code 2.1.351's approval for a computer-use action (#5640), from source (computer-use-approval-2.1.351-from-source
+ * .txt, __fixtures__/README.md): the `request_access` tool call's permission, drawn in the pane during the turn. Its
+ * rows are Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there;
+ * its body names the person's apps and the grants asked for, never read. The question is the dialog's own title, fixed,
+ * so a request for more apps than the pane holds still rings. Before, the `❯` row read as a draft, every message was held
+ * as a hidden prompt and nothing rang. Its neighbour `Take over the screen?` may wait behind the same line; no fixture
+ * shows it, and nothing reads it.
+ */
+describe('computer use\'s approval', () => {
+  const NAME = 'computer-use-approval-2.1.351-from-source.txt'
+  const TITLE = 'Claude wants these permissions'
+  const ROWS = walked('Allow for this session', 'Deny, and tell Claude what to do differently')
+
+  it('reads the from-source approval as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its apps or grants into the reading', () => {
+    const capture = own(NAME).replace('<app>', 'Safari').replace('<app>', 'Xcode')
+    expect(stripVTControlCharacters(capture)).toContain('Xcode')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/Safari|Xcode|clipboard|Also requested|24 hours/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  // Allow is Enter on the first row, where the dialog opens its cursor; Deny is Down, then Enter, never a bare Enter.
+  it.each([[0, ['Enter']], [1, ['Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+  })
+
+  it('reads no question with the cursor on Deny', () => {
+    const moved = cursorOn(own(NAME), 'Allow for this session', 'Deny, and tell Claude what to do differently')
+    expect(stripVTControlCharacters(moved)).toContain('  ❯ Deny, and tell Claude what to do differently')
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's question before a cloud session starts (#5640), from source (cloud-launch-question-2.1.351-from
+ * -source.txt, __fixtures__/README.md): `claude --cloud` asks it in the local pane, and the cloud session waits for its
+ * answer. The fixture is the hooks question, whose body lists the person's hook commands, never read. Its rows are
+ * Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there; the
+ * question is its own title, fixed. The other launch questions (the MCP servers, plugins, settings, a folder) share its
+ * shape with rows of their own: no fixture shows them, and nothing reads them.
+ */
+describe('the cloud session\'s launch question', () => {
+  const NAME = 'cloud-launch-question-2.1.351-from-source.txt'
+  const TITLE = 'Run this machine\'s hooks for cloud sessions?'
+  const ROWS = walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')
+
+  it('reads the from-source question as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its body or the person\'s hooks into the reading', () => {
+    const capture = own(NAME).replace('<hook>', './scripts/notify-team.sh')
+    expect(stripVTControlCharacters(capture)).toContain('notify-team')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/notify-team|Hooks from|Hooks in your|until you say yes/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  it.each([[1, ['Down', 'Enter']], [2, ['Down', 'Down', 'Enter']]] as const)(
+    'answers row %i through the protocol with %j', async (index, keys) => {
+      const view = screen.inspect(own(NAME)).question
+      expect(view?.kind).toBe('question')
+      expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+    })
+
+  // Yes runs the person's hooks for every cloud session started here, a lasting setting: answered on the computer, and
+  // no path sends a key for it (#5640).
+  it('sends no key for its Yes row, answered on the computer', () => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+  })
+
+  it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads no question with the cursor on %s', (label) => {
+    const moved = cursorOn(own(NAME), 'Yes, run hooks for cloud sessions', label)
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+
+  // Asked at the launch, before the cloud session's first turn: the watch an attach opens rings it once.
+  it('rings once from the watch an attach opens', async () => {
+    expect(await ringsOnAttach(own(NAME)))
+      .toEqual([[expect.objectContaining({ q: TITLE, multi: false,
+        options: ['Yes, run hooks for cloud sessions (answer on the computer)', 'No, don\'t run hooks for cloud sessions', 'Not now'] })]])
+  })
+})
+
+/**
+ * Every walked screen (#5640) under a theme that colours word by word: its second row and its footer each a run of SGR
+ * per word. The reader finds a walked screen by its footer, the capture's last line read without its colour, so no row
+ * or title has to come through whole in the raw capture for the screen to ring.
+ */
+describe('a walked screen coloured word by word', () => {
+  /** [line] drawn again with each of its words in a colour of its own. */
+  const byWord = (line: string) =>
+    stripVTControlCharacters(line).replace(/\S+/g, word => `\u001b[38;5;174m${word}\u001b[39m`)
+  /** [capture] with the row starting [second] and its last line, the footer, each coloured word by word. */
+  const coloured = (capture: string, second: string) => {
+    const lines = capture.split('\n')
+    const footer = lines.findLastIndex(line => stripVTControlCharacters(line).trim())
+    return lines.map((line, index) => index === footer || stripVTControlCharacters(line).trim().startsWith(second)
+      ? byWord(line) : line).join('\n')
+  }
+  const WALKED: Array<[string, string, string, QuestionRow[]]> = [
+    ['teammate-setup-2.1.351-100x30.txt', 'Use tmux instead', 'Set up iTerm2 split panes',
+      walked('Install it2 now', 'Use tmux instead', 'Cancel')],
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 'Discard and exit', 'Review proposed auto-mode setup',
+      walked('Looks good — save it', 'Discard and exit')],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Pick which to remove', 'Review rules that skip checks',
+      walked('Remove them all', 'Pick which to remove', 'Leave them')],
+    ['auto-mode-default-offer-2.1.351-100x30.txt', 'No, keep ', 'Make auto mode your default permission mode?',
+      walked('Yes, set auto mode as my default permission mode', 'No, keep current mode')],
+    ['computer-use-approval-2.1.351-from-source.txt', 'Deny,', 'Claude wants these permissions',
+      walked('Allow for this session', 'Deny, and tell Claude what to do differently')],
+    ['cloud-launch-question-2.1.351-from-source.txt', 'No, don', 'Run this machine\'s hooks for cloud sessions?',
+      walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')],
+  ]
+
+  it.each(WALKED)('reads %s as the same open question, its second row and footer coloured', (name, second, title, rows) => {
+    const capture = coloured(own(name), second)
+    // The second row's first two words never come through whole: each is a run of its own.
+    expect(capture).not.toContain(rows[1].label.split(' ').slice(0, 2).join(' '))
+    expect(asking(capture)).toEqual(walkedQuestion(title, rows))
+  })
+
+  it('rings once from the watch an attach opens', async () => {
+    expect(await ringsOnAttach(coloured(own('auto-mode-default-offer-2.1.351-100x30.txt'), 'No, keep ')))
+      .toEqual([[expect.objectContaining({ q: 'Make auto mode your default permission mode?', multi: false })]])
+  })
+})
+
+/**
+ * Claude Code 2.1.351's own screens mid-session that already read right (#5622), real captures
+ * (__fixtures__/README.md): auto mode's block of a risky command, which asks before it blocks; the sign-in an MCP
+ * server's tool call needs; and the notice that the sandbox kept a command off the network, which waits on no one.
+ */
+describe('Claude Code 2.1.351\'s screens mid-session', () => {
+  const AUTOBLOCK = [...['100x30', '80x24', '60x30', '60x20'].map(size => `autoblock-2.1.351-${size}.txt`), 'autoblock-ticked-2.1.351-100x30.txt']
+
+  it.each(AUTOBLOCK)('reads %s as a permission prompt that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'permission_open', question: 'Approve Bash command: Run the scripted command', rows: ['Yes', 'No'] })
+  })
+
+  // At 60 columns the question wraps and only its last line is read (`│ tool. Sign in now?`): Found, not done. Only
+  // the hold and the rows are pinned there.
+  it.each(['100x30', '80x24', '60x20'].map(size => `mcp-signin-midcall-2.1.351-${size}.txt`))(
+    'reads %s as an open question that holds every message', (name) => {
+      const read = screen.inspect(own(name))
+      const view = read.question?.kind === 'question' ? read.question : null
+      const question = name.includes('-60x20') ? expect.any(String)
+        : 'MCP server "tickets" needs you to sign in to use this tool. Sign in now?'
+      expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+        .toEqual({ messageHold: 'question_open', question, rows: ['Not now', 'Sign in with browser'] })
+    })
+
+  // The spec's not-a-wait: the command already failed and the prompt is ready, so nothing is held and nothing rings.
+  it('reads the sandbox\'s network notice as a ready prompt, waiting on no one', () => {
+    const read = screen.inspect(own('sandbox-network-blocked-notice-2.1.351-100x30.txt'))
+    expect({ dialog: read.dialog, messageHold: read.messageHold, question: read.question, idle: read.pane.idle })
+      .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
+  })
+})
+
+/**
+ * Every walked screen's rows as a dial offers and answers them (#5640): the watch an attach opens announces each row, a
+ * row answered on the computer with `(answer on the computer)` after its label, and an answer to it, reviewed as the
+ * Pro and the Max send one or plain as the round dial does, keys nothing and says to answer it on the computer. Each
+ * other row, a one-session allow or a decline, is keyed on the same screen.
+ */
+describe('a walked screen\'s rows as a dial answers them', () => {
+  const SCREENS = ['teammate-setup-2.1.351-100x30.txt', 'auto-mode-setup-review-2.1.351-100x30.txt',
+    'auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'auto-mode-default-offer-2.1.351-100x30.txt',
+    'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt']
+  const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+
+  /** [option] of the question [asked] answered on [capture], reviewed or plain: what came back and the rows stepped. */
+  const answer = async (capture: string, asked: ShapedQuestion, option: string, reviewed: boolean) => {
+    const apply = vi.fn(async (_step: QuestionStep) => true), sendKey = vi.fn(async () => true)
+    let reads = 0
+    const controller = new AskQuestionController({ getSession: () => session, capture: async () => capture,
+      readQuestion: async () => reads++ ? null : screen.inspect(capture).question, sendKey, sendText: vi.fn(async () => true),
+      acquireControl: () => vi.fn(), wait: async () => {}, questionControlFor: () => ({ apply }) })
+    const result = await controller.answer({ agentId: 'agent', answers: { [asked.key]: option },
+      ...reviewed ? { expectedQuestions: [asked] } : {} })
+    expect(sendKey).not.toHaveBeenCalled()
+    return { result, stepped: apply.mock.calls.map(([step]) => step.kind === 'select' ? step.row.label : step.kind) }
+  }
+
+  it.each(SCREENS)('offers %s\'s rows answered on the computer as such, keys none of them and keys every other', async (name) => {
+    const capture = own(name)
+    const view = screen.inspect(capture).question
+    if (view?.kind !== 'question') throw new Error(`${name} reads no question`)
+    const [[asked]] = await ringsOnAttach(capture) as ShapedQuestion[][]
+    expect(asked.options).toEqual(view.rows.map(row => ON_COMPUTER.has(row.label) ? `${row.label} (answer on the computer)` : row.label))
+    for (const reviewed of [true, false]) {
+      for (const [index, row] of view.rows.entries()) {
+        expect(await answer(capture, asked, asked.options[index], reviewed), `${row.label}, reviewed: ${reviewed}`).toEqual(ON_COMPUTER.has(row.label)
+          ? { result: { ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' }, stepped: [] }
+          : { result: { ok: true }, stepped: [row.label] })
+      }
+    }
   })
 })

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../screens.js'
 import { CLAUDE_ACCOUNT_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
 import { engineScreenRequests } from './screenRequests.js'
+import { assembleScreen } from '../kit/screen.js'
 import { screenReading, SCREEN_CAPABILITIES, SCREEN_CAPTURE_BYTES, SCREEN_IN_FLIGHT, SCREEN_READ, SCREEN_REPLY_BYTES, SCREEN_WAIT_MS } from './screenProtocol.js'
 
 const who = { owner: true, local: true }
@@ -78,6 +79,22 @@ describe('read-only engine screen workers', () => {
       { ...answer, messageHold: 'unknown' }, { ...answer, execute: 'Enter' }]) expect(screenReading(value)).toBe(false)
     expect(screenReading({ ...answer, question: { kind: 'review', submitRow: '1' }, messageHold: 'question_open' })).toBe(true)
   })
+  // A row walked to carries its index from 0 (facets/screen.ts `walk`): Claude Code's teammate setup (2.1.351, #5640).
+  it('accepts row 0 only for a row walked to (#5640)', () => {
+    const asked = (rows: unknown[]) => ({ ...answer, messageHold: 'question_open',
+      question: { kind: 'question', question: 'Set up iTerm2 split panes?', rows, multi: false, typeRow: null } })
+    const walked = (number: string, walk?: string) => ({ number, label: 'Cancel', checked: false, ...walk ? { walk } : {} })
+    expect(screenReading(asked([walked('0', 'down'), walked('1', 'down')]))).toBe(true)
+    for (const rows of [[walked('0')], [walked('0', 'up')], [walked('00', 'down')]]) expect(screenReading(asked(rows))).toBe(false)
+  })
+  // A row answered on the computer (#5640) is marked `onComputer: true`, nothing else.
+  it('accepts a row answered on the computer only as marked true (#5640)', () => {
+    const asked = (rows: unknown[]) => ({ ...answer, messageHold: 'question_open',
+      question: { kind: 'question', question: 'Save the setup?', rows, multi: false, typeRow: null } })
+    const marked = (onComputer: unknown) => ({ number: '0', label: 'Save it', checked: false, walk: 'down', onComputer })
+    expect(screenReading(asked([marked(true)]))).toBe(true)
+    for (const value of [false, 'true', 1, null]) expect(screenReading(asked([marked(value)])), String(value)).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)
@@ -85,6 +102,40 @@ describe('read-only engine screen workers', () => {
     for (const value of [{ ...account, dialog: 'rewind' }, { ...account, dialog: undefined }, { ...account, pane: { ...account.pane, dialog: false } },
       { ...account, messageHold: null }, { ...account, question, messageHold: 'question_open' }]) expect(screenReading(value)).toBe(false)
     expect(screenReading({ ...account, question, messageHold: 'question_open', dialog: null })).toBe(true)
+  })
+  it('accepts each dialog of #5622 with its hold, and names it from its takeover', () => {
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    const pane = { idle: false, plan: false, dialog: true, draft: false }
+    for (const k of ['bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer'] as const) {
+      expect(screenReading({ ...account, dialog: k, messageHold: `${k}_open` }), k).toBe(true)
+      expect(assembleScreen('claude', '', pane, null, k), k).toMatchObject({ dialog: k, messageHold: `${k}_open` })
+    }
+  })
+  it('names a dialog drawn before any conversation from its kind alone (#5640)', () => {
+    const pane = { idle: false, plan: false, dialog: true, draft: false }
+    for (const k of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer'] as const) {
+      expect(assembleScreen('claude', '', pane, null, k).beforeConversation, k).toBe(true)
+    }
+    for (const k of ['account', 'sign_in', 'update', 'model', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode'] as const) {
+      expect(assembleScreen('claude', '', pane, null, k).beforeConversation, k).toBeUndefined()
+    }
+    const question = { kind: 'question' as const, question: 'Deploy?', rows: [{ number: '1', label: 'Yes', checked: false }], multi: false, typeRow: null }
+    expect(assembleScreen('claude', '', pane, question, 'bypass').beforeConversation).toBeUndefined()
+  })
+  it('accepts beforeConversation only as true, beside a dialog (#5640)', () => {
+    const bypass = screenFor('claude').inspect(readFileSync(new URL('../claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8'))
+    expect(bypass).toMatchObject({ dialog: 'bypass', beforeConversation: true })
+    expect(screenReading(bypass)).toBe(true)
+    for (const value of [{ ...bypass, beforeConversation: false }, { ...bypass, beforeConversation: 'yes' },
+      { ...answer, beforeConversation: true }]) expect(screenReading(value)).toBe(false)
+  })
+  it('takes beforeConversation only beside a dialog drawn before any conversation (#5640)', () => {
+    const bypass = screenFor('claude').inspect(readFileSync(new URL('../claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8'))
+    // The core closes or deletes an unused chat on this flag alone, so a worker that set it beside a mid-conversation
+    // dialog would let a chat with a conversation go.
+    for (const dialog of ['account', 'credits', 'auto_mode', 'held_message', 'mcp_input', 'resume'])
+      expect(screenReading({ ...bypass, dialog }), dialog).toBe(false)
+    for (const dialog of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer']) expect(screenReading({ ...bypass, dialog }), dialog).toBe(true)
   })
 })
 

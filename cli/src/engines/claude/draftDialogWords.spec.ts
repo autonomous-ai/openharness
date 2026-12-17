@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CLAUDE_REWIND_LIST } from '../../lib/__fixtures__/rewindPickers.js'
 import { composerState } from './composer.js'
 import { paneModal, screen } from './screen.js'
 
@@ -138,6 +139,175 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
     const quoted = windowsBox(multiline, ['⏺ The first screen asked:', TRUST[0], '  ❯ No, exit', TRUST[1]])
     expect(composerState(quoted)).toBe('ready')
     expect(paneModal(quoted)).toBeNull()
+  })
+})
+
+/** Two of each waiting screen's own lines (#5622, waitingDialogs.spec.ts): any two shown below the box read as it. */
+const WAIT_LINES: Record<string, string[]> = {
+  bypass: ['  WARNING: Claude Code running in Bypass Permissions mode', '    Yes, I accept'],
+  api_key: ['  Detected a custom API key in your environment', '  Do you want to use this API key?'],
+  renderer: ['  Try the new fullscreen renderer?', '  ❯ 1. Yes, try it'],
+  external_imports: ['  Allow external CLAUDE.md file imports?', '    Yes, allow external imports'],
+  held_message: ['  Held message from another session', '    Deliver this message to Claude'],
+  mcp_input_form: ['  MCP server “deploy-helper” requests your input', '    Accept    Decline'],
+  mcp_input_url: ['  MCP server “deploy-helper” wants to open a URL', '  ←/→ to switch · esc to cancel'],
+  auto_mode: ["  Auto mode can't check actions in this session", '  enter to stay in auto mode · shift+tab to leave for accept edits mode and stop'],
+  org_settings: ['  Managed settings require approval', '    Yes, I trust these settings'],
+  resume: ['  This conversation has been inactive for 3 hours, so to continue, Claude has to re-read all 9 tokens.', '  ❯ Compact, then continue'],
+  credits: ['  Opus now runs on usage credits. Switch models?', '    Continue with usage credits'],
+  account: ["    Continue, and don't ask again for <account>", '    Change login'],
+  // Auto mode's classifier billing notice (#5640), read as `credits`: its title and its body's first line, never its
+  // footer, which is assumed.
+  auto_mode_billing: ['  Auto mode switched to its built-in safety check for this session',
+    '  You can keep working. The built-in check reviews actions before they run. It sends extra'],
+}
+
+describe("a waiting screen's words outside its live dialog (#5622)", () => {
+  const readsNothing = (capture: string) => {
+    expect(paneModal(capture)).toBeNull()
+    expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: null })
+  }
+
+  it.each(Object.entries(WAIT_LINES))('reads no %s dialog quoted in a draft', (_kind, lines) => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      readsNothing(draftRows(multiline, lines))
+    }
+  })
+
+  it.each(Object.entries(WAIT_LINES))('reads no %s dialog in a draft taller than the pane', (_kind, lines) => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      expect(composerState(tall(lines))).toBe('ready')
+      readsNothing(tall(lines))
+    }
+  })
+
+  // Only Windows draws the `>` box; on a Mac those rows are no box at all.
+  it.each(Object.entries(WAIT_LINES))('on Windows, reads no %s dialog quoted in the conversation over the `>` box', (_kind, lines) => {
+    on('win32')
+    const quoted = windowsBox(multiline, ['⏺ The screen said:', ...lines])
+    expect(composerState(quoted)).toBe('ready')
+    readsNothing(quoted)
+  })
+
+  // With no box on screen, what is drawn in its place is under a rule of its own, and the conversation above it is not
+  // that screen. A reply quoting a waiting screen's lines read as that screen open over the transcript view (ctrl+o), the
+  // Rewind menu and a live permission prompt: the dial rang its line, and the permission prompt's own rows were dropped.
+  const quotedAbove = (capture: string, lines: string[]) => {
+    const rows = capture.split('\n')
+    rows.splice(rows.findIndex(row => stripVTControlCharacters(row).startsWith('⏺')) + 1, 0, '  The screen said:', ...lines)
+    return rows.join('\n')
+  }
+  /** The transcript view as 2.1.289 draws it (lib/messageHold.spec.ts `CLAUDE_TRANSCRIPT`): its footer under a dim rule. */
+  const TRANSCRIPT = ['❯ fix the login bug', '', '⏺ Fixed: the session cookie was never refreshed.', '', `\u001b[2m${RULE}\u001b[0m`,
+    '  \u001b[2mShowing detailed transcript · ctrl+o to toggle · ctrl+e to show all\u001b[0m'].join('\n')
+
+  it.each(Object.entries(WAIT_LINES))('reads the transcript view, not the %s dialog its conversation quotes', (_kind, lines) => {
+    expect(screen.inspect(quotedAbove(TRANSCRIPT, lines))).toMatchObject({ dialog: null, messageHold: 'transcript_open' })
+  })
+
+  it.each(Object.entries(WAIT_LINES))('reads the Rewind menu, not the %s dialog quoted above it', (_kind, lines) => {
+    expect(screen.inspect(quotedAbove(CLAUDE_REWIND_LIST, lines))).toMatchObject({ dialog: null, messageHold: 'rewind_picker_open' })
+  })
+
+  it.each(Object.entries({ ...WAIT_LINES, trust: TRUST, mcp_servers: MCP }))(
+    'reads the permission prompt, with its rows, not the %s dialog quoted above it', (_kind, lines) => {
+      const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), lines))
+      expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+    })
+
+  // The questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, auto mode's setup review and its
+  // default offer, computer use's approval and the cloud launch question, each by its rows over its footer, the screen's
+  // last line; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with the
+  // rule over it, in each place that is not the live screen.
+  const SETUP = [RULE, '  Set up iTerm2 split panes', '', '  To use native iTerm2 split panes for teammates, you need the it2 CLI tool.',
+    '', '  ❯ Install it2 now   Uses pip to install the it2 CLI tool', '    Use tmux instead  Opens teammate panes in tmux',
+    "    Cancel            Don't open teammates for now", '', '  ↑/↓ to navigate · enter to select · esc to cancel']
+  const GOAL = [RULE, '  Claude proposes a goal', '', '  <condition>', '',
+    '  Approving sets this as the session goal, like running /goal: after each turn a separate check', '',
+    '  Claude continues with the current work while you decide.', '', '  ❯ 1. Set this goal', '', '  enter to confirm · esc to cancel']
+  // Auto mode's setup review, both steps, and the offer to make auto mode the default (#5640): unnumbered rows, each
+  // screen's own footer.
+  const REVIEW = [RULE, '  Review proposed auto-mode setup', '', '  Environment', '    · - GitHub org: rig-fake-org', '',
+    '  ❯ Looks good — save it', '    Discard and exit', '', '  enter to confirm · esc to cancel']
+  const FLAGGED = [RULE, '  Review rules that skip checks', '', '   · Bash(rm -rf:*)', '', '  ❯ Remove them all',
+    '    Pick which to remove', '    Leave them', '', '  enter to confirm · esc to skip']
+  const OFFER = [RULE, '  Make auto mode your default permission mode?', '',
+    '  Auto mode lets Claude handle permission prompts automatically.', '', '  ❯ Yes, set auto mode as my default permission mode',
+    '    No, keep manual mode', '', '  enter to confirm · esc to decline']
+  // Computer use's approval and the cloud session's launch question (#5640, from source): unnumbered rows over
+  // `enter to confirm · esc to cancel`.
+  const COMPUTER = [RULE, '  Claude wants these permissions', '', '  Safari', '', '  Also requested:', '    Read your clipboard', '',
+    '  This approval lasts up to 24 hours.', '', '  ❯ Allow for this session', '    Deny, and tell Claude what to do differently', '',
+    '  enter to confirm · esc to cancel']
+  const CLOUD = [RULE, "  Run this machine's hooks for cloud sessions?", '', '  Hooks from this machine:', '    ./notify.sh', '',
+    '  Not now: no hooks run until you say yes.', '', '  ❯ Yes, run hooks for cloud sessions',
+    "    No, don't run hooks for cloud sessions", '    Not now', '', '  enter to confirm · esc to cancel']
+  const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL, 'auto mode setup review': REVIEW,
+    'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER, 'computer use approval': COMPUTER,
+    'cloud launch question': CLOUD })
+  const nothingAsked = (capture: string) => {
+    readsNothing(capture)
+    expect(screen.inspect(capture).question).toBeNull()
+  }
+  /** [capture] with the draft's two rows under its `❯` row replaced by [rows], however many. */
+  const inDraft = (capture: string, rows: string[]) => {
+    const lines = capture.split('\n')
+    lines.splice(promptRow(lines) + 1, 2, ...rows)
+    return lines.join('\n')
+  }
+
+  it.each(QUESTIONS)('reads no %s quoted in a draft, or in a draft taller than the pane', (_name, lines) => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      nothingAsked(inDraft(multiline, lines.slice(1)))
+      // With its rule typed too, that rule is taken for the box's bottom and the draft is held as a hidden prompt
+      // (cappedDraft.spec.ts): still no question.
+      expect(screen.inspect(inDraft(multiline, lines))).toMatchObject({ dialog: null, question: null })
+      expect(composerState(tall(lines.slice(1)))).toBe('ready')
+      nothingAsked(tall(lines.slice(1)))
+    }
+  })
+
+  it.each(QUESTIONS)('reads no %s quoted in the conversation over the prompt box, or on Windows over the `>` box', (_name, lines) => {
+    nothingAsked(quotedAbove(multiline, lines))
+    on('win32')
+    const quoted = windowsBox(multiline, ['⏺ The screen said:', ...lines])
+    expect(composerState(quoted)).toBe('ready')
+    nothingAsked(quoted)
+  })
+
+  it.each(QUESTIONS)('reads the transcript view, the Rewind menu and a permission prompt, not a %s quoted above them', (_name, lines) => {
+    expect(screen.inspect(quotedAbove(TRANSCRIPT, lines)))
+      .toMatchObject({ dialog: null, question: null, messageHold: 'transcript_open' })
+    expect(screen.inspect(quotedAbove(CLAUDE_REWIND_LIST, lines)))
+      .toMatchObject({ dialog: null, question: null, messageHold: 'rewind_picker_open' })
+    const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), lines))
+    expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+  })
+
+  // A permission prompt shows the agent's command under its own rule: a heredoc writing a waiting screen's lines read as
+  // that screen, and the prompt's rows were dropped. 2.1.232 draws the command indented, 2.1.351 between dashed rules.
+  const commandQuoting = (capture: string, command: RegExp, lines: string[]) => {
+    const rows = capture.split('\n')
+    rows.splice(rows.findLastIndex(row => command.test(stripVTControlCharacters(row))) + 1, 0, ...lines.map(line => ` ${line.trim()}`))
+    return rows.join('\n')
+  }
+  it.each(Object.entries({ ...WAIT_LINES, trust: TRUST, mcp_servers: MCP }))(
+    'reads the permission prompt, with its rows, not the %s dialog its command quotes', (_kind, lines) => {
+      for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, lines),
+        commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, lines)]) {
+        expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+      }
+    })
+
+  it.each(QUESTIONS)('reads the permission prompt, with its rows, not a %s its command quotes', (_name, lines) => {
+    for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, lines),
+      commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, lines)]) {
+      expect(screen.inspect(capture))
+        .toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+    }
   })
 })
 

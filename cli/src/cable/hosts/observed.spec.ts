@@ -334,6 +334,34 @@ describe('ObservedSource removal', () => {
     expect(src.list()).toHaveLength(0)
   })
 
+  it('listedPids holds a hooked agent\'s process and its caller, and a scan-found agent\'s process', async () => {
+    const { src, open, owners, externals, ev } = setup()
+    expect(src.listedPids()).toEqual(new Set())
+    open.set('a', 'terminal')
+    owners.set('a', { pid: 11, engine: 'claude' })
+    externals.set('a', { cwd: '/x/alpha', transcriptPath: '/t/a.jsonl' })
+    open.set('b', 'terminal')
+    owners.set('b', { pid: 12, engine: 'codex' })
+    externals.set('b', { cwd: '/x/beta', transcriptPath: '/t/b.jsonl' })
+    await src.scanOpen()
+    expect(src.listedPids()).toEqual(new Set([11, 12]))
+    // A hook from another process of a running session leaves it in its own and names that caller too.
+    src.ingest(ev('turn-start', { sessionId: 'a', callerPid: 100 }))
+    src.ingest(ev('session-start', { sessionId: 'c', callerPid: 200 }))
+    expect(src.listedPids()).toEqual(new Set([11, 12, 100, 200]))
+  })
+
+  it('listedPids keeps an ended agent until the tick drops it, and then no longer holds it', async () => {
+    const { src, clock, ev } = setup()
+    src.ingest(ev('session-start', { callerPid: 300 }))
+    src.ingest(ev('session-end', { callerPid: 300 }))
+    expect(src.listedPids()).toEqual(new Set([300]))
+    clock.t += 10_000
+    await src.tick()
+    expect(src.list()).toHaveLength(0)
+    expect(src.listedPids()).toEqual(new Set())
+  })
+
   it('a session-end for a session it never knew lists nothing', () => {
     const { src, changes, ev } = setup()
     src.ingest(ev('session-end'))
@@ -3204,6 +3232,7 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
     madeBy(createHerdrAdapter({ ...deps, log: () => {}, client: {
       prompt: (...call) => fake.herdrPrompt(...call),
       socketStamp: () => fake.herdrStamp(),
+      request: async () => ({ ok: false, fault: 'no_socket' }),
       binary: () => undefined,
     }, front: () => undefined, names: (pane) => fake.herdrNames(pane) }), 'herdr'),
     createTmuxAdapter({ run: ran, tmux: async () => ({ state: 'present' }), processes: async () => [{ pid: 100, ppid: 1, executable: 'claude' }],
@@ -6293,7 +6322,7 @@ describe('ObservedSource and an Orca terminal or a herdr pane that only holds th
     const editor: HostAdapter = { id: 'editor', tap: 'before', canFocus: () => true, focus: async () => true, type: typed,
       paneOf: (place) => (place.hints.TERM_PROGRAM === 'vscode' ? { adapter: 'editor', id: 'e1' } : undefined) }
     const adapters = [
-      createHerdrAdapter({ ...deps, log, client: { prompt: herdrPrompt, socketStamp: () => '1:1', binary: () => undefined }, front: () => undefined, names: () => true }),
+      createHerdrAdapter({ ...deps, log, client: { prompt: herdrPrompt, request: vi.fn(), socketStamp: () => '1:1', binary: () => undefined }, front: () => undefined, names: () => true }),
       createOrcaAdapter(deps, { worktreeOf: () => undefined, log, switching: () => {} }),
       editor,
     ]
@@ -9812,6 +9841,72 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(apps.length).toBeGreaterThan(0)
     expect(apps).not.toContain('iterm')
     expect(tty).not.toHaveBeenCalled()
+  })
+
+  // The dialog look reads no process a listed agent holds (#5624): a session its daemon runs is held by its client TUI,
+  // which is on a terminal, while the daemon and its hooks are on none.
+  it('listedPids holds its client: its one TUI, the TUIs all in one app, or one in tmux and the client it is seen through', async () => {
+    const t = served()
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 500]))
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[1].answer([{ client: { app: 'terminal-app' }, clients: [{ pid: 501, generation: 'g501' }, { pid: 502 }] }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 501, 502]))
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[2].answer([{ client: { app: 'terminal-app', tty: '/dev/ttys007', pid: 600 }, nest: 'tmux',
+      pane: { adapter: 'tmux', id: '%3:503' }, clients: [{ pid: 503 }] }])
+    expect(t.src.listedPids()).toEqual(new Set([900, 600, 503]))
+  })
+
+  // Bound to the lookup: an answer lists the TUIs it found (codexServed), and one that failed or found none waits for no
+  // hook, which an idle session may never send again.
+  it('its client is unknown only while its first lookup runs: then any outside Codex may be it', async () => {
+    const t = served()
+    expect(t.src.codexClientUnknown()).toBe(false)
+    t.src.ingest(t.codex('session-start'))
+    expect(t.src.codexClientUnknown()).toBe(true)
+    await t.asks[0].fail()
+    expect(t.src.codexClientUnknown()).toBe(false)
+    t.src.ingest(t.codex('turn-start'))
+    expect(t.src.codexClientUnknown()).toBe(true)
+    await t.asks[1].answer([{}])
+    expect(t.src.codexClientUnknown()).toBe(false)
+    t.src.ingest(t.codex('turn-start'))
+    expect(t.src.codexClientUnknown()).toBe(false)
+    await t.asks[2].answer([{ client: CLIENT }])
+    expect(t.src.codexClientUnknown()).toBe(false)
+    // A Codex no daemon runs is placed by its hints: its caller is its own TUI.
+    t.src.ingest(t.codex('session-start', { sessionId: 'other', callerPid: 700 }))
+    expect(t.src.codexClientUnknown()).toBe(true)
+    await t.asks[3].answer([undefined])
+    expect(t.src.codexClientUnknown()).toBe(false)
+  })
+
+  // The daemon runs on once its client quit, and Codex has no hook at a session's end: what it held is not left unknown.
+  it('a client that exited leaves its client known, and the TUIs still running that may be it stay held', async () => {
+    const t = served()
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    t.gens.set(500, null)
+    await t.src.tick()
+    expect(t.src.codexClientUnknown()).toBe(false)
+    expect(t.src.listedPids()).toEqual(new Set([900]))
+    // Several in one app, one quit: the other may be its client still.
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[1].answer([{ client: { app: 'terminal-app' }, clients: [{ pid: 501, generation: 'g501' }, { pid: 502, generation: 'g502' }] }])
+    t.gens.set(501, null)
+    await t.src.tick()
+    expect(t.src.listedPids()).toEqual(new Set([900, 502]))
+    expect(t.src.codexClientUnknown()).toBe(false)
+    // In tmux, its client detached: the TUI in the pane runs on.
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[2].answer([{ client: { app: 'terminal-app', tty: '/dev/ttys007', pid: 600 }, nest: 'tmux',
+      pane: { adapter: 'tmux', id: '%3:503' }, clients: [{ pid: 503 }] }])
+    t.gens.set(600, null)
+    await t.src.tick()
+    expect(t.src.listedPids()).toEqual(new Set([900, 503]))
+    expect(t.src.codexClientUnknown()).toBe(false)
   })
 })
 

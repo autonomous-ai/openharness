@@ -52,7 +52,7 @@ describe('a card\'s words, typed by an adapter', () => {
   it('herdr holds them to the card\'s session only in a pane its list names a session in', () => {
     const adapter = createHerdrAdapter({
       run: never, onPath: never, exists: never, platform: 'darwin',
-      client: { prompt: never, socketStamp: never, binary: never },
+      client: { prompt: never, request: never, socketStamp: never, binary: never },
       front: never, names: (paneId) => paneId === 'w1:p2', log: never,
     })
     const pins = adapter.pins as (pane: Pane) => boolean

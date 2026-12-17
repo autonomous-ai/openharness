@@ -266,6 +266,7 @@ e2e/gridSwitchDriver.spec.ts
 e2e/harnessLocal.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
+engines/claude/dialogCaptures.spec.ts
 engines/claude/lists.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
@@ -431,6 +432,7 @@ gateway/gateway.spec.ts
 gateway/gatewayProcess.spec.ts
 gateway/keyRoutes.spec.ts
 gateway/productUsage.spec.ts
+gateway/remoteShare.spec.ts
 gateway/reportFailure.spec.ts
 gateway/share.spec.ts
 gateway/tabRelay.spec.ts
@@ -1030,6 +1032,7 @@ sharing/guestStreams.spec.ts
 sharing/input.spec.ts
 sharing/owner.spec.ts
 sharing/relay.spec.ts
+sharing/remoteWindows.spec.ts
 shellLaunch.spec.ts
 team/bootGuard.spec.ts
 testing/codexAppFixture.spec.ts

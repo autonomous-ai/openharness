@@ -124,6 +124,13 @@ class WsConn {
   /// every dial, with the credential; null: nothing is said, as an older app.
   final Future<ClientBuild> Function()? clientBuild;
 
+  /// A connection of its own for one purpose, beside the app's own to the same machine: another
+  /// account's harness carried by this machine (`sharing/shared_window.dart`). The relay sends it only
+  /// what is addressed to it (`relayIsolation`), as a daemon's background relay, so it hears none of
+  /// the machine's broadcasts twice; and refuses an offline machine at once (`offline: 'refuse'`), so
+  /// the window can try another of the account's computers rather than wait on this one.
+  final bool isolated;
+
   Future<Map<String, dynamic>> Function(
     String type,
     Map<String, dynamic> payload,
@@ -270,6 +277,7 @@ class WsConn {
     this.relayCodecs,
     this.transportPlugins,
     this.clientBuild,
+    this.isolated = false,
   });
 
   /// [clientBuild], bounded and never failing: a dial does not wait on its own bookkeeping.
@@ -473,7 +481,10 @@ class WsConn {
       appLog.debug('ws', '→ machine_select $machineId');
       final selected = await _enqueueFrame({
         'type': 'machine_select',
-        'payload': {'machineId': machineId},
+        'payload': {
+          'machineId': machineId,
+          if (isolated) ...{'relayIsolation': true, 'offline': 'refuse'},
+        },
       });
       // ⚠️ **The hello goes right behind the select, not on its ack (owner, 2026-10-01).** The
       // relay takes a socket's frames strictly in order (`backend/src/lib/orderedInbox.ts`), so it
@@ -708,7 +719,7 @@ class WsConn {
           if (isE2ee && onE2eeFrame != null) {
             await _handleE2ee(normalized);
           } else {
-            await _dispatch(normalized);
+            await _dispatch(normalized, sealed: false);
           }
         })
         .catchError((_) {
@@ -895,6 +906,19 @@ class WsConn {
       case 'e2e_rekey':
         codec.handleRekey(payload);
         return;
+      // The machine holds no session for this connection any more: its 64 were full and this one
+      // went, or this phone was unpaired. It detached a shared window with it and drops whatever is
+      // sealed here unread, and nothing else redials an isolated connection (the app's own hear
+      // their machine through `node_status`), so it dials a new session, as the CLI's relay does
+      // (`remoteRelay.ts`): a fresh handshake, or the machine's refusal.
+      case 'e2e_session_unknown' when isolated:
+        if (!_ready) return;
+        appLog.info(
+          'ws',
+          'session gone · ${_short(machineId)}; dialling again',
+        );
+        unawaited(forceReconnect());
+        return;
     }
     // A large sealed payload is opened off the UI isolate, by a codec that can.
     final clear = codec is OffThreadRelayDecoder
@@ -917,7 +941,7 @@ class WsConn {
       );
       return;
     }
-    await _dispatch(plain);
+    await _dispatch(plain, sealed: payload['__e2e'] is Map);
     // After, not before: for `terminal_ready` the session learns its streamId from
     // the frame itself, and anything the plugin derives from it (its own
     // `terminal_link_mode`) must land once that has happened.
@@ -944,10 +968,43 @@ class WsConn {
     unawaited(_channel?.sink.close());
   }
 
-  Future<void> _dispatch(Map<String, dynamic> message) async {
+  /// What only the machine says of a shared window (`cli/src/sharing/remoteWindows.ts`, whose owner
+  /// never names one): that it opened, and that it ended. One that arrived in the clear, which the relay could have
+  /// written, is heard only as the refusal of an open: a daemon from before them refuses in the clear.
+  static const _sealedOnly = {
+    'shared_window_open_result',
+    'shared_window_closed',
+  };
+
+  /// What a shared window acts on itself, on the connection of its own that carries it
+  /// (`sharing/shared_window.dart`): a shares read, typing stopped, a terminal ended. The computer
+  /// seals all it passes on of a window (remoteWindows.ts `toClient`), so one in the clear is the
+  /// relay's, and goes nowhere (#5592 security review).
+  static const _isolatedSealedOnly = {
+    'observer_share_changed',
+    'terminal_closed',
+    'terminal_error',
+  };
+
+  /// [sealed]: the frame was opened with this connection's E2EE session, so the machine sent it.
+  Future<void> _dispatch(
+    Map<String, dynamic> message, {
+    required bool sealed,
+  }) async {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
     final requestId = payload['requestId'];
-    if (requestId is String && _pending.containsKey(requestId)) {
+    final answers = requestId is String && _pending.containsKey(requestId);
+    final type = message['type'];
+    if (!sealed &&
+        (_sealedOnly.contains(type) ||
+            (isolated && _isolatedSealedOnly.contains(type))) &&
+        !(type == 'shared_window_open_result' &&
+            answers &&
+            payload['error'] != null)) {
+      appLog.warn('ws', 'dropped $type in the clear · ${_short(machineId)}');
+      return;
+    }
+    if (answers) {
       final pending = _pending.remove(requestId)!;
       pending.timer.cancel();
       if (payload['error'] != null) {
@@ -973,7 +1030,14 @@ class WsConn {
     }
     final eventType = message['type'];
     if (eventType is String && worthLogging(eventType)) {
-      appLog.debug('ws', '↓ $eventType ${_summaryOf(eventType, payload)}');
+      // An isolated connection carries another account's harness, whose frames name that account's
+      // people (`heldBy`, `takenBy`): its type alone.
+      appLog.debug(
+        'ws',
+        isolated
+            ? '↓ $eventType'
+            : '↓ $eventType ${_summaryOf(eventType, payload)}',
+      );
     }
     await onEvent({...message, 'payload': payload});
   }
@@ -1006,7 +1070,7 @@ class WsConn {
 
   Future<void> _handleE2ee(Map<String, dynamic> frame) async {
     final decrypted = await onE2eeFrame!(frame);
-    if (decrypted != null) await _dispatch(decrypted);
+    if (decrypted != null) await _dispatch(decrypted, sealed: true);
   }
 
   /// Frame types deliberately kept OUT of the log.
@@ -1026,6 +1090,8 @@ class WsConn {
     'terminal_sync',
     'dial_scroll',
     'dial_focus',
+    // Which share of another account's, on whose machine: never written to this phone's log.
+    'shared_window_open',
     'ping',
     'pong',
     // Every agent's live chat, pushed to every client selecting the machine
@@ -1533,10 +1599,11 @@ class _PluginHost implements TerminalTransportHost {
   }
 
   @override
+  // Opened from the data channel with this session's keys: the machine's own, as on the relay.
   Future<void> dispatch(Map<String, dynamic> plain) => _conn._dispatch({
     ...plain,
     'payload': (plain['payload'] as Map<String, dynamic>?) ?? {},
-  });
+  }, sealed: true);
 
   @override
   Future<void> deliverBinary(Uint8List localFrame) async {

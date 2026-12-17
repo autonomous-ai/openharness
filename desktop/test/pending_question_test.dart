@@ -159,7 +159,7 @@ void main() {
       }
     });
 
-    // The daemon's devices write the same five lines (cli/src/cable/dialogLines.ts):
+    // The daemon's devices write the same fourteen lines (cli/src/cable/dialogLines.ts):
     // a dial shows one dialog in one set of words, whichever way it heard of it.
     test('a dialog\'s lines are the CLI\'s, word for word (#5479)', () {
       final table = File('../cli/src/cable/dialogLines.ts').readAsStringSync();
@@ -170,7 +170,7 @@ void main() {
         for (final m in RegExp(r"(\w+): '([^']*)'").allMatches(body))
           m.group(1)!: m.group(2)!,
       };
-      expect(cli, hasLength(5));
+      expect(cli, hasLength(14));
       expect(dialogLines, cli);
     });
 
@@ -195,6 +195,14 @@ void main() {
             'dialog': 'trust',
           }).line,
           'Trust this folder?',
+        );
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'bypass',
+          }).line,
+          'Allow bypass mode?',
         );
         // A kind a newer daemon knows and this window does not: never blank.
         expect(

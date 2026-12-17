@@ -1,0 +1,29 @@
+
+[38;5;211m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;211mContinue[0m [1m[38;5;211mthis[0m [1m[38;5;211mconversation?
+
+[0m  This conversation has been inactive for N hours, so to continue, Claude has to re-read all N
+  tokens. That will use N% of your 5-hour usage limit.
+
+  [38;5;153m❯[39m [38;5;153mCompact,[39m [38;5;153mthen[39m [38;5;153mcontinue
+[39m      Usually uses some of your limit now, less later
+
+  Your unsent message will still be there after you answer.
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

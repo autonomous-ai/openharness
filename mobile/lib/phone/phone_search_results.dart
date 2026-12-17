@@ -251,6 +251,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                     id: each.id,
                     name: each.name,
                     count: all.where((row) => _inTab(each, row)).length,
+                    loading: each.coming,
                   ),
               ],
               selected: tab?.id,
@@ -479,7 +480,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     if (current != null) row(current);
     // At the end and without a heading: each one's own word on the right says `paused`.
     pausedRows.forEach(row);
-    if (ordered.isEmpty) {
+    // A tab still loading is not empty: saying it cannot be reached reads as its owner gone.
+    if (ordered.isEmpty && tab?.coming != true) {
       items.add(
         () => Padding(
           padding: const EdgeInsets.fromLTRB(Tty.origin, 20, Tty.origin, 8),
@@ -629,6 +631,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     final state = _stateOf(entry, openable, tty, resuming: _resuming == row.id);
     final asking = question != null && question.isNotEmpty && entry.isWaiting;
     final branch = entry.agent.displayProject?.branch;
+    final project =
+        entry.agent.displayProject?.label ?? entry.project?.name ?? '';
     // Found in what was said rather than in its own name and place: the second line shows where
     // — the desktop Cmd-P's rule.
     final hit = widget.controller.contentHitFor(row.id);
@@ -645,10 +649,13 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       title: row.title,
       strict: true,
       said: said,
-      // `M2:site ⑂ docs-v2` — or, while it asks, its question.
+      // `M2:site ⑂ docs-v2` — or, while it asks, its question. The machine alone where there is no
+      // project, as another account's harness has none.
       detail: asking
           ? '"${question.split('\n').first}"'
-          : '${entry.machineName}:${entry.agent.displayProject?.label ?? entry.project?.name ?? ''}',
+          : project.isEmpty
+          ? entry.machineName
+          : '${entry.machineName}:$project',
       branch: asking || branch == null || branch.isEmpty ? null : branch,
       detailColor: question != null && entry.isWaiting ? tty.text : null,
       state: state.word,
@@ -758,9 +765,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   /// Holding a harness: Stop it while its computer answers. While it does not — dialled again and
   /// again, its row only last known — Stop could never arrive, so the phone takes the row off its
   /// own list instead; the computer's list puts it back when it answers, if it is still there.
+  /// Another account's harness offers nothing: the Desktop's shared pane has no Stop or Delete,
+  /// and the owner's harness is not this account's to take off a list (#5592).
   void _hold(AgentEntry entry) {
     final notifier = widget.notifier;
     final machineId = entry.machine.machine.machineId;
+    if (notifier.isSharedMachine(machineId)) return;
     final agent = entry.agent;
     if (phoneMachineStatusOf(entry.machine) == PhoneMachineStatus.ready) {
       // Its computer answers: the sheet a computer's own list offers — Stop, Delete.
