@@ -786,15 +786,21 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
   })
 
   // #5620: a pane's Claude Code turn that ended on an API error drew a finished tile and never rang as failed. Its
-  // failure takes every other pane engine's path: one error card, and the turn's end aborted, so no recap follows.
-  stopRule('a StopFailure of an API error: one error card, and its end aborted, held, read after it or force-closed', async () => {
+  // failure takes every other pane engine's path: one error card, then the turn's end aborted, so no recap follows.
+  /** The card went out once, with those words, before the turn's one end. */
+  const cardThenEnd = (run: ReturnType<typeof setup>, words: string) => {
+    expect(run.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', words)
+    expect(vi.mocked(run.deps.announceTurnAborted).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(run.deps.emit).mock.invocationCallOrder[0])
+  }
+  stopRule('a StopFailure of an API error: its card, then its end aborted, held, read after it or force-closed', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const held = await hookDriven()
     held.hooks.transcript('s1', END, { turn: turnOf('t1') })
     held.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
     expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
-    expect(held.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API overloaded or down')
+    cardThenEnd(held, 'API overloaded or down')
     // Its end read after it, by the turn open as it came.
     const late = await hookDriven()
     const turn = parse(late, 't1')
@@ -803,13 +809,17 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     end(late, turn)
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
     expect(late.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
-    expect(late.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'Signed out: run /login')
+    cardThenEnd(late, 'Signed out: run /login')
     // Its end read after it, by the time it ran, when none of its turn was read yet.
     const unread = await hookDriven()
     unread.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 3_000 })
     await vi.advanceTimersByTimeAsync(0)
     unread.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 2_000) })
     expect(unread.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...START, ...TEXT, ...ABORT])
+    cardThenEnd(unread, 'API overloaded or down')
+    // A later turn's end is not that failure's: it is held for its own Stop.
+    unread.hooks.transcript('s1', [...START, ...END], { turn: turnOf('t2', 4_000) })
+    expect(unread.deps.emit).toHaveBeenLastCalledWith('s1', START)
     expect(unread.deps.announceTurnAborted).toHaveBeenCalledOnce()
     // None read within the grace: force-closed.
     const wedged = await hookDriven()
@@ -818,13 +828,40 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
     expect(open.turnOpen).toBe(false)
     expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
-    expect(wedged.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API error')
-    // Its end went on already: the card alone.
-    const gone = await hookDriven()
-    gone.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'unknown' })
+    cardThenEnd(wedged, 'API error')
+    // Subagents run: a failure ends the turn all the same.
+    const lead = await hookDriven()
+    lead.hooks.onSubagent({ sessionId: 's1', started: true })
+    lead.hooks.transcript('s1', END, { turn: turnOf('t1') })
+    lead.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-    expect(gone.deps.emit).not.toHaveBeenCalled()
-    expect(gone.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'API error')
+    expect(lead.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    cardThenEnd(lead, 'API overloaded or down')
+  })
+
+  // An engine's first Stop of this daemon run finds its turn's end gone on already, as no end was held for a Stop yet:
+  // its recap rings that turn, and a card after it would ring it a second time and draw a turn over as one still to
+  // start. Nor does a failure about an earlier turn touch the turn open now.
+  stopRule('a StopFailure whose end went on before it, or about an earlier turn: no card, and nothing more ends', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const firedAt of [3_000, undefined]) {
+      const gone = setup(engine)
+      const turn = parse(gone, 't1', 2_000)
+      end(gone, turn)
+      gone.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'unknown', firedAt })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(gone.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect(gone.deps.announceTurnAborted).not.toHaveBeenCalled()
+    }
+    const earlier = await hookDriven()
+    earlier.hooks.onPromptHook('s1', 2_000)
+    const next = parse(earlier, 't2', 2_500)
+    earlier.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 1_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(next.turnOpen).toBe(true)
+    end(earlier, next)
+    expect(earlier.deps.emit).not.toHaveBeenCalled()
+    expect(earlier.deps.announceTurnAborted).not.toHaveBeenCalled()
   })
 
   // A quota stop keeps its own row (the harness-device plugin's quota report), and a hook too old to say the kind says
