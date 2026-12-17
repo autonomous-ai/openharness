@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/kept_screens.dart';
@@ -635,6 +636,110 @@ void main() {
     });
   });
 
+  test('the owner\'s word reads the shares at most once a minute, and once more at its end when it came again', () {
+    final lines = <String>[];
+    final before = appLog;
+    appLog = _Log(lines);
+    addTearDown(() => appLog = before);
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x', permission: 'read')]);
+      openShared(rig, async, readOnly: true);
+      final m = windows.single;
+      ready(async, m, watching: true);
+      final reads = rig.api.sharesFetches;
+      int capped() => lines.where((line) => line.contains('capped')).length;
+
+      // The first word of a minute reads them at once.
+      unawaited(m.event('observer_share_changed'));
+      async.flushMicrotasks();
+      expect(rig.api.sharesFetches, reads + 1);
+
+      // The rest of that minute reads nothing, and says so once.
+      for (var i = 0; i < 20; i++) {
+        unawaited(m.event('observer_share_changed'));
+        async.elapse(const Duration(seconds: 2));
+      }
+      expect(rig.api.sharesFetches, reads + 1);
+      expect(capped(), 1);
+
+      // At the minute's end, one read for every word it held back.
+      async.elapse(const Duration(seconds: 20));
+      expect(rig.api.sharesFetches, reads + 2);
+
+      // A word in the minute that read starts is held back again, said once more.
+      unawaited(m.event('observer_share_changed'));
+      async.flushMicrotasks();
+      expect(rig.api.sharesFetches, reads + 2);
+      expect(capped(), 2);
+      async.elapse(const Duration(minutes: 1));
+      expect(rig.api.sharesFetches, reads + 3);
+
+      // A quiet minute after it: nothing more, and the next word reads at once.
+      async.elapse(const Duration(minutes: 3));
+      expect(rig.api.sharesFetches, reads + 3);
+      unawaited(m.event('observer_share_changed'));
+      async.flushMicrotasks();
+      expect(rig.api.sharesFetches, reads + 4);
+      expect(capped(), 2);
+      expect(windows, hasLength(1));
+      rig.app.dispose();
+    });
+    for (final line in lines) {
+      for (final secret in ['om', 'Ann', 'grant-x', 'Fix x']) {
+        expect(line, isNot(contains(secret)));
+      }
+    }
+  });
+
+  test('control given back inside a held-back minute reopens the pane as write at its end', () {
+    fakeAsync((async) {
+      final rig = phone(async);
+      final writing = openShared(rig, async);
+      final first = windows.single;
+      final pane = rig.app.paneOfAgent('om', 'x')!;
+      ready(async, first);
+      unawaited(
+        first.event('terminal_closed', {
+          'code': 'WRITE_REMOVED',
+          'streamId': writing.streamId,
+        }),
+      );
+      async.flushMicrotasks();
+
+      // The shares say read; the owner's word reads them again, and they still say read.
+      rig.api.onShares = () async => [
+        annMac([grant('x', permission: 'read')]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      final reads = rig.api.sharesFetches;
+      unawaited(first.event('observer_share_changed'));
+      async.flushMicrotasks();
+      expect(rig.api.sharesFetches, reads + 1);
+      expect(windows, hasLength(1));
+
+      // Control given back within the minute: the word is held back.
+      rig.api.onShares = () async => [
+        annMac([grant('x')]),
+      ];
+      async.elapse(const Duration(seconds: 10));
+      unawaited(first.event('observer_share_changed'));
+      async.elapse(const Duration(seconds: 49));
+      expect(first.closed, isFalse);
+
+      // The minute's end reads them, and the pane opens again as write.
+      async.elapse(const Duration(seconds: 1));
+      expect(first.closed, isTrue);
+      final second = windows.last;
+      second.up();
+      async.flushMicrotasks();
+      second.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(rig.app.sharedPaneReadOnly(pane), isFalse);
+      rig.app.dispose();
+    });
+  });
+
   test('a shared agent is never warmed', () {
     fakeAsync((async) {
       final rig = phone(async);
@@ -812,4 +917,18 @@ void main() {
       rig.app.dispose();
     });
   });
+}
+
+class _Log implements AppLog {
+  _Log(this.lines);
+  final List<String> lines;
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('$category $message ${error ?? ''}');
 }
