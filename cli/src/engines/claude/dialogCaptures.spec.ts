@@ -425,7 +425,7 @@ const asking = (capture: string) => {
  *  other walked row is a one-session allow or a decline, answered from the dial. */
 const ON_COMPUTER = new Set(['Install it2 now', 'Use tmux instead', 'Looks good — save it', 'Remove them all',
   'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions',
-  'Turn on', 'Turn off computer use in all projects'])
+  'Turn on', 'Turn off computer use in all projects', 'Choose'])
 const walked = (...labels: string[]): QuestionRow[] => labels.map((label, index) =>
   ({ number: String(index), label, checked: false, walk: 'down', ...ON_COMPUTER.has(label) ? { onComputer: true } : {} }))
 const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
@@ -764,6 +764,74 @@ describe('computer use\'s on/off choice', () => {
 })
 
 /**
+ * Claude Code 2.1.351's choice to run ultraplan in the cloud (#5648), from source (ultraplan-cloud-choice-2.1.351-from-
+ * source.txt, __fixtures__/README.md): drawn in this session's pane as a prompt runs `/ultraplan`. `/ultraplan` is held
+ * back by a server-side gate and no string names its rows, so it is read by its title alone, as Leader01 ruled: its
+ * rows, however many and whatever they say, are never read, and the reading offers one fixed row, `Choose`, answered on
+ * the computer. So it rings, and the dial sends nothing: no row's place on the screen is known. Before, the `❯` row
+ * read as a draft, every message was held as a hidden prompt and nothing rang.
+ */
+describe('ultraplan\'s cloud choice', () => {
+  const NAME = 'ultraplan-cloud-choice-2.1.351-from-source.txt'
+  const TITLE = 'Run ultraplan in the cloud?'
+  const ROWS = walked('Choose')
+  /** The fixture with each `<row>` line drawn as [change] gives it, by its place from 0 (an empty list drops it). */
+  const rowsAs = (change: (line: string, nth: number) => string[]) => {
+    let seen = -1
+    return own(NAME).split('\n').flatMap(line => stripVTControlCharacters(line).includes('<row>') ? change(line, ++seen) : [line])
+      .join('\n')
+  }
+  /** The fixture with its title line drawn as [title]. */
+  const titled = (title: string) => own(NAME).split('\n')
+    .map(line => stripVTControlCharacters(line).trim() === TITLE ? `  ${title}` : line).join('\n')
+
+  it('reads the from-source choice by its title alone, every row answered on the computer', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+    expect(ROWS.every(row => row.onComputer)).toBe(true)
+  })
+
+  it('reads the same question whatever its rows say, and none of their text', () => {
+    const labels = ['Run in the cloud', 'Refine local plan', 'refactor the billing module']
+    let row = 0
+    const capture = own(NAME).replace(/<row>/g, () => labels[row++])
+    expect(row).toBe(3)
+    expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/Run in the cloud|Refine local plan|billing module/)
+  })
+
+  it('reads the same question with two rows or four', () => {
+    expect(asking(rowsAs((line, nth) => nth === 2 ? [] : [line]))).toEqual(walkedQuestion(TITLE, ROWS))
+    expect(asking(rowsAs((line, nth) => nth === 2 ? [line, line] : [line]))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads the same question with the cursor on another row', () => {
+    const moved = rowsAs((line, nth) => [nth === 0 ? '    <row>' : nth === 1 ? '  ❯ <row>' : line])
+    expect(stripVTControlCharacters(moved)).toMatch(/^ {4}<row>\n {2}❯ <row>$/m)
+    expect(asking(moved)).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  // A title-only reading has nothing else to go by.
+  it('reads nothing with its title out of the pane', () => {
+    expect(screen.inspect(titleOut(own(NAME), TITLE))).toMatchObject({ dialog: null, question: null })
+  })
+
+  it.each(['Run this machine\'s hooks for cloud sessions?', 'Run it elsewhere?'])('reads nothing under the title %s', (title) => {
+    expect(screen.inspect(titled(title))).toMatchObject({ dialog: null, question: null })
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  // No row's place is read, so none may be sent: the one row offered is answered on the computer (#5648).
+  it('sends no key for any row', () => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind === 'question' && view.rows.length).toBe(1)
+    for (const row of view?.kind === 'question' ? view.rows : ROWS) refusedByProtocol(row)
+  })
+})
+
+/**
  * Every walked screen (#5640) under a theme that colours word by word: its second row and its footer each a run of SGR
  * per word. The reader finds a walked screen by its footer, the capture's last line read without its colour, so no row
  * or title has to come through whole in the raw capture for the screen to ring.
@@ -794,19 +862,22 @@ describe('a walked screen coloured word by word', () => {
       walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')],
     ['computer-use-toggle-2.1.351-from-source.txt', 'Turn off', 'Turn on computer use?',
       walked('Turn on', 'Turn off computer use in all projects', 'Not now')],
+    ['ultraplan-cloud-choice-2.1.351-from-source.txt', '<row>', 'Run ultraplan in the cloud?', walked('Choose')],
   ]
 
   // Every walked choice keeps a row the dial may send, its decline; only a screen read by a line of its own has every row
   // answered on the computer, as Leader01 ruled (#5648).
-  const EVERY_ROW_ON_COMPUTER = new Set<string>([])
+  const EVERY_ROW_ON_COMPUTER = new Set(['ultraplan-cloud-choice-2.1.351-from-source.txt'])
   it.each(WALKED)('%s offers a row the dial may send, unless read by a line of its own', (name, _second, _title, rows) => {
     expect(rows.some(row => !row.onComputer)).toBe(!EVERY_ROW_ON_COMPUTER.has(name))
   })
 
   it.each(WALKED)('reads %s as the same open question, its second row and footer coloured', (name, second, title, rows) => {
     const capture = coloured(own(name), second)
-    // The second row's first two words never come through whole: each is a run of its own.
-    expect(capture).not.toContain(rows[1].label.split(' ').slice(0, 2).join(' '))
+    // The second row's first two words never come through whole, nor the footer's: each is a run of its own. A screen
+    // read by its title alone offers one row of its own words, not a row drawn.
+    const footer = stripVTControlCharacters(own(name)).trim().split('\n').at(-1) ?? ''
+    for (const text of [rows[1]?.label, footer.trim()]) if (text) expect(capture).not.toContain(text.split(' ').slice(0, 2).join(' '))
     expect(asking(capture)).toEqual(walkedQuestion(title, rows))
   })
 
@@ -861,7 +932,7 @@ describe('a walked screen\'s rows as a dial answers them', () => {
   const SCREENS = ['teammate-setup-2.1.351-100x30.txt', 'auto-mode-setup-review-2.1.351-100x30.txt',
     'auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'auto-mode-default-offer-2.1.351-100x30.txt',
     'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt',
-    'computer-use-toggle-2.1.351-from-source.txt']
+    'computer-use-toggle-2.1.351-from-source.txt', 'ultraplan-cloud-choice-2.1.351-from-source.txt']
   const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
 
   /** [option] of the question [asked] answered on [capture], reviewed or plain: what came back and the rows stepped. */
