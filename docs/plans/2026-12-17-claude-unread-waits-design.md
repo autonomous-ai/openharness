@@ -44,9 +44,9 @@ lister a second Claude Code source: the binary's own lines for the waits it rais
     sessions`.
   - **How.** The reader marks such a row `onComputer` (`QuestionRow`, `engines/facets/screen.ts`). Every client is
     offered it with `(answer on the computer)` after its label, so the apps and the dials show it unchanged. An answer
-    to it says "Answer it on the computer." and keys nothing: the core's drive refuses the step, the worker's protocol
-    takes no step naming one, the worker's control presses nothing for one, and the core's own path has no key for
-    one. A screen of only such rows still rings, and is answered on the computer.
+    to it says "Answer it on the computer." and keys nothing: the core's drive refuses the step before any key, and
+    logs it with no words of the row. The worker's protocol takes no step naming one either. A screen of only such rows
+    still rings, and is answered on the computer.
 
 ## Anti-goals
 
@@ -186,10 +186,9 @@ baseline's. Other waits the new source shows at the baseline are reported, not r
 - **Where.** CLI, plus the backend's and Desktop's kind names only if a new dialog kind is added (#5638's path).
 - **The core.** Three core files change: `core/agents/close.ts` and `core/main.ts` each change one read, and
   `engines/worker/screenProtocol.ts` gains the field. `engines/kit/screen.ts`, which the core loads, gains the set. No
-  file is added to the core's list. The rows answered on the computer change four files the core loads:
-  `lib/questionController.ts` (the offered label and the refusal), `engines/kit/questionPane.ts` (the step test it
-  shares with the engines' control), `engines/worker/screenProtocol.ts` (the row's mark) and
-  `engines/worker/questionControlProtocol.ts` (a comment: its closed field list already refuses the mark).
+  file is added to the core's list. The rows answered on the computer change two files the core loads:
+  `lib/questionController.ts` (the offered label and the refusal) and `engines/worker/screenProtocol.ts` (the row's
+  mark).
 - **Order.** Code starts after #5638 merges. Its ledger, kinds and readers are this item's base.
 - **The check stays offline.** Only the lister downloads.
 - **Data.** A new dialog kind adds a `dial_needs_dialog_<kind>` count, a code and never words. Older backends drop

@@ -1,4 +1,3 @@
-import type { QuestionStep } from '../facets/questionControl.js'
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
@@ -509,12 +508,4 @@ export function walkKeys(walk: NonNullable<QuestionRow['walk']>, row: QuestionRo
   const index = Number(row.number)
   const steps = Number.isFinite(index) && index > 0 ? index : 0
   return [...Array(steps).fill(walk === 'right' ? 'Right' : 'Down'), 'Enter']
-}
-
-/** Whether [step] would key a row answered on the computer (facets/screen.ts `onComputer`, #5640): the core's drive and
- *  every engine's control refuse such a step whole, before any key. */
-export function keysOnComputer(step: QuestionStep): boolean {
-  const rows = step.kind === 'select' || step.kind === 'text' ? [step.row]
-    : step.kind === 'multiple' ? [...step.rows, ...step.freeText ? [step.freeText.row] : []] : []
-  return rows.some(row => row.onComputer)
 }

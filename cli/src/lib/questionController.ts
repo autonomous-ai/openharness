@@ -6,7 +6,7 @@ import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, P
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
-import { CHAT_ROW, isApprovalDialog, keysOnComputer, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
+import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
 import { errorKind, sid } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
@@ -55,8 +55,6 @@ const WALKS: Partial<Record<AgentEngine, NonNullable<QuestionRow['walk']>>> = { 
 
 /** The keys that answer `row` of a dialog `engine` drew; exported for the golden that pins them (engines/otherScreens.golden.spec.ts). */
 export function rowKeys(engine: AgentEngine, row: QuestionRow): string[] {
-  // A row answered on the computer has no key here (#5640).
-  if (row.onComputer) return []
   // Amp's rows are stacked and Kilo's sit side by side (engines/{amp,kilo}/askQuestion.ts). For any other engine
   // the ROW says how it is reached: opencode numbers its ask dialog but not its permission prompt, so a
   // per-engine rule would break one of the two.
@@ -71,6 +69,14 @@ export function rowKeys(engine: AgentEngine, row: QuestionRow): string[] {
  */
 function offeredLabel(row: QuestionRow): string {
   return row.onComputer ? `${row.label} (answer on the computer)` : row.label
+}
+
+/** Whether [step] would key a row answered on the computer (#5640): the drive refuses such a step whole, before any key.
+ *  The only check: the worker's protocol takes no step naming one (`questionControlStep`'s closed field list). */
+function keysOnComputer(step: QuestionStep): boolean {
+  const rows = step.kind === 'select' || step.kind === 'text' ? [step.row]
+    : step.kind === 'multiple' ? [...step.rows, ...step.freeText ? [step.freeText.row] : []] : []
+  return rows.some(row => row.onComputer)
 }
 
 export function matchRow(rows: QuestionRow[], answer: string): QuestionRow | null {
@@ -495,7 +501,11 @@ export class AskQuestionController {
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
       outcome === 'refused' ? BUSY : outcome === 'failed' ? KEYS_FAILED : null
     // A step that would key a row answered on the computer is refused whole, before any key (#5640).
-    const enter = async (step: QuestionStep) => keysOnComputer(step) ? ON_COMPUTER : notEntered(await apply(step))
+    const enter = async (step: QuestionStep) => {
+      if (!keysOnComputer(step)) return notEntered(await apply(step))
+      console.warn(`[question] ${terminalTarget.slice(0, 8)} answer names a row answered on the computer, nothing typed`)
+      return ON_COMPUTER
+    }
     let submitUncertain = false
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length

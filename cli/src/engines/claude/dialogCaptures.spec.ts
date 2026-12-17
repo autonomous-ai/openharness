@@ -244,10 +244,10 @@ describe('the teammate setup in the lead\'s pane', () => {
 
   // `Install it2 now` installs software, and `Use tmux instead` sets the teammate mode, not a one-session allow: both
   // are answered on the computer, and no path sends a key for them (#5640).
-  it.each([0, 1])('sends no key for row %i, answered on the computer', async (index) => {
+  it.each([0, 1])('sends no key for row %i, answered on the computer', (index) => {
     const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
     expect(view?.kind).toBe('question')
-    await refusedEverywhere(view?.kind === 'question' ? view.rows[index] : ROWS[0])
+    refusedByProtocol(view?.kind === 'question' ? view.rows[index] : ROWS[0])
   })
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`
@@ -407,17 +407,11 @@ const keysFor = async (row: QuestionRow) => {
   return keys
 }
 
-/** A row answered only on the computer (#5640): the worker's protocol refuses its step, the worker's control presses no
- *  key for it and says so, and the core's own path has no key for it. */
-const refusedEverywhere = async (row: QuestionRow) => {
+/** A row answered only on the computer (#5640): the worker's protocol takes no step naming it, so no key for it
+ *  reaches the worker. The core's drive refuses it before that (the dial's answers below, questionController.spec.ts). */
+const refusedByProtocol = (row: QuestionRow) => {
   expect(row.onComputer).toBe(true)
-  const step = { kind: 'select' as const, row }
-  const keys: string[] = []
-  const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
-  expect(questionControlStep(structuredClone(step))).toBe(false)
-  expect(await createQuestionControl(async () => {}).apply(step, host)).toBe(false)
-  expect(keys).toEqual([])
-  expect(rowKeys('claude', row)).toEqual([])
+  expect(questionControlStep(structuredClone({ kind: 'select' as const, row }))).toBe(false)
 }
 
 /** What a reading asks, with the fields a question carries. */
@@ -494,10 +488,10 @@ describe('auto mode\'s setup review', () => {
   it.each([
     ['auto-mode-setup-review-2.1.351-100x30.txt', 0], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 0],
     ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 1],
-  ] as const)('sends no key for %s\'s row %i, answered on the computer', async (name, index) => {
+  ] as const)('sends no key for %s\'s row %i, answered on the computer', (name, index) => {
     const view = screen.inspect(own(name)).question
     expect(view?.kind).toBe('question')
-    await refusedEverywhere(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])
+    refusedByProtocol(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])
   })
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, so the screen reads
@@ -560,10 +554,10 @@ describe('the offer to make auto mode the default', () => {
   })
 
   // Yes writes the person's default permission mode: answered on the computer, and no path sends a key for it (#5640).
-  it('sends no key for its Yes row, answered on the computer', async () => {
+  it('sends no key for its Yes row, answered on the computer', () => {
     const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
     expect(view?.kind).toBe('question')
-    await refusedEverywhere(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+    refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
   it('reads no question with the cursor on its No row', () => {
@@ -694,10 +688,10 @@ describe('the cloud session\'s launch question', () => {
 
   // Yes runs the person's hooks for every cloud session started here, a lasting setting: answered on the computer, and
   // no path sends a key for it (#5640).
-  it('sends no key for its Yes row, answered on the computer', async () => {
+  it('sends no key for its Yes row, answered on the computer', () => {
     const view = screen.inspect(own(NAME)).question
     expect(view?.kind).toBe('question')
-    await refusedEverywhere(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+    refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
   it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads no question with the cursor on %s', (label) => {
