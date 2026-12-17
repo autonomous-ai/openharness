@@ -57,7 +57,7 @@ export interface FleetRouting {
   /** False when refused: the agent's machine is not known, or has no lane. Nothing was sent. */
   stopTurn(agentId: string): boolean | Promise<boolean>
   canSpeakQuestion(agentId: string): boolean
-  /** [handing]: told just before the answer is handed on, never for a refusal (fleetRouter.ts). */
+  /** [handing]: told as the answer is handed on, never for a refusal (fleetRouter.ts). */
   answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt>
   /** False when refused, as `stopTurn`. */
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>

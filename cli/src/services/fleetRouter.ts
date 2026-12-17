@@ -637,8 +637,8 @@ export class FleetRouter implements FleetRouting {
   }
 
   /** Each refusal made before the answer is handed on says `unsent`: nothing reached the agent, so it is no answer.
-   *  [handing] is told just before it is handed on, while its question is still open, as a confirmed answer's close can
-   *  come before its receipt. */
+   *  [handing] is told as it is handed on, while its question is still open, as a confirmed answer's close can come
+   *  before its receipt: just before this computer's core takes it, just after the lane does. */
   async answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt> {
     if (answer.freeTextKeys?.length && !this.canSpeakQuestion(answer.agentId))
       return unsent('Use the terminal to type this answer.')
@@ -656,9 +656,10 @@ export class FleetRouter implements FleetRouting {
       if (answer.questions.some(q => q.multi && answer.selections[q.key]?.some(label => label.includes(',')))) {
         return unsent('Use the terminal for this multi-select answer.')
       }
-      handing?.()
       if (fleet.answerReviewed) fleet.answerReviewed(machineId, answer)
       else fleet.answer(machineId, answer.agentId, answer.requestId, answer.answers)
+      // After the hand-off, which may throw having handed nothing on; still before its close, which the lane brings.
+      handing?.()
       return { ok: true, pending: true } // Handoff only; the dialog's close is authoritative.
     }
     if (!this.local.answerReviewed) return unsent('Update Harness to answer this question.')

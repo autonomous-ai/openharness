@@ -1614,7 +1614,14 @@ export class DaemonCableHost implements CableHost {
 
   answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
-    return this.viaFleet((r) => r.answerReviewed(answer, () => this.answered(answer.agentId, answer.requestId)))
+    // Told once at most: a fleet's router that told it and then failed is asked again here as this host's own, which
+    // tells it again for the same answer (#5598 review).
+    let counted = false
+    return this.viaFleet((r) => r.answerReviewed(answer, () => {
+      if (counted) return
+      counted = true
+      this.answered(answer.agentId, answer.requestId)
+    }))
   }
 
   /** False when refused, as `stopTurn`. */
