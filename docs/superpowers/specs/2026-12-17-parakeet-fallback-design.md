@@ -58,7 +58,8 @@ Decisions so far, on #5574:
 - **The key.** It comes from one backend secret, `NVIDIA_API_KEY`, optional in `config/env.ts`. With no key the
   fallback is off, and the backend logs that once at start.
 - **Bounds.**
-  - One Parakeet call per upload, with a 5 s deadline.
+  - One Parakeet call per upload. Its deadline is 5 s plus 250 ms a second of audio, so 20 s for the longest clip,
+    60 s: on 12-17 the vi stream took 7.2-7.7 s for a 55.9 s clip and timed out twice at a fixed 5 s.
   - At most one fallback upload per voice turn: the daemon's existing single retry.
   - The route's per-user rate limit and the daily voice quota hold as they do today. The retry is its own upload and is
     charged as the retry is today.
@@ -98,7 +99,8 @@ Decisions so far, on #5574:
     `status=INVALID_ARGUMENT`, on the fallback line.
   - `parakeetFallback(lang)`: whether a row exists and a key is set.
   - `transcribeWithParakeet(audio: Buffer, lang)`: reads the WAV's rate and its PCM data, then makes one call, the
-    row's `Recognize` or `StreamingRecognize`, with a 5 s deadline. It returns `{ transcript, outcome, ms, status? }`.
+    row's `Recognize` or `StreamingRecognize`, with a deadline of 5 s plus 250 ms a second of audio. It returns
+    `{ transcript, outcome, ms, status? }`.
     - `outcome` is `text`, `empty`, `timeout` or `failed`. `status` is the gRPC status name, for example `NOT_FOUND`
       or `UNAUTHENTICATED`, or a fixed name for a failure outside the call, never an error's message: `AUDIO` (a WAV
       with no whole 16-bit mono sample), `CLIENT` (the client, its credentials or its metadata could not be made, for
@@ -153,7 +155,7 @@ Decisions so far, on #5574:
 - **Backend, `lib/parakeet.test.ts`**, with a fake gRPC server on localhost, or the client's call stubbed:
   - the WAV's PCM, `vi-VN`, the rate from the header, the two metadata keys and the function id are sent, and the
     text comes back;
-  - the deadline gives `timeout`;
+  - the deadline gives `timeout`, and it grows with the clip, for both calls;
   - a gRPC error gives `failed` with its status name;
   - an empty result gives `empty`;
   - no key gives `parakeetFallback` false and no call.

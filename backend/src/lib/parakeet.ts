@@ -9,7 +9,14 @@ import { loadRivaAsr } from './rivaAsr.js'
 import { wavPcm } from './wav.js'
 
 export const PARAKEET_ADDRESS = 'grpc.nvcf.nvidia.com:443'
+/**
+ * A call's deadline grows with its clip, one rule for both calls (#5574). On 12-17 NVIDIA's vi stream took 0.7-1.4 s
+ * for a 3.6 s clip, 3.2 s for 18.7 s, 4.0 s for 28 s and 7.2-7.7 s for 55.9 s, which a fixed 5 s timed out twice; the
+ * European unary call took 2-3 s for 54 s (one cold first call, on a short clip, 8.9 s). 5 s plus 250 ms a second of
+ * audio gives the route's longest clip, 60 s, 20 s.
+ */
 export const PARAKEET_DEADLINE_MS = 5_000
+export const PARAKEET_DEADLINE_MS_PER_SECOND = 250
 /** A fallback is rare and comes after long quiet, and a NAT may drop an idle connection well before grpc-js's 30 min. */
 const PARAKEET_IDLE_MS = 5 * 60_000
 /** A streamed clip goes up in messages of at most this many bytes: a 60 s clip at 16 kHz is about 60 of them. */
@@ -98,7 +105,13 @@ function failure(error: grpc.ServiceError, ms: number): ParakeetResult {
   return typeof status === 'string' ? { transcript: '', outcome: 'failed', ms, status } : { transcript: '', outcome: 'failed', ms }
 }
 
-export function createParakeet(target: { address: string; credentials: () => grpc.ChannelCredentials; deadlineMs: number }): ParakeetTranscriber {
+export function createParakeet(target: {
+  address: string
+  credentials: () => grpc.ChannelCredentials
+  /** A call's deadline: this, plus `deadlineMsPerSecond` for each second of its clip. */
+  deadlineMs: number
+  deadlineMsPerSecond: number
+}): ParakeetTranscriber {
   // The client, its credentials included, is made on the first call that sends and reused after: one channel per
   // backend process, and nothing of it made at import, where a throw would stop the voice routes from loading.
   let client: RivaClient | undefined
@@ -118,7 +131,8 @@ export function createParakeet(target: { address: string; credentials: () => grp
         const metadata = new grpc.Metadata()
         metadata.set('function-id', route.functionId)
         metadata.set('authorization', `Bearer ${key}`)
-        const options = { deadline: Date.now() + target.deadlineMs }
+        const seconds = wav.pcm.length / 2 / wav.sampleRate // 2 bytes a sample: 16-bit mono
+        const options = { deadline: Date.now() + target.deadlineMs + Math.round(target.deadlineMsPerSecond * seconds) }
         const config = {
           encoding: 'LINEAR_PCM',
           sample_rate_hertz: wav.sampleRate,
@@ -183,4 +197,5 @@ export const transcribeWithParakeet: ParakeetTranscriber = createParakeet({
   address: PARAKEET_ADDRESS,
   credentials: () => grpc.credentials.createSsl(),
   deadlineMs: PARAKEET_DEADLINE_MS,
+  deadlineMsPerSecond: PARAKEET_DEADLINE_MS_PER_SECOND,
 })
