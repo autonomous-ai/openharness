@@ -25,7 +25,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText } from './dialPlainText.js'
-import { VoiceSegments, realTimer } from './voiceSegments.js'
+import { VoiceSegments, realTimer, type TranscribeOptions, type Transcription } from './voiceSegments.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
@@ -653,8 +653,9 @@ export interface CableHost {
   scrolled(phase: 'down' | 'move' | 'up', dy: number, velocity: number): void
   updateAgent(agentId: string, model?: string, effort?: string): void
   /** PCM is 16-bit mono at `sampleRate`; the daemon owns the credential this needs. `signal` aborts the upload of a
-   *  recording that ended without its words being wanted; a host may ignore it. */
-  transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal): Promise<string>
+   *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
+   *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
+  transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
   /**
@@ -2595,7 +2596,7 @@ export class CableSession {
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
           this.voiceSegments = new VoiceSegments({ rate, lang, timer: realTimer,
-            transcribe: (pcm, signal) => this.host.transcribe(pcm, rate, lang, signal) })
+            transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options) })
         }
         return
       }
@@ -3334,9 +3335,10 @@ export class CableSession {
     }
     logTurn(String(transcript.length))
     if (!current()) return
-    // Speech the gate heard and the transcriber returned nothing for, when it went up raised: sent once more as the dial
-    // recorded it, unraised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). One that went up as it
-    // came is not, as it would be the same request (#5340). Lengths only in the log.
+    // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
+    // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
+    // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered is not, as it
+    // would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry
@@ -4811,13 +4813,14 @@ export class CableSession {
     await this.giveQuestion(agentId, id, open.questions[0].q)
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
-   *  restarted rang before it (cable/notices.ts). */
-  async hold(agentId: string, id: string, questions: unknown): Promise<void> {
+   *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).
+   *  [replaces]: it takes the place of the agent's open pane question, which no close will name. */
+  async hold(agentId: string, id: string, questions: unknown, replaces = false): Promise<void> {
     const open = this.questionInbox.read(agentId)
     // A quiet prompt of Clarify's turn (Diego, 2026-12-01) takes the place of a card with no frame of its own, and that
-    // card's close is dropped from here on: an older round dial kept its screen up. Never a pane question's: a card held
-    // over a stale one closes nothing.
-    const closed = open.ok && open.id !== id && open.id.startsWith(SHOWN_ONLY_PREFIX) && this.shows(agentId, open.id)
+    // card's close is dropped from here on: an older round dial kept its screen up. A pane question's only when the next
+    // replaces it, as every dial kept the first's frame and words: a card held over a stale one closes nothing.
+    const closed = open.ok && open.id !== id && (replaces || open.id.startsWith(SHOWN_ONLY_PREFIX)) && this.shows(agentId, open.id)
     this.questionInbox.set(agentId, id, questions, true)
     if (closed) await this.sendClose(agentId, open.id)
   }

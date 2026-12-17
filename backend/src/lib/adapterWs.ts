@@ -64,6 +64,7 @@ import {
 } from './p2pSignaling.js'
 import { ShortTurnGuard } from './shortTurnGuard.js'
 import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import { createConnectionRoutes } from './terminalRoute.js'
 import { recordRelay } from './relayStats.js'
 
@@ -435,8 +436,8 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
       routes.hop(Buffer.from(raw as Buffer), hop.connId)
       return
     }
-    let env: AdapterFrame
-    try { env = JSON.parse(raw.toString()) as AdapterFrame } catch { return }
+    const env = parseFrame<AdapterFrame>(raw, 'adapter')
+    if (!env) return
     if (env.t === 'ping') {
       role.touch() // refreshes presence and renews the machine claim
       return

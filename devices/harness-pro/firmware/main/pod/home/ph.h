@@ -158,8 +158,10 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
-// logo and name (ph_sb_32, centred in x 130..590, y 24..80, short of k/N), k/N (ph_sb_26, muted, on the name's row ending
-// 16 px before ✕) when total >= 2, ✕ (a raised pill 84 x 56 at 612, 24), the daemon's line at y 100..146 when
+// logo and name (ph_sb_32, y 24..80, centred in the room from x 40 to 16 px short of k/N, or of Dismiss with one page, a
+// long name cut to it; the name row's hit x 40..524), k/N (ph_sb_26, muted, on the name's row ending 16 px before
+// Dismiss) when total >= 2, Dismiss (#5603: a pill 156 x 56 at 540, 24 in Clarify's colours, `Dismiss` in ph_sb_26;
+// its hit the pill), the daemon's line at y 100..146 when
 // needs.line_id is the row's (the letter then from 146, window 372), the letter (the slot's whole text once held, laid out
 // once: its lines 0 -> laid out; else the row's line; nine lines, eight under the line, to y 574, #5498),
 // then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
@@ -169,7 +171,7 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // from x 40, y 270, 92 apart; the picked one as Reply, the rest as Clarify, labels in ph_sb_26 cut to 600 px), the
 // daemon's line centred on y 569, and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice
 // is picked); dimmed as the buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
-// name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, ✕
+// name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
 // (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

@@ -8,6 +8,7 @@ import importlib.util
 import io
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -273,6 +274,13 @@ class CommittedTests(unittest.TestCase):
         self.assertIn("vscode", self.rows)
         lookup(gen.DEST / "app_icons.c", gen.DEST, present=list(self.rows),
                absent=["nope", "", None, "harness", "terminal"] + self.left_out)
+
+    def test_tim_is_drawn_from_its_master(self):
+        # harness.png is one of Tim's icons, which docs/branding/tim/build_icons.py draws for every platform from the one
+        # master, tim-framed.svg (#5611): its --check fails when any of them, here or in the apps, differs.
+        tim = gen.SRC.parents[2] / "docs" / "branding" / "tim" / "build_icons.py"
+        run = subprocess.run([sys.executable, str(tim), "--check"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_max_harness_icon_at_every_size(self):
         # The Max draws Harness's real icon wherever Pets draws the app (104, 72, 44 px, #5353).

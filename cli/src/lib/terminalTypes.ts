@@ -174,6 +174,8 @@ export type TerminalLogicalKey =
   | 'down'
   | 'left'
   | 'right'
+  | 'shift-left'
+  | 'shift-right'
   | 'home'
   | 'end'
   | 'backspace'

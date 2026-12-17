@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DeviceLine } from './deviceLine.js'
 import { VoiceLevel } from './voiceLevel.js'
-import { realTimer, type SegmentTimer, type SegmentTranscriber, VoiceSegments } from './voiceSegments.js'
+import { realTimer, type SegmentTimer, type SegmentTranscriber, type Transcription, VoiceSegments } from './voiceSegments.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -60,14 +60,16 @@ async function streamIn(segments: VoiceSegments, pcm: Buffer, size: number): Pro
   }
 }
 
-interface Call { pcm: Buffer; signal: AbortSignal; resolve(text: string): void; reject(error: unknown): void }
+interface Call { pcm: Buffer; signal: AbortSignal; resolve(text: string, fallback?: boolean): void; reject(error: unknown): void }
 interface Timeout { fire(): void; ms: number }
 
 /** A recording at 16 kHz in English unless told otherwise; its transcriber answers when the test settles `calls[i]`. */
 function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTranscriber } = {}) {
   const calls: Call[] = []
   const transcribe = vi.fn<SegmentTranscriber>(options.transcribe ?? ((pcm, signal) =>
-    new Promise<string>((resolve, reject) => { calls.push({ pcm, signal, resolve, reject }) })))
+    new Promise<Transcription>((resolve, reject) => {
+      calls.push({ pcm, signal, resolve: (text, fallback = false) => resolve({ transcript: text, fallback }), reject })
+    })))
   const timeouts = new Set<Timeout>()
   const timer: SegmentTimer = {
     set: (fire, ms) => {
@@ -88,7 +90,7 @@ function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTran
   return { segments, transcribe, calls, sent, timeouts, fire }
 }
 
-const answering = (...texts: string[]): SegmentTranscriber => async () => texts.shift() ?? ''
+const answering = (...texts: string[]): SegmentTranscriber => async () => ({ transcript: texts.shift() ?? '', fallback: false })
 
 describe('VoiceSegments', () => {
   it('cuts at the quietest 20 ms frame in [55 s, 60 s)', async () => {
@@ -249,7 +251,7 @@ describe('VoiceSegments', () => {
   it('a failure before finish() is retried once, at once; a second stops the recording', async () => {
     const unavailable = new Error(UNAVAILABLE)
     const transcribe = vi.fn<SegmentTranscriber>()
-      .mockRejectedValueOnce(unavailable).mockResolvedValueOnce('one')
+      .mockRejectedValueOnce(unavailable).mockResolvedValueOnce({ transcript: 'one', fallback: false })
       .mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
     const { segments, sent } = setup({ transcribe })
     await streamIn(segments, tone(130, 16_000, 1000), 8_000)
@@ -444,13 +446,13 @@ describe('VoiceSegments', () => {
 
   // #5173: the retry of an empty transcript. Each way it ends is said, so the log tells a miss from a cut.
   describe('again()', () => {
-    /** A quiet voice of 2 s, which goes up raised, transcribed with no words. */
-    async function missed() {
+    /** A quiet voice of 2 s, which goes up raised, transcribed with no words; the answer offers a fallback or not. */
+    async function missed(offered = false) {
       const set = setup()
       const pcm = hum(2, 200)
       set.segments.push(pcm)
       const done = set.segments.finish()
-      set.calls[0]!.resolve('')
+      set.calls[0]!.resolve('', offered)
       await expect(done).resolves.toBe('')
       return { ...set, pcm }
     }
@@ -460,6 +462,7 @@ describe('VoiceSegments', () => {
       expect(calls[0]!.pcm.equals(pcm)).toBe(false)
       const again = segments.again(5_000)!
       expect(calls[1]!.pcm.equals(pcm)).toBe(true)
+      expect(transcribe.mock.calls[1]![2]).toBeUndefined()
       calls[1]!.resolve(' xin chào ')
       await expect(again).resolves.toEqual({ text: 'xin chào', end: 'answered' })
       expect(timeouts.size).toBe(0)
@@ -494,6 +497,44 @@ describe('VoiceSegments', () => {
       expect(loud.segments.level().gain).toBe(0)
       expect(loud.segments.again(5_000)).toBeUndefined()
       expect(loud.transcribe).toHaveBeenCalledTimes(1)
+    })
+
+    // #5574: Deepgram's empty answer goes to the backend's fallback transcriber, a different model, so it is not the same
+    // request again.
+    it('with a fallback offered, sends a recording that went up as it came once more, asking for the fallback', async () => {
+      const loud = setup()
+      const pcm = hum(2, 6000)
+      loud.segments.push(pcm)
+      const done = loud.segments.finish()
+      loud.calls[0]!.resolve('', true)
+      await expect(done).resolves.toBe('')
+      expect(loud.segments.level().gain).toBe(0)
+      const again = loud.segments.again(5_000)!
+      expect(loud.calls[1]!.pcm.equals(pcm)).toBe(true)
+      expect(loud.transcribe.mock.calls[1]![2]).toEqual({ fallback: true })
+      loud.calls[1]!.resolve(' xin chào ')
+      await expect(again).resolves.toEqual({ text: 'xin chào', end: 'answered' })
+      expect(loud.segments.again(5_000)).toBeUndefined()
+      expect(loud.transcribe).toHaveBeenCalledTimes(2)
+    })
+
+    it('with a fallback offered, a raised recording goes once more as the dial sent it, asking for the fallback', async () => {
+      const { segments, calls, transcribe, pcm } = await missed(true)
+      expect(calls[0]!.pcm.equals(pcm)).toBe(false)
+      const again = segments.again(5_000)!
+      expect(calls[1]!.pcm.equals(pcm)).toBe(true)
+      expect(transcribe.mock.calls[1]![2]).toEqual({ fallback: true })
+      calls[1]!.resolve('xin chào')
+      await expect(again).resolves.toEqual({ text: 'xin chào', end: 'answered' })
+      expect(transcribe).toHaveBeenCalledTimes(2)
+    })
+
+    it('with a fallback offered, a recording a segment was cut from is not sent again', async () => {
+      const cut = setup({ transcribe: async () => ({ transcript: '', fallback: true }) })
+      cut.segments.push(tone(61, 16_000, 1000))
+      await cut.segments.finish()
+      expect(cut.segments.again(5_000)).toBeUndefined()
+      expect(cut.sent()).toHaveLength(2)
     })
 
     it('past its time is aborted, has no words and says it timed out; a late answer is ignored', async () => {

@@ -34,6 +34,7 @@ idf_component_register(
         "display/touch_gt911.c"
         "display/touch_health.c"
         "display/touch_edge.c"
+        "display/gt911_config.c"
         "display/pro_frame.c"
         "display/pro_canvas.c"
         "display/terminal.c"

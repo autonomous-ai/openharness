@@ -19,3 +19,18 @@ it('ui counts web and guest web clients, never commanders', () => {
   }
   expect(clientCounts(machineId)).toEqual({ ui: 0, commander: 0, commanderActive: 0 })
 })
+
+// A send-only lane (#5597) is a commander only to send its own requests: no node may count it, or every machine of the
+// account would run a recap and stream its cards to each computer that holds one.
+it('counts no send-only commander, active or not', () => {
+  const machineId = `registry-send-${Date.now()}`
+  const socket = {} as WebSocket
+  addClient({ connId: 'dial', machineId, kind: 'commander', socket, active: true })
+  addClient({ connId: 'lane', machineId, kind: 'commander', socket, sendOnly: true })
+  addClient({ connId: 'lane-active', machineId, kind: 'commander', socket, sendOnly: true, active: true })
+  try {
+    expect(clientCounts(machineId)).toEqual({ ui: 0, commander: 1, commanderActive: 1 })
+  } finally {
+    for (const connId of ['dial', 'lane', 'lane-active']) removeClient(machineId, connId)
+  }
+})

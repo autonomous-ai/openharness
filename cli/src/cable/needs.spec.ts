@@ -720,6 +720,66 @@ describe('a dialog in a pane (#5479)', () => {
   })
 })
 
+// A question Codex queued while it works (#5520): the next of the same agent in the same turn takes its row in place, with
+// the row's id, time and ring kept, so the dial's record of that ring holds and nothing rings again (Decision 3).
+describe('a queued question\'s next in place (#5520)', () => {
+  const FIRST = 'Which database should I use?'
+  const NEXT = 'Ship it today?'
+  const id = (request: string) => `q${createHash('sha256').update(request).digest('hex').slice(0, 8)}`
+  /** A desk whose first dial came long ago. */
+  const plugged = () => {
+    const d = desk()
+    d.state.now = -60_000
+    d.needs.attached(true)
+    d.state.now = 1_000
+    return d
+  }
+
+  it('keeps the row\'s id, time and ring, and takes the next words', () => {
+    const { needs, advance } = plugged()
+    expect(needs.pane('a1', 'qu_1', FIRST, 'question')).toBe('rang')
+    advance(5_000)
+    expect(needs.pane('a1', 'qu_2', NEXT, 'question', { follows: true })).toBe('kept')
+    expect(needs.rows().map(({ id, agentId, text, at, newAt }) => [id, agentId, text, at, newAt]))
+      .toEqual([[id('qu_1'), 'a1', NEXT, CLOCK, 1_000]])
+  })
+
+  it('rings nothing on a dial told of the first', () => {
+    const { needs, advance } = plugged()
+    const { marks } = dial()
+    needs.pane('a1', 'qu_1', FIRST, 'question')
+    expect(marks(needs.rows())).toEqual([`${id('qu_1')} r t`])
+    advance(5_000)
+    needs.pane('a1', 'qu_2', NEXT, 'question', { follows: true })
+    expect(marks(needs.rows())).toEqual([`${id('qu_1')} t`])
+  })
+
+  it('brings back a row the person cleared, quiet', () => {
+    const { needs, advance } = plugged()
+    const { marks } = dial()
+    needs.pane('a1', 'qu_1', FIRST, 'question')
+    marks(needs.rows())
+    expect(needs.ignore(id('qu_1'), 'pane')).toBe(true)
+    expect(marks(needs.rows())).toEqual([])
+    advance(5_000)
+    expect(needs.pane('a1', 'qu_2', NEXT, 'question', { follows: true })).toBe('kept')
+    expect(needs.rows()).toMatchObject([{ id: id('qu_1'), text: NEXT }])
+    expect(marks(needs.rows())).toEqual([id('qu_1')])
+  })
+
+  it('with none held, rings or comes quiet as any question', () => {
+    expect(plugged().needs.pane('a1', 'qu_2', NEXT, 'question', { follows: true })).toBe('rang')
+    expect(desk().needs.pane('a1', 'qu_2', NEXT, 'question', { follows: true })).toBe('quiet')
+  })
+
+  it('the same request again is the same', () => {
+    const { needs } = plugged()
+    needs.pane('a1', 'qu_1', FIRST, 'question')
+    expect(needs.pane('a1', 'qu_1', FIRST, 'question', { follows: true })).toBe('same')
+    expect(needs.rows()).toMatchObject([{ id: id('qu_1'), text: FIRST }])
+  })
+})
+
 // An agent stopped on its usage quota (#5343): one row an agent, kind pane, beside its pane's question, rung under the
 // notify limits.
 describe("a quota stop's row (#5343)", () => {
@@ -890,7 +950,7 @@ describe("the usage-limit menu's row (#5326)", () => {
     return d
   }
   const menu = (d = plugged()) => {
-    d.needs.pane('a1', 'r1', LINE, 'question', MENU)
+    d.needs.pane('a1', 'r1', LINE, 'question', { menu: MENU })
     return { ...d, id: d.needs.rows().find(({ act }) => act === 'm')!.id }
   }
   const STOP = { line: 'Usage limit reached', host: 'harness', rings: () => true }
@@ -975,7 +1035,7 @@ describe("the usage-limit menu's row (#5326)", () => {
     const quota = d.row()
     d.advance(2_000)
     // That stop's need, told already: the devices count no second ring for it.
-    expect(d.needs.pane('a1', 'r1', LINE, 'question', MENU)).toBe('same')
+    expect(d.needs.pane('a1', 'r1', LINE, 'question', { menu: MENU })).toBe('same')
     expect(of(d.needs.rows(), 'm')).toMatchObject({ newAt: quota.newAt, replaces: quota.id })
     expect(of(d.needs.rows(), 'm').id).not.toBe(quota.id)
     // The quota row is as it was, for a dial that does not pick.

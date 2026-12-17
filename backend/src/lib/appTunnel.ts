@@ -183,6 +183,8 @@ export async function tunnelHttp(
         try { res.writeHead(f.status, f.headers as Record<string, string | string[]>) } catch { /* ignore */ }
         break
       case 'app_res_body':
+        // A chunk that is not base64 text drops this frame; the stream goes on with the next.
+        if (f.chunk !== undefined && typeof f.chunk !== 'string') break
         if (f.chunk) {
           const buf = Buffer.from(f.chunk, 'base64')
           responseBytes += buf.length
@@ -330,6 +332,8 @@ export async function tunnelWs(
     if (f.streamId !== streamId) return
     refreshIdle()
     if (f.t === 'app_ws_msg') {
+      // Data that is not base64 text drops this message; the socket goes on with the next.
+      if (typeof f.data !== 'string') return
       const data = Buffer.from(f.data, 'base64')
       outBytes += data.length
       if (MAX_WS_FRAME_BYTES > 0 && data.length > MAX_WS_FRAME_BYTES) { close(1009); return }

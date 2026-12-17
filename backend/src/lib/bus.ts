@@ -570,7 +570,10 @@ export async function resumeVoiceUpload(deviceId: string): Promise<{ meta: Parke
     if (!metaStr) return null
     const pcm = await pub.getBuffer(voiceUploadPcmKey(deviceId))
     if (!pcm) return null
-    return { meta: JSON.parse(metaStr) as ParkedVoiceMeta, pcm }
+    // A parked meta is an object this file wrote: any other stored value is nothing parked.
+    const meta: unknown = JSON.parse(metaStr)
+    if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return null
+    return { meta: meta as ParkedVoiceMeta, pcm }
   } catch (err) { logger.error('[bus] resumeVoiceUpload failed', err, { deviceId }); return null }
 }
 export async function evictVoiceUpload(deviceId: string): Promise<void> {
@@ -776,6 +779,96 @@ export async function clearDevicePresence(deviceId: string, connToken: string): 
   } catch (err) {
     logger.error('[bus] clearDevicePresence failed', err, { deviceId })
     return 'unknown'
+  }
+}
+
+// The dials a harness CLI's device socket says it has (#5597). A key of their own beside the presence key, never in its
+// value, which the compare-and-delete above reads as the connection's token. The value is `${dials}:${connToken}`, so a
+// reconnect's newer socket keeps its count when the old socket closes. Same TTL and refresh as the presence key.
+const deviceDialsKey = (deviceId: string): string => `device:${deviceId}:dials`
+
+export async function setDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.set(deviceDialsKey(deviceId), `${dials}:${connToken}`, 'EX', ttlSec)
+  } catch (err) {
+    logger.error('[bus] setDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** The 15 s refresh: writes only while the key is gone or still holds THIS connection's token. A superseded socket's last
+ *  tick would otherwise overwrite its successor's count, and its close would then delete it until the next tick. */
+export async function refreshDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if not v or string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3]) end return 0",
+      1, deviceDialsKey(deviceId), connToken, `${dials}:${connToken}`, ttlSec,
+    )
+  } catch (err) {
+    logger.error('[bus] refreshDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** Conditional delete: only removes the key while it still holds THIS connection's token. */
+export async function clearDeviceDials(deviceId: string, connToken: string): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if v and string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+      1, deviceDialsKey(deviceId), connToken,
+    )
+  } catch (err) {
+    logger.error('[bus] clearDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** The dials each device's socket says now, in one MGET. A value it cannot parse, or Redis being down, is no entry. */
+export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!deviceIds.length) return out
+  try {
+    const values = await pub.mget(...deviceIds.map(deviceDialsKey))
+    deviceIds.forEach((id, i) => {
+      const dials = /^(\d+):/.exec(values[i] ?? '')?.[1]
+      if (dials !== undefined) out.set(id, Number(dials))
+    })
+  } catch (err) {
+    logger.error('[bus] readDeviceDials failed', err, { count: deviceIds.length })
+  }
+  return out
+}
+
+// A revoked computer opens no send-only lane until it pairs again (#5597, security review), as its device row is gone until
+// then. A lane has no device row for the revoke to delete, so this mark is what refuses it, and the row made again clears
+// it (DeviceService.resolveOrCreateForComputer). The day only bounds the key.
+const deviceRevokedKey = (deviceId: string): string => `device:${deviceId}:revoked`
+const DEVICE_REVOKED_TTL_SEC = 24 * 60 * 60
+
+/** Throws when Redis does not take the mark: the revoke then fails and keeps the device row, for the owner to retry,
+ *  rather than leave the computer's send-only lane let in (#5597, security recheck). */
+export async function markDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.set(deviceRevokedKey(deviceId), '1', 'EX', DEVICE_REVOKED_TTL_SEC)
+  } catch (err) {
+    logger.error('[bus] markDeviceRevoked failed', err, { deviceId })
+    throw err
+  }
+}
+
+export async function clearDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.del(deviceRevokedKey(deviceId))
+  } catch (err) {
+    logger.error('[bus] clearDeviceRevoked failed', err, { deviceId })
+  }
+}
+
+/** Throws when Redis cannot say: a send-only lane is then refused as a dependency down (deviceWs.ts), never let in as
+ *  not revoked (#5597, security recheck). */
+export async function isDeviceRevoked(deviceId: string): Promise<boolean> {
+  try {
+    return (await pub.exists(deviceRevokedKey(deviceId))) === 1
+  } catch (err) {
+    logger.error('[bus] isDeviceRevoked failed', err, { deviceId })
+    throw err
   }
 }
 

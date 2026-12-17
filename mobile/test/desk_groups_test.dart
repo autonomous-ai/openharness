@@ -141,6 +141,22 @@ void main() {
     expect(activeDeskGroup(built, groups, null).name, 'Docker');
   });
 
+  test(
+    "a tab's filter knows each agent's place, in the desk's order",
+    () async {
+      final built = await appWith(['b', 'd', 'a'], ['c']);
+      final desktop = deskTabFilters(built).first;
+      final entries = {
+        for (final entry in agentIndex(built)) entry.agent.id: entry,
+      };
+
+      expect(desktop.placeOf(entries['b']!), 0);
+      expect(desktop.placeOf(entries['d']!), 1);
+      expect(desktop.placeOf(entries['a']!), 2);
+      expect(desktop.placeOf(entries['c']!), isNull);
+    },
+  );
+
   group('a tab nobody named takes what most of its agents share', () {
     Future<AppNotifier> named(List<DeskTab> tabs) async {
       final built = await deskApp(conn, tabs: tabs);

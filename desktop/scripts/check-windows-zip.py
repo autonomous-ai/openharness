@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
 """Check a Windows desktop zip has the install's exact shape (desktop spec §3.3), before anything uploads it.
 
-Usage: check-windows-zip.py <zip> <version> <Tim|Harness>. Exit 0 when it is a complete install for <version> whose
-launcher and icon at the root are <name>.exe and <name>.ico; otherwise one `error:` line and a non-zero exit. Tim's
-updater takes only Tim's; every install from before Tim only Harness's, which the bridge release publishes on the old
-keys (RELEASE.md, "Tim: the bridge release"). Shared by the staging publisher and the release upload
-(publish-desktop-windows-staging.sh, upload-desktop-windows.sh), so both refuse the same zips.
+Usage: check-windows-zip.py <zip> <version>. Exit 0 when it is a complete install for <version> whose launcher and icon
+at the root are Tim.exe and Tim.ico, the only ones Tim's updater takes; otherwise one `error:` line and a non-zero exit.
+Shared by the staging publisher and the release upload (publish-desktop-windows-staging.sh, upload-desktop-windows.sh),
+so both refuse the same zips.
 """
 import stat
 import sys
 import zipfile
 
-if len(sys.argv) != 4:
-    sys.exit("usage: check-windows-zip.py <zip> <version> <Tim|Harness>")
-path, version, app = sys.argv[1:]
-if app not in ("Tim", "Harness"):
-    sys.exit(f"error: the launcher is Tim or Harness, not {app!r}")
-launcher, icon = f"{app}.exe", f"{app}.ico"
+if len(sys.argv) != 3:
+    sys.exit("usage: check-windows-zip.py <zip> <version>")
+path, version = sys.argv[1:]
+launcher, icon = "Tim.exe", "Tim.ico"
 try:
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()

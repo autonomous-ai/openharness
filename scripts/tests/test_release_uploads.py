@@ -697,9 +697,9 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertIn("0.7.51 is older than the published 0.7.52 (cli)", result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.52"}})
 
-    # The Desktop manifest's shape rule (desktop/RELEASE.md, "Tim: the bridge release"), held on the manifest as read
-    # at the write, a race's re-read too: the first tim-* keys come from the bridge, beside the old ones; the old ones
-    # never move once tim-* keys are there.
+    # The Desktop manifest's rule (desktop/RELEASE.md, "Tim: the bridge release"), held on the manifest as read at the
+    # write, a race's re-read too: the desktop-* keys stay frozen at the bridge, and tim-* keys go only where the bridge
+    # put the first ones.
     TIM = {"tim-macos": {"version": "1.5.1"}, "tim-macos-dmg": {"version": "1.5.1"}}
 
     def test_desktop_shape_refuses_tims_keys_on_a_manifest_the_bridge_has_not_reached(self):
@@ -708,42 +708,57 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
             with self.subTest(check=check):
                 result = self.write("keys", self.value("tim.json", self.TIM), "--desktop-shape", check=check)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("the first tim-* keys come from the bridge release", result.stderr)
+                self.assertIn("the bridge release has not reached it", result.stderr)
                 self.assertEqual(self.stored_json(), {"desktop-macos": {"version": "1.5.0"}})
 
-    def test_desktop_shape_refuses_the_old_keys_once_tims_are_live(self):
-        self.seed({"desktop-macos": {"version": "1.5.0"}, "tim-macos": {"version": "1.5.0"}})
-        result = self.write("keys", self.value("old.json", {"desktop-macos": {"version": "1.5.1"}}), "--desktop-shape")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("after the bridge they stay frozen", result.stderr)
-        self.assertEqual(self.stored_json()["desktop-macos"], {"version": "1.5.0"})
-
-    # Only publish-desktop-manifest.py --bridge writes the old keys onto a live manifest. A write with --desktop-shape
-    # puts them only on a document that holds none of them but its own (the bridge's fresh scratch part, or its rerun):
-    # before the bridge, a Harness-shaped package on the live desktop-macos keys would strand every Mac on tim-macos.
-    def test_desktop_shape_puts_the_old_keys_only_on_their_own_part(self):
+    # Nothing writes a desktop-* key again: not onto a live manifest, not onto a fresh document, not as a rerun.
+    def test_desktop_shape_refuses_every_old_key_anywhere(self):
         old = {"desktop-macos": {"version": "1.5.1"}, "desktop-macos-dmg": {"version": "1.5.1"}}
-        for seed in ({"desktop-macos": {"version": "1.5.0"}, "desktop-linux-x64": {"version": "1.5.0"}},
-                     {"desktop-linux-x64": {"version": "1.5.0"}}, {"cli": {"version": "0.7.50"}, "tim-linux-x64": {}}):
-            with self.subTest(seed=seed):
-                self.seed(seed)
-                result = self.write("keys", self.value("old.json", old), "--desktop-shape")
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("only publish-desktop-manifest.py --bridge writes the desktop-* keys", result.stderr)
-                self.assertEqual(self.stored_json(), seed)
-        for seed in ({}, {"desktop-macos": {"version": "1.5.0"}, "desktop-macos-dmg": {"version": "1.5.0"}}):
-            with self.subTest(seed=seed):
-                self.seed(seed)
-                result = self.write("keys", self.value("old.json", old), "--desktop-shape")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.stored_json(), old)
+        # The last seed already holds these very entries: a rerun is refused too, never "already written".
+        for seed in ({}, {"desktop-macos": {"version": "1.5.0"}, "desktop-macos-dmg": {"version": "1.5.0"}},
+                     {"desktop-macos": {"version": "1.5.0"}, "tim-macos": {"version": "1.5.0"}},
+                     {"cli": {"version": "0.7.50"}, "tim-linux-x64": {}}, dict(old, **{"tim-macos": {"version": "1.5.1"}})):
+            for check in (True, False):
+                with self.subTest(seed=seed, check=check):
+                    self.seed(seed)
+                    result = self.write("keys", self.value("old.json", old), "--desktop-shape", check=check)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("the desktop-* keys stay frozen at the bridge release", result.stderr)
+                    self.assertEqual(self.stored_json(), seed)
+        self.seed({"tim-macos": {"version": "1.5.0"}})
+        result = self.write("keys", self.value("mixed.json", dict(self.TIM, **{"desktop-linux-x64": {"version": "1.5.1"}})),
+                            "--desktop-shape")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.stored_json(), {"tim-macos": {"version": "1.5.0"}})
+
+    # The live Desktop manifest refuses the old keys with or without --desktop-shape: no flag turns the rule off.
+    def test_the_live_desktop_manifest_refuses_every_old_key_without_the_flag(self):
+        self.MANIFEST = "harness/desktop/metadata.json"
+        self.URI = f"gs://fixture-bucket/{self.MANIFEST}"
+        live = {"desktop-macos": {"version": "1.4.77"}, "tim-macos": {"version": "1.4.78"}}
+        old = {"desktop-macos": {"version": "1.4.79"}}
+        for change, again in ((("keys", self.value("old.json", old)), False),
+                              (("fields", "desktop-macos", self.value("fields.json", {"version": "1.4.79"})), False),
+                              (("keys", self.value("same.json", {"desktop-macos": live["desktop-macos"]})), True)):
+            for check in (True, False):
+                with self.subTest(change=change[0], again=again, check=check):
+                    self.seed(live)
+                    result = self.write(*change, check=check)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("the desktop-* keys stay frozen at the bridge release", result.stderr)
+                    self.assertEqual(self.stored_json(), live)
+        # Tim's keys still go there without the flag.
+        self.seed(live)
+        result = self.write("keys", self.value("tim.json", self.TIM))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), dict(live, **self.TIM))
 
     def test_desktop_shape_holds_on_a_race_re_read(self):
         result = self.write("keys", self.value("tim.json", self.TIM), "--desktop-shape",
                             STORE_RACE="1", STORE_RACE_KEY="desktop-macos", STORE_RACE_VALUE='{"version": "1.5.0"}')
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("reading it again, try 2 of 3", result.stdout)
-        self.assertIn("the first tim-* keys come from the bridge release", result.stderr)
+        self.assertIn("the bridge release has not reached it", result.stderr)
         self.assertEqual(self.stored_json(), {"desktop-macos": {"version": "1.5.0"}})
 
     def test_desktop_shape_lets_tims_keys_onto_an_empty_or_bridged_manifest(self):

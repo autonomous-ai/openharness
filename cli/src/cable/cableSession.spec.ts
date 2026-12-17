@@ -20,6 +20,7 @@ import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import { quotaLine } from './quotaStop.js'
+import type { Transcription } from './voiceSegments.js'
 import type { MenuOpt } from './limitMenu.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
@@ -149,6 +150,9 @@ function stillClock() {
   onTestFinished(() => { vi.useRealTimers() })
 }
 
+/** The host's answer: the words, and whether the backend offers a fallback for an empty one (#5574). */
+const transcription = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
+
 function makeHost(over: Partial<CableHost> = {}) {
   const host: CableHost = {
     localMachine: () => ({ id: 'mac-local', name: 'MacBook Pro' }),
@@ -174,7 +178,7 @@ function makeHost(over: Partial<CableHost> = {}) {
     updateAgent: vi.fn(),
     listModels: async () => ['runtime-v1:s1:claude:opus@high', 'runtime-v1:s1:claude:sonnet@low'],
     recentSummaries: async () => [],
-    transcribe: async () => 'fix the login screen',
+    transcribe: async () => transcription('fix the login screen'),
     route: async () => ({ agentId: 'a1', confidence: 0.9, reason: 'name matched' }),
     log: () => {},
     ...over,
@@ -704,7 +708,7 @@ describe('cable session', () => {
       ? { ok: true, selectionId: 'pick-1', revision: 4, rows: 2, extending: true,
           excerpt: 'source output', text: '  source line\nsecond line' }
       : { ok: false, error: 'Closed' })
-    const host = makeHost({ selectPassage, transcribe: vi.fn(async () => 'Compare this with your plan.'), route: vi.fn(),
+    const host = makeHost({ selectPassage, transcribe: vi.fn(async () => transcription('Compare this with your plan.')), route: vi.fn(),
       appFocus: () => ({ machineId: 'mac-local', agentId: 'a1' }) })
     const { session, port } = await connect(host)
     try {
@@ -756,7 +760,7 @@ describe('cable session', () => {
       selectPassage: async command => command.op === 'pin'
         ? { ok: true, selectionId: 'p', revision: 2, rows: 1, extending: false, excerpt: 'source', text: 'source' }
         : { ok: false, error: 'Closed' },
-      transcribe: vi.fn(() => new Promise<string>(resolve => { finish = resolve })),
+      transcribe: vi.fn(() => new Promise<Transcription>(resolve => { finish = (text) => resolve(transcription(text)) })),
     })
     const { session, port } = await connect(host)
     try {
@@ -885,7 +889,7 @@ describe('cable session', () => {
       ? { ok: true, selectionId: 'selection-1', revision: 4, rows: 2, extending: true,
           excerpt: 'quoted output', text: '  first line\nsecond line' }
       : { ok: false, error: 'Selection closed.' })
-    const host = makeHost({ selectPassage, transcribe: vi.fn(async () => 'Explain this.'),
+    const host = makeHost({ selectPassage, transcribe: vi.fn(async () => transcription('Explain this.')),
       appFocus: () => ({ machineId: 'mac-local', agentId: 'a1' }) })
     const { session, port } = await connect(host)
     try {
@@ -904,7 +908,7 @@ describe('cable session', () => {
 
   it('refuses quoted voice when the selected text changed, without submitting bare words', async () => {
     const host = makeHost({ selectPassage: vi.fn(async () => ({ ok: false as const, error: 'That text changed. Choose it again.' })),
-      transcribe: vi.fn(async () => 'explain this') })
+      transcribe: vi.fn(async () => transcription('explain this')) })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -923,7 +927,7 @@ describe('cable session', () => {
     let pin!: (result: import('./windowSelection.js').SelectionResult) => void
     const host = makeHost({ selectPassage: command => command.op === 'pin'
       ? new Promise(resolve => { pin = resolve }) : Promise.resolve({ ok: false, error: 'Closed' }),
-      transcribe: vi.fn(async () => 'explain') })
+      transcribe: vi.fn(async () => transcription('explain')) })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -2318,7 +2322,7 @@ describe('cable session', () => {
       ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2,
     }))
     const route = vi.fn(), routeInWindow = vi.fn()
-    const host = makeHost({ form, route, routeInWindow, transcribe: async () => 'Codex.' })
+    const host = makeHost({ form, route, routeInWindow, transcribe: async () => transcription('Codex.') })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'voice.begin', formId: 'form-one', formRevision: 2, uploadId: 'speech' })
@@ -2349,7 +2353,7 @@ describe('cable session', () => {
 
   it('discard during transcription releases its field and ignores the late words', async () => {
     let complete!: (s: string) => void
-    const transcribe = vi.fn(() => new Promise<string>(resolve => { complete = resolve }))
+    const transcribe = vi.fn(() => new Promise<Transcription>(resolve => { complete = (text) => resolve(transcription(text)) }))
     const form = vi.fn(async (c: import('./windowForm.js').FormCommand) => ({ ok: true, active: true, canQuery: true, queryId: c.queryId }))
     const host = makeHost({ form, transcribe })
     const { session, port } = await connect(host)
@@ -2394,7 +2398,7 @@ describe('cable session', () => {
 
   it('does not route or submit a recording discarded during transcription', async () => {
     let complete!: (text: string) => void
-    const transcribe = vi.fn(() => new Promise<string>((resolve) => { complete = resolve }))
+    const transcribe = vi.fn(() => new Promise<Transcription>((resolve) => { complete = (text) => resolve(transcription(text)) }))
     const routeInWindow = vi.fn()
     const host = makeHost({ transcribe, routeInWindow })
     const { session, port } = await connect(host)
@@ -2554,7 +2558,7 @@ describe('cable session', () => {
   it('pins ordinary dictation to the pane focused when recording begins, even if the dial is stale', async () => {
     let focused = 'a2'
     let finish!: (text: string) => void
-    const transcribe = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
+    const transcribe = vi.fn(() => new Promise<Transcription>(resolve => { finish = (text) => resolve(transcription(text)) }))
     const host = makeHost({
       appFocus: () => ({ machineId: 'mac-local', agentId: focused }),
       transcribe,
@@ -2593,7 +2597,7 @@ describe('cable session', () => {
     // transcriber answers with an empty string.
     let sawRate = 0
     const host = makeHost({
-      transcribe: async (_pcm, rate) => { sawRate = rate; return 'xin chào' },
+      transcribe: async (_pcm, rate) => { sawRate = rate; return transcription('xin chào') },
     })
     const { session, port } = await connect(host)
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -2618,7 +2622,7 @@ describe('cable session', () => {
       const host = makeHost({
         appFocus: () => ({ machineId: 'mac-local', agentId: focused }),
         knows: (id) => id !== HIDDEN,
-        transcribe: async (pcm, rate, lang) => { calls.push({ pcm, rate, lang }); return 'what is on my plate' },
+        transcribe: async (pcm, rate, lang) => { calls.push({ pcm, rate, lang }); return transcription('what is on my plate') },
         route: vi.fn(),
       })
       const { session, port } = await connect(host)
@@ -2698,7 +2702,7 @@ describe('cable session', () => {
   it('logs one line per voice turn: agent, command, language, rate, level, the gate, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
     const lines: string[] = []
     let answer = 'fix the login screen'
-    const host = makeHost({ log: (line) => lines.push(line), transcribe: async () => answer })
+    const host = makeHost({ log: (line) => lines.push(line), transcribe: async () => transcription(answer) })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -2728,7 +2732,7 @@ describe('cable session', () => {
 
   it('sends no recording under a second the gate heard no speech in, and answers it as an empty transcript', async () => {
     const lines: string[] = []
-    const transcribe = vi.fn(async () => 'thank you')
+    const transcribe = vi.fn(async () => transcription('thank you'))
     const voiceEnded = vi.fn()
     const host = makeHost({ log: (line) => lines.push(line), transcribe, voiceEnded })
     const { session, port } = await connect(host)
@@ -2773,12 +2777,22 @@ describe('cable session', () => {
       for (let i = 0; i < 24_000; i++) pcm.writeInt16LE((i < 8_000 ? 100 : 1000) * (i % 2 ? -1 : 1), i * 2)
       return pcm
     }
-    /** One recording to a1, answered in turn by `answers` (then nothing): what the dial was told, and what the
-     *  transcriber was handed. */
-    async function speak(answers: string[], pcm = quietVoice()) {
+    /** 1.5 s of a voice loud enough (±3000) that #4606 leaves it as it came. */
+    const loudVoice = () => {
+      const pcm = Buffer.alloc(48_000)
+      for (let i = 0; i < 24_000; i++) pcm.writeInt16LE(3000 * (i % 2 ? -1 : 1), i * 2)
+      return pcm
+    }
+    /** One recording to a1, answered in turn by `answers` (then nothing), each offering a fallback when `offered`: what
+     *  the dial was told, what the transcriber was handed, and what it was asked. */
+    async function speak(answers: string[], pcm = quietVoice(), offered = false) {
       const lines: string[] = []
       const handed: Buffer[] = []
-      const transcribe = vi.fn(async (audio: Buffer) => { handed.push(Buffer.from(audio)); return answers.shift() ?? '' })
+      const asked: unknown[] = []
+      const transcribe = vi.fn(async (audio: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: unknown) => {
+        handed.push(Buffer.from(audio)); asked.push(options)
+        return transcription(answers.shift() ?? '', offered)
+      })
       const host = makeHost({ log: (line) => lines.push(line), transcribe })
       const { session, port } = await connect(host)
       onTestFinished(() => session.stop())
@@ -2789,17 +2803,45 @@ describe('cable session', () => {
       port.say({ t: 'voice.end', uploadId: 'reply' })
       await vi.waitFor(() => expect(port.sent.some((m) => m.uploadId === 'reply')).toBe(true))
       for (let i = 0; i < 5; i++) await settle()
-      return { told: port.sent.filter((m) => m.uploadId === 'reply'), host, pcm, handed, lines, transcribe }
+      return { told: port.sent.filter((m) => m.uploadId === 'reply'), host, pcm, handed, asked, lines, transcribe }
     }
 
     it('is transcribed once more, and the words it gives go to the agent once', async () => {
-      const { told, host, transcribe, lines } = await speak(['', 'xin chào'])
+      const { told, host, transcribe, asked, lines } = await speak(['', 'xin chào'])
       expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
       expect(host.sendTurn).toHaveBeenCalledTimes(1)
       expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào', undefined, TELL)
       expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(asked[1]).toBeUndefined()
       expect(lines).toContain('cable: voice retry · transcript=8')
       expect(lines.join('\n')).not.toContain('xin')
+    })
+
+    // #5574: Deepgram gave Diego's Vietnamese nothing; the backend's answer says a fallback serves the language.
+    it('with a fallback offered, a recording that went up as it came is transcribed once more by the fallback, and its words go to the agent', async () => {
+      const { told, host, transcribe, handed, asked, pcm, lines } = await speak(['', 'xin chào'], loudVoice(), true)
+      expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
+      expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(asked[1]).toEqual({ fallback: true })
+      expect(handed[1]!.equals(pcm)).toBe(true)
+      expect(host.sendTurn).toHaveBeenCalledTimes(1)
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào', undefined, TELL)
+      expect(lines).toContain('cable: voice retry · transcript=8')
+      expect(lines.join('\n')).not.toContain('xin')
+    })
+
+    it('with a fallback offered, a raised recording asks for it, sent unraised', async () => {
+      const { handed, asked, pcm } = await speak(['', 'xin chào'], quietVoice(), true)
+      expect(handed[0]!.equals(pcm)).toBe(false)
+      expect(handed[1]!.equals(pcm)).toBe(true)
+      expect(asked[1]).toEqual({ fallback: true })
+    })
+
+    it('with a fallback offered, a recording the gate heard nothing in is not sent again', async () => {
+      const { told, transcribe, lines } = await speak(['', 'xin chào'], Buffer.alloc(38_400), true)
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledOnce()
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
     })
 
     it('says "Didn\'t catch that" once when the second has no words either', async () => {
@@ -2820,10 +2862,7 @@ describe('cable session', () => {
 
     // #5340: the same bytes with the same settings gave the same nothing, 1.1 s later.
     it('is not transcribed again when it went up as the dial recorded it', async () => {
-      // 1.5 s of a voice loud enough (±3000) that #4606 leaves it as it came.
-      const loudVoice = Buffer.alloc(48_000)
-      for (let i = 0; i < 24_000; i++) loudVoice.writeInt16LE(3000 * (i % 2 ? -1 : 1), i * 2)
-      const { told, transcribe, lines } = await speak(['', 'xin chào'], loudVoice)
+      const { told, transcribe, lines } = await speak(['', 'xin chào'], loudVoice())
       expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
       expect(transcribe).toHaveBeenCalledTimes(1)
       expect(lines.find((l) => l.startsWith('cable: voice turn'))).toContain(' heard=1 ')
@@ -2842,7 +2881,7 @@ describe('cable session', () => {
       const lines: string[] = []
       const calls: Array<{ signal?: AbortSignal; answer(text: string): void }> = []
       const transcribe = vi.fn((_audio: Buffer, _rate: number, _lang: string, signal?: AbortSignal) =>
-        new Promise<string>((resolve) => { calls.push({ signal, answer: resolve }) }))
+        new Promise<Transcription>((resolve) => { calls.push({ signal, answer: (text) => resolve(transcription(text)) }) }))
       const host = makeHost({ log: (line) => lines.push(line), transcribe })
       const { session, port } = await connect(host)
       onTestFinished(() => session.stop())
@@ -2941,7 +2980,7 @@ describe('cable session', () => {
     const lines: string[] = []
     const host = makeHost({
       log: (line) => lines.push(line),
-      transcribe: async () => 'SECRET-TRANSCRIPT fix the login bug',
+      transcribe: async () => transcription('SECRET-TRANSCRIPT fix the login bug'),
       route: async () => ({ agentId: 'a1', confidence: 0.87, reason: 'SECRET-REASON the user wants the login bug fixed' }),
     })
     const { session, port } = await connect(host)
@@ -4048,7 +4087,7 @@ describe('speak an answer, then review', () => {
   const qs = [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }]
   async function prepare(over: Partial<CableHost> = {}) {
     const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
-    const host = makeHost({ answerReviewed, canSpeakQuestion: () => true, transcribe: async () => 'Only the parser, please.', ...over })
+    const host = makeHost({ answerReviewed, canSpeakQuestion: () => true, transcribe: async () => transcription('Only the parser, please.'), ...over })
     const c = await connect(host)
     c.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
     await c.session.question('a1', 'q-speak', qs)
@@ -4075,7 +4114,7 @@ describe('speak an answer, then review', () => {
   })
   it.each(['discard', 'close', 'replace', 'disconnect'] as const)('drops a late transcript after %s', async reason => {
     let resolve!: (s: string) => void
-    const transcribe = vi.fn(() => new Promise<string>(r => { resolve = r }))
+    const transcribe = vi.fn(() => new Promise<Transcription>(r => { resolve = (text) => r(transcription(text)) }))
     const { session, port, host, token, answerReviewed } = await prepare({ transcribe })
     try {
       port.say({ t: 'voice.begin', agentId: 'a1', questionToken: token, questionIndex: 0, uploadId: 'speech-q' })
@@ -4093,7 +4132,7 @@ describe('speak an answer, then review', () => {
   })
   it.each([{ questionIndex: 0 }, { questionToken: 'wrong', questionIndex: 0 },
     { questionToken: 'bad', questionIndex: -1 }, { questionToken: null }])('never routes malformed question voice: %j', async metadata => {
-    const transcribe = vi.fn(async () => 'wrong'), route = vi.fn()
+    const transcribe = vi.fn(async () => transcription('wrong')), route = vi.fn()
     const { session, port, host, answerReviewed } = await prepare({ transcribe, route })
     try {
       port.say({ t: 'voice.begin', agentId: 'a1', ...metadata, uploadId: 'speech-q' })
@@ -4129,7 +4168,7 @@ describe('task voice draft over the cable', () => {
     return port.sent.find(m=>m.requestId===requestId)!
   }
   it('reviews, replaces a section, appends, undoes, and sends once to the original recipient', async () => {
-    const transcribe=vi.fn().mockResolvedValueOnce('First idea.').mockResolvedValueOnce('Better idea.').mockResolvedValueOnce('Keep the tests.')
+    const transcribe=vi.fn().mockResolvedValueOnce(transcription('First idea.')).mockResolvedValueOnce(transcription('Better idea.')).mockResolvedValueOnce(transcription('Keep the tests.'))
     const host=makeHost({transcribe}), {session,port}=await connect(host)
     try {
       let p=await recorded(port,{agentId:'a2'})
@@ -4148,7 +4187,7 @@ describe('task voice draft over the cable', () => {
   })
   it('keeps selected text frozen through re-speaking and sending', async () => {
     const selectPassage=vi.fn<NonNullable<CableHost['selectPassage']>>(async () => ({ok:true,selectionId:'sel',revision:2,text:'const answer = 42;',excerpt:'const answer = 42;',rows:1,extending:false}))
-    const transcribe=vi.fn().mockResolvedValueOnce('Explain.').mockResolvedValueOnce('Simplify this.')
+    const transcribe=vi.fn().mockResolvedValueOnce(transcription('Explain.')).mockResolvedValueOnce(transcription('Simplify this.'))
     const host=makeHost({selectPassage,transcribe}), {session,port}=await connect(host)
     try {
       let p=await recorded(port,{agentId:'a2',selectionId:'sel',selectionRevision:2})
@@ -4172,7 +4211,7 @@ describe('task voice draft over the cable', () => {
   it.each([{draftId:'missing',draftRevision:1,draftOp:'replace'}, {draftId:null},
     {draftId:'id',draftRevision:1,draftOp:'append',agentId:'a2'},
     {draftId:'id',draftRevision:1,draftOp:'replace',formId:'form'}])('never routes malformed draft speech %j', async fields => {
-    const host=makeHost({transcribe:vi.fn(async()=> 'No fallback')}), {session,port}=await connect(host)
+    const host=makeHost({transcribe:vi.fn(async()=> transcription('No fallback'))}), {session,port}=await connect(host)
     try {
       expect((await recorded(port,fields,false)).t).toBe('voice.error')
       expect(host.sendTurn).not.toHaveBeenCalled(); expect(host.transcribe).not.toHaveBeenCalled()
@@ -4198,7 +4237,7 @@ describe('task voice draft over the cable', () => {
   })
   it('does not apply late transcription after the draft was discarded', async () => {
     let resolve!:(v:string)=>void
-    const transcribe=vi.fn().mockResolvedValueOnce('Keep me.').mockImplementationOnce(()=>new Promise<string>(r=>{resolve=r}))
+    const transcribe=vi.fn().mockResolvedValueOnce(transcription('Keep me.')).mockImplementationOnce(()=>new Promise<Transcription>(r=>{resolve=(text)=>r(transcription(text))}))
     const host=makeHost({transcribe}),{session,port}=await connect(host)
     try {
       const p=await recorded(port,{agentId:'a1'})
@@ -4229,7 +4268,7 @@ describe('task voice draft over the cable', () => {
     } finally {await session.stop()}
   })
   it('preserves the draft when cancelling an edit whose reply already arrived', async () => {
-    const host=makeHost({transcribe:vi.fn().mockResolvedValueOnce('Original.').mockResolvedValueOnce('Edited.')}),{session,port}=await connect(host)
+    const host=makeHost({transcribe:vi.fn().mockResolvedValueOnce(transcription('Original.')).mockResolvedValueOnce(transcription('Edited.'))}),{session,port}=await connect(host)
     try {
       let p=await recorded(port,{agentId:'a1'})
       p=await recorded(port,{draftId:p.id,draftRevision:p.revision,draftOp:'replace'},false)
@@ -4461,7 +4500,7 @@ describe('plain voice that reached an agent', () => {
       { agentId: 'a2', searchId: 'sel', searchRevision: 2 }],
     ['Cancelled in the window', 'voice.error', { routeInWindow: async () => ({ t: 'cancelled' }) }, {}],
     ['a window still picking', 'voice.error', { routeInWindow: async () => ({ t: 'abandoned' }) }, {}],
-    ['nothing heard', 'voice.error', { transcribe: async () => '' }, { agentId: 'a1' }],
+    ['nothing heard', 'voice.error', { transcribe: async () => transcription('') }, { agentId: 'a1' }],
   ])('%s closes nothing', async (_, answer, over, begin) => {
     const { spoke, said } = await talk(over)
     expect((await said(begin)).t).toBe(answer)
@@ -4657,7 +4696,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         return { ok: true, agentId: PIN.agentId }
       }),
       bringAgent: vi.fn<NonNullable<CableHost['bringAgent']>>(async () => true),
-      transcribe: vi.fn(async () => WORDS), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
+      transcribe: vi.fn(async () => transcription(WORDS)), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
       appFocus: vi.fn((): { machineId: string; agentId: string } | undefined => ({ machineId: 'mac-local', agentId: 'a2' })),
     }
     const host = makeHost({ needRows: () => state.rows, log: (line) => { lines.push(line) }, ...told, ...over })
@@ -4780,7 +4819,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
 
     it.each([['empty', ''], ['blank', ' \n ']])('that are %s are not sent', async (_, words) => {
       const { host, sendReply, spoke, voiceEnded, transcribe } = desk()
-      transcribe.mockResolvedValue(words)
+      transcribe.mockResolvedValue(transcription(words))
       const { said, rows } = await dial(host)
       expect(await said()).toEqual(error('reply-1', "Didn't catch that"))
       for (const call of [sendReply, spoke, host.sendTurn]) expect(call).not.toHaveBeenCalled()
@@ -4832,7 +4871,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         voiceRefusal: () => 'For voice, run: harness device claude enable', lastingRefusal: () => lasting }]))
       host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1'], panes: 1 }], tiles: [] })
       vi.spyOn(host, 'appFocus')
-      const transcribe = vi.spyOn(host, 'transcribe').mockResolvedValue(WORDS)
+      const transcribe = vi.spyOn(host, 'transcribe').mockResolvedValue(transcription(WORDS))
       onTestFinished(() => { vi.restoreAllMocks() })
       const { said } = await dial(host)
       const told = await said()
@@ -5033,7 +5072,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     ])('is not made of a recording %s while it was transcribed', async (_, end) => {
       const words = held<string>()
       const { host, transcribe, sendReply, voiceEnded, spoke } = desk()
-      transcribe.mockReturnValueOnce(words.value)
+      transcribe.mockReturnValueOnce(words.value.then(transcription))
       const { port, said, rows } = await dial(host)
       await said()
       expect(transcribe).toHaveBeenCalledTimes(1)
@@ -5083,7 +5122,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { host, sendReply, transcribe } = desk()
       const { said, draft } = await dial(host)
       const [page] = await said(PRESS, { review: true })
-      transcribe.mockResolvedValue('Keep the tests.')
+      transcribe.mockResolvedValue(transcription('Keep the tests.'))
       const [edited] = await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
       await draft(edited, 'send')
       expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`, TELL]])
@@ -5746,7 +5785,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         voiceRefusal: (id) => (id === 'o2' ? 'Restart Claude Code for voice.' : undefined),
         canSpeakQuestion: () => true, needRows: () => [],
         listAgents: async () => [...AGENTS, { id: 'o3', name: 'Orca agent', engine: 'claude' }],
-        transcribe: async () => { told.push('transcribe'); return words },
+        transcribe: async () => { told.push('transcribe'); return transcription(words) },
         route: async (text) => { heard('route', text); return { agentId: 'a1', confidence: 0.9, reason: 'name matched' } },
         routeInWindow: async (text) => { heard('routeInWindow', text); return routed },
         form: async (c) => { heard('form', c.op); return { ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2 } },
@@ -5972,7 +6011,7 @@ describe('spoken output search purpose', () => {
       ...read, revision: 4, query: c.query, match: matches ? 1 : 0, matches, rows: matches ? 1 : 0, excerpt: matches ? 'ERROR [x]' : '',
     })
     const route = vi.fn(), routeInWindow = vi.fn()
-    const host = makeHost({ selectPassage, route, routeInWindow, transcribe: async () => 'error [x].' })
+    const host = makeHost({ selectPassage, route, routeInWindow, transcribe: async () => transcription('error [x].') })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'voice.begin', uploadId: 'search-voice', ...metadata })
@@ -6002,7 +6041,7 @@ describe('spoken output search purpose', () => {
     })
   it('discard during transcription cancels only the original cursor', async () => {
     let finish!: (s:string)=>void
-    const transcribe=vi.fn(()=>new Promise<string>(r=>{finish=r}))
+    const transcribe=vi.fn(()=>new Promise<Transcription>(r=>{finish=(text)=>r(transcription(text))}))
     const selectPassage=vi.fn<NonNullable<CableHost['selectPassage']>>(async()=>read)
     const host=makeHost({selectPassage,transcribe}), {session,port}=await connect(host)
     try {
@@ -8391,7 +8430,7 @@ describe('hello capabilities', () => {
     // The card's Again, after "Didn't catch that", is drawn only once that error arrives.
     it('sends a Reply\'s "Didn\'t catch that" again', async () => {
       const { answer, resync } = await answered(
-        { transcribe: async () => '', replyPin: () => ({ ok: true, pin: PIN, name: 'Fix login screen' }) },
+        { transcribe: async () => transcription(''), replyPin: () => ({ ok: true, pin: PIN, name: 'Fix login screen' }) },
         { agentId: 'a1', replyId: PIN.id })
       expect(answer).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'v1' })
       expect(await resync()).toEqual([answer])
@@ -9703,6 +9742,18 @@ describe("a held question that takes another's place", () => {
     await session.hold('a1', `${SHOWN_ONLY_PREFIX}w2`, prompt)
     await session.replaceNotifications(row('Run the tests?'))
     expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?')])
+  })
+
+  // A question an agent queued while it works, whose next takes its place in the same turn (#5520): the first's frame
+  // goes, as its own close never comes, and the next is read when its row is opened.
+  it.each([...OLD, ['a dial that says needs', NEEDS] as [string, Record<string, unknown>]])('closes the queued question its next replaces on %s', async (_, hello) => {
+    const { session, port } = await greeted(hello)
+    await session.question('a1', 'qu_1', pane)
+    expect(ofType(port, 'question')).toMatchObject([{ id: 'qu_1' }])
+    clear(port)
+    await session.hold('a1', 'qu_2', [{ key: 'ship', q: 'Ship it today?', options: ['Yes', 'No'] }], true)
+    expect(frames(port)).toEqual([closing('qu_1')])
+    await opens(port, 'qu_2')
   })
 
   describe('closes nothing', () => {
@@ -13892,7 +13943,7 @@ describe('the app filter', () => {
   })
 
   it("dictation on an app's ring goes to the agent on the dial's face", async () => {
-    const { host, state } = appHost({ transcribe: async () => 'run the tests' })
+    const { host, state } = appHost({ transcribe: async () => transcription('run the tests') })
     state.window = state.appView = true
     state.focus = { machineId: 'mac-local', agentId: 'a2' }
     state.rings.ghostty[1] = row('g2', 'ghostty', 'sv')
@@ -13906,7 +13957,7 @@ describe('the app filter', () => {
   })
 
   it("dictation to an agent there that takes no voice is refused in its app's name, and nothing goes to the window's agent", async () => {
-    const transcribe = vi.fn(async () => 'run the tests')
+    const transcribe = vi.fn(async () => transcription('run the tests'))
     const { host, state } = appHost({ transcribe })
     state.window = state.appView = true
     state.focus = { machineId: 'mac-local', agentId: 'a2' }
@@ -14629,7 +14680,7 @@ describe('what the dial cannot do for an agent', () => {
   // A permission prompt waiting in Orca, which the dial is shown as a question (services/devices.ts): its app answers it.
   it('a question the dial only shows: no answer, reviewed answer or spoken word for it reaches the host, and none is sent', async () => {
     const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
-    const transcribe = vi.fn(async () => 'allow it')
+    const transcribe = vi.fn(async () => transcription('allow it'))
     const host = caps({ answerReviewed, transcribe, canSpeakQuestion: () => true })
     const { session, port } = await greeted(host)
     try {
@@ -14681,7 +14732,7 @@ describe('what the dial cannot do for an agent', () => {
   })
 
   it('no transcription request is made for it', async () => {
-    const transcribe = vi.fn(async () => 'fix the login screen')
+    const transcribe = vi.fn(async () => transcription('fix the login screen'))
     const route = vi.fn()
     const host = caps({ transcribe, route })
     const { session, port } = await greeted(host)
@@ -14697,7 +14748,7 @@ describe('what the dial cannot do for an agent', () => {
 
   // U10: Cursor's own agent takes no words; its host says why in its own sentence instead of "comes in an update".
   it('voice to an agent whose host has a sentence of its own answers that sentence on voice.end, with no transcription', async () => {
-    const transcribe = vi.fn(async () => 'fix the login screen')
+    const transcribe = vi.fn(async () => transcription('fix the login screen'))
     const host = caps({ transcribe,
       voiceRefusal: (id) => (id === 'a1' ? "Voice can't reach Cursor's agent. Type in Cursor." : undefined) })
     const { session, port } = await greeted(host)
@@ -14712,7 +14763,7 @@ describe('what the dial cannot do for an agent', () => {
 
   // A Claude Code session with `v` whose plugin or mod is not there yet: its host's sentence stops the words at the start.
   it("dictation to an agent with voice whose host refuses it is refused in the host's words", async () => {
-    const transcribe = vi.fn(async () => 'run the tests')
+    const transcribe = vi.fn(async () => transcription('run the tests'))
     const host = caps({ transcribe, voiceRefusal: (id) => (id === 'a2' ? 'Restart Claude Code for voice.' : undefined) })
     const { session, port } = await greeted(host)
     try {
@@ -14726,7 +14777,7 @@ describe('what the dial cannot do for an agent', () => {
   })
 
   it('a question voice at such an agent is not refused', async () => {
-    const transcribe = vi.fn(async () => 'Only the parser, please.')
+    const transcribe = vi.fn(async () => transcription('Only the parser, please.'))
     const host = caps({ transcribe, canSpeakQuestion: () => true,
       voiceRefusal: (id) => (id === 'a2' ? 'Restart Claude Code for voice.' : undefined) })
     const { session, port } = await greeted(host)
@@ -14787,7 +14838,7 @@ describe('what the dial cannot do for an agent', () => {
       state: 'idle', lastActivityAt: 0, lastAnswer: 'the secret last answer', unseenDone: false }
     host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [outside],
       capabilities: () => ({ status: true, voice: true, focus: true, answer: false }) }]))
-    vi.spyOn(host, 'transcribe').mockResolvedValue('fix the login screen')
+    vi.spyOn(host, 'transcribe').mockResolvedValue(transcription('fix the login screen'))
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -14824,7 +14875,7 @@ describe('what the dial cannot do for an agent', () => {
       state: 'idle', lastActivityAt: 0, unseenDone: false }
     host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => listed ? [outside] : [],
       capabilities: () => ({ status: true, voice: true, focus: true, answer: false }) }]))
-    vi.spyOn(host, 'transcribe').mockResolvedValue('fix the login screen')
+    vi.spyOn(host, 'transcribe').mockResolvedValue(transcription('fix the login screen'))
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -15395,7 +15446,7 @@ describe("a resting Claude app row's words (docs/plans/2026-11-21-dial-claude-ap
       log: () => {},
     })
     host.setRegistry(new HostRegistry([host.harness, source]))
-    vi.spyOn(host, 'transcribe').mockResolvedValue('run the build')
+    vi.spyOn(host, 'transcribe').mockResolvedValue(transcription('run the build'))
     const listed = new Promise<void>((resolve) => { source.onChange(resolve) })
     source.start()
     await listed
@@ -15507,7 +15558,7 @@ describe("a resting ChatGPT row's words (docs/plans/2026-11-23-dial-chatgpt-voic
       log: () => {},
     })
     host.setRegistry(new HostRegistry([host.harness, source]))
-    vi.spyOn(host, 'transcribe').mockResolvedValue('run the build')
+    vi.spyOn(host, 'transcribe').mockResolvedValue(transcription('run the build'))
     const listed = new Promise<void>((resolve) => { source.onChange(resolve) })
     source.start()
     await listed
@@ -16005,7 +16056,7 @@ describe('a long recording and its long transcript', () => {
     const lines: string[] = []
     const handed: number[] = []
     const c = await connect(makeHost({
-      transcribe: async (pcm) => { handed.push(pcm.length); return words() },
+      transcribe: async (pcm) => { handed.push(pcm.length); return transcription(words()) },
       log: (line) => lines.push(line),
       ...over,
     }))
@@ -16121,7 +16172,7 @@ describe('a long recording is transcribed while the person talks', () => {
     const calls: Array<{ bytes: number; signal?: AbortSignal }> = []
     const transcribe = (pcm: Buffer, _rate: number, _lang: string, signal?: AbortSignal) => {
       calls.push({ bytes: pcm.length, signal })
-      return answer(calls.length - 1)
+      return answer(calls.length - 1).then((text) => transcription(text))
     }
     return { calls, transcribe }
   }
