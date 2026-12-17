@@ -42,6 +42,9 @@ export interface DialUsageDeps {
 
 export interface DialUsage {
   attached(on: boolean): void
+  /** A dial attached is said again to be connected today: its attach can come before the sign-in is read, and count
+   *  nothing. */
+  connectedToday(): void
   agentsPresent(present: boolean): void
   shown(agentId: string | null): void
   used(): void
@@ -403,6 +406,10 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       }
       measure = { first, day: dayFirst }
       if (present) startClock(measure)
+    },
+
+    connectedToday() {
+      connected()
     },
 
     agentsPresent(on) {
