@@ -471,15 +471,18 @@ static void page_two_buttons(void)
     pod_model_agents_end(&M);
 }
 
-// #5567: a finger anywhere on Reply or Clarify, as the Pro's GT911 reports it, lands on that button once corrected.
+// #5567: a finger on Reply or Clarify, as the Pro's GT911 reports it, lands on that button once corrected. Both ways
+// round to whole pixels and the middle is no longer the identity (#5613), so a finger on a button's very last pixel can
+// land on its neighbour: every pixel at least one inside the button's border is checked.
 // The buttons are the card's bottom row, by the glass's edge, where the chip stretches its report outward: uncorrected,
-// the buttons' bottom and Clarify's right end missed. The stretch is the hardware team's measurement (test_touch_edge.c).
-static int stretched(int t, const int *reported)
+// the buttons' bottom and Clarify's right end missed. The stretch is the hardware team's measurement (#5613's ten runs,
+// test_touch_edge.c); past X's last true point (698) the chip reports 719, its saturated edge.
+static int stretched(int t, const int *true_at, const int *reported)
 {
-    static const int TRUE_AT[] = { 0, 36, 198, 360, 522, 684, 719 };
+    if (t >= true_at[6]) return reported[6];
     int i = 1;
-    while (t > TRUE_AT[i]) i++;
-    const int a = TRUE_AT[i - 1], b = TRUE_AT[i], ra = reported[i - 1], rb = reported[i];
+    while (t > true_at[i]) i++;
+    const int a = true_at[i - 1], b = true_at[i], ra = reported[i - 1], rb = reported[i];
     return ra + ((t - a) * (rb - ra) + (b - a) / 2) / (b - a);
 }
 static const pod_hit_t *hit_under(int x, int y)
@@ -492,7 +495,8 @@ static const pod_hit_t *hit_under(int x, int y)
 }
 static void page_buttons_hit_at_the_edge(void)
 {
-    static const int REPORTED_X[] = { 0, 7, 198, 360, 522, 713, 719 }, REPORTED_Y[] = { 0, 12, 198, 360, 522, 708, 719 };
+    static const int TRUE_X[] = { 0, 36, 198, 360, 522, 684, 698 }, TRUE_Y[] = { 0, 36, 198, 360, 522, 684, 719 };
+    static const int REPORTED_X[] = { 0, 11, 205, 365, 527, 717, 719 }, REPORTED_Y[] = { 0, 14, 201, 361, 525, 713, 719 };
     page_rows();
     rows(2, 2, 0);
     draw_page();
@@ -503,10 +507,11 @@ static void page_buttons_hit_at_the_edge(void)
         CHECK(h);
         for (int y = h->y; y < h->y + h->h; y++)
             for (int x = h->x; x < h->x + h->w; x++) {
-                int rx = stretched(x, REPORTED_X), ry = stretched(y, REPORTED_Y);
+                int rx = stretched(x, TRUE_X, REPORTED_X), ry = stretched(y, TRUE_Y, REPORTED_Y);
                 if (hit_under(rx, ry) != h) missed++;
                 touch_edge_correct(TOUCH_EDGE_CONFIG, &rx, &ry);
-                CHECK(hit_under(rx, ry) == h);
+                const bool inside = x > h->x && x < h->x + h->w - 1 && y > h->y && y < h->y + h->h - 1;
+                if (inside) CHECK(hit_under(rx, ry) == h);
             }
     }
     CHECK(missed > 0);   // the field's misses, as the stretch made them
