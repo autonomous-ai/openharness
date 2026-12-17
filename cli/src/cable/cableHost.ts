@@ -1603,8 +1603,9 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.lastRouted())
   }
 
-  stopTurn(agentId: string): void {
-    if (!this.outside(agentId)) this.viaFleet((r) => r.stopTurn(agentId))
+  /** False when the router refused it: its agent's machine is not known, or has no lane (#5598). */
+  stopTurn(agentId: string): boolean {
+    return !this.outside(agentId) && this.viaFleet((r) => r.stopTurn(agentId))
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -1617,10 +1618,11 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.answerReviewed(answer))
   }
 
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void {
-    if (this.outside(agentId)) return
+  /** False when refused, as `stopTurn`. */
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
+    if (this.outside(agentId)) return false
     this.answered(agentId, requestId)
-    this.viaFleet((r) => r.answer(agentId, requestId, answers))
+    return this.viaFleet((r) => r.answer(agentId, requestId, answers))
   }
 
   /** An answer on the dial, for the dial's usage counts. A count never changes where the answer goes. */

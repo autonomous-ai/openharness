@@ -565,13 +565,14 @@ export interface CableHost {
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
-  stopTurn(agentId: string): void
+  /** False when refused: nothing was sent, and the dial is told. */
+  stopTurn(agentId: string): boolean
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
    * and travels verbatim, but for half an emoji the dial read as '?', put back — re-deriving it, or keying it by the
    * requestId, is how a rename at either end becomes an answer nobody gave.
    */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean
   answerReviewed?(answer: ReviewedAnswer): Promise<AnswerReceipt>
   canSpeakQuestion?(agentId: string): boolean
   /** What the dial may do with an agent of the machine list, as letters of s v f a; undefined (an older host, a
