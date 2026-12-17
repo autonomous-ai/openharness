@@ -976,6 +976,16 @@ class WsConn {
     'shared_window_closed',
   };
 
+  /// What a shared window acts on itself, on the connection of its own that carries it
+  /// (`sharing/shared_window.dart`): a shares read, typing stopped, a terminal ended. The computer
+  /// seals all it passes on of a window (remoteWindows.ts `toClient`), so one in the clear is the
+  /// relay's, and goes nowhere (#5592 security review).
+  static const _isolatedSealedOnly = {
+    'observer_share_changed',
+    'terminal_closed',
+    'terminal_error',
+  };
+
   /// [sealed]: the frame was opened with this connection's E2EE session, so the machine sent it.
   Future<void> _dispatch(
     Map<String, dynamic> message, {
@@ -984,13 +994,14 @@ class WsConn {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
     final requestId = payload['requestId'];
     final answers = requestId is String && _pending.containsKey(requestId);
+    final type = message['type'];
     if (!sealed &&
-        _sealedOnly.contains(message['type']) &&
-        !(answers && payload['error'] != null)) {
-      appLog.warn(
-        'ws',
-        'dropped ${message['type']} in the clear · ${_short(machineId)}',
-      );
+        (_sealedOnly.contains(type) ||
+            (isolated && _isolatedSealedOnly.contains(type))) &&
+        !(type == 'shared_window_open_result' &&
+            answers &&
+            payload['error'] != null)) {
+      appLog.warn('ws', 'dropped $type in the clear · ${_short(machineId)}');
       return;
     }
     if (answers) {
