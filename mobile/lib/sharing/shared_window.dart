@@ -51,8 +51,9 @@ String sharedEndText(String code) =>
 /// as it reaches its own agents, on a connection of its own bound to the share by [sharedWindowOpen].
 ///
 /// Which computer: the first of [computers] not yet tried this round. One that cannot carry it (too
-/// old, refusing, busy, silent for [openTimeout], off, or not linked) is let go and the next tried;
-/// none left is [SharedWindowStatus.noComputer]. The carrying computer's relay, and behind it the
+/// old, refusing, busy, off, or not linked) is let go and the next tried; none left is
+/// [SharedWindowStatus.noComputer]. Any other answer, or none in [openTimeout], is the owner's
+/// machine away: the same computer is asked again. The carrying computer's relay, and behind it the
 /// backend and the owner, decide what may be typed; [readOnly] only keeps the phone from trying.
 class SharedWindow {
   SharedWindow({
@@ -92,8 +93,11 @@ class SharedWindow {
   /// Asks for the owner's terminal again, politely, while [terminalStopped].
   final void Function() askTerminal;
 
-  /// How long a computer has to answer the open before the next is tried.
-  static const openTimeout = Duration(seconds: 15);
+  /// How long a computer has to answer the open before the owner counts as away: twice the 15 s its
+  /// relay waits for the owner's machine after reading the list of shares (cli/src/sharing/relay.ts),
+  /// so the computer's own answer comes first. Asked again while its open still ran, that computer
+  /// would refuse it as BUSY.
+  static const openTimeout = Duration(seconds: 30);
 
   /// The first wait before asking again while the owner is away, doubled each time up to
   /// [_awayCeiling].
@@ -340,12 +344,16 @@ class SharedWindow {
     final code = error is WsRequestFailure ? error.code : null;
     if (code == 'SHARING_ENDED' || code == 'ACCESS_REMOVED') {
       _end(code!);
-    } else if (code == 'OWNER_OFFLINE' || code == 'SHARE_UNAVAILABLE') {
-      _ownerAway(code!);
+    } else if (code == 'UNSUPPORTED' ||
+        code == 'NOT_ALLOWED' ||
+        code == 'BUSY') {
+      // An older computer, one that may not carry it for this phone, or a full one: which says
+      // nothing of the share.
+      _passOver(code!);
     } else {
-      // UNSUPPORTED (an older computer), NOT_ALLOWED, BUSY, no answer, or an open that could not
-      // leave: this computer cannot carry it, which says nothing of the share.
-      _passOver(
+      // OWNER_OFFLINE, SHARE_UNAVAILABLE, no answer from a computer that is still there, or an
+      // open that could not leave: the owner's machine away, as far as this computer can tell.
+      _ownerAway(
         code != null
             ? _codeForLog(code)
             : error is WsRequestTimeout
@@ -376,7 +384,7 @@ class SharedWindow {
         if (code == 'SHARING_ENDED' || code == 'ACCESS_REMOVED') {
           _end(code);
         } else {
-          _ownerAway(code);
+          _ownerAway(_codeForLog(code));
         }
         return;
       case 'observer_share_changed':
@@ -410,7 +418,8 @@ class SharedWindow {
     _terminalRetry = null;
   }
 
-  void _ownerAway(String code) {
+  /// [why]: a code as [_codeForLog] keeps it, or the phone's own word.
+  void _ownerAway(String why) {
     _set(SharedWindowStatus.ownerAway);
     _reopen?.cancel();
     _reopen = null;
@@ -421,7 +430,7 @@ class SharedWindow {
     _awayWaits++;
     appLog.info(
       'share',
-      'window: owner away (${_codeForLog(code)}); asking again in ${wait.inSeconds}s',
+      'window: owner away ($why); asking again in ${wait.inSeconds}s',
     );
     _reopen = Timer(wait, () {
       _reopen = null;
