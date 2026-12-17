@@ -52,8 +52,13 @@ export function verifyProblems(
     } else if ('read' in outcome) {
       if (outcome.captures.length === 0) problem(`reads as ${outcome.read} with no capture`)
       for (const capture of outcome.captures) {
+        // The file's name is the one place the check can hold a stated version to: an old capture stated newer would
+        // pass for a newer screen.
+        const named = parseVersion(capture.file.slice(capture.file.lastIndexOf('/') + 1))?.join('.')
         if (!parseVersion(capture.version)) problem(`capture ${label(capture)} "${capture.version}" is not a version`)
-        else if (since && !versionAtLeast(capture.version, since)) {
+        else if (named && named !== parseVersion(capture.version)!.join('.')) {
+          problem(`capture ${label(capture)} is from ${capture.version}, but its name says ${named}`)
+        } else if (since && !versionAtLeast(capture.version, since)) {
           problem(`capture ${label(capture)} is from ${capture.version}, before since ${screen.since}`)
         }
         const result = read(engine, capture, outcome.read)
