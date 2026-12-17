@@ -11,6 +11,8 @@ import {
   subscribeStatus,
   setDevicePresence,
   clearDevicePresence,
+  setDeviceDials,
+  clearDeviceDials,
   publishDeviceStatus,
   subscribeDeviceControl,
   publishDeviceControl,
@@ -112,6 +114,13 @@ function errMsg(err: unknown): string {
 
 function payloadOf(msg: CommanderMsg): Record<string, unknown> {
   return msg.payload && typeof msg.payload === 'object' ? msg.payload as Record<string, unknown> : {}
+}
+
+/** The dials a harness CLI's hello says are attached to its computer (#5597): an integer from 0 to 16, or 1 for anything
+ *  else and for no field, as an older CLI's open socket is a dial (spec 2026-12-17-notify-across-machines-design.md §1). */
+export function helloDials(payload: Record<string, unknown>): number {
+  const dials = payload.dials
+  return typeof dials === 'number' && Number.isInteger(dials) && dials >= 0 && dials <= 16 ? dials : 1
 }
 
 const DEVICE_RECENT_SAFE_FRAME_BYTES = Math.floor(16 * 1024 * 0.9)
@@ -467,6 +476,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   let presenceDeviceId: string | null = null
   let controlUnsub: (() => void) | null = null
   let machineListUnsub: (() => void) | null = null
+  // The dials this socket's last CLI hello said, kept beside its presence (bus.setDeviceDials); null until a CLI hello.
+  let dials: number | null = null
   // Daily device presence: mark today online when this connection starts, refresh `lastSeenAt` on the
   // existing 15s tick (floored to DEVICE_PRESENCE_WRITE_MS), and write once more on close. Same shape
   // as adapterWs.ts's machine presence, and for the same reason: until this rode the floor instead of
@@ -496,6 +507,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     if (presenceTimer) clearInterval(presenceTimer)
     presenceTimer = setInterval(() => {
       void setDevicePresence(id, connToken)
+      if (dials !== null) void setDeviceDials(id, connToken, dials)
       touchDevicePresence(id, 'tick')
     }, DEVICE_PRESENCE_REFRESH_MS)
     // Control channel: a revoke must reach the device even when it's parked on the machine PICKER
@@ -893,6 +905,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       // same rule to a superseded adapter. `seenAt` is taken here, at the close, not after the Redis
       // round trip, so what lands is when the device went away — the thing a session is measured by.
       const seenAt = new Date()
+      if (dials !== null) void clearDeviceDials(id, connToken)
       fireAndForget(clearDevicePresence(id, connToken).then((outcome) => {
         if (outcome === 'superseded') return
         // 'unknown' (Redis unreachable) still writes these two: we watched this socket until now, so
@@ -1096,6 +1109,11 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     const reported = typeof payload.deviceId === 'string' && payload.deviceId ? payload.deviceId : null
     if (reported && !deviceId) deviceId = reported
     if (deviceId) startPresence(deviceId) // legacy fw path: deviceId only known after hello
+    // Written only when the count changes: the 15 s presence tick keeps it alive between.
+    if (isCli && presenceDeviceId) {
+      const said = helloDials(payload)
+      if (said !== dials) { dials = said; void setDeviceDials(presenceDeviceId, connToken, said) }
+    }
     if (deviceId) for (const [fid, c] of commanderClients) registry.setClientDeviceId(fid, c.connId, deviceId)
     // Snapshot what the device just reported, so a client with no socket of its own (the mobile app)
     // can render firmware/chip/WiFi over REST. BOTH auth modes reach relay(), so this one call covers

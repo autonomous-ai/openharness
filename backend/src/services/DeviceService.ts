@@ -78,6 +78,14 @@ function toDeviceDetail(d: DeviceBinding, online: boolean): DeviceDetail {
   }
 }
 
+/**
+ * The device id of a user's computer in one environment: the one id its device socket's presence and dials are kept
+ * under. Why each ingredient is there: `resolveOrCreateForComputer` below.
+ */
+export function computerDeviceId(userId: string, autonomousEnv: 'prod' | 'stag', computerId: string): string {
+  return `cmp-${sha256hex(`${userId}:${autonomousEnv}:${computerId}`).slice(0, 24)}`
+}
+
 export const deviceService = {
   /**
    * The one way a device comes into existence: resolve the row for a COMPUTER, creating it on first sight.
@@ -97,7 +105,7 @@ export const deviceService = {
     computerId: string,
     label: string,
   ): Promise<DeviceBinding> {
-    const deviceId = `cmp-${sha256hex(`${userId}:${autonomousEnv}:${computerId}`).slice(0, 24)}`
+    const deviceId = computerDeviceId(userId, autonomousEnv, computerId)
     const name = label.trim().slice(0, 120) || 'computer'
     // `userId` is re-applied so a computer that changed hands follows its owner. `name` is deliberately
     // NOT overwritten: it is the user-editable display name, and a reconnect must not undo a rename —

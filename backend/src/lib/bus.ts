@@ -779,6 +779,47 @@ export async function clearDevicePresence(deviceId: string, connToken: string): 
   }
 }
 
+// The dials a harness CLI's device socket says it has (#5597). A key of their own beside the presence key, never in its
+// value, which the compare-and-delete above reads as the connection's token. The value is `${dials}:${connToken}`, so a
+// reconnect's newer socket keeps its count when the old socket closes. Same TTL and refresh as the presence key.
+const deviceDialsKey = (deviceId: string): string => `device:${deviceId}:dials`
+
+export async function setDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.set(deviceDialsKey(deviceId), `${dials}:${connToken}`, 'EX', ttlSec)
+  } catch (err) {
+    logger.error('[bus] setDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** Conditional delete: only removes the key while it still holds THIS connection's token. */
+export async function clearDeviceDials(deviceId: string, connToken: string): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if v and string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+      1, deviceDialsKey(deviceId), connToken,
+    )
+  } catch (err) {
+    logger.error('[bus] clearDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** The dials each device's socket says now, in one MGET. A value it cannot parse, or Redis being down, is no entry. */
+export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!deviceIds.length) return out
+  try {
+    const values = await pub.mget(...deviceIds.map(deviceDialsKey))
+    deviceIds.forEach((id, i) => {
+      const dials = /^(\d+):/.exec(values[i] ?? '')?.[1]
+      if (dials !== undefined) out.set(id, Number(dials))
+    })
+  } catch (err) {
+    logger.error('[bus] readDeviceDials failed', err, { count: deviceIds.length })
+  }
+  return out
+}
+
 export async function getDevicePresence(deviceId: string): Promise<boolean> {
   try {
     return !!(await pub.get(devicePresenceKey(deviceId)))
