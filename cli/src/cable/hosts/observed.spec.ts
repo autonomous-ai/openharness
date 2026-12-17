@@ -334,6 +334,34 @@ describe('ObservedSource removal', () => {
     expect(src.list()).toHaveLength(0)
   })
 
+  it('listedPids holds a hooked agent\'s process and its caller, and a scan-found agent\'s process', async () => {
+    const { src, open, owners, externals, ev } = setup()
+    expect(src.listedPids()).toEqual(new Set())
+    open.set('a', 'terminal')
+    owners.set('a', { pid: 11, engine: 'claude' })
+    externals.set('a', { cwd: '/x/alpha', transcriptPath: '/t/a.jsonl' })
+    open.set('b', 'terminal')
+    owners.set('b', { pid: 12, engine: 'codex' })
+    externals.set('b', { cwd: '/x/beta', transcriptPath: '/t/b.jsonl' })
+    await src.scanOpen()
+    expect(src.listedPids()).toEqual(new Set([11, 12]))
+    // A hook from another process of a running session leaves it in its own and names that caller too.
+    src.ingest(ev('turn-start', { sessionId: 'a', callerPid: 100 }))
+    src.ingest(ev('session-start', { sessionId: 'c', callerPid: 200 }))
+    expect(src.listedPids()).toEqual(new Set([11, 12, 100, 200]))
+  })
+
+  it('listedPids keeps an ended agent until the tick drops it, and then no longer holds it', async () => {
+    const { src, clock, ev } = setup()
+    src.ingest(ev('session-start', { callerPid: 300 }))
+    src.ingest(ev('session-end', { callerPid: 300 }))
+    expect(src.listedPids()).toEqual(new Set([300]))
+    clock.t += 10_000
+    await src.tick()
+    expect(src.list()).toHaveLength(0)
+    expect(src.listedPids()).toEqual(new Set())
+  })
+
   it('a session-end for a session it never knew lists nothing', () => {
     const { src, changes, ev } = setup()
     src.ingest(ev('session-end'))
