@@ -898,8 +898,10 @@ interface LaunchRead {
   /** When its next read is due while it waits; null while it reads, holds a dialog, or ended. */
   dueAt: number | null
   reads: number
-  /** Past its cap: kept while its agent is, so a scan's next look starts nothing. */
-  ended: boolean
+  /** Null while it reads. Over, it is kept while its agent runs, so a scan's next look at the same launch starts nothing,
+   *  an unbind after the bind included: `cap`, past its cap, and what it holds is still handed over at the bind; `bound`,
+   *  handed over. */
+  end: null | 'cap' | 'bound'
 }
 
 // The queued questions a session holds (#5520): a call asks at most 4 (hookServer.ts HOOK_QUESTION_BOUNDS). Past this
@@ -1130,7 +1132,7 @@ export class QuestionWatcher {
     if (this.launches.get(session.agentId)?.launch === launch) return
     const key = session.sessionId || session.agentId
     this.launches.delete(session.agentId)
-    this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, ended: false })
+    this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, end: null })
     if (this.launches.size > LAUNCHES_MAX) this.launches.delete(this.launches.keys().next().value as string)
     this.readAgain(key)
   }
@@ -1138,7 +1140,7 @@ export class QuestionWatcher {
   /** The launch read [key] is read under for [session]'s agent, while it reads. */
   private launchOf(key: string, session: RegisteredSession | undefined): LaunchRead | undefined {
     const read = session && this.launches.get(session.agentId)
-    return read && !read.ended && read.key === key ? read : undefined
+    return read && read.end === null && read.key === key ? read : undefined
   }
 
   /**
@@ -1188,7 +1190,7 @@ export class QuestionWatcher {
       if (launch.dueAt === null || launch.dueAt > now) continue
       launch.dueAt = null
       const session = this.deps.getSession(agentId)
-      if (!session || session.active === false) this.endLaunch(agentId, launch, 'gone')
+      if (!session || session.active === false) this.agentGone(agentId)
       else if (session.boundAt !== null) this.bound(session)
       // No client to tell: no read, and no clock while there is none. The next client to come gets a window (clientCame).
       else if (!this.deps.hasDevice(launch.key)) this.unread.add(launch.key)
@@ -1197,14 +1199,26 @@ export class QuestionWatcher {
     this.armLaunches()
   }
 
-  /** One line a launch read, when it ends: how and after how many reads, never what the screen said. */
+  /**
+   * One line a launch read, when it ends: how and after how many reads, never what the screen said. Bound or capped, its
+   * record stays (LaunchRead.end); gone, it goes.
+   */
   private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone'): void {
-    console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
+    if (launch.end === null) console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
     const waiting = launch.dueAt !== null
     launch.dueAt = null
-    if (why === 'cap') launch.ended = true
-    else this.launches.delete(agentId)
+    if (why === 'gone') this.launches.delete(agentId)
+    else launch.end = why
     if (waiting) this.armLaunches()
+  }
+
+  /**
+   * Its agent stopped running here (core/main.ts `agentEnded`), or its row is gone: its launch read, reading or over,
+   * goes with it, so no record outlives its agent.
+   */
+  agentGone(agentId: string): void {
+    const launch = this.launches.get(agentId)
+    if (launch) this.endLaunch(agentId, launch, 'gone')
   }
 
   /**
@@ -1214,11 +1228,10 @@ export class QuestionWatcher {
    */
   private bound(session: RegisteredSession): boolean {
     const launch = this.launches.get(session.agentId)
-    if (!launch || session.boundAt === null) return false
+    if (!launch || launch.end === 'bound' || session.boundAt === null) return false
     if (launch.key !== session.sessionId) this.rekey(launch.key, session.sessionId)
     // Capped before it bound: what it held is the session's all the same, with no second line.
-    if (launch.ended) this.launches.delete(session.agentId)
-    else this.endLaunch(session.agentId, launch, 'bound')
+    this.endLaunch(session.agentId, launch, 'bound')
     return true
   }
 
@@ -1491,8 +1504,14 @@ export class QuestionWatcher {
    * question the same way (linger, endTurn).
    */
   stop(sessionId: string): void {
-    // A launch read under this key is over with its row (#5650).
-    for (const [agentId, launch] of this.launches) if (launch.key === sessionId && !launch.ended) this.endLaunch(agentId, launch, 'gone')
+    // A launch read under this key is over with its row (#5650). A Stop of a pane not bound yet is not its row going: the
+    // read goes on at its next step, so the same launch is read once, to its own cap.
+    for (const [agentId, launch] of this.launches) {
+      if (launch.key !== sessionId || launch.end !== null) continue
+      const row = this.deps.getSession(agentId)
+      if (!row || row.active === false) this.agentGone(agentId)
+      else if (launch.dueAt === null) this.backOff(agentId, launch)
+    }
     this.unwatch(sessionId)
     this.unread.delete(sessionId)
     this.preTurn.delete(sessionId)
