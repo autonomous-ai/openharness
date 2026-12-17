@@ -591,6 +591,50 @@ void main() {
     });
   });
 
+  test('write taken back and the shares saying read, then given back: the pane reopens as write', () {
+    fakeAsync((async) {
+      final rig = phone(async);
+      final writing = openShared(rig, async);
+      final first = windows.single;
+      final pane = rig.app.paneOfAgent('om', 'x')!;
+      ready(async, first);
+      unawaited(
+        first.event('terminal_closed', {
+          'code': 'WRITE_REMOVED',
+          'streamId': writing.streamId,
+        }),
+      );
+      async.flushMicrotasks();
+
+      // The shares say read now: the window reads already, and stays.
+      rig.api.onShares = () async => [
+        annMac([grant('x', permission: 'read')]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      expect(windows, hasLength(1));
+
+      // The owner gives Can control back: the relay's word comes while the shares still say read,
+      // then the shares say write.
+      unawaited(first.event('observer_share_changed'));
+      async.flushMicrotasks();
+      rig.api.onShares = () async => [
+        annMac([grant('x')]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+
+      expect(first.closed, isTrue);
+      final second = windows.last;
+      second.up();
+      async.flushMicrotasks();
+      second.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(rig.app.sharedPaneReadOnly(pane), isFalse);
+      rig.app.dispose();
+    });
+  });
+
   test('a shared agent is never warmed', () {
     fakeAsync((async) {
       final rig = phone(async);
