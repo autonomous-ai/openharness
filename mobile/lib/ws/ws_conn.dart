@@ -968,8 +968,8 @@ class WsConn {
     unawaited(_channel?.sink.close());
   }
 
-  /// What only the machine says of a shared window (`cli/src/sharing/remoteWindows.ts` `OWN_TYPES`):
-  /// that it opened, and that it ended. One that arrived in the clear, which the relay could have
+  /// What only the machine says of a shared window (`cli/src/sharing/remoteWindows.ts`, whose owner
+  /// never names one): that it opened, and that it ended. One that arrived in the clear, which the relay could have
   /// written, is heard only as the refusal of an open: a daemon from before them refuses in the clear.
   static const _sealedOnly = {
     'shared_window_open_result',
