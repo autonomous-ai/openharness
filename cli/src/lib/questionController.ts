@@ -1129,11 +1129,15 @@ export class QuestionWatcher {
     if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
     // Each look of a scan sees the same launch again: it starts nothing, nor once capped. A restart is a launch of its own.
     const launch = `${session.registeredAt}|${session.primaryRuntimeKey}`
-    if (this.launches.get(session.agentId)?.launch === launch) return
+    const before = this.launches.get(session.agentId)
+    if (before?.launch === launch) return
+    if (before) this.endLaunch(session.agentId, before, 'replaced')
     const key = session.sessionId || session.agentId
-    this.launches.delete(session.agentId)
     this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, end: null })
-    if (this.launches.size > LAUNCHES_MAX) this.launches.delete(this.launches.keys().next().value as string)
+    if (this.launches.size > LAUNCHES_MAX) {
+      const [agentId, oldest] = this.launches.entries().next().value as [string, LaunchRead]
+      this.endLaunch(agentId, oldest, 'evicted')
+    }
     this.readAgain(key)
   }
 
@@ -1201,14 +1205,14 @@ export class QuestionWatcher {
 
   /**
    * One line a launch read, when it ends: how and after how many reads, never what the screen said. Bound or capped, its
-   * record stays (LaunchRead.end); gone, it goes.
+   * record stays (LaunchRead.end); gone, replaced by its agent's next launch, or the oldest past LAUNCHES_MAX, it goes.
    */
-  private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone'): void {
+  private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone' | 'replaced' | 'evicted'): void {
     if (launch.end === null) console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
     const waiting = launch.dueAt !== null
     launch.dueAt = null
-    if (why === 'gone') this.launches.delete(agentId)
-    else launch.end = why
+    if (why === 'bound' || why === 'cap') launch.end = why
+    else this.launches.delete(agentId)
     if (waiting) this.armLaunches()
   }
 
