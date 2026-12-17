@@ -1002,7 +1002,14 @@ class WsConn {
     }
     final eventType = message['type'];
     if (eventType is String && worthLogging(eventType)) {
-      appLog.debug('ws', '↓ $eventType ${_summaryOf(eventType, payload)}');
+      // An isolated connection carries another account's harness, whose frames name that account's
+      // people (`heldBy`, `takenBy`): its type alone.
+      appLog.debug(
+        'ws',
+        isolated
+            ? '↓ $eventType'
+            : '↓ $eventType ${_summaryOf(eventType, payload)}',
+      );
     }
     await onEvent({...message, 'payload': payload});
   }
