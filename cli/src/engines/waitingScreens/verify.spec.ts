@@ -151,3 +151,11 @@ it('a new source a notAWait screen maps needs no capture', () => {
   const ledger = [approval({}), approval({ id: 'new-prompt', sources: [NEW_PROMPT.id], outcome: { notAWait: 'person-started' } })]
   expect(verifyProblems('codex', '0.175.0', ledger, [base, next], BASELINE, read)).toEqual([])
 })
+
+it('a new source dropped before the baseline and brought back is from the snapshot that brings it back', () => {
+  const older: Snapshot = { ...next, version: '0.173.0' }
+  const ledger = [approval({ sources: [APPROVAL.id, NEW_PROMPT.id] })]
+  expect(verifyProblems('codex', '0.175.0', ledger, [older, base, next], BASELINE, read)).toEqual([
+    'screen approval: source view:NewPrompt is from 0.175.0, but no capture is at or after it',
+  ])
+})
