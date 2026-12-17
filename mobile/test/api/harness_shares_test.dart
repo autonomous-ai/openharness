@@ -106,6 +106,19 @@ void main() {
     expect(m.shares.first.ownerPublicKey, '${'A' * 43}=');
   });
 
+  test(
+    'a grant\'s engine is made plain, being another account\'s too',
+    () async {
+      backend.serve([
+        _row('om', shares: [_grant('g1', 'x', engine: '\u202Eco\u200Bdex\n')]),
+      ]);
+
+      final [m] = await api.harnessShares();
+
+      expect(m.shares.single.engine, 'codex');
+    },
+  );
+
   test('every row is another account\'s, whether it says so or not', () async {
     backend.serve([
       {..._row('om', name: 'Ann\u0007Mac', ownerName: 'Ann\u202D')}
@@ -366,12 +379,13 @@ Map<String, Object?> _grant(
   String id,
   String agentId, {
   String name = 'Fix login',
+  String engine = 'claude',
   String? permission,
 }) => {
   'id': id,
   'agentId': agentId,
   'name': name,
-  'engine': 'claude',
+  'engine': engine,
   'ownerPublicKey': '${'A' * 43}=',
   'expiresAt': '2027-01-15T00:00:00.000Z',
   'permission': ?permission,
