@@ -1,0 +1,10 @@
+# The dial's drivers, at the versions ../firmware/dependencies.lock pins, and nghttp2 for Parakeet's HTTP/2.
+# nghttp2 is used directly, not through sh2lib: sh2lib hides the response headers, and gRPC's status is one.
+dependencies:
+  idf:
+    version: ">=5.5.0"
+  espressif/esp_lcd_co5300: "2.2.0"
+  waveshare/esp_lcd_touch_cst9217: "2.0.0"
+  espressif/esp_lcd_touch_cst816s: "1.1.2"
+  espressif/esp_codec_dev: "1.6.2"
+  espressif/nghttp: "1.69.0"

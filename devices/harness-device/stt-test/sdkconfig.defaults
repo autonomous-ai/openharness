@@ -1,0 +1,44 @@
+# The STT test's config (#5617): the dial's silicon settings (../firmware/sdkconfig.defaults*), plus Wi-Fi
+# and HTTPS. Test only.
+CONFIG_IDF_TARGET="esp32s3"
+
+# --- Flash (16 MB), the dial's own partition table: the app goes to ota_0, otadata points there ---
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../firmware/partitions.csv"
+
+# --- PSRAM (ESP32-S3R8 = 8 MB octal), as the dial ---
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# Wi-Fi and lwIP buffers may live in PSRAM, so the internal RAM is left for DMA, TLS records and stacks.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# The console is the USB port, as on the dial (its UART0 pins are not brought out).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# --- Wi-Fi: nothing goes to NVS, so the dial's own NVS (its settings) is never read or written ---
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+
+# --- HTTPS: ESP-IDF's certificate bundle; mbedTLS allocates in PSRAM; ALPN for HTTP/2 (Parakeet) ---
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_SSL_ALPN=y
+
+# A 30 s call is not a hang. The UI never blocks on the network, so the watchdog stays as it is.
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
