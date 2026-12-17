@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { composerState } from './composer.js'
 import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
+import { questionControlStep } from '../worker/questionControlProtocol.js'
+import { screenReading } from '../worker/screenProtocol.js'
 
 /**
  * Claude Code's question dialog in its fullscreen renderer, which keeps no history: in a pane shorter than the dialog,
@@ -190,10 +193,17 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
  * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
  * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
  * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
- * first, then Enter: a row's `number` is its index there. The base read the `❯` row as a draft and nothing rang.
+ * first, then Enter. A row's `number` is its place from 1, the only numbers the worker's protocols carry (a reading's
+ * rows and an answer's step): numbered from 0, the reading was refused and so was an answer to the first row. Read only
+ * with its cursor on the first row, where the walk starts. Before, the `❯` row read as a draft and nothing rang.
  */
 describe('the teammate setup in the lead\'s pane', () => {
   const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
+  const ROWS = [
+    { number: '1', label: 'Install it2 now', checked: false, walk: 'down' },
+    { number: '2', label: 'Use tmux instead', checked: false, walk: 'down' },
+    { number: '3', label: 'Cancel', checked: false, walk: 'down' },
+  ]
 
   it('reads every teammate setup capture here', () => {
     const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-setup-'))
@@ -206,21 +216,33 @@ describe('the teammate setup in the lead\'s pane', () => {
     expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
       partial: view?.partial, permission: view?.permission, rows: view?.rows, typeRow: view?.typeRow })
       .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Set up iTerm2 split panes',
-        partial: undefined, permission: undefined, typeRow: null, rows: [
-          { number: '0', label: 'Install it2 now', checked: false, walk: 'down' },
-          { number: '1', label: 'Use tmux instead', checked: false, walk: 'down' },
-          { number: '2', label: 'Cancel', checked: false, walk: 'down' },
-        ] })
+        partial: undefined, permission: undefined, typeRow: null, rows: ROWS })
   })
 
-  // The dial's answer starts from the first row, where the screen opens with its cursor.
-  it('answers a row by walking Down to it from the first, then Enter', async () => {
-    const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
-    const keys: string[] = []
-    const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
-    const row = view?.kind === 'question' ? view.rows[1] : { number: '1', label: '', checked: false }
-    await createQuestionControl(async () => {}).apply({ kind: 'select', row }, host)
-    expect(keys).toEqual(['Down', 'Enter'])
+  it.each(SETUP)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
+    expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+  })
+
+  // Each row as the core hands it to the worker: the step passes the protocol, and the worker walks Down from the first
+  // row, where the screen opens its cursor, then presses Enter.
+  it.each([[0, []], [1, ['Down']], [2, ['Down', 'Down']]] as const)(
+    'answers row %i through the protocol by walking Down to it from the first, then Enter', async (index, downs) => {
+      const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
+      const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[index] : ROWS[index] }
+      const keys: string[] = []
+      const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+      expect(questionControlStep(structuredClone(step))).toBe(true)
+      await createQuestionControl(async () => {}).apply(step, host)
+      expect(keys).toEqual([...downs, 'Enter'])
+    })
+
+  // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`
+  // among them, so the screen reads as it did before, held and asked of no one.
+  it.each(['Use tmux instead', 'Cancel'])('reads no question with the cursor on %s', (label) => {
+    const moved = own('teammate-setup-2.1.351-100x30.txt').split('\n')
+      .map(line => line.includes('Install') ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null, messageHold: 'prompt_hidden' })
   })
 })
 
