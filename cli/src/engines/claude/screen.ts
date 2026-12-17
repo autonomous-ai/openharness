@@ -49,7 +49,7 @@ const onComputer = (label: string) => ({ ...walkedRow(label), onComputer: true a
 const WALKED_CHOICES: readonly WalkedChoice[] = [
   // The iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI
   // (teammate-setup-2.1.351-*), each row over a description of its own. `Install it2 now` installs a package, and `Use
-  // tmux instead` sets the teammate mode for later sessions too: both answered on the computer.
+  // tmux instead` sets the teammate mode, not a one-session allow: both answered on the computer.
   { title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
     rows: [onComputer('Install it2 now'), onComputer('Use tmux instead'), walkedRow('Cancel')] },
   // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved into the

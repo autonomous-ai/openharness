@@ -30,11 +30,23 @@ lister a second Claude Code source: the binary's own lines for the waits it rais
 - Any screen #5638 already reads. #5638's other Found items (the AskUserQuestion-quoting case, OSC 8 links, the
   60×20 wraps, the golden re-record, the fake engine's `!elicit`) stay out.
 - Answering a dialog kind from the dial. As in #5479 and #5622, a screen read as a dialog (the billing notice, as
-  `credits`) is answered in the terminal. A screen read as a question is answerable from the dial, as the permission
-  rows the dial answers today are (Leader01, 2026-12-17, on the final review). Some of those answers act on the
-  machine: teammate setup's `Install it2 now` (a package install), computer use's `Allow for this session`, the cloud
-  launch's `Yes, run hooks for cloud sessions`, auto mode's `Looks good — save it` and `Remove them all` (settings),
-  and the default offer's Yes (the default permission mode).
+  `credits`) is answered in the terminal.
+- Answering an install or a lasting setting from the dial (the PO on #5647, the same line as the dial skill's
+  irreversible rule). A screen read as a question rings and shows every row on the dial, but only a one-session allow
+  or a decline is answered there:
+  - **From the dial:** computer use's `Allow for this session` and its Deny, the default offer's `No, keep current
+    mode`, the setup review's `Discard and exit` and `Leave them`, the cloud launch's two No rows (`No, don't run hooks
+    for cloud sessions`, `Not now`), teammate setup's `Cancel`, and the goal proposal's `Set this goal` (it sets this
+    session's goal alone).
+  - **On the computer:** `Install it2 now` (a package install), `Use tmux instead` (the teammate mode, not a
+    one-session allow), `Looks good — save it`, `Remove them all` and `Pick which to remove` (the person's settings,
+    the last through a pick of them), `Yes, set auto mode as my default permission mode` and `Yes, run hooks for cloud
+    sessions`.
+  - **How.** The reader marks such a row `onComputer` (`QuestionRow`, `engines/facets/screen.ts`). Every client is
+    offered it with `(answer on the computer)` after its label, so the apps and the dials show it unchanged. An answer
+    to it says "Answer it on the computer." and keys nothing: the core's drive refuses the step, the worker's protocol
+    takes no step naming one, the worker's control presses nothing for one, and the core's own path has no key for
+    one. A screen of only such rows still rings, and is answered on the computer.
 
 ## Anti-goals
 
@@ -174,7 +186,10 @@ baseline's. Other waits the new source shows at the baseline are reported, not r
 - **Where.** CLI, plus the backend's and Desktop's kind names only if a new dialog kind is added (#5638's path).
 - **The core.** Three core files change: `core/agents/close.ts` and `core/main.ts` each change one read, and
   `engines/worker/screenProtocol.ts` gains the field. `engines/kit/screen.ts`, which the core loads, gains the set. No
-  file is added to the core's list.
+  file is added to the core's list. The rows answered on the computer change four files the core loads:
+  `lib/questionController.ts` (the offered label and the refusal), `engines/kit/questionPane.ts` (the step test it
+  shares with the engines' control), `engines/worker/screenProtocol.ts` (the row's mark) and
+  `engines/worker/questionControlProtocol.ts` (a comment: its closed field list already refuses the mark).
 - **Order.** Code starts after #5638 merges. Its ledger, kinds and readers are this item's base.
 - **The check stays offline.** Only the lister downloads.
 - **Data.** A new dialog kind adds a `dial_needs_dialog_<kind>` count, a code and never words. Older backends drop

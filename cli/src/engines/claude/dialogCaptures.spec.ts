@@ -242,8 +242,8 @@ describe('the teammate setup in the lead\'s pane', () => {
       expect(rowKeys('claude', step.row)).toEqual([...downs, 'Enter'])
     })
 
-  // `Install it2 now` installs software, and `Use tmux instead` sets the teammate mode for later sessions, not this one:
-  // both are answered on the computer, and no path sends a key for them (#5640).
+  // `Install it2 now` installs software, and `Use tmux instead` sets the teammate mode, not a one-session allow: both
+  // are answered on the computer, and no path sends a key for them (#5640).
   it.each([0, 1])('sends no key for row %i, answered on the computer', async (index) => {
     const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
     expect(view?.kind).toBe('question')

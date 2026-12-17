@@ -64,9 +64,10 @@ is drawn; and after the teammate's command gave up, both panes kept the request 
 
 **Teammate setup.** Drawn in the lead's pane when it opens a teammate in iTerm2 without the `it2` CLI, the Agent call
 waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
-machine: an answer from the dial installs software. The dial's answer walks Down from the first row, where the screen
-opens its cursor, so the screen is read only with the cursor there: with the cursor moved it reads as before, held as a
-hidden prompt, and nothing rings until it is back on the first row.
+machine, and `Use tmux instead` sets the teammate mode, not a one-session allow: both are offered on the dial as
+answered on the computer, and only `Cancel` is answered there (#5640). The dial's answer walks Down from the first row,
+where the screen opens its cursor, so the screen is read only with the cursor there: with the cursor moved it reads as
+before, held as a hidden prompt, and nothing rings until it is back on the first row.
 
 **Session goal proposal.** The model's SetGoal tool asks the person to set a goal for the session, or to replace the one
 set. Its body is the model's condition and, in the replace form, `Current goal:` and the person's earlier goal: the
@@ -80,11 +81,14 @@ screen's last line.
 saves the model's drafted proposal into the person's settings. When the proposal removes allow rules a second step
 follows: `Remove them all` deletes them from the person's user settings, and `Pick which to remove` opens a pick of the
 rules that no capture shows and nothing reads. The dial offers the rows without the body, as it offers a permission's.
+Those three change the person's settings and are answered on the computer; `Discard and exit` and `Leave them` are
+answered from the dial (#5640).
 Each step's title is fixed, so a proposal taller than the pane still rings.
 
 **Auto mode default offer.** Drawn at the launch, before the prompt box, when the settings name another default mode.
 A pasted message is dropped by it, and a bare Enter answers Yes, which writes the person's settings: read as a
-question, it holds every message until it is answered, and No is Down then Enter. Its No row names the current mode
+question, it holds every message until it is answered, and No is Down then Enter. Yes is answered on the computer, No
+from the dial (#5640). Its No row names the current mode
 from Claude Code's own four (`manual mode`, `accept edits`, `bypass permissions`, `plan mode`); the reader matches it
 by its start and never carries the mode.
 
@@ -93,7 +97,8 @@ goes on in auto mode and turns on usage credits. Read as `credits`, by its title
 footer, which is assumed.
 
 **Computer use approval.** Drawn in the pane during the turn, as a `request_access` call asks for apps and grants:
-`Allow for this session` lets Claude Code control those apps, for up to 24 hours. Its body names the person's apps and
+`Allow for this session` lets Claude Code control those apps, for up to 24 hours; a one-session allow, it and Deny are
+answered from the dial (#5640). Its body names the person's apps and
 the grants asked for (`Also requested:`); the dial offers the rows without them. A request for more apps than the pane
 holds pushes the title out, and still rings. The same wait line may stand for its neighbour `Take over the screen?`
 (88130543), which no fixture shows and nothing reads. The binary's `Claude wants to use these apps` (85151774, the
@@ -102,7 +107,8 @@ lister's `need:d422aa8f`) sits among the computer-use module's literals, apart f
 
 **Cloud launch question.** `claude --cloud` asks in the local pane before its cloud session starts, and the session
 waits for the answer; `claude -p --cloud` cannot ask and fails. The fixture is the hooks question: `Yes, run hooks for
-cloud sessions` runs the person's hooks for each cloud session started from this machine. Its body lists those hooks;
+cloud sessions` runs the person's hooks for each cloud session started from this machine, a lasting setting answered on
+the computer; its two No rows are answered from the dial (#5640). Its body lists those hooks;
 the dial offers the rows without them. The other launch questions (this machine's MCP servers, plugins, settings, a
 folder on the computer, a removed computer, the unattended-serving consent) share its shape, a Claude Code title over
 `Yes, …` / `No, …` / `Not now` rows, with rows of their own: none has a fixture, and nothing reads them.
