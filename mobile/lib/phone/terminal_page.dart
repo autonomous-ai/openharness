@@ -882,7 +882,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (accepts != _acceptedInput) {
       _acceptedInput = accepts;
       if (accepts) {
-        _keysIgnored.value = false;
+        _keysIgnored.value = null;
         _raiseForQuestion();
         _raiseForFirstSession();
       }
@@ -2004,9 +2004,34 @@ class _TerminalPageState extends State<TerminalPage>
           true ||
       (session?.readOnly ?? false);
 
-  /// A key was typed while another app holds the terminal: the line says how to type
-  /// (`Keys are ignored — tap here to take control.`), until this phone takes it.
-  final _keysIgnored = ValueNotifier<bool>(false);
+  /// A key was typed while another app holds the terminal: who held it then ([_holderOf]). The
+  /// line says how to type (`Keys are ignored — tap here to take control.`) while that holder
+  /// still does, until this phone takes it.
+  final _keysIgnored = ValueNotifier<Object?>(null);
+
+  /// Who holds [session]'s terminal, as the line names it: a new holder starts the line over.
+  static Object _holderOf(TerminalSession session) {
+    final holder = session.takenOverBy ?? session.heldBy;
+    return (
+      left: session.holderLeft,
+      kind: holder?.kind,
+      name: holder?.name,
+      machineId: holder?.machineId,
+    );
+  }
+
+  /// Whether another app holds the terminal of a write grant's [session]: its keys go nowhere, and
+  /// a tap or ⏎ takes it.
+  bool _sharedHeldElsewhere(TerminalSession session) =>
+      !_sharedViewOnly(session) &&
+      (session.watching || session.status == TerminalSessionStatus.takenOver);
+
+  /// A key of the key bar pressed while it is dimmed: on a write grant's terminal another app
+  /// holds, the line says it was ignored, as for a typed key ([_onSharedKey]).
+  void _sharedKeyRefused(TerminalSession session) {
+    if (!_shared || !_sharedHeldElsewhere(session)) return;
+    _keysIgnored.value = _holderOf(session);
+  }
 
   /// The Desktop's line for a shared terminal whose owner is out of reach.
   static const _ownerAwayLine = 'Waiting for the owner to reconnect.';
@@ -2027,12 +2052,7 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (session == null ||
-        _sharedViewOnly(session) ||
-        !(session.watching ||
-            session.status == TerminalSessionStatus.takenOver)) {
-      return false;
-    }
+    if (session == null || !_sharedHeldElsewhere(session)) return false;
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isMetaPressed || keyboard.isControlPressed) return false;
     if (event.logicalKey == LogicalKeyboardKey.enter ||
@@ -2042,7 +2062,7 @@ class _TerminalPageState extends State<TerminalPage>
     }
     if ((event.character?.isNotEmpty ?? false) ||
         event.logicalKey == LogicalKeyboardKey.backspace) {
-      _keysIgnored.value = true;
+      _keysIgnored.value = _holderOf(session);
     }
     return false;
   }
@@ -2075,14 +2095,10 @@ class _TerminalPageState extends State<TerminalPage>
       case _:
         return null;
     }
-    if (_sharedViewOnly(session)) return null;
-    if (!(session.watching ||
-        session.status == TerminalSessionStatus.takenOver)) {
-      return null;
-    }
+    if (!_sharedHeldElsewhere(session)) return null;
     return _StatusLine(
       text: _takenTitle(session),
-      detail: _keysIgnored.value
+      detail: _keysIgnored.value == _holderOf(session)
           ? 'Keys are ignored — tap here to take control.'
           : 'Typing is paused. Tap here to take control.',
       color: tty.faint,
@@ -3566,6 +3582,11 @@ class _TerminalPageState extends State<TerminalPage>
                               session: session,
                               keyboardUp: _keyBarUp,
                               onDismiss: _dismissInput,
+                              // Another account's terminal held elsewhere: the line says the
+                              // key was ignored, as for a typed one.
+                              onRefused: shared
+                                  ? () => _sharedKeyRefused(session)
+                                  : null,
                               // `clear` and `paste` on the key bar: the prompt
                               // emptied, and the phone's clipboard — text or
                               // image — through the same path as the sheet's
