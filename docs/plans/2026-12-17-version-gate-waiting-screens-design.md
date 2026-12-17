@@ -173,7 +173,8 @@ naming the screen or source and what is missing:
 8. Every source new since the baseline that a `read` screen maps (with or without `fromSource`) has, in that screen, a
    capture at or above the source's version: each new one gets a capture and a reader, never only an older capture
    of the screen it joins. A source's version is its own `version` (Claude Code's CHANGELOG section), else the lowest
-   version among the engine's committed snapshots that list it (Codex). A `notAWait` screen needs no capture.
+   version among the engine's committed snapshots at or above the baseline that list it (Codex). A `notAWait` screen
+   needs no capture.
 
 `cli/src/engines/waitingScreens/check.spec.ts` asserts `verifyProblems` is empty for each engine at its
 `NEWEST_VERIFIED_*`. It runs in PR CI with the CLI's vitest suite.

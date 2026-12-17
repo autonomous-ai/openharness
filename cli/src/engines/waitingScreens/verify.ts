@@ -33,12 +33,14 @@ export function verifyProblems(
   }
 
   const known = new Set(own.flatMap((snapshot) => snapshot.sources.map((source) => source.id)))
-  // A source's version: its own (Claude Code's CHANGELOG section), else the lowest snapshot that lists it (Codex). An
-  // own version that does not parse falls back to the snapshot's, so a typo still needs a capture rather than none.
+  // A source's version: its own (Claude Code's CHANGELOG section), else the lowest snapshot at or above the baseline
+  // that lists it (Codex): one dropped before the baseline and brought back is new from where it came back. An own
+  // version that does not parse falls back to the snapshot's, so a typo still needs a capture rather than none.
+  const floor = parseVersion(baseline)
   const sourceVersion = new Map<string, string>()
   for (const snapshot of own) {
     const at = parseVersion(snapshot.version)
-    if (!at) continue
+    if (!at || (floor && !versionAtLeast(snapshot.version, floor))) continue
     for (const source of snapshot.sources) {
       const was = sourceVersion.get(source.id)
       if (was === undefined || versionAtLeast(was, at)) sourceVersion.set(source.id, snapshot.version)
