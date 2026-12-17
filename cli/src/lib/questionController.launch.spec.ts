@@ -493,6 +493,74 @@ describe('a pane read from its launch until it binds (#5650)', () => {
     })
   })
 
+  // Once a launch, read once: what is not its row going neither ends nor starts its read again (review m1).
+  describe('once a launch', () => {
+    it('a Stop on a resumed pane not bound yet neither ends its launch read nor starts it again: it goes on to its cap', async () => {
+      const t = launching('claude', { sessionId: 's1' })
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.watcher.stop('s1')
+      t.watcher.readLaunch(t.row)
+      await t.advance(3 * 60 * MINUTE)
+      // The window cut at its 2nd read, then the back-off's 5 reads.
+      expect(t.reads).toHaveLength(2 + 5)
+      expect(t.ended()).toEqual(['[question] s1 launch read ended · cap · reads=7'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a Stop while no client is there leaves the read to go on when one comes', async () => {
+      const t = launching('claude', { sessionId: 's1' })
+      t.state.device = false
+      t.watcher.readLaunch(t.row)
+      await t.advance(11 * MINUTE)
+      t.watcher.stop('s1')
+      t.state.device = true
+      await t.advance(30 * MINUTE)
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.reads.length).toBeGreaterThan(0)
+      expect(t.ended()).toEqual([])
+      t.watcher.stopAll()
+    })
+
+    it('a bind, then an unbind, starts no launch read again for the same launch', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      await t.advance(15_000)
+      const read = t.reads.length
+      t.row.sessionId = ''
+      t.row.boundAt = null
+      t.watcher.readLaunch(t.row)
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(read)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=2'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('its agent gone, its record goes, capped or bound: no record outlives its agent', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(2 * 60 * MINUTE)
+      t.watcher.agentGone('a1')
+      // The same launch looked at again is read again: nothing was kept of it.
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(12 + 7)
+      t.bind()
+      await t.advance(15_000)
+      t.watcher.agentGone('a1')
+      t.row.sessionId = ''
+      t.row.boundAt = null
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(12 + 7 + 7 + 7)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · cap · reads=12', '[question] a1 launch read ended · bound · reads=7'])
+      t.watcher.stopAll()
+    })
+  })
+
   describe('a row gone, the records kept, and no client', () => {
     it('a row gone at a read ends its launch read, and its record goes', async () => {
       const t = launching('codex')
