@@ -85,6 +85,13 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
   // machine: both answered on the computer, Not now from the dial.
   { title: 'Turn on computer use?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [onComputer('Turn on'), onComputer('Turn off computer use in all projects'), walkedRow('Not now')] },
+  // Remote Control's offer, drawn in the pane when `/send-to-project` finds it off (remote-control-send-choice-2.1.351-
+  // from-source.txt, #5648): the title (linux-x64 102786204, its apostrophe U+2019) and `Turn on Remote Control and send`
+  // (102786173); `Not now` from the wait line (102455079). Its body line (102786343) may be the confirm step's, so
+  // nothing here reads it. Turning Remote Control on is a lasting setting that sends the session out: answered on the
+  // computer, Not now from the dial.
+  { title: 'Remote Control is off, so this session can\u2019t be sent', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Turn on Remote Control and send'), walkedRow('Not now')] },
 ]
 
 /** A Claude Code question read by one fixed line of its own and its footer alone (#5648): its rows are unknown, so none
@@ -111,7 +118,7 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
- * cloud session's launch question and computer use's on/off choice (#5648); and, first, ultraplan's cloud choice
+ * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first, ultraplan's cloud choice
  * (#5648), read by its title alone (SHOWN_CHOICES), so its line wins over rows drawn under it. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
