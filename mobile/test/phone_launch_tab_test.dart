@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_swipe.dart';
+import 'package:harness_mobile/phone/machines_tab.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/phone/welcome/pick_up_page.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
@@ -173,6 +174,34 @@ void main() {
 
       expect(pager(tester).agentId, 'c');
       expect(app.activeDeskTabId, 't2');
+      await tearDownHome(tester);
+    });
+
+    testWidgets("Computers' Start opens a harness in a tab, and on All the "
+        'pick stays All', (tester) async {
+      final app = await deskApp(PagerConn(), opensTerminals: false, tabs: tabs);
+      addTearDown(app.dispose);
+      // Just set up from this phone, and its harness, `a`, is already in Desktop.
+      app.markMachineNew('m');
+      final opened = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PhoneShellScope(
+            onMachineLinked: (_) {},
+            onOpenAgent: (_, agentId) => opened.add(agentId),
+            child: MachinesTab(notifier: app),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('machines-start-m')));
+      await tester.pump();
+      await tester.pump();
+      // Start reads the desk, which arms the foreground poll: put the phone away.
+      app.handleAppPaused();
+
+      expect(opened, ['a']);
+      expect(app.activeDeskTabId, isNull);
       await tearDownHome(tester);
     });
 
