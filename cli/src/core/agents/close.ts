@@ -104,7 +104,7 @@ export function createAgentClosing({
       return { activity, dialog: activity === 'needs_input' ? reading?.dialog ?? null : null }
     },
     idleCurrent: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
-    // A screen the engine draws before any conversation, as its pane shows it now (lib/closeAgentService.ts).
+    // A screen the engine draws before any conversation, as its pane shows it now (lib/closeAgentService.ts, #5640).
     atStartupQuestion: s => showsBeforeConversation(readScreen, captureTerminal, s),
     checkpoint: async (s, phase) => {
       const captured = phase === 'before' ? await terminals.captureRetained(s, { historyLines: 2000 }) : null

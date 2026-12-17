@@ -235,8 +235,9 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('session-goal-proposal')] },
   },
   // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog. The binary's
-  // `Claude wants to use these apps` (need:d422aa8f) is not mapped: it sits among the tier text the model is told, not
-  // the dialog's strings, so it stays a baseline source.
+  // `Claude wants to use these apps` (need:d422aa8f) is not mapped: it sits among the computer-use module's literals,
+  // apart from the dialog's own strings (the 88131xxx cluster), and where it is drawn is unknown, so it stays a baseline
+  // source (#5640).
   {
     id: 'computer-use-approval',
     since: '2.1.243',

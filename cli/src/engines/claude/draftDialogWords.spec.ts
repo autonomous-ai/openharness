@@ -219,7 +219,8 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
 
   // The questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, auto mode's setup review and its
   // default offer, computer use's approval and the cloud launch question, each by its rows over its footer, the screen's
-  // last line; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with the rule over it, in each place that is not the live screen.
+  // last line; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with the
+  // rule over it, in each place that is not the live screen.
   const SETUP = [RULE, '  Set up iTerm2 split panes', '', '  To use native iTerm2 split panes for teammates, you need the it2 CLI tool.',
     '', '  ❯ Install it2 now   Uses pip to install the it2 CLI tool', '    Use tmux instead  Opens teammate panes in tmux',
     "    Cancel            Don't open teammates for now", '', '  ↑/↓ to navigate · enter to select · esc to cancel']
@@ -304,7 +305,8 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
   it.each(QUESTIONS)('reads the permission prompt, with its rows, not a %s its command quotes', (_name, lines) => {
     for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, lines),
       commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, lines)]) {
-      expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+      expect(screen.inspect(capture))
+        .toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
     }
   })
 })

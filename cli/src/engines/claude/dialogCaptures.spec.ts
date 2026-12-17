@@ -423,9 +423,11 @@ describe('auto mode\'s setup review', () => {
   const FLAGGED = 'Review rules that skip checks'
   const PROPOSAL_ROWS = walked('Looks good — save it', 'Discard and exit')
   const FLAGGED_ROWS = walked('Remove them all', 'Pick which to remove', 'Leave them')
-  const REVIEWS: Array<[string, string, QuestionRow[]]> = [
-    ...['100x30', '80x24', '60x20'].map(size => [`auto-mode-setup-review-2.1.351-${size}.txt`, PROPOSAL, PROPOSAL_ROWS] as [string, string, QuestionRow[]]),
-    ...['100x30', '80x24', '60x20'].map(size => [`auto-mode-setup-review-flagged-2.1.351-${size}.txt`, FLAGGED, FLAGGED_ROWS] as [string, string, QuestionRow[]]),
+  type Review = [string, string, QuestionRow[]]
+  const REVIEWS: Review[] = [
+    ...['100x30', '80x24', '60x20'].map((size): Review => [`auto-mode-setup-review-2.1.351-${size}.txt`, PROPOSAL, PROPOSAL_ROWS]),
+    ...['100x30', '80x24', '60x20'].map((size): Review => [`auto-mode-setup-review-flagged-2.1.351-${size}.txt`, FLAGGED,
+      FLAGGED_ROWS]),
   ]
 
   it('reads every setup review capture here', () => {
@@ -502,12 +504,13 @@ describe('the offer to make auto mode the default', () => {
     expect(asking(own(name))).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
-  it.each(['manual mode', 'accept edits', 'bypass permissions', 'plan mode'])('reads its No row naming %s as the same row, the mode never in the reading', (mode) => {
-    const capture = own('auto-mode-default-offer-2.1.351-100x30.txt').replace('No, keep manual mode', `No, keep ${mode}`)
-    expect(stripVTControlCharacters(capture)).toContain(`No, keep ${mode}`)
-    expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
-    expect(JSON.stringify(screen.inspect(capture))).not.toContain(mode)
-  })
+  it.each(['manual mode', 'accept edits', 'bypass permissions', 'plan mode'])(
+    'reads its No row naming %s as the same row, the mode never in the reading', (mode) => {
+      const capture = own('auto-mode-default-offer-2.1.351-100x30.txt').replace('No, keep manual mode', `No, keep ${mode}`)
+      expect(stripVTControlCharacters(capture)).toContain(`No, keep ${mode}`)
+      expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+      expect(JSON.stringify(screen.inspect(capture))).not.toContain(mode)
+    })
 
   it.each(OFFERS)('reads %s as a reading the worker\'s protocol carries to the core', (name) => {
     expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
@@ -665,7 +668,8 @@ describe('the cloud session\'s launch question', () => {
  */
 describe('a walked screen coloured word by word', () => {
   /** [line] drawn again with each of its words in a colour of its own. */
-  const byWord = (line: string) => stripVTControlCharacters(line).replace(/\S+/g, word => `\u001b[38;5;174m${word}\u001b[39m`)
+  const byWord = (line: string) =>
+    stripVTControlCharacters(line).replace(/\S+/g, word => `\u001b[38;5;174m${word}\u001b[39m`)
   /** [capture] with the row starting [second] and its last line, the footer, each coloured word by word. */
   const coloured = (capture: string, second: string) => {
     const lines = capture.split('\n')
@@ -688,7 +692,7 @@ describe('a walked screen coloured word by word', () => {
       walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')],
   ]
 
-  it.each(WALKED)('reads %s as the same open question with its second row and footer coloured', (name, second, title, rows) => {
+  it.each(WALKED)('reads %s as the same open question, its second row and footer coloured', (name, second, title, rows) => {
     const capture = coloured(own(name), second)
     // The second row's first two words never come through whole: each is a run of its own.
     expect(capture).not.toContain(rows[1].label.split(' ').slice(0, 2).join(' '))

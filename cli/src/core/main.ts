@@ -3009,6 +3009,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     markDeleted,
     clearDeleted,
     stopNative: (session, current, confirmUnused) => nativeControls.stop(session, current, confirmUnused),
+    // The close's own test, from the reading's flag: a delete reads an unused chat at any screen drawn before a
+    // conversation as having none, as it read one at the trust question, with no dialog kind named here (#5640).
     atFolderTrust: (session) => showsBeforeConversation(screens.read, captureTerminal, session),
     atEmptyComposer: async (session) => {
       const reading = await screens.read(session, await captureTerminal(session.agentId, 80))
