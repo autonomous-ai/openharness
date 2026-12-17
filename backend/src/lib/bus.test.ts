@@ -414,13 +414,17 @@ describe('revoked computers', () => {
   beforeEach(() => { pub.set.mockReset(); pub.exists.mockReset(); pub.del.mockReset() })
 
   // Security recheck: a lane is refused while Redis cannot say (deviceWs.ts), never let in as not revoked.
-  it('fails a read of a computer\'s revoke that Redis cannot answer, and never throws on a mark or a clear', async () => {
+  it('fails a read of a computer\'s revoke that Redis cannot answer, and never throws on a clear', async () => {
     pub.exists.mockRejectedValue(new Error('ECONNREFUSED'))
-    pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
     pub.del.mockRejectedValue(new Error('ECONNREFUSED'))
     await expect(bus.isDeviceRevoked('a')).rejects.toThrow('ECONNREFUSED')
-    await expect(bus.markDeviceRevoked('a')).resolves.toBeUndefined()
     await expect(bus.clearDeviceRevoked('a')).resolves.toBeUndefined()
+  })
+
+  // A mark Redis did not take must fail its revoke, which then keeps the device row: else the lane is let in.
+  it('fails a mark that Redis cannot take', async () => {
+    pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
+    await expect(bus.markDeviceRevoked('a')).rejects.toThrow('ECONNREFUSED')
   })
 })
 

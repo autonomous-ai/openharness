@@ -13,15 +13,20 @@ const machineFindMany = vi.hoisted(() => vi.fn())
 const machineFindFirst = vi.hoisted(() => vi.fn())
 const publishDeviceStatus = vi.hoisted(() => vi.fn())
 const clearDeviceRevoked = vi.hoisted(() => vi.fn())
+const deleteRow = vi.hoisted(() => vi.fn())
 
 vi.mock('../lib/prisma.js', () => ({
   prisma: {
-    deviceBinding: { findMany, findFirst, findUnique, count, create, update, updateMany },
+    deviceBinding: { findMany, findFirst, findUnique, count, create, update, updateMany, delete: deleteRow },
     machine: { findMany: machineFindMany, findFirst: machineFindFirst },
   },
   machineAlive: {},
 }))
-vi.mock('../lib/bus.js', () => ({ getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked }))
+// The real mark, over the unit runner's Redis that refuses every command (noRedis.test-support.ts): a Redis outage.
+vi.mock('../lib/bus.js', async (importActual) => ({
+  getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked,
+  markDeviceRevoked: (await importActual<typeof import('../lib/bus.js')>()).markDeviceRevoked,
+}))
 
 import { Prisma } from '@prisma/client'
 import { computerDeviceId, deviceService } from './DeviceService.js'
@@ -354,5 +359,17 @@ describe('resolveOrCreateForComputer', () => {
     update.mockResolvedValue(device())
     await resolve()
     expect(update.mock.calls[0]![0].where).toMatchObject({ userId: 'u1' })
+  })
+})
+
+describe('revoke', () => {
+  // #5597, security recheck: a revoke that cannot mark its computer would leave its send-only lane let in, with the row
+  // that pairing again needs gone. It fails, and keeps the row, so the owner's retry marks it.
+  it('keeps the device and fails when its computer cannot be marked revoked', async () => {
+    findFirst.mockResolvedValue(device())
+    deleteRow.mockResolvedValue({})
+    machineFindMany.mockResolvedValue([])
+    await expect(deviceService.revoke('dev-1', 'u1')).rejects.toThrow("Stream isn't writeable")
+    expect(deleteRow).not.toHaveBeenCalled()
   })
 })
