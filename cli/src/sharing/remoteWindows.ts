@@ -12,8 +12,8 @@ import type { WindowRelay, WindowRelaySession, WindowRelaySink } from '../core/a
 import { E2E_VERSION } from '../lib/e2ee/core.js'
 import { knownCode } from '../lib/knownLine.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
-import { decodeTerminalLocal, TERMINAL_BINARY_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES, TerminalBinaryKind,
-  type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, TERMINAL_BINARY_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES,
+  TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
@@ -36,9 +36,9 @@ const ID_MAX = 128
 const heard = (type: unknown): type is string =>
   typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
 /** The link's per-minute budgets a window's frames are counted in, as adapterWs.ts picks them: output and keyframes,
- *  each one budget for its JSON frames and its bytes alike; syncs, bytes only (the link relays no JSON one); and every
- *  other JSON frame, each type a budget of its own there, counted here together. */
-type Paced = 'json' | 'output' | 'keyframe' | 'sync'
+ *  each one budget for its JSON frames and its bytes alike; syncs, bytes only (the link relays no JSON one); an upload's
+ *  progress; and every other JSON frame, each type a budget of its own there, counted here together. */
+type Paced = 'json' | 'output' | 'keyframe' | 'sync' | 'progress'
 /** The bytes a terminal sends down (terminalStreamManager.ts), each kind in its budget. The link reads each one's kind
  *  too: a browser's would close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
 const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalBinaryKind.output, 'output'],
@@ -46,10 +46,24 @@ const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalB
 /** The JSON frames the link counts in the budget of a terminal's bytes (adapterWs.ts: a `terminal_*` frame by its type,
  *  a binary one by its kind's name): counted apart, a window passed on twice its share of each (#5592 security
  *  recheck). */
-const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe']])
+const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
+const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe'],
+  [UPLOAD_PROGRESS, 'progress']])
 /** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
 const UPLOAD_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile])
-const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
+/** An upload's chunk: the phone's (mobile terminal_binary.dart `terminalUploadChunkBytes`) and the core's
+ *  (terminalStreamManager.ts `UPLOAD_CHUNK_BYTES`). */
+const UPLOAD_CHUNK_BYTES = 256 * 1024
+/**
+ * The most progress frames a window passes on in a second: 80. The phone keeps 4 chunks out ahead of the owner's
+ * progress and sends no more until one comes (`terminalUploadWindowBytes`), and gives the upload up after 30 s without
+ * one, so a progress dropped can stop a real upload. The largest the owner's daemon takes, 20 MiB, is 80 chunks, each
+ * answered once, and a pane uploads one file at a time, each begun with a round trip to the owner: every progress of
+ * one upload fits in a second, however fast the link (4 chunks a round trip is 80 a second at 50 ms). An owner past it
+ * is dropped until the second turns.
+ */
+const UPLOAD_PROGRESS_PER_SECOND = TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES / UPLOAD_CHUNK_BYTES
+const SECOND_MS = 1_000
 /**
  * What the owner sends a window leaves by this computer's own backend link, which counts a terminal's frames in
  * per-minute budgets of the whole computer's, one a kind (backend terminalRelay.ts `limits`, adapterWs.ts): an owner
@@ -92,6 +106,9 @@ const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
   keyframe: share(600, 64 * MiB),
   // The link's 1,200 and 8 MiB: 18 a minute, where a stream marks one each 5 s (terminalStreamManager.ts).
   sync: share(1_200, 8 * MiB),
+  // The link's 600 and 64 MiB of an upload's progress: 1 MiB, where a real one is ~250 bytes. Its frames are the app's
+  // chunks, paced by the second (`UPLOAD_PROGRESS_PER_SECOND`), not the minute's 9, which would stop a 20 MiB upload.
+  progress: { frames: Number.POSITIVE_INFINITY, bytes: share(600, 64 * MiB).bytes },
 }
 /** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
  *  (mobile shared_window.dart `_ownerAway`), as it does for any close it cannot read. */
@@ -117,12 +134,19 @@ interface RemoteWindow {
   requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
   /** What it passed on since `minuteAt`, each budget's frames and bytes, and whether a drop was said this minute. */
   minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
-  /** Upload chunks the app sent that the owner has not yet acknowledged: as many progress frames pass, unpaced. */
-  uploads: number
+  /** Upload chunks the app sent that the owner has not yet acknowledged: as many progress frames pass, and of them
+   *  `UPLOAD_PROGRESS_PER_SECOND` at most since `secondAt`. */
+  uploads: number; secondAt: number; progressInSecond: number
 }
 
-const unused = (): Record<Paced, { frames: number; bytes: number }> =>
-  ({ json: { frames: 0, bytes: 0 }, output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 } })
+const unused = (): Record<Paced, { frames: number; bytes: number }> => ({ json: { frames: 0, bytes: 0 },
+  output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 } })
+
+/** Whether the owner may answer one more of the app's chunks with a progress this second. */
+const progressOwed = (window: RemoteWindow, now: number): boolean => {
+  if (now - window.secondAt >= SECOND_MS) { window.secondAt = now; window.progressInSecond = 0 }
+  return window.uploads > 0 && window.progressInSecond < UPLOAD_PROGRESS_PER_SECOND
+}
 
 const payloadOf = (frame: Record<string, unknown>): Record<string, unknown> =>
   typeof frame.payload === 'object' && frame.payload !== null ? frame.payload as Record<string, unknown> : {}
@@ -203,7 +227,7 @@ export class RemoteShareWindows {
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
     const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
-      used: unused(), capped: false, uploads: 0 }
+      used: unused(), capped: false, uploads: 0, secondAt: Date.now(), progressInSecond: 0 }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {
@@ -219,8 +243,7 @@ export class RemoteShareWindows {
         const type = sent.type
         if (!heard(type)) return false
         const payload = payloadOf(sent)
-        if (type === UPLOAD_PROGRESS && window.uploads > 0) window.uploads--
-        else if (!this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload))) return false
+        if (!this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload))) return false
         this.deps.toClient(connId, type, payload)
         return true
       },
@@ -265,9 +288,15 @@ export class RemoteShareWindows {
     const now = Date.now()
     if (now - window.minuteAt >= MINUTE_MS) { window.minuteAt = now; window.used = unused(); window.capped = false }
     const used = window.used[paced], limit = PER_MINUTE[paced]
-    const bytes = used.frames >= limit.frames ? Infinity : typeof size === 'number' ? size : size()
-    if (used.bytes + bytes <= limit.bytes) { used.frames++; used.bytes += bytes; return true }
-    used.frames = limit.frames
+    // A progress answers one of the app's chunks; one that answers none, or comes past the second's, spends nothing.
+    const owed = paced !== 'progress' || progressOwed(window, now)
+    const bytes = !owed || used.frames >= limit.frames ? Infinity : typeof size === 'number' ? size : size()
+    if (used.bytes + bytes <= limit.bytes) {
+      used.frames++; used.bytes += bytes
+      if (paced === 'progress') { window.uploads--; window.progressInSecond++ }
+      return true
+    }
+    if (owed) used.frames = limit.frames
     if (!window.capped) { window.capped = true; this.deps.measure(`remote_window_capped ${paced}`) }
     return false
   }
