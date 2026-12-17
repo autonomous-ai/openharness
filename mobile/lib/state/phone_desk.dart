@@ -70,7 +70,7 @@ class PhoneDesk {
 
   /// The pick ([activeTabId]) changed, to this tab or null for All: keep it,
   /// so the next launch opens in it. Handed every change but [restore]'s,
-  /// which is already what is kept.
+  /// which is already what is kept, and All at every [reset].
   final void Function(String? tabId)? onPicked;
 
   /// Whether this phone shows the tab: a machine profile hides the desk's
@@ -640,8 +640,11 @@ class PhoneDesk {
     // Not [pause]: a sign-out is not a pocket, and the next sign-in arms the net.
     _stopPolling();
     _joining = null;
-    // All, handed on so the kept pick goes too: the next account is not in it.
-    _pick(null);
+    // All, handed on so the kept pick goes too: the next account is not in it. Handed on even
+    // with nothing picked here, rather than through [_pick]: the pick the last run kept may not
+    // have been read back ([restore]) yet.
+    _activeTabId = null;
+    onPicked?.call(null);
     _newTabForNextAgent = false;
     _state.reset();
   }

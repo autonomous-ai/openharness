@@ -228,4 +228,20 @@ void main() {
     expect(store.values.containsKey(key), isFalse);
     expect(rig.app.activeDeskTabId, isNull);
   });
+
+  test('signing out before the kept pick is read back clears it too', () async {
+    store.values[key] = 't2';
+    final rig = viewer.viewerApp(storage: store);
+    addTearDown(rig.app.dispose);
+    rig.api.onMachines = () async => [viewer.remoteMachine('m')];
+    await rig.app.bootstrap();
+    await viewer.settle();
+    // No home screen has read the pick back yet: nothing is picked in memory.
+    expect(rig.app.activeDeskTabId, isNull);
+
+    await rig.app.logout();
+    await pumpEventQueue();
+
+    expect(store.values.containsKey(key), isFalse);
+  });
 }
