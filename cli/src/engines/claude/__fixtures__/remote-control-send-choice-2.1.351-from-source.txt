@@ -1,0 +1,29 @@
+
+[38;5;211m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;211mRemote[0m [1m[38;5;211mControl[0m [1m[38;5;211mis[0m [1m[38;5;211moff,[0m [1m[38;5;211mso[0m [1m[38;5;211mthis[0m [1m[38;5;211msession[0m [1m[38;5;211mcan’t[0m [1m[38;5;211mbe[0m [1m[38;5;211msent
+
+[0m  /send-to-project needs Remote Control so a Claude Project can read this session.
+
+  [38;5;153m❯[39m [38;5;153mTurn[39m [38;5;153mon[39m [38;5;153mRemote[39m [38;5;153mControl[39m [38;5;153mand[39m [38;5;153msend
+[39m    Not now
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

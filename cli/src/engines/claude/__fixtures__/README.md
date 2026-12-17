@@ -12,6 +12,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Screen | Read as | Line | Fixtures |
 |---|---|---|---|
 | Tool permission, edit approval, plan approval | permission | — | inline in the reader's specs |
+| Remote hook confirmation (`A hook run for this remote session requires confirmation`) | permission: the notice of a permission ask in a session that runs elsewhere, whose pane draws the ordinary permission prompt | — | none (linux-x64 103550211, 103550270, 109221281) |
 | AskUserQuestion | question | — | `question-*` |
 | Folder trust | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt` |
 | `.mcp.json` servers, one and several | `trust` | `Trust this folder?` | `mcp-approve-one-2.1.351-*`, `mcp-approve-several-2.1.351-*` |
@@ -22,7 +23,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Bypass-permissions warning | `bypass` | `Allow bypass mode?` | `bypass-warning-2.1.351-*` |
 | API key | `api_key` | `Use this API key?` | `apikey-approve-2.1.351-*`, the key written as `x`s |
 | Managed settings | `org_settings` | `Approve org settings?` | `org-settings-2.1.351-from-source.txt` |
-| Held message from another session | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
+| Held message from another session, also its wait line `A message from another session needs your approval` | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
 | MCP elicitation, form and URL | `mcp_input` | `Answer an MCP server` | `mcp-elicitation-form-2.1.351-*`, `mcp-elicitation-url-2.1.351-*` |
 | Costly resume (`Continue this conversation?`) | `resume` | `Resume this conversation?` | `resume-2.1.351-from-source.txt` |
 | Usage credits (`<model> now runs on usage credits. Switch models?`) | `credits` | `Use usage credits?` | `credits-2.1.351-from-source.txt` |
@@ -43,6 +44,9 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Auto mode billing notice (`Auto mode switched to its built-in safety check for this session`) | `credits` | `Use usage credits?` | `auto-mode-billing-notice-2.1.351-from-source.txt` |
 | Computer use approval (`Claude wants these permissions`) | question, walked to as the setup review is; its text the dialog's own title, never its apps | — | `computer-use-approval-2.1.351-from-source.txt` |
 | Cloud launch question (`Run this machine's hooks for cloud sessions?`) | question, walked to as the setup review is; its text the question's own title, never the person's hooks | — | `cloud-launch-question-2.1.351-from-source.txt`; the other launch questions have none |
+| Computer use on/off choice (`Turn on computer use?`) | question, walked to as the setup review is; `Turn on` and `Turn off computer use in all projects` answered on the computer; at a short pane its notice, read whole: every row answered on the computer | — | `computer-use-toggle-2.1.351-from-source.txt`, `computer-use-toggle-too-small-2.1.351-from-source.txt` |
+| Ultraplan cloud choice (`Run ultraplan in the cloud?`) | question, read by its title alone: its rows are unknown and never read, offered as one row `Choose`, answered on the computer; with its title out of the pane, nothing | — | `ultraplan-cloud-choice-2.1.351-from-source.txt` |
+| Remote Control send choice (`Remote Control is off, so this session can’t be sent`) | question, walked to as the setup review is; `Turn on Remote Control and send` answered on the computer; read the same without its body line | — | `remote-control-send-choice-2.1.351-from-source.txt`; its next steps have none |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
@@ -113,6 +117,36 @@ the computer; its two No rows are answered from the dial (#5640). Its body lists
 the dial offers the rows without them. The other launch questions (this machine's MCP servers, plugins, settings, a
 folder on the computer, a removed computer, the unattended-serving consent) share its shape, a Claude Code title over
 `Yes, …` / `No, …` / `Not now` rows, with rows of their own: none has a fixture, and nothing reads them.
+
+**Computer use on/off choice.** Drawn in the session's pane as computer use is enabled from `/mcp` (computer-use, then
+Enable) or a mod asks for it. `Turn on` writes the person's settings and `Turn off computer use in all projects` turns
+it off for every project on the machine: both answered on the computer, and only `Not now` from the dial, Down, Down,
+then Enter (#5648). Its body says what computer use may do (control the allowed apps, take screenshots); the dial
+offers the rows without it. No fake reaches it, so its fixture is from source. A pane too short for the whole question
+may draw `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer
+use on.` in its place, perhaps without `Turn on`. That form is unseen, so it is read by the whole notice, one fixed
+string, over its footer (#5648): under the title, or at the top of a pane that cuts the rule or the title with it, with
+nothing under it but its rows, and read on across the lines a narrow pane wraps it onto. Its rows are never read, and
+the dial is offered all three, each answered on the computer, so nothing is sent over rows the person cannot see. The
+notice wins over rows drawn under it; lower in another screen, as a goal the model proposes, or first in one cut at its
+top, it is that screen's body, and that screen reads as itself.
+
+**Ultraplan cloud choice.** Drawn in the session's pane as a prompt runs `/ultraplan`, before any cloud session starts.
+At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows it, and no string names its rows: their
+number, labels and order are unknown, and the fixture draws three `<row>`. It is read by its title over its footer
+alone (#5648), the title at the top of the screen: no row, cursor or count is read, and the dial is offered one fixed
+row, `Choose`, answered on the computer. So it rings, and nothing is sent from the dial. A pane too short for its title
+reads nothing, and the title lower in another screen is that screen's body. Its fixture is from source; once the
+server gate opens, a real capture replaces it and fixes the rows.
+
+**Remote Control send choice.** Drawn in the session's pane when `/send-to-project` finds Remote Control off. `Turn on
+Remote Control and send` turns Remote Control on, a lasting setting, and sends the session to a Claude Project: answered
+on the computer, and only `Not now` from the dial, Down, then Enter (#5648). Its body says why Remote Control is needed;
+that line may be the confirm step's, so the reader reads the screen the same without it, and the dial offers the rows
+without it. No fake reaches it, so its fixture is from source. The steps after it wait on the person too, each a wait
+line of its own, grandfathered with no fixture and read by nothing: `confirm: turning Remote Control on to send`
+(103550169), `choose: the project this session is sent to` (103553669) and `confirm: the message sent to the project`
+(103553458), linux-x64 offsets.
 
 ## Question dialogs (#4872)
 
@@ -290,3 +324,15 @@ bytes, never run. Each string's place is its byte offset in that binary:
 | auto-mode-billing-notice-2.1.351-from-source.txt | `Auto mode switched to its built-in safety check for this session` (86148919), `You can keep working. The built-in check reviews actions before they run. It sends extra requests to Claude, which are paid for like the rest of your work.` (86149185), `We're changing auto mode to no longer charge for classifier requests in Claude Code.` (86149381), `However, this session isn't eligible because your requests go through ` (86148807) and `, which isn't compatible with this update.` (86148877) with the gateway written `<host>`, `To fix it and access the new version of auto mode, ask your gateway to implement: ` (86148725) with its URL (81102272), `By continuing, you agree to turn on usage credits per our Help Center:` (81947358) with its URL (81102345). Assumed, not seen: the layout (`auto-mode-cant-check-2.1.351-100x30.txt`'s), the footer `enter to continue in auto mode · esc to cancel` (in no string; from `acknowledge the classifier billing notice (Enter continues in auto mode)`, 81184430), and the body: the gateway variant with the usage-credits agreement is one guessed variant of the billing state. That this title is the billing notice rests on the strings' cluster (86148639-86149511), its close `continue_unacknowledged` (86153667) and the key `autoModeClassifierBillingNoticeAcknowledgedAt` (78021293), not on code |
 | computer-use-approval-2.1.351-from-source.txt | 100 × 30. The title `Claude wants these permissions` (88131673), two apps written `<app>`, `Also requested:` (88131283) with `Read your clipboard` (88130237) and `Write to your clipboard` (88130256), `This approval lasts up to 24 hours.` (88131793), and the rows `Allow for this session` (87903589) and `Deny, and tell Claude what to do differently` (88131239). Its wait line is `Claude wants to use your computer` (81947484), with `choose: allow or deny the computer-use action` (81947517) and the key `computer_use_approval` (81930520) among the permission keys. Assumed, not seen: the layout (#5622's above), the body's order, the rows unnumbered, and `Allow for this session` as its allow row, a shared string first stored beside the memory-read strings. `Claude wants to use these apps` (85151774) sits among the computer-use module's literals, apart from the dialog's own strings (the 88131xxx cluster); where it is drawn is unknown, and nothing reads it |
 | cloud-launch-question-2.1.351-from-source.txt | 100 × 30. The hooks question (`launch_hooks`, 88306969): the title `Run this machine's hooks for cloud sessions?` (88307876), the body (88308075) wrapped at 100 columns, `Hooks from this machine: ` (88308959) with one hook written `<hook>`, `Not now: no hooks run until you say yes.` (88307935), and the rows `Yes, run hooks for cloud sessions` (88308527), `No, don't run hooks for cloud sessions` (88307785) and `Not now` (a shared string). Its wait line is `Your cloud session needs an answer before it can start` (81947283), with the key `cloud_launch_question` (81947337) and `answer: a question before the cloud session starts` (81946892); `claude -p --cloud` fails with `Error: the session is waiting on a question this run cannot answer; open it to answer: ` (88664289). Assumed, not seen: the layout, the rows unnumbered and in that order, and `Not now` as its last row |
+
+## From source (#5648)
+
+Built from the strings of the `@anthropic-ai/claude-code-linux-x64@2.1.351` package's `claude` binary, read as bytes,
+never run. Each string's place is its byte offset in that binary, not the darwin-arm64 one #5640's offsets are in:
+
+| File | Strings (byte offset) |
+|---|---|
+| computer-use-toggle-2.1.351-from-source.txt | 100 × 30, in #5622's layout. The title `Turn on computer use?` (103556300); the body `Claude can do anything the apps you allow can do, including changing or deleting files anywhere on your computer. Some actions can’t be undone.` (UTF-16, 103556822; U+2019), `It can make mistakes or be tricked by websites and docs.` (103555997) and `Claude takes screenshots as it works, even if your device is locked, and saves them with your conversation. Close anything sensitive.` (103556167); the rows `Turn on` (no string of its own, named by `Computer use enable refused: no Turn on in its dialog`, 109318859), `Turn off computer use in all projects` (103565851) and `Not now` (a shared string), in the order of the wait line `choose: turn computer use on, turn it off, or not now` (103549266). Not drawn: `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.` (103556053) and the way in, `Computer use still needs your OK. Run /mcp, choose computer-use, then Enable.` (103566290). Tried on the rig (2.1.351 darwin-arm64, fakes): `/mcp` lists no server, so Enable is never reached. Assumed, not seen: the layout, the body's order and its two paragraphs, the rows unnumbered, the footer `enter to confirm · esc to cancel` and the cursor on `Turn on`; whether a short pane draws the rows or the notice, and at which sizes |
+| computer-use-toggle-too-small-2.1.351-from-source.txt | 60 × 20, in #5622's layout, from computer-use-toggle-2.1.351-from-source.txt's strings: the title `Turn on computer use?` (103556300); in the body's place the notice `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.` (103556053), wrapped at 56 columns; the rows `Turn off computer use in all projects` (103565851) and `Not now` (a shared string). Assumed, not seen: that a short pane draws the notice in the body's place; the layout; the rows drawn under it, two without `Turn on`, unnumbered, the cursor on the first; the footer `enter to confirm · esc to cancel`; nothing under the footer |
+| ultraplan-cloud-choice-2.1.351-from-source.txt | 100 × 30, in #5622's layout. The title `Run ultraplan in the cloud?` (106323881), alone in a pool of status strings beside `ultraplan needs your input` (106323580), not in the launch cluster. Not drawn: `ultraplan-choice` (108822330) and `This will try to clone your git remote and fall back to uploading this repository.` (108822346), drawn perhaps in one case only (`run_with_upload_notice`, beside `tengu_ultraplan_dialog_choice`, near 106288220); the `ultraplan-launch` step's strings (108822428-108822583: `Loading…`, `turn off Remote Control and run in a cloud session`, `More information: `, `Proceed?`, `This turns off Remote Control for this session.`, `Prompt (sent from a connected channel): `), whose words apply only while Remote Control is on; `Refine local plan` (106288220), among launch-failure codes, not rows. Tried on the rig (fakes): `/ultraplan` is `Unknown command`. Assumed, not seen: the prompt box over the dialog, empty; the layout, with no body; the rows, three `<row>` unnumbered, the spec's guess; the cursor on the first; the footer `enter to confirm · esc to cancel`, in no string of the launch cluster |
+| remote-control-send-choice-2.1.351-from-source.txt | 100 × 30, in #5622's layout. The title `Remote Control is off, so this session can’t be sent` (102786204; U+2019, read from the bytes); the body `/send-to-project needs Remote Control so a Claude Project can read this session.` (102786343, after its key `continue_in_projects_remote_control`, 102786308); the rows `Turn on Remote Control and send` (102786173, after its key `remote_callout`, 102786159) and `Not now` (no run of its own: 14 hits, each inside a longer string), in the order of the wait line `choose: turn on Remote Control and send, or not now` (102455079), which names row 0 verbatim. Not drawn, the flow's other strings: `send_to_project_remote_control_offer` (98901035), `offers_send_to_project` (102786536), `What should the message say?` (102786423), `Choose Send again to confirm.` (102786479) and the outcome `Remote Control stays off, so nothing was sent: a project reads this session through it.` (107545928). Siblings, grandfathered: `confirm: turning Remote Control on to send` (103550169), `choose: the project this session is sent to` (103553669), `confirm: the message sent to the project` (103553458). Assumed, not seen: the layout, the body as one line of its own, the rows unnumbered and in the wait line's order, the cursor on the first row, the footer `enter to confirm · esc to cancel` (no footer string in the cluster), and nothing under the footer |
