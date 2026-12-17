@@ -3,23 +3,28 @@
 #include <flutter/standard_method_codec.h>
 #include <wtsapi32.h>
 
+#include <optional>
+
+#include "session_lock_flags.h"
+
 namespace {
 
-// Whether this session is locked now. Windows 7 reported SessionFlags
-// inverted; Flutter runs on Windows 10 and later, where WTS_SESSIONSTATE_LOCK
-// means locked. A failed query says unlocked: the next lock is heard anyway.
-bool SessionLocked() {
+// Whether this session is locked now, or nothing when the query fails or its
+// flags are not known (SessionLockedFromFlags): the next lock or unlock is
+// heard anyway.
+std::optional<bool> SessionLocked() {
   LPWSTR buffer = nullptr;
   DWORD bytes = 0;
   if (!::WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,
                                      WTS_CURRENT_SESSION, WTSSessionInfoEx,
                                      &buffer, &bytes)) {
-    return false;
+    return std::nullopt;
   }
   const auto* info = reinterpret_cast<const WTSINFOEXW*>(buffer);
-  const bool locked =
-      info != nullptr && bytes >= sizeof(WTSINFOEXW) && info->Level == 1 &&
-      info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+  std::optional<bool> locked;
+  if (info != nullptr && bytes >= sizeof(WTSINFOEXW) && info->Level == 1) {
+    locked = SessionLockedFromFlags(info->Data.WTSInfoExLevel1.SessionFlags);
+  }
   ::WTSFreeMemory(buffer);
   return locked;
 }
@@ -53,7 +58,10 @@ HarnessSessionLock::HarnessSessionLock(flutter::BinaryMessenger* messenger,
                     "This session's lock and unlock are not heard.");
       return;
     }
-    result->Success(flutter::EncodableValue(SessionLocked()));
+    // Not known: null, which Dart reads as nothing to post.
+    const std::optional<bool> locked = SessionLocked();
+    result->Success(locked ? flutter::EncodableValue(*locked)
+                           : flutter::EncodableValue());
   });
   Register();
 }

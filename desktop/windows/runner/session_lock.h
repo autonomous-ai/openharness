@@ -14,9 +14,9 @@
 // lock and lights at the unlock.
 //  - `locked` and `unlocked` to Dart as they happen (WM_WTSSESSION_CHANGE,
 //    which the window hears once registered for this session).
-//  - `state`: whether the session is locked now, asked once at start; the
-//    error `not_heard` while the session refuses the registration, which is
-//    retried every 5 s for a minute.
+//  - `state`: whether the session is locked now, asked once at start; null
+//    when that is not known, and the error `not_heard` while the session
+//    refuses the registration, which is retried every 5 s for a minute.
 class HarnessSessionLock {
  public:
   HarnessSessionLock(flutter::BinaryMessenger* messenger, HWND window);
