@@ -230,6 +230,25 @@ class TerminalSession extends ChangeNotifier {
   /// for a viewer that never takes control and so is never anyone's taker.
   final TerminalClientDescriptor? client;
 
+  /// A `read` grant's session on another account's agent (#5592): it watches and never types, as
+  /// the Desktop's shared pane (`readOnly: !write`, `desktop/lib/sharing/shared_harness_panel.dart`).
+  ///
+  /// ⚠️ **Its opens never say `takeover`.** An open with no key is read on the owner's read path
+  /// (#5035, answer 3); one that takes is input, which the carrying computer's relay answers
+  /// `VIEW_ONLY` on a read share (`cli/src/sharing/relay.ts`), and the pane would fail. And it
+  /// takes no input whatever a ready says ([acceptsInput]), so no key, size, paste, upload,
+  /// message or scroll leaves the phone.
+  final bool readOnly;
+
+  /// A session on another account's agent, carried by one of this account's own computers (#5592).
+  ///
+  /// Unless [readOnly], every open says `takeover`, `true` included: the owner's daemon takes an
+  /// open as a write guest's only when it says either (`cli/src/sharing/owner.ts`), and absent,
+  /// which the phone's own opens use for `true`, keeps it on the read path. It never takes on an
+  /// arrival ([armArrival]), only when a person asks, and keeps watching whoever takes the
+  /// terminal from it, as the Desktop's shared pane does (`keepWatchingAfterTakeover`).
+  final bool guest;
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
@@ -246,6 +265,8 @@ class TerminalSession extends ChangeNotifier {
     this.uploadStallTimeout = const Duration(seconds: 30),
     this._takeover = true,
     this.scrollMemory,
+    this.readOnly = false,
+    this.guest = false,
   }) {
     terminal = _newTerminal();
   }
@@ -296,8 +317,9 @@ class TerminalSession extends ChangeNotifier {
 
   /// A person arrives on this agent (opening the app, a swipe): the next open is polite, and the
   /// session takes the terminal once that open is answered, unless a guest of a write-shared
-  /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
-  /// never by the owner's phone coming to the page.
+  /// harness holds it (#5035), or this session is a guest's ([guest]), which only watches. A guest
+  /// is only ever taken from by the owner's own Take control, never by the owner's phone coming to
+  /// the page.
   ///
   /// ⚠️ **It rides only an open a person's gesture sent**: one still out with no answer yet, or one
   /// about to go. Every automatic open lowers it ([takeover], `AppNotifier._reattachPane`,
@@ -595,7 +617,9 @@ class TerminalSession extends ChangeNotifier {
       streamId != null &&
       // A watcher draws the terminal but never types into it — the daemon would refuse the frame
       // anyway, and a keystroke that vanishes reads as a broken pane. See [watching].
-      !watching;
+      !watching &&
+      // Nor does a read grant, even on a ready that says it controls. See [readOnly].
+      !readOnly;
 
   /// Whether this session is the one driving the far terminal right now — the claim [takeover] is
   /// about, held rather than asked for. A session opening or resyncing is on its way to it and is
@@ -753,8 +777,10 @@ class TerminalSession extends ChangeNotifier {
       'cols': cols,
       'rows': rows,
       'compression': const ['zlib', 'none'],
-      // Only ever sent as `false`: absent is the takeover every daemon understands — see [takeover].
-      if (!takeover) 'takeover': false,
+      // The phone's own opens send it only as `false`: absent is the takeover every daemon
+      // understands — see [takeover]. A guest's say it either way ([guest]), and a read grant's
+      // never ([readOnly]).
+      if (!readOnly && (guest || !takeover)) 'takeover': takeover,
       if (client != null) 'client': client!.toJson(),
     };
     var sent = await send('terminal_open', openPayload);
@@ -974,7 +1000,9 @@ class TerminalSession extends ChangeNotifier {
         _armHeartbeat();
         _armInitialKeyframeWatchdog();
         if (arrival) {
-          if (watching && heldBy?.kind != 'guest') {
+          // A guest's arrival watches whoever holds the owner's terminal: only a person's take takes
+          // it ([guest]).
+          if (!guest && watching && heldBy?.kind != 'guest') {
             takeover = true;
             unawaited(reopen(force: true));
           }
@@ -1078,10 +1106,12 @@ class TerminalSession extends ChangeNotifier {
         _endStream();
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver && takenOverBy?.kind == 'guest') {
+        if (takenOver &&
+            (takenOverBy?.kind == 'guest' || (guest && !readOnly))) {
           // A guest of a write-shared harness took it: the owner keeps watching what the guest
-          // does rather than a blank pane (#5035). Polite, so it takes nothing and needs no
-          // cooldown; a person's Take control is what takes the terminal back.
+          // does rather than a blank pane (#5035). And a guest keeps watching whoever took it
+          // ([guest]). Polite, so it takes nothing and needs no cooldown; a person's Take control
+          // is what takes the terminal back.
           takeover = false;
           unawaited(reopen());
         } else if (takenOver && _takenBySelf(takenOverBy)) {
