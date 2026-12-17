@@ -2,15 +2,19 @@
 # Flash the STT test image onto the one round dial it is for (#5617, test only), or put the dial back.
 #
 #   bash flash.sh [--build-dir DIR]     the test image (default build folder: /private/tmp/claude-501/b5617)
-#   bash flash.sh --restore             the dial's own flash, from the backup the first run saved
+#   bash flash.sh --restore             the dial's first 128 KB as the first run saved them; then `harness flash`
+#                                       puts the released commander back in its app slot
 #
 # The daemon holds the port, so it is stopped for the flash and started again on every way out, with the
-# flasher flag telling it the port is busy on purpose. The chip is checked first: anything but an ESP32-S3
-# whose MAC ends d8:68 gets exit status 2 and nothing is written. Another Harness board on the same USB hub
-# gets exit status 3 before the daemon is stopped (one board per hub while flashing, #5086).
+# flasher flag telling it the port is busy on purpose. Keep that stop short: tell the leader before running
+# this, so Diego is warned. The chip is checked first: anything but an ESP32-S3 whose MAC ends d8:68 gets
+# exit status 2 and nothing is written. Another Harness board on the same USB hub gets exit status 3 before
+# the daemon is stopped (one board per hub while flashing, #5086).
 #
-# The first run saves the dial's whole 16 MB flash to $HOME/.config/dial-stt/backup-d868.bin before it
-# writes anything; later runs keep that backup as it is. `harness flash` is the other way home.
+# The first run saves the dial's first 128 KB (bootloader, partition table, NVS with its pairing and settings,
+# otadata) to $HOME/.config/dial-stt/backup-d868-head.bin before it writes anything: seconds, where the whole
+# 16 MB took minutes with the daemon stopped. This image writes no NVS, and `harness flash` puts the released
+# commander back, so those 128 KB are all a way home needs.
 set -u
 
 BUILD_DIR=/private/tmp/claude-501/b5617
@@ -27,8 +31,8 @@ PORT=${FLASH_PORT:-/dev/cu.usbmodem31101}
 FLAG="$HOME/.harness/flasher/flashing"
 WANT_CHIP="ESP32-S3"
 WANT_MAC_END="d8:68"
-BACKUP="$HOME/.config/dial-stt/backup-d868.bin"
-FLASH_BYTES=16777216   # 0x1000000
+BACKUP="$HOME/.config/dial-stt/backup-d868-head.bin"
+FLASH_BYTES=131072   # 0x20000: everything before the first app slot (partitions.csv)
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -39,7 +43,7 @@ size_of() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo 0
 args=()
 if [ "$RESTORE" -eq 1 ]; then
     if [ ! -f "$BACKUP" ] || [ "$(size_of "$BACKUP")" -ne "$FLASH_BYTES" ]; then
-        echo "no whole backup at $BACKUP: nothing to restore (harness flash puts the released image back)" >&2
+        echo "no backup at $BACKUP: nothing to restore (harness flash puts the released commander back)" >&2
         exit 1
     fi
 else
@@ -100,12 +104,16 @@ if [ ! -f "$BACKUP" ]; then
     mkdir -p "$(dirname "$BACKUP")"
     part="$BACKUP.part"
     rm -f "$part"
-    echo ">> saving the dial's whole flash to $BACKUP (first run only)"
-    "$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 read-flash 0 0x1000000 "$part" || {
-        rm -f "$part"; echo "backup failed: nothing written to the dial" >&2; exit 1; }
-    if [ "$(size_of "$part")" -ne "$FLASH_BYTES" ]; then
-        rm -f "$part"; echo "backup is not 16 MB: nothing written to the dial" >&2; exit 1
-    fi
+    echo ">> saving the dial's first 128 KB to $BACKUP (first run only)"
+    # Without the stub: its fast read stops part way over the dial's native USB ("Serial data stream stopped").
+    ok=0
+    for try in 1 2 3; do
+        rm -f "$part"
+        if "$ESPTOOL" --chip esp32s3 --port "$PORT" --no-stub read-flash 0 "$FLASH_BYTES" "$part" >/dev/null 2>&1 \
+            && [ "$(size_of "$part")" -eq "$FLASH_BYTES" ]; then ok=1; break; fi
+        echo "   backup try $try failed" >&2
+    done
+    [ "$ok" -eq 1 ] || { rm -f "$part"; echo "backup failed: nothing written to the dial" >&2; exit 1; }
     chmod 600 "$part"
     mv "$part" "$BACKUP"
 fi
