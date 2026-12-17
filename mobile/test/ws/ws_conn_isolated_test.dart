@@ -66,8 +66,10 @@ void main() {
   });
 
   /// An isolated connection through its E2EE handshake, the socket it rode in on, and the next
-  /// `shared_window_open` it sends, as sent.
-  Future<(WsConn, RelayLink, Future<Map<String, dynamic>>)> sealed() async {
+  /// `shared_window_open` it sends, as sent. [onEvent] hears what it hands on.
+  Future<(WsConn, RelayLink, Future<Map<String, dynamic>>)> sealed({
+    void Function(Map<String, dynamic> event)? onEvent,
+  }) async {
     final phone = await E2eeIdentity.generate();
     final machineIdentity = await E2eeIdentity.generate();
     final relay = await FakeRelay.start(machineIdentity);
@@ -79,7 +81,7 @@ void main() {
       machineId: machineId,
       accessTokenProvider: (_, _) async => 'token',
       onAuthFailure: (_) {},
-      onEvent: (_) {},
+      onEvent: onEvent ?? (_) {},
       onStatus: (_) {},
       relayCodecs: (machineId) async => E2eeRelayCodec(
         await RelaySessionCrypto.start(
@@ -166,6 +168,47 @@ void main() {
       );
     },
   );
+
+  test('what another account\'s machine says is logged by its type alone, never what it names', () async {
+    final lines = <String>[];
+    final before = appLog;
+    appLog = _Log(lines);
+    addTearDown(() => appLog = before);
+    final heard = StreamController<String>();
+    addTearDown(heard.close);
+    final (conn, link, _) = await sealed(
+      onEvent: (event) => heard.add(event['type'] as String),
+    );
+    final types = StreamIterator(heard.stream);
+    addTearDown(types.cancel);
+
+    link.send(
+      link.machine!.target('terminal_ready', {
+        'requestId': 't',
+        'streamId': 's',
+        'heldBy': 'Owner Person',
+      }),
+    );
+    link.send(
+      link.machine!.target('terminal_closed', {
+        'streamId': 's',
+        'code': 'TAKEN',
+        'takenBy': 'Another Guest',
+      }),
+    );
+    for (final type in ['terminal_ready', 'terminal_closed']) {
+      expect(
+        await types.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      expect(types.current, type);
+    }
+    expect(lines.where((line) => line.contains('terminal_ready')), isNotEmpty);
+    expect(lines.where((line) => line.contains('terminal_closed')), isNotEmpty);
+    for (final said in ['Owner Person', 'Another Guest', 'TAKEN']) {
+      expect(lines.where((line) => line.contains(said)), isEmpty);
+    }
+  });
 
   test('an answer in the clear that would open it is no answer', () async {
     final (conn, link, opened) = await sealed();
