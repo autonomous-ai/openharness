@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import type { Redis } from 'ioredis'
 
 // One fake ioredis per `new Redis(...)`; the bus creates four (pub, sub, terminalSub, appSub).
 const state = vi.hoisted(() => {
@@ -39,6 +41,7 @@ vi.mock('ioredis', () => {
     on = vi.fn()
     eval = vi.fn(async () => 0)
     get = vi.fn(async (_key: string): Promise<string | null> => null)
+    mget = vi.fn(async (..._keys: string[]): Promise<Array<string | null>> => [])
     set = vi.fn(async (..._args: unknown[]): Promise<string | null> => 'OK')
     exists = vi.fn(async (_key: string): Promise<number> => 0)
     pipelines: FakePipeline[] = []
@@ -70,7 +73,7 @@ const bus = await import('./bus.js')
 type MockFn = ReturnType<typeof vi.fn>
 const pub = state.instances[0] as unknown as {
   publish: MockFn; subscribe: MockFn; opts: unknown
-  eval: MockFn; get: MockFn; set: MockFn; exists: MockFn
+  eval: MockFn; get: MockFn; mget: MockFn; set: MockFn; exists: MockFn
   multiCalls: Array<{ cmd: string; args: unknown[] }>; multiResult: unknown
   pipelines: Array<{ calls: Array<{ cmd: string; args: unknown[] }> }>
 }
@@ -356,5 +359,81 @@ describe('terminal app presence', () => {
     await expect(bus.noteTuiPresence('kim', 'open')).resolves.toBeUndefined()
     await expect(bus.noteTuiPresence('kim', 'ping')).resolves.toBeUndefined()
     expect(pub.publish.mock.calls.map((c: unknown[]) => c[0])).toEqual(['tui:kim', 'tui:kim'])
+  })
+})
+
+// The dials a device socket says (#5597) live in a key of their own beside its presence key: the presence key's value is
+// the connection's token, which its compare-and-delete reads.
+describe('device dials', () => {
+  beforeEach(() => { pub.set.mockReset(); pub.eval.mockReset(); pub.mget.mockReset() })
+
+  it('reads a value it cannot parse, or Redis being down, as no entry', async () => {
+    pub.mget.mockResolvedValue(['1:t1', 'x:t1', '-1:t1', '1.5:t1', '3', '', null])
+    expect(await bus.readDeviceDials(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toEqual(new Map([['a', 1]]))
+    pub.mget.mockRejectedValue(new Error('ECONNREFUSED'))
+    expect(await bus.readDeviceDials(['a'])).toEqual(new Map())
+  })
+
+  it('asks Redis nothing for no devices', async () => {
+    expect(await bus.readDeviceDials([])).toEqual(new Map())
+    expect(pub.mget).not.toHaveBeenCalled()
+  })
+
+  it('never throws when Redis refuses a write or a clear', async () => {
+    pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
+    pub.eval.mockRejectedValue(new Error('ECONNREFUSED'))
+    await expect(bus.setDeviceDials('a', 't1', 1)).resolves.toBeUndefined()
+    await expect(bus.clearDeviceDials('a', 't1')).resolves.toBeUndefined()
+  })
+})
+
+// Against a real Redis, so the compare-and-delete script is what is tested: REDIS_TEST_URL (CI's Redis service), skipped
+// without one, which CI's redis-tests-ran step refuses. The bus's own commands reach it through this file's fake connection.
+const redisUrl = process.env.REDIS_TEST_URL
+describe.skipIf(!redisUrl)('device dials over a real Redis', () => {
+  const run = randomUUID()
+  const [d1, d2] = [`${run}-d1`, `${run}-d2`]
+  const commands = ['get', 'set', 'mget', 'eval'] as const
+  let redis: Redis
+  beforeAll(async () => {
+    const { Redis: RealRedis } = await vi.importActual<typeof import('ioredis')>('ioredis')
+    redis = new RealRedis(redisUrl!, { lazyConnect: true })
+    await redis.connect()
+    for (const cmd of commands) {
+      pub[cmd].mockReset()
+      pub[cmd].mockImplementation((...args: unknown[]) => (redis[cmd] as (...a: unknown[]) => unknown).apply(redis, args))
+    }
+  })
+  beforeEach(() => { for (const cmd of commands) pub[cmd].mockClear() })
+  afterAll(async () => {
+    for (const cmd of commands) pub[cmd].mockReset()
+    const used = await redis.keys(`device:${run}-*`)
+    if (used.length) await redis.del(...used)
+    redis.disconnect()
+  })
+
+  it('keeps a socket\'s dials beside its presence, never in it', async () => {
+    await redis.set(`device:${d1}:conn`, 't1', 'EX', 45)
+
+    await bus.setDeviceDials(d1, 't1', 2)
+
+    expect(await redis.get(`device:${d1}:dials`)).toBe('2:t1')
+    const ttl = await redis.pttl(`device:${d1}:dials`)
+    expect(ttl).toBeGreaterThan(44_000)
+    expect(ttl).toBeLessThanOrEqual(45_000)
+    expect(await redis.get(`device:${d1}:conn`)).toBe('t1')
+    expect(await bus.readDeviceDials([d1, d2])).toEqual(new Map([[d1, 2]]))
+    expect(pub.mget).toHaveBeenCalledOnce()
+  })
+
+  it('clears dials only for the socket that wrote them', async () => {
+    await bus.setDeviceDials(d1, 't1', 2)
+    // The device reconnected before its old socket closed.
+    await bus.setDeviceDials(d1, 't2', 2)
+
+    await bus.clearDeviceDials(d1, 't1')
+    expect(await redis.get(`device:${d1}:dials`)).toBe('2:t2')
+    await bus.clearDeviceDials(d1, 't2')
+    expect(await redis.get(`device:${d1}:dials`)).toBeNull()
   })
 })

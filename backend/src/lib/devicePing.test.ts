@@ -11,6 +11,8 @@ const m = vi.hoisted(() => {
     auth: vi.fn(async () => ({ sub: 'owner', email: 'owner@example.com', role: 'user', autonomousEnv: 'prod' })),
     upgrade: vi.fn(),
     sendDown: vi.fn(),
+    setDials: vi.fn(async (_deviceId: string, _token: string, _dials: number) => {}),
+    clearDials: vi.fn(async (_deviceId: string, _token: string) => {}),
   }
 })
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
@@ -29,6 +31,7 @@ vi.mock('./machineLifecycle.js', () => ({ ensureMachineReady: vi.fn(async () => 
 vi.mock('./bus.js', () => ({
   getAgentPresence: vi.fn(async () => null), getAgentPresenceMany: vi.fn(async () => new Map()), getMachineAppStateMany: vi.fn(async () => new Map()),
   subscribeStatus: vi.fn(async () => () => {}), setDevicePresence: vi.fn(async () => {}), clearDevicePresence: vi.fn(async () => 'cleared'),
+  setDeviceDials: m.setDials, clearDeviceDials: m.clearDials,
   publishDeviceStatus: vi.fn(async () => {}), subscribeDeviceControl: vi.fn(async () => () => {}), publishDeviceControl: vi.fn(async () => {}),
   subscribeDeviceMachineListChanged: vi.fn(async () => () => {}), setDeviceLastMachine: vi.fn(async () => {}), getDeviceLastMachine: vi.fn(async () => null),
   parkVoiceUpload: vi.fn(async () => {}), resumeVoiceUpload: vi.fn(async () => null), evictVoiceUpload: vi.fn(async () => {}),
@@ -44,6 +47,7 @@ vi.mock('./hub.js', async original => ({
 
 import { handleDeviceUpgrade } from './deviceWs.js'
 import { DEVICE_IDLE_DEADLINE_MS } from './hub.js'
+import { setDevicePresence } from './bus.js'
 
 class Socket extends EventEmitter {
   readyState = 1; bufferedAmount = 0
@@ -80,4 +84,39 @@ it('a device attached to a machine pings the backend alone, and the ping still k
   // The same socket, silent, is dropped: the sweep above was live.
   await vi.advanceTimersByTimeAsync(DEVICE_IDLE_DEADLINE_MS + 5_000)
   expect(device.terminate).toHaveBeenCalled()
+})
+
+// The dials a CLI's hello says (#5597) live as long as its presence: written with it, refreshed on its 15 s tick, and
+// cleared when the socket closes, by its own close or by the ping deadline.
+it('refreshes the dials with the presence, and clears them on close and on a ping timeout', async () => {
+  const presence = vi.mocked(setDevicePresence)
+  const open = async () => {
+    const device = new Socket()
+    m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
+    handleDeviceUpgrade({ url: '/api/device-ws?computer=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', headers: { 'sec-websocket-protocol': 'access-token' } } as never,
+      raw() as never, Buffer.alloc(0))
+    await flush()
+    const token = presence.mock.lastCall![1]
+    device.frame({ type: 'device_hello', payload: { chip: 'harness-cli', cliVersion: '0.6.97', dials: 2 } })
+    await flush()
+    return { device, token }
+  }
+
+  const closed = await open()
+  m.setDials.mockClear(); presence.mockClear()
+  for (let i = 0; i < 2; i++) {
+    closed.device.frame({ type: 'ping' })
+    await vi.advanceTimersByTimeAsync(15_000)
+  }
+  expect(presence.mock.calls).toEqual([['dial-1', closed.token], ['dial-1', closed.token]])
+  expect(m.setDials.mock.calls).toEqual([['dial-1', closed.token, 2], ['dial-1', closed.token, 2]])
+  closed.device.close()
+  await flush()
+  expect(m.clearDials.mock.calls).toEqual([['dial-1', closed.token]])
+
+  m.clearDials.mockClear()
+  const silent = await open()
+  await vi.advanceTimersByTimeAsync(DEVICE_IDLE_DEADLINE_MS + 5_000)
+  expect(silent.device.terminate).toHaveBeenCalled()
+  expect(m.clearDials.mock.calls).toEqual([['dial-1', silent.token]])
 })
