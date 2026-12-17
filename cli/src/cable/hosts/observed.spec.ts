@@ -13198,6 +13198,34 @@ describe('ObservedSource and a question Codex queued outside a pane', () => {
     expect(s.src.waitingOn(s.id)).toBe('npm test')
     expect(s.src.promptsAsked(s.id)).toBe(2)
   })
+
+  // Codex holds the queued question until its turn ends, whatever is answered over it: a pane's queued row comes back
+  // once the dialog over it closes (#5583). The wait goes on, so no clear is counted and no prompt.
+  it.each([
+    ['a permission ask', { tool: 'Bash', summary: 'npm test' }],
+    ['a Plan-mode question', { tool: 'request_user_input', summary: 'Which color?' }],
+  ])('%s over it, answered at the computer, gives it its row back: a question queued meanwhile changes nothing', async (_, over) => {
+    const s = waiting()
+    s.src.ingest({ engine: 'codex', sessionId: 'c1', event: 'asked', ...over })
+    s.src.ingest(queued('Ship it today?'))
+    expect(s.src.waitingOn(s.id)).toBe(over.summary)
+    // Answered: the rollout grows past the ask's settle as the turn goes on.
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.waitsOnQueued(s.id)).toBe(true)
+    expect(s.src.promptsAsked(s.id)).toBe(2)
+    expect(s.src.takeCleared(s.id)).toBeUndefined()
+    // And it holds as Codex works on, until its turn ends.
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
+  })
 })
 
 describe('ObservedSource and the Orca sessions its hooks named', () => {
