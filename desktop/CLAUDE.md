@@ -934,7 +934,8 @@ add a kind there, not at the call site.
   `state` at start; `DevicesLockReporter` posts `{"type":"lock"}` or `{"type":"unlock"}` to the devices' own
   listener: `devices.sock` after the CLI's privacy check, or on Windows the pipe `devices.json` names, proving
   `devices-token`. It posts the state at start and again whenever this computer's `dial_status` starts
-  carrying `notify` (a devices listener newly open), one at a time, with one log line each
+  carrying `notify` (a devices listener newly open; also after every lost window connection, since
+  `DialState.disconnect` forgets the listener), one at a time, with one log line each
   (`devices lock · posted|no listener|unproven|refused <status>|failed · timeout|failed · error [<errno>]`).
   A post that failed or was refused 429 or 5xx is tried once more 2 s later, unless a newer state goes
   first. Linux's runner has no lock source, so the app there sends neither.

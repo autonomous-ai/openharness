@@ -13,8 +13,9 @@ import '../ws/windows_pipe.dart';
 
 /// How long one post may take: the bound the CLI's own clients give the
 /// devices (`tellDevices`, CLI `devices/listenerClient.ts`), and the listener's
-/// own deadline. Counted in awake time: a lid closed at the lock does not spend
-/// it.
+/// own deadline. Over the socket it is counted in awake time, so a lid closed
+/// at the lock does not spend it; the Windows pipe keeps [TrustedPipe]'s own
+/// bound, a wall-clock [Future.timeout].
 const devicesLockBound = Duration(seconds: 2);
 
 /// How long a post that failed waits for its one more try, in awake time.
@@ -61,6 +62,12 @@ class DevicesLockPoster {
   /// post, each request proving `devices-token` and each answer taken only
   /// when it proves it back ([TrustedPipe]). [dial] and [isWindows] are for
   /// tests: a Unix socket stands in for the pipe there.
+  ///
+  /// Unlike the CLI's clients (`devices/listenerPipe.ts`), it does not first
+  /// prove the record's pid alive: the answer's token proof is the check. So
+  /// after a core crash leaves `devices.json` behind, another account that
+  /// takes the old pipe name could hear `{"type":"lock"}` before the proof
+  /// fails, logged `unproven`; a lock or unlock is all it hears.
   DevicesLockPoster.pipe(
     String? Function() dataDir, {
     PipeDialer? dial,
@@ -161,7 +168,10 @@ String _outcome(int status) =>
 /// with no group or other permission itself. dart:io shows no owner, but with
 /// none of those only its owner (or root) may connect to it, and the kernel
 /// checks that at the connect itself, before a byte goes: another account's
-/// is EACCES.
+/// is EACCES. Nor does it show a macOS ACL that lets another account write to
+/// the folder. What it cannot see is left to the kernel: the most that could
+/// leak is the lock state, and only if the data path resolves into a folder
+/// another account controls.
 bool _private(String path) {
   final folder = File(path).parent.path;
   if (FileSystemEntity.typeSync(folder, followLinks: false) !=

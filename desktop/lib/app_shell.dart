@@ -16,9 +16,9 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'core/crash_log.dart';
 import 'core/desktop_window.dart';
-import 'core/session_lock.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
+import 'core/session_lock.dart';
 import 'core/test_run.dart';
 import 'core/watch_rescan.dart';
 import 'devices/device_app_launcher.dart';
