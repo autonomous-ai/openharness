@@ -881,9 +881,10 @@ export class DaemonCableHost implements CableHost {
     return this.windowOf(opts) === null ? this.registry?.entries().find((e) => e.agent.id === agentId) : undefined
   }
 
-  /** An agent of another app or terminal, heard on this computer, or undefined. Nothing of it may reach the core: the
-   *  fleet's router takes an id it does not know for a local agent and asks the core's doors, so each route here that
-   *  names an agent answers for it first. Asked with a window too: the dial may still hold it from the machine list. */
+  /** An agent of another app or terminal, heard on this computer, or undefined. The fleet's router refuses it as no
+   *  machine's (#5598), which the dial would show as "did not answer": each route here that names an agent answers for
+   *  it first, with the line that sends the person to its app or with nothing. Asked with a window too: the dial may
+   *  still hold it from the machine list. */
   private outside(agentId: string): HostAgent | undefined {
     return this.registry?.outside(agentId)
   }
@@ -1603,9 +1604,10 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.lastRouted())
   }
 
-  /** False when the router refused it: its agent's machine is not known, or has no lane (#5598). True for an agent
-   *  outside Harness, which nothing reaches: the dial has its in-app line for it, never "did not answer", which a dial
-   *  on a window's tab, not knowing it is another app's, would show (#5598 review). */
+  /** False when the router refused it: its agent's machine is not known, has no lane, or did not answer its last
+   *  request (#5598). True for an agent outside Harness, which nothing reaches: the dial has its in-app line for it,
+   *  never "did not answer", which a dial on a window's tab, not knowing it is another app's, would show
+   *  (#5598 review). */
   stopTurn(agentId: string): boolean | Promise<boolean> {
     return !!this.outside(agentId) || this.viaFleet((r) => r.stopTurn(agentId))
   }

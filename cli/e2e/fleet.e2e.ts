@@ -259,6 +259,8 @@ describe('two machines in one fleet', () => {
       return dial.next((m) => m.t === 'answer.receipt' && m.requestId === requestId, ms, 'the receipt', since)
     }
     const asked = dial.messages.length
+    const askedOnB = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === agentId, 30_000,
+      'the question on B')
     expect(await routeSend(onA, agentId, '!ask')).toMatchObject({ ok: true })
     await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the question from B', asked)
     const open = await read('read-1')
@@ -278,6 +280,14 @@ describe('two machines in one fleet', () => {
     await until('A to log the answer\'s refusal', () => a.daemon.log().includes(answerRefused) || null, 10_000)
     expect(await read('read-2')).toMatchObject({ ok: true, id: open.id, token: open.token, submitted: false })
     expect(await b.daemon.capture(pane)).not.toContain('you chose')
+    // And B's own side, read there: a window that attaches to B now is told its agent's question is still open.
+    const onBQuestion = payloadOf(await askedOnB).requestId
+    const window = await LocalClient.connect(b.daemon, { machineId: b.machineId })
+    try {
+      const stillOpen = await window.waitFor((frame) => frame.type === 'commander_questions_open', 10_000,
+        'B\'s open questions')
+      expect(stillOpen.payload?.requestIds).toContain(onBQuestion)
+    } finally { window.close() }
 
     // B answers again. The dial answers the same question again, and this time it lands. A press made before A has heard
     // B again is refused as above, and is no answer.
