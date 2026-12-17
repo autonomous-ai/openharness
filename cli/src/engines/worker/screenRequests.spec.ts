@@ -129,6 +129,14 @@ describe('read-only engine screen workers', () => {
     for (const value of [{ ...bypass, beforeConversation: false }, { ...bypass, beforeConversation: 'yes' },
       { ...answer, beforeConversation: true }]) expect(screenReading(value)).toBe(false)
   })
+  it('takes beforeConversation only beside a dialog drawn before any conversation (#5640)', () => {
+    const bypass = screenFor('claude').inspect(readFileSync(new URL('../claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8'))
+    // The core closes or deletes an unused chat on this flag alone, so a worker that set it beside a mid-conversation
+    // dialog would let a chat with a conversation go.
+    for (const dialog of ['account', 'credits', 'auto_mode', 'held_message', 'mcp_input', 'resume'])
+      expect(screenReading({ ...bypass, dialog }), dialog).toBe(false)
+    for (const dialog of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer']) expect(screenReading({ ...bypass, dialog }), dialog).toBe(true)
+  })
 })
 
 describe('a queued question in a screen reading (#5520)', () => {

@@ -128,6 +128,20 @@ it('does not delete at once a chat with a turn held at the same warning (#5640)'
   expect(registry.byAgent(row.agentId)).toBeDefined()
 })
 
+// An unused chat held at a dialog drawn mid-conversation (the usage credits question) is no proof the chat was never
+// used, so Delete still refuses it (#5640).
+const credits = readFileSync(new URL('../engines/claude/__fixtures__/credits-2.1.351-from-source.txt', import.meta.url), 'utf8')
+
+it('still refuses an unused chat held at a dialog drawn mid-conversation (#5640)', async () => {
+  Object.assign(row, { engine: 'claude' })
+  expect(await readInlineScreen(row, credits)).toMatchObject({ dialog: 'credits' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => credits, s))
+  expect(await deleteIt(purge())).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true })
+  expect(atFolderTrust).toHaveBeenCalled()
+  expect(kill).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeDefined()
+})
+
 /**
  * "Devices" (Codex, dsh autonomous/devices), put back by a daemon restart (2026-10-22): no id, no transcript, never bound,
  * no hook since, `resumeOnly`, an empty composer. Delete refused it for the same two reasons as above.
