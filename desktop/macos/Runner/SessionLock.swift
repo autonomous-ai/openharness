@@ -7,7 +7,7 @@ import FlutterMacOS
 ///
 /// Swift calls Dart with `locked` and `unlocked` as they happen; Dart asks `state` once at start.
 enum SessionLock {
-  private static var channel: FlutterMethodChannel?
+  private static var receiver: SessionLockReceiver?
 
   /// Sets up `harness/session_lock` and its two observers, for the app's life.
   static func install(messenger: FlutterBinaryMessenger) {
@@ -19,19 +19,47 @@ enum SessionLock {
       }
       result(isLocked())
     }
-    // Posted by loginwindow to every app in the session. On the main queue, where the channel is used.
+    // Posted by loginwindow to every app in the session, on the main thread, where the channel is used. AppKit holds a
+    // distributed notification for an app that is not active until it is, coalesced to the last, unless it is to be
+    // delivered at once: at a lock Harness is mostly hidden or behind another app.
+    let receiver = SessionLockReceiver(channel: channel)
     let center = DistributedNotificationCenter.default()
-    for (name, method) in [("com.apple.screenIsLocked", "locked"), ("com.apple.screenIsUnlocked", "unlocked")] {
-      center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
-        channel.invokeMethod(method, arguments: nil)
-      }
+    for (name, selector) in [
+      ("com.apple.screenIsLocked", #selector(SessionLockReceiver.locked)),
+      ("com.apple.screenIsUnlocked", #selector(SessionLockReceiver.unlocked)),
+    ] {
+      center.addObserver(
+        receiver, selector: selector, name: Notification.Name(name), object: nil,
+        suspensionBehavior: .deliverImmediately)
     }
-    Self.channel = channel
+    Self.receiver = receiver
   }
 
   /// Whether the screen is locked now: the session's dictionary holds `CGSSessionScreenIsLocked` only while it is.
   private static func isLocked() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
+}
+
+/// Hears loginwindow's lock and unlock and says each to Dart. The selector form of `addObserver` is the one that takes
+/// a suspension behaviour.
+private final class SessionLockReceiver: NSObject {
+  private let channel: FlutterMethodChannel
+
+  init(channel: FlutterMethodChannel) {
+    self.channel = channel
+  }
+
+  deinit {
+    DistributedNotificationCenter.default().removeObserver(self)
+  }
+
+  @objc func locked(_ notification: Notification) {
+    channel.invokeMethod("locked", arguments: nil)
+  }
+
+  @objc func unlocked(_ notification: Notification) {
+    channel.invokeMethod("unlocked", arguments: nil)
   }
 }
