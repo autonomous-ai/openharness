@@ -14,6 +14,8 @@ const sizes = (name: string, version: string, shapes: readonly string[]) =>
 // each string's byte offset.
 const FROM_SOURCE = "the Claude Code 2.1.351 binary's strings (#5622)"
 const fromSource = (name: string): Capture => capture(`${ENG}/${name}-2.1.351-from-source.txt`, '2.1.351')
+// #5640's from-source fixtures, built the same way.
+const FROM_SOURCE_5640 = "the Claude Code 2.1.351 binary's strings (#5640)"
 const SHAPES = ['100x30', '80x24', '60x20']
 
 export const CLAUDE_SCREENS: readonly Screen[] = [
@@ -231,7 +233,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'session-goal-proposal',
     since: '2.1.351',
     sources: ['need:00091cac'],
-    outcome: { open: '#5640' },
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('session-goal-proposal')] },
   },
   // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog.
   {

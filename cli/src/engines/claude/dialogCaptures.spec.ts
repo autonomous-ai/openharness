@@ -279,6 +279,88 @@ describe('a teammate\'s network host', () => {
 })
 
 /**
+ * Claude Code 2.1.351's session goal proposal (#5640), built from the binary's own strings (`Claude proposes a goal` at
+ * byte 88141181, its body and its one row beside it; __fixtures__/README.md): the model's SetGoal tool asking the person
+ * to set a goal for the session. A question, titled by the screen's own title. Before, the title was the line over the
+ * row, a line of the body, and the body carries the model's condition and, in the replace form, the person's earlier
+ * goal: neither reaches the title, a row or the reading, which carries no body. It rings as soon as it is drawn, while
+ * the turn goes on and after it has ended, as it holds the prompt box either way.
+ */
+describe('the session goal proposal', () => {
+  const GOAL = own('session-goal-proposal-2.1.351-from-source.txt')
+  const ROW: QuestionRow = { number: '1', label: 'Set this goal', checked: false }
+  const read = (capture: string) => {
+    const reading = screen.inspect(capture)
+    const view = reading.question?.kind === 'question' ? reading.question : null
+    return { dialog: reading.dialog, messageHold: reading.messageHold, teamHold: reading.teamHold, question: view?.question,
+      partial: view?.partial, permission: view?.permission, body: view?.dialog, typeRow: view?.typeRow, rows: view?.rows }
+  }
+  const asked = (question: string, row = ROW) => ({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user',
+    question, partial: undefined, permission: undefined, body: undefined, typeRow: null, rows: [row] })
+  /** [capture] with each line that is [from] replaced by [to], however many lines. */
+  const swap = (capture: string, from: string, to: string[]) =>
+    capture.split('\n').flatMap(line => stripVTControlCharacters(line) === from ? to : [line]).join('\n')
+
+  it('reads the from-source proposal as an open question, titled by the screen, that holds every message', () => {
+    expect(read(GOAL)).toEqual(asked('Claude proposes a goal'))
+    expect(JSON.stringify(screen.inspect(GOAL))).not.toContain('<condition>')
+  })
+
+  // The turn's state is assumed: Claude Code's spinner over the dialog, and the line the binary keeps for after the turn
+  // (UTF-16 at 88141384) in place of `Claude continues with the current work while you decide.`.
+  it('reads it the same while the turn goes on and once it has ended', () => {
+    const running = ['⏺ Running the tests.', '', '✻ Pondering… (12s · esc to interrupt)', '', ...GOAL.split('\n')].slice(0, 30).join('\n')
+    expect(read(running)).toEqual(asked('Claude proposes a goal'))
+    const ended = swap(GOAL, '  Claude continues with the current work while you decide.',
+      ['  Claude has finished its current work — approving starts it working again, toward this goal'])
+    expect(read(ended)).toEqual(asked('Claude proposes a goal'))
+  })
+
+  it('finds its title and row over a long condition the pane wrapped, a numbered line among it', () => {
+    const condition = ['  Every test in the cli package passes on macOS, Linux and Windows, the typecheck is clean, and the',
+      '  coverage of each changed file does not drop below its baseline, checked in this order:',
+      '  1. the unit tests, 2. the end-to-end tests, 3. the coverage report']
+    const long = swap(GOAL, '  <condition>', condition)
+    expect(read(long)).toEqual(asked('Claude proposes a goal'))
+    expect(JSON.stringify(screen.inspect(long))).not.toMatch(/Every test|coverage|end-to-end/)
+  })
+
+  // The replace form has no fixture: its title (88141350), its row (88141229) and `Current goal:` (88141266), the earlier
+  // goal after it, drawn here in place of the new form's, the earlier goal last over the row, where the title was taken.
+  it('reads the replace form by its own title and row, the earlier goal never in the reading', () => {
+    const replace = swap(swap(swap(GOAL, '  Claude proposes a goal', ['  \u001b[1mClaude proposes replacing the goal\u001b[0m']),
+      '  Claude continues with the current work while you decide.', ['  Current goal: ship the release by Friday']),
+    '  ❯ 1. Set this goal', ['  \u001b[38;5;153m❯\u001b[39m \u001b[38;5;248m1.\u001b[39m \u001b[38;5;153mReplace the goal\u001b[39m'])
+    expect(read(replace)).toEqual(asked('Claude proposes replacing the goal', { ...ROW, label: 'Replace the goal' }))
+    expect(JSON.stringify(screen.inspect(replace))).not.toMatch(/Current goal|ship the release/)
+  })
+
+  // Cut over its body, as a pane too short for the dialog cuts its top: open, and too little to announce, never titled
+  // by a line of its body.
+  it.each([2, 3])('reads it with its first %i lines cut as an open question too little to announce', (cut) => {
+    const short = GOAL.split('\n').slice(cut).join('\n')
+    expect(read(short)).toEqual({ ...asked(''), partial: true })
+    expect(JSON.stringify(screen.inspect(short))).not.toContain('<condition>')
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(GOAL)))).toBe(true)
+  })
+
+  // Its one row is numbered: the step passes the protocol, and its number selects and submits it.
+  it('answers its row through the protocol with the row\'s number', async () => {
+    const view = screen.inspect(GOAL).question
+    const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[0] : ROW }
+    const keys: string[] = []
+    const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+    expect(questionControlStep(structuredClone(step))).toBe(true)
+    await createQuestionControl(async () => {}).apply(step, host)
+    expect(keys).toEqual(['1'])
+    expect(rowKeys('claude', step.row)).toEqual(['1'])
+  })
+})
+
+/**
  * Claude Code 2.1.351's own screens mid-session that already read right (#5622), real captures
  * (__fixtures__/README.md): auto mode's block of a risky command, which asks before it blocks; the sign-in an MCP
  * server's tool call needs; and the notice that the sandbox kept a command off the network, which waits on no one.

@@ -213,11 +213,16 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
       expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
     })
 
-  // The teammate setup (2.1.351, #5640) is a question, read whole below the screen's last rule: its title, its rows and
-  // its footer, here quoted whole with the rule over it, in each place that is not the live screen.
+  // Two questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, read whole, its title, its rows
+  // and its footer; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with
+  // the rule over it, in each place that is not the live screen.
   const SETUP = [RULE, '  Set up iTerm2 split panes', '', '  To use native iTerm2 split panes for teammates, you need the it2 CLI tool.',
     '', '  ❯ Install it2 now   Uses pip to install the it2 CLI tool', '    Use tmux instead  Opens teammate panes in tmux',
     "    Cancel            Don't open teammates for now", '', '  ↑/↓ to navigate · enter to select · esc to cancel']
+  const GOAL = [RULE, '  Claude proposes a goal', '', '  <condition>', '',
+    '  Approving sets this as the session goal, like running /goal: after each turn a separate check', '',
+    '  Claude continues with the current work while you decide.', '', '  ❯ 1. Set this goal', '', '  enter to confirm · esc to cancel']
+  const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL })
   const nothingAsked = (capture: string) => {
     readsNothing(capture)
     expect(screen.inspect(capture).question).toBeNull()
@@ -229,32 +234,32 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
     return lines.join('\n')
   }
 
-  it('reads no teammate setup quoted in a draft, or in a draft taller than the pane', () => {
+  it.each(QUESTIONS)('reads no %s quoted in a draft, or in a draft taller than the pane', (_name, lines) => {
     for (const name of ['darwin', 'win32'] as const) {
       on(name)
-      nothingAsked(inDraft(multiline, SETUP.slice(1)))
+      nothingAsked(inDraft(multiline, lines.slice(1)))
       // With its rule typed too, that rule is taken for the box's bottom and the draft is held as a hidden prompt
       // (cappedDraft.spec.ts): still no question.
-      expect(screen.inspect(inDraft(multiline, SETUP))).toMatchObject({ dialog: null, question: null })
-      expect(composerState(tall(SETUP.slice(1)))).toBe('ready')
-      nothingAsked(tall(SETUP.slice(1)))
+      expect(screen.inspect(inDraft(multiline, lines))).toMatchObject({ dialog: null, question: null })
+      expect(composerState(tall(lines.slice(1)))).toBe('ready')
+      nothingAsked(tall(lines.slice(1)))
     }
   })
 
-  it('reads no teammate setup quoted in the conversation over the prompt box, or on Windows over the `>` box', () => {
-    nothingAsked(quotedAbove(multiline, SETUP))
+  it.each(QUESTIONS)('reads no %s quoted in the conversation over the prompt box, or on Windows over the `>` box', (_name, lines) => {
+    nothingAsked(quotedAbove(multiline, lines))
     on('win32')
-    const quoted = windowsBox(multiline, ['⏺ The screen said:', ...SETUP])
+    const quoted = windowsBox(multiline, ['⏺ The screen said:', ...lines])
     expect(composerState(quoted)).toBe('ready')
     nothingAsked(quoted)
   })
 
-  it('reads the transcript view, the Rewind menu and a permission prompt, not a teammate setup quoted above them', () => {
-    expect(screen.inspect(quotedAbove(TRANSCRIPT, SETUP)))
+  it.each(QUESTIONS)('reads the transcript view, the Rewind menu and a permission prompt, not a %s quoted above them', (_name, lines) => {
+    expect(screen.inspect(quotedAbove(TRANSCRIPT, lines)))
       .toMatchObject({ dialog: null, question: null, messageHold: 'transcript_open' })
-    expect(screen.inspect(quotedAbove(CLAUDE_REWIND_LIST, SETUP)))
+    expect(screen.inspect(quotedAbove(CLAUDE_REWIND_LIST, lines)))
       .toMatchObject({ dialog: null, question: null, messageHold: 'rewind_picker_open' })
-    const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), SETUP))
+    const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), lines))
     expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
   })
 
@@ -273,9 +278,9 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
       }
     })
 
-  it('reads the permission prompt, with its rows, not a teammate setup its command quotes', () => {
-    for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, SETUP),
-      commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, SETUP)]) {
+  it.each(QUESTIONS)('reads the permission prompt, with its rows, not a %s its command quotes', (_name, lines) => {
+    for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, lines),
+      commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, lines)]) {
       expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
     }
   })
