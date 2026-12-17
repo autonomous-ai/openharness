@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { devImports, testFileImports } from './devImports.test-support.js'
 
 // build.mjs ships every .ts under src except *.test.ts and *.test-support.ts into dist, and production installs no
@@ -55,4 +56,22 @@ describe('the production build', () => {
     expect(testFileImports(`import type { Seed } from './seed.test-support.js'`)).toEqual([])
     expect(testFileImports(`import { tested } from './tested.js'\nimport { testSupport } from './test-support-names.js'`)).toEqual([])
   })
+
+  it('ships the Riva protos where the built client loads them (#5574)', () => {
+    const backend = fileURLToPath(new URL('../..', import.meta.url))
+    // Under node_modules, so the built code finds its packages as dist/ does in the image.
+    const cache = join(backend, 'node_modules', '.cache')
+    mkdirSync(cache, { recursive: true })
+    const out = mkdtempSync(join(cache, 'build-test-'))
+    onTestFinished(() => rmSync(out, { recursive: true, force: true }))
+    execFileSync(process.execPath, ['build.mjs', out], { cwd: backend, stdio: 'pipe' })
+    const client = pathToFileURL(join(out, 'lib', 'rivaAsr.js')).href
+    const path = execFileSync(process.execPath, ['--input-type=module', '-e',
+      `const { loadRivaAsr } = await import(${JSON.stringify(client)}); console.log(loadRivaAsr().service.Recognize.path)`],
+      { cwd: out, encoding: 'utf8' })
+    expect(path.trim()).toBe('/nvidia.riva.asr.RivaSpeechRecognition/Recognize')
+    for (const file of ['riva/proto/riva_asr.proto', 'riva/proto/riva_audio.proto', 'riva/proto/riva_common.proto', 'LICENSE']) {
+      expect(readFileSync(join(out, 'lib/riva', file))).toEqual(readFileSync(join(src, 'lib/riva', file)))
+    }
+  }, 120_000)
 })
