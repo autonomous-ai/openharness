@@ -73,9 +73,9 @@ class PhoneDesk {
   /// which is already what is kept, and All at every [reset].
   final void Function(String? tabId)? onPicked;
 
-  /// Whether this phone shows the tab: a machine profile hides the desk's
-  /// other tabs (`AppNotifier.profileDeskTabs`). A pick it hides reads as All
-  /// and is kept as it is, so [adopt] must not fall back on it. Null shows
+  /// Whether this phone shows the tab: a machine profile hides the tabs of
+  /// other computers (`AppNotifier.profileDeskTabs`). A pick it hides reads as
+  /// All and is kept as it is, so [adopt] must not fall back on it. Null shows
   /// every tab.
   final bool Function(String tabId)? shows;
 
@@ -430,8 +430,8 @@ class PhoneDesk {
   /// agents keep running and stay under All and in search. Stopping one is the
   /// harness's own Stop, which says what it ends.
   ///
-  /// The pick was it: from here the pick is All, which an agent opened then
-  /// does not move.
+  /// Closing the picked tab puts the pick on All, and an agent opened next
+  /// does not move it.
   void closeTab(String tabId) {
     if (!_state.enabled) return;
     if (!_state.synced.any((t) => t.id == tabId)) return;
