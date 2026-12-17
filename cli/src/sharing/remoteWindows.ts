@@ -83,9 +83,8 @@ export class RemoteShareWindows {
 
   holds(connId: string): boolean { return this.held.has(connId) }
 
-  /** A frame of a connection that asks for a window or holds one: an open, or what goes to its window. */
-  async frame(connId: string, frame: Record<string, unknown>, asker: RemoteAsker): Promise<void> {
-    if (frame.type === SHARED_WINDOW_OPEN) { await this.open(connId, payloadOf(frame), asker); return }
+  /** Any other frame of a connection that asked for a window: to that window, once it is open. */
+  async frame(connId: string, frame: Record<string, unknown>): Promise<void> {
     await this.windows.get(connId)?.session?.send(frame)
   }
 
@@ -125,8 +124,10 @@ export class RemoteShareWindows {
     }
   }
 
-  private async open(connId: string, payload: Record<string, unknown>, asker: RemoteAsker): Promise<void> {
+  /** A connection asks for a window (`SHARED_WINDOW_OPEN`): from then on it reaches that window or nothing. */
+  async open(connId: string, frame: Record<string, unknown>, asker: RemoteAsker): Promise<void> {
     this.held.add(connId)
+    const payload = payloadOf(frame)
     const requestId = idOf(payload.requestId), machineId = idOf(payload.machineId), shareId = idOf(payload.shareId)
     const refuse = (code: RemoteWindowCode) => {
       this.deps.measure(`remote_window_refused ${code}`)
@@ -154,9 +155,9 @@ export class RemoteShareWindows {
         return true
       },
       sendBinary: (bytes) => {
-        const frame = current() && window.session ? decodeTerminalLocal(bytes) : null
-        if (!frame || !OUTPUT_KINDS.has(frame.kind)) return false
-        this.deps.binaryToClient(connId, frame)
+        const clear = current() && window.session ? decodeTerminalLocal(bytes) : null
+        if (!clear || !OUTPUT_KINDS.has(clear.kind)) return false
+        this.deps.binaryToClient(connId, clear)
         return true
       },
     }

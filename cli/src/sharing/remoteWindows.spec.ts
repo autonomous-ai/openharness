@@ -59,7 +59,7 @@ async function opened(connId: string, readOnly = false) {
     sink.sendFrame(connected(readOnly))
     return session
   })
-  await windows.frame(connId, open(`r-${connId}`), owner)
+  await windows.open(connId, open(`r-${connId}`), owner)
   return { session, ...relay }
 }
 
@@ -77,7 +77,7 @@ describe("a share window for one of the account's own remote apps", () => {
   })
 
   it('may type only when the relay said so first, whatever the owner says before the open is answered', async () => {
-    const asked = windows.frame('c1', open('r1'), owner)
+    const asked = windows.open('c1', open('r1'), owner)
     openings[0].sink.sendFrame(connected(true))
     // The relay hands on the owner's frames from its welcome on, and ws can hand over the welcome and the frames after
     // it at once, before this hears the acquire end: one the owner names as the relay's never makes a read share type.
@@ -86,7 +86,7 @@ describe("a share window for one of the account's own remote apps", () => {
     await asked
     // An acquire that never said: read only.
     acquire.mockImplementationOnce(async () => spiedSession())
-    await windows.frame('c2', open('r2'), owner)
+    await windows.open('c2', open('r2'), owner)
     expect(told).toEqual([
       ['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: true }],
       ['c2', 'shared_window_open_result', { requestId: 'r2', readOnly: true }],
@@ -100,7 +100,7 @@ describe("a share window for one of the account's own remote apps", () => {
       { accountOwner: true, transport: 'p2p' },
       { accountOwner: false, transport: 'p2p' },
     ]
-    for (const [index, asker] of askers.entries()) await windows.frame(`c${index}`, open(`r${index}`), asker)
+    for (const [index, asker] of askers.entries()) await windows.open(`c${index}`, open(`r${index}`), asker)
     expect(acquire).not.toHaveBeenCalled()
     expect(told).toEqual([
       ['c0', 'shared_window_open_result', { requestId: 'r0', error: 'NOT_ALLOWED' }],
@@ -118,7 +118,7 @@ describe("a share window for one of the account's own remote apps", () => {
       open('r', '', 'g1'), open('r', 'om', ''), open('r', 7, 'g1'), open('r', 'om', null), open('r', long, 'g1'), open('r', 'om', long),
       open(undefined), open(''), open(long), open({ id: 'r' }),
     ]
-    for (const frame of unread) await windows.frame('c1', frame, owner)
+    for (const frame of unread) await windows.open('c1', frame, owner)
     expect(acquire).not.toHaveBeenCalled()
     const refused = (payload: Record<string, unknown>): Told => ['c1', 'shared_window_open_result', payload]
     expect(told).toEqual([
@@ -127,7 +127,7 @@ describe("a share window for one of the account's own remote apps", () => {
       ...Array(4).fill(refused({ error: 'NOT_ALLOWED' })),
     ])
     // 128 characters is an id: the open goes to the relay, and is answered under that request id.
-    const asked = windows.frame('c2', open('r'.repeat(128), 'm'.repeat(128), 's'.repeat(128)), owner)
+    const asked = windows.open('c2', open('r'.repeat(128), 'm'.repeat(128), 's'.repeat(128)), owner)
     expect(acquire).toHaveBeenCalledWith('m'.repeat(128), 's'.repeat(128), expect.anything(), expect.any(Function))
     openings[0].reject(new RelayConnectError('SHARING_ENDED', 4403))
     await asked
@@ -136,18 +136,18 @@ describe("a share window for one of the account's own remote apps", () => {
 
   it('a connection that asked once reaches nothing but its window, even refused', async () => {
     expect(windows.holds('c1')).toBe(false)
-    await windows.frame('c1', open('r1'), { accountOwner: false, transport: 'relay' })
+    await windows.open('c1', open('r1'), { accountOwner: false, transport: 'relay' })
     expect(windows.holds('c1')).toBe(true)
     expect(windows.holds('c2')).toBe(false)
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     await windows.binary('c1', clear(TerminalBinaryKind.input, 'ok'))
     expect(acquire).not.toHaveBeenCalled()
     expect(told).toHaveLength(1)
 
     // While its window opens, what it sends reaches no window: none is open yet.
-    const asked = windows.frame('c2', open('r2'), owner)
+    const asked = windows.open('c2', open('r2'), owner)
     expect(windows.holds('c2')).toBe(true)
-    await windows.frame('c2', terminalOpen, owner)
+    await windows.frame('c2', terminalOpen)
     await windows.binary('c2', clear(TerminalBinaryKind.input, 'early'))
     const session = spiedSession()
     openings[0].sink.sendFrame(connected(false))
@@ -157,7 +157,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(session.sendBinary).not.toHaveBeenCalled()
 
     // A connection that never asked is no window's: nothing here takes what it sends.
-    await windows.frame('c3', terminalOpen, owner)
+    await windows.frame('c3', terminalOpen)
     await windows.binary('c3', clear(TerminalBinaryKind.input, 'ok'))
     expect(windows.holds('c3')).toBe(false)
     expect(session.send).not.toHaveBeenCalled()
@@ -166,7 +166,7 @@ describe("a share window for one of the account's own remote apps", () => {
   it('frames and keystrokes go to the window; its frames and output come back to that connection alone', async () => {
     const one = await opened('c1'), two = await opened('c2')
     told.length = 0
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     await windows.binary('c1', clear(TerminalBinaryKind.input, 'ok'))
     expect(one.session.send).toHaveBeenCalledWith(terminalOpen)
     expect(one.session.sendBinary).toHaveBeenCalledWith(clear(TerminalBinaryKind.input, 'ok'))
@@ -244,7 +244,7 @@ describe("a share window for one of the account's own remote apps", () => {
     ]
     for (const [error] of refusals) {
       acquire.mockImplementationOnce(async () => { throw error })
-      await windows.frame('c1', open('r1'), owner)
+      await windows.open('c1', open('r1'), owner)
     }
     expect(acquire).toHaveBeenCalledTimes(8)
     expect(told).toEqual(refusals.map(([, code]) => ['c1', 'shared_window_open_result', { requestId: 'r1', error: code }]))
@@ -254,12 +254,12 @@ describe("a share window for one of the account's own remote apps", () => {
 
   it('a close while it opens is told once, as the open refused', async () => {
     // Before the owner's welcome the relay closes and refuses together (relay.ts `acquire`).
-    const first = windows.frame('c1', open('r1'), owner)
+    const first = windows.open('c1', open('r1'), owner)
     openings[0].onClosed(4403, 'SHARING_ENDED')
     openings[0].reject(new RelayConnectError('SHARING_ENDED', 4403))
     await first
     // After it, the owner's close can come with the welcome, before this hears the acquire end: it opened on nothing.
-    const second = windows.frame('c1', open('r2'), owner)
+    const second = windows.open('c1', open('r2'), owner)
     const gone = spiedSession()
     openings[1].sink.sendFrame(connected(false))
     openings[1].sink.sendFrame({ type: 'observer_comments', payload: { comments: [] } })
@@ -273,7 +273,7 @@ describe("a share window for one of the account's own remote apps", () => {
       ['c1', 'shared_window_open_result', { requestId: 'r2', error: 'ACCESS_REMOVED' }],
     ])
     expect(shown).toEqual([])
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     expect(gone.send).not.toHaveBeenCalled()
     await opened('c1')
     expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
@@ -287,7 +287,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(first.session.detach).toHaveBeenCalledTimes(1)
     expect(windows.holds('c1')).toBe(true)
     // Gone: nothing reaches it, and what it still says is no one's.
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     await windows.binary('c1', clear(TerminalBinaryKind.input, 'ok'))
     expect(first.session.send).not.toHaveBeenCalled()
     expect(first.session.sendBinary).not.toHaveBeenCalled()
@@ -313,16 +313,16 @@ describe("a share window for one of the account's own remote apps", () => {
   })
 
   it('one window a connection, 16 a daemon, opening or open: BUSY past them', async () => {
-    const asked = windows.frame('c0', open('r0'), owner)
-    await windows.frame('c0', open('again'), owner)
+    const asked = windows.open('c0', open('r0'), owner)
+    await windows.open('c0', open('again'), owner)
     openings[0].sink.sendFrame(connected(false))
     openings[0].resolve(spiedSession())
     await asked
-    await windows.frame('c0', open('again'), owner)
+    await windows.open('c0', open('again'), owner)
     for (let index = 1; index <= 14; index++) await opened(`c${index}`)
     // The 16th still opening.
-    void windows.frame('c15', open('r15'), owner)
-    await windows.frame('c16', open('r16'), owner)
+    void windows.open('c15', open('r15'), owner)
+    await windows.open('c16', open('r16'), owner)
     expect(acquire).toHaveBeenCalledTimes(16)
     expect(told.filter(([, , payload]) => payload.error === 'BUSY')).toEqual([
       ['c0', 'shared_window_open_result', { requestId: 'again', error: 'BUSY' }],
@@ -338,7 +338,7 @@ describe("a share window for one of the account's own remote apps", () => {
   })
 
   it('a window that opens after its connection left is let go at once', async () => {
-    const asked = windows.frame('c1', open('r1'), owner)
+    const asked = windows.open('c1', open('r1'), owner)
     windows.drop('c1')
     expect(windows.holds('c1')).toBe(false)
     const late = spiedSession()
@@ -348,9 +348,9 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(late.detach).toHaveBeenCalledTimes(1)
 
     // Its connection asked again meanwhile, under a new session: the first's late open is let go, the second carries on.
-    const first = windows.frame('c2', open('r2'), owner)
+    const first = windows.open('c2', open('r2'), owner)
     windows.drop('c2')
-    const second = windows.frame('c2', open('r3'), owner)
+    const second = windows.open('c2', open('r3'), owner)
     const stale = spiedSession(), current = spiedSession()
     openings[1].sink.sendFrame(connected(false))
     openings[1].resolve(stale)
@@ -366,7 +366,7 @@ describe("a share window for one of the account's own remote apps", () => {
     openings[1].onClosed(1012, 'OWNER_OFFLINE')
 
     // A refusal after its connection left is told to no one.
-    const refused = windows.frame('c3', open('r4'), owner)
+    const refused = windows.open('c3', open('r4'), owner)
     windows.drop('c3')
     openings[3].reject(new RelayConnectError('SHARING_ENDED', 4403))
     await refused
@@ -378,7 +378,7 @@ describe("a share window for one of the account's own remote apps", () => {
 
   it('drop and close detach every window, and tell no one', async () => {
     const one = await opened('c1'), two = await opened('c2'), three = await opened('c3')
-    const opening = windows.frame('c4', open('r4'), owner)
+    const opening = windows.open('c4', open('r4'), owner)
     told.length = 0
     // A relay that says it closed as it is let go: the connection has left, and no one is told.
     for (const window of [one, two]) window.session.detach.mockImplementation(() => window.onClosed(1012, 'OWNER_OFFLINE'))
@@ -388,7 +388,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(two.session.detach).not.toHaveBeenCalled()
     expect(windows.holds('c1')).toBe(false)
     // Dropped, the connection reaches the core again: nothing here takes what it sends.
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     expect(one.session.send).not.toHaveBeenCalled()
 
     windows.close()
@@ -411,8 +411,8 @@ describe("a share window for one of the account's own remote apps", () => {
   it('the link going takes every window, never its connection: each stays held, and is told once the link is back', async () => {
     const live = await opened('c1')
     await opened('c2')
-    const opening = windows.frame('c3', open('r3'), owner)
-    await windows.frame('c4', open('r4'), { accountOwner: false, transport: 'relay' })
+    const opening = windows.open('c3', open('r3'), owner)
+    await windows.open('c4', open('r4'), { accountOwner: false, transport: 'relay' })
     told.length = 0
     measured.length = 0
 
@@ -421,7 +421,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(told).toEqual([])
     // Its E2EE session and backend id outlive the link: what it sends after reaches no window, and never the core.
     for (const connId of ['c1', 'c2', 'c3', 'c4']) expect(windows.holds(connId)).toBe(true)
-    await windows.frame('c1', terminalOpen, owner)
+    await windows.frame('c1', terminalOpen)
     await windows.binary('c1', clear(TerminalBinaryKind.input, 'ok'))
     expect(live.session.send).not.toHaveBeenCalled()
     expect(live.session.sendBinary).not.toHaveBeenCalled()
@@ -463,11 +463,11 @@ describe("a share window for one of the account's own remote apps", () => {
       sink.sendFrame(connected(false))
       return spiedSession()
     })
-    await windows.frame('conn-secret-1', open('req-secret-2', 'machine-secret-3', 'share-secret-4'), secret)
+    await windows.open('conn-secret-1', open('req-secret-2', 'machine-secret-3', 'share-secret-4'), secret)
     close(1012, 'OWNER_OFFLINE')
-    await windows.frame('conn-secret-1', open('req-secret-5', 'machine-secret-3', 'share-secret-4'), { ...secret, accountOwner: false })
+    await windows.open('conn-secret-1', open('req-secret-5', 'machine-secret-3', 'share-secret-4'), { ...secret, accountOwner: false })
     acquire.mockImplementationOnce(async () => { throw new RelayConnectError('SHARING_ENDED', 4403) })
-    await windows.frame('conn-secret-6', open('req-secret-7', 'machine-secret-3', 'share-secret-4'), secret)
+    await windows.open('conn-secret-6', open('req-secret-7', 'machine-secret-3', 'share-secret-4'), secret)
     expect(measured).toEqual([
       'remote_window_opened', 'remote_window_closed OWNER_OFFLINE', 'remote_window_refused NOT_ALLOWED',
       'remote_window_refused SHARING_ENDED',

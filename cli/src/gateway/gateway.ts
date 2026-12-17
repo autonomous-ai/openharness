@@ -727,12 +727,18 @@ export class RelayGateway implements GatewayPort {
     // A share window's (#5592): from its first open, whatever the answer, what the connection sends goes to its window or
     // nowhere, P2P signals too, so no direct link carries its streams. Who asks is the session's word, never the frame's.
     if (this.remoteWindows && (type === SHARED_WINDOW_OPEN || this.remoteWindows.holds(connId))) {
-      const identity = this.e2ee.sessionIdentity(connId)
-      const asker = { accountOwner: isAccountOwner(role, this.e2ee.pairedPeers().find((p) => p.identityPub === identity)), transport }
+      let sent: Promise<void>
+      if (type === SHARED_WINDOW_OPEN) {
+        // Read for an open alone: it copies and searches the paired peers, and a held connection's other frames come at
+        // its terminal's pace.
+        const identity = this.e2ee.sessionIdentity(connId)
+        const peer = this.e2ee.pairedPeers().find((p) => p.identityPub === identity)
+        sent = this.remoteWindows.open(connId, opened, { accountOwner: isAccountOwner(role, peer), transport })
+      } else sent = this.remoteWindows.frame(connId, opened)
       // Not in the connection's line: an open waits for the share list and the owner's welcome, 15 s or more (relay.ts),
       // and there it would hold the connection's leaving and its next hello behind it. The window still takes its frames
       // in the order they came: it hands each on before it awaits anything.
-      void this.remoteWindows.frame(connId, opened, asker).catch((err) => {
+      void sent.catch((err) => {
         console.error('[sharing] remote window frame failed:', errorKind(err))
       })
       return
