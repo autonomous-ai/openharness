@@ -1,5 +1,6 @@
 // The rest screen (#5465, #5553): what the lit glass shows after 10 min unchanged (pod_wake.h) or at the computer's
-// unlock, when no Needs you card is open or waits. The clock, the date and how many agents work, on the agent screens'
+// unlock, when no Needs you card is open or waits, or while a touch under 2 s old holds a waiting one back until it
+// replaces the clock (pod_ui_needs_take). The clock, the date and how many agents work, on the agent screens'
 // black, laid out as the Inbox mode's StandBy was (its v7 slots): the clock only once the daemon's clock frame has set
 // the time, counts only (no agent's name or words), no hits. A touch or the button takes it away (pod_glue).
 #include <stdio.h>

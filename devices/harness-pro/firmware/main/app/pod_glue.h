@@ -105,7 +105,8 @@ typedef struct {
     // Following the host (see pod_ui_focus): the last contact, and a focus whose agent the model does not know yet.
     bool touched;
     uint32_t last_touch_ms;
-    bool rest;                   // the rest screen (#5465, #5553): until a change (pro_app's noticed()), a touch or the dark
+    // The rest screen (#5465, #5553): until a change (pro_app's noticed()), a touch, the dark or a card in its place.
+    bool rest;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
     // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is

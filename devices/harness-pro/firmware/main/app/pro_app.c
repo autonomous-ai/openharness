@@ -1086,18 +1086,21 @@ void pro_app_field_measures(field_measures_t *out)
     };
 }
 
-// The rest due (pod_glue.h): the rest screen, counted each time it comes up, or the Needs you card that waits, drawn in
-// its place as a row that takes the screen is (#5553). The caller holds the lock. False: no rest screen, as it was up
-// already, a card shows, or Talk or the update keeps it away.
-static bool rest_begin(void)
+// The rest due (pod_glue.h): the rest screen (REST_CLOCK), counted each time it comes up, or the Needs you card that
+// waits, drawn in its place as a row that takes the screen is (REST_CARD, #5553). The caller holds the lock. REST_NONE:
+// the clock was up already, a card shows, or Talk or the update keeps it away.
+typedef enum { REST_NONE, REST_CLOCK, REST_CARD } rest_t;
+static rest_t rest_begin(void)
 {
-    if (pod_ui_resting(&s_pod)) return false;
+    if (pod_ui_resting(&s_pod)) return REST_NONE;
+    const bool up = pod_ui_card_up(&s_pod);
     pod_ui_rest_begin(&s_pod, ms());
     if (pod_ui_take_changed(&s_pod)) change();
-    if (!pod_ui_resting(&s_pod)) return false;
+    if (!pod_ui_resting(&s_pod)) return !up && pod_ui_card_up(&s_pod) ? REST_CARD : REST_NONE;
     s_rests++;
-    return true;
+    return REST_CLOCK;
 }
+static const char *const REST_WORDS[] = {"no rest", "rest", "card"};   // the unlock's log, by rest_t
 
 // The computer locked (pro_app_api.h, #5553): dark as the button's hold makes it, with no beep. Not while a voice is
 // under way (Talk or a card's Reply opening its recording, recording, or its send awaiting the reply): dark with the
@@ -1129,9 +1132,9 @@ void pro_app_host_wake(void)
         return;
     }
     pro_app_wake(PRO_WAKE_UNLOCK);
-    const bool rest = rest_begin();
+    const rest_t rest = rest_begin();
     pro_app_unlock();
-    ESP_LOGI(TAG, "glass: unlock wake (%s)", rest ? "rest" : "no rest");
+    ESP_LOGI(TAG, "glass: unlock wake (%s)", REST_WORDS[rest]);
 }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
@@ -1318,14 +1321,15 @@ void pro_app_glass_tick(void)
     // A touch, a press or a frame that took the lock first has had its say: judge again.
     const pod_wake_do_t due = glass_due();
     const bool dark = due == POD_WAKE_SLEEP && pro_app_sleep(PRO_SLEEP_LOCKED);
-    bool rest = false;
+    rest_t rest = REST_NONE;
     if (due == POD_WAKE_REST) {
         atomic_store(&s_change_ms, ms());   // asked again 10 min on: a card, Talk or the update up keeps the clock away now
         rest = rest_begin();
     }
     pro_app_unlock();
     if (dark) ESP_LOGI(TAG, "glass: locked sleep (untouched 1 min)");
-    if (rest) ESP_LOGI(TAG, "glass: rest (unchanged 10 min)");
+    if (rest == REST_CLOCK) ESP_LOGI(TAG, "glass: rest (unchanged 10 min)");
+    if (rest == REST_CARD) ESP_LOGI(TAG, "glass: rest card (unchanged 10 min)");
 }
 
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)

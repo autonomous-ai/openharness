@@ -31,7 +31,8 @@ bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int coun
 void pod_card_needs_on(pod_model_t *, pod_card_t *, bool needs, bool text, uint32_t now_ms, pod_card_res_t *);
 bool pod_card_needs_text(pod_model_t *, const char *id, const char *text);  // true: redraw; text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
-// a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
+// a touch under 2 s old, the card itself); with the rest screen up (guard->rest), any row that waits on the person
+// (ht_needs_due). True: a page took the screen by itself (wake the glass).
 bool pod_card_take(pod_model_t *, pod_card_t *, const ht_needs_guard_t *, uint32_t now_ms, pod_card_res_t *);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_card_take_text_asks(pod_model_t *, pod_card_t *, uint32_t now_ms, char out[2][16]);

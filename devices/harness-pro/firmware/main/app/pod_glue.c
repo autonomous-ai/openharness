@@ -1253,8 +1253,8 @@ bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
 // A Needs you that waits is always shown, never the clock (Diego, 2026-12-17, #5553): the clock comes up, and the take
 // that replaces it with a waiting card (pod_ui_needs_take, at every frame and tick) runs at once. Nobody asked for that
-// card, so it comes as a row that takes the screen does: after a touch under 2 s old, and with its first 0.7 s taking
-// no touch, as a tap aimed at the clock or the screen under it would land on its buttons.
+// card, so it comes as a row that takes the screen does: once the last touch is 2 s old, and with its first 0.7 s
+// taking no touch, as a tap aimed at the clock or the screen under it would land on its buttons.
 void pod_ui_rest_begin(pod_ui_t *u, uint32_t now_ms)
 {
     if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows

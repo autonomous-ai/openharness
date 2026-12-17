@@ -27,8 +27,8 @@
 #endif
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
-// BEHIND: in Notices only; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the
-// glass; ASIDE: and that screen was closed.
+// BEHIND: in Notices, from where only the rest screen brings it by itself (ht_needs_due); AHEAD: may take the screen,
+// once nothing stands in its way; OPENED: its page has been on the glass; ASIDE: and that screen was closed.
 typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht_need_state_t;
 // PICK: act `m`, Claude Code's usage-limit menu (#5326), a pane row whose choices are picked here, then sent
 // (needs.pick).
