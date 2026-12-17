@@ -705,6 +705,32 @@ describe('a turn, delivered and said so', () => {
     expect(local.sendTurn).not.toHaveBeenCalled()
   })
 
+  // #5598 review: the devices share a view already asked for (devicesProcess.ts refresh), which can predate an agent
+  // created a moment ago: the core is asked once more, and its next view holds it.
+  it('asks the core once more when its first answer predates the agent, and still refuses a ghost within 2 s', async () => {
+    const sessions: RegisteredSession[] = []
+    let asks = 0
+    const refresh = vi.fn(async () => { if (++asks === 2) sessions.push(session('fresh', 1, 'claude')) })
+    const local = localOf({ refresh })
+    local.sessions = () => [...sessions]
+    const router = new FleetRouter(local)
+    expect(await router.sendTurn('fresh', 'hello')).toEqual({ ok: true })
+    expect(local.sendTurn).toHaveBeenCalledWith('fresh', 'hello')
+    expect(refresh).toHaveBeenCalledTimes(2)
+    // Never held: asked twice, then refused.
+    expect(await router.sendTurn('ghost', 'hi')).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    expect(refresh).toHaveBeenCalledTimes(4)
+    // A first answer, then a core that does not answer: still refused within the same 2 s.
+    vi.useFakeTimers()
+    try {
+      refresh.mockResolvedValueOnce(undefined).mockReturnValueOnce(new Promise(() => {}))
+      const late = router.sendTurn('ghost', 'hi')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await late).toMatchObject({ ok: false, reason: TURN_NO_ROUTE })
+    } finally { vi.useRealTimers() }
+    expect(local.sendTurn).toHaveBeenCalledTimes(1)
+  })
+
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
     vi.mocked(transcriptActivityAt).mockImplementation(async (path) => (path === '/t' ? 500 : null))
     const at = (agentId: string, over: object) => ({ ...session(agentId, 1, 'claude'), ...over }) as unknown as RegisteredSession
