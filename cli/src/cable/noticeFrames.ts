@@ -23,6 +23,9 @@ export interface NoticePostAnswer { taken: string[]; limited: string[]; dial: bo
 /** Its post is always restored: a sync's cards show and never ring. */
 export interface NoticeSyncAnswer { post: NoticePost; gone: string[] }
 export type NoticeAnswer = { id: string; reply: string } | { id: string; close: true }
+/** What became of a host's answer to a card of the card's home: its words sent, held for a busy agent, not sent, or the
+ *  card closed. The host shows it as a Reply on its own dial. */
+export interface NoticeAnswerOutcome { outcome: 'sent' | 'held' | 'not sent' | 'closed'; message?: string }
 export interface NoticeClose { machineId: string; ids: string[] }
 export type NoticeRefusal = 'local' | 'guest' | 'not_owner' | 'no_machine' | 'unlisted' | 'unpinned' | 'self'
   | 'malformed' | 'mismatch'
@@ -32,6 +35,7 @@ const MALFORMED: Refused<'malformed'> = { refused: 'malformed' }
 const MISMATCH: Refused<'mismatch'> = { refused: 'mismatch' }
 
 const KINDS: ReadonlySet<unknown> = new Set<NoticeKind>(['waiting', 'proceeding', 'plain'])
+const OUTCOMES: ReadonlySet<unknown> = new Set<NoticeAnswerOutcome['outcome']>(['sent', 'held', 'not sent', 'closed'])
 const ENGINES: ReadonlySet<unknown> = new Set(['claude', 'codex'])
 /** An agent's id as the dial sends it back (hosts/types.ts `HostAgent.id`): Harness's `randomUUID` and the observed
  *  sources' name-based UUIDs alike. */
@@ -146,6 +150,17 @@ export function parseNoticeAnswer(payload: Record<string, unknown>): NoticeAnswe
   if (close === true && reply === undefined) return { id, close: true }
   if (close !== undefined || typeof reply !== 'string' || reply === '' || Buffer.byteLength(reply) > NOTICE_REPLY_MAX_BYTES) return null
   return { id, reply }
+}
+
+/** The card's home's answer to a host's Reply or ✕: its outcome, and its words cleaned as a dial draws them, within a
+ *  card's line; null for anything else, a refusal included. */
+export function parseNoticeAnswerOutcome(payload: Record<string, unknown>): NoticeAnswerOutcome | null {
+  const { outcome, message } = payload
+  if (!OUTCOMES.has(outcome)) return null
+  const told = outcome as NoticeAnswerOutcome['outcome']
+  if (message === undefined) return { outcome: told }
+  const words = textOf(message, NOTICE_LINE_MAX_BYTES)
+  return words === null ? null : { outcome: told, message: words }
 }
 
 /** A card's home closing 1 to 40 of its cards, naming [sender] as its machine. */

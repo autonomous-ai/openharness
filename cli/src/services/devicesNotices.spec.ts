@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import type { NeedCard, PinAnswer, ReplyPin } from '../cable/notices.js'
-import { NOTICE_NAME_MAX, NOTICE_REPLY_MAX_BYTES, type NoticeAnswer, type NoticePostCard } from '../cable/noticeFrames.js'
+import { NOTICE_NAME_MAX, NOTICE_REPLY_MAX_BYTES, type NoticeAnswer, type NoticeAnswerOutcome, type NoticePostCard } from '../cable/noticeFrames.js'
 import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import type { SendOutcome } from '../cable/cableSession.js'
-import { answerNotice, deviceNoticeRequests, laneAsks, postCard, type DeviceNoticesDeps, type NoticeAnswerOutcome } from './devicesNotices.js'
+import { answerNotice, deviceNoticeRequests, laneAsks, postCard, type DeviceNoticesDeps } from './devicesNotices.js'
 import { FLEET_UNAVAILABLE, type LaneAnswer } from './fleet.js'
 
 const SELF = 'machine-self'

@@ -96,7 +96,6 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { roundDrawable } from '../cable/roundGlyphs.js'
 import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
@@ -107,6 +106,7 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
+import { parseNoticeAnswerOutcome } from '../cable/noticeFrames.js'
 import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange } from '../cable/remoteNotices.js'
@@ -135,7 +135,7 @@ import { MachineListCache } from '../device/machineList.js'
 import { accountDialHosts, linkedIn, linkedMachines } from '../lib/accountDial.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
-import { NOTICE_LINE_MAX_BYTES, type NoticeAsk, type NoticeCard, type NoticeKind, type NoticeResult } from '../lib/dialNotice.js'
+import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
@@ -155,8 +155,8 @@ import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
 import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
-import { answerNotice, deviceNoticeRequests, laneAsks, postCard, type NoticeAnswerOutcome } from './devicesNotices.js'
-import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet, type LaneAskType } from './fleet.js'
+import { answerNotice, deviceNoticeRequests, laneAsks, postCard } from './devicesNotices.js'
+import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_NO_ROUTE, TURN_UNANSWERED } from './fleetRouter.js'
 
 export { DEVICES_REQUESTS }
@@ -1736,6 +1736,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A dial older than `needs` was told a pane's stop mid-turn by the agent that died: its tap goes to the shell (#5545).
     tapOpens: (agentId) => needs.stoppedOf(agentId),
     noticeFrom: (agentId) => notices.from(agentId) ?? remoteFrom(agentId),
+    elsewhere: (agentId, rowId) => remoteWhere(agentId, rowId),
     newsKept: (agentId) => !quotaEnds.has(agentId) && (notifyMode.get() !== 'you' || failedLast.has(agentId)),
     // Newest first, as the window's unread is.
     failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && !(needs && quotaEnds.has(agentId)))
@@ -2802,10 +2803,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** This computer's machine id, which another computer checks against its sealed session's. */
   const self = (): string => core.machine.id()
   const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
-  // It sends any of the three, its type naming the two NoticePosts asks: a dial here answers another computer's card by
-  // the third.
-  const noticeAsk = laneAsks(fleet) as (machineId: string, type: LaneAskType, payload: Record<string, unknown>, timeoutMs: number)
-    => Promise<Record<string, unknown>>
+  const noticeAsk = laneAsks(fleet)
   const remote = new RemoteNotices({
     now: monotonic,
     clock: Date.now,
@@ -2903,6 +2901,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The cards on the dials as drawer rows, newest first, as a card here is one. */
   const remoteDrawer = (): UnreadNotification[] => [...remoteFaces.values()].reverse()
     .map(({ agentId, machineId, line }) => ({ agentId, machineId, question: true, text: line }))
+  /** The computer a tapped card is on: its row's, or the one its agent shows on the dials. None for any other tap, a pane
+   *  agent of that computer with no card here among them, which opens as it did. */
+  const remoteWhere = (agentId: string, rowId?: string): string | undefined => {
+    const card = rowId === undefined ? remoteFaces.get(agentId) : remote.card(rowId)
+    return card?.agentId === agentId ? machineName(card.machineId) : undefined
+  }
   /** Who an agent outside a pane there is: no list here holds it. */
   const remoteFrom = (agentId: string): { name: string; engine: string; machine: string } | undefined => {
     const card = remote.cards().find((each) => each.agentId === agentId)
@@ -2927,7 +2931,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remoteSending.add(pin.id)
     rung((rings) => rings.acted(card.agentId))
     try {
-      const told = answerOutcome(await noticeAsk(card.machineId, 'notice_answer', { id: card.id, reply: words }, NOTICE_POST_WAIT_MS))
+      const told = parseNoticeAnswerOutcome(await noticeAsk(card.machineId, 'notice_answer', { id: card.id, reply: words }, NOTICE_POST_WAIT_MS))
       if (told?.outcome === 'sent' || told?.outcome === 'held') {
         part.call('dial', () => remote.done(card.row))
         return told.outcome === 'held' ? { ok: true, queued: true } : { ok: true }
@@ -5287,16 +5291,4 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log,
     }),
   }
-}
-
-const ANSWER_OUTCOMES: ReadonlySet<unknown> = new Set<NoticeAnswerOutcome['outcome']>(['sent', 'held', 'not sent', 'closed'])
-
-/** Another computer's answer to a Reply or ✕ on its card, read before a dial shows any of it: its outcome, and its words
- *  only as a dial draws them, within a card's line; null for anything else. */
-function answerOutcome(answer: Record<string, unknown>): NoticeAnswerOutcome | null {
-  const { outcome, message } = answer
-  if (!ANSWER_OUTCOMES.has(outcome)) return null
-  const words = typeof message === 'string' ? roundDrawable(message) : ''
-  const shown = words !== '' && Buffer.byteLength(words) <= NOTICE_LINE_MAX_BYTES
-  return { outcome: outcome as NoticeAnswerOutcome['outcome'], ...(shown && { message: words }) }
 }

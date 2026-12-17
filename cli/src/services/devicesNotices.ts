@@ -8,17 +8,14 @@ import type { Asker, ServiceRequest } from '../core/api.js'
 import type { SendOutcome } from '../cable/cableSession.js'
 import {
   NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, type NoticeAnswer,
-  type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal, type NoticeSync, type NoticeSyncAnswer,
+  type NoticeAnswerOutcome, type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal, type NoticeSync,
+  type NoticeSyncAnswer,
 } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, type NoticePostsDeps } from '../cable/noticePosts.js'
+import { NOTICE_POST_WAIT_MS } from '../cable/noticePosts.js'
 import type { NeedCard, Notices } from '../cable/notices.js'
 import type { ReplySends } from '../cable/replySends.js'
 import { roundDrawable } from '../cable/roundGlyphs.js'
-import { FLEET_UNAVAILABLE, type Fleet } from './fleet.js'
-
-/** What became of a host's answer to a card of this computer: its words sent, held for a busy agent, not sent, or the
- *  card closed. The host shows it as a Reply on its own dial. */
-export interface NoticeAnswerOutcome { outcome: 'sent' | 'held' | 'not sent' | 'closed'; message?: string }
+import { FLEET_UNAVAILABLE, type Fleet, type LaneAskType } from './fleet.js'
 
 export interface DeviceNoticesDeps {
   /** This computer's machine id. */
@@ -130,10 +127,11 @@ function outcomeOf(sent: SendOutcome): NoticeAnswerOutcome {
   return { outcome: 'not sent', ...(sent.message !== undefined && { message: sent.message }) }
 }
 
-/** The requests NoticePosts and NoticeSyncs send another computer, sealed on the fleet's lane. The lane answers a refusal
+/** The requests NoticePosts, NoticeSyncs and a dial host's Reply or ✕ send another computer, sealed on the fleet's lane. The lane answers a refusal
  *  (fleet.ts LaneAnswer), as sixteen computers refusing alike must not switch the fleet off; for them it is a failure,
  *  read by its code. */
-export function laneAsks(fleet: Pick<Fleet, 'laneAsk'> | null): NoticePostsDeps['ask'] {
+export function laneAsks(fleet: Pick<Fleet, 'laneAsk'> | null):
+  (machineId: string, type: LaneAskType, payload: Record<string, unknown>, timeoutMs: number) => Promise<Record<string, unknown>> {
   return async (machineId, type, payload, timeoutMs) => {
     if (!fleet) throw new Error(FLEET_UNAVAILABLE)
     const asked = await fleet.laneAsk(machineId, type, payload, timeoutMs)
