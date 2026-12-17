@@ -137,6 +137,47 @@ void main() {
     expect(conn.asked, isNot(contains('agent_create')));
   });
 
+  // A pick this phone no longer shows reads as All, and stays kept: New Harness is judged on All.
+  test('nor is one refused on All for a full tab picked before the profile '
+      'hid it', () async {
+    final conn = _Conn();
+    final app = await deskApp(
+      conn,
+      opensTerminals: false,
+      tabs: [
+        fullTab(),
+        deskTab('t2', 'Docker', ['x']),
+      ],
+    );
+    addTearDown(app.dispose);
+    app.setMachineProfile('m');
+    app.selectDeskTab('full');
+    // A desktop swaps one of Full's harnesses for another computer's: the profile hides it now.
+    final api = deskApiOf(app);
+    api.tabs = [
+      DeskTab(
+        id: 'full',
+        name: 'Full',
+        nameIsCustom: true,
+        panes: [
+          ...api.tabs.first.panes.skip(1),
+          const DeskPaneRef(machineId: 'other', agentId: 'y'),
+        ],
+      ),
+      api.tabs.last,
+    ];
+    api.revision++;
+    await syncDesk(app);
+    expect(app.activeDeskTabId, isNull);
+
+    final error = await app.createAgent('m', engine: 'claude', folder: '/work');
+    await pumpEventQueue();
+
+    expect(error, isNull);
+    expect(conn.asked, contains('agent_create'));
+    expect(api.written, isEmpty);
+  });
+
   test('a tab filled while the harness was being made: it is made, kept out, '
       'and the attempt carries why', () async {
     final conn = _Conn();
