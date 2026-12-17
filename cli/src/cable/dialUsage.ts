@@ -223,9 +223,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
 
   // The funnel's base beside every connected day: only a CLI that counts active sets it, so its rows share one base.
+  // Every path that says a dial is connected comes through here (the attach, the midnight, the sign-in read, a use, a
+  // notice shown), so the first plug-in ever is the first of them, with or without an agent (the funnel's new dial).
   const connected = (): boolean => {
     const dayFirst = add('dial_connected_installation_days')
     add('dial_funnel_connected_installation_days')
+    if (sink.firstEver('attached')) add('dial_first_attach_installations')
     return dayFirst
   }
 
