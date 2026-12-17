@@ -223,53 +223,53 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
   {
     id: 'teammate-setup',
     since: '2.1.186',
-    sources: ['2.1.186:4b7ecf68'],
+    sources: ['2.1.186:4b7ecf68', 'need:214286fc', 'need:89b3a104'],
     outcome: { open: '#5640' },
   },
   {
     id: 'session-goal-proposal',
     since: '2.1.351',
-    sources: [],
+    sources: ['need:00091cac'],
     outcome: { open: '#5640' },
   },
   // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog.
   {
     id: 'computer-use-approval',
     since: '2.1.243',
-    sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7'],
+    sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7', 'need:66e479fa', 'need:86fc7742'],
     outcome: { open: '#5640' },
   },
   // A teammate in a pane of its own, held until its lead allows a sandboxed host.
   {
     id: 'teammate-network-host',
     since: '2.1.351',
-    sources: [],
+    sources: ['need:bc5985b1'],
     outcome: { open: '#5640' },
   },
   {
     id: 'cloud-launch-question',
     since: '2.1.351',
-    sources: [],
+    sources: ['need:23ea736e'],
     outcome: { open: '#5640' },
   },
   // The setup scan's proposal, ready or with flagged rules: one screen.
   {
     id: 'auto-mode-setup-review',
     since: '2.1.351',
-    sources: [],
+    sources: ['need:8f5c567e', 'need:0c74d64a'],
     outcome: { open: '#5640' },
   },
   {
     id: 'auto-mode-default-offer',
     since: '2.1.351',
-    sources: [],
+    sources: ['need:5890aa6b'],
     outcome: { open: '#5640' },
   },
   // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list.
   {
     id: 'auto-mode-billing-notice',
     since: '2.1.341',
-    sources: [],
+    sources: ['need:5be4ad3a'],
     outcome: { open: '#5640' },
   },
 ]
