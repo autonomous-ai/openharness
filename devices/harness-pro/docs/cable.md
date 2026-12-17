@@ -160,7 +160,8 @@ session, an unknown id counting; a faster one is dropped, with `cable: needs.tex
 at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
 asks nothing and draws the line.
 
-**`needs.ignore`: the Pro's ✕ clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179).
+**`needs.ignore`: the Pro's Dismiss clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179;
+a ✕ until #5603).
 The person knows, and wants the row gone without sending the agent anything.
 
 | | |
@@ -180,7 +181,7 @@ hidden changes nothing and counts nothing. The daemon takes it only from a dial 
 a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
 each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
 presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
-second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
+second. An older daemon names no `needsIgnore`, and the Pro's Dismiss sets aside, as before.
 
 **`needs.pick`: Send on Claude Code's usage-limit menu** (#5326). Claude Code draws "What do you want to do?" as a turn
 ends on a usage limit. To a dial that picks, its row is a pane row with `act: "m"`, the quota stop's line as its `text`,
