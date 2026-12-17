@@ -55,6 +55,12 @@ function made(seconds: number, ...parts: Array<[number, number, number]>): Buffe
   return file
 }
 
+/** The same samples, compared as bytes: toEqual walks a buffer of megabytes element by element, for seconds. */
+function expectAudio(actual: Buffer | null, expected: Buffer): void {
+  expect(actual?.length).toBe(expected.length)
+  expect(Buffer.compare(actual!, expected)).toBe(0)
+}
+
 /** How many samples each call sent. */
 const sentSamples = () => calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)
 
@@ -115,25 +121,25 @@ describe('the fallback client', () => {
     expect(body.input_audio.format).toBe('wav')
     const sent = readWav(body.input_audio.data)
     expect(sent).toMatchObject({ format: 1, channels: 1, rate: 24_000, bits: 16 })
-    expect(sent.pcm).toEqual(clip.subarray(clip.length - 2 * 24_000 * 2))
+    expectAudio(sent.pcm, clip.subarray(clip.length - 2 * 24_000 * 2))
   })
 
   it('sends a whole minute of unbroken speech in one call, uncut', async () => {
     const clip = wavFile({ seconds: 60 })
     expect((await fallback()(clip, 'en')).transcript).toBe('words 0')
     expect(calls).toHaveLength(1)
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip))
   })
 
   it('sends no silence before the speech or after it but 300 ms', async () => {
     const trailing = made(14, [10, 14, 0])
     await fallback()(trailing, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(trailing).subarray(0, 10.3 * 32_000))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(trailing).subarray(0, 10.3 * 32_000))
 
     calls = []
     const leading = made(14, [0, 4, 0])
     await fallback()(leading, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(leading).subarray(3.7 * 32_000))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(leading).subarray(3.7 * 32_000))
   })
 
   it('sends the pauses between the speech untouched', async () => {
@@ -141,8 +147,8 @@ describe('the fallback client', () => {
     const clip = made(22, [0, 1, 0], [6, 9, 0], [13, 17, 0], [21, 22, 0])
     await fallback()(clip, 'vi')
     expect(sentSamples()).toEqual([20.6 * 16_000])
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
-    expect(trimmedAudio(pcmOf(clip), 16_000)).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
+    expectAudio(trimmedAudio(pcmOf(clip), 16_000), pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
   })
 
   it('a tail of noise under the floor is not sent, as silence is not', async () => {
@@ -158,7 +164,7 @@ describe('the fallback client', () => {
   it('a quiet speaker over a quieter room is still heard: the threshold is relative, with a floor', async () => {
     const clip = made(9, [0, 9, 150], [2, 7, 400])
     expect((await fallback()(clip, 'vi')).transcript).toBe('words 0')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(1.7 * 32_000, 7.3 * 32_000))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip).subarray(1.7 * 32_000, 7.3 * 32_000))
   })
 
   it('sends the speech alone: not the taps that start and end a dial recording, the silence or the noise after', async () => {
@@ -166,18 +172,18 @@ describe('the fallback client', () => {
     const clip = made(15.08, [0, 0.04, 32_767], [0.04, 1.04, 0], [1.04, 11.04, 3_000], [11.04, 15.04, 150], [15.04, 15.08, 32_767])
     await fallback()(clip, 'vi')
     expect(sentSamples()).toHaveLength(1)
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.74 * 32_000, 11.34 * 32_000))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip).subarray(0.74 * 32_000, 11.34 * 32_000))
   })
 
   it('speech is 16 voiced frames unbroken: 320 ms is sent with 300 ms either side, 300 ms is QUIET', () => {
     const run = made(2, [0, 2, 0], [1, 1.32, 3_000])
-    expect(trimmedAudio(pcmOf(run), 16_000)).toEqual(pcmOf(run).subarray(0.7 * 32_000, 1.62 * 32_000))
+    expectAudio(trimmedAudio(pcmOf(run), 16_000), pcmOf(run).subarray(0.7 * 32_000, 1.62 * 32_000))
     expect(trimmedAudio(pcmOf(made(2, [0, 2, 0], [1, 1.3, 3_000])), 16_000)).toBeNull()
   })
 
   it('a softer start over a tenth of the speech is kept', () => {
     const clip = made(7, [0, 7, 0], [1, 1.5, 400], [1.5, 6, 3_000])
-    expect(trimmedAudio(pcmOf(clip), 16_000)).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 6.3 * 32_000))
+    expectAudio(trimmedAudio(pcmOf(clip), 16_000), pcmOf(clip).subarray(0.7 * 32_000, 6.3 * 32_000))
   })
 
   it('trims on 20 ms frames of whole samples at another rate, keeping the samples after the last frame', async () => {
@@ -186,14 +192,14 @@ describe('the fallback client', () => {
     const clip = wavFile({ seconds: 3, rate: 11_025 })
     level(pcmOf(clip), 0, 1, 0, 11_025)
     await fallback()(clip, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(7_700 * 2))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip).subarray(7_700 * 2))
   })
 
   it('a short reply between two taps is heard: a tap never lifts the cut-off over what the dial gate hears', async () => {
     // 1 s: a full-scale tap of two frames at each end and 0.4 s of speech at 1,500, which the dial's gate hears.
     const clip = made(1, [0, 1, 0], [0, 0.04, 32_767], [0.3, 0.7, 1_500], [0.96, 1, 32_767])
     expect((await fallback()(clip, 'vi')).transcript).toBe('words 0')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
+    expectAudio(readWav(calls[0]!.body.input_audio.data).pcm, pcmOf(clip))
   })
 
   it('a clip with no speech is empty QUIET, with no call: silence, noise, or noise with a tap at each end', async () => {
