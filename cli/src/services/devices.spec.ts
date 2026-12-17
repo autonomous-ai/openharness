@@ -31970,6 +31970,46 @@ describe('the cards between computers of one account', () => {
     expect(posts(asked)).toHaveLength(2)
   })
 
+  // The devices' own process reads the core's agents as a dial's list is built: with no dial here, a Harness agent made
+  // since its last read was unknown, and its card went to the hosts as an outside session's.
+  it('reads the core\'s agents once more for a notice of an agent it does not know, and posts it as that agent\'s', async () => {
+    const H2 = { agentId: 'h2', registeredAt: 2, engine: 'claude', sessionId: 's-h2' } as RegisteredSession
+    let armed = false
+    let sessions: RegisteredSession[] = []
+    const refresh = vi.fn(async () => { if (armed && !sessions.includes(H2)) sessions.push(H2) })
+    const started = await home([B], { refresh })
+    sessions = started.sessions
+    armed = true
+    refresh.mockClear()
+    const asked = hostsTake((_machineId, id) => took(id))
+    const answer = await started.listener.notice({ ...ASK, sessionId: 's-h2' }) as { result: string; id: string }
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    expect(posts(asked)[0]![2].cards).toEqual([
+      { id: answer.id, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: 'h2', name: expect.any(String), engine: 'claude', pane: true } },
+    ])
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // One it knows is read nothing for.
+    await started.listener.notice(ASK)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('posts a notice as an outside session\'s when the core\'s view does not come in a second', async () => {
+    vi.useFakeTimers()
+    const refresh = vi.fn(async () => {})
+    const { listener } = await home([B], { refresh, now: () => Date.now() })
+    refresh.mockImplementation(() => new Promise<void>(() => {}))
+    refresh.mockClear()
+    const asked = hostsTake((_machineId, id) => took(id))
+    let answer: unknown
+    void Promise.resolve(listener.notice({ ...ASK, sessionId: 's-out' })).then((said) => { answer = said })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    expect((posts(asked)[0]![2].cards as Array<{ agent: unknown }>)[0]!.agent).toMatchObject({ pane: false })
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('answers no dial, stores nothing, and names each host that did not answer in 3 s', async () => {
     vi.useFakeTimers()
     const { listener } = await home([B, E], { now: () => Date.now() })
