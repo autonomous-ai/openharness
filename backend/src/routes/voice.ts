@@ -60,7 +60,7 @@ const PER_MINUTE = 10
 const MINUTE_MS = 60_000
 
 /** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. Without this bound a single upload
- *  could send as much as the route accepts. The clip's deadline grows with it, so this also bounds the wait, at 20 s. */
+ *  could send as much as the route accepts. The clip's deadline grows with it, so this also bounds the wait, at 29 s. */
 const FALLBACK_MAX_MS = 60_000
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {

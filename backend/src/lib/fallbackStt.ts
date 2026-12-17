@@ -10,33 +10,30 @@ import { wavPcm } from './wav.js'
 export const FALLBACK_MODEL = 'openai/gpt-4o-transcribe'
 const FALLBACK_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
- * The clip's deadline grows with it (#5574, as in #5630): 5 s plus 250 ms a second of audio, so the route's longest
- * clip, 60 s, gets 20 s. A clip past its deadline falls through to Deepgram, so the base stays short rather than
- * lengthening every failing wait.
+ * The clip's deadline grows with it (#5574): 5 s plus 400 ms a second of audio as it came, so the route's longest clip,
+ * 60 s, gets 29 s. On 12-17 whole 60 s clips took up to ~17 s before their silent tails were trimmed. A clip past its
+ * deadline falls through to Deepgram, so the base stays short rather than lengthening every failing wait.
  */
 const FALLBACK_DEADLINE_MS = 5_000
-const FALLBACK_DEADLINE_MS_PER_SECOND = 250
+const FALLBACK_DEADLINE_MS_PER_SECOND = 400
 
 const FRAMES_PER_SECOND = 50
 /**
- * A transcriber invents words where no one speaks: on 12-17 (#5574) Whisper large-v3 answered a 55.7 s vi clip padded
- * with 4.3 s of digital silence whole plus 15 made-up words, a channel's outro, and Diego's own test had whole invented
- * sentences at pauses inside a clip. So only speech goes up, and never a pause:
- * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR, NOISE_TIMES the clip's 20th-percentile frame (its
- *   quiet between words) and VOICED_SHARE of its 95th-percentile frame (its voice). The dial's noise floor in the logs
- *   runs ~200-670 while speech frames run in the thousands: a room at 450 under speech at 3,000 is not voice, and the
- *   terms are relative so a quiet speaker still counts.
+ * Only the clip's edges are trimmed, from MARGIN_MS before its first speech to MARGIN_MS after its last: a transcriber
+ * invents words where no one speaks (Whisper large-v3 answered a 55.7 s vi clip padded with 4.3 s of digital silence
+ * whole plus 15 made-up words), and a silent tail made a 60 s clip's answer take 17 s instead of 3.7 s. Its pauses go up
+ * untouched: on 12-17 (#5574) every way of cutting them out lost real words with gpt-4o-transcribe (66% and 44% of the
+ * words matched), while the whole clip and the edge trim alone kept 99-100%, none made up.
+ * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR and VOICED_SHARE of the clip's 95th-percentile frame:
+ *   the dial's noise floor in the logs runs ~200-670 while speech frames run in the thousands, and the share is
+ *   relative so a quiet speaker still counts.
  * - Speech is a run of SPEECH_RUN_FRAMES voiced frames unbroken, 320 ms, the dial's own voice gate: the full-scale taps
  *   that start and end a dial recording, and clicks, are a frame or two and never count.
- * - A pause is PAUSE_MS or more without speech: the quiet between words is shorter. The speech between pauses goes up
- *   with PAD_MS either side, so no word's edge is lost, joined in order with nothing between.
  */
 const VOICED_FLOOR = 200
-const NOISE_TIMES = 3
 const VOICED_SHARE = 0.1
 const SPEECH_RUN_FRAMES = 16
-const PAUSE_MS = 800
-const PAD_MS = 200
+const MARGIN_MS = 300
 
 /** Whether an empty answer can be tried again by the fallback: a key, in every language. */
 export function sttFallback(): boolean {
@@ -64,7 +61,7 @@ function speechFrames(pcm: Buffer, frame: number): boolean[] {
   })
   const sorted = rms.toSorted((a, b) => a - b)
   const at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))] ?? 0
-  const threshold = Math.max(VOICED_FLOOR, NOISE_TIMES * at(0.2), VOICED_SHARE * at(0.95))
+  const threshold = Math.max(VOICED_FLOOR, VOICED_SHARE * at(0.95))
   const speech = rms.map(() => false)
   for (let start = 0; start < rms.length; ) {
     let end = start
@@ -76,33 +73,18 @@ function speechFrames(pcm: Buffer, frame: number): boolean[] {
 }
 
 /**
- * The 16-bit mono samples of a clip to send: its speech between pauses, each span padded, joined in order with no gap;
- * null when the clip holds no speech.
+ * The 16-bit mono samples of a clip to send: from MARGIN_MS before its first speech to MARGIN_MS after its last, all
+ * between untouched; null when the clip holds no speech.
  */
-export function voicedAudio(pcm: Buffer, rate: number): Buffer | null {
+export function trimmedAudio(pcm: Buffer, rate: number): Buffer | null {
   // A frame is the whole samples of 20 ms, as the daemon frames them: 160 at 8 kHz, the least rate a WAV is taken at.
   const frame = Math.floor(rate / FRAMES_PER_SECOND)
-  const pause = (PAUSE_MS * FRAMES_PER_SECOND) / 1000
-  const pad = (PAD_MS * FRAMES_PER_SECOND) / 1000
-  // Each span runs from its first speech frame to its last, the next one a pause or more away. Pads never meet, as a
-  // pause is longer than two of them.
-  const spans: Buffer[] = []
-  let first = -1
-  let last = -1
-  const close = () => {
-    if (first < 0) return
-    spans.push(pcm.subarray(Math.max(0, first - pad) * frame * 2, Math.min(pcm.length / 2, (last + 1 + pad) * frame) * 2))
-  }
-  speechFrames(pcm, frame).forEach((heard, k) => {
-    if (!heard) return
-    if (first < 0 || k - last - 1 >= pause) {
-      close()
-      first = k
-    }
-    last = k
-  })
-  close()
-  return spans.length > 0 ? Buffer.concat(spans) : null
+  const margin = (MARGIN_MS * FRAMES_PER_SECOND) / 1000
+  const speech = speechFrames(pcm, frame)
+  const first = speech.indexOf(true)
+  if (first < 0) return null
+  const last = speech.lastIndexOf(true)
+  return pcm.subarray(Math.max(0, first - margin) * frame * 2, Math.min(pcm.length / 2, (last + 1 + margin) * frame) * 2)
 }
 
 /** A 16-bit mono PCM WAV of `pcm` at `rate`, with the plain 44-byte header. */
@@ -138,7 +120,7 @@ export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
     if (!key) return { transcript: '', outcome: 'failed', ms: 0 }
     const wav = wavPcm(audio)
     if (!wav) return { transcript: '', outcome: 'failed', ms: 0, status: 'AUDIO' }
-    const speech = voicedAudio(wav.pcm, wav.sampleRate)
+    const speech = trimmedAudio(wav.pcm, wav.sampleRate)
     // No speech, so no call: QUIET tells it in the log from an empty answer.
     if (!speech) return { transcript: '', outcome: 'empty', ms: 0, status: 'QUIET' }
     const send = target.fetch ?? fetch
