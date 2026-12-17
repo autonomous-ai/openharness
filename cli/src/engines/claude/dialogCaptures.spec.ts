@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { composerState } from './composer.js'
+import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
 
 /**
@@ -182,6 +183,72 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
       .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
         question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
         labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
+ * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
+ * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
+ * first, then Enter: a row's `number` is its index there. The base read the `❯` row as a draft and nothing rang.
+ */
+describe('the teammate setup in the lead\'s pane', () => {
+  const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
+
+  it('reads every teammate setup capture here', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-setup-'))
+    expect([...SETUP].sort()).toEqual(names.sort())
+  })
+
+  it.each(SETUP)('reads %s as an open question, its rows walked to, that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      partial: view?.partial, permission: view?.permission, rows: view?.rows, typeRow: view?.typeRow })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Set up iTerm2 split panes',
+        partial: undefined, permission: undefined, typeRow: null, rows: [
+          { number: '0', label: 'Install it2 now', checked: false, walk: 'down' },
+          { number: '1', label: 'Use tmux instead', checked: false, walk: 'down' },
+          { number: '2', label: 'Cancel', checked: false, walk: 'down' },
+        ] })
+  })
+
+  // The dial's answer starts from the first row, where the screen opens with its cursor.
+  it('answers a row by walking Down to it from the first, then Enter', async () => {
+    const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
+    const keys: string[] = []
+    const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+    const row = view?.kind === 'question' ? view.rows[1] : { number: '1', label: '', checked: false }
+    await createQuestionControl(async () => {}).apply({ kind: 'select', row }, host)
+    expect(keys).toEqual(['Down', 'Enter'])
+  })
+})
+
+/**
+ * A teammate held until its lead allows a host outside the sandbox (#5640): not a wait in the teammate's pane. Real
+ * captures of both panes at one moment (__fixtures__/README.md). The teammate's box sits over its ready composer while
+ * its turn goes on; the approval is the lead's, whose pane reads as an open question with the screen's own title and
+ * rows, and rings.
+ */
+describe('a teammate\'s network host', () => {
+  it('reads every network host capture here', () => {
+    expect(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-network-host-')).sort())
+      .toEqual(['teammate-network-host-2.1.351-100x30.txt', 'teammate-network-host-lead-2.1.351-100x30.txt'])
+  })
+
+  it('reads the teammate\'s pane as a ready prompt, waiting on no one', () => {
+    const read = screen.inspect(own('teammate-network-host-2.1.351-100x30.txt'))
+    expect({ dialog: read.dialog, messageHold: read.messageHold, question: read.question, idle: read.pane.idle })
+      .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
+  })
+
+  it('reads the lead\'s pane as an open question that holds every message', () => {
+    const read = screen.inspect(own('teammate-network-host-lead-2.1.351-100x30.txt'))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      rows: view?.rows.map(row => row.label) })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Do you want to allow this connection?',
+        rows: ['Yes', 'Yes, and don\'t ask again for example.invalid', 'No, and tell Claude what to do differently'] })
   })
 })
 

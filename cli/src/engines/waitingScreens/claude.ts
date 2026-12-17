@@ -225,7 +225,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'teammate-setup',
     since: '2.1.186',
     sources: ['2.1.186:4b7ecf68', 'need:214286fc', 'need:89b3a104'],
-    outcome: { open: '#5640' },
+    outcome: { read: 'question', captures: sizes('teammate-setup', '2.1.351', SHAPES) },
   },
   {
     id: 'session-goal-proposal',
@@ -245,7 +245,12 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'teammate-network-host',
     since: '2.1.351',
     sources: ['need:bc5985b1'],
-    outcome: { open: '#5640' },
+    outcome: {
+      notAWait:
+        'the teammate\'s composer stays ready under its `Waiting for team lead approval` box, its turn going on ' +
+        '(teammate-network-host-2.1.351-100x30.txt); the approval is answered in the lead\'s pane, which already ' +
+        'rings as an open question with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
+    },
   },
   {
     id: 'cloud-launch-question',
