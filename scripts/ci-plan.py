@@ -443,7 +443,9 @@ DEPENDS = {
                 "provider/reference-provider/", "tests/fixtures/"),
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
-    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/terminalRelay.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -543,7 +545,9 @@ PR_READS = {
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/terminalRelay.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",
