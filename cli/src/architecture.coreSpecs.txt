@@ -40,6 +40,7 @@ cable/dialSetup.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
 cable/hosts/codexQueue.spec.ts
+cable/hosts/dialogLook.spec.ts
 cable/hosts/enginePlace.spec.ts
 cable/hosts/folderWatch.spec.ts
 cable/hosts/kitty.spec.ts
