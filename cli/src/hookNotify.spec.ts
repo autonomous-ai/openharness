@@ -3048,14 +3048,37 @@ describe('hook notify: a session outside a pane', () => {
     }])
   })
 
-  // Each waits for the person: a permission, an MCP server's question or link, or a resume after the quota.
-  it.each(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'quota_auto_resume_stale'])(
-    'paneless claude Notification %s posts needs-input', async (type) => {
-      const { port, requests } = await collect()
-      await runHook({ port, input: { hook_event_name: 'Notification', notification_type: type, session_id: 'sess-1', cwd: '/w' } })
-      await received(requests)
-      expect(requests.map((request) => [request.url, request.body.event])).toEqual([['/api/hook/observed', 'needs-input']])
-    })
+  // Each waits for the person: a permission, an MCP server's question or link, a resume after the quota, or the agent's
+  // own ask for an answer (2.1.351 sends it when auto mode can't check its actions, with this message).
+  it.each<[string, string?]>([
+    ['permission_prompt'], ['elicitation_dialog'], ['elicitation_url_dialog'], ['quota_auto_resume_stale'],
+    ['agent_needs_input', "Auto mode can't check actions in this session and needs your choice"],
+  ])('paneless claude Notification %s posts needs-input', async (type, message) => {
+    const { port, requests } = await collect()
+    await runHook({ port, input: { hook_event_name: 'Notification', notification_type: type, message, session_id: 'sess-1', cwd: '/w' } })
+    await received(requests)
+    expect(requests.map((request) => [request.url, request.body.event])).toEqual([['/api/hook/observed', 'needs-input']])
+  })
+
+  // 2.1.351 refuses the host and the turn goes on, yet sends this as a permission_prompt some seconds later.
+  it('paneless claude Notification for a sandboxed command\'s network access posts nothing (#5622)', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, input: {
+      hook_event_name: 'Notification', notification_type: 'permission_prompt',
+      message: 'A sandboxed command needs network access', session_id: 'sess-1', cwd: '/w',
+    } })
+    expect(requests).toEqual([])
+  })
+
+  it('paneless claude permission_prompt with any other message still posts needs-input', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, input: {
+      hook_event_name: 'Notification', notification_type: 'permission_prompt',
+      message: 'Claude needs your permission', session_id: 'sess-1', cwd: '/w',
+    } })
+    await received(requests)
+    expect(requests.map((request) => [request.url, request.body.event])).toEqual([['/api/hook/observed', 'needs-input']])
+  })
 
   // An old Claude Code names no type, and says so a minute after every finished turn too: it would flip each done agent.
   it('a Notification with no type posts nothing', async () => {
