@@ -40,6 +40,7 @@ const showsForm = (input: unknown): boolean => isRecord(input) && someOf(input.q
 const QUEUED_TOOL = 'request_user_input_async'
 const isQueuedQuestion = (value: unknown): boolean =>
   isRecord(value) && typeof value.title === 'string' && someOf(value.options, (option) => typeof option === 'string')
+const queuesQuestions = (input: unknown): boolean => isRecord(input) && someOf(input.questions, isQueuedQuestion)
 /** Whether Codex queued the call: its response, JSON text, says `accepted: true`. */
 const accepted = (response: unknown): boolean => {
   try {
@@ -75,7 +76,7 @@ export function codexAskedBody(input: Record<string, unknown>, codexHome: string
   } else if (event === 'PreToolUse' && tool === 'request_user_input') {
     if (!showsForm(input.tool_input) || readTurnSetting(transcript, turnId, codexHome)?.mode !== 'plan') return null
   } else if (event === 'PostToolUse' && tool === QUEUED_TOOL) {
-    if (!accepted(input.tool_response) || !isRecord(input.tool_input) || !someOf(input.tool_input.questions, isQueuedQuestion)) return null
+    if (!accepted(input.tool_response) || !queuesQuestions(input.tool_input)) return null
   } else return null
   return {
     engine: 'codex', sessionId, event: 'asked', tool: tool.slice(0, MAX_TOOL_CHARS),
