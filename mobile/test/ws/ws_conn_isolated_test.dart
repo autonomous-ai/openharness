@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart' show ConnectionStatus;
 import 'package:harness_mobile/e2ee/envelope.dart' show isWrapped;
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/e2ee/relay_session_crypto.dart';
@@ -66,14 +67,17 @@ void main() {
   });
 
   /// An isolated connection through its E2EE handshake, the socket it rode in on, and the next
-  /// `shared_window_open` it sends, as sent. [onEvent] hears what it hands on.
+  /// `shared_window_open` it sends, as sent. [onEvent] and [onStatus] hear what it hands on; [via]
+  /// is the relay, when the test plays it further.
   Future<(WsConn, RelayLink, Future<Map<String, dynamic>>)> sealed({
     void Function(Map<String, dynamic> event)? onEvent,
+    void Function(ConnectionStatus status)? onStatus,
+    FakeRelay? via,
   }) async {
     final phone = await E2eeIdentity.generate();
-    final machineIdentity = await E2eeIdentity.generate();
-    final relay = await FakeRelay.start(machineIdentity);
-    addTearDown(relay.stop);
+    final relay = via ?? await FakeRelay.start(await E2eeIdentity.generate());
+    if (via == null) addTearDown(relay.stop);
+    final machineIdentity = relay.machineIdentity;
     final conn = WsConn(
       wsBaseUrl: relay.url,
       connectChannel: relay.connect,
@@ -82,7 +86,7 @@ void main() {
       accessTokenProvider: (_, _) async => 'token',
       onAuthFailure: (_) {},
       onEvent: onEvent ?? (_) {},
-      onStatus: (_) {},
+      onStatus: onStatus ?? (_) {},
       relayCodecs: (machineId) async => E2eeRelayCodec(
         await RelaySessionCrypto.start(
           machineId: machineId,
@@ -330,6 +334,75 @@ void main() {
     addTearDown(events.cancel);
     expect(await events.moveNext().timeout(const Duration(seconds: 5)), isTrue);
     expect(events.current['type'], 'node_status');
+  });
+
+  // The computer holds at most 64 sessions (cli/src/lib/e2ee/manager.ts), and drops a phone's when
+  // it is unpaired: then it detaches the window and says only this, in the clear, to whatever that
+  // connection sends next. Nothing else would redial it, and keys would go nowhere.
+  group('the computer no longer knows the session', () {
+    late List<ConnectionStatus> statuses;
+    late Completer<void> stopped;
+
+    Future<(WsConn, RelayLink, FakeRelay)> told() async {
+      final relay = await FakeRelay.start(await E2eeIdentity.generate());
+      addTearDown(relay.stop);
+      statuses = [];
+      stopped = Completer<void>();
+      final (conn, link, _) = await sealed(
+        via: relay,
+        onStatus: (status) {
+          statuses.add(status);
+          if (status == ConnectionStatus.disconnected && !stopped.isCompleted) {
+            stopped.complete();
+          }
+        },
+      );
+      return (conn, link, relay);
+    }
+
+    void gone(RelayLink link) => link.send({
+      'type': 'e2e_session_unknown',
+      'payload': {
+        'refused': {'type': 'shared_window_open', 'n': 0},
+      },
+    });
+
+    test('dials a new one, and what waited on the old fails', () async {
+      final (conn, link, relay) = await told();
+      final reply = conn.request(
+        'shared_window_open',
+        payload: {'machineId': 'om', 'shareId': 'g1'},
+      );
+      final failed = expectLater(reply, throwsA(isA<Exception>()));
+      final next = relay.nextSession();
+
+      gone(link);
+
+      final again = await next.timeout(const Duration(seconds: 5));
+      expect(again, isNot(same(link)));
+      await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+      await failed;
+      expect(statuses, [
+        ConnectionStatus.connecting,
+        ConnectionStatus.connected,
+        ConnectionStatus.connecting,
+        ConnectionStatus.connected,
+      ]);
+    });
+
+    test('unpaired, the new one is refused and the connection stops', () async {
+      final (_, link, relay) = await told();
+      relay.deny = true;
+
+      gone(link);
+
+      await stopped.future.timeout(const Duration(seconds: 5));
+      expect(relay.links, hasLength(2));
+      expect(relay.links.last.frames.map((frame) => frame['type']), [
+        'machine_select',
+        'e2e_hello',
+      ]);
+    });
   });
 }
 
