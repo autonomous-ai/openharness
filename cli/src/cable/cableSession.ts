@@ -585,6 +585,9 @@ export interface CableHost {
   routeMayCome?(agentId: string, opts?: { apps?: boolean }): boolean
   /** The app or terminal that agent runs in (`orca`, `ghostty`, …), for the words of a refusal. */
   hostOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
+  /** Whether that agent runs in another app or terminal, held in the machine list or heard on this computer: asked
+   *  whatever the dial's tab, where hostOf names no app on a window's. */
+  runsOutside?(agentId: string): boolean
   /** The dial is on that agent: its finished answer counts as seen. */
   markSeen?(agentId: string, opts?: { apps?: boolean }): void
   /** A rest of the dial on that agent switches its app's pane, or on tmux's or herdr's page brings its app: the session
@@ -2372,8 +2375,9 @@ export class CableSession {
         // words went nowhere and the dial took them for sent. The pane delivery's has a `message` alone: its
         // `unknown` may be in the pane, where "Not sent" would have them said twice, and a held refusal has a line
         // of its own (paneDelivery.ts). Decided before the words go, as voice's: an agent that leaves the list while
-        // its source refuses them is still another app's.
-        const outside = this.outsideHarness(agentId)
+        // its source refuses them is still another app's. A window's tab names no app (hostOf), yet the dial may hold
+        // an outside agent from the machine list, whose send answers with its source's reason: the host is asked too.
+        const outside = this.outsideHarness(agentId) || this.host.runsOutside?.(agentId) === true
         void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
           .then((sent) => sent && !sent.ok && sent.reason !== undefined && !outside
             ? this.notAnswered(agentId) : undefined)

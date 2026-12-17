@@ -4580,6 +4580,21 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       expect(host.isOutside('r1')).toBe(false)
     })
 
+    // #5598 review: sendTurn answers both copies with a reason of their own, on a window's tab too, where hostOf names
+    // no app: the dial must not tell either as the router's refusal.
+    it('runsOutside: the machine list\'s copy and one only heard here are, on a window\'s tab too', () => {
+      const { host, w } = setup()
+      onTab(host, ['r1'])
+      expect(host.hostOf('o1')).toBeUndefined()
+      expect(host.runsOutside('o1')).toBe(true)
+      const advertised = w.sessions
+      w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+      expect(host.isOutside('o1')).toBe(false)
+      expect(host.runsOutside('o1')).toBe(true)
+      expect(host.runsOutside('r1')).toBe(false)
+      expect(host.runsOutside('h-unknown')).toBe(false)
+    })
+
     // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
     describe('takesVoice', () => {
       /** The merged list, as the rows read it once for all of them, with that source's agents beside Harness's. */
