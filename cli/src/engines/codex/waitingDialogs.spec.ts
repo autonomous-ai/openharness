@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
+import { CODEX_0145_ALL_MODELS } from '../../lib/__fixtures__/codexModelPickers.js'
 import type { MessageHold, PersonDialog } from '../facets/screen.js'
 import { paneModal, screen } from './screen.js'
 
@@ -221,6 +222,32 @@ describe('the screens Codex waits on the person at', () => {
       const rows = approval?.kind === 'question' ? approval.rows : []
       expect(reading).toMatchObject({ dialog: null, question: { kind: 'question', rows } })
       expect(reading.messageHold).toBe('permission_open')
+    })
+
+    // A view Codex draws in its composer's place leaves no live `›` row: the last one is the person's message in the
+    // history, and the agent's reply under it quotes the lines, so the view at the bottom names the screen.
+    const inReply = (capture: string, reply: RegExp) => {
+      const lines = capture.split('\n')
+      const at = lines.findIndex(line => reply.test(plain(line)))
+      expect(at, String(reply)).toBeGreaterThanOrEqual(0)
+      lines.splice(at + 1, 0, ...quoted.map(line => `  ${line}`))
+      return lines.join('\n')
+    }
+
+    it('reads them in the agent\'s reply above the rate-limit nudge as the nudge', () => {
+      const capture = inReply(own('rate-limit-nudge-0.178.0-100x30.txt'), /^• Done\./)
+      expectWaiting(capture, 'model', 'model_prompt_open')
+    })
+
+    it('reads them in the agent\'s reply above the workspace-owner nudge as the nudge\'s question', () => {
+      const capture = inReply(own('workspace-owner-nudge-0.178.0-from-source.txt'), /^• Done\./)
+      expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'permission_open' })
+    })
+
+    it('reads them in the agent\'s reply above a /model picker the person opened as no dialog', () => {
+      const capture = inReply(CODEX_0145_ALL_MODELS, /^• Release notes are in NOTES\.md\./)
+      expect(screen.inspect(capture).dialog).toBeNull()
+      expect(paneModal(capture)).not.toBe(dialog)
     })
 
     it('reads them under a request_user_input question as the question', () => {
