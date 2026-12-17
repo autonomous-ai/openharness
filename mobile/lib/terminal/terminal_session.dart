@@ -1896,7 +1896,8 @@ class TerminalSession extends ChangeNotifier {
   /// pane — a second call while one is active is refused immediately, matching the daemon's own
   /// "an upload is already in progress" rejection.
   ///
-  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them. A
+  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them, on a
+  /// [guest] session [terminalGuestUploadWindowBytes], as its ACKs come far fewer. A
   /// chunk lost on the way (a P2P link dropped with chunks in its buffer, say) is never asked for
   /// again, and the daemon waits for it for as long as the stream lives; without an ACK for
   /// [uploadStallTimeout], the upload is given up rather than left showing its last percentage.
@@ -1965,11 +1966,13 @@ class TerminalSession extends ChangeNotifier {
       return false;
     }
 
+    final window = guest
+        ? terminalGuestUploadWindowBytes
+        : terminalUploadWindowBytes;
     var offset = 0;
     var seq = 0;
     while (offset < bytes.length && !upload.finished.isCompleted) {
-      while (offset - upload.acked >= terminalUploadWindowBytes &&
-          !upload.finished.isCompleted) {
+      while (offset - upload.acked >= window && !upload.finished.isCompleted) {
         final moved = await _awaitUploadAck(upload);
         if (!current()) return false;
         if (!moved) return _abandonUpload(currentStreamId, stalled: true);

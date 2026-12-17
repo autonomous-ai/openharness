@@ -47,7 +47,7 @@ const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalB
  *  a binary one by its kind's name): counted apart, a window passed on twice its share of each (#5592 security
  *  recheck). */
 const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe']])
-/** The owner's answer to one of the app's upload chunks, paced apart (`PROGRESS_EVERY_MS`). */
+/** The owner's answer to one of the app's upload chunks, paced apart (`PROGRESS_BURST`). */
 const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
 /** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
 const UPLOAD_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile])
@@ -57,7 +57,7 @@ const UPLOAD_CHUNK_BYTES = 256 * 1024
 /**
  * The most chunks a window holds owed: 80, the largest upload's (20 MiB). A pane uploads one file at a time (the phone
  * refuses a second, and so does the owner's daemon), so a window, one pane's, owes one upload's chunks, of which the
- * phone keeps 4 out ahead. Past it a chunk is not counted: a phone sending them without end gives its owner no more to
+ * phone keeps 24 out ahead. Past it a chunk is not counted: a phone sending them without end gives its owner no more to
  * answer (#5592 security recheck 2).
  */
 const UPLOAD_OWED_MAX = TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES / UPLOAD_CHUNK_BYTES
@@ -119,20 +119,29 @@ const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
   keyframe: share(600, 64 * MiB),
   // The link's 1,200 and 8 MiB: 18 a minute, where a stream marks one each 5 s (terminalStreamManager.ts).
   sync: share(1_200, 8 * MiB),
-  // The link's 600 and 64 MiB of an upload's progress: 9 and 1 MiB, where a real one is ~250 bytes. Paced, one each
-  // `PROGRESS_EVERY_MS`, and only for the app's chunks.
+  // The link's 600 and 64 MiB of an upload's progress: 9 and 1 MiB, where a real one is ~250 bytes. Paced
+  // (`PROGRESS_BURST`), and only for the app's chunks.
   progress: share(600, 64 * MiB),
 }
 /**
- * A window passes on one progress each 6,667 ms, its minute's 9 spread over it, so never more than 9 in any 60 s, the
- * link's minute or its own: 16 windows once passed 1,280 in one of the link's minutes, of its 600 (#5592 security
- * review, point d). Spent at a minute's start, the 9 would leave a phone waiting till the minute turned, past the 30 s
- * it gives an upload up after. What the owner answers meanwhile is held, the newest alone, and goes as the next is due:
- * each carries every byte written so far, which the phone moves its 4 chunks ahead by (mobile terminal_session.dart
- * `ack`), so a 20 MiB upload, 80 chunks, takes 21 of them, 133 s at a 100 ms round trip, and the phone never waits
- * more than 6.7 s for one.
+ * A window passes on never more than 9 progress frames in any 60 s, the link's minute or its own: 16 windows once
+ * passed 1,280 in one of the link's minutes, of its 600 (#5592 security review, point d). Each carries every byte
+ * written so far, which the phone's window moves on (mobile terminal_session.dart `ack`): 24 chunks ahead on a shared
+ * agent, so a few a minute carry an upload at the pace of this computer's Share relay (relay.ts, 60 pieces a second, a
+ * chunk 8), 20 MiB in 11 s with a cap or without. Paced one each 6,667 ms instead, it took 133 s.
+ *
+ * So a window keeps a bucket of 5, filled one each 15 s, kept as a GCRA: each pass moves `progressDue` 15 s on, from
+ * now at the least, and a pass at time t needs t >= due - 60 s. Of n passes in any 60 s, from t1 to tn, then
+ * tn >= t1 + (n - 1) * 15 s - 60 s: n <= 9. Spent at once, the 5 would answer the first 5
+ * chunks, so they go at most one each 3 s (`PROGRESS_GAP_MS`), less than the 3.3 s the relay takes for the phone's
+ * 24 chunks, and an upload's last, every byte written, goes at once: the phone ends its upload on it. Once the bucket
+ * is spent, one goes each 15 s, half the 30 s the phone gives an upload up after. What the owner answers meanwhile is
+ * held, the newest alone, and goes as the next is due.
  */
-const PROGRESS_EVERY_MS = Math.ceil(MINUTE_MS / PER_MINUTE.progress.frames)
+const PROGRESS_BURST = 5
+const PROGRESS_REFILL_MS = MINUTE_MS / (PER_MINUTE.progress.frames - PROGRESS_BURST)
+const PROGRESS_BURST_MS = (PROGRESS_BURST - 1) * PROGRESS_REFILL_MS
+const PROGRESS_GAP_MS = 3_000
 /** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
  *  (mobile shared_window.dart `_ownerAway`), as it does for any close it cannot read. */
 const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
@@ -159,9 +168,10 @@ interface RemoteWindow {
   minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
   /** The app's upload the owner may still acknowledge, and whether the owed bound was said, once a window. */
   upload: OwedUpload | null; owedCapped: boolean
-  /** When it last passed on a progress; the owner's newest since, held, and the timer that passes it on when due, set
-   *  only while one is held. */
-  progressAt: number; held: Record<string, unknown> | null; timer: ReturnType<typeof setTimeout> | undefined
+  /** When it last passed on a progress, and its bucket's due time (`PROGRESS_BURST`); the owner's newest since,
+   *  held, and the timer that passes it on when due, set only while one is held. */
+  progressAt: number; progressDue: number; held: Record<string, unknown> | null
+  timer: ReturnType<typeof setTimeout> | undefined
 }
 
 /** An upload on `streamId`: `owed` its chunks the owner has not yet acknowledged, each with one progress, passed on or
@@ -176,6 +186,9 @@ const liveUpload = (window: RemoteWindow, now: number): OwedUpload | null => {
   if (window.upload && now - window.upload.at > UPLOAD_GIVE_UP_MS) window.upload = null
   return window.upload
 }
+
+/** Whether a progress says every byte of its upload is written: its last. */
+const allWritten = (payload: Record<string, unknown>): boolean => Number(payload.bytesWritten) >= Number(payload.totalBytes)
 
 /** Whether the owner's frame says the upload on its stream failed: an error that ends it, or its stream's close. */
 const failsUpload = (type: string, payload: Record<string, unknown>): boolean =>
@@ -284,8 +297,8 @@ export class RemoteShareWindows {
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
     const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
-      used: unused(), capped: false, upload: null, owedCapped: false, progressAt: Number.NEGATIVE_INFINITY, held: null,
-      timer: undefined }
+      used: unused(), capped: false, upload: null, owedCapped: false, progressAt: Number.NEGATIVE_INFINITY,
+      progressDue: Number.NEGATIVE_INFINITY, held: null, timer: undefined }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {
@@ -352,22 +365,27 @@ export class RemoteShareWindows {
     if (!upload || upload.streamId !== payload.streamId || upload.owed === 0) return false
     upload.owed--
     // Its last, every byte written, ends the upload; held, it still goes.
-    if (Number(payload.bytesWritten) >= Number(payload.totalBytes)) window.upload = null
+    if (allWritten(payload)) window.upload = null
     window.held = payload
     return this.release(connId, window)
   }
 
-  /** Passes on the held progress if one is due, else has the timer do it then. */
+  /** Passes on the held progress if one is due, else has the timer do it then: the held one changed, and an upload's
+   *  last may be due sooner. */
   private release(connId: string, window: RemoteWindow): boolean {
-    const now = Date.now(), due = window.progressAt + PROGRESS_EVERY_MS
+    const payload = window.held!
+    const now = Date.now(), due = Math.max(window.progressDue - PROGRESS_BURST_MS,
+      allWritten(payload) ? now : window.progressAt + PROGRESS_GAP_MS)
+    clearTimeout(window.timer)
+    window.timer = undefined
     if (now < due) {
-      window.timer ??= setTimeout(() => { window.timer = undefined; this.release(connId, window) }, due - now)
+      window.timer = setTimeout(() => this.release(connId, window), due - now)
       return false
     }
-    const payload = window.held!
     window.held = null
     if (!this.passes(window, 'progress', () => sealedJsonBytes(UPLOAD_PROGRESS, payload))) return false
     window.progressAt = now
+    window.progressDue = Math.max(window.progressDue, now) + PROGRESS_REFILL_MS
     // The phone's 30 s wait starts as it hears this, not as the owner said it.
     if (window.upload) window.upload.at = now
     this.deps.toClient(connId, UPLOAD_PROGRESS, payload)
