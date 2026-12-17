@@ -1,0 +1,234 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
+import { describe, expect, it } from 'vitest'
+import type { MessageHold, PersonDialog } from '../facets/screen.js'
+import { paneModal, screen } from './screen.js'
+
+/**
+ * Codex 0.178.0's own screens that wait on the person (#5623): captures at 100x30, 80x24 and 60x20, and the Windows
+ * sandbox prompts built from source (__fixtures__/README.md). Each names its kind and holds every message, and is no
+ * question: its rows are the person's, never offered as a Reply, nor an approval the dial would Allow. A narrow pane
+ * wraps a title and a short one cuts it, so each is read from any two of its own lines; and only the kind's code leaves
+ * the reader, never a word of the screen.
+ */
+type Row = [file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]
+const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
+  ['100x30', '80x24', '60x20'].map(size => [`${screenName}-0.178.0-${size}.txt`, dialog, hold, title] as Row)
+
+const SCREENS: Row[] = [
+  // At the launch, drawn under the composer Codex draws while it starts.
+  ...sizes('update-prompt', 'update', 'update_prompt_open', /^\s*Update available\b/),
+  // 0.178.0 turns its Bedrock, Google Cloud and gateway wizards on by default, so the paid-plan heading is never drawn.
+  ...sizes('sign-in', 'sign_in', 'sign_in_open', /^\s*Choose how you want to use Codex\./),
+  ...sizes('daemon-mismatch', 'daemon', 'daemon_open', /^\s*Background server has incompatible feature settings/),
+  // Over the whole pane, with no composer.
+  ...sizes('model-migration', 'model', 'model_prompt_open', /^\s*Codex just got an upgrade\./),
+  ...sizes('model-migration-required', 'model', 'model_prompt_open', /\bis no longer available\b/),
+  // After a turn, in the composer's place.
+  ...sizes('rate-limit-nudge', 'model', 'model_prompt_open', /^\s*Approaching rate limits/),
+  // Windows only: from source.
+  ['windows-sandbox-0.178.0-from-source.txt', 'sandbox', 'sandbox_open', /^\s*Set up the Codex agent sandbox\b/],
+  ['windows-sandbox-fallback-0.178.0-from-source.txt', 'sandbox', 'sandbox_open',
+    /^\s*Couldn't set up your sandbox with Administrator permissions/],
+]
+
+const dir = new URL('./__fixtures__/', import.meta.url)
+const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')
+const plain = (line: string) => stripVTControlCharacters(line).replace(/ /g, ' ')
+const prefixes = [...new Set(SCREENS.map(([file]) => file.replace(/-0\.178\.\d+-.*$/, '-')))]
+
+const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold) => {
+  expect(screen.inspect(capture)).toMatchObject({
+    dialog, messageHold: hold, teamHold: 'team_waiting_user', question: null, pane: { dialog: true, idle: false },
+  })
+  expect(paneModal(capture)).toBe(dialog)
+}
+const replaced = (capture: string, edits: Array<[from: RegExp, to: string[]]>) => {
+  const lines = capture.split('\n')
+  for (const [from, to] of edits) {
+    const at = lines.findIndex(line => from.test(plain(line)))
+    expect(at, String(from)).toBeGreaterThanOrEqual(0)
+    lines.splice(at, 1, ...to)
+  }
+  return lines.join('\n')
+}
+
+/** Each screen's title and a second line of its own, a numbered row where it has one, as a person might quote them. */
+const QUOTES: Array<[screen: string, dialog: PersonDialog, lines: [string, string]]> = [
+  ['update prompt', 'update',
+    ['Update available · 0.178.0 → 0.179.0', '1. Update now (runs `npm install -g @openai/codex`)']],
+  ['sign-in', 'sign_in', ['Choose how you want to use Codex.', '1. Sign in with ChatGPT']],
+  ['model migration', 'model', ['Codex just got an upgrade. Introducing GPT-6 Sol.', '1. Try new model']],
+  ['required model migration', 'model',
+    ['GPT-5.4 is no longer available',
+      'Codex now uses GPT-6 Sol in place of GPT-5.4. Switch to GPT-6 Sol to continue.']],
+  ['rate-limit nudge', 'model', ['Approaching rate limits', '2. Keep current model']],
+  ['daemon mismatch', 'daemon',
+    ['Background server has incompatible feature settings', '1. Run without daemon this time']],
+  ['Windows sandbox', 'sandbox',
+    ['Set up the Codex agent sandbox to protect your files and control network access.',
+      '1. Set up default sandbox (requires Administrator permissions)']],
+  ['Windows sandbox fallback', 'sandbox',
+    ['Couldn\'t set up your sandbox with Administrator permissions', '1. Try setting up admin sandbox again']],
+]
+
+describe('the screens Codex waits on the person at', () => {
+  it('reads every capture of these screens here', () => {
+    expect(SCREENS.map(([file]) => file).sort())
+      .toEqual(readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix))).sort())
+  })
+
+  it.each(SCREENS)('reads %s as the %s dialog, held, and no question', (file, dialog, hold) => {
+    expectWaiting(own(file), dialog, hold)
+  })
+
+  it.each(SCREENS)('reads %s with its title cut off as the same dialog', (file, dialog, hold, title) => {
+    const lines = own(file).split('\n')
+    const cut = lines.filter(line => !title.test(plain(line)))
+    expect(cut.length).toBeLessThan(lines.length)
+    expectWaiting(cut.join('\n'), dialog, hold)
+  })
+
+  it.each(SCREENS)('reads %s with its title wrapped as the same dialog', (file, dialog, hold, title) => {
+    const lines = own(file).split('\n')
+    const at = lines.findIndex(line => title.test(plain(line)))
+    const words = plain(lines[at]).trim().split(/\s+/)
+    lines.splice(at, 1, `  ${words.slice(0, 3).join(' ')}`, `  ${words.slice(3).join(' ')}`)
+    expectWaiting(lines.join('\n'), dialog, hold)
+  })
+
+  // Codex spells ctrl `⌃` on a Mac, `^` on Linux and `ctrl+` on Windows (tui/src/key_hint.rs); a transcription had it
+  // `ctrl + c`.
+  const keyed = SCREENS.filter(([file]) => own(file).includes('⌃'))
+  const spelled = keyed.flatMap(([file, dialog, hold]) =>
+    ['^', 'ctrl+', 'ctrl + '].map(ctrl => [file, ctrl, dialog, hold] as const))
+  it.each(spelled)(
+    'reads %s with its footer\'s keys as Codex draws them off a Mac, ctrl as `%s`', (file, ctrl, dialog, hold) => {
+      expect(keyed.length).toBeGreaterThan(0)
+      expectWaiting(own(file).replaceAll('⌃', ctrl), dialog, hold)
+    })
+
+  // The kind's code and its hold are the only words a client turns into a line of its own (#5479).
+  it.each(SCREENS)('sends none of %s\'s words', (file, _dialog, _hold, title) => {
+    const capture = own(file)
+    const { dialog: _code, messageHold: _held, ...reading } = screen.inspect(capture)
+    const titleLine = capture.split('\n').map(plain).find(line => title.test(line))!
+    const sent = JSON.stringify(reading)
+    const words = titleLine.trim().split(/\s+/).map(word => word.replace(/[^A-Za-z0-9.-]/g, ''))
+      .filter(word => word.length > 2)
+    for (const word of words) {
+      expect(sent).not.toMatch(new RegExp(`\\b${word.replace(/\./g, '\\.')}\\b`, 'i'))
+    }
+  })
+
+  // daemon_recovery.rs at rust-v0.178.0: a server Codex does not manage, or a mismatch a restart cannot mend, draws its
+  // restart row disabled and unnumbered (its snapshots `unmanaged_…` and `non_restartable_daemon_recovery_menu`). Its
+  // `1. Run without daemon this time` … `Cancel` rows are never an approval the dial would Allow.
+  it.each([
+    ['restart disabled, the server not Codex\'s', replaced(own('daemon-mismatch-0.178.0-100x30.txt'), [
+      [/^\s*2\. Restart with these settings/,
+        ['     Restart with these settings (disabled)  This server is not managed by Codex.']],
+      [/^\s*› 3\. Cancel/, ['› 2. Cancel']],
+    ])],
+    ['its other title, with no restart', replaced(own('daemon-mismatch-0.178.0-100x30.txt'), [
+      [/^\s*Background server has incompatible feature settings/, ['  Cannot use the background server']],
+      [/^\s*This session requires/, ['  code-mode host fallback policy requires embedded mode']],
+      [/^\s*These settings persist/, []], [/^\s*active or queued work\./, []], [/^\s*Restart will use/, []],
+      [/^\s*request_permissions_tool = true/, []],
+      [/^\s*2\. Restart with these settings/,
+        ['     Restart with these settings (disabled)  Restart cannot resolve this compatibility',
+          '                                             check.']],
+      [/^\s*› 3\. Cancel/, ['› 2. Cancel']],
+    ])],
+  ])('reads the daemon mismatch with %s as the daemon dialog', (_variant, capture) => {
+    expectWaiting(capture, 'daemon', 'daemon_open')
+  })
+
+  // windows_sandbox_prompts.rs at rust-v0.178.0: an organization that requires the default sandbox words the title its
+  // own way and offers no non-admin row; one that allows only the non-admin sandbox drops the admin row.
+  it.each([
+    ['its organization\'s title and no non-admin row', replaced(own('windows-sandbox-0.178.0-from-source.txt'), [
+      [/^\s*Set up the Codex agent sandbox/, [
+        '  Your organization requires the default Codex agent sandbox to continue. Set it up to protect your files and',
+        '  control network access.',
+        '  Learn more <https://developers.openai.com/codex/windows>']],
+      [/^\s*<https:\/\/developers\.openai\.com\/codex\/windows>/, []],
+      [/^\s*2\. Use non-admin sandbox/, []],
+      [/^\s*3\. Quit/, ['  2. Quit']],
+    ])],
+    ['no admin row', replaced(own('windows-sandbox-0.178.0-from-source.txt'), [
+      [/^\s*› 1\. Set up default sandbox/, []],
+      [/^\s*2\. Use non-admin sandbox/, ['› 1. Use non-admin sandbox (higher risk if prompt injected)']],
+      [/^\s*3\. Quit/, ['  2. Quit']],
+    ])],
+    ['the fallback\'s organization line and no non-admin row',
+      replaced(own('windows-sandbox-fallback-0.178.0-from-source.txt'), [
+        [/^\s*You can still use Codex in a non-admin sandbox/,
+          ['  Your organization requires the default sandbox before Codex can continue.']],
+        [/^\s*2\. Use Codex with non-admin sandbox/, []],
+        [/^\s*3\. Quit/, ['  2. Quit']],
+      ])],
+  ])('reads the Windows sandbox prompt with %s as the sandbox dialog', (_variant, capture) => {
+    expectWaiting(capture, 'sandbox', 'sandbox_open')
+  })
+
+  // Each screen is read from its own lines only: a title of one with a line of another is no screen at all.
+  it('reads no screen from two lines of two different screens', () => {
+    const one = SCREENS.filter(([file]) => /-100x30\.txt$|-from-source\.txt$/.test(file))
+    const titleOf = ([file, , , title]: Row) => own(file).split('\n').map(plain).find(line => title.test(line))!
+    const rowOf = ([file]: Row) => own(file).split('\n').map(plain).find(line => /^\s*[›>]?\s*\d+\.\s/.test(line))
+    for (const [at, screenA] of one.entries()) {
+      for (const screenB of one.filter((_, index) => index !== at)) {
+        for (const other of [titleOf(screenB), rowOf(screenB)].filter(line => line !== undefined)) {
+          const capture = ['', titleOf(screenA), '', other!].join('\n')
+          expect(screen.inspect(capture).dialog, `${titleOf(screenA)} / ${other}`).toBeNull()
+        }
+      }
+    }
+  })
+
+  describe.each(QUOTES)('the %s\'s words outside its live screen', (_name, dialog, quoted) => {
+    // A draft's further rows, two columns in under the text after its `›`, as Codex draws them.
+    it('reads them quoted in a draft as no dialog', () => {
+      const lines = own('codex-0.178.0-draft-100x30.txt').split('\n')
+      const at = lines.findIndex(line => plain(line).startsWith('› fix the login bug'))
+      lines.splice(at + 1, 0, ...quoted.map(line => `  ${line}`))
+      const capture = lines.join('\n')
+      expect(screen.inspect(capture).dialog).toBeNull()
+      expect(paneModal(capture)).not.toBe(dialog)
+    })
+
+    it('reads them in the scrollback above the composer as no dialog', () => {
+      const lines = own('codex-0.178.0-idle-100x30.txt').split('\n')
+      const at = lines.findIndex(line => plain(line).startsWith('› Ask Codex to do anything'))
+      lines.splice(at - 1, 0, ...quoted.map(line => `  ${line}`))
+      const capture = lines.join('\n')
+      expect(screen.inspect(capture).dialog).toBeNull()
+      expect(paneModal(capture)).not.toBe(dialog)
+    })
+
+    // The command an approval shows is the agent's: an `echo` of a screen's lines keeps the approval, its rows
+    // answerable. The kit's parser ends an approval's text at a line with `→` (a tab bar's arrow, kit/questionPane.ts),
+    // so the update prompt's `0.178.0 → 0.179.0` makes it a question with the same rows: a gap of that parser's, not of
+    // this reader's.
+    it('reads them in an approval\'s command as the approval', () => {
+      const capture = own('codex-0.178.0-approval-100x30.txt')
+      const approval = screen.inspect(capture).question
+      expect(approval?.kind).toBe('question')
+      const lines = capture.split('\n')
+      const at = lines.findIndex(line => plain(line).startsWith('  $ '))
+      lines.splice(at + 1, 0, ...quoted.map(line => `    ${line}`))
+      const reading = screen.inspect(lines.join('\n'))
+      const rows = approval?.kind === 'question' ? approval.rows : []
+      expect(reading).toMatchObject({ dialog: null, question: { kind: 'question', rows } })
+      expect(reading.messageHold).toBe(quoted.some(line => line.includes('→')) ? 'question_open' : 'permission_open')
+    })
+
+    it('reads them under a request_user_input question as the question', () => {
+      const lines = own('request-user-input-0.178.0-100x30.txt').split('\n')
+      const at = lines.findIndex(line => plain(line).startsWith('  Which colour should the button be?'))
+      lines.splice(at + 1, 0, ...quoted.map(line => `  ${line}`))
+      expect(screen.inspect(lines.join('\n'))).toMatchObject({ dialog: null, messageHold: 'question_open' })
+    })
+  })
+})
