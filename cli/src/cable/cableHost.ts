@@ -202,7 +202,7 @@ export interface CableHostWiring {
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap, nor
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
-  /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
+  /** The dial answered a Harness agent's question, told once it is handed on, for the same counts: with the fleet
    *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. */
   answered?: (agentId: string, requestId: string) => void
   notificationRead?: (machineId: string, agentId: string, readToken: string) => void
