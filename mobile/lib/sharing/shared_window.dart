@@ -95,8 +95,8 @@ class SharedWindow {
 
   /// How long a computer has to answer the open before the owner counts as away: twice the 15 s its
   /// relay waits for the owner's machine after reading the list of shares (cli/src/sharing/relay.ts),
-  /// so the computer's own answer comes first. Asked again while its open still ran, that computer
-  /// would refuse it as BUSY.
+  /// so the computer's own answer comes first; one later than that is asked again on a fresh
+  /// connection ([_unanswered]).
   static const openTimeout = Duration(seconds: 30);
 
   /// The first wait before asking again while the owner is away, doubled each time up to
@@ -134,6 +134,11 @@ class SharedWindow {
   /// Bumped for every open asked, and when its connection drops or goes: a late answer is dropped.
   int _asked = 0;
   bool _opening = false;
+
+  /// The last open on [_conn] went unanswered: its computer may still be opening it (a slow list of
+  /// shares, then its relay's wait for the owner), and refuses a second on that connection as BUSY
+  /// (`remoteWindows.ts`). The next ask goes on a fresh connection to it, which lets the first go.
+  bool _unanswered = false;
   bool _paused = false;
   bool _closed = false;
   Timer? _reopen;
@@ -306,6 +311,13 @@ class SharedWindow {
     if (_over || _paused || _opening || conn == null || !conn.isReady) return;
     _reopen?.cancel();
     _reopen = null;
+    if (_unanswered) {
+      _unanswered = false;
+      // Its connected asks.
+      _lost();
+      unawaited(conn.forceReconnect());
+      return;
+    }
     _opening = true;
     final asked = ++_asked;
     conn
@@ -341,6 +353,7 @@ class SharedWindow {
   void _refused(int asked, Object error) {
     if (asked != _asked || _over) return;
     _opening = false;
+    _unanswered = error is WsRequestTimeout;
     final code = error is WsRequestFailure ? error.code : null;
     if (code == 'SHARING_ENDED' || code == 'ACCESS_REMOVED') {
       _end(code!);
@@ -459,6 +472,7 @@ class SharedWindow {
     _dialed++;
     _asked++;
     _opening = false;
+    _unanswered = false;
     _reopen?.cancel();
     _reopen = null;
     _stopTerminalRetry();
