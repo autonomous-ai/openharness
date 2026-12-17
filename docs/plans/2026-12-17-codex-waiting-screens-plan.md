@@ -23,9 +23,11 @@ whole before any task. The issue thread (`gh issue view 5623 --comments`) holds 
 
 - **Kinds (rule A, the leader).** An approval the dial can answer stays `permission`; a screen Harness reads as a
   question stays one; a dialog kind only for what the dial can't answer, reusing `update`, `model`, `sign_in` when its
-  line reads true. Exactly 2 new kinds: `daemon` with the line `Fix Codex's server?`, `sandbox` with
-  `Set up the sandbox?`. MCP tool approval and elicitation stay questions.
-- **Measures:** `dial_needs_dialog_daemon`, `dial_needs_dialog_sandbox`, counted when a dial row rings, the kind alone.
+  line reads true. 3 new kinds: `daemon` with the line `Fix Codex's server?`, `sandbox` with
+  `Set up the sandbox?`, and `verify` with `Verify it's you?` (added at review: Touch ID needs the computer). MCP
+  tool approval and elicitation stay questions.
+- **Measures:** `dial_needs_dialog_daemon`, `dial_needs_dialog_sandbox`, `dial_needs_dialog_verify`, counted when a
+  dial row rings, the kind alone.
 - **Not waits:** setup imports, resume picker, cwd prompt, unarchive prompt, `resume_permissions.rs`, and the 8 sources
   new since 0.174.0 (spec, "The gate").
 - **Launch gap kept (#5479 Q2).** Update, model migration, sign-in, daemon mismatch and the Windows sandbox prompt get
