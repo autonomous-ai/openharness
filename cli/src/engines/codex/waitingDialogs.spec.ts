@@ -219,15 +219,32 @@ describe('the screens Codex waits on the person at', () => {
   })
 
   // bottom_pane/approval_overlay.rs at rust-v0.178.0: an MCP server's form Codex cannot draw is an approval whose last
-  // row is `Cancel this request (esc)`. Verify's words in the server's message leave it the question a dial answers.
-  it.each([['Verify and approve'], ['Waiting for verification…']])(
-    'reads an MCP elicitation approval whose message holds %j as the question', (message) => {
-      const lines = own('user-verification-0.178.0-from-source.txt').split('\n')
-      const at = lines.findIndex(line => /^\s*Production deployment needs your\b/.test(plain(line)))
-      const approval = (body: string[]) => [...lines.slice(0, at), '  Codex cannot display this form from deployments.',
-        '', '  Server: deployments', '', ...body, '', '› 1. Accept without optional fields (y)',
-        '  2. Decline and continue (n)', '  3. Cancel this request (esc)', '',
-        '  Press enter to confirm or esc to cancel', ''].join('\n')
+  // row is `Cancel this request (esc)`, under `Accept without optional fields` when the form's fields are optional and
+  // under `Decline and continue` alone when one is required (its snapshot `unsupported_required_form`). At 40
+  // columns, the narrowest pane a client opens, its header and footer wrap as user verification's do (its snapshot
+  // `user_verification_narrow`).
+  // Verify's words in the server's message leave it the question a dial answers.
+  const verification = own('user-verification-0.178.0-from-source.txt').split('\n')
+  const verificationTitle = verification.findIndex(line => /^\s*Production deployment needs your\b/.test(plain(line)))
+  const FORMS = {
+    optional: ['› 1. Accept without optional fields (y)', '  2. Decline and continue (n)',
+      '  3. Cancel this request (esc)'],
+    required: ['› 1. Decline and continue (n)', '  2. Cancel this request (esc)'],
+  }
+  const WIDTHS = {
+    80: { header: ['  Codex cannot display this form from deployments.'],
+      footer: ['  Press enter to confirm or esc to cancel'] },
+    40: { header: ['  Codex cannot display this form from', '  deployments.'],
+      footer: ['  Press enter to confirm or esc to', '  cancel'] },
+  }
+  const elicitations = (['optional', 'required'] as const).flatMap(form => ([80, 40] as const).flatMap(width =>
+    ['Verify and approve', 'Verify and approve (y)', 'Waiting for verification…'].map(message =>
+      [form, width, message] as const)))
+  it.each(elicitations)(
+    'reads an MCP elicitation approval of a form with %s fields at %i columns whose message holds %j as the question',
+    (form, width, message) => {
+      const approval = (body: string[]) => [...verification.slice(0, verificationTitle), ...WIDTHS[width].header,
+        '', '  Server: deployments', '', ...body, '', '', ...FORMS[form], '', ...WIDTHS[width].footer, ''].join('\n')
       const alone = screen.inspect(approval(['  Need more information']))
       expect(alone).toMatchObject({ dialog: null, question: { kind: 'question' } })
       const capture = approval(['  Need more information', `  ${message}`])
@@ -236,6 +253,50 @@ describe('the screens Codex waits on the person at', () => {
       })
       expect(paneModal(capture)).not.toBe('verify')
     })
+
+  // user_verification.rs at rust-v0.178.0: its rows with Cancel picked, and a 40x8 view (its snapshot
+  // `user_verification_narrow`), its title wrapped, its body folded and its footer wrapped.
+  it.each([
+    ['Cancel picked', [...verification.slice(0, verificationTitle + 7), '  1. Verify and approve (y)',
+      '› 2. Cancel this request (c)', '', '  Press enter to confirm or esc to cancel', ''].join('\n')],
+    ['a 40x8 view', [...verification.slice(0, verificationTitle), '  Production deployment needs your', '  approval.',
+      '  [… 7 lines] ⌃a view all', '› 1. Verify and approve (y)', '  2. Cancel this request (c)',
+      '  Press enter to confirm or esc to', '  cancel', ''].join('\n')],
+  ])('reads user verification with %s as the verify dialog', (_variant, capture) => {
+    expectWaiting(capture, 'verify', 'verify_open')
+  })
+
+  // chatwidget/reconnect.rs at rust-v0.178.0: its second row picked, and at 40 columns its subtitle wrapped.
+  it.each([
+    ['its second row picked', replaced(own('reconnect-0.178.0-from-source.txt'), [
+      [/^\s*› 1\. Try again/, ['  1. Try again']], [/^\s*2\. Exit/, ['› 2. Exit']],
+    ])],
+    ['40 columns', replaced(own('reconnect-0.178.0-from-source.txt'), [
+      [/^\s*Check that the server is running\./,
+        ['  Check that the server is running. Copy', '  unsent work before exiting.']],
+    ])],
+  ])('reads the failed reconnect with %s as the daemon dialog', (_variant, capture) => {
+    expectWaiting(capture, 'daemon', 'daemon_open')
+  })
+
+  // chatwidget/usage.rs at rust-v0.178.0: a usage reset that failed offers `1. Try again` and `2. Close`, the person's
+  // own picker, read as it reads alone under a reply whose list ends with `2. Exit`; and so is a reply whose list ends
+  // with `2. Exit` under one naming `1. Try again`, with no screen at all.
+  const usageReset = ['  Usage limit resets', '  Couldn\'t reset usage. Please try again.', '', '',
+    '› 1. Try again', '  2. Close', '', '  enter select · esc back', '']
+  it.each([
+    ['the usage-reset popup', ['  1. Try again', '  2. Exit'], usageReset],
+    ['the usage-reset popup', ['  1. Keep going', '  2. Exit'], usageReset],
+    ['the usage-reset popup\'s rows and footer', ['  1. Try again', '  2. Exit'], usageReset.slice(4)],
+    ['the usage-reset popup\'s rows and footer', ['  1. Keep going', '  2. Exit'], usageReset.slice(4)],
+    ['nothing', ['  1. Try again', '  2. Wait for it', '', '  Or:', '', '  1. Keep going', '  2. Exit'], []],
+  ])('reads %s under the reply %j as it reads alone', (_view, reply, view) => {
+    const alone = underReply([], view)
+    const capture = underReply(reply, view)
+    expect(screen.inspect(alone).dialog).toBeNull()
+    expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: screen.inspect(alone).messageHold })
+    expect(paneModal(capture)).toBe(paneModal(alone))
+  })
 
   // Each screen is read from its own lines only: a title of one with a line of another is no screen at all.
   it('reads no screen from two lines of two different screens', () => {
