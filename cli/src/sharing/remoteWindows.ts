@@ -33,10 +33,40 @@ const ID_MAX = 128
  *  (`shared_window_*`). So any other type goes nowhere. */
 const heard = (type: unknown): type is string =>
   typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
-/** The bytes a terminal sends down (terminalStreamManager.ts). The link reads each one's kind too: a browser's would
- *  close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
-const OUTPUT_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.output, TerminalBinaryKind.keyframe,
-  TerminalBinaryKind.sync])
+/** The link's per-minute budgets a window's frames are counted in: its JSON frames, and each kind of its bytes. */
+type Paced = 'json' | 'output' | 'keyframe' | 'sync'
+/** The bytes a terminal sends down (terminalStreamManager.ts), each kind in its budget. The link reads each one's kind
+ *  too: a browser's would close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
+const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalBinaryKind.output, 'output'],
+  [TerminalBinaryKind.keyframe, 'keyframe'], [TerminalBinaryKind.sync, 'sync']])
+/** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
+const UPLOAD_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile])
+const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
+/**
+ * What the owner sends a window leaves by this computer's own backend link, which counts a terminal's frames in
+ * per-minute budgets of the whole computer's, one a kind (backend terminalRelay.ts `limits`, adapterWs.ts): an owner
+ * flooding `terminal_error` or keyframes spent them, and this computer's own remote terminals went dark (#5592 security
+ * review). A window passes on 1/32 of each, so the 16 a computer carries (`REMOTE_WINDOWS_MAX`) leave it at least half of
+ * every budget, however their owners flood; the rest is dropped until the minute turns.
+ */
+const LINK_SHARE = 32
+/** The link's budgets are a minute's, and so are a window's. */
+const MINUTE_MS = 60_000
+const MiB = 1024 * 1024
+/** A window's part of one of the link's budgets, in frames and bytes. */
+const share = (frames: number, bytes: number) => ({ frames: Math.floor(frames / LINK_SHARE), bytes: Math.floor(bytes / LINK_SHARE) })
+const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
+  // Every JSON frame together, against the link's 600 frames and 64 MiB of each terminal type: 18 a minute. A window's
+  // terminal says a few: an open's ready, a close, an error, a paste's answer. An upload's progress passes on its own.
+  json: share(600, 64 * MiB),
+  // The link's 64 busy streams of 7,500 flushes and 8 MiB a minute (one each 8 ms, ~1 KiB): two of them, 15,000 and 16 MiB.
+  output: share(480_000, 512 * MiB),
+  // The link's 600 and 64 MiB: 18 and 2 MiB. A window draws one on an open, a resize, a resync and the print after a
+  // resize, each at most 480 KiB plain (terminalTypes.ts `KEYFRAME_MAX_BYTES`) and deflated (guestStreams.ts).
+  keyframe: share(600, 64 * MiB),
+  // The link's 1,200 and 8 MiB: 37 a minute, where a stream marks one each 5 s (terminalStreamManager.ts).
+  sync: share(1_200, 8 * MiB),
+}
 /** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
  *  (mobile shared_window.dart `_ownerAway`), as it does for any close it cannot read. */
 const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
@@ -44,7 +74,7 @@ const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
 export type RemoteWindowCode = 'NOT_ALLOWED' | 'BUSY' | 'SHARING_ENDED' | 'ACCESS_REMOVED' | 'OWNER_OFFLINE' | 'SHARE_UNAVAILABLE'
 /** Fixed words, each a line of the gateway's log: never a share, a machine or a connection. */
 export type RemoteWindowMeasure = 'remote_window_opened' | `remote_window_refused ${RemoteWindowCode}`
-  | `remote_window_closed ${RemoteWindowCode}`
+  | `remote_window_closed ${RemoteWindowCode}` | `remote_window_capped ${Paced}`
 /** Who sent a frame, as the gateway's session says: `accountOwner` is this account's own app (a `web` session whose
  *  pairing is no shared machine's), never a guest of this computer, a device or a machine shared with this account. */
 export interface RemoteAsker { accountOwner: boolean; transport: 'relay' | 'p2p' }
@@ -59,7 +89,14 @@ export interface RemoteWindowsDeps {
  *  first, and `ended` the code of a close heard before its acquire came back. */
 interface RemoteWindow {
   requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
+  /** What it passed on since `minuteAt`, each budget's frames and bytes, and whether a drop was said this minute. */
+  minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
+  /** Upload chunks the app sent that the owner has not yet acknowledged: as many progress frames pass, unpaced. */
+  uploads: number
 }
+
+const unused = (): Record<Paced, { frames: number; bytes: number }> =>
+  ({ json: { frames: 0, bytes: 0 }, output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 } })
 
 const payloadOf = (frame: Record<string, unknown>): Record<string, unknown> =>
   typeof frame.payload === 'object' && frame.payload !== null ? frame.payload as Record<string, unknown> : {}
@@ -89,7 +126,9 @@ export class RemoteShareWindows {
   }
 
   async binary(connId: string, clear: TerminalBinaryClear): Promise<void> {
-    await this.windows.get(connId)?.session?.sendBinary(clear)
+    const window = this.windows.get(connId)
+    if (window?.session && UPLOAD_KINDS.has(clear.kind)) window.uploads++
+    await window?.session?.sendBinary(clear)
   }
 
   /** The connection left, or its session went: its window with it, and it reaches the core again. */
@@ -137,7 +176,8 @@ export class RemoteShareWindows {
     // or a machine shared with this account. And only over the relay, which the gateway's session reads its asker from.
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
-    const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null }
+    const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
+      used: unused(), capped: false, uploads: 0 }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {
@@ -151,12 +191,16 @@ export class RemoteShareWindows {
           return false
         }
         if (!heard(sent.type)) return false
-        this.deps.toClient(connId, sent.type, payloadOf(sent))
+        const payload = payloadOf(sent)
+        if (sent.type === UPLOAD_PROGRESS && window.uploads > 0) window.uploads--
+        else if (!this.passes(window, 'json', () => Buffer.byteLength(JSON.stringify(payload)))) return false
+        this.deps.toClient(connId, sent.type, payload)
         return true
       },
       sendBinary: (bytes) => {
         const clear = current() && window.session ? decodeTerminalLocal(bytes) : null
-        if (!clear || !OUTPUT_KINDS.has(clear.kind)) return false
+        const paced = clear ? OUTPUT_KINDS.get(clear.kind) : undefined
+        if (!clear || !paced || !this.passes(window, paced, bytes.length)) return false
         this.deps.binaryToClient(connId, clear)
         return true
       },
@@ -185,5 +229,17 @@ export class RemoteShareWindows {
     window.session = session
     this.deps.measure('remote_window_opened')
     this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, readOnly: window.readOnly ?? true })
+  }
+
+  /** Whether `window` may pass on one more frame of `paced` this minute, counted if so. A JSON frame's size is measured
+   *  only once it is under the count, so a flood past it costs a comparison a frame. The first drop of a minute is said. */
+  private passes(window: RemoteWindow, paced: Paced, size: number | (() => number)): boolean {
+    const now = Date.now()
+    if (now - window.minuteAt >= MINUTE_MS) { window.minuteAt = now; window.used = unused(); window.capped = false }
+    const used = window.used[paced], limit = PER_MINUTE[paced]
+    const bytes = used.frames >= limit.frames ? Infinity : typeof size === 'number' ? size : size()
+    if (used.bytes + bytes <= limit.bytes) { used.frames++; used.bytes += bytes; return true }
+    if (!window.capped) { window.capped = true; this.deps.measure(`remote_window_capped ${paced}`) }
+    return false
   }
 }
