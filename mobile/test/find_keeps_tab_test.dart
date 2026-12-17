@@ -4,6 +4,9 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_swipe.dart';
 import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
 import 'package:harness_mobile/phone/find_row.dart';
+import 'package:harness_mobile/phone/phone_shell.dart';
+import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
@@ -11,12 +14,14 @@ import 'package:harness_mobile/state/pending_question.dart';
 
 import 'agent_pager_fixture.dart';
 import 'desk_fixture.dart';
+import 'voice_fakes.dart';
 
 /// Find's tab chip is the phone's one kept pick (`AppNotifier.activeDeskTabId`), and within a tab
 /// Find lists the tab's harnesses in the desktop's order (`DeskTab.panes`).
 ///
-/// Find is mounted without the phone's shell, so a tap pushes the pager with the list Find handed
-/// `openAgentPager`: what a person opening from here gets, in that order.
+/// 'Find in a tab' mounts Find without the phone's shell, so a tap pushes the pager with the list
+/// Find handed `openAgentPager`: what a person opening from here gets, in that order. 'through the
+/// phone' clicks through the shell itself: an agent opened, Find swiped in and out, a restart.
 void main() {
   final now = DateTime.now();
   final names = {'a': 'alpha', 'b': 'bravo', 'c': 'charlie', 'd': 'delta'};
@@ -227,6 +232,253 @@ void main() {
       expect(app.activeDeskTabId, isNull);
       expect(lit(tester), isNull);
       await unmount(tester);
+    });
+  });
+
+  group('through the phone', () {
+    final tabs = [
+      deskTab('t1', 'Desktop', ['a', 'b']),
+      deskTab('t2', 'Docker', ['c']),
+    ];
+
+    /// `m`'s agents under their names; `d` is on no tab.
+    void name(AppNotifier app) {
+      app.stateOf('m')!.agents = [
+        for (final id in pagerAgentIds)
+          Agent(
+            id: id,
+            name: names[id]!,
+            engine: 'claude',
+            project: const AgentProject(name: 'work', cwd: '/work'),
+            terminalAvailable: true,
+          ),
+      ];
+    }
+
+    /// The app over a desk already read, as a phone that has been open a while.
+    Future<AppNotifier> phone({MemoryKeyValueStore? store}) async {
+      final app = await deskApp(
+        PagerConn(),
+        opensTerminals: false,
+        tabs: tabs,
+        storage: store,
+      );
+      name(app);
+      return app;
+    }
+
+    /// The same phone launched again over [store], its desk not read yet.
+    AppNotifier relaunched(MemoryKeyValueStore store) {
+      final app = pagerApp(PagerConn(), storage: store);
+      // Nothing here is about the terminals themselves — see [deskApp].
+      app.stateOf('m')!.terminalCapabilityAvailable = false;
+      app.api = DeskApi(tabs: tabs);
+      name(app);
+      return app;
+    }
+
+    Future<void> mountShell(WidgetTester tester, AppNotifier app) async {
+      await tester.pumpWidget(MaterialApp(home: PhoneShell(notifier: app)));
+      await tester.pump();
+    }
+
+    /// Takes the shell down, runs its clocks and the kept state's writes out, then disposes [app].
+    Future<void> shutDown(WidgetTester tester, AppNotifier app) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+      app.dispose();
+    }
+
+    String onScreen(WidgetTester tester) =>
+        tester.widget<TerminalPage>(find.byType(TerminalPage).first).agentId;
+
+    /// An agent opened as a notification or Computers opens one.
+    Future<void> open(WidgetTester tester, String id) async {
+      tester
+          .widget<PhoneShellScope>(find.byType(PhoneShellScope))
+          .onOpenAgent('m', id);
+      await tester.pump();
+      await tester.pump();
+      expect(onScreen(tester), id);
+    }
+
+    /// Find swiped in from the terminal, as a person pulls it.
+    Future<void> openFind(WidgetTester tester) async {
+      await tester.dragFrom(
+        tester.getCenter(find.byType(TerminalPage).first) -
+            const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TerminalSearchOverlay), findsOneWidget);
+    }
+
+    /// Find swiped back out, nothing opened.
+    Future<void> closeFind(WidgetTester tester) async {
+      await tester.fling(
+        find.byType(TerminalSearchOverlay),
+        const Offset(-300, 0),
+        1500,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TerminalSearchOverlay), findsNothing);
+    }
+
+    Future<void> pick(WidgetTester tester, String name) async {
+      await tester.tap(chip(name));
+      await tester.pump();
+    }
+
+    /// [id]'s row in Find, not its name on the terminal behind it.
+    Finder row(String id) => find.descendant(
+      of: find.byType(TerminalSearchOverlay),
+      matching: find.text(names[id]!, findRichText: true),
+    );
+
+    /// A row tapped: Find closes and the shell opens the agent.
+    Future<void> openFrom(WidgetTester tester, String id) async {
+      await tester.tap(row(id).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(TerminalSearchOverlay), findsNothing);
+      expect(onScreen(tester), id);
+    }
+
+    List<String> rows() => [
+      for (final id in pagerAgentIds)
+        if (row(id).evaluate().isNotEmpty) id,
+    ];
+
+    testWidgets('a tab picked in Find is still picked after an agent opened '
+        'from it', (tester) async {
+      final app = await phone();
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Docker');
+      await openFrom(tester, 'c');
+
+      await openFind(tester);
+
+      expect(lit(tester), 't2');
+      await shutDown(tester, app);
+    });
+
+    testWidgets('a tab picked in Find, then Find closed without opening '
+        'anything, stays picked', (tester) async {
+      final app = await phone();
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Docker');
+      await closeFind(tester);
+      // Home rebuilds on the notify, with `a` (in Desktop) still on screen.
+      await tester.pump();
+      await tester.pump();
+
+      await openFind(tester);
+
+      expect(lit(tester), 't2');
+      expect(rows(), ['c']);
+      await shutDown(tester, app);
+    });
+
+    testWidgets('the pick outlives a restart while the desk answers late, '
+        'All too', (tester) async {
+      // A tab: kept, and still there once the desk answers.
+      var store = MemoryKeyValueStore();
+      var app = await phone(store: store);
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Docker');
+      await shutDown(tester, app);
+      expect(store.values['phone_last_tab_v1'], 't2');
+
+      app = relaunched(store);
+      await mountShell(tester, app);
+      // Not read yet: the pick is not judged against an empty desk.
+      expect(store.values['phone_last_tab_v1'], 't2');
+      await syncDesk(app);
+      await tester.pump();
+      // Lost, the pick would be All, and on All opening `c` moves nothing.
+      await open(tester, 'c');
+      await openFind(tester);
+      expect(lit(tester), 't2');
+      await shutDown(tester, app);
+
+      // All: the key goes.
+      store = MemoryKeyValueStore();
+      app = await phone(store: store);
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Docker');
+      await pick(tester, 'All');
+      await shutDown(tester, app);
+      expect(store.values.containsKey('phone_last_tab_v1'), isFalse);
+
+      app = relaunched(store);
+      await mountShell(tester, app);
+      await syncDesk(app);
+      await tester.pump();
+      // A `Docker` wrongly kept would move to `Desktop` when `a` opens; All stays.
+      await open(tester, 'a');
+      await openFind(tester);
+      expect(lit(tester), isNull);
+      await shutDown(tester, app);
+    });
+
+    testWidgets('a tab closed on another computer leaves Find on All', (
+      tester,
+    ) async {
+      final app = await phone();
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Docker');
+      await closeFind(tester);
+
+      deskApiOf(app)
+        ..tabs = [tabs.first]
+        ..revision += 1;
+      await syncDesk(app);
+      await tester.pump();
+
+      await openFind(tester);
+      expect(lit(tester), isNull);
+      expect(chip('Docker'), findsNothing);
+      await shutDown(tester, app);
+    });
+
+    testWidgets('an agent opened outside the picked tab moves the chip to its '
+        'tab, or to All', (tester) async {
+      final app = await phone();
+      await mountShell(tester, app);
+      await open(tester, 'a');
+      await openFind(tester);
+      await pick(tester, 'Desktop');
+      await closeFind(tester);
+
+      await open(tester, 'c');
+      await openFind(tester);
+      expect(lit(tester), 't2');
+      await closeFind(tester);
+
+      // On no tab: All.
+      await open(tester, 'd');
+      await openFind(tester);
+      expect(lit(tester), isNull);
+      await closeFind(tester);
+
+      // On All, nothing moves it.
+      await open(tester, 'a');
+      await openFind(tester);
+      expect(lit(tester), isNull);
+      await shutDown(tester, app);
     });
   });
 }
