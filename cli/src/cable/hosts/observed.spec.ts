@@ -11108,6 +11108,20 @@ describe('ObservedSource and the approved command\'s process', () => {
     expect(w.agent().state).toBe('working')
   })
 
+  // Codex works on past a question it queued, so a shell prompt over it is the one it waits on: its command's child
+  // answers it, and the queued question, which Codex holds until its turn ends, is the row again with no clear (#5621).
+  it('a Codex shell prompt over a queued question, approved: its command\'s child gives that question its row back', async () => {
+    const queued = { engine: 'codex', tool: 'request_user_input_async', summary: 'Which database?' } as const
+    const w = await waiting({ served: vi.fn(async (asks: readonly ServedAsk[]) => asks.map(() => undefined)) }, queued)
+    w.src.ingest(asked({ engine: 'codex' }))
+    w.table.push(approved(w, child('macos-codex')))
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe('Which database?')
+    expect(w.src.waitsOnQueued(w.agent().id)).toBe(true)
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+  })
+
   it('two live sessions in one process: neither clears by process', async () => {
     const w = await waiting()
     w.src.ingest(w.ev('turn-start', { sessionId: 's2', transcriptPath: '/t/s2.jsonl' }))
@@ -13107,6 +13121,124 @@ describe('ObservedSource and an ask Codex repeats in a session', () => {
     const s = setup()
     expect(rings(s, asked({ engine: 'claude' }))).toBe(true)
     expect(rings(s, asked({ engine: 'claude' }))).toBe(true)
+  })
+})
+
+// A question Codex queued outside a pane (request_user_input_async, #5621): Codex goes on working, so its rollout grows
+// while the question waits, and only the turn's own ends close it. The first keeps its row, as in a pane (#5583).
+describe('ObservedSource and a question Codex queued outside a pane', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const ROLLOUT = '/c/r.jsonl'
+  const queued = (summary = 'Which database?'): ObservedAsked =>
+    ({ engine: 'codex', sessionId: 'c1', event: 'asked', tool: 'request_user_input_async', summary })
+  /** c1's turn under way, its question queued 10 s in. */
+  const waiting = (over: Partial<ObservedDeps> = {}) => {
+    const s = setup(over)
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: ROLLOUT }))
+    s.clock.t += 10_000
+    s.src.ingest(queued())
+    return { ...s, id: observedAgentId('codex', 'c1') }
+  }
+
+  // Codex runs no Stop for a turn that fails, and none for one stopped with Esc before its Interrupt hook: its owner
+  // reading idle is that turn's end, as it is with no question, and the question goes with its turn.
+  it.each([
+    ['failed', 'Selected model is at capacity. Please try a different model.', 'error'],
+    ['ended', null, 'done'],
+  ] as const)('its turn that %s with no hook ends it once its owner reads idle', async (_, failure, state) => {
+    const s = waiting({ turnFailure: async () => (failure === null ? null : { failure, turn: 'turn-1' }) })
+    s.open.set('c1', 'terminal')
+    s.owners.set('c1', { pid: 100, engine: 'codex' })
+    s.working.set('c1', false)
+    s.clock.t += 2_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe(state)
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
+    expect(s.src.failureOf(s.id)).toBe(failure ?? undefined)
+  })
+
+  it('holds while its owner reads busy: Codex works on', async () => {
+    const s = waiting()
+    s.open.set('c1', 'terminal')
+    s.owners.set('c1', { pid: 100, engine: 'codex' })
+    s.clock.t += 2_000
+    await s.src.checkWorking()
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+  })
+
+  it('waits while its rollout grows past the settle: Codex works on', async () => {
+    const s = waiting()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.takeCleared(s.id)).toBeUndefined()
+  })
+
+  it.each(['turn-start', 'turn-stop', 'turn-aborted', 'session-end'] as const)('its turn\'s %s closes it', async (event) => {
+    vi.useFakeTimers()
+    const s = waiting()
+    s.src.ingest(s.ev(event, { engine: 'codex', sessionId: 'c1' }))
+    // A Stop ends the turn once it waits out its grace.
+    await graced()
+    expect(s.src.list()[0].state).not.toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
+  })
+
+  it('a question queued after it keeps its row: the same line, no ring, no prompt counted', () => {
+    const s = waiting()
+    s.changes.mockClear()
+    s.src.ingest(queued('Ship it today?'))
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.promptsAsked(s.id)).toBe(1)
+    expect(s.changes).not.toHaveBeenCalled()
+  })
+
+  it('the same question queued in a later turn rings again: never taken for an ask Codex repeats', () => {
+    const s = waiting()
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+    s.changes.mockClear()
+    s.src.ingest(queued())
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.changes).toHaveBeenCalledTimes(1)
+  })
+
+  it('a permission ask while it waits takes the row as today', () => {
+    const s = waiting()
+    s.src.ingest({ engine: 'codex', sessionId: 'c1', event: 'asked', tool: 'Bash', summary: 'npm test' })
+    expect(s.src.waitingOn(s.id)).toBe('npm test')
+    expect(s.src.promptsAsked(s.id)).toBe(2)
+  })
+
+  // Codex holds the queued question until its turn ends, whatever is answered over it: a pane's queued row comes back
+  // once the dialog over it closes (#5583). The wait goes on, so no clear is counted and no prompt.
+  it.each([
+    ['a permission ask', { tool: 'Bash', summary: 'npm test' }],
+    ['a Plan-mode question', { tool: 'request_user_input', summary: 'Which color?' }],
+  ])('%s over it, answered at the computer, gives it its row back: a question queued meanwhile changes nothing', async (_, over) => {
+    const s = waiting()
+    s.src.ingest({ engine: 'codex', sessionId: 'c1', event: 'asked', ...over })
+    s.src.ingest(queued('Ship it today?'))
+    expect(s.src.waitingOn(s.id)).toBe(over.summary)
+    // Answered: the rollout grows past the ask's settle as the turn goes on.
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.waitsOnQueued(s.id)).toBe(true)
+    expect(s.src.promptsAsked(s.id)).toBe(2)
+    expect(s.src.takeCleared(s.id)).toBeUndefined()
+    // And it holds as Codex works on, until its turn ends.
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
   })
 })
 

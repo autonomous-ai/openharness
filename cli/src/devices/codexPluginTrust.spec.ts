@@ -160,7 +160,7 @@ describe("the plugin's trust records", () => {
   })
 
   // Codex runs the SessionStart hook unasked only with a record whose hash holds its matcher (the spike of 2026-11-27).
-  it("the repository's plugin gets a record for each of its hooks, session_start first, its matcher hashed", () => {
+  it("the repository's plugin gets a record for each of its hooks, session_start first, its matcher hashed, the queued question's PostToolUse last", () => {
     const root = fileURLToPath(new URL('../../../plugins/harness-device', import.meta.url))
     const records = pluginTrustRecords(root)
     expect(records.map((record) => record.key)).toEqual([
@@ -168,6 +168,7 @@ describe("the plugin's trust records", () => {
       STOP_KEY,
       PERMISSION_KEY,
       QUESTION_KEY,
+      'harness-device@openharness:hooks/codex.json:post_tool_use:0:0',
     ])
     expect(new Set(records.map((record) => record.contentHash)).size).toBe(1)
     const command = (JSON.parse(readFileSync(join(root, 'hooks', 'codex.json'), 'utf8')) as {

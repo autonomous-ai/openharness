@@ -131,6 +131,29 @@ setInterval(() => {}, 1 << 30)`], { stdio: ['ignore', 'pipe', 'ignore'], detache
     expect(said).not.toContain('outlived SIGKILL')
   })
 
+  /** The reaper's environment with a `ps` first on PATH that runs [script] for the reaper's state read (`-o pid=,stat=`)
+   *  and is the real one for every other read. */
+  const stateReadBy = (script: string): NodeJS.ProcessEnv => {
+    const bin = mkdtempSync(join(tmpdir(), 'fake-ps-'))
+    folders.push(bin)
+    const ps = spawnSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).stdout.trim()
+    writeExecutable(join(bin, 'ps'), `#!/bin/sh\ncase "$*" in *stat=*) ${script} ;; esac\nexec '${ps}' "$@"\n`)
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+  }
+
+  // A process reaped between a check's kill -0 and its ps read was counted as running, and its wait ran out (#5629).
+  it.each([
+    // As ps prints nothing of a process reaped since kill -0, exiting 1.
+    ['no longer prints', 'exit 1'],
+    // As Linux's ps shows a process while its parent reaps it: each pid asked of (the last argument, by commas) as X.
+    ['shows dead', `for last; do :; done; echo "$last" | tr , '\\n' | sed 's/$/ X/'; exit 0`],
+  ])('counts a process it killed that ps %s as ended', async (_, script) => {
+    const { line, child } = await neverReaped('noted')
+    const said = await reaped([line, { own: child, started: startTimes([child]).get(child) }], stateReadBy(script))
+    expect(said).toContain('[e2e reaper] the test worker ended with 1 processes it started, or theirs, still running: SIGKILL')
+    expect(said).not.toContain('outlived SIGKILL')
+  })
+
   /** A stand-in for `codex app-server --managed-daemon`, as it starts: detached by a launcher that writes its pid file at
    *  [file] and exits. Its pid, once it runs its own command line. */
   const standIn = async (file: string): Promise<number> => {

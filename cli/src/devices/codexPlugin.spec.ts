@@ -326,7 +326,7 @@ describe("the device plugin's Stop hook in Codex", () => {
     expect(await codexSetUp({ ...deps(fakeCodex(home, folder).run, home, folder, BUILT), platform: 'win32' })).toMatchObject({ ok: true, outcome: 'installed' })
     const root = installedRoot(home)
     const declared = (JSON.parse(readFileSync(join(root, 'hooks', 'codex.json'), 'utf8')) as { hooks: Declared }).hooks
-    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart'])
+    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart'])
     expect(filesContentHash(filesUnder(root), 'win32')).toBe(carriedCodexHash(BUILT, 'win32'))
     // What Codex's `hooks/list` holds each record to: the hash of the hook it declares.
     const hash = (event: string): string => {
@@ -337,6 +337,7 @@ describe("the device plugin's Stop hook in Codex", () => {
       [key('session_start'), hash('SessionStart')],
       [key('permission_request'), hash('PermissionRequest')],
       [key('pre_tool_use'), hash('PreToolUse')],
+      [key('post_tool_use'), hash('PostToolUse')],
     ])
   })
 
@@ -344,7 +345,8 @@ describe("the device plugin's Stop hook in Codex", () => {
     const home = codexHome()
     const folder = marketplaceFolder()
     expect(await codexSetUp(deps(fakeCodex(home, folder).run, home, folder, BUILT))).toEqual({ ok: true, outcome: 'installed', trusted: true })
-    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use'] : ['session_start', 'stop', 'permission_request', 'pre_tool_use']
+    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use', 'post_tool_use']
+      : ['session_start', 'stop', 'permission_request', 'pre_tool_use', 'post_tool_use']
     const records = pluginTrustRecords(installedRoot(home))
     expect(records.map((record) => record.key)).toEqual(labels.map(key))
     const content = carriedCodexHash(BUILT, process.platform)
