@@ -749,9 +749,19 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     sendDevice({ type: 'machines_status', payload: { ...(full ? { full: true } : {}), statuses } })
   }
   let watchGen = 0
+  // Settled the first time any pass fills machineMeta, or when the newest pass cannot read the list. A send-only lane's
+  // frame waits on this, never on the first pass alone: a list change can start a pass before the first one's read
+  // returns, and the first then fills nothing.
+  let machinesListed!: () => void
+  const listed = new Promise<void>((resolve) => { machinesListed = resolve })
   const watchMachines = async (): Promise<void> => {
     const gen = ++watchGen
-    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv) // ALWAYS re-derived from the DB
+    // ALWAYS re-derived from the DB. A lane frame waiting on a read that failed is refused rather than held; a newer
+    // pass, when there is one, settles it instead.
+    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv).catch((err: unknown) => {
+      if (gen === watchGen) machinesListed()
+      throw err
+    })
     if (gen !== watchGen || closed) return
     const wanted = new Map(machines.map((f) => [f.machineId, f]))
     for (const [id, unsub] of statusSubs) {
@@ -767,6 +777,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     }
     for (const [id, f] of wanted) machineMeta.set(id, { name: f.name, authMode: f.authMode, remote: f.remote })
     for (const id of [...machineMeta.keys()]) if (!wanted.has(id)) { machineMeta.delete(id); machineApp.delete(id) }
+    machinesListed()
     for (const [id] of wanted) {
       if (statusSubs.has(id)) continue
       // `status:{id}` carries only node_status / machine_app_status — not the machine's turn stream,
@@ -1170,8 +1181,9 @@ function relay(device: WebSocket, opts: RelayOpts): void {
 
   const handleHello = (msg: CommanderMsg): void => {
     // A send-only lane is no device: whatever its hello says (a device id, its dials, its caps) gives it no presence,
-    // no dials and no device row, and it already holds every machine. Its deviceId stays null for its whole life, which
-    // also keeps it from the machine restore, a voice resume and the active-machine mirror.
+    // no dials and no device row, and it holds a machine of its owner only once it sends it a frame, at most
+    // SEND_LANE_MACHINES at once (sendOnLane). Its deviceId stays null for its whole life, which also keeps it from the
+    // machine restore, a voice resume and the active-machine mirror.
     if (sendOnly) return
     const payload = payloadOf(msg)
     const chip = typeof payload.chip === 'string' ? payload.chip : null
@@ -1434,7 +1446,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     if (closed) { unsub(); return }
     machineListUnsub = unsub
   }).catch((err) => logger.warn('device machine-list subscribe failed', { userId, error: errMsg(err) }))
-  const listed = watchMachines().catch((err) => logger.warn('device watchMachines failed', { userId, error: errMsg(err) }))
+  void watchMachines().catch((err) => logger.warn('device watchMachines failed', { userId, error: errMsg(err) }))
 
   async function finishVoice(): Promise<void> {
     if (!voiceActive) return

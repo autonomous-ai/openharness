@@ -87,17 +87,18 @@ old backend leaves `notify` answering `no dial` at once.
 - **A send-only lane** (builder's call, from the builder check): a dial-less computer's lane (§4) opens
   `/api/device-ws?...&lane=send`. Such a socket creates no `DeviceBinding` row and counts against no device ceiling,
   sets no presence and no `dials` key, counts no device day, restores no machine (`DeviceService.ts:94-125`,
-  `deviceWs.ts:485-497, 744-770`). It is attached to every machine of its owner as a commander that is **not**
-  `commanderEligible` for broadcast up-frames (it gets only `*_result` frames that carry its `targetConnId`) and is
-  **not** counted in the node's commander count, so no node runs its recap for it and no computer receives another's
+  `deviceWs.ts:485-497, 744-770`). It attaches to a machine of its owner when it first sends it a frame, holding at
+  most 16, as a commander that is **not** `commanderEligible` for broadcast up-frames (it gets only `*_result` frames
+  that carry its `targetConnId`) and is **not** counted in the node's commander count, so no node runs its recap for it and no computer receives another's
   card stream (without this, K computers would hold K² streams). Its down frames route as a commander's do
   (`deviceWs.ts:1212-1223`). Same user only: `machinesForUser` (`DeviceService.ts:161-175`).
   After the reviews: it sends only its hello, ping, `e2e_hello` and sealed `notice_post`/`notice_answer`/`notice_close`
   (anything else, voice included, is refused `SEND_ONLY_LANE`); it attaches to a machine of its owner only when it sends
   that machine a frame, holding at most 16 (the one used longest ago is let go); one user holds at most the device
   limit of lanes in one backend process (429 past it); it cannot select a machine. A revoke of its computer (the device
-  id built from the token's user and `computer=`) closes it and marks `device:{deviceId}:revoked` (kept 24 h at most),
-  which refuses that computer new lanes (403) until it pairs again, when the mark is deleted.
+  id built from the token's user and `computer=`) closes it and marks `device:{deviceId}:revoked` (kept 24 h at most,
+  marked before the device row is deleted, so a pairing again that lands during the revoke clears it), which refuses
+  that computer new lanes (403) until it pairs again, when the mark is deleted.
 - **`GET /api/machines`** (`MachineService.toOwner`) gains `dial: boolean` on the owner's own rows only; shared
   machines (`sharedMachines`) never carry it. `machines_status` (the device socket's live list) carries the same flag.
 - **No push** (the leader, Q1 and Q5): nothing new is sent to the account's computers when a dial comes or goes.

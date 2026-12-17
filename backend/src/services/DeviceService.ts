@@ -3,7 +3,7 @@ import { prisma, machineAlive } from '../lib/prisma.js'
 import { sha256hex } from '../utils/crypto.js'
 import { logger } from '../utils/logger.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
-import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked } from '../lib/bus.js'
+import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked, markDeviceRevoked } from '../lib/bus.js'
 import { env } from '../config/env.js'
 import { AppError } from '../errors/index.js'
 import { HARNESS_CLI_CHIP } from '../lib/clientVersion.js'
@@ -273,13 +273,16 @@ export const deviceService = {
     return toDeviceDetail(updated, await getDevicePresence(deviceId))
   },
 
-  /** Revoke (delete) one of the user's devices. Returns the deviceId + ALL the user's machineIds so the
+  /** Revoke (delete) one of the user's devices, and mark its computer revoked. Returns the deviceId + ALL the user's machineIds so the
    *  caller can push a `device_revoked` frame on each (a per-user device is attached under whichever
    *  machine it currently has selected; the targetDeviceId filter means only that one socket receives it).
    *  Null if nothing matched. */
   async revoke(deviceId: string, userId: string): Promise<{ deviceId: string; machineIds: string[] } | null> {
     const d = await prisma.deviceBinding.findFirst({ where: { deviceId, userId } })
     if (!d) return null
+    // Marked before the row goes: the computer's socket can pair again as soon as it is gone, which clears the mark
+    // (resolveOrCreateForComputer), so a mark made after that would refuse a paired computer's send-only lane (#5597).
+    await markDeviceRevoked(d.deviceId)
     await prisma.deviceBinding.delete({ where: { id: d.id } }).catch(() => {})
     const machines = await prisma.machine.findMany({
       where: { userId, ...machineAlive }, select: { machineId: true, billingStatus: true },
