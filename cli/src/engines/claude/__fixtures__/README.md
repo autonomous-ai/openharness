@@ -30,15 +30,20 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Stale reset (`Your usage limit has reset`) | not read in a pane: one line of its own, a status line answered by sending a prompt; outside a pane the hook rings it (`quota_auto_resume_stale`) | — | none |
 | Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
 | Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
-| Auto-mode blocked action | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
+| Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
 | Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
 | Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
+| Auto-mode blocked action | **not a wait** | — | none |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
 reads as a ready prompt and nothing rings. Outside a pane the hook's `permission_prompt` with the message
 `A sandboxed command needs network access` rings nothing either.
+
+**Not a wait.** The auto-mode blocked action (2.1.347's CHANGELOG: a prompt to allow an action that auto mode blocked,
+shown when Claude stops without it, `ctrl+x y` to always allow or `ctrl+x o` to allow once). It is drawn after the turn
+has stopped, over a ready prompt, the same notice as the sandbox host's; the stop already rings and the person can type.
 
 ## Question dialogs (#4872)
 

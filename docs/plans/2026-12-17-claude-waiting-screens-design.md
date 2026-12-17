@@ -100,13 +100,19 @@ wait". It is the one list. A screen is added there with its reader in the same c
 | Stale reset ("Your usage limit has reset") | `limit_reset` only if the binary shows a second line of its own; otherwise Found, not done (the hook rings it outside a pane) | `Continue after reset` | from source |
 | Auto mode can't check (new) | `auto_mode` | `Stay in auto mode?` | 2.1.351 |
 | Fullscreen renderer offer (new) | `renderer` | `Try fullscreen?` | 2.1.351 |
-| Auto-mode blocked action | permission | — | 2.1.347 + 2.1.351 |
+| Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | 2.1.347 + 2.1.351 |
 | Teammate prompt in the lead's pane | permission | — | 2.1.351 |
 | MCP sign-in mid-call | question | — | 2.1.351; at 60×20 the question reads only its last line, and still rings (Found, not done) |
 | Sandbox network host | **not a wait** | — | 2.1.351 |
+| Auto-mode blocked action | **not a wait** | — | 2.1.347 CHANGELOG |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on.
+
+**Not a wait.** The auto-mode blocked action: 2.1.347's CHANGELOG adds a prompt to allow an action that auto mode
+blocked, shown when Claude stops without it (`ctrl+x y` to always allow, `ctrl+x o` to allow once). It is drawn after
+the turn has stopped, over a ready prompt, the same notice as the sandbox host's; the stop already rings and the person
+can type.
 
 The capture pass checked this in manual mode, with sandbox auto-allow off and on, in `acceptEdits`, and for an
 in-process teammate. No mode drew a prompt that waits.
@@ -117,7 +123,7 @@ lead to approve a host (`Waiting for leader to approve network access to`). That
 not done.
 
 The table's rows for screens that already ring, but have only a transcribed fixture or a stability-only test, gain a
-2.1.351 capture and a test that the capture reads as its kind. These are the auto-mode block, the teammate prompt, MCP
+2.1.351 capture and a test that the capture reads as its kind. These are the dangerous `rm` prompt, the teammate prompt, MCP
 sign-in mid-call and the `.mcp.json` servers.
 
 ### The new dialog kinds

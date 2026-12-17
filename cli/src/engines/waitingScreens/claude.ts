@@ -155,8 +155,18 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     },
   },
   // Auto mode's own prompt after Claude stops without a blocked action (2.1.347:08c425a4). #5622's autoblock captures
-  // are the dangerous `rm` prompt in bypass mode (dangerous-rm-prompt above), not this one, which no capture reached.
-  { id: 'auto-mode-blocked-action', since: '2.1.347', sources: ['2.1.347:08c425a4'], outcome: { open: '#5622' } },
+  // are the dangerous `rm` prompt in bypass mode (dangerous-rm-prompt above), not this one.
+  {
+    id: 'auto-mode-blocked-action',
+    since: '2.1.347',
+    sources: ['2.1.347:08c425a4'],
+    outcome: {
+      notAWait:
+        'drawn after the turn has stopped, over a ready prompt: the same `ctrl+x y` / `ctrl+x o` notice as the ' +
+        'sandbox host (2.1.347 CHANGELOG; sandbox-network-blocked-notice-2.1.351-100x30.txt); the stop already ' +
+        'rings and the person can type',
+    },
+  },
   {
     id: 'mcp-elicitation',
     since: '2.1.76',
