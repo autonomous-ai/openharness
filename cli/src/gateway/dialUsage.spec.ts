@@ -202,9 +202,9 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
   })
 
-  // A day as the devices that count active leave it, and a computer's first connection ever.
+  // A day as the devices that count active leave it, and a computer's first plug-in ever.
   const active = { dial_funnel_connected_installation_days: 1, dial_active_installation_days: 1 }
-  const first = { dial_first_agent_first_1m_to_3m_installations: 1 }
+  const first = { dial_first_attach_installations: 1 }
 
   it('active returns from D−1, D−7, D−28 go on D, from active days alone (#5604)', () => {
     const day = shift(TODAY, -1)
@@ -221,7 +221,7 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     expect(totals(merge(freshDialRecord(false), older, TODAY).adds, /^dial_active_d/)).toEqual({})
   })
 
-  it('a new dial: its first connection on a day with the funnel base (#5604)', () => {
+  it('a new dial: its first plug-in on a day with the funnel base (#5604)', () => {
     const day = shift(TODAY, -1)
     const close = (counts: DialFileRead['days'][string]) => merge(freshDialRecord(false), fileOf({ [day]: counts }), TODAY)
     const both = close({ ...active, ...first })
@@ -235,6 +235,10 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     expect(totals(older.adds, /^dial_new_/)).toEqual({})
     expect(older.record.newDialDay).toBeNull()
     expect(totals(close(active).adds, /^dial_new_/)).toEqual({})
+    // A first agent is no longer the new dial's day.
+    const firstAgent = close({ ...active, dial_first_agent_first_1m_to_3m_installations: 1 })
+    expect(totals(firstAgent.adds, /^dial_new_/)).toEqual({})
+    expect(firstAgent.record.newDialDay).toBeNull()
   })
 
   it('a new dial active again on exactly N+1, N+7 and N+28, across a restart (#5604)', () => {
