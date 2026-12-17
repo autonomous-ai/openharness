@@ -142,8 +142,9 @@ Each reader is a list of the screen's own lines, title first. A kind is read whe
    the pane, the scrollback above a ready box, and on Windows above the `>` box: no hold and no ring. The tests are
    the `WAIT_LINES` cases (Tasks 4-6).
 2. **Outside text inside a dialog never wins.** A held message's body, another session's words, quotes the bypass
-   warning's or the trust dialog's lines; it still reads as `held_message`. The held-message and MCP checks run first
-   in `takeover()`. Test: Task 5.
+   warning's or the trust dialog's lines; it still reads as `held_message`. The held-message and MCP checks run before
+   every other dialog's in `takeover()`, after only the transcript view's and history search's own footers. Test:
+   Task 5.
 3. **A narrow pane wraps the title, or a short one cuts it.** The kind is still read from two other lines. Tests: the
    cut and wrapped cases of `waitingDialogs.spec.ts` (Tasks 4-6).
 4. **A wrapped permission row is joined, but numbered prose is still no permission prompt.** Assistant text with

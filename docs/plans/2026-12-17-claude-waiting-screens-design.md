@@ -153,7 +153,8 @@ Each kind is added where #5479's kinds are:
 ### Reading each screen
 
 Each new screen is matched in `takeover()` (`engines/claude/screen.ts`) the way `trust` and `account` are:
-- Only below the prompt box's bottom rule, or anywhere when no box is drawn.
+- Only below the prompt box's bottom rule, or, when no box is drawn, below the screen's last rule: the dialog's own,
+  drawn in the box's place.
 - By two or more of the screen's own lines: its title and a row or footer no other screen draws.
 
 That holds when a narrow pane wraps the title or a short one cuts it, and it is never read from a draft or the

@@ -135,8 +135,8 @@ columns the trust question wraps after `created or one`.
 Source: `@anthropic-ai/claude-code-darwin-arm64@2.1.351`, the npm `latest` on 2026-12-17, its `claude` binary run from a
 scratch copy, never the installed one. Each capture ran in:
 
-- a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, its config marking onboarding done and, but for the trust captures, the
-  folder trusted;
+- a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, its config marking onboarding done, five earlier starts since 2026-12-01
+  and, but for the trust captures, the folder trusted;
 - a private tmux server;
 - a local stub of the Messages API, with fake keys or tokens passed by env only (`CLAUDE_CODE_OAUTH_TOKEN`, or
   `ANTHROPIC_API_KEY` for the API key screen), and no network but the machine's own;
@@ -155,7 +155,7 @@ took the two lines under its row 2: it is written `<home>/work` on the first.
 | claudemd-external-imports-2.1.351-{100x30,80x24,60x20}.txt | the same | `Allow external CLAUDE.md file imports?` | the folder's CLAUDE.md importing a file in the home, outside the folder |
 | bypass-warning-2.1.351-{100x30,80x24,60x20}.txt | the same | the bypass-permissions warning | `--dangerously-skip-permissions` in a home that never accepted it |
 | apikey-approve-2.1.351-{100x30,80x24,60x20}.txt | the same | `Detected a custom API key in your environment` | a fake `ANTHROPIC_API_KEY` neither approved nor refused before |
-| fullscreen-offer-2.1.351-{100x30,80x24,60x20}.txt | the same | `Try the new fullscreen renderer?` | a start, in the classic renderer, of a home whose config has not yet recorded the offer |
+| fullscreen-offer-2.1.351-{100x30,80x24,60x20}.txt | the same | `Try the new fullscreen renderer?` | a home's first start past its launch dialogs, in the classic renderer: each home that got that far recorded the offer, and none stopped at a trust, `.mcp.json` or imports dialog did |
 | cross-session-held-2.1.351-{100x30,80x24,60x20}.txt | the same | `Held message from another session` | a second session in the same home, in another permission mode, sending this one a message; the 80 × 24 and 60 × 20 captures are the 100 × 30 pane resized, so their history keeps the wider rows |
 | mcp-elicitation-form-2.1.351-{100x30,80x24,60x20}.txt | the same | an MCP server's form (`… requests your input`) | a fake stdio MCP server whose tool asks for input in form mode |
 | mcp-elicitation-url-2.1.351-{100x30,80x24,60x20}.txt | the same | an MCP server's URL to open (`… wants to open a URL`) | the same server's tool asking in URL mode |
