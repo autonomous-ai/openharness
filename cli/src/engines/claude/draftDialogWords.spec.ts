@@ -244,9 +244,12 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
   const CLOUD = [RULE, "  Run this machine's hooks for cloud sessions?", '', '  Hooks from this machine:', '    ./notify.sh', '',
     '  Not now: no hooks run until you say yes.', '', '  ❯ Yes, run hooks for cloud sessions',
     "    No, don't run hooks for cloud sessions", '    Not now', '', '  enter to confirm · esc to cancel']
+  // Computer use's on/off choice (#5648, from source): unnumbered rows over the same footer.
+  const TOGGLE = [RULE, '  Turn on computer use?', '', '  Claude takes screenshots as it works, even if your device is locked.', '',
+    '  ❯ Turn on', '    Turn off computer use in all projects', '    Not now', '', '  enter to confirm · esc to cancel']
   const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL, 'auto mode setup review': REVIEW,
     'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER, 'computer use approval': COMPUTER,
-    'cloud launch question': CLOUD })
+    'cloud launch question': CLOUD, 'computer use on/off choice': TOGGLE })
   const nothingAsked = (capture: string) => {
     readsNothing(capture)
     expect(screen.inspect(capture).question).toBeNull()

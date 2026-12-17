@@ -16,6 +16,8 @@ const FROM_SOURCE = "the Claude Code 2.1.351 binary's strings (#5622)"
 const fromSource = (name: string): Capture => capture(`${ENG}/${name}-2.1.351-from-source.txt`, '2.1.351')
 // #5640's from-source fixtures, built the same way.
 const FROM_SOURCE_5640 = "the Claude Code 2.1.351 binary's strings (#5640)"
+// #5648's, the same way from the linux-x64 package's binary.
+const FROM_SOURCE_5648 = "the Claude Code 2.1.351 linux-x64 binary's strings (#5648)"
 const SHAPES = ['100x30', '80x24', '60x20']
 
 export const CLAUDE_SCREENS: readonly Screen[] = [
@@ -292,9 +294,15 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:5be4ad3a'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
-  // The five waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
+  // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it.
+  {
+    id: 'computer-use-toggle',
+    since: '2.1.351',
+    sources: ['need:f9c91ac0'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('computer-use-toggle')] },
+  },
+  // The waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
   // open, the baseline's own state, not grandfathered.
-  { id: 'computer-use-toggle', since: '2.1.351', sources: ['need:f9c91ac0'], outcome: { open: '#5648' } },
   { id: 'ultraplan-cloud-choice', since: '2.1.351', sources: ['need:4b74f6bf'], outcome: { open: '#5648' } },
   { id: 'remote-control-send-choice', since: '2.1.351', sources: ['need:1bb8fc0e'], outcome: { open: '#5648' } },
   { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },

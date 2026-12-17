@@ -424,7 +424,8 @@ const asking = (capture: string) => {
 /** The walked rows answered only on the computer (#5640): each installs software or changes a lasting setting. Every
  *  other walked row is a one-session allow or a decline, answered from the dial. */
 const ON_COMPUTER = new Set(['Install it2 now', 'Use tmux instead', 'Looks good — save it', 'Remove them all',
-  'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions'])
+  'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions',
+  'Turn on', 'Turn off computer use in all projects'])
 const walked = (...labels: string[]): QuestionRow[] => labels.map((label, index) =>
   ({ number: String(index), label, checked: false, walk: 'down', ...ON_COMPUTER.has(label) ? { onComputer: true } : {} }))
 const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
@@ -709,6 +710,60 @@ describe('the cloud session\'s launch question', () => {
 })
 
 /**
+ * Claude Code 2.1.351's choice to turn computer use on (#5648), from source (computer-use-toggle-2.1.351-from-source.txt,
+ * __fixtures__/README.md): drawn in this session's pane when computer use is enabled from `/mcp` or a mod asks for it.
+ * Its rows are Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor
+ * there; its body, what computer use may do, is never read. `Turn on` writes the person's settings and `Turn off
+ * computer use in all projects` reaches every project on the machine: both answered on the computer, only `Not now`
+ * from the dial. Before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ */
+describe('computer use\'s on/off choice', () => {
+  const NAME = 'computer-use-toggle-2.1.351-from-source.txt'
+  const TITLE = 'Turn on computer use?'
+  const ROWS = walked('Turn on', 'Turn off computer use in all projects', 'Not now')
+
+  it('reads the from-source choice as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its body into the reading', () => {
+    const capture = own(NAME)
+    expect(stripVTControlCharacters(capture)).toContain('takes screenshots')
+    expect(stripVTControlCharacters(capture)).toContain('changing or deleting files')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/takes screenshots|changing or deleting files|apps you allow/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  // Not now is Down, Down, then Enter, never a bare Enter, which would turn computer use on.
+  it.each([[2, ['Down', 'Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[2])).toEqual(keys)
+  })
+
+  // Turn on writes the person's settings and Turn off reaches every project: answered on the computer, and no path
+  // sends a key for either (#5648).
+  it.each([0, 1])('sends no key for row %i, answered on the computer', (index) => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[index] : ROWS[0])
+  })
+
+  it.each(['Turn off computer use in all projects', 'Not now'])('reads no question with the cursor on %s', (label) => {
+    const moved = cursorOn(own(NAME), 'Turn on', label)
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
  * Every walked screen (#5640) under a theme that colours word by word: its second row and its footer each a run of SGR
  * per word. The reader finds a walked screen by its footer, the capture's last line read without its colour, so no row
  * or title has to come through whole in the raw capture for the screen to ring.
@@ -737,6 +792,8 @@ describe('a walked screen coloured word by word', () => {
       walked('Allow for this session', 'Deny, and tell Claude what to do differently')],
     ['cloud-launch-question-2.1.351-from-source.txt', 'No, don', 'Run this machine\'s hooks for cloud sessions?',
       walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')],
+    ['computer-use-toggle-2.1.351-from-source.txt', 'Turn off', 'Turn on computer use?',
+      walked('Turn on', 'Turn off computer use in all projects', 'Not now')],
   ]
 
   it.each(WALKED)('reads %s as the same open question, its second row and footer coloured', (name, second, title, rows) => {
@@ -796,7 +853,8 @@ describe('Claude Code 2.1.351\'s screens mid-session', () => {
 describe('a walked screen\'s rows as a dial answers them', () => {
   const SCREENS = ['teammate-setup-2.1.351-100x30.txt', 'auto-mode-setup-review-2.1.351-100x30.txt',
     'auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'auto-mode-default-offer-2.1.351-100x30.txt',
-    'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt']
+    'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt',
+    'computer-use-toggle-2.1.351-from-source.txt']
   const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
 
   /** [option] of the question [asked] answered on [capture], reviewed or plain: what came back and the rows stepped. */
