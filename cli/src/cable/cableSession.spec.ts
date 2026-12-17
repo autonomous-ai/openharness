@@ -15066,6 +15066,23 @@ describe('what the dial cannot do for an agent', () => {
     } finally { await session.stop() }
   })
 
+  // #5598 review: whether its agent is outside Harness was read once the words came back, so one that left the list
+  // while its source refused them was told the router's refusal. Decided before the words go, as voice's is.
+  it('a turn.send to an agent outside Harness that leaves the list meanwhile is not told as the router\'s refusal', async () => {
+    let listed = true
+    let refuse: (sent: SendOutcome) => void = () => {}
+    const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { refuse = resolve }))
+    const { session, port } = await greeted(caps({ sendTurn, hostOf: (id) => (listed ? HOSTS[id] : undefined) }))
+    try {
+      port.say({ t: 'turn.send', agentId: 'a1', text: 'hi' })
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+      listed = false
+      refuse({ ok: false, reason: 'a1 did not answer.' })
+      await settle()
+      expect(toasts(port)).toEqual([])
+    } finally { await session.stop() }
+  })
+
   it('focus without f sends no toast, does not call host.focus, and marks the agent seen', async () => {
     const host = caps()
     const { session, port } = await greeted(host)
