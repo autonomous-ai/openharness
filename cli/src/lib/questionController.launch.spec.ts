@@ -34,10 +34,18 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       onQuestion: vi.fn((_s: string, requestId: string) => { calls.push(['question', requestId]) }),
       onDialog: vi.fn((key: string, requestId: string, dialog: string) => { calls.push(['dialog', requestId, `${key}|${dialog}`]) }),
       onQuestionGone: vi.fn((key: string, requestId: string) => { calls.push(['gone', requestId, key]) }),
+      onRekey: vi.fn((from: string, to: string) => { calls.push(['rekey', from, to]) }),
     }
     const watcher = new QuestionWatcher(deps)
     const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-    return { watcher, row, state, reads, calls, deps, log, advance }
+    /** Its conversation binds, as a hook binds it: the core then attaches, which opens a window under the session. */
+    const bind = (sessionId = 's1', attach = true) => {
+      row.sessionId = sessionId
+      row.boundAt = Date.now()
+      if (attach) watcher.linger(sessionId, 'attach')
+    }
+    const ended = () => log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('launch read ended'))
+    return { watcher, row, state, reads, calls, deps, log, advance, bind, ended }
   }
 
   it.each<[AgentEngine, string, string]>([
@@ -140,5 +148,77 @@ describe('a pane read from its launch until it binds (#5650)', () => {
     expect(vi.getTimerCount()).toBe(0)
     expect(t.deps.onDialog).toHaveBeenCalledOnce()
     t.watcher.stopAll()
+  })
+
+  describe('the bind', () => {
+    const D = dialogRequestId('a1', 'trust')
+
+    it('a dialog drawn before the bind and still drawn after it rings once and closes once, under one request id', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 3)
+      t.bind()
+      await t.advance(POLL_MS * 4)
+      t.state.screen = NONE
+      await t.advance(POLL_MS * 4)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=3'])
+      const read = t.reads.length
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(read)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a read that misses once after the bind keeps the request id, and closes nothing', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      for (const screen of [CLAUDE_TRUST_PROMPT, NONE, CLAUDE_TRUST_PROMPT, CLAUDE_TRUST_PROMPT]) {
+        t.state.screen = screen
+        await t.advance(POLL_MS)
+      }
+      expect(t.calls.filter(([what]) => what === 'gone')).toEqual([])
+      expect(new Set(t.calls.filter(([what]) => what === 'dialog').map(([, id]) => id))).toEqual(new Set([D]))
+      t.watcher.stopAll()
+    })
+
+    it('with no dialog, nothing more is launch-read after it', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      await t.advance(3 * 60 * MINUTE)
+      // Two of the launch, then the attach's own window under the session.
+      expect(t.reads).toHaveLength(2 + 7)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=2'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it.each([['in its window', POLL_MS * 2, 2], ['in its back-off', 30_000, 7]])('a resume, read under its session id, ends at the bind %s with nothing moved', async (_when, at, launched) => {
+      const t = launching('claude', { sessionId: 's1' })
+      t.watcher.readLaunch(t.row)
+      await t.advance(at)
+      t.bind()
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(launched + 7)
+      expect(t.calls).toEqual([])
+      expect(t.ended()).toEqual([`[question] s1 launch read ended · bound · reads=${launched}`])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a due read whose row is bound, before its attach, hands over and reads nothing', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(30_000)
+      t.bind('s1', false)
+      await t.advance(3 * 60 * MINUTE)
+      expect(t.reads).toHaveLength(7)
+      expect(t.calls).toEqual([['rekey', 'a1', 's1']])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=7'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 })
