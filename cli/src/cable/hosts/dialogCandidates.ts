@@ -7,15 +7,13 @@ import { servesOthers } from '../../engines/kit/adoption.js'
 import { type AgentCommandOwnershipSnapshot, agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { engineProcessMatch } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { parentChain } from './scannedApp.js'
+import { parentChain, type ProcessName } from './scannedApp.js'
 
 export interface DialogCandidate {
   pid: number
   /** Its start: with the pid, the process itself, so a reused pid is another one. */
   generation: string
   engine: 'claude' | 'codex'
-  /** It and every engine process below it: one terminal's, any of which a listed agent may hold. */
-  group: readonly number[]
 }
 
 const codexServers = 'open' in adoption.owners ? adoption.owners.open.servers : null
@@ -30,10 +28,25 @@ function engineOf(row: RunningProcess, ownership: AgentCommandOwnershipSnapshot)
 }
 
 /**
- * The outermost engine process of each terminal that no listed agent holds. Codex from npm is a `node` launcher with
- * its native binary below it, and an engine a turn starts runs below the one that started it: one candidate each, with
- * the engine processes below it as its group, so a listed one among them keeps the whole terminal unread. An engine
- * under a listed process (Codex's daemon running a listed TUI's turn) is that agent's, and no candidate either.
+ * Whether a listed agent holds a process, over one read of the process table: a listed process is it, one of its parents,
+ * or below it, whatever its program. Codex from npm runs its native child below its `node` launcher, an engine a turn
+ * starts runs below the one that started it, Codex 0.167+'s daemon runs below the first TUI until that TUI exits, and a
+ * hook may name a shell. A listed process the table does not hold holds nothing yet: the next table may.
+ */
+export function listedHold(
+  table: ReadonlyMap<number, Pick<ProcessName, 'pid' | 'ppid'>>, listed: ReadonlySet<number>,
+): (pid: number) => boolean {
+  // Each listed process and its parents: each has a listed one at or below it.
+  const holding = new Set<number>()
+  for (const pid of listed) for (const parent of parentChain(pid, table)) holding.add(parent.pid)
+  return (pid) => holding.has(pid) || parentChain(pid, table).some((parent) => listed.has(parent.pid))
+}
+
+/**
+ * The outermost engine process of each terminal that no listed agent holds (listedHold). Codex from npm is a `node`
+ * launcher with its native binary below it, and an engine a turn starts runs below the one that started it: one
+ * candidate each, the outermost, so a listed one among them keeps the whole terminal unread. An engine under a listed
+ * process (Codex's daemon running a listed TUI's turn) is that agent's, and no candidate either.
  */
 export function dialogCandidates(rows: readonly RunningProcess[], listed: ReadonlySet<number>,
   ownership = agentCommandOwnershipSnapshot()): DialogCandidate[] {
@@ -43,20 +56,10 @@ export function dialogCandidates(rows: readonly RunningProcess[], listed: Readon
     const engine = row.generation !== undefined ? engineOf(row, ownership) : null
     if (engine) engines.set(row.pid, engine)
   }
-  const groups = new Map<number, number[]>()
-  const outer: RunningProcess[] = []
-  for (const row of rows) {
-    if (!engines.has(row.pid)) continue
-    const top = parentChain(row.pid, byPid).findLast((parent) => engines.has(parent.pid))!
-    if (top.pid === row.pid) outer.push(row)
-    if (!groups.has(top.pid)) groups.set(top.pid, [])
-    groups.get(top.pid)!.push(row.pid)
-  }
-  return outer.flatMap((row): DialogCandidate[] => {
-    const group = groups.get(row.pid)!
-    const held = group.some((pid) => listed.has(pid))
-      || parentChain(row.pid, byPid).some((parent) => listed.has(parent.pid))
-    if (held) return []
-    return [{ pid: row.pid, generation: row.generation!, engine: engines.get(row.pid)!, group }]
+  const held = listedHold(byPid, listed)
+  return rows.flatMap((row): DialogCandidate[] => {
+    const engine = engines.get(row.pid)
+    if (!engine || held(row.pid) || parentChain(row.pid, byPid).slice(1).some((parent) => engines.has(parent.pid))) return []
+    return [{ pid: row.pid, generation: row.generation!, engine }]
   })
 }

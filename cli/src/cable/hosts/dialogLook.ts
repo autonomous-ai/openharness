@@ -12,7 +12,7 @@ import { commandOf } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { dialogLine, isPersonDialog } from '../dialogLines.js'
 import type { Pane } from './adapter.js'
-import { type DialogCandidate, dialogCandidates } from './dialogCandidates.js'
+import { type DialogCandidate, dialogCandidates, listedHold } from './dialogCandidates.js'
 import { UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId } from './observed.js'
 import { parentChain, type ProcessName, readMadeBy } from './scannedApp.js'
@@ -92,8 +92,6 @@ interface ProcessRecord extends BaseRecord {
   readonly of: 'process'
   readonly pid: number
   readonly generation: string
-  /** Its group and its parents: one of them listed makes it a listed agent's (dialogCandidates). */
-  readonly held: readonly number[]
   /** Its terminal's host and what that host's listing is asked with, once found. */
   terminal?: { host: DialogHostId; found: DialogFound }
   /** Its pane as its host's last listing named it: what a tap on its row focuses. */
@@ -117,6 +115,8 @@ export class DialogLook implements HostSource {
   /** In the order they came: the first is the oldest, dropped past RECORDS_MAX. */
   private readonly records = new Map<string, DialogRecord>()
   private running: Promise<void> | undefined
+  /** Each process's parent in the last look's list, its pids alone: what a recheck finds a listed process below. */
+  private parents: ReadonlyMap<number, Pick<ProcessName, 'pid' | 'ppid'>> = new Map()
   /** Moved by clear(): a look whose process list came after it makes no records of the dial that went. */
   private epoch = 0
 
@@ -133,14 +133,14 @@ export class DialogLook implements HostSource {
     return this.running
   }
 
-  /** A list changed: what a hook or the scan lists now, and the herdr agents herdr names or no longer lists, are
-   *  dropped with their rows at once, not at the next look. Every hook rechecks, so each list is asked only for a record
-   *  that needs it. */
+  /** A list changed: what a hook or the scan lists now, by the last look's list (listedHold), and the herdr agents herdr
+   *  names or no longer lists, are dropped with their rows at once, not at the next look. Every hook rechecks, so each
+   *  list is asked only for a record that needs it. */
   recheck(): void {
-    let listed: ReadonlySet<number> | undefined
+    let held: ((pid: number) => boolean) | undefined
     let herdr: ReadonlyMap<string, HerdrCandidate> | undefined
     for (const r of this.records.values()) {
-      if (r.of === 'process' ? r.held.some((pid) => (listed ??= this.deps.listed()).has(pid))
+      if (r.of === 'process' ? (held ??= listedHold(this.parents, this.deps.listed()))(r.pid)
         : !(herdr ??= this.herdrCandidates()).has(r.agentId)) this.drop(r, 'listed')
     }
   }
@@ -150,6 +150,7 @@ export class DialogLook implements HostSource {
   clear(): void {
     this.epoch++
     this.running = undefined
+    this.parents = new Map()
     for (const r of this.records.values()) this.closeRow(r, 'dial')
     this.records.clear()
   }
@@ -197,7 +198,8 @@ export class DialogLook implements HostSource {
     // macOS cuts `comm` to 16 bytes: the whole path names kitty's and WezTerm's apps (Review Focus 2).
     const names: ProcessName[] = rows.map((row) => ({ pid: row.pid, ppid: row.ppid, executable: commandOf(row) }))
     const table = new Map(names.map((row) => [row.pid, row]))
-    this.update(rows, table, look.start)
+    this.parents = new Map(rows.map(({ pid, ppid }) => [pid, { pid, ppid }]))
+    this.update(rows, look.start)
     const due = [...this.records.values()].filter((r) => !r.never && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
     await this.findTerminals(due, names, table, look)
@@ -219,7 +221,7 @@ export class DialogLook implements HostSource {
 
   /** Records of processes gone, now listed or no longer herdr's to give, dropped with their rows; one made for each
    *  candidate new, due at once. */
-  private update(rows: readonly RunningProcess[], table: ReadonlyMap<number, ProcessName>, start: number): void {
+  private update(rows: readonly RunningProcess[], start: number): void {
     const live = new Set(rows.map((row) => `${row.pid}:${row.generation}`))
     const candidates = new Map(dialogCandidates(rows, this.deps.listed()).map((c) => [processAgentId(c), c]))
     const herdr = this.herdrCandidates()
@@ -232,9 +234,7 @@ export class DialogLook implements HostSource {
     const fresh = () => ({ dueAt: start, quiet: 0, misses: 0, shown: 0, said: new Set<string>() })
     for (const [agentId, c] of candidates) {
       if (this.records.has(agentId)) continue
-      const parents = parentChain(c.pid, table).slice(1).map((p) => p.pid)
-      this.add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation,
-        held: [...c.group, ...parents], ...fresh() })
+      this.add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation, ...fresh() })
     }
     for (const agent of herdr.values()) {
       if (!this.records.has(agent.agentId)) this.add({ of: 'herdr', agentId: agent.agentId, engine: agent.engine, pane: agent.pane, ...fresh() })

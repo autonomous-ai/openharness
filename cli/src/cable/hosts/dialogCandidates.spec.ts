@@ -45,18 +45,18 @@ describe('dialogCandidates', () => {
       linux(200, 12, 'node', 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'),
     ]
     expect(candidates(rows)).toEqual([
-      { pid: 100, generation: rows[3].generation, engine: 'claude', group: [100] },
-      { pid: 200, generation: rows[4].generation, engine: 'claude', group: [200] },
+      { pid: 100, generation: rows[3].generation, engine: 'claude' },
+      { pid: 200, generation: rows[4].generation, engine: 'claude' },
     ])
   })
 
-  it('Codex from npm is one candidate: its launcher, its native child in its group', () => {
+  it('Codex from npm is one candidate: its launcher, with its native child below it', () => {
     const rows = [...PANE, mac(300, 12, NODE, `node ${CODEX_JS}`), mac(301, 300, CODEX_NATIVE)]
-    expect(candidates(rows)).toEqual([{ pid: 300, generation: rows[3].generation, engine: 'codex', group: [300, 301] }])
+    expect(candidates(rows)).toEqual([{ pid: 300, generation: rows[3].generation, engine: 'codex' }])
     // Linux, where comm keeps 15 bytes of the native binary's name.
     const linuxRows = [linux(400, 1, 'node', `node ${CODEX_JS}`),
       linux(401, 400, 'codex-x86_64-unknown-linux-musl', '/usr/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex-x86_64-unknown-linux-musl')]
-    expect(candidates(linuxRows)).toEqual([{ pid: 400, generation: linuxRows[0].generation, engine: 'codex', group: [400, 401] }])
+    expect(candidates(linuxRows)).toEqual([{ pid: 400, generation: linuxRows[0].generation, engine: 'codex' }])
   })
 
   it('a Codex server (app-server, mcp-server) is no candidate', () => {
@@ -68,7 +68,7 @@ describe('dialogCandidates', () => {
     ])).toEqual([])
   })
 
-  it('a listed group is no candidate: by its own pid, by its native child\'s, or an engine started under a listed one', () => {
+  it('a listed engine holds its terminal: by its own pid, by its native child\'s, or an engine started under a listed one', () => {
     expect(candidates([...PANE, mac(100, 12, CLAUDE_NATIVE)], [100])).toEqual([])
     const npmCodex = [...PANE, mac(300, 12, NODE, `node ${CODEX_JS}`), mac(301, 300, CODEX_NATIVE)]
     expect(candidates(npmCodex, [301])).toEqual([])
@@ -77,13 +77,13 @@ describe('dialogCandidates', () => {
     // either is listed.
     const nested = [...PANE, mac(600, 12, '/opt/homebrew/bin/codex', 'codex'), mac(601, 600, '/bin/bash', '/bin/bash'),
       mac(602, 601, CLAUDE_NATIVE)]
-    expect(candidates(nested)).toEqual([{ pid: 600, generation: nested[3].generation, engine: 'codex', group: [600, 602] }])
+    expect(candidates(nested)).toEqual([{ pid: 600, generation: nested[3].generation, engine: 'codex' }])
     expect(candidates(nested, [600])).toEqual([])
     expect(candidates(nested, [602])).toEqual([])
     // Codex's daemon runs the turn of a TUI its hooks list: an engine its turn started is under a listed process.
     const served = [...PANE, mac(700, 12, '/opt/homebrew/bin/codex', 'codex app-server --managed-daemon'),
       mac(701, 700, '/bin/zsh', '/bin/zsh'), mac(702, 701, CLAUDE_NATIVE)]
-    expect(candidates(served)).toEqual([{ pid: 702, generation: served[5].generation, engine: 'claude', group: [702] }])
+    expect(candidates(served)).toEqual([{ pid: 702, generation: served[5].generation, engine: 'claude' }])
     expect(candidates(served, [700])).toEqual([])
   })
 
