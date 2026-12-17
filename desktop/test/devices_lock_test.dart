@@ -47,10 +47,13 @@ class FakePoster implements DevicesLockPoster {
   final held = <Completer<String>>[];
   bool hold = false;
 
+  /// What each post that is not held says became of it.
+  String answer = 'posted';
+
   @override
   Future<String> post(bool locked) {
     posted.add(locked);
-    if (!hold) return Future.value('posted');
+    if (!hold) return Future.value(answer);
     final end = Completer<String>();
     held.add(end);
     return end.future;
@@ -188,6 +191,89 @@ void main() {
       poster.held.last.complete('no listener');
       await tester.pump();
       expect(poster.posted, [false, true], reason: 'nothing changed since');
+    },
+  );
+
+  testWidgets('a post that failed is tried once more, 2 s later', (
+    tester,
+  ) async {
+    final lock = FakeSessionLock(true);
+    final poster = FakePoster()..answer = 'failed';
+    await mount(tester, lock, poster);
+    expect(poster.posted, [true]);
+
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(poster.posted, [true]);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(poster.posted, [true, true]);
+
+    await tester.pump(const Duration(seconds: 10));
+    expect(poster.posted, [true, true], reason: 'once');
+  });
+
+  testWidgets(
+    'a listener busy or broken is tried once more; a refusal or none is not',
+    (tester) async {
+      final lock = FakeSessionLock(false);
+      final poster = FakePoster();
+      await mount(tester, lock, poster);
+      for (final (answer, again) in [
+        ('refused 429', true),
+        ('refused 500', true),
+        ('refused 503', true),
+        ('no listener', false),
+        ('unproven', false),
+        ('refused 400', false),
+        ('refused 404', false),
+        ('refused 405', false),
+        ('refused 413', false),
+      ]) {
+        poster
+          ..answer = answer
+          ..posted.clear();
+        lock.now! ? lock.unlock() : lock.lock();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(poster.posted, hasLength(again ? 2 : 1), reason: answer);
+      }
+    },
+  );
+
+  testWidgets('a change while the retry waits is posted, and not the retry', (
+    tester,
+  ) async {
+    final lock = FakeSessionLock(true);
+    final poster = FakePoster()..answer = 'failed';
+    await mount(tester, lock, poster);
+    expect(poster.posted, [true]);
+
+    await tester.pump(const Duration(seconds: 1));
+    poster.answer = 'posted';
+    lock.unlock();
+    await tester.pump();
+    expect(poster.posted, [true, false]);
+
+    await tester.pump(const Duration(seconds: 5));
+    expect(poster.posted, [true, false], reason: 'the lock is not the state');
+  });
+
+  testWidgets(
+    'a change that waited for a failed post goes instead of a retry',
+    (tester) async {
+      final lock = FakeSessionLock(true);
+      final poster = FakePoster()..hold = true;
+      await mount(tester, lock, poster);
+      lock.unlock();
+      await tester.pump();
+      expect(poster.posted, [true]);
+
+      poster.held.single.complete('failed');
+      await tester.pump();
+      expect(poster.posted, [true, false]);
+
+      poster.held.last.complete('posted');
+      await tester.pump(const Duration(seconds: 5));
+      expect(poster.posted, [true, false]);
     },
   );
 
