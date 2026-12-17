@@ -990,7 +990,7 @@ class _AgentHomeState extends State<AgentHome>
       // which is the phone exactly as it was.
       final groups = deskGroups(widget.notifier, entries);
       // The agent ON SCREEN while the pager is staying up — it may have been swiped to from the one
-      // the pager opened on — and the tab the phone is in is that agent's. The agent held onto may be
+      // the pager opened on — and the group is that agent's. The agent held onto may be
       // in a different tab than the one the target named: a tab closed on another computer moves
       // what is on screen into another tab, or out of them all.
       final showing = _showing;

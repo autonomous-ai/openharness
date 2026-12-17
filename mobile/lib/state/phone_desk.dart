@@ -152,16 +152,16 @@ class PhoneDesk {
     onPicked?.call(tabId);
   }
 
-  /// A tab was picked by hand. The screen answers by opening an agent of that
-  /// tab; nothing else here moves.
+  /// A tab picked by hand — Find's chip, or All. Find redraws on the notice;
+  /// the agent on screen stays where it is.
   void select(String? tabId) {
     if (_activeTabId == tabId) return;
     _pick(tabId);
     onChanged();
   }
 
-  /// The screen worked out which tab it is showing. Silent: this is called from
-  /// a build, and it is a record of what is already drawn, not a change to draw.
+  /// The pick moved without a notice: Home following an agent opened outside
+  /// it, from a build, or a profile change whose caller notifies.
   void note(String? tabId) => _pick(tabId);
 
   /// The pick the previous run kept, read back at launch. Taken only while
@@ -430,8 +430,8 @@ class PhoneDesk {
   /// agents keep running and stay under All and in search. Stopping one is the
   /// harness's own Stop, which says what it ends.
   ///
-  /// The phone was in it: from here it is in no tab, and the agent on screen
-  /// decides again which one it is in (`activeDeskGroup`).
+  /// The pick was it: from here the pick is All, which an agent opened then
+  /// does not move.
   void closeTab(String tabId) {
     if (!_state.enabled) return;
     if (!_state.synced.any((t) => t.id == tabId)) return;
