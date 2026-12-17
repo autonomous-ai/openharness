@@ -533,24 +533,45 @@ describe("a window's share of this computer's backend link", () => {
     expect(passed(9, () => sink.sendFrame(error()))).toBe(9)
   })
 
-  it("an upload's progress passes once for each chunk the app sent, whatever the owner spent", async () => {
+  const progress = { type: 'terminal_chunked_upload_progress', payload: { streamId: STREAM, bytesWritten: 1, totalBytes: 2 } }
+
+  it("a real upload's progress all passes, at the fastest the phone sends it", async () => {
     const { sink, session } = await opened('c1')
     told.length = 0
     expect(passed(600, () => sink.sendFrame(error()))).toBe(9)
-    // A 20 MiB file, the most the owner's daemon takes, is 80 chunks of 256 KiB, each acknowledged by one progress; the
-    // phone sends the next ones only as they come (mobile terminal_binary.dart `terminalUploadWindowBytes`), so a
-    // progress dropped would stop its upload.
-    const progress = { type: 'terminal_chunked_upload_progress', payload: { streamId: STREAM, bytesWritten: 1, totalBytes: 2 } }
-    for (let chunk = 0; chunk < 80; chunk++) {
-      await windows.binary('c1', clear(chunk % 2 ? TerminalBinaryKind.pasteFile : TerminalBinaryKind.imagePaste, 'chunk'))
+    // A 20 MiB file, the most the owner's daemon takes, is 80 chunks of 256 KiB, each acknowledged by one progress. The
+    // phone keeps 4 chunks out ahead of them and sends the next as each comes (mobile terminal_binary.dart
+    // `terminalUploadWindowBytes`), so a progress dropped would stop its upload: here all in one second.
+    const chunk = (index: number) => windows.binary('c1', clear(index % 2 ? TerminalBinaryKind.pasteFile : TerminalBinaryKind.imagePaste, 'chunk'))
+    for (let index = 0; index < 4; index++) await chunk(index)
+    for (let index = 4; index < 84; index++) {
       expect(sink.sendFrame(progress)).toBe(true)
+      if (index < 80) await chunk(index)
     }
-    // A keystroke or a paste asks for none: one more is the owner's own, past its budget.
+    // A keystroke or a paste asks for none: one more is the owner's own.
     await windows.binary('c1', clear(TerminalBinaryKind.input, 'k'))
     await windows.binary('c1', clear(TerminalBinaryKind.paste, 'p'))
     expect(sink.sendFrame(progress)).toBe(false)
     expect(session.sendBinary).toHaveBeenCalledTimes(82)
     expect(told.filter(([, type]) => type === 'terminal_chunked_upload_progress')).toHaveLength(80)
+  })
+
+  it("an owner's flood of upload progress passes at most 80 a second, its bytes counted in the link's progress budget", async () => {
+    const { sink } = await opened('c1')
+    measured.length = 0
+    // Chunks the app sent that the owner never acknowledged, from uploads given up one after another (#5592 security
+    // recheck): the owner may spend them at once.
+    for (let index = 0; index < 400; index++) await windows.binary('c1', clear(TerminalBinaryKind.pasteFile, 'chunk'))
+    expect(passed(400, () => sink.sendFrame(progress))).toBe(80)
+    vi.setSystemTime(999)
+    expect(sink.sendFrame(progress)).toBe(false)
+    vi.setSystemTime(1_000)
+    expect(passed(400, () => sink.sendFrame(progress))).toBe(80)
+    // The link counts progress in a budget of its own, 64 MiB a minute: 1 MiB a window's minute. Padded, two pass.
+    vi.setSystemTime(60_000)
+    const large = { ...progress, payload: { ...progress.payload, text: 'x'.repeat(256 * 1024) } }
+    expect(passed(10, () => sink.sendFrame(large))).toBe(2)
+    expect(measured).toEqual(['remote_window_capped progress', 'remote_window_capped progress'])
   })
 })
 
@@ -629,7 +650,11 @@ describe("sixteen hostile windows against the link's own budgets", () => {
       },
       measure: () => {},
     })
-    for (let index = 0; index < 16; index++) await hostile.open(`c${index}`, open(`r${index}`), owner)
+    for (let index = 0; index < 16; index++) {
+      await hostile.open(`c${index}`, open(`r${index}`), owner)
+      // Chunks the app sent, each of which the owner may answer with a progress, as large as it likes.
+      for (let chunk = 0; chunk < 8; chunk++) await hostile.binary(`c${index}`, clear(TerminalBinaryKind.pasteFile, 'chunk'))
+    }
 
     const json = [...relay.TERMINAL_UP_TYPES].map((type) => ({ type, payload: padded(size) }))
     json.push({ type: 'terminal_sync', payload: padded(size) }, { type: 'terminal_made_up', payload: padded(size) },
@@ -657,8 +682,9 @@ describe("sixteen hostile windows against the link's own budgets", () => {
     vi.setSystemTime(60_000)
     for (const sink of sinks) flood(sink)
 
-    // The owners reached each kind of budget: output, keyframes, syncs and the other JSON frames'.
-    for (const budget of ['terminal_output', 'terminal_keyframe', 'terminal_sync', 'terminal_capabilities_result']) {
+    // The owners reached each kind of budget: output, keyframes, syncs, an upload's progress and the other JSON frames'.
+    for (const budget of ['terminal_output', 'terminal_keyframe', 'terminal_sync', 'terminal_capabilities_result',
+      'terminal_chunked_upload_progress']) {
       expect(spent.has(budget), budget).toBe(true)
     }
     for (const [budget, used] of spent) {
