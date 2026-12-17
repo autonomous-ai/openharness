@@ -21,7 +21,7 @@ const dialogLines = {
   'auto_mode': 'Stay in auto mode?',
   'renderer': 'Try fullscreen?',
   // Codex's own screens that wait on the person (#5623).
-  'daemon': "Restart Codex's server?",
+  'daemon': "Fix Codex's server?",
   'sandbox': 'Set up the sandbox?',
 };
 

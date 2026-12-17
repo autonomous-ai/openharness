@@ -116,7 +116,7 @@ screens and the screens already read, not every Codex source. *(Builder's call.)
 
 Two new `PersonDialog` kinds, each with a line that says what the person will do (checked against
 `docs/naming-system.md` by the reviewer):
-- `daemon`: `Restart Codex's server?`
+- `daemon`: `Fix Codex's server?`
 - `sandbox`: `Set up the sandbox?`
 
 Each is added where #5479's and #5638's kinds are: `PaneTakeover`, `PersonDialog`, `MessageHold`

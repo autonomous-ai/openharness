@@ -23,7 +23,7 @@ whole before any task. The issue thread (`gh issue view 5623 --comments`) holds 
 
 - **Kinds (rule A, the leader).** An approval the dial can answer stays `permission`; a screen Harness reads as a
   question stays one; a dialog kind only for what the dial can't answer, reusing `update`, `model`, `sign_in` when its
-  line reads true. Exactly 2 new kinds: `daemon` with the line `Restart Codex's server?`, `sandbox` with
+  line reads true. Exactly 2 new kinds: `daemon` with the line `Fix Codex's server?`, `sandbox` with
   `Set up the sandbox?`. MCP tool approval and elicitation stay questions.
 - **Measures:** `dial_needs_dialog_daemon`, `dial_needs_dialog_sandbox`, counted when a dial row rings, the kind alone.
 - **Not waits:** setup imports, resume picker, cwd prompt, unarchive prompt, `resume_permissions.rs`, and the 8 sources
@@ -81,10 +81,10 @@ whole before any task. The issue thread (`gh issue view 5623 --comments`) holds 
    #5638's shape; see Open question 3). The update reader is widened to it too, so its cut title still reads.
 7. **The dial e2e's directive** is `!ratelimit` (Codex) in `cli/e2e/harness/fakeEngine.mjs`, drawing
    `rate-limit-nudge-0.178.0-80x24.txt` after the turn's end.
-8. **`Restart Codex's server?` in TypeScript** is written `daemon: "Restart Codex's server?"`; the Desktop parity test's
-   regex is widened to read a double-quoted value. Dart writes it `"Restart Codex's server?"`.
+8. **`Fix Codex's server?` in TypeScript** is written `daemon: "Fix Codex's server?"`; the Desktop parity test's
+   regex is widened to read a double-quoted value. Dart writes it `"Fix Codex's server?"`.
 9. **Hold texts** (`messageHoldText`), drafted in the #5479 pattern (Open question 1):
-   `daemon_open`: `${name} is asking whether to restart its background server. Answer it in its terminal, then send the message again.`
+   `daemon_open`: `${name} is waiting on its background server. Answer it in its terminal, then send the message again.`
    `sandbox_open`: `${name} is asking whether to set up its sandbox. Answer it in its terminal, then send the message again.`
 10. **Ledger `since`:** the closed entries keep `'0.174.0'`; the 8 new screens take `'0.178.0'`, the first snapshot that
     lists them.
@@ -276,10 +276,10 @@ rust-v0.178.0 https://github.com/openai/codex` into your scratch folder, sparse 
 - Produces: `PaneTakeover` and `PersonDialog` gain `'daemon' | 'sandbox'`; `MessageHold` gains `'daemon_open' |
   'sandbox_open'`; kit `HOLDS` maps `daemon → daemon_open`, `sandbox → sandbox_open`; `PERSON_DIALOGS`,
   the worker's `HOLDS` and `DIALOGS`, `DIAL_NEEDS_DIALOG_KINDS` (CLI and backend copy, byte-identical) gain them;
-  `DIALOG_LINES.daemon = "Restart Codex's server?"`, `DIALOG_LINES.sandbox = 'Set up the sandbox?'`.
+  `DIALOG_LINES.daemon = "Fix Codex's server?"`, `DIALOG_LINES.sandbox = 'Set up the sandbox?'`.
 
 - [ ] **Step 1: Write the failing tests**
-  - `dialogLines.spec.ts`: the exact table gains `daemon: "Restart Codex's server?"`, `sandbox: 'Set up the sandbox?'`
+  - `dialogLines.spec.ts`: the exact table gains `daemon: "Fix Codex's server?"`, `sandbox: 'Set up the sandbox?'`
     (test name adds `#5623`).
   - `dialUsageContract.spec.ts`: the dialog-ring names gain `dial_needs_dialog_daemon`, `dial_needs_dialog_sandbox`;
     `toHaveLength(7)` (16 after #5638).
@@ -292,7 +292,7 @@ rust-v0.178.0 https://github.com/openai/codex` into your scratch folder, sparse 
     `${k}_open` })` is true and `assembleScreen('codex', '', pane, null, k)` matches `{ dialog: k, messageHold: `${k}_open` }`.
   - `desktop/test/pending_question_test.dart`: the parity regex reads `(\w+): (?:'([^']*)'|"([^"]*)")`; the count
     `hasLength(7)` (16 after #5638); `shape({'requestId': 'd_1', 'questions': [], 'dialog': 'daemon'}).line` is
-    `"Restart Codex's server?"`.
+    `"Fix Codex's server?"`.
 - [ ] **Step 2: Run them to see them fail**
   `cd cli && npx vitest run src/cable/dialogLines.spec.ts src/lib/dialUsageContract.spec.ts src/lib/messageHold.spec.ts src/cable/paneDelivery.spec.ts src/engines/worker/screenRequests.spec.ts`;
   `cd backend && npx vitest run src/routes/productUsage.test.ts`; `cd desktop && env -u TMUX flutter test test/pending_question_test.dart`.

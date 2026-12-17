@@ -402,11 +402,11 @@ A harness waiting on a question or a permission is shown as `needs the person` (
 `needsPerson: true`). One waiting on a dialog its engine draws for the person (Claude Code's account, a folder's trust,
 a sign-in, Codex's update prompt or its model prompt, which also covers its required model switch and its rate-limit
 nudge; Claude Code's bypass-mode warning, API key, organization settings, a held message from another session, an MCP
-server's input, a costly resume, usage credits, auto mode's can't-check prompt or fullscreen offer; Codex's server
-restart prompt or its Windows sandbox setup) is shown as `needs you · <line>`, in Harness's own line (`Choose a Claude
-account`, `Trust this folder?`, `Sign in`, `Update Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API key?`,
-`Approve org settings?`, `Deliver a held message?`, `Answer an MCP server`, `Resume this conversation?`, `Use usage
-credits?`, `Stay in auto mode?`, `Try fullscreen?`, `Restart Codex's server?`, `Set up the sandbox?`), never the
+server's input, a costly resume, usage credits, auto mode's can't-check prompt or fullscreen offer; Codex's background
+server's screens or its Windows sandbox setup) is shown as `needs you · <line>`, in Harness's own line (`Choose a
+Claude account`, `Trust this folder?`, `Sign in`, `Update Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API
+key?`, `Approve org settings?`, `Deliver a held message?`, `Answer an MCP server`, `Resume this conversation?`, `Use
+usage credits?`, `Stay in auto mode?`, `Try fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`), never the
 dialog's words; JSON adds `needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own first,
 and lists each in `show`'s state; the rest keep their list's state.
 An agent Harness cannot follow until the person acts is shown as `held`, with what to do

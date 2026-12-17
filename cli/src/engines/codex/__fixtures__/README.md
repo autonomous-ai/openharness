@@ -29,7 +29,7 @@ reads as a permission by its decline row, so a cut title still reads.
 | Model migration, required (same) | `model` | `Switch model?` | `model-migration-required-*` | launch (gap) |
 | Rate-limit nudge (`chatwidget/rate_limits.rs`) | `model` | `Switch model?` | `rate-limit-nudge-*` | after a turn |
 | Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
-| Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Restart Codex's server?` | `daemon-mismatch-*` | launch (gap) |
+| Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Fix Codex's server?` | `daemon-mismatch-*` | launch (gap) |
 | Windows sandbox, setup and fallback | `sandbox` | `Set up the sandbox?` | `windows-sandbox-*` | launch (gap) |
 
 - Sign-in is drawn on 0.178.0 with the heading `Choose how you want to use Codex.`; the paid-plan heading is not.

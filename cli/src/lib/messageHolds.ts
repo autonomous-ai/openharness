@@ -93,10 +93,9 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
       return `${name} is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.`
     case 'renderer_open':
       return `${name} is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.`
-    // Codex's own screens that wait on the person (#5623): its server restart prompt, its Windows sandbox setup.
+    // Codex's own screens that wait on the person (#5623): its background server's screens, its Windows sandbox setup.
     case 'daemon_open':
-      return `${name} is asking whether to restart its background server. `
-        + 'Answer it in its terminal, then send the message again.'
+      return `${name} is waiting on its background server. Answer it in its terminal, then send the message again.`
     case 'sandbox_open':
       return `${name} is asking whether to set up its sandbox. Answer it in its terminal, then send the message again.`
     case 'popup_open':
