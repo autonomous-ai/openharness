@@ -68,6 +68,8 @@ import '../widgets/engine_identity.dart' show allEngines, engineIdentity;
 import 'dial_status.dart';
 import 'kept_screens.dart';
 import 'retarget_refusal.dart';
+import 'shared_agents.dart';
+import '../sharing/shared_window.dart';
 import 'pane_layout_store.dart';
 import 'session_preview.dart';
 import 'terminal_pane.dart';
@@ -524,6 +526,9 @@ class AppNotifier extends ChangeNotifier {
   final Duration turnActivityTimeout;
   @visibleForTesting
   final WsConn Function(String machineId)? connectionForTest;
+
+  /// Stands in for [_dialShared] in a test: the connections another account's harness rides on.
+  final SharedWindowDial? _sharedWindowDialForTest;
   final Map<String, Timer> _turnActivityWatchdogs = {};
 
   /// What each agent was last asked and answered, as search matches it — the
@@ -651,6 +656,8 @@ class AppNotifier extends ChangeNotifier {
     _sharedMachines = const [];
     _sharedStates.clear();
     _sharesFailing = false;
+    // And every window carrying one: its connection is this account's.
+    unawaited(_sharedAgents.closeAll());
     return ++_authRevision;
   }
 
@@ -1386,6 +1393,7 @@ class AppNotifier extends ChangeNotifier {
     KeptScreenStore? keptScreenStore,
     GroupSync? groupSync,
     this.turnActivityTimeout = const Duration(seconds: 12),
+    this._sharedWindowDialForTest,
   }) : _paneLayout = paneLayoutStore,
        // On the machine cache's terms, below: a real app keeps screens (in memory), a test only
        // when it hands over a store of its own.
@@ -3213,6 +3221,7 @@ class AppNotifier extends ChangeNotifier {
         ..terminalNoTakeoverAvailable = true;
     }
     _sharedMachines = List.unmodifiable(shared);
+    _syncSharedPanes();
   }
 
   /// [cache] written out with this run's machines, and the launch record for the machine the next
@@ -9828,6 +9837,9 @@ class AppNotifier extends ChangeNotifier {
       _startOfflineRetry(machine);
     } else {
       _stopOfflineRetry(machineId);
+      // A window to another account's harness that none of the account's computers could carry
+      // may be carried now: the only time it looks again, besides the way back ([SharedWindow]).
+      _sharedAgents.computersChanged();
       // A socket waiting for this machine to come back need wait no longer ([_parkUntilOnline]).
       _pool?[machineId]?.wake('reported online');
       if (wasOnline == false) {
@@ -10181,6 +10193,10 @@ class AppNotifier extends ChangeNotifier {
   /// A person ([AttachIntent.person]) takes at once only a holder it can name, or one it watches,
   /// and no guest. A page taken by nobody named may be a guest's, so a person there asks first.
   Future<void> _openPaneFor(TerminalPane pane, AttachIntent intent) async {
+    if (isSharedMachine(pane.machineId) || pane.session?.guest == true) {
+      await _openSharedPaneFor(pane, intent);
+      return;
+    }
     final person = intent != AttachIntent.automatic;
     final terminal = pane.session;
     if (terminal == null) {
@@ -10274,6 +10290,12 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     AttachIntent intent,
   ) {
+    // Another account's agent: an arrival, and the app, only watch, as the Desktop's shared pane
+    // (`takeover: false`). Only a person's take takes ([_openSharedPaneFor]).
+    if (terminal.guest) {
+      terminal.takeover = intent == AttachIntent.takeControl;
+      return;
+    }
     switch (intent) {
       case AttachIntent.automatic:
         terminal.takeover = false;
@@ -10307,6 +10329,8 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// Not for a machine waiting on its link: that one comes back with a password, not a redial.
   void _redialNow(String machineId) {
+    // Not another account's machine: it is never dialled ([_conn]).
+    if (isSharedMachine(machineId)) return;
     if (machineStates[machineId]?.needsLink == true) return;
     _pool?[machineId]?.reconnectNow();
   }
@@ -10430,7 +10454,7 @@ class AppNotifier extends ChangeNotifier {
         .firstOrNull;
     if (target == null || _disposed) return;
     final targetPanes = target.panes;
-    final machine = machineStates[machineId];
+    final machine = stateOf(machineId);
     if (machine == null) return;
 
     Agent? agent;
@@ -10476,7 +10500,10 @@ class AppNotifier extends ChangeNotifier {
         TerminalPane(id: _nextPaneId++, machineId: machineId, agentId: agentId);
     final firstAgent = targetPanes.every((pane) => pane.agentId == null);
     targetPanes.insert(insertion.clamp(0, targetPanes.length), pane);
-    if (firstAgent && target.name == Swarm.defaultName) {
+    // Never another account's harness: the tab's name is kept in this phone's state file (#5592).
+    if (firstAgent &&
+        target.name == Swarm.defaultName &&
+        !isSharedMachine(machineId)) {
       final name = agent.name.trim();
       if (name.isNotEmpty) {
         target.name = name.length > 80 ? name.substring(0, 80) : name;
@@ -10494,7 +10521,9 @@ class AppNotifier extends ChangeNotifier {
     machine.activeAgentId = agentId;
     _persistLayout();
 
-    if (machine.nodeOnline == false) {
+    // Another account's machine is up or not as the backend last said; its window asks the owner
+    // itself, and says when the owner is away ([_attachShared]).
+    if (machine.nodeOnline == false && !isSharedMachine(machineId)) {
       machine.pendingOfflineAgentId = agentId;
       _quickenMachineReads();
       _startOfflineRetry(machine);
@@ -10551,6 +10580,7 @@ class AppNotifier extends ChangeNotifier {
     if (_disposed || !allPanes.contains(pane) || pane.session != null) return;
     final wantedAgentId = pane.agentId;
     if (wantedAgentId == null) return;
+    if (isSharedMachine(pane.machineId)) return _attachShared(pane);
     if (kTypingTrace) typingEvent('switch: attaching a session to the pane');
     final machine = machineStates[pane.machineId];
     if (machine == null) return;
@@ -10666,22 +10696,329 @@ class AppNotifier extends ChangeNotifier {
   }) async {
     final terminal = pane.session;
     pane.session = null;
-    if (terminal == null) return;
-    terminal.removeListener(notifyListeners);
-    // The screen as the reader left it, for the next time this agent opens in this run — see
-    // [_keptScreens], and [_keptScreenStore] for one opened again after those three have moved on.
-    final agentId = pane.agentId;
-    if (keepScreen && agentId != null && terminal.hasRenderedFrame) {
-      final key = '${pane.machineId}/$agentId';
-      _keptScreens.remove(key);
-      _keptScreens[key] = terminal.terminal;
-      while (_keptScreens.length > _keptScreenLimit) {
-        _keptScreens.remove(_keptScreens.keys.first);
-      }
-      _keepScreen(key, terminal);
+    if (terminal != null) {
+      terminal.removeListener(notifyListeners);
+      if (keepScreen) _keepScreenOf(pane, terminal);
+      if (sendClose) await terminal.close();
+      terminal.dispose();
     }
-    if (sendClose) await terminal.close();
-    terminal.dispose();
+    // Another account's agent: its window goes with its terminal, once the close has left on it.
+    await _sharedAgents.close(pane);
+  }
+
+  /// [terminal]'s screen as the reader left it, for the next time [pane]'s agent opens in this run
+  /// — see [_keptScreens], and [_keptScreenStore] for one opened again after those three have
+  /// moved on. Another account's screen stays in [_keptScreens] only (#5592).
+  void _keepScreenOf(TerminalPane pane, TerminalSession terminal) {
+    final agentId = pane.agentId;
+    if (agentId == null || !terminal.hasRenderedFrame) return;
+    final key = '${pane.machineId}/$agentId';
+    _keptScreens.remove(key);
+    _keptScreens[key] = terminal.terminal;
+    while (_keptScreens.length > _keptScreenLimit) {
+      _keptScreens.remove(_keptScreens.keys.first);
+    }
+    if (!terminal.guest) _keepScreen(key, terminal);
+  }
+
+  // ── another account's agents (#5592) ────────────────────────────────────────────────────────────
+
+  /// The most windows to other accounts' agents the phone holds at once, each a connection of its
+  /// own to one of the account's computers: the pane shown longest ago gives its window up first,
+  /// and opens it again when shown. A shared agent is never warmed ([warmAgentPane]).
+  static const sharedWindowsMax = 4;
+
+  late final _sharedAgents = SharedAgents(
+    max: sharedWindowsMax,
+    letGo: (pane) => _detachSession(pane, sendClose: true),
+  );
+
+  /// Where [pane]'s window to another account's agent stands: null for the account's own agent,
+  /// and for a pane whose window was let go to make room, which opens it again when shown.
+  SharedWindowStatus? sharedWindowStatus(TerminalPane pane) =>
+      _sharedAgents.statusOf(pane);
+
+  /// Whether [pane]'s terminal on another account's agent may not be typed into: a read grant, a
+  /// computer that carries it read only, write the owner took back, or no window live yet.
+  bool sharedPaneReadOnly(TerminalPane pane) =>
+      _sharedAgents.of(pane)?.readOnly ?? true;
+
+  /// What [pane] says once its share ended: `Sharing ended` or `Access removed`.
+  String? sharedEndedText(TerminalPane pane) => _sharedAgents.endedTextOf(pane);
+
+  /// The Desktop's line for a shared pane whose owner is out of reach (`shared_harness_panel.dart`).
+  static const _sharedAwayLine = 'Waiting for the owner to reconnect.';
+
+  /// A connection of its own to one of the account's computers, for one shared pane: as the pool's
+  /// reach them ([_ensurePool]), outside the pool, and isolated ([WsConn.isolated]).
+  WsConn _dialShared(
+    String machineId, {
+    required FutureOr<void> Function(Map<String, dynamic> event) onEvent,
+    required void Function(ConnectionStatus status) onStatus,
+    required Future<void> Function(Uint8List localFrame) onBinary,
+  }) => WsConn(
+    wsBaseUrl: config.wsBaseUrl,
+    autonomousEnv: _autonomousEnv,
+    machineId: machineId,
+    accessTokenProvider: _socketToken,
+    clientBuild: kIsWeb || kUnderTest ? null : runningClientBuild,
+    relayCodecs: viewer.relayCodecs,
+    onAuthFailure: _signedOutAtRuntime,
+    onEvent: onEvent,
+    onStatus: onStatus,
+    isolated: true,
+  )..onBinaryFrame = onBinary;
+
+  /// The account's own computers that may carry another account's harness, in the machine list's
+  /// order: on, linked, none another account shares with this one and none a team computer.
+  List<String> _carryingComputers() => [
+    for (final machine in machines)
+      if (machineStates[machine.machineId] case final state?
+          when !machine.shared &&
+              machine.sessionKind != 'team' &&
+              state.nodeOnline == true &&
+              !state.needsLink)
+        machine.machineId,
+  ];
+
+  /// The grant [agentId] on another account's [machineId] is shared with this one under, as the
+  /// shares last said.
+  SharedHarness? _sharedGrant(String machineId, String? agentId) {
+    for (final grant in _sharedStates[machineId]?.machine.shares ?? const []) {
+      if (grant.agentId == agentId) return grant;
+    }
+    return null;
+  }
+
+  /// [_attachSession] for another account's agent, the Desktop native's way
+  /// (`desktop/lib/sharing/shared_harness_panel.dart`): never the owner's machine, but a window of
+  /// the pane's own through one of the account's computers, whose Share relay holds the observer
+  /// socket ([SharedWindow]). Its session is built once the window is live, read only as the window
+  /// then says ([_sharedWindowChanged]).
+  Future<void> _attachShared(TerminalPane pane) async {
+    final held = _sharedAgents.of(pane);
+    if (held != null) {
+      _sharedAgents.shown(pane);
+      if (held.status == SharedWindowStatus.live) {
+        await _openSharedSession(pane, held);
+      }
+      return;
+    }
+    final grant = _sharedGrant(pane.machineId, pane.agentId);
+    if (grant == null) return;
+    late final SharedWindow window;
+    window = SharedWindow(
+      ownerMachineId: pane.machineId,
+      grant: grant,
+      computers: _carryingComputers,
+      dial: _sharedWindowDialForTest ?? _dialShared,
+      onChanged: () => _sharedWindowChanged(pane, window),
+      onFrame: (type, payload) => pane.session?.handleFrame(type, payload),
+      onBinary: (frame) => _sharedBinary(pane, frame),
+      onShareChanged: () => _sharedShareChanged(pane, window),
+    );
+    await _sharedAgents.add(pane, window);
+  }
+
+  /// What [window]'s status does to [pane]'s terminal, as the Desktop's shared pane: live opens it,
+  /// read only if the window says so; anything else keeps its screen and says why.
+  void _sharedWindowChanged(TerminalPane pane, SharedWindow window) {
+    if (_disposed || !identical(_sharedAgents.of(pane), window)) return;
+    final terminal = pane.session;
+    switch (window.status) {
+      case SharedWindowStatus.live:
+        if (terminal == null) {
+          unawaited(_openSharedSession(pane, window));
+        } else if (terminal.readOnly != window.readOnly) {
+          // The owner took write back (`WRITE_REMOVED`), or a computer carries it otherwise than
+          // the last: a session for what it allows now.
+          _restartSharedSession(pane, window);
+        } else {
+          _reopenSharedPane(pane);
+        }
+      case SharedWindowStatus.ended:
+        terminal?.transportLost(window.endedText!);
+      case SharedWindowStatus.connecting ||
+          SharedWindowStatus.ownerAway ||
+          SharedWindowStatus.noComputer:
+        terminal?.transportLost(_sharedAwayLine);
+    }
+    notifyListeners();
+  }
+
+  /// [pane]'s session on its live [window]: watching, and typing only once a person takes and the
+  /// window says the grant may ([_armOpen]). Its screen is kept in memory only ([_keepScreenOf]).
+  Future<void> _openSharedSession(
+    TerminalPane pane,
+    SharedWindow window,
+  ) async {
+    final agentId = pane.agentId;
+    if (_disposed ||
+        agentId == null ||
+        pane.session != null ||
+        !allPanes.contains(pane)) {
+      return;
+    }
+    final key = '${pane.machineId}/$agentId';
+    final terminal = TerminalSession(
+      machineId: pane.machineId,
+      agentId: agentId,
+      agentName: window.grant.name,
+      engineId: window.grant.engine,
+      scrollMemory: _scrollMemoryFor(key),
+      readOnly: window.readOnly,
+      guest: true,
+      takeover: false,
+      send: window.sendFrame,
+      sendBinary: (frame) async {
+        final bytes = encodeTerminalLocal(frame);
+        return bytes != null && await window.sendBinary(bytes);
+      },
+      onOpenStalled: window.forceReconnect,
+      lastHeardFromMachine: () => window.lastHeardAt,
+      onLeaseLapsed: () => _reopenSharedPane(pane),
+    );
+    pane.session = terminal;
+    // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
+    if (_pausedAt != null) _pocketTerminal(pane);
+    final kept = _keptScreens.remove(key);
+    if (kept != null) terminal.seedScreen(kept);
+    terminal.addListener(notifyListeners);
+    notifyListeners();
+    await terminal.open(waitForViewportSize: true);
+  }
+
+  /// [pane]'s session again, as [window] now says it may type, on the same window: the stream the
+  /// last one held went with what changed.
+  void _restartSharedSession(TerminalPane pane, SharedWindow window) {
+    final old = pane.session;
+    pane.session = null;
+    if (old != null) {
+      old.removeListener(notifyListeners);
+      _keepScreenOf(pane, old);
+      old.dispose();
+    }
+    unawaited(_openSharedSession(pane, window));
+  }
+
+  /// [pane]'s stream opened again, politely, if it died on a live window: in front only, as every
+  /// other reopen nobody asked for ([_attachPendingPanes]).
+  void _reopenSharedPane(TerminalPane pane) {
+    final terminal = pane.session;
+    if (_pausedAt != null ||
+        terminal == null ||
+        _sharedAgents.of(pane)?.status != SharedWindowStatus.live) {
+      return;
+    }
+    _armOpen(terminal, pane.machineId, AttachIntent.automatic);
+    unawaited(terminal.reopen());
+  }
+
+  /// [_openPaneFor] for another account's agent: arriving opens again only a stream that died and
+  /// takes nothing; a person's take takes, on a window that may type, as the own agent's take does.
+  Future<void> _openSharedPaneFor(
+    TerminalPane pane,
+    AttachIntent intent,
+  ) async {
+    final terminal = pane.session;
+    final window = _sharedAgents.of(pane);
+    if (window == null) {
+      // Ended with its share gone from the shares: so it stays, until the share is back.
+      if (_sharedAgents.statusOf(pane) == SharedWindowStatus.ended &&
+          _sharedGrant(pane.machineId, pane.agentId) == null) {
+        return;
+      }
+      // Its window let go to make room, closed by a sign-out its pane outlived, or its share back:
+      // from the start.
+      await _restartSharedPane(pane);
+      return;
+    }
+    if (terminal == null) {
+      await _attachSession(pane, intent: intent);
+      return;
+    }
+    _sharedAgents.shown(pane);
+    if (intent != AttachIntent.takeControl) {
+      _reopenSharedPane(pane);
+      return;
+    }
+    if (window.status != SharedWindowStatus.live || terminal.readOnly) return;
+    if (terminal.watching) {
+      _armOpen(terminal, pane.machineId, intent);
+      await terminal.reopen(force: true);
+    } else if (terminal.status == TerminalSessionStatus.opening) {
+      // Rides the open still out, as an own agent's take does.
+      if (terminal.streamId == null) {
+        _armOpen(terminal, pane.machineId, intent);
+      }
+    } else if (terminal.status != TerminalSessionStatus.controlling &&
+        terminal.status != TerminalSessionStatus.resyncing) {
+      _armOpen(terminal, pane.machineId, intent);
+      await terminal.reopen();
+    }
+  }
+
+  /// [pane] from the start, on a window for its grant as it stands now (desktop panel `_restart`).
+  Future<void> _restartSharedPane(TerminalPane pane) async {
+    await _detachSession(pane, sendClose: false);
+    await _attachSession(pane, intent: AttachIntent.automatic);
+  }
+
+  /// Each shared pane's window against its grant as the shares now say (desktop panel
+  /// `didUpdateWidget`): a grant gone ends it; one whose id, owner key or permission changed opens
+  /// it again, but for write taken back from a window that reads already.
+  void _syncSharedPanes() {
+    for (final pane in _sharedAgents.panes.toList()) {
+      final window = _sharedAgents.of(pane)!;
+      final was = window.grant;
+      final grant = _sharedGrant(pane.machineId, pane.agentId);
+      if (grant == null) {
+        // A share the carrying computer already said ended keeps its own word.
+        if (window.status == SharedWindowStatus.ended) continue;
+        appLog.info('share', 'pane: share gone from the shares');
+        final text = sharedEndText('SHARING_ENDED');
+        pane.session?.transportLost(text);
+        unawaited(_sharedAgents.end(pane, text));
+        continue;
+      }
+      final changed =
+          grant.id != was.id ||
+          grant.ownerPublicKey != was.ownerPublicKey ||
+          grant.permission != was.permission;
+      final readAlready =
+          !grant.canWrite &&
+          window.readOnly &&
+          window.status == SharedWindowStatus.live;
+      if (changed && !readAlready) {
+        appLog.info('share', 'pane: share changed; opening it again');
+        unawaited(_restartSharedPane(pane));
+      }
+    }
+  }
+
+  /// The carrying computer read [pane]'s share again on the owner's word, and it lets this account
+  /// type now (#5035): the shares are read again, and a window read under a grant that still says
+  /// write opens again, as write; the shares may say nothing new (desktop panel `_shareChanged`).
+  void _sharedShareChanged(TerminalPane pane, SharedWindow window) {
+    if (_disposed || !identical(_sharedAgents.of(pane), window)) return;
+    api.sharesChanged();
+    _rereadMachines();
+    final grant = _sharedGrant(pane.machineId, pane.agentId);
+    if (grant != null && grant.canWrite && window.readOnly) {
+      unawaited(_restartSharedPane(pane));
+    }
+  }
+
+  /// The owner's terminal output for [pane], from its window.
+  Future<void> _sharedBinary(TerminalPane pane, Uint8List raw) async {
+    final terminal = pane.session;
+    if (terminal == null) return;
+    final frame = decodeTerminalLocal(raw);
+    if (frame == null) {
+      terminal.transportLost('Binary terminal frame could not be decoded');
+    } else if (terminal.streamId == frame.streamId) {
+      await terminal.handleBinary(frame);
+    }
   }
 
   /// ⌘; — the pane focused before this one.
@@ -11711,6 +12048,12 @@ class AppNotifier extends ChangeNotifier {
       for (final pane in allPanes) {
         pane.session?.backFromPocket();
       }
+      // Another account's windows ask at once what waited, and a stream the owner closed while
+      // the pocket sent no heartbeat opens again.
+      _sharedAgents.resume();
+      for (final pane in _sharedAgents.panes.toList()) {
+        _reopenSharedPane(pane);
+      }
     }
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
@@ -11780,6 +12123,8 @@ class AppNotifier extends ChangeNotifier {
     for (final pane in allPanes) {
       _pocketTerminal(pane);
     }
+    // Another account's windows ask nothing, and dial nothing, until the way back.
+    _sharedAgents.pause();
     // A socket waiting on a machine that is off stops dialling it while nobody is looking;
     // [handleAppResumed]'s reconnectAll asks again the moment the phone is back
     // ([WsConn.pauseParkedRecheck]).
@@ -11797,7 +12142,7 @@ class AppNotifier extends ChangeNotifier {
   /// machine's CLI can only open a terminal by taking it. Nothing reopens one of those that its
   /// lease closed without a person ([_attachPendingPanes]), so its beat keeps going, as before.
   void _pocketTerminal(TerminalPane pane) {
-    if (machineStates[pane.machineId]?.terminalNoTakeoverAvailable != true) {
+    if (stateOf(pane.machineId)?.terminalNoTakeoverAvailable != true) {
       return;
     }
     pane.session?.pocket();
@@ -12116,6 +12461,7 @@ class AppNotifier extends ChangeNotifier {
     _machineCacheSaveTimer?.cancel();
     _machineCacheSaveTimer = null;
     _clearAllTurnActivity();
+    unawaited(_sharedAgents.closeAll());
     for (final pane in allPanes) {
       pane.session?.removeListener(notifyListeners);
       pane.session?.dispose();

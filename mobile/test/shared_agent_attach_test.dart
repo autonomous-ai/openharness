@@ -8,11 +8,13 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/kept_screens.dart';
+import 'package:harness_mobile/state/swarm.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import 'sharing/fake_shared_dial.dart' as shared;
 import 'viewer_app_fixture.dart';
+import 'voice_fakes.dart' show MemoryKeyValueStore;
 
 /// Opening another account's agent on the phone (#5592), as the Desktop's shared pane opens it
 /// (`desktop/lib/sharing/shared_harness_panel.dart`): one window per pane, carried by one of the
@@ -36,11 +38,14 @@ void main() {
     'permission': permission,
   };
 
-  Machine annMac(List<Map<String, Object?>> grants) => Machine.fromJson({
+  Machine annMac(
+    List<Map<String, Object?>> grants, {
+    String status = 'running',
+  }) => Machine.fromJson({
     'machineId': 'om',
     'name': 'Ann Mac',
     'authMode': 'remote',
-    'status': 'running',
+    'status': status,
     'shared': true,
     'ownerName': 'Ann',
     'shares': grants,
@@ -57,11 +62,14 @@ void main() {
     FakeAsync async, {
     List<Map<String, Object?>>? grants,
     String own = 'online',
+    String owner = 'running',
     KeptScreenStore? kept,
+    MemoryKeyValueStore? storage,
   }) {
     dial = shared.FakeSharedDial();
     windows = [];
     final rig = viewerApp(
+      storage: storage,
       keptScreenStore: kept,
       sharedWindowDial:
           (
@@ -87,7 +95,7 @@ void main() {
       ..noMachineListInterval = const Duration(days: 1);
     rig.api.onMachines = () async => [remoteMachine('m', status: own)];
     rig.api.onShares = () async => [
-      annMac(grants ?? [grant('x')]),
+      annMac(grants ?? [grant('x')], status: owner),
     ];
     rig.conn('m').answers['agents_list'] = (_) => {
       'agents': [agentJson('a')],
@@ -376,6 +384,28 @@ void main() {
     });
   });
 
+  test('the owner\'s computer asleep as the shares say: the pane opens and waits for the owner', () {
+    fakeAsync((async) {
+      final rig = phone(async, owner: 'offline');
+      unawaited(rig.app.selectAgent('om', 'x'));
+      async.flushMicrotasks();
+      final pane = rig.app.paneOfAgent('om', 'x')!;
+      expect(dial.dialled, ['m']);
+      windows.single.up();
+      async.flushMicrotasks();
+      windows.single.refuse('OWNER_OFFLINE');
+      async.flushMicrotasks();
+      expect(rig.app.sharedWindowStatus(pane), SharedWindowStatus.ownerAway);
+
+      async.elapse(const Duration(seconds: 1));
+      windows.single.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(rig.app.sharedWindowStatus(pane), SharedWindowStatus.live);
+      expect(pane.session, isNotNull);
+      rig.app.dispose();
+    });
+  });
+
   test('Access removed and Sharing ended end the pane; no reopen', () {
     fakeAsync((async) {
       final rig = phone(
@@ -438,6 +468,24 @@ void main() {
       expect(rig.app.sharedEndedText(x), 'Sharing ended');
       expect(session.errorMessage, 'Sharing ended');
       expect(windows.single.closed, isTrue);
+
+      // A person coming back to it while it is still gone opens nothing.
+      unawaited(rig.app.selectAgent('om', 'x'));
+      async.flushMicrotasks();
+      expect(windows, hasLength(1));
+      expect(rig.app.sharedWindowStatus(x), SharedWindowStatus.ended);
+
+      // Shared again: the person coming back to it opens it again.
+      rig.api.onShares = () async => [
+        annMac([grant('x'), grant('y')]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      expect(windows, hasLength(1));
+      unawaited(rig.app.selectAgent('om', 'x'));
+      async.flushMicrotasks();
+      expect(windows, hasLength(2));
+      expect(rig.app.sharedWindowStatus(x), SharedWindowStatus.connecting);
       rig.app.dispose();
     });
   });
@@ -467,6 +515,15 @@ void main() {
         expect(opensOf(m).last.containsKey('takeover'), isFalse);
         expect(dial.dialled, ['m']);
         expect(m.closed, isFalse);
+
+        // The shares say read too, later: the pane reads already, and keeps its window.
+        rig.api.onShares = () async => [
+          annMac([grant('x', permission: 'read')]),
+        ];
+        unawaited(rig.app.refreshMachines());
+        async.flushMicrotasks();
+        expect(dial.dialled, ['m']);
+        expect(pane.session, same(reading));
         rig.app.dispose();
       });
     },
@@ -613,6 +670,45 @@ void main() {
     });
   });
 
+  test('signed out from elsewhere: every shared window closes, and opens again once back', () {
+    fakeAsync((async) {
+      final rig = phone(async);
+      openShared(rig, async);
+      ready(async, windows.single);
+
+      rig.app.authFailureForTest('Signed out');
+      async.flushMicrotasks();
+      expect(windows.single.closed, isTrue);
+
+      unawaited(rig.app.signInWithCode(email: 'pat@example.com', code: '1234'));
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.app.isSharedMachine('om'), isTrue);
+      final session = openShared(rig, async);
+      expect(windows, hasLength(2));
+      expect(rig.app.paneOfAgent('om', 'x')!.session, same(session));
+      expect(opensOf(windows.last), hasLength(1));
+      rig.app.dispose();
+    });
+  });
+
+  test('another account\'s harness never names a tab or reaches the phone\'s state file', () {
+    fakeAsync((async) {
+      final storage = MemoryKeyValueStore();
+      final rig = phone(async, storage: storage);
+      openShared(rig, async);
+      unawaited(rig.app.flushPaneLayout());
+      async.flushMicrotasks();
+
+      expect(rig.app.activeSwarm.name, Swarm.defaultName);
+      final written = storage.values.values.join('\n');
+      // Ids may be kept (Decision 5); names never.
+      expect(written, contains('om'));
+      expect(written, isNot(contains('Fix x')));
+      expect(written, isNot(contains('Ann')));
+      rig.app.dispose();
+    });
+  });
+
   test('in a pocket no reopen; back in front, at once', () {
     fakeAsync((async) {
       final rig = phone(async);
@@ -651,6 +747,10 @@ void main() {
 
       rig.app.handleAppPaused();
       async.flushMicrotasks();
+      // No beat keeps the lease of a screen nobody is looking at.
+      final beats = m.frames.where((f) => f.$1 == 'terminal_alive').length;
+      async.elapse(const Duration(seconds: 30));
+      expect(m.frames.where((f) => f.$1 == 'terminal_alive'), hasLength(beats));
       unawaited(
         m.event('terminal_closed', {
           'streamId': session.streamId,
