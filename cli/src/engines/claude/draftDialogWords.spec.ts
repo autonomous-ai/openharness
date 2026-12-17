@@ -141,6 +141,44 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
   })
 })
 
+/** Two of each waiting screen's own lines (#5622, waitingDialogs.spec.ts): any two shown below the box read as it. */
+const WAIT_LINES: Record<string, string[]> = {
+  bypass: ['  WARNING: Claude Code running in Bypass Permissions mode', '    Yes, I accept'],
+  api_key: ['  Detected a custom API key in your environment', '  Do you want to use this API key?'],
+  renderer: ['  Try the new fullscreen renderer?', '  ❯ 1. Yes, try it'],
+  external_imports: ['  Allow external CLAUDE.md file imports?', '    Yes, allow external imports'],
+}
+
+describe("a waiting screen's words outside its live dialog (#5622)", () => {
+  const readsNothing = (capture: string) => {
+    expect(paneModal(capture)).toBeNull()
+    expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: null })
+  }
+
+  it.each(Object.entries(WAIT_LINES))('reads no %s dialog quoted in a draft', (_kind, lines) => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      readsNothing(draftRows(multiline, lines))
+    }
+  })
+
+  it.each(Object.entries(WAIT_LINES))('reads no %s dialog in a draft taller than the pane', (_kind, lines) => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      expect(composerState(tall(lines))).toBe('ready')
+      readsNothing(tall(lines))
+    }
+  })
+
+  // Only Windows draws the `>` box; on a Mac those rows are no box at all.
+  it.each(Object.entries(WAIT_LINES))('on Windows, reads no %s dialog quoted in the conversation over the `>` box', (_kind, lines) => {
+    on('win32')
+    const quoted = windowsBox(multiline, ['⏺ The screen said:', ...lines])
+    expect(composerState(quoted)).toBe('ready')
+    readsNothing(quoted)
+  })
+})
+
 describe('a dialog Claude Code draws in place of its prompt box', () => {
   it('still reads the real permission prompts', () => {
     for (const name of ['darwin', 'win32'] as const) {
