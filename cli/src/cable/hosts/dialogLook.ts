@@ -134,12 +134,14 @@ export class DialogLook implements HostSource {
   }
 
   /** A list changed: what a hook or the scan lists now, and the herdr agents herdr names or no longer lists, are
-   *  dropped with their rows at once, not at the next look. */
+   *  dropped with their rows at once, not at the next look. Every hook rechecks, so each list is asked only for a record
+   *  that needs it. */
   recheck(): void {
-    const listed = this.deps.listed()
-    const herdr = this.herdrCandidates()
+    let listed: ReadonlySet<number> | undefined
+    let herdr: ReadonlyMap<string, HerdrCandidate> | undefined
     for (const r of this.records.values()) {
-      if (r.of === 'process' ? r.held.some((pid) => listed.has(pid)) : !herdr.has(r.agentId)) this.drop(r, 'listed')
+      if (r.of === 'process' ? r.held.some((pid) => (listed ??= this.deps.listed()).has(pid))
+        : !(herdr ??= this.herdrCandidates()).has(r.agentId)) this.drop(r, 'listed')
     }
   }
 
