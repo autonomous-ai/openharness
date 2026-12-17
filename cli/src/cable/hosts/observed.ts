@@ -2371,8 +2371,9 @@ export class ObservedSource implements HostSource {
     // A new prompt, though the agent may still read needs-you for the last one: what was written before is not its answer.
     entry.since = now
     entry.agent.lastActivityAt = now
-    // Only the newer prompt is kept: an earlier one still waiting may be the one the person answers.
-    entry.askedOverOpen = entry.asked !== undefined || undefined
+    // Only the newer prompt is kept: an earlier one still waiting may be the one the person answers. Not a question Codex
+    // queued, which it works on past: the newer one is what it waits on (#5621).
+    entry.askedOverOpen = (entry.asked !== undefined && entry.askedTool !== QUEUED_ASK) || undefined
     entry.asked = e.summary || e.tool || ''
     entry.askedTool = e.tool
     if (e.tool === QUEUED_ASK) entry.queued = entry.asked
@@ -2393,6 +2394,15 @@ export class ObservedSource implements HostSource {
     entry.codexAsks.add(ask)
     if (entry.codexAsks.size > CODEX_ASKS_KEPT) entry.codexAsks.delete(entry.codexAsks.values().next().value!)
     return false
+  }
+
+  /** An ask over a queued question was answered, by its transcript or its approved command's process, and Codex holds that
+   *  question until its turn ends: it is the row again, as a pane's queued row comes back once the dialog over it closes
+   *  (#5583). The wait goes on: no clear. */
+  private queuedAgain(e: Entry): void {
+    e.asked = e.queued
+    e.askedTool = QUEUED_ASK
+    e.askedOverOpen = undefined
   }
 
   /** The prompt it waited on is over; [byProcess] when its approved command's process said so (clearByProcess). */
@@ -2992,13 +3002,8 @@ export class ObservedSource implements HostSource {
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
       const now = this.deps.now()
-      if (e.queued !== undefined) {
-        // An ask over a queued question was answered, and Codex holds that question until its turn ends: it is the row
-        // again, as a pane's queued row comes back once the dialog over it closes (#5583). The wait goes on: no clear.
-        e.asked = e.queued
-        e.askedTool = QUEUED_ASK
-        e.askedOverOpen = undefined
-      } else {
+      if (e.queued !== undefined) this.queuedAgain(e)
+      else {
         // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
         if (e.asked !== undefined) e.cleared = 'transcript'
         this.setState(e, 'working', now)
@@ -3100,9 +3105,12 @@ export class ObservedSource implements HostSource {
       if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= since
         && approves(e.agent.engine, this.deps.platform, row, asked))) continue
       const now = this.deps.now()
-      e.cleared = 'process'
-      this.clearAsked(e, true)
-      this.setState(e, 'working', now)
+      if (e.queued !== undefined) this.queuedAgain(e)
+      else {
+        e.cleared = 'process'
+        this.clearAsked(e, true)
+        this.setState(e, 'working', now)
+      }
       e.agent.lastActivityAt = now
       this.emit()
     }
