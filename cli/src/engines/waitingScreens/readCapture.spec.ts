@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { screen as claudeScreen } from '../claude/screen.js'
+import { screen as codexScreen } from '../codex/screen.js'
 import { readCapture } from './readCapture.js'
 
 const QUOTA = 'cable/__fixtures__/quotaStops.ts'
@@ -7,7 +10,12 @@ const TAKEOVER = 'lib/__fixtures__/takeoverScreens.ts'
 const at = (file: string) => ({ file, version: '0.0.0' })
 const row = (key: string) => ({ file: QUOTA, export: 'QUOTA_CASES', key, version: '0.0.0' })
 
+const SRC = new URL('../../', import.meta.url)
+const text = (file: string) => readFileSync(new URL(file, SRC), 'utf8')
+
 describe('readCapture', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   it('reads lib/__fixtures__/permission-claude.txt as a Claude Code permission and not a question', () => {
     const capture = at('lib/__fixtures__/permission-claude.txt')
     expect(readCapture('claude', capture, 'permission')).toBe('reads')
@@ -54,6 +62,29 @@ describe('readCapture', () => {
     expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-answered-0.174.0-100x30.txt'), 'queued')).toBe('misread')
     expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-queued-message-0.175.0-100x30.txt'), 'queued')).toBe('misread')
     expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-opened-0.174.0-100x30.txt'), 'queued')).toBe('reads')
+  })
+
+  it('reads a pane as the one thing the watcher rings for: a question over a dialog, and a cut dialog over all', () => {
+    // Two real readings on one pane: the watcher takes a question first, rings nothing under a cut dialog, and a
+    // dialog before a queued line (QuestionWatcher.tick).
+    const queuedFile = 'engines/codex/__fixtures__/async-question-queued-0.174.0-100x30.txt'
+    const queued = codexScreen.inspect(text(queuedFile))
+    const approval = codexScreen.inspect(text('engines/codex/__fixtures__/codex-0.172.0-approval-100x30.txt'))
+    const inspect = vi.spyOn(codexScreen, 'inspect')
+    inspect.mockReturnValueOnce({ ...queued, question: approval.question })
+    expect(readCapture('codex', at(queuedFile), 'queued')).toBe('misread')
+    inspect.mockReturnValueOnce({ ...queued, dialog: 'trust' })
+    expect(readCapture('codex', at(queuedFile), 'queued')).toBe('misread')
+    const trustFile = 'engines/claude/__fixtures__/trust-2.1.347-100x30.txt'
+    const trust = claudeScreen.inspect(text(trustFile))
+    const cut = claudeScreen.inspect(text('engines/claude/__fixtures__/question-2opt-2.1.339-60x12.txt'))
+    const permission = claudeScreen.inspect(text('lib/__fixtures__/permission-claude.txt'))
+    vi.spyOn(claudeScreen, 'inspect').mockReturnValueOnce({ ...trust, question: cut.question })
+      .mockReturnValueOnce({ ...trust, question: permission.question })
+      .mockReturnValueOnce({ ...trust, question: permission.question })
+    expect(readCapture('claude', at(trustFile), 'trust')).toBe('misread')
+    expect(readCapture('claude', at(trustFile), 'trust')).toBe('misread')
+    expect(readCapture('claude', at(trustFile), 'permission')).toBe('reads')
   })
 
   it('a pane is never quota and a quota row never a pane\'s kind', () => {
