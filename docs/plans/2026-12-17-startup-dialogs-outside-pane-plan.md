@@ -35,10 +35,11 @@ three decisions of 2026-12-17 (every `PersonDialog` kind rings, kitty with remot
   read). A listed process holds itself, its parents and every process below it (`dialogCandidates.ts` `listedHold`):
   the listed processes are each entry of the observed source (hooked or found by the scan, working or idle, a hook's
   wait included), its latest hook's caller and the client it is seen through (a session Codex's daemon runs: its
-  client TUI, or the multiplexer client one in tmux or herdr is seen through, `ObservedSource.listedPids`), and each
-  Harness agent's process the core knows (`core.agents.live()`). While a listed session Codex's daemon runs has no
-  client known (its lookup under way, failed, or naming none: `ObservedSource.codexClientUnknown`), no outside Codex is
-  walked, read or made a record, as any may be that session's. **A listed agent costs 0 reads.** Zellij: never.
+  client TUI, or the multiplexer client one in tmux or herdr is seen through, or the TUIs its lookup found with no app
+  or running on once one exited, `ObservedSource.listedPids`), and each Harness agent's process the core knows
+  (`core.agents.live()`). While a listed Codex session's first served lookup runs (`ObservedSource.codexClientUnknown`),
+  no outside Codex is walked, read or made a record, as any may be that session's; a lookup that failed or found none
+  is not waited on. **A listed agent costs 0 reads.** Zellij: never.
   Windows: never (`scanLearnsApps`).
 - **No new `ps` listing:** the candidates come from the list the open scan's last look read while a dial is attached,
   which the devices keep through a view of their own they give the scan's `OpenSessions` (`devices.ts` `openScan`), and

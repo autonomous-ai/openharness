@@ -82,12 +82,15 @@ all hold:
 - no listed process is it, one of its parents, or one below it (Codex's daemon its first TUI started, a hook's shell:
   `dialogCandidates.ts` `listedHold`): **no hook yet**. The listed processes are each entry of the open scan and the
   hooks, its latest hook's caller, and the client it is seen through: a session Codex 0.167+'s daemon runs names the
-  daemon alone, so its client TUI, or the multiplexer client one in tmux or herdr is seen through, is its
-  (`ObservedSource.listedPids`).
+  daemon alone, so its client TUI, or the multiplexer client one in tmux or herdr is seen through, or the TUIs its
+  lookup found with no app, or those running on once one exited, are its (`ObservedSource.listedPids`).
 
-While a listed session Codex's daemon runs has no client known (its lookup under way, failed, or naming none), no
-outside Codex is walked, read or made a record, as any may be that session's: a named limit, which Claude Code does not
-share.
+While a listed Codex session's first served lookup runs, its client is not known yet: no outside Codex is walked, read
+or made a record, as any may be that session's (`ObservedSource.codexClientUnknown`), a pause bound to the lookup,
+which Claude Code does not share. A named limit: a lookup that failed, or found no TUI it could tell (one's folder or
+terminal unread, more than 16 Codex TUIs, none in the session's folder), lists none, and is not waited on, as an idle
+session sends no hook to ask again: its TUI may be read as an outside Codex then, at the back-off's pace, and ring only
+at a startup dialog.
 
 A listed agent, hooked or found by the scan, is never read: **zero reads** for a working or idle agent. One whose hook
 told of a wait already rings Needs you (`showWaits`), so it is not read either (a question for the leader, below).

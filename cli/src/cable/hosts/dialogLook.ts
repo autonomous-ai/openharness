@@ -31,8 +31,8 @@ export interface DialogLookDeps {
   processes(): Promise<readonly RunningProcess[]> | null
   /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>
-  /** A listed session Codex's daemon runs has no client TUI known (ObservedSource.codexClientUnknown): any outside Codex
-   *  may be that one, so none is walked or read, and none is made a record, until it is known. */
+  /** A listed Codex session's first served lookup runs, its client TUI not known yet (ObservedSource.codexClientUnknown):
+   *  any outside Codex may be that one, so none is walked or read, and none is made a record, until it lands. */
   codexClientUnknown(): boolean
   herdr(): readonly HerdrCandidate[]
   /** A herdr pane's visible screen, cut to its bounds; null when it was not read. */
@@ -214,7 +214,7 @@ export class DialogLook implements HostSource {
     const names: ProcessName[] = rows.map((row) => ({ pid: row.pid, ppid: row.ppid, executable: commandOf(row) }))
     const table = new Map(names.map((row) => [row.pid, row]))
     this.parents = new Map(rows.map(({ pid, ppid }) => [pid, { pid, ppid }]))
-    // A listed Codex session whose client is not known may be any outside Codex: none is read this look.
+    // A listed Codex session whose client is being looked up may be any outside Codex: none is read this look.
     const codex = !this.deps.codexClientUnknown()
     this.update(rows, look.start, codex)
     // A herdr agent at work is not read either: herdr says it is at no dialog.
