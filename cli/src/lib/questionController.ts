@@ -880,6 +880,9 @@ const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
 export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
 /** No launch read begins past this from its launch (#5650): 12 reads with no dialog, then none until the bind. */
 export const LAUNCH_READ_MS = 60 * 60_000
+/** Launch reads kept, at most one an agent: past it the oldest goes, and a scan's next look may start it again, still
+ *  within its own cap. */
+export const LAUNCHES_MAX = 256
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
@@ -1128,6 +1131,7 @@ export class QuestionWatcher {
     const key = session.sessionId || session.agentId
     this.launches.delete(session.agentId)
     this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, ended: false })
+    if (this.launches.size > LAUNCHES_MAX) this.launches.delete(this.launches.keys().next().value as string)
     this.readAgain(key)
   }
 
@@ -1169,7 +1173,10 @@ export class QuestionWatcher {
       if (launch.dueAt === null || launch.dueAt > now) continue
       launch.dueAt = null
       const session = this.deps.getSession(agentId)
-      if (session && session.boundAt !== null) this.bound(session)
+      if (!session || session.active === false) this.endLaunch(agentId, launch, 'gone')
+      else if (session.boundAt !== null) this.bound(session)
+      // No client to tell: no read, and no clock while there is none. The next client to come gets a window (clientCame).
+      else if (!this.deps.hasDevice(launch.key)) this.unread.add(launch.key)
       else this.openWindow(launch.key, 1)
     }
     this.armLaunches()
@@ -1469,6 +1476,8 @@ export class QuestionWatcher {
    * question the same way (linger, endTurn).
    */
   stop(sessionId: string): void {
+    // A launch read under this key is over with its row (#5650).
+    for (const [agentId, launch] of this.launches) if (launch.key === sessionId && !launch.ended) this.endLaunch(agentId, launch, 'gone')
     this.unwatch(sessionId)
     this.unread.delete(sessionId)
     this.preTurn.delete(sessionId)
@@ -1504,6 +1513,9 @@ export class QuestionWatcher {
   stopAll(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    if (this.launchTimer) clearTimeout(this.launchTimer)
+    this.launchTimer = undefined
+    this.launches.clear()
     this.watching.clear()
     this.readsLeft.clear()
     this.shown.clear()

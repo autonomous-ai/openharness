@@ -118,6 +118,9 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
    - One `setTimeout` (unref'd), shared by all launches, is armed for the earliest `dueAt`. When it fires, it opens a
      one-read window for each launch that is due.
    - No 1.5 s clock runs between reads.
+   - A due read with no client to tell reads nothing and opens no window: its key waits in `unread`, and the next
+     client that comes gives it one window (`clientCame`), after which the back-off goes on. Opened, the window's
+     `NO_CLIENT` end would have run the 1.5 s clock for 10 min for each such read.
    - `BACK_OFF_MIN` moves here from `cable/hosts/dialogLook.ts:65`, and `dialogLook.ts` imports it: one definition.
 4. **A dialog shows.** It is held as a kept question is today: read every 30 s for at most 30 min (`slowRead`). Two
    misses close it (`onQuestionGone`), and the back-off starts again at step 0, as #5644 does.
@@ -129,7 +132,9 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
        read. The attach the bind runs does that watch (`attach.ts:714`).
      - A due launch read whose row is bound hands over the same way and reads nothing.
      - A resume's key is already its session id: nothing moves, and the launch record ends.
-   - **Gone:** the row is no longer found (`tick` already stops it), or a due read finds no row. The record is dropped.
+   - **Gone:** the row is no longer found or no longer active (`tick` stops its key, and `stop` ends a launch read under
+     that key), or a due read finds no row. The record is dropped.
+   - A record capped before its bind is dropped at the bind's first watch, with no second line.
 6. **Hand-over** (`rekey(from, to)`, inside the watcher):
    - It moves that key's held state: `last`, `lastId`, `lastWords`, `misses`, `shown`, `kept`, `answered`. The old key
      is unwatched, which drops its `slow`: the attach's window under the session key reads it from there.
