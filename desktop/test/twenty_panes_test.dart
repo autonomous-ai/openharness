@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/terminal_pane.dart';
 
 import 'support/desk_api.dart';
 import 'support/open_harness.dart';
@@ -20,11 +21,15 @@ import 'swarm_state_test.dart' show createApp;
 const _fullCopy = 'This tab holds 20 harnesses. Close one, then try again.';
 const _goneCopy = 'That result is no longer available. Search again.';
 
-final _frames = find.byWidgetPredicate(
-  (w) =>
-      w.key is ValueKey<String> &&
-      (w.key as ValueKey<String>).value.startsWith('pane-frame:'),
-);
+/// The frames of [panes] in the window, painted or not: a tile out of view is
+/// laid out offstage (#5612).
+Finder _frames(List<TerminalPane> panes) {
+  final keys = {for (final pane in panes) ValueKey('pane-frame:${pane.id}')};
+  return find.byWidgetPredicate(
+    (w) => keys.contains(w.key),
+    skipOffstage: false,
+  );
+}
 
 void main() {
   testWidgets(
@@ -52,7 +57,7 @@ void main() {
       await app.deskStartForTest();
       await mount(tester, app);
       expect(api.tab(full.id)!.panes, hasLength(deskMaxPanes));
-      expect(_frames, findsNWidgets(deskMaxPanes));
+      expect(_frames(full.panes), findsNWidgets(deskMaxPanes));
 
       // Every pane by a person's input alone: a click on it when it is in
       // view, else the spatial pane key toward it.
@@ -62,8 +67,9 @@ void main() {
           frame.bottom <= grid.bottom &&
           frame.left >= grid.left &&
           frame.right <= grid.right;
-      Rect frameOf(int paneId) =>
-          tester.getRect(find.byKey(ValueKey('pane-frame:$paneId')));
+      Rect frameOf(int paneId) => tester.getRect(
+        find.byKey(ValueKey('pane-frame:$paneId'), skipOffstage: false),
+      );
       var scrolled = false;
       for (final pane in full.panesInReadingOrder) {
         for (var step = 0; app.focusedPaneId != pane.id && step < 8; step++) {
@@ -97,7 +103,7 @@ void main() {
       expect(app.activeSwarm, same(second));
       await chord(tester, LogicalKeyboardKey.digit1);
       expect(app.activeSwarm, same(full));
-      expect(_frames, findsNWidgets(deskMaxPanes));
+      expect(_frames(full.panes), findsNWidgets(deskMaxPanes));
 
       // The 21st, asked for in ⌘O.
       await openHarnessPicker(tester);
@@ -116,7 +122,7 @@ void main() {
       expect(find.text(_fullCopy), findsOneWidget);
       // The refusal is told once, as the tab's: the result is still there.
       expect(find.text(_goneCopy), findsNothing);
-      expect(_frames, findsNWidgets(deskMaxPanes));
+      expect(_frames(full.panes), findsNWidgets(deskMaxPanes));
       expect(full.panes.any((p) => p.agentId == 'a20'), isFalse);
       expect(api.tab(full.id)!.panes, hasLength(deskMaxPanes));
       expect(api.addsOf('a20'), isEmpty);

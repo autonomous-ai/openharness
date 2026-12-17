@@ -45,11 +45,15 @@ Future<List<Rect>> _layout(
   await tester.pump();
   final grid = tester.getRect(find.byType(PaneGrid));
   // Find every cell in one tree walk instead of scanning the whole tree twice
-  // per pane. Preserve the finder's offstage filtering and require each key
-  // exactly once before measuring the same rendered corners as getRect.
+  // per pane, and require each key exactly once before measuring the same
+  // rendered corners as getRect. Offstage too: a tab's grid lays a tile out of
+  // view where it is, unpainted (#5612).
   final cellKeys = {for (final pane in notifier.panes) pane.cellKey};
   final cells = find
-      .byWidgetPredicate((widget) => cellKeys.contains(widget.key))
+      .byWidgetPredicate(
+        (widget) => cellKeys.contains(widget.key),
+        skipOffstage: false,
+      )
       .evaluate()
       .toList();
   expect(cells.map((cell) => cell.widget.key), unorderedEquals(cellKeys));

@@ -10,7 +10,7 @@ import 'dart:typed_data';
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -30,6 +30,7 @@ import '../shared/theme/appearance_prefs_store.dart';
 import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
+import '../state/desk_sync.dart' show deskMaxArrangedTiles;
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
@@ -361,6 +362,25 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// is under the person's pointer.
   bool _sizedByHand = false;
 
+  /// What the last build culled against, and the shown panes it painted
+  /// (#5612): a scroll that changes which are painted rebuilds the canvas,
+  /// and only the tiles that flipped rebuild; any other scroll rebuilds none.
+  _Cull? _cull;
+  Set<int> _onstage = const {};
+
+  /// The area's scroll offsets now: zero along an axis not yet attached.
+  Offset get _areaOffset => Offset(
+    _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
+    _scroll.hasClients ? _scroll.offset : 0,
+  );
+
+  void _onAreaScrolled() {
+    final cull = _cull;
+    if (cull != null && !setEquals(cull.onstageAt(_areaOffset), _onstage)) {
+      setState(() {});
+    }
+  }
+
   /// List's divider mid-drag (#5308): the block drawn for that agent's row
   /// until the drag ends, and the block drawn before it began. Never stored:
   /// the width is written once, at the end.
@@ -410,6 +430,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     _activeId = widget.notifier.activeSwarmId;
     _focusRequest = widget.notifier.paneFocusRequest;
     widget.notifier.addListener(_onAppChanged);
+    _scroll.addListener(_onAreaScrolled);
+    _horizontalScroll.addListener(_onAreaScrolled);
     terminalFontStore.addListener(_onFontChanged);
     appearancePrefsStore.addListener(_onFontChanged);
   }
@@ -505,13 +527,35 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     bool correctingLayout = false,
     bool sideways = true,
   }) {
+    if (_viewportSize == null || !_scroll.hasClients) return;
+    final from = _areaOffset;
+    final to = _revealedFrom(from, sideways: sideways);
+    for (final (scroll, current, target) in [
+      (_scroll, from.dy, to.dy),
+      (_horizontalScroll, from.dx, to.dx),
+    ]) {
+      if (!scroll.hasClients || target == current) continue;
+      if (correctingLayout) {
+        // Correct before the scroll view lays out, without notifying during
+        // layout. Both axes retain their controllers and terminal children.
+        scroll.position.correctPixels(target);
+      } else {
+        scroll.jumpTo(target);
+      }
+    }
+  }
+
+  /// The offsets [_revealFocusedPane] scrolls the area to from [from]: [from]
+  /// when no shown pane is focused. [sideways] false keeps [from]'s
+  /// horizontal offset.
+  Offset _revealedFrom(Offset from, {bool sideways = true}) {
     final viewport = _viewportSize;
-    if (viewport == null || !_scroll.hasClients) return;
+    if (viewport == null) return from;
     final app = widget.notifier;
     final minimum = _MinTile.of(context);
     final panes = _shownPanes();
     final index = panes.indexWhere((p) => p.id == app.focusedPaneId);
-    if (index < 0) return;
+    if (index < 0) return from;
     final Rect rect;
     final Size canvas;
     if (_inList) {
@@ -531,50 +575,40 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
     // Scrolls the least that puts the offset between [low] and [high], the
     // offsets at which the pane shows best.
-    void reveal(
-      ScrollController scroll,
+    double reveal(
+      double current,
       double low,
       double high,
       double viewportExtent,
       double canvasExtent,
-    ) {
-      if (!scroll.hasClients) return;
-      final current = scroll.offset;
-      final target = current
-          .clamp(low, high)
-          .clamp(
-            0.0,
-            (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
-          );
-      if (target != current) {
-        if (correctingLayout) {
-          // Correct before the scroll view lays out, without notifying during
-          // layout. Both axes retain their controllers and terminal children.
-          scroll.position.correctPixels(target);
-        } else {
-          scroll.jumpTo(target);
-        }
-      }
-    }
+    ) => current
+        .clamp(low, high)
+        .clamp(
+          0.0,
+          (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
+        );
 
     // A pane taller than the area is drawn as tall as the area and whole at
     // every offset across it (_StickyTile); a wider one shows its start.
     final tall = rect.height > viewport.height;
     final wide = rect.width > viewport.width;
-    reveal(
-      _scroll,
-      tall ? rect.top : rect.bottom - viewport.height,
-      tall ? rect.bottom - viewport.height : rect.top,
-      viewport.height,
-      canvas.height,
-    );
-    if (!sideways) return;
-    reveal(
-      _horizontalScroll,
-      wide ? rect.left : rect.right - viewport.width,
-      rect.left,
-      viewport.width,
-      canvas.width,
+    return Offset(
+      !sideways
+          ? from.dx
+          : reveal(
+              from.dx,
+              wide ? rect.left : rect.right - viewport.width,
+              rect.left,
+              viewport.width,
+              canvas.width,
+            ),
+      reveal(
+        from.dy,
+        tall ? rect.top : rect.bottom - viewport.height,
+        tall ? rect.bottom - viewport.height : rect.top,
+        viewport.height,
+        canvas.height,
+      ),
     );
   }
 
@@ -788,10 +822,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           };
           canvas = Size(drawn.width, drawn.height);
           // Dividers resize the recorded layout, so none while a narrower
-          // drawing stands in for it.
+          // drawing stands in for it, and none past the tiles a tab sizes by
+          // hand (#5612).
           if (_shownZoom == null &&
               pinned == null &&
               identical(drawn, layout) &&
+              visible.length <= deskMaxArrangedTiles &&
               layout.arrangement?.dividers.isNotEmpty == true) {
             dividers = _resizeLayer(layout);
           }
@@ -817,6 +853,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
             _revealOnAttach = true;
           }
         }
+        // Only the shown tiles in view are painted (#5612), at the offsets
+        // this frame lays out at. A reveal corrects them telling no listener:
+        // above, already applied, or on the first layout once the area
+        // attaches, from zero, to the offsets read here before it does. The
+        // scroll views hold them inside the canvas. The rest are laid out at
+        // the size they are shown at, as List's other rows.
+        final cull = _cull = _Cull(
+          rectangles,
+          canvas: canvas,
+          viewport: constraints.biggest,
+          floor: minimum,
+          focused: app.focusedPaneId,
+        );
+        final onstage = _onstage = cull.onstageAt(
+          _scroll.hasClients ? _areaOffset : _revealedFrom(Offset.zero),
+        );
+        hiddenAtShownSize = {
+          ...hiddenAtShownSize,
+          for (final id in rectangles.keys)
+            if (!onstage.contains(id)) id,
+        };
         final retainedIds = app.allPanes.map((pane) => pane.id).toSet();
         _inputLayers.removeWhere((id, _) => !retainedIds.contains(id));
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -891,10 +948,10 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         () => GlobalKey<_PaneLayerState>(),
                                       ),
                                       session: pane.session,
-                                      visible: rectangles.containsKey(pane.id),
+                                      visible: onstage.contains(pane.id),
                                       presentation: _presentation(
                                         pane,
-                                        rectangles.containsKey(pane.id),
+                                        onstage.contains(pane.id),
                                         hiddenAtShownSize.contains(pane.id),
                                       ),
                                       child: _PaneCell(
@@ -902,9 +959,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         notifier: app,
                                         pane: pane,
                                         dragging: widget.dragging,
-                                        visible: rectangles.containsKey(
-                                          pane.id,
-                                        ),
+                                        visible: onstage.contains(pane.id),
                                         hiddenAtShownSize: hiddenAtShownSize
                                             .contains(pane.id),
                                         swarmMode: true,
@@ -1165,6 +1220,48 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         ),
       ),
     );
+  }
+}
+
+/// Which shown tiles are painted (#5612): the focused one, which keeps the
+/// keyboard wherever the area is scrolled, and those whose rectangle meets the
+/// viewport made one floor tile larger each way, so the next row is drawn
+/// before it scrolls in. A tile taller than the area spans the canvas it stays
+/// in view across ([_StickyTile]), so it meets the viewport at every offset.
+class _Cull {
+  _Cull(
+    this._rectangles, {
+    required this._canvas,
+    required this._viewport,
+    required Size floor,
+    required this._focused,
+  }) : _margin = Size(floor.width + kPaneGap, floor.height + kPaneGap);
+
+  final Map<int, Rect> _rectangles;
+  final Size _canvas, _viewport, _margin;
+  final int? _focused;
+
+  /// The tiles painted with the area scrolled to [offset], held inside the
+  /// canvas as the scroll views hold it.
+  Set<int> onstageAt(Offset offset) {
+    final left = offset.dx.clamp(
+      0.0,
+      math.max(0.0, _canvas.width - _viewport.width),
+    );
+    final top = offset.dy.clamp(
+      0.0,
+      math.max(0.0, _canvas.height - _viewport.height),
+    );
+    final view = Rect.fromLTRB(
+      left - _margin.width,
+      top - _margin.height,
+      left + _viewport.width + _margin.width,
+      top + _viewport.height + _margin.height,
+    );
+    return {
+      for (final MapEntry(key: id, value: rect) in _rectangles.entries)
+        if (id == _focused || rect.overlaps(view)) id,
+    };
   }
 }
 
