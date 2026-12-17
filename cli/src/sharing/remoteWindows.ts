@@ -19,10 +19,10 @@ export const SHARED_WINDOW_OPEN = 'shared_window_open'
 /** The open's answer: `{requestId, readOnly}`, or `{requestId, error}` with a `RemoteWindowCode`. */
 const SHARED_WINDOW_OPEN_RESULT = 'shared_window_open_result'
 /** An open window ended: `{code}`. The connection may ask again. */
-export const SHARED_WINDOW_CLOSED = 'shared_window_closed'
+const SHARED_WINDOW_CLOSED = 'shared_window_closed'
 /** The windows one computer carries for remote apps, opening or open. Each holds a socket to the backend and one of the
  *  owner's observer places (100 a harness, owner.ts); past it the phone tries its next computer. */
-export const REMOTE_WINDOWS_MAX = 16
+const REMOTE_WINDOWS_MAX = 16
 /** The longest id the app may name: a request id as Share takes one (guestStreams.ts); a machine's and a share's are
  *  UUIDs. */
 const ID_MAX = 128
