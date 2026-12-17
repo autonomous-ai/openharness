@@ -3,8 +3,9 @@
  * Share relay (#5592), with real keys end to end: the phone's session with the gateway (`pairedClient`), the real Share
  * relay over a fake share list and a fake socket to the backend, and the owner's end of the observer handshake
  * (sharing/crypto.ts). Each case fails if the core could hear such a connection, if anyone but the account's own app could
- * open one, if a read share could type, if an open could hold up other frames, or if a window could outlive its
- * connection, its session or the link.
+ * open one, if a read share could type, if an open could hold up other frames, if a window could outlive its
+ * connection, its session or the link, or if the link going could let its connection reach the core or leave its app
+ * believing its window still open.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BackendSocket } from '../backendSocket.js'
@@ -78,7 +79,9 @@ function daemon({ served = true } = {}) {
       () => discover(), () => 'account')
     gateway.serveShareWindows(shareWindows(relay))
   }
-  const link = (gateway as unknown as { link: { sendBestEffort(msg: unknown): boolean; sendBinary(packet: Uint8Array): boolean } }).link
+  const link = (gateway as unknown as {
+    link: { sendBestEffort(msg: unknown): boolean; sendBinary(packet: Uint8Array): boolean; events: { up(): void } }
+  }).link
   const up = vi.spyOn(link, 'sendBestEffort').mockReturnValue(true)
   const upBinary = vi.spyOn(link, 'sendBinary').mockReturnValue(true)
   const core = {
@@ -94,6 +97,8 @@ function daemon({ served = true } = {}) {
   }
   return {
     socket, gateway, core, into,
+    /** The link to the backend is up again, as the socket's `open` says it. */
+    linkUp: () => link.events.up(),
     /** What `connId` was told up the link, opened as its app opens it: sealed for it alone, for a web app, never a device. */
     told: (phone: Phone, connId: string) => up.mock.calls.map(([msg]) => msg as { targetConnId?: string; webEligible?: boolean; commanderEligible?: boolean; frame: Frame })
       .filter((msg) => msg.targetConnId === connId).map((msg) => {
@@ -220,6 +225,44 @@ it.each([
   at.owner.says({ type: 'terminal_ready', payload: { requestId: 't', streamId: STREAM } })
   expect(at.told(at.phone, PHONE)).toHaveLength(told)
   await at.socket.stop()
+})
+
+it("the link going ends the phone's window, never its hold: the core hears it no more, and it is told once the link is back", async () => {
+  const { socket, into, core, told, logged, linkUp, phone, owner } = await windowOpen()
+  into.linkGone()
+  expect(owner.ws.terminate).toHaveBeenCalled()
+  // The phone's E2EE session and its backend id outlive the link: back, what it still sends reaches no one.
+  linkUp()
+  await dispatchDown(socket, phone.seal('terminal_open', take), PHONE)
+  into.enqueueTerminalBinary(PHONE, phone.sealBinary(keys('ok')))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(core.frame).not.toHaveBeenCalled()
+  expect(core.binary).not.toHaveBeenCalled()
+  expect(owner.heard()).toEqual([])
+  // Its window ended, sealed for it: the phone asks this computer again.
+  expect(told(phone, PHONE)).toEqual([
+    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } },
+    { type: 'shared_window_closed', payload: { code: 'SHARE_UNAVAILABLE' } },
+  ])
+  expect(logged()).toEqual(['[sharing] remote_window_opened', '[sharing] remote_window_closed SHARE_UNAVAILABLE'])
+  await dispatchDown(socket, phone.seal(...open('r2')), PHONE)
+  await until(() => dialled.length === 2)
+  await ownerWelcomes()
+  await until(() => told(phone, PHONE).length === 3)
+  expect(told(phone, PHONE)[2]).toEqual({ type: 'shared_window_open_result', payload: { requestId: 'r2', readOnly: false } })
+  expect(core.frame).not.toHaveBeenCalled()
+  await socket.stop()
+})
+
+it('a phone whose session goes after the link went is forgotten: it is told nothing, and its next session reaches the core', async () => {
+  const { socket, into, core, told, linkUp, phone } = await windowOpen()
+  into.linkGone()
+  const again = await pairedClient(socket, PHONE)
+  linkUp()
+  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } }])
+  await dispatchDown(socket, again.seal('terminal_open', take), PHONE)
+  expect(core.frame).toHaveBeenCalledWith(PHONE, { type: 'terminal_open', payload: take }, 'relay', 'web')
+  await socket.stop()
 })
 
 it("an open waits for the owner apart from its connection's line: other apps reach the core, and its leaving is heard at once", async () => {

@@ -365,7 +365,8 @@ describe("a share window for one of the account's own remote apps", () => {
     windows.close()
     expect(two.session.detach).toHaveBeenCalledTimes(1)
     expect(three.session.detach).toHaveBeenCalledTimes(1)
-    for (const connId of ['c2', 'c3', 'c4']) expect(windows.holds(connId)).toBe(false)
+    // The link took their windows, never their connections: each is still held.
+    for (const connId of ['c2', 'c3', 'c4']) expect(windows.holds(connId)).toBe(true)
     expect(two.sink.sendFrame({ type: 'terminal_ready', payload: {} })).toBe(false)
     const late = spiedSession()
     openings[0].resolve(late)
@@ -376,6 +377,53 @@ describe("a share window for one of the account's own remote apps", () => {
     // The link back, the account's app opens again.
     await opened('c2')
     expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false }]])
+  })
+
+  it('the link going takes every window, never its connection: each stays held, and is told once the link is back', async () => {
+    const live = await opened('c1')
+    await opened('c2')
+    const opening = windows.frame('c3', open('r3'), owner)
+    await windows.frame('c4', open('r4'), { accountOwner: false, transport: 'relay' })
+    told.length = 0
+    measured.length = 0
+
+    windows.close()
+    // Nothing reaches the app while the link is down: it is told nothing yet.
+    expect(told).toEqual([])
+    // Its E2EE session and backend id outlive the link: what it sends after reaches no window, and never the core.
+    for (const connId of ['c1', 'c2', 'c3', 'c4']) expect(windows.holds(connId)).toBe(true)
+    await windows.frame('c1', terminalOpen, owner)
+    await windows.binary('c1', clear(TerminalBinaryKind.input, 'ok'))
+    expect(live.session.send).not.toHaveBeenCalled()
+    expect(live.session.sendBinary).not.toHaveBeenCalled()
+    // The open under way comes back after it: let go, and its answer is the link's word below.
+    const late = spiedSession()
+    openings[0].sink.sendFrame(connected(false))
+    openings[0].resolve(late)
+    await opening
+    expect(late.detach).toHaveBeenCalledTimes(1)
+    // A connection whose session went meanwhile is forgotten, its word with it.
+    windows.drop('c2')
+    expect(windows.holds('c2')).toBe(false)
+
+    windows.linkUp()
+    // SHARE_UNAVAILABLE, never the share's end: the phone's window asks this computer again (shared_window.dart
+    // `_ownerAway`), as it does for a close it cannot read.
+    expect(told).toEqual([
+      ['c1', 'shared_window_closed', { code: 'SHARE_UNAVAILABLE' }],
+      ['c3', 'shared_window_open_result', { requestId: 'r3', error: 'SHARE_UNAVAILABLE' }],
+    ])
+    expect(measured).toEqual([
+      'remote_window_closed SHARE_UNAVAILABLE', 'remote_window_closed SHARE_UNAVAILABLE', 'remote_window_refused SHARE_UNAVAILABLE',
+    ])
+    // Told once: the link going and coming again with no window says nothing more.
+    windows.close()
+    windows.linkUp()
+    expect(told).toHaveLength(2)
+    expect(windows.holds('c1')).toBe(true)
+    // And it may open again.
+    await opened('c1')
+    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
   })
 
   it('measures name no share, machine or connection', async () => {
