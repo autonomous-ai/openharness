@@ -53,16 +53,14 @@ function readPane(engine: Engine, text: string, kind: Kind): CaptureRead {
   return kind !== 'quota' && readsAs(SCREENS[engine].inspect(text), kind) ? 'reads' : 'misread'
 }
 
-// Only what the question watcher rings for (lib/questionController.ts): a dialog cut at the top is announced only joined
-// to its hook's question, which no capture holds, and a queued question only while its line or its opened view shows;
-// answers sent or a queued message wait on no one.
+// Only the one thing the question watcher rings for (QuestionWatcher.tick, lib/questionController.ts), in its order: a
+// question first; nothing under a dialog cut at the top, announced only joined to its hook's question, which no capture
+// holds; then a dialog the person answers; then a queued question, only while its line or its opened view shows.
+// Answers sent or a queued message wait on no one.
 function readsAs(reading: ScreenReading, kind: Exclude<Kind, 'quota'>): boolean {
   const asked = reading.question?.kind === 'question' ? reading.question : null
-  const view = asked && !asked.partial && asked.question && asked.rows.length > 0 ? asked : null
-  switch (kind) {
-    case 'question': return view !== null && !isApprovalDialog(view)
-    case 'permission': return view !== null && isApprovalDialog(view)
-    case 'queued': return !!(reading.queued?.line || reading.queued?.view)
-    default: return reading.dialog === kind
-  }
+  if (asked && !asked.partial && asked.question && asked.rows.length > 0) return kind === (isApprovalDialog(asked) ? 'permission' : 'question')
+  if (asked?.partial) return false
+  if (reading.dialog) return reading.dialog === kind
+  return kind === 'queued' && !!(reading.queued?.line || reading.queued?.view)
 }
