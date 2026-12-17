@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
 import 'package:harness/shortcuts/app_shortcuts.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -139,9 +140,10 @@ void main() {
         final words = inBox(find.text(text));
         expect(keys, findsOneWidget, reason: action.name);
         expect(words, findsOneWidget, reason: action.name);
-        final line = tester.getCenter(types.at(i++)).dy;
-        expect(tester.getCenter(keys).dy, moreOrLessEquals(line, epsilon: 1));
-        expect(tester.getCenter(words).dy, moreOrLessEquals(line, epsilon: 1));
+        // By their tops: the test font is wide enough to wrap the last text.
+        final line = tester.getTopLeft(types.at(i++)).dy;
+        expect(tester.getTopLeft(keys).dy, moreOrLessEquals(line, epsilon: 1));
+        expect(tester.getTopLeft(words).dy, moreOrLessEquals(line, epsilon: 1));
         keyLefts.add(tester.getTopLeft(keys).dx);
         textLefts.add(tester.getTopLeft(words).dx);
       }
@@ -161,4 +163,30 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  // A row reads its keys from the table: an action gone from it fails here,
+  // rather than printing keys nobody binds.
+  testWidgets('a row whose action left the table fails in debug', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AboutTimBox(
+          version: '9.8.7',
+          shortcuts: [
+            for (final shortcut in appShortcuts())
+              if (shortcut.action != ShortcutAction.zoomPane) shortcut,
+          ],
+        ),
+      ),
+    );
+    expect(
+      tester.takeException(),
+      isA<AssertionError>().having(
+        (e) => e.message,
+        'message',
+        contains('zoomPane'),
+      ),
+    );
+  });
 }
