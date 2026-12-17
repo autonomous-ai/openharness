@@ -496,7 +496,7 @@ it('takes the new dialog rings\' names (#5622)', async () => {
 })
 // docs/plans/2026-12-17-codex-waiting-screens-design.md: written out from it, not from the contract's lists.
 it('takes Codex\'s new dialog rings\' names (#5623)', async () => {
-  const counters = { dial_needs_dialog_daemon: 1, dial_needs_dialog_sandbox: 1 }
+  const counters = { dial_needs_dialog_daemon: 1, dial_needs_dialog_sandbox: 1, dial_needs_dialog_verify: 1 }
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })

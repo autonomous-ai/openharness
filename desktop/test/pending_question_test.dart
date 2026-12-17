@@ -168,7 +168,7 @@ void main() {
       }
     });
 
-    // The daemon's devices write the same sixteen lines (cli/src/cable/dialogLines.ts):
+    // The daemon's devices write the same seventeen lines (cli/src/cable/dialogLines.ts):
     // a dial shows one dialog in one set of words, whichever way it heard of it.
     // A line holding an apostrophe is double-quoted there (#5623).
     test('a dialog\'s lines are the CLI\'s, word for word (#5479, #5623)', () {
@@ -182,7 +182,7 @@ void main() {
         ).allMatches(body))
           m.group(1)!: m.group(2) ?? m.group(3)!,
       };
-      expect(cli, hasLength(16));
+      expect(cli, hasLength(17));
       expect(dialogLines, cli);
     });
 

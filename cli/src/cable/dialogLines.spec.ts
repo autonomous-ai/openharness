@@ -22,6 +22,7 @@ describe('the dialog lines (#5479)', () => {
       renderer: 'Try fullscreen?',
       daemon: "Fix Codex's server?",
       sandbox: 'Set up the sandbox?',
+      verify: "Verify it's you?",
     })
     expect(dialogLine('account')).toBe('Choose a Claude account')
   })

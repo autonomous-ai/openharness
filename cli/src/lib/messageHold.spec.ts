@@ -384,6 +384,13 @@ describe('what the person is told', () => {
     for (const hold of ['daemon_open', 'sandbox_open']) expect(isMessageHold(hold), hold).toBe(true)
   })
 
+  // Its Verify starts a Touch ID check on the computer, which no dial or phone can give (#5623).
+  it('tells the person Codex asks them to verify it is them, and to answer on the computer (#5623)', () => {
+    expect(messageHoldText('codex', 'verify_open'))
+      .toBe('Codex is asking you to verify it\'s you. Answer it on the computer, then send the message again.')
+    expect(isMessageHold('verify_open')).toBe(true)
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)

@@ -137,7 +137,7 @@ describe('read-only engine screen workers', () => {
       expect(screenReading({ ...bypass, dialog }), dialog).toBe(false)
     for (const dialog of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer']) expect(screenReading({ ...bypass, dialog }), dialog).toBe(true)
   })
-  it.each(['daemon', 'sandbox'] as const)('names Codex\'s %s dialog, held by its own hold (#5623)', k => {
+  it.each(['daemon', 'sandbox', 'verify'] as const)('names Codex\'s %s dialog, held by its own hold (#5623)', k => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading({ ...account, dialog: k, messageHold: `${k}_open` })).toBe(true)
     expect(assembleScreen('codex', '', account.pane, null, k)).toMatchObject({ dialog: k, messageHold: `${k}_open` })
