@@ -86,6 +86,28 @@ describe('claudeWaitLines', () => {
     expect(claudeWaitLines([long])).toEqual([])
     expect(claudeWaitLines(['The session that runs here needs your input'])).toEqual(['The session that runs here needs your input'])
   })
+
+  it('keeps a capital inside a word: GitHub, macOS (#5640)', () => {
+    // 80097371: 113 characters of prose, which a split at `Git|Hub` cut to a line.
+    expect(claudeWaitLines([
+      'leave it undone.create_webhook_trigger requires bodyClaude wants to make an outside event, such as a GitHub event, ' +
+        'start a cloud scheduled task under your claude.ai account.<<autonomous-loop-dynamic>>',
+    ])).toEqual([])
+    expect(claudeWaitLines(['Open the macOS Settings needs your input'])).toEqual(['Open the macOS Settings needs your input'])
+    expect(claudeWaitLines(['Run PowerShell then the JavaScript check needs your input']))
+      .toEqual(['Run PowerShell then the JavaScript check needs your input'])
+  })
+
+  it('counts a line\'s 80 characters from the start of the string its head stands in (#5640)', () => {
+    // 89041578: a head inside a sentence is prose, however short its own tail.
+    expect(claudeWaitLines([
+      'Nothing takes effect until you accept it.The diff for this proposal could not be computed, so it cannot be ' +
+        'accepted here. Compare the file with what Claude proposed yourself, or discard it.',
+    ])).toEqual([])
+    // 81995854: the head after a space in a short string is still a line.
+    expect(claudeWaitLines(['  running Waiting for leader to approve network access to Network Access/permissions']))
+      .toEqual(['Waiting for leader to approve network access to'])
+  })
 })
 
 describe('printableRuns', () => {
@@ -100,5 +122,24 @@ describe('printableRuns', () => {
       ...enc('eleven’char'), // 11 characters in 13 bytes
     ])
     expect(printableRuns(bytes)).toEqual(['first run here', 'second run ok', 'third’s run ok', 'fourth run ok', 'fifth run okay'])
+  })
+
+  it('keeps a UTF-16LE neighbour\'s bytes out of a run (#5640)', () => {
+    const enc = (text: string) => [...new TextEncoder().encode(text)]
+    const utf16 = (text: string) => [...text].flatMap((char) => [char.charCodeAt(0) & 0xff, char.charCodeAt(0) >> 8])
+    // 81375091: a UTF-16LE string right after the run's own text opens with a printable byte.
+    const upload = Uint8Array.from([...enc('Claude wants to upload a file to this artifact.'), ...utf16('file_path is on a volume')])
+    expect(printableRuns(upload)).toEqual(['Claude wants to upload a file to this artifact.'])
+    expect(claudeBinarySources(upload, '2.1.351').map((source) => source.text))
+      .toEqual(['Claude wants to upload a file to this artifact.'])
+    // 86758073: `…` (0x26 0x20) ends a UTF-16LE string just before the run.
+    expect(printableRuns(Uint8Array.from([...utf16('review start…'), ...enc(' yourself, or run /ship again.')])))
+      .toEqual([' yourself, or run /ship again.'])
+    // `’` (0x19 0x20): only its high byte, a space, is printable.
+    expect(printableRuns(Uint8Array.from([...utf16('the file isn’'), ...enc(' a long latin run')])))
+      .toEqual([' a long latin run'])
+    // A run after a UTF-16LE string that ends in ASCII keeps its first bytes.
+    expect(printableRuns(Uint8Array.from([...utf16('functions:'), ...enc('tengu_crystalline_storm')])))
+      .toEqual(['tengu_crystalline_storm'])
   })
 })
