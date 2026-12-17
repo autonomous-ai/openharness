@@ -446,9 +446,12 @@ class SelectionTests(unittest.TestCase):
         for path in ["desktop/lib/measurement/setup_transport.dart"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("backend", path))
-        for path in ["backend/src/lib/deviceAckCore.ts"]:
+        # remoteWindows.spec.ts imports terminalRelay.ts: its window bound fails when the relay's buckets change.
+        for path in ["backend/src/lib/deviceAckCore.ts", "backend/src/lib/terminalRelay.ts"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("cli", path))
+                self.assertTrue(planner.reads("windows-e2e", path))
+                self.assertIn("cli", planner.select([path])[0])
 
     def test_every_desktop_file_the_phone_tests_read_selects_mobile(self):
         # The phone's tests name what they read as '../desktop/<path>', or an import of '../../desktop/<path>'.
