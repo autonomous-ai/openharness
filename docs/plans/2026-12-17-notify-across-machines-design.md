@@ -142,6 +142,7 @@ old backend leaves `notify` answering `no dial` at once.
   as today) **or** another machine of the account showed a dial, recorded as `accountDial: true` in the same file, so a
   later pass with the list unreachable keeps it. Claude Code and Codex alike. A person's
   `harness device <engine> disable` (`dial-skill.json` `removed`) stays as today.
+- **Built:** a Claude Code or Codex plugin pass asked while one runs runs once more after it, and its askers get that run's result, so a dial elsewhere seen during the start's pass is not lost.
 - **Existing installs**: the dial host's sync wakes B's devices once B's updated daemon comes online, and the
   devices' setup runs its pass at start (`dialSetup.ts`), so this account's Mac Studio sets itself up with nothing done
   by hand. The PR names the pass and the time from the dial's hello on A to `installed: true, enabled: true` on B.
@@ -176,6 +177,7 @@ old backend leaves `notify` answering `no dial` at once.
   sealed for that machine's node, one post a machine a card, at most 16 machines (the fleet's list bound), never
   retried. A machine with no pinned key is skipped, never sent to: it would get plain text (`deviceLink.ts:340`); a test
   covers the skip.
+- **Built:** the lane's refusal of a request (`UNSUPPORTED`, `NOT_LINKED`, a timeout) is an answer, read by its code (`fleet.ts` `laneAsk`), never the fleet failing.
 - **Result.** `notify` prints `shown <id>` when the local dial or at least one dial host took it within 3 s; `limited`
   when B's limits refused it; `no dial` when none took it, with stderr naming each machine that did not answer
   (`harness device notify: <machine name> did not answer`). Never `shown` for a card no dial took. A host that takes
@@ -197,6 +199,8 @@ old backend leaves `notify` answering `no dial` at once.
   app, on B). At most 40 remote
   cards a sending machine, 1 post a second a sending machine; past either, `limited`. Counted as today's remote wait
   (`dial_ring_wait_remote`), with no content.
+- **Built:** the host asks its dials the card as the question `shown:<row>`, its row `r` and 8 hex, which they only show.
+- **Built:** a tap toasts `On {name}` (`on_machine`), rather than showing it on the card.
 - **Answer and close.** A Reply or a ✕ on a dial host goes back to B as `notice_answer` (card id, `reply` with its
   words or `close`), sealed for B. B delivers a Reply as a local one does (`ReplySends`) and answers its outcome (`sent`,
   `held` for a busy agent, `not sent`), which the host shows as a local Reply's; then B closes the card and sends
@@ -259,3 +263,4 @@ today's `main` and rebased onto #5598 when it lands.
 - **Q7**: two PRs, the backend first (§5).
 - **Q8**: a card whose agent left closes on the hosts as it leaves B's dial, and is posted again `restored` when the
   agent is found.
+  Built: found again under its agent's own id or a new one, alike.
