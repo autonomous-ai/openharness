@@ -24,8 +24,8 @@ export function verifyProblems(
   if (!base) problems.push(`no ${engine} snapshot for the baseline ${baseline}`)
 
   const mapped = new Set(ledger.flatMap((screen) => screen.sources))
+  const grandfathered = new Set(base?.sources.map((source) => source.id))
   if (current && base) {
-    const grandfathered = new Set(base.sources.map((source) => source.id))
     for (const source of current.sources) {
       if (grandfathered.has(source.id) || mapped.has(source.id)) continue
       problems.push(`${engine} ${version}: source ${source.id} (${source.where}) is new since ${baseline} and no screen maps it`)
@@ -45,6 +45,10 @@ export function verifyProblems(
     if ('open' in outcome) {
       if (since && !versionAtLeast(baseline, since)) problem(`open, but since ${screen.since} is above the baseline ${baseline}`)
       if (!/^#\d+$/.test(outcome.open)) problem(`open names no item (#<digits>): "${outcome.open}"`)
+      // Open is the baseline's own state: a source the baseline did not have needs an outcome, and open is none.
+      for (const id of screen.sources) {
+        if (base && known.has(id) && !grandfathered.has(id)) problem(`open, but source ${id} is new since the baseline ${baseline}`)
+      }
     } else if ('read' in outcome) {
       if (outcome.captures.length === 0) problem(`reads as ${outcome.read} with no capture`)
       for (const capture of outcome.captures) {
