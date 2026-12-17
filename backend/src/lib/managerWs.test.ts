@@ -61,6 +61,7 @@ vi.mock('../utils/logger.js', () => ({
 }))
 
 import { attachManager } from './managerWs.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 class FakeManagerSocket extends EventEmitter {
   readyState = 1
@@ -124,6 +125,21 @@ describe('manager node readiness', () => {
     ws.emit('message', Buffer.from(JSON.stringify(big)))
     expect(state.publishAppUp).not.toHaveBeenCalledWith('stream-big', big)
     expect(state.publishAppUp).toHaveBeenCalledWith('stream-big', { t: 'app_abort', streamId: 'stream-big', reason: 'frame_too_large' })
+
+    ws.emit('close')
+  })
+
+  it('drops a frame that parses to something other than a plain object, like one that does not parse, and handles the next', async () => {
+    const ws = new FakeManagerSocket()
+    attachManager(ws as never, 'manager-3', 'app')
+    const before = await droppedFrames('manager')
+
+    for (const text of ['null', '1', '"x"', '[]']) ws.emit('message', Buffer.from(text))
+    const next = { t: 'app_res_body', streamId: 'stream-next', chunk: 'AAAA' }
+    ws.emit('message', Buffer.from(JSON.stringify(next)))
+    expect(state.publishAppUp.mock.calls).toEqual([['stream-next', next]])
+    expect(ws.terminate).not.toHaveBeenCalled()
+    expect(await droppedFrames('manager')).toBe(before + 4)
 
     ws.emit('close')
   })

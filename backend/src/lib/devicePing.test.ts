@@ -44,6 +44,7 @@ vi.mock('./hub.js', async original => ({
 
 import { handleDeviceUpgrade } from './deviceWs.js'
 import { DEVICE_IDLE_DEADLINE_MS } from './hub.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 class Socket extends EventEmitter {
   readyState = 1; bufferedAmount = 0
@@ -80,4 +81,20 @@ it('a device attached to a machine pings the backend alone, and the ping still k
   // The same socket, silent, is dropped: the sweep above was live.
   await vi.advanceTimersByTimeAsync(DEVICE_IDLE_DEADLINE_MS + 5_000)
   expect(device.terminate).toHaveBeenCalled()
+})
+
+it('a device text frame that parses to something other than a plain object is dropped, like one that does not parse, and the next is handled', async () => {
+  const device = new Socket()
+  m.upgrade.mockImplementation((_r, _s, _h, done) => done(device))
+  handleDeviceUpgrade({ url: '/api/device-ws?computer=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', headers: { 'sec-websocket-protocol': 'access-token' } } as never,
+    raw() as never, Buffer.alloc(0))
+  await flush()
+  const before = await droppedFrames('device')
+  for (const text of ['null', '1', '"x"', '[]']) device.emit('message', Buffer.from(text), false)
+  device.frame({ type: 'machine_select', payload: { machineId: 'mac' } })
+  await flush()
+  expect(device.sent()).toContainEqual({ type: 'machine_selected', payload: { machineId: 'mac' } })
+  expect(device.close).not.toHaveBeenCalled()
+  expect(await droppedFrames('device')).toBe(before + 4)
+  device.close()
 })
