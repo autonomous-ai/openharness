@@ -1,5 +1,5 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
-// logo and name, k/N beside ✕ (#5498), ✕, the daemon's line, the letter, then by the row Reply and Clarify, Reply
+// logo and name, k/N beside Dismiss (#5498), Dismiss (#5603), the daemon's line, the letter, then by the row Reply and Clarify, Reply
 // alone, a menu's choices and Send (#5326), where to answer it, or nothing. While its Reply records or sends: today's
 // listening scene for the row's agent, alone.
 #include <stdio.h>
@@ -10,8 +10,9 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
-       LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_GAP = 16,
+// Dismiss (#5603) at the name row's right, in the ✕'s place; the name's room from the letter's x to 16 px short of it.
+enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO = 44, LOGO_GAP = 12, LINE_W = 600,
+       KN_GAP = 16, DISMISS_X = 540, DISMISS_W = 156, NAME_X = LETTER_X, NAME_W = DISMISS_X - KN_GAP - NAME_X,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
        // A menu's letter: two lines, the quota line's most at the Pro's width (y 100..248, its cover to 266); its three
        // choices under it at the letter's width; its line (no answer) between them and Send.
@@ -34,26 +35,6 @@ static void centre(ht_scene_t *s, int cx, int cy, const ht_pro_font_t *f, unsign
 {
     const int w = ht_pro_width(f, t);
     ph_text(s, cx - w / 2, cy, w + 2, f, rgb, t);
-}
-
-// A stroke of the ✕ from a to b (16ths of a px, on a 45 degree line), 3.2 px wide: a quad of two triangles whose shared
-// edge is inner, so no seam shows. u runs along it and n across it, each 1.6 / sqrt 2 px = 18 sixteenths.
-static void stroke(ht_scene_t *s, int ax, int ay, int bx, int by, uint16_t ink)
-{
-    const int ux = bx > ax ? 18 : -18, uy = by > ay ? 18 : -18, nx = -uy, ny = ux;
-    const int a1x = ax - ux + nx, a1y = ay - uy + ny, a2x = ax - ux - nx, a2y = ay - uy - ny;
-    const int b1x = bx + ux + nx, b1y = by + uy + ny, b2x = bx + ux - nx, b2y = by + uy - ny;
-    pod_tri_inner(s, a1x, a1y, b1x, b1y, b2x, b2y, ink, 4);
-    pod_tri_inner(s, a1x, a1y, b2x, b2y, a2x, a2y, ink, 1);
-}
-// The ✕ pill: raised, a 2 px rim, the cross of the mockup's svg (4..18 in a 22 px box) centred in it.
-static void x_mark(ht_scene_t *s)
-{
-    ht_pro_rect_aa(s, X_X, NAME_Y, X_W, X_H, X_H / 2, C(PH_BORDER));
-    ht_pro_rect_aa(s, X_X + X_RIM, NAME_Y + X_RIM, X_W - 2 * X_RIM, X_H - 2 * X_RIM, X_H / 2 - X_RIM, C(PH_RAISED));
-    const int bx = (X_X + (X_W - X_BOX) / 2) * 16, by = (NAME_Y + (X_H - X_BOX) / 2) * 16, lo = 4 * 16, hi = 18 * 16;
-    stroke(s, bx + lo, by + lo, bx + hi, by + hi, C(PH_INK));
-    stroke(s, bx + hi, by + lo, bx + lo, by + hi, C(PH_INK));
 }
 
 // A pill at x, y: its rim round its fill and the label in `face`; dimmed it is all mixed 40 % over the page's black.
@@ -162,33 +143,34 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     s->background = C(PH_AGENT_BG);   // black, as the agent room (#4949); the letter's covers paint this beyond its edges
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
-    x_mark(s);
+    // Dismiss (#5603): the word, not a ✕, which read as "notifications off"; it sets the card aside, as Clarify's pill.
+    pill(s, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, &CLARIFY, &ph_sb_26, "Dismiss", true);
     if (row) {
         char name[64];
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
-        // k/N, when several wait, on the name's row beside ✕ (#5498): the letter grows into the room it had below. The
-        // name, centred, gives up that width on both sides.
-        int name_w = NAME_W - LOGO - LOGO_GAP;
+        // k/N, when several wait, on the name's row beside Dismiss (#5498): the letter grows into the room it had
+        // below. The logo and name centre in what is left of the row, a long name cut to it.
+        int right = DISMISS_X - KN_GAP;
         if (n->total >= 2) {
             char kn[16];
             snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-            const int kw = ht_pro_width(&ph_sb_26, kn), kx = X_X - KN_GAP - kw;
+            const int kw = ht_pro_width(&ph_sb_26, kn), kx = DISMISS_X - KN_GAP - kw;
             ph_text(s, kx, NAME_Y + NAME_H / 2, kw + 2, &ph_sb_26, PH_ROOM_MUTED, kn);
-            const int room = 2 * (kx - KN_GAP - POD_W / 2) - LOGO - LOGO_GAP;
-            if (room < name_w) name_w = room;
+            right = kx - KN_GAP;
         }
-        ph_fit(name, sizeof name, who, &ph_sb_32, name_w);
-        const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
+        const int room = right - NAME_X;
+        ph_fit(name, sizeof name, who, &ph_sb_32, room - LOGO - LOGO_GAP);
+        const int nw = ht_pro_width(&ph_sb_32, name), x = NAME_X + (room - (LOGO + LOGO_GAP + nw)) / 2;
         ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
     ph_need_body(f, m);
-    // Last: hits are scanned last to first, so ✕ always wins. Drawn for the page's row: a frame that moved the page
+    // Last: hits are scanned last to first, so Dismiss always wins. Drawn for the page's row: a frame that moved the page
     // before the lift makes it stale, and it clears nothing.
-    if (row) pod_hit_add_id(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, n->index, row->id);
-    else pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, 0);
+    if (row) pod_hit_add_id(f, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, POD_A_NEED_IGNORE, n->index, row->id);
+    else pod_hit_add(f, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, POD_A_NEED_IGNORE, 0);
 }
 
 uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
