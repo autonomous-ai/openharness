@@ -525,6 +525,26 @@ describe('a turn, delivered and said so', () => {
     expect(router.sendTurn('r9', 'deaf too')).toMatchObject({ ok: false, machine: 'abcdef01' })
   })
 
+  // #5598 review: a Stop or an answer sent to a machine whose last request did not come back went nowhere, and the
+  // dial was told it went.
+  it('refuses a Stop or an answer for a machine whose last request did not come back, as a turn', async () => {
+    const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
+    const log = vi.fn()
+    const local = localOf({ log })
+    const router = new FleetRouter(local, fleet)
+    await settled(router)
+    fleet.reachable = () => ({ ok: false, at: Date.now() - 4_000 })
+    expect(router.stopTurn('r1')).toBe(false)
+    expect(router.answer('r1', 'q', { k: 'v' })).toBe(false)
+    for (const call of [fleet.stopTurn, fleet.answer, local.stopTurn, local.answer]) expect(call).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('cable: refused a Stop for r1 — other last failed 4s ago')
+    expect(log).toHaveBeenCalledWith('cable: refused an answer for r1 — other last failed 4s ago')
+    // Never asked is not a refusal.
+    fleet.reachable = () => null
+    expect(router.stopTurn('r1')).toBe(true)
+    expect(router.answer('r1', 'q', { k: 'v' })).toBe(true)
+  })
+
   it('stops, answers and switches models on the agent’s own machine', async () => {
     const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
     const updateAgent = vi.fn()
