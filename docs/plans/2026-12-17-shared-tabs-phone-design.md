@@ -164,7 +164,13 @@ panel:226-229, 382-386).
 - **Terminal content:** end-to-end encrypted from the owner's daemon to the member's own computer (the relay opens it
   there, `relay.ts:184-205`, as for the Desktop), and again from that computer to the member's phone. The backend
   relays both legs and can read neither. The carrying computer is the member's own, the one the Desktop already uses;
-  it logs fixed words and codes only, never a share id, name or content.
+  it logs fixed words and codes only, never a share id, the owner's machine id or a part of it, a name or content.
+- **Sealed only:** on the window's connection the phone hears `shared_window_*`, `observer_share_changed`,
+  `terminal_closed` and `terminal_error` only sealed by the carrying computer, which seals all it passes on of a window;
+  in the clear they are the relay's, and dropped. Only an open's refusal is still heard in the clear, from a daemon
+  before share windows (`mobile/lib/ws/ws_conn.dart` `_sealedOnly`, `_isolatedSealedOnly`).
+- **An owner's flood:** what the owner sends a window leaves by the carrying computer's own backend link, so each
+  window passes on only its share of that link's budgets (Bounds), and the member's own remote terminals keep theirs.
 
 ### Bounds
 
@@ -180,6 +186,7 @@ panel:226-229, 382-386).
 | Share windows one computer carries for remote apps | 1 per connection, at most 16 | new, `remoteWindows.ts` |
 | End-to-end sessions one computer holds | 64, every remote app together | `manager.ts:93`, unchanged |
 | Relay budget of a window's output | the carrying computer's per-minute terminal budgets on its backend link, shared with the member's own remote terminals there | `backend/src/lib/terminalRelay.ts:70`, unchanged |
+| What one window passes on from the owner | 1/32 of each of those budgets a minute: its JSON frames together 18 and 2 MiB, keyframes 18 and 2 MiB, syncs 37, output 15,000 frames and 16 MiB (two of the link's busy streams); an upload's progress once per chunk the app sent. Past it, dropped until the minute turns, one `[sharing] remote_window_capped <budget>` line a window a minute, no ids or names. 16 windows flooding leave the member's own terminals half of every budget | new, `remoteWindows.ts` `PER_MINUTE` |
 | Input frame, pieces, pace, queue | 512 KiB, 32,832-byte pieces, 60 messages a second, 256 waiting | `relay.ts:51-59`, `input.ts:13-24`, unchanged |
 
 - Reads happen on the existing triggers only.
