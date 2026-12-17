@@ -4869,15 +4869,25 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside
-    // Harness, whatever its id, approves nothing, and the fleet never hears of it.
+    // Harness, whatever its id, approves nothing, and the fleet never hears of it. Nor is it a refusal the dial is told
+    // (#5598 review): the dial shows the in-app line for it, and "did not answer" would be wrong.
     it('an answer or a reviewed answer for an agent outside Harness, an approval\'s id or not, reaches nothing', async () => {
       const { host, fleet, heard } = setup()
-      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBe(false)
+      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBe(true)
       expect(await host.answerReviewed({ agentId: 'o1', requestId: 'approval:8', questions: [], answers: { approval: 'Allow' }, selections: {} }))
         .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
       expect(fleet.answer).not.toHaveBeenCalled()
       expect(fleet.answerReviewed).not.toHaveBeenCalled()
       expect(JSON.stringify(heard())).not.toContain('approval:')
+    })
+
+    // #5598 review: a Stop for an agent outside Harness reaches nothing, and is no refusal the dial is told: on a window's
+    // tab the dial does not know it is another app's, and "Not sent: it did not answer." would be wrong.
+    it('a Stop for an agent outside Harness reaches nothing and is not told as refused', async () => {
+      const { host, fleet, heard } = setup()
+      expect(host.stopTurn('o1')).toBe(true)
+      expect(fleet.stopTurn).not.toHaveBeenCalled()
+      expect(JSON.stringify(heard())).not.toContain('o1')
     })
 
     it('an answer for a Harness agent goes to the fleet as before, whatever its id', async () => {
