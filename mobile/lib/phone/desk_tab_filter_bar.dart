@@ -15,6 +15,7 @@ class DeskTabFilterChoice {
     required this.id,
     required this.name,
     required this.count,
+    this.loading = false,
   });
 
   final String? id;
@@ -22,6 +23,11 @@ class DeskTabFilterChoice {
 
   /// How many harnesses picking it would list for the query as it stands.
   final int count;
+
+  /// Whether the tab's agents are still on their way — another account's
+  /// shared tab after a cold start, before the shares are read. Not dimmed:
+  /// a chip with nothing behind it YET is not a tab whose machine is asleep.
+  final bool loading;
 }
 
 /// The chips under Find's field: All, then the desk's tabs in the desk's order.
@@ -34,7 +40,8 @@ class DeskTabFilterChoice {
 ///
 /// ⚠️ **A chip with nothing behind it is dimmed, never hidden.** A tab whose
 /// machine is asleep holds nothing this phone can open, and a chip that vanished
-/// with it would read as a tab that was closed.
+/// with it would read as a tab that was closed. One still loading
+/// ([DeskTabFilterChoice.loading]) is not dimmed.
 ///
 /// A `+` after the last tab ([onNewTab]) is the desktop's `+` after its tabs:
 /// a New Tab, which becomes a tab on every computer once its first harness is
@@ -261,7 +268,7 @@ class _FilterChipState extends State<_FilterChip> {
     final tty = Tty.of(context);
     final choice = widget.choice;
     final selected = widget.selected;
-    final empty = choice.count == 0;
+    final empty = choice.count == 0 && !choice.loading;
     // The picked chip is the one solid thing on the rail — the terminal's ink
     // turned into ground — so which tab the list is showing is read without
     // reading.

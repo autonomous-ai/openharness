@@ -110,6 +110,10 @@ const Set<String> encryptedDownTypes = {
   'terminal_scroll',
   'terminal_chunked_upload_begin',
   'terminal_chunked_upload_cancel',
+  // Another account's harness, opened through one of the account's own computers
+  // (`sharing/shared_window.dart`): which share, on whose machine. The computer's gateway takes it
+  // sealed only, and the relay never learns it.
+  'shared_window_open',
   'p2p_offer',
   'p2p_answer',
   'p2p_ice_candidate',

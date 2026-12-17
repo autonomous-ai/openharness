@@ -282,9 +282,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   })?
   _newAgent() {
     final showing = widget.showing;
+    // The account's own machines only: another account's harness on screen is never a place to
+    // start one (#5592), so the command's own pick goes instead.
     final here = showing == null
         ? null
-        : widget.notifier.stateOf(showing.machineId);
+        : widget.notifier.machineStates[showing.machineId];
     final ready = here != null && here.nodeOnline != false && !here.needsLink;
     // The `New Harness` command's own pick (`phoneSearchCommands`), opened here rather than
     // through the command so the picked tab goes with it.
@@ -491,7 +493,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
               final newAgent = _newAgent();
               final hasText = _controller.text.isNotEmpty;
               // `:` — the models of the harness on screen, not harnesses: no New Harness under them.
-              final models = _search.isModelMode && widget.showing != null;
+              // None for another account's harness: its models are the owner's, as on the Desktop.
+              final models =
+                  _search.isModelMode &&
+                  widget.showing != null &&
+                  !widget.notifier.isSharedMachine(widget.showing!.machineId);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

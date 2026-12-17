@@ -1,14 +1,22 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/access_token_source.dart';
+import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
+import 'package:harness_mobile/phone/phone_shell.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/welcome/how_it_works.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
@@ -21,15 +29,19 @@ import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
+import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/pending_question.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:xterm/xterm.dart';
 
 import '../desk_fixture.dart';
+import '../sharing/fake_shared_dial.dart' as shared;
+import '../viewer_app_fixture.dart';
 import '../voice_fakes.dart';
 
 /// Renders the phone's three screens — Focus, Find, New — at iPhone 14 size in
@@ -798,6 +810,401 @@ void main() {
     final key = await pumpScreen(tester, SettingsPage(notifier: notifier));
     await shoot(tester, key, '5-settings');
   });
+
+  // A tab another account shared (#5592), on the phone shell as the click-through test drives it
+  // (`shared_tab_click_through_test.dart`): Pat's own computer `m` running `Notes`; Ann's tab
+  // "Launch" on her computer `om`, `Plan launch` (Can view) and `Fix login` (Can control), carried
+  // by `m` through the fake dial.
+  group('shared tab', () {
+    // memberDeskTabId of Ann's tab, as `shared_tab_test.dart` derives it.
+    const launchId = '184d7473a93163bdad62494806ed222b';
+
+    Map<String, Object?> grant(
+      String agentId,
+      String name,
+      String permission,
+    ) => {
+      'id': 'grant-$agentId',
+      'agentId': agentId,
+      'name': name,
+      'engine': 'claude',
+      'ownerPublicKey': '${'A' * 43}=',
+      'expiresAt': '2027-01-15T00:00:00.000Z',
+      'permission': permission,
+    };
+
+    Map<String, Object?> shares({String status = 'running'}) => {
+      'machines': [
+        {
+          'machineId': 'om',
+          'name': 'Ann Mac',
+          'authMode': 'remote',
+          'status': status,
+          'shared': true,
+          'ownerName': 'Ann',
+          'shares': [
+            grant('x', 'Fix login', 'write'),
+            grant('y', 'Plan launch', 'read'),
+          ],
+        },
+      ],
+    };
+
+    final desk = {
+      'revision': 3,
+      'tabs': [
+        {
+          'id': 'w',
+          'name': 'Work',
+          'nameIsCustom': true,
+          'panes': [
+            {'machineId': 'm', 'agentId': 'a'},
+          ],
+        },
+        {
+          'id': launchId,
+          'name': 'Launch',
+          'nameIsCustom': true,
+          'panes': [
+            {'machineId': 'om', 'agentId': 'y'},
+            {'machineId': 'om', 'agentId': 'x'},
+          ],
+        },
+      ],
+    };
+
+    /// The owner's Claude Code, asking, at the phone's width.
+    const question =
+        '\x1b[H\x1b[2J\x1b[1m⏺\x1b[0m The login test fails on a stale\r\n'
+        '  session cookie. I\'ll clear it in setUp.\r\n'
+        '\r\n'
+        '\x1b[32m⏺\x1b[0m \x1b[1mUpdate\x1b[0m(test/login_test.dart)\r\n'
+        '  ⎿  Updated with \x1b[32m3\x1b[0m additions\r\n'
+        '\r\n'
+        ' \x1b[1mBash command\x1b[0m\r\n'
+        '   flutter test test/login_test.dart\r\n'
+        ' Do you want to proceed?\r\n'
+        ' \x1b[36m❯ 1. Yes\x1b[0m\r\n'
+        '   2. No\r\n'
+        '\r\n'
+        ' \x1b[2mEsc to cancel · Enter to confirm\x1b[0m';
+
+    late ViewerRig rig;
+    late _Backend backend;
+    late shared.FakeSharedDial dial;
+    late List<shared.ScriptedConn> windows;
+
+    Future<void> flush(WidgetTester tester) async {
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(Duration.zero);
+      }
+    }
+
+    Future<void> frames(WidgetTester tester) async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+    }
+
+    /// Pat's phone launched over [storage], signed in, `m` up, the desk read, and the shell drawn
+    /// on [phone]. The shares answer when [sharesAnswer] does.
+    Future<GlobalKey> launch(
+      WidgetTester tester,
+      _Phone phone, {
+      MemoryKeyValueStore? storage,
+      Future<Object> Function()? sharesAnswer,
+    }) async {
+      // The shell's own mic: its plugin's channel answers nothing, so nothing records. The
+      // render's real-async steps would otherwise let its missing plugin fail the test.
+      const record = MethodChannel('com.llfbandit.record/messages');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(record, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+      dial = shared.FakeSharedDial();
+      windows = [];
+      rig = viewerApp(
+        storage:
+            storage ??
+            (MemoryKeyValueStore()
+              ..values['phone_last_agent_v1'] = jsonEncode({
+                'machineId': 'm',
+                'agentId': 'a',
+              })),
+        sharedWindowDial:
+            (
+              machineId, {
+              required onEvent,
+              required onStatus,
+              required onBinary,
+            }) {
+              final conn = dial(
+                machineId,
+                onEvent: onEvent,
+                onStatus: onStatus,
+                onBinary: onBinary,
+              );
+              windows.add(conn as shared.ScriptedConn);
+              return conn;
+            },
+      );
+      rig.app
+        ..deafMachineListInterval = const Duration(days: 1)
+        ..asleepMachineListInterval = const Duration(days: 1)
+        ..asleepMachinesListInterval = const Duration(days: 1)
+        ..noMachineListInterval = const Duration(days: 1);
+      rig.app.api = ApiClient(
+        config: const AppConfig(apiBaseUrl: 'https://api.invalid'),
+        session: AuthSession(storage: MemoryKeyValueStore()),
+        auth: _Tokens(),
+        httpClientAdapter: backend = _Backend({
+          '/api/auth/me': () async => {
+            'user': {'id': 'u1', 'email': 'pat@example.com', 'name': 'Pat'},
+          },
+          '/api/machines': () async => {
+            'machines': [
+              {
+                'machineId': 'm',
+                'authMode': 'remote',
+                'name': 'Pat Mac',
+                'status': 'online',
+              },
+            ],
+          },
+          '/api/harness-shares': sharesAnswer ?? () async => shares(),
+          '/api/desk': () async => desk,
+        }),
+      );
+      final own = rig.conn('m').answers;
+      own['agents_list'] = (_) => {
+        'agents': [agentJson('a', name: 'Notes')],
+      };
+      own['terminal_capabilities'] = (_) => capabilities();
+      unawaited(rig.app.bootstrap());
+      await flush(tester);
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await flush(tester);
+      unawaited(rig.app.deskSyncForTest());
+      await flush(tester);
+      final key = await pumpScreen(
+        tester,
+        PhoneShell(notifier: rig.app),
+        phone: phone,
+      );
+      await frames(tester);
+      return key;
+    }
+
+    /// The screen written to [name], then the app and every timer it left gone inside the test.
+    Future<void> shootShared(
+      WidgetTester tester,
+      GlobalKey key,
+      String name,
+    ) async {
+      await shoot(tester, key, name);
+      rig.app.dispose();
+      await tester.pump(const Duration(minutes: 1));
+    }
+
+    Future<void> openFind(WidgetTester tester) async {
+      await tester.dragFrom(
+        tester.getCenter(find.byType(TerminalPage).first) -
+            const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    Future<void> tapChip(WidgetTester tester, String name) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(DeskTabFilterBar),
+          matching: find.text(name),
+        ),
+      );
+      // Past the chips' fade to their new colours.
+      await frames(tester);
+    }
+
+    /// The owner's terminal answering the last open through the window: [watching] while [heldBy]
+    /// drives it, [readOnly] for a read share, and its first screen.
+    Future<void> ownerAnswers(
+      WidgetTester tester, {
+      bool watching = false,
+      bool readOnly = false,
+      Map<String, dynamic>? heldBy,
+    }) async {
+      final conn = windows.last;
+      final open = conn.frames.lastWhere((f) => f.$1 == 'terminal_open').$2;
+      final streamId = newStreamId();
+      unawaited(
+        conn.event('terminal_ready', {
+          'requestId': open['requestId'],
+          'agentId': open['agentId'],
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+          if (watching || readOnly) 'readOnly': true,
+          'heldBy': ?heldBy,
+        }),
+      );
+      await tester.pump();
+      unawaited(
+        conn.onBinary(
+          encodeTerminalLocal(
+            TerminalBinaryFrame(
+              kind: TerminalBinaryKind.keyframe,
+              streamId: streamId,
+              seq: 0,
+              bytes: Uint8List.fromList(utf8.encode(question)),
+              compressed: false,
+              cols: 42,
+              rows: 24,
+            ),
+          )!,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await frames(tester);
+    }
+
+    /// [name] in Ann's tab, opened from Find as a person does, and carried by `m`.
+    Future<void> openShared(
+      WidgetTester tester,
+      String name, {
+      bool relayRead = false,
+    }) async {
+      await openFind(tester);
+      await tapChip(tester, 'Launch');
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(TerminalSearchOverlay),
+              matching: find.text(name, findRichText: true),
+            )
+            .first,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await frames(tester);
+      windows.last.up();
+      await tester.pump();
+      windows.last.answer(readOnly: relayRead);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    /// Ann's computer sleeps: its window says so, and so do the shares.
+    Future<void> ownerAway(WidgetTester tester) async {
+      unawaited(
+        windows.single.event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+      );
+      backend.routes['/api/harness-shares'] = () async =>
+          shares(status: 'offline');
+      unawaited(
+        push(rig, 'm', 'machines_changed', {'reason': 'harness_shares'}),
+      );
+      await flush(tester);
+      await frames(tester);
+    }
+
+    for (final phone in [_iPhone, _android]) {
+      final size = phone.name;
+
+      testWidgets('shared tab, find, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openFind(tester);
+        await tapChip(tester, 'Launch');
+        await shootShared(tester, key, '5592-1-find-$size');
+      });
+
+      testWidgets('shared tab, view only, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Plan launch', relayRead: true);
+        await ownerAnswers(tester, readOnly: true);
+        await shootShared(tester, key, '5592-2-view-only-$size');
+      });
+
+      testWidgets('shared tab, controlling, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Fix login');
+        await ownerAnswers(tester);
+        // A tap on the held terminal raises the keyboard; the key bar rides on it.
+        await tester.tap(find.byType(TerminalView).first);
+        await tester.pump(const Duration(milliseconds: 300));
+        tester.view.viewInsets = FakeViewPadding(bottom: 336 * phone.ratio);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await shootShared(tester, key, '5592-3-controlling-$size');
+      });
+
+      testWidgets('shared tab, watching, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Fix login');
+        await ownerAnswers(
+          tester,
+          watching: true,
+          heldBy: {'kind': 'desktop', 'name': 'Ann Mac'},
+        );
+        await shootShared(tester, key, '5592-4-watching-$size');
+      });
+
+      testWidgets('shared tab, owner away, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Fix login');
+        await ownerAnswers(tester);
+        await ownerAway(tester);
+        await shootShared(tester, key, '5592-5-owner-away-$size');
+      });
+
+      testWidgets('shared tab, no own computer, $size', skip: skip, (
+        tester,
+      ) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Fix login');
+        await ownerAnswers(tester);
+        // Pat's computer goes offline: the relay says so on both its connections.
+        unawaited(push(rig, 'm', 'node_status', {'online': false}));
+        unawaited(windows.single.event('node_status', {'online': false}));
+        await flush(tester);
+        await frames(tester);
+        await shootShared(tester, key, '5592-6-no-own-computer-$size');
+      });
+
+      testWidgets('shared tab, dimmed chip, $size', skip: skip, (tester) async {
+        final key = await launch(tester, phone);
+        await openShared(tester, 'Fix login');
+        await ownerAnswers(tester);
+        await ownerAway(tester);
+        await openFind(tester);
+        await tapChip(tester, 'All');
+        await shootShared(tester, key, '5592-7-dimmed-chip-$size');
+      });
+
+      testWidgets('shared tab, cold start, $size', skip: skip, (tester) async {
+        final held = Completer<Object>();
+        final key = await launch(
+          tester,
+          phone,
+          storage: MemoryKeyValueStore()
+            ..values['phone_last_agent_v1'] = jsonEncode({
+              'machineId': 'm',
+              'agentId': 'a',
+            })
+            ..values['phone_last_tab_v1'] = launchId,
+          sharesAnswer: () => held.future,
+        );
+        // Ann's tab picked before her shares answer: loading, not dimmed or unreachable.
+        await openFind(tester);
+        await tapChip(tester, 'Launch');
+        await shoot(tester, key, '5592-8-loading-$size');
+        // The shares answer before the app goes, so no read is left waiting.
+        held.complete(shares());
+        await flush(tester);
+        rig.app.dispose();
+        await tester.pump(const Duration(minutes: 1));
+      });
+    }
+  });
 }
 
 class _MemoryStore implements LocalKeyValueStore {
@@ -811,4 +1218,38 @@ class _MemoryStore implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => _values.remove(key);
+}
+
+class _Tokens implements AccessTokenSource {
+  @override
+  Future<String> accessToken({bool force = false, String? failedToken}) async =>
+      'synthetic-token';
+}
+
+/// The backend's routes answered in-process, after the real API client's serialization: a path
+/// with no answer answers empty.
+class _Backend implements HttpClientAdapter {
+  _Backend(this.routes);
+
+  final Map<String, Future<Object> Function()> routes;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    await requestStream?.drain<void>();
+    final data = await routes[options.uri.path]?.call() ?? <String, Object?>{};
+    return ResponseBody.fromString(
+      jsonEncode({'success': true, 'data': data}),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

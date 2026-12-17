@@ -1,15 +1,25 @@
 /// What a dialog kind may look like; anything else is not drawn (#5479).
 final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
 
-/// The line each dialog that waits on the person shows (#5479), word for word
-/// as the daemon's devices write it (cli/src/cable/dialogLines.ts): the window
-/// is sent a code, never the dialog's words.
+/// The line each dialog that waits on the person shows (#5479, #5622), word
+/// for word as the daemon's devices write it (cli/src/cable/dialogLines.ts):
+/// the window is sent a code, never the dialog's words.
 const dialogLines = {
   'account': 'Choose a Claude account',
   'trust': 'Trust this folder?',
   'sign_in': 'Sign in',
   'update': 'Update Codex?',
   'model': 'Switch model?',
+  // Claude Code's own screens that wait on the person (#5622).
+  'bypass': 'Allow bypass mode?',
+  'api_key': 'Use this API key?',
+  'org_settings': 'Approve org settings?',
+  'held_message': 'Deliver a held message?',
+  'mcp_input': 'Answer an MCP server',
+  'resume': 'Resume this conversation?',
+  'credits': 'Use usage credits?',
+  'auto_mode': 'Stay in auto mode?',
+  'renderer': 'Try fullscreen?',
 };
 
 /// One agent stopped mid-turn to ask the person something.

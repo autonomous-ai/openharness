@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -156,6 +157,49 @@ void main() {
     expect(s.watching, isTrue, reason: 'read only until a person takes it');
     expect(told, 1);
   });
+
+  // Desktop `terminal_session.dart` `holderLeft`: the band says nobody controls it, until the next
+  // open or the end of the stream says otherwise.
+  test(
+    'remembers the holder let go, until the next open or the stream ends',
+    () async {
+      final s = session();
+      await s.open();
+      var streamId = await ready(
+        s,
+        readOnly: true,
+        heldBy: {'kind': 'desktop', 'name': 'Studio'},
+      );
+      expect(s.holderLeft, isFalse);
+
+      await s.handleFrame('terminal_free', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': streamId,
+      });
+      expect(s.holderLeft, isTrue);
+
+      unawaited(s.reopen(force: true));
+      await Future<void>.delayed(Duration.zero);
+      expect(s.holderLeft, isFalse, reason: 'an open asks who holds it now');
+
+      streamId = await ready(s, readOnly: true);
+      await s.handleFrame('terminal_free', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': streamId,
+      });
+      expect(s.holderLeft, isTrue);
+      await s.handleFrame('terminal_closed', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': streamId,
+        'reason': 'pane exited',
+      });
+      expect(
+        s.holderLeft,
+        isFalse,
+        reason: 'nobody holds a stream that is gone',
+      );
+    },
+  );
 
   test('a free pane is opened once by an arrival', () async {
     final s = session();

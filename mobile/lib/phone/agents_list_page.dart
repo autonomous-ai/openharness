@@ -70,7 +70,8 @@ class _AgentsListPageState extends State<AgentsListPage> {
     final notifier = widget.notifier;
     notifier.sessionPreviews.warm([
       for (final entry in recentAgents(agentIndex(notifier)))
-        notifier.previewKey(entry.machineId, entry.agent),
+        if (!entry.machine.machine.shared)
+          notifier.previewKey(entry.machineId, entry.agent),
     ], prioritize: true);
   }
 
@@ -88,10 +89,11 @@ class _AgentsListPageState extends State<AgentsListPage> {
       AppTheme.watch(context);
       // Agents only: this screen groups by machine and has a Machines tab of
       // its own, so the catalog's machine and project rows would be two ways to
-      // the same place stacked on one screen.
+      // the same place stacked on one screen. The account's own: another
+      // account's agents are in Find and Home only (#5592, Decision 8).
       final all = [
         for (final row in _catalog.read(widget.notifier))
-          if (row.isAgent) row,
+          if (row.isAgent && row.entry?.machine.machine.shared != true) row,
       ];
       return Scaffold(
         backgroundColor: AppPalette.windowBg,

@@ -1,6 +1,49 @@
 # Claude Code screen captures
 
-Real Claude Code screens, each as the daemon reads a pane: `tmux capture-pane -p -e -J -S -100`, SGR kept.
+Real Claude Code screens, each as the daemon reads a pane: `tmux capture-pane -p -e -J -S -100`, SGR kept. The
+`*-from-source.txt` files are the exception: built from the binary's strings, as [From source](#from-source-5622) says.
+
+## Screens that wait
+
+The one list of Claude Code's screens that wait on the person, and how the reader (`../screen.ts`) reads each: a
+screen is added here with its reader in the same change. A **dialog** rings as a fixed line, its kind's, and is
+answered in the terminal; it is never offered as a question. A **question** or **permission** rings with its rows.
+
+| Screen | Read as | Line | Fixtures |
+|---|---|---|---|
+| Tool permission, edit approval, plan approval | permission | — | inline in the reader's specs |
+| AskUserQuestion | question | — | `question-*` |
+| Folder trust | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt` |
+| `.mcp.json` servers, one and several | `trust` | `Trust this folder?` | `mcp-approve-one-2.1.351-*`, `mcp-approve-several-2.1.351-*` |
+| External CLAUDE.md imports | `trust` | `Trust this folder?` | `claudemd-external-imports-2.1.351-*` |
+| Sign-in | `sign_in` | `Sign in` | `sign-in-2.1.347-*` |
+| Usage-limit menu | question | — | `usage-limit-menu-2.1.346-*`, `usage-limit-menu-2.1.351-*`; at 60 × 20 row 2 loses its time to an OSC 8 link (Found, not done) |
+| Account | `account` | `Choose a Claude account` | `account-2.1.351-from-source.txt`, beside the transcribed 2.1.347 one (`cli/src/lib/__fixtures__/takeoverScreens.ts`) |
+| Bypass-permissions warning | `bypass` | `Allow bypass mode?` | `bypass-warning-2.1.351-*` |
+| API key | `api_key` | `Use this API key?` | `apikey-approve-2.1.351-*`, the key written as `x`s |
+| Managed settings | `org_settings` | `Approve org settings?` | `org-settings-2.1.351-from-source.txt` |
+| Held message from another session | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
+| MCP elicitation, form and URL | `mcp_input` | `Answer an MCP server` | `mcp-elicitation-form-2.1.351-*`, `mcp-elicitation-url-2.1.351-*` |
+| Costly resume (`Continue this conversation?`) | `resume` | `Resume this conversation?` | `resume-2.1.351-from-source.txt` |
+| Usage credits (`<model> now runs on usage credits. Switch models?`) | `credits` | `Use usage credits?` | `credits-2.1.351-from-source.txt` |
+| Trial ended (`Add funds to continue with usage credits`) | question, its text the line `Your Claude Code trial has ended.` | — | `trial-ended-2.1.351-from-source.txt` |
+| Stale reset (`Your usage limit has reset`) | not read in a pane: one line of its own, a status line answered by sending a prompt; outside a pane the hook rings it (`quota_auto_resume_stale`) | — | none |
+| Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
+| Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
+| Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
+| Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
+| MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
+| Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
+| Auto-mode blocked action | **not a wait** | — | none |
+
+**Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
+(`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
+reads as a ready prompt and nothing rings. Outside a pane the hook's `permission_prompt` with the message
+`A sandboxed command needs network access` rings nothing either.
+
+**Not a wait.** The auto-mode blocked action (2.1.347's CHANGELOG: a prompt to allow an action that auto mode blocked,
+shown when Claude stops without it, `ctrl+x y` to always allow or `ctrl+x o` to allow once). It is drawn after the turn
+has stopped, over a ready prompt, the same notice as the sandbox host's; the stop already rings and the person can type.
 
 ## Question dialogs (#4872)
 
@@ -91,3 +134,59 @@ and `CLAUDE_CONFIG_DIR` and nothing signed in; nothing is sent to a model. The l
 taken at its default. For the trust dialog the throwaway config marks onboarding done, so the folder's trust comes
 first. Each dialog was left with Esc or Ctrl-C, never answered. The working folder is written `<home>/work`. At 60
 columns the trust question wraps after `created or one`.
+
+## Claude Code 2.1.351 captures (#5622)
+
+Source: `@anthropic-ai/claude-code-darwin-arm64@2.1.351`, the npm `latest` on 2026-12-17, its `claude` binary run from a
+scratch copy, never the installed one. Each capture ran in:
+
+- a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, its config marking onboarding done, five earlier starts since 2026-12-01
+  and, but for the trust captures, the folder trusted;
+- a private tmux server;
+- a local stub of the Messages API, with fake keys or tokens passed by env only (`CLAUDE_CODE_OAUTH_TOKEN`, or
+  `ANTHROPIC_API_KEY` for the API key screen), and no network but the machine's own;
+- a logging stand-in for `open` and `BROWSER`, so no page was opened.
+
+The machine-wide managed-settings path was never written. Format: `tmux capture-pane -p -e -J -S -100`, SGR kept.
+A screen was left with Esc or Ctrl-C, never answered. Redactions: the throwaway home is written `<home>` (the banner's
+`~/work` as drawn), a key as `x`s of its length, and a process id as `<pid>`. At 60 × 20 the teammate prompt's folder
+took the two lines under its row 2: it is written `<home>/work` on the first.
+
+| File | Columns × rows | Shows | Reached by |
+|---|---|---|---|
+| trust-2.1.351-100x30.txt | 100 × 30 | the folder's trust | a folder the config does not mark trusted |
+| mcp-approve-one-2.1.351-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | approval of one new MCP server | a `.mcp.json` in the folder naming one server |
+| mcp-approve-several-2.1.351-{100x30,80x24,60x20}.txt | the same | the pick of three new MCP servers | a `.mcp.json` naming three |
+| claudemd-external-imports-2.1.351-{100x30,80x24,60x20}.txt | the same | `Allow external CLAUDE.md file imports?` | the folder's CLAUDE.md importing a file in the home, outside the folder |
+| bypass-warning-2.1.351-{100x30,80x24,60x20}.txt | the same | the bypass-permissions warning | `--dangerously-skip-permissions` in a home that never accepted it |
+| apikey-approve-2.1.351-{100x30,80x24,60x20}.txt | the same | `Detected a custom API key in your environment` | a fake `ANTHROPIC_API_KEY` neither approved nor refused before |
+| fullscreen-offer-2.1.351-{100x30,80x24,60x20}.txt | the same | `Try the new fullscreen renderer?` | a home's first start past its launch dialogs, in the classic renderer: each home that got that far recorded the offer, and none stopped at a trust, `.mcp.json` or imports dialog did |
+| cross-session-held-2.1.351-{100x30,80x24,60x20}.txt | the same | `Held message from another session` | a second session in the same home, in another permission mode, sending this one a message; the 80 × 24 and 60 × 20 captures are the 100 × 30 pane resized, so their history keeps the wider rows |
+| mcp-elicitation-form-2.1.351-{100x30,80x24,60x20}.txt | the same | an MCP server's form (`… requests your input`) | a fake stdio MCP server whose tool asks for input in form mode |
+| mcp-elicitation-url-2.1.351-{100x30,80x24,60x20}.txt | the same | an MCP server's URL to open (`… wants to open a URL`) | the same server's tool asking in URL mode |
+| auto-mode-cant-check-2.1.351-100x30.txt | 100 × 30 | `Auto mode can't check actions in this session` | auto mode with requests going through the stub as a gateway that does not pass the safety check; reached at 100 × 30 only |
+| autoblock-2.1.351-{100x30,80x24,60x30,60x20}.txt, autoblock-ticked-2.1.351-100x30.txt | 100 × 30, 80 × 24, 60 × 30, 60 × 20 | the safety prompt on `rm -rf "$X"/*`, as 2.1.347's; the ticked capture is a later tick of one dialog | the stub's scripted Bash call, in bypass mode |
+| teammate-permission-2.1.351-{100x30,120x34,60x20}.txt | 100 × 30, 120 × 34, 60 × 20 | a teammate's permission prompt in its lead's pane (`Bash command · from the worker agent`) | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, the lead starting a teammate that runs a scripted Bash call |
+| mcp-signin-midcall-2.1.351-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | `MCP server "tickets" needs you to sign in to use this tool. Sign in now?` | a fake HTTP MCP server on the machine that answers its tool call 401 |
+| usage-limit-menu-2.1.351-{100x30,80x24,60x20}.txt | the same | the usage-limit menu (`What do you want to do?`) | the stub answering `429` with a weekly limit's headers, as for the 2.1.346 captures, then `/rate-limit-options` |
+| sandbox-network-blocked-notice-2.1.351-100x30.txt | 100 × 30 | the notice a refused network host leaves, under a ready prompt | the sandbox on with auto-allow off, manual mode, a scripted `curl` to `example.invalid` |
+
+## From source (#5622)
+
+Five screens no capture reached: the account services feed them, and a local stub of the Messages API never does.
+Their fixtures are built from the strings of the same `@anthropic-ai/claude-code-darwin-arm64@2.1.351` package's
+`claude` binary. Each string's place is its byte offset in that binary:
+
+| File | Strings (byte offset) |
+|---|---|
+| org-settings-2.1.351-from-source.txt | `Managed settings require approval` (88099536), `Yes, I trust these settings` (88099569), `Approving applies:` (88099653) |
+| resume-2.1.351-from-source.txt | `Continue this conversation?` (88100803), `This conversation has been inactive for` (88100741), `Compact, then continue` (88100719), `Usually uses some of your limit now, less later` (88100514), `Your unsent message will still be there after you answer.` (88100457); `Resume this conversation?` (88099879) is no title on screen |
+| credits-2.1.351-from-source.txt | `now runs on usage credits. Switch models?` (87901979), `Continue with usage credits` (87901923), `Stay on` (87901969) |
+| account-2.1.351-from-source.txt | `Started as` (88594227), `Using` (88594213), `Exit Claude Code` (88593813), `Continue this session as` (88594033), `Continue, and don't ask again for` (88594241), `Change login` (88594275); no title among the strings, so the fixture starts at `Started as <account>` |
+| trial-ended-2.1.351-from-source.txt | `What do you want to do?` (88419152), `Your Claude Code trial has ended.` (88419175), `Add funds to continue with usage credits` (88419208), its one row |
+
+The stale reset has no fixture: its `Your usage limit has reset` (81987872) is one line, with no second line of its own.
+
+Layout: a 100 × 30 pane, its strings drawn as their captured siblings draw a dialog (a rule over the dialog, two
+spaces in, `❯` on the first row, `enter to confirm · esc to cancel` under it), with a person's values written
+`<account>`, `<model>`, `<setting>` and `N`. The layout is assumed, not seen.
