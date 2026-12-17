@@ -79,6 +79,14 @@ describe('read-only engine screen workers', () => {
       { ...answer, messageHold: 'unknown' }, { ...answer, execute: 'Enter' }]) expect(screenReading(value)).toBe(false)
     expect(screenReading({ ...answer, question: { kind: 'review', submitRow: '1' }, messageHold: 'question_open' })).toBe(true)
   })
+  // A row walked to carries its index from 0 (facets/screen.ts `walk`): Claude Code's teammate setup (2.1.351, #5640).
+  it('accepts row 0 only for a row walked to (#5640)', () => {
+    const asked = (rows: unknown[]) => ({ ...answer, messageHold: 'question_open',
+      question: { kind: 'question', question: 'Set up iTerm2 split panes?', rows, multi: false, typeRow: null } })
+    const walked = (number: string, walk?: string) => ({ number, label: 'Cancel', checked: false, ...walk ? { walk } : {} })
+    expect(screenReading(asked([walked('0', 'down'), walked('1', 'down')]))).toBe(true)
+    for (const rows of [[walked('0')], [walked('0', 'up')], [walked('00', 'down')]]) expect(screenReading(asked(rows))).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)

@@ -5,6 +5,7 @@ import { composerState } from './composer.js'
 import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
 import type { QuestionRow } from '../facets/screen.js'
+import { rowKeys } from '../../lib/questionController.js'
 import { questionControlStep } from '../worker/questionControlProtocol.js'
 import { screenReading } from '../worker/screenProtocol.js'
 
@@ -194,16 +195,16 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
  * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
  * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
  * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
- * first, then Enter. A row's `number` is its place from 1, the only numbers the worker's protocols carry (a reading's
- * rows and an answer's step): numbered from 0, the reading was refused and so was an answer to the first row. Read only
- * with its cursor on the first row, where the walk starts. Before, the `❯` row read as a draft and nothing rang.
+ * first, then Enter: a row's `number` is its index from 0, as every row walked to is numbered, and the worker's
+ * protocols carry it (a reading's rows and an answer's step). Read only with its cursor on the first row, where the walk
+ * starts. Before, the `❯` row read as a draft and nothing rang.
  */
 describe('the teammate setup in the lead\'s pane', () => {
   const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
   const ROWS: QuestionRow[] = [
-    { number: '1', label: 'Install it2 now', checked: false, walk: 'down' },
-    { number: '2', label: 'Use tmux instead', checked: false, walk: 'down' },
-    { number: '3', label: 'Cancel', checked: false, walk: 'down' },
+    { number: '0', label: 'Install it2 now', checked: false, walk: 'down' },
+    { number: '1', label: 'Use tmux instead', checked: false, walk: 'down' },
+    { number: '2', label: 'Cancel', checked: false, walk: 'down' },
   ]
 
   it('reads every teammate setup capture here', () => {
@@ -235,6 +236,8 @@ describe('the teammate setup in the lead\'s pane', () => {
       expect(questionControlStep(structuredClone(step))).toBe(true)
       await createQuestionControl(async () => {}).apply(step, host)
       expect(keys).toEqual([...downs, 'Enter'])
+      // The core's own path, taken with no worker control for the session, sends the same keys.
+      expect(rowKeys('claude', step.row)).toEqual([...downs, 'Enter'])
     })
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`

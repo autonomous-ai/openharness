@@ -76,6 +76,14 @@ describe('private question-control worker', () => {
     for (const key of ['C-c', 'Escape', 'S-Up']) expect(questionControlAction({ kind: 'key', key })).toBe(false)
   })
 
+  // A row the dialog numbers nothing is walked to, its number its index from 0 (facets/screen.ts `walk`): Claude Code's
+  // teammate setup's first row (2.1.351, #5640). A numbered row has no row 0.
+  it('takes row 0 only for a row walked to (#5640)', () => {
+    for (const walk of ['down', 'right'] as const) expect(questionControlStep({ ...step, row: { ...row, number: '0', walk } })).toBe(true)
+    for (const value of [{ ...row, number: '0' }, { ...row, number: '0', walk: 'up' }, { ...row, number: '00', walk: 'down' }])
+      expect(questionControlStep({ ...step, row: value })).toBe(false)
+  })
+
   it('bounds the step and effect vocabulary, including total payload bytes', () => {
     for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: 1 }, { ...step, row: { ...row, number: 'C-c' } },
       { ...step, row: { ...row, walk: 'up' } }, { kind: 'text', row, text: 'a\u0000b' }, { kind: 'text', row, text: 'x'.repeat(32769) },
