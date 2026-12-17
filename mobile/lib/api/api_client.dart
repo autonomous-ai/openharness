@@ -11,6 +11,7 @@ import '../viewer/device_ack.dart';
 import '../viewer/device_log.dart';
 import '../viewer/device_log_sync.dart'
     show DeviceLogAppendAnswer, DeviceLogFetched;
+import '../viewer/direct_auth_api.dart' show DirectAuthException;
 import 'access_token_source.dart';
 import 'bearer_auth_interceptor.dart';
 import 'multipart_body.dart';
@@ -63,12 +64,15 @@ class ApiClient {
   final HttpClientAdapter? httpClientAdapter;
   late final Dio _dio = _buildDio();
 
+  final DateTime Function() _clock;
+
   ApiClient({
     required this.config,
     required this.session,
     this.auth,
     this.httpClientAdapter,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   Dio _buildDio() {
     // In-memory subclasses override requests; every real API call requires auth.
@@ -117,6 +121,142 @@ class ApiClient {
     return list
         .map((e) => Machine.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  // -- harnesses other accounts share with this one, as the desktop reads them --
+
+  /// How long a read of `/api/harness-shares` stands for, unless a push says they changed
+  /// ([sharesChanged]): the desktop's, riding the app's 15-minute machine read.
+  static const sharesReadInterval = Duration(minutes: 15);
+
+  /// How long a failed shares read waits before the next, the last answer standing in meanwhile:
+  /// every machine read would otherwise read them again at once.
+  static const sharesRetryDelays = [
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+  ];
+
+  /// The most grants kept: the backend's own `take`, so a backend that sent more is cut there.
+  static const _sharesKept = 1000;
+
+  int _accountRevision = 0;
+  List<Machine> _sharedMachines = const [];
+  Future<List<Machine>>? _sharesReading;
+
+  /// When the last shares read that answered started; null while none has for this account.
+  DateTime? _sharesReadAt;
+  int _sharesFailures = 0;
+  DateTime? _sharesRetryAt;
+
+  /// The last failed read's error, thrown again while its wait lasts and nothing has answered.
+  Object? _sharesFailure;
+
+  /// Pushes saying the shares changed, and how many of them the last answered read covers.
+  int _sharesAsked = 0;
+  int _sharesAnswered = 0;
+
+  /// A push said a harness shared with this account was invited or taken back: the next
+  /// [harnessShares] reads them again, once any wait after a failure is over.
+  void sharesChanged() => _sharesAsked++;
+
+  bool _sharesDue(DateTime now) {
+    final retryAt = _sharesRetryAt;
+    if (retryAt != null && now.isBefore(retryAt)) return false;
+    final readAt = _sharesReadAt;
+    return readAt == null ||
+        _sharesAsked > _sharesAnswered ||
+        now.difference(readAt) >= sharesReadInterval;
+  }
+
+  /// The shares belong to the account that read them: forgotten at sign-out, and a read still in
+  /// flight answers nothing for the next account.
+  void resetAccountCache() {
+    ++_accountRevision;
+    _sharedMachines = const [];
+    _sharesReading = null;
+    _sharesReadAt = null;
+    _sharesRetryAt = null;
+    _sharesFailures = 0;
+    _sharesFailure = null;
+    _sharesAnswered = _sharesAsked;
+  }
+
+  void _requireAccount(int revision) {
+    if (revision != _accountRevision) {
+      throw StateError('Account changed while reading shares.');
+    }
+  }
+
+  /// The machines of other accounts holding harnesses shared with this one, each with its grants,
+  /// in memory only. Read at most once in [sharesReadInterval] unless [sharesChanged]; a failed
+  /// read gives the last answer and waits [sharesRetryDelays], or throws while there is none. A
+  /// refused session always throws. Calls while a read is in flight join it.
+  Future<List<Machine>> harnessShares() {
+    if (_sharesReading case final reading?) return reading;
+    late final Future<List<Machine>> reading;
+    reading = _readShares().whenComplete(() {
+      if (identical(_sharesReading, reading)) _sharesReading = null;
+    });
+    return _sharesReading = reading;
+  }
+
+  Future<List<Machine>> _readShares() async {
+    final account = _accountRevision;
+    final now = _clock();
+    if (!_sharesDue(now)) {
+      if (_sharesReadAt == null) throw _sharesFailure!;
+      return _sharedMachines;
+    }
+    final asked = _sharesAsked;
+    try {
+      final res = await _dio.get('/api/harness-shares');
+      _requireAccount(account);
+      // A backend from before shared harnesses has none to name.
+      final shared = res.statusCode == 404
+          ? const <Machine>[]
+          : _sharedRows(unwrapApiResponse(res) as Map<String, dynamic>);
+      _sharedMachines = shared;
+      _sharesReadAt = now;
+      _sharesAnswered = asked;
+      _sharesFailures = 0;
+      _sharesRetryAt = null;
+      _sharesFailure = null;
+      return shared;
+    } catch (error) {
+      _requireAccount(account);
+      if (_refusedSession(error)) rethrow;
+      _sharesRetryAt = _clock().add(
+        sharesRetryDelays[_sharesFailures < sharesRetryDelays.length
+            ? _sharesFailures
+            : sharesRetryDelays.length - 1],
+      );
+      _sharesFailures++;
+      if (_sharesReadAt == null) {
+        _sharesFailure = error;
+        rethrow;
+      }
+      return _sharedMachines;
+    }
+  }
+
+  /// Each row as another account's machine, whatever it says; a row with no machine, or with no
+  /// grant left once malformed ones and those past [_sharesKept] go, is not kept.
+  List<Machine> _sharedRows(Map<String, dynamic> body) {
+    var room = _sharesKept;
+    final kept = <Machine>[];
+    for (final row in body['machines'] as List? ?? const []) {
+      if (row is! Map || row['machineId'] is! String) continue;
+      final machine = Machine.fromJson({
+        ...Map<String, dynamic>.from(row),
+        'shared': true,
+      });
+      final shares = machine.shares.take(room).toList();
+      if (shares.isEmpty) continue;
+      room -= shares.length;
+      kept.add(machine.copyWith(shares: List.unmodifiable(shares)));
+    }
+    return List.unmodifiable(kept);
   }
 
   Future<String?> renameMachine({
@@ -348,6 +488,14 @@ class ApiClient {
     return (data['transcript'] as String? ?? '').trim();
   }
 }
+
+/// The session itself refused, which waiting will not mend: the backend's 401 after the token was
+/// refreshed, or a session gone for good before the request left.
+bool _refusedSession(Object error) =>
+    error is ApiException && error.status == 401 ||
+    error is DioException &&
+        error.error is DirectAuthException &&
+        (error.error as DirectAuthException).signedOut;
 
 class ApiException implements Exception {
   final String message;

@@ -151,6 +151,17 @@ class FakeApi extends ApiClient {
     return onMachines();
   }
 
+  /// What `/api/harness-shares` answers: other accounts' machines and the harnesses on them shared
+  /// with this one. None unless a test serves some: never the network.
+  Future<List<Machine>> Function() onShares = () async => const [];
+  int sharesFetches = 0;
+
+  @override
+  Future<List<Machine>> harnessShares() {
+    sharesFetches++;
+    return onShares();
+  }
+
   // No acknowledgements ("It's mine" said on another device) unless a test serves some: never the network.
   @override
   Future<List<Object?>?> deviceAcks(int since) async => null;

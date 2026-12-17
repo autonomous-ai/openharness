@@ -298,10 +298,15 @@ void main() {
 
     backend.release();
     await expectLater(before, throwsStateError);
+    // The dropped read ending leaves the new account's read in flight, still joined.
+    final joined = api.harnessShares();
+    await pumpEventQueue();
+    expect(gets(), 2);
 
     backend.serve([_row('om2')]);
     backend.release();
     expect(ids(await after), ['om2']);
+    expect(ids(await joined), ['om2']);
 
     backend.holding = false;
     expect(ids(await api.harnessShares()), ['om2']);
