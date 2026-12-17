@@ -576,6 +576,27 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('the last grant on the machine taken back while on screen: '
+      'Sharing ended, and still nothing of an own agent', (tester) async {
+    await openShared(tester);
+    expect(find.text('Live'), findsOneWidget);
+
+    // The owner takes back the only grant on her computer: the shares no longer name it.
+    rig.api.onShares = () async => const [];
+    rig.api.sharesChanged();
+    unawaited(rig.app.refreshMachines());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(rig.app.isSharedMachine('om'), isFalse);
+
+    expect(find.text('Sharing ended'), findsOneWidget);
+    expect(find.byType(TerminalActionColumn), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+    await openSheet(tester);
+    expectNoneOf(neverRows);
+    await leave(tester);
+  });
+
   testWidgets('160-character names with a bidi mark show as one plain line', (
     tester,
   ) async {
