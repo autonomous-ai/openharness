@@ -134,6 +134,7 @@ it('does not emit an end when core rejects a stale closure proposal', async () =
     turnState: () => parser.snapshot(), closeTurn, latestPromptAt: () => undefined,
     drain: async () => {}, noteEngineStopped: () => {}, emit, graceMs: 0,
     heldEnd: () => undefined, awaitEnd: () => {}, deliverHeldEnd: () => false, subagentsRun: () => false, heldBeforeHook: false,
+    announceTurnAborted: () => {},
   }, { sessionId: 'session' })
   expect(closeTurn).toHaveBeenCalledWith('session', parser.snapshot().identity)
   expect(emit).not.toHaveBeenCalled()

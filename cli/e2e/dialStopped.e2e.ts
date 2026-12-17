@@ -16,7 +16,9 @@
  *   pane: nothing; a Claude Code SIGKILLed mid-turn and a Codex whose native child is SIGKILLed under its npm launcher:
  *   the same as in a pane, the row closing when the tab's shell goes;
  * - outside, a Codex turn that fails on capacity and one on its usage limit, which Codex ends in its rollout with no Stop
- *   (#5547): one ring each, from the rollout, in Codex's words or as the usage row, and no row once quit at the prompt.
+ *   (#5547): one ring each, from the rollout, in Codex's words or as the usage row, and no row once quit at the prompt;
+ * - in a pane, a Claude Code turn the API failed as overloaded, which Claude Code ends with a StopFailure and no Stop
+ *   (#5620): one `turn.error` in its card's words and no recap.
  * Nothing is read as absent by waiting: each case that rings nothing ends with a control, an agent killed mid-turn after
  * its quits, whose row comes after anything they could have made. In a pane, the test sees each quit's `agent_deleted`
  * before it kills the control, and the devices service reads the core's frames on one link, in the order the core sent
@@ -580,5 +582,25 @@ describe('a turn whose engine died with no end', () => {
     expect(d.log()).not.toContain('Selected model')
     expect(d.log()).not.toContain('hit your usage limit')
     logHolds(d, ...[capacity, usage, control].flatMap((agent) => [agent.id, agent.sessionId]))
+  }, 240_000)
+
+  // A failed turn's end goes on aborted, so no recap rings it finished too: the next turn's recap, the control, comes
+  // after any it could have made.
+  it('claude in a Harness pane: a turn the API fails as overloaded rings once as a failed turn in its card\'s words, with no recap; the next turn\'s recap comes', async () => {
+    const { d, dial } = await fresh()
+    const pane = await inPane(d, dial, 'claude', 'api-error')
+    const told = (t: string) => dial.messages.filter((m) => m.t === t && m.agentId === pane.agentId)
+
+    await window!.turn(pane.agentId, '!fail', TURN_MS)
+    expect((await dial.next((m) => m.t === 'turn.error' && m.agentId === pane.agentId, SEEN_MS, 'the turn.error')).message).toBe('API overloaded or down')
+    expect(ran(d, 'claude', 'StopFailure', pane.sessionId), 'Claude Code ran its StopFailure').toBe(true)
+    const next = dial.messages.length
+    await window!.turn(pane.agentId, 'a finished turn', TURN_MS)
+    await dial.next((m) => m.t === 'summary' && m.agentId === pane.agentId, SEEN_MS, 'the next turn\'s recap', next)
+
+    expect(told('turn.error')).toHaveLength(1)
+    expect(told('summary')).toHaveLength(1)
+    expect(d.log()).not.toContain('overloaded_error')
+    expect(d.log()).not.toContain('API Error')
   }, 240_000)
 })
