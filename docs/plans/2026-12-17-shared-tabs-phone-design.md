@@ -58,7 +58,9 @@ daemon and binds it to the share:
 
 **Which computer:** the first of the account's own computers that is online, linked to the phone, not shared with the
 account by another, and not a team computer, in the machine list's order. One that refuses (`UNSUPPORTED`,
-`NOT_ALLOWED`, `BUSY`, no answer in 15 s, offline) is passed over for the next. The person is not asked which.
+`NOT_ALLOWED`, `BUSY`, a refused select, a stopped connection, offline) is passed over for the next. Any other answer,
+or none in 30 s (the computer's relay waits its own 15 s for an owner already offline, after its share-list read),
+means the owner is away on that computer: the phone asks it again after 1 to 30 s. The person is not asked which.
 
 **Why one path, not watching straight from `/api/observer-ws`:**
 - It is the Desktop's: the native app watches through its daemon too (above). The direct route is the viewer build's,
