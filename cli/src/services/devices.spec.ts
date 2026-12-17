@@ -1398,7 +1398,7 @@ describe('the dial\'s host, wired to the core', () => {
     const heard: unknown[][] = []
     start({ transcribe: async (...args) => { heard.push(args); return 'Eval words' } })
     const pcm = Buffer.alloc(2)
-    expect(await (seen.cable.args[1] as DaemonCableHost).transcribe(pcm, 16000, 'en')).toBe('Eval words')
+    expect(await (seen.cable.args[1] as DaemonCableHost).transcribe(pcm, 16000, 'en')).toEqual({ transcript: 'Eval words', fallback: false })
     expect(heard).toEqual([[pcm, 16000, 'en', undefined]])
     expect(posted).not.toHaveBeenCalled()
   })

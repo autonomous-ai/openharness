@@ -12,6 +12,7 @@ import { DialLog } from './dialLog.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
 import { createEyeLink } from './eye/eyeLink.js'
 import type { NeedRow } from './needs.js'
+import type { Transcription } from './voiceSegments.js'
 import { completeFlash } from '../lib/flashRecovery.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { createDarwinDialFinder, isEyePort, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
@@ -19,6 +20,8 @@ import { createDarwinDialFinder, isEyePort, parseDarwinDialPorts, portInUse, typ
 // Run the same two-device scenarios against the staged helper before deployment.
 const CableFleet: typeof SourceFleet = process.env.HARNESS_TEST_USB_FLEET
   ? (await import(pathToFileURL(process.env.HARNESS_TEST_USB_FLEET).href)).CableFleet : SourceFleet
+/** The host's answer: the words, and no fallback offered (#5574). */
+const transcription = (transcript: string): Transcription => ({ transcript, fallback: false })
 const device = (path: string, serialNumber: string): DialPort => ({ path, serialNumber, vendorId: 0x303a, productId: 0x1001 })
 
 class Peer implements CablePort {
@@ -49,7 +52,7 @@ function fixture(extra: Partial<CableFleetOptions> = {}, Log: typeof DialLog = D
     sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(), answer: vi.fn(), focus: vi.fn(),
     openAgent: vi.fn(), forkAgent: async () => ({ ok: true, agentId: 'fork' }), updateAgent: vi.fn(),
     listModels: async () => [], recentSummaries: async () => [],
-    transcribe: vi.fn(async pcm => `audio-${pcm[0]}`),
+    transcribe: vi.fn(async pcm => transcription(`audio-${pcm[0]}`)),
     route: async () => ({ agentId: 'a', confidence: 1, reason: 'fixture' }), log: vi.fn(),
     onDialAttached: vi.fn(), onDialGone: vi.fn(), onDialStatus: vi.fn(),
   }
@@ -689,7 +692,7 @@ describe('USB dial fleet', () => {
 
   it('does not cancel the other dial while its transcription is pending', async () => {
     const f = fixture(); let finish!: (text: string) => void
-    vi.mocked(f.host.transcribe).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    vi.mocked(f.host.transcribe).mockImplementation(() => new Promise(resolve => { finish = (text) => resolve(transcription(text)) }))
     try {
       await f.start()
       f.ports[1].say({ t: 'voice.begin', uploadId: 'pending', agentId: 'a' }); f.ports[1].pcm(42)
