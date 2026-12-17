@@ -1083,7 +1083,7 @@ void pro_app_field_measures(field_measures_t *out)
 static bool rest_begin(void)
 {
     if (pod_ui_resting(&s_pod)) return false;
-    pod_ui_rest_begin(&s_pod);
+    pod_ui_rest_begin(&s_pod, ms());
     if (!pod_ui_resting(&s_pod)) return false;
     s_rests++;
     change();

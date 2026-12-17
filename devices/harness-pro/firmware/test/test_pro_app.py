@@ -3117,9 +3117,9 @@ static void rest_after_ten_minutes_unchanged(void) {
 // screen that is up. An activity line, a step or a verb ticking inside a running turn is none.
 static ht_need_t ROW;
 static int ROW_N;
-static void card_setup(void) {   // a row in Notices that may take the screen later
+static void card_setup(void) {   // a row in Notices that may take the screen later; it waits on nobody, so the clock shows over it
     needs_setup();
-    ROW = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    ROW = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);
     pro_app_needs(&ROW, 1, 1);
 }
 static void turn_setup(void) {   // a1 in a running turn
@@ -3158,10 +3158,11 @@ static void turn_ticks(void) {   // a1's turn ticks along: none of these is a ch
     pro_app_turn("a1", "verb", "Thinking", -1);
     pro_app_turn("a1", "started", "Working", -1);   // the turn's heartbeat, not a new turn
 }
-static const struct { const char *name; void (*setup)(void), (*change)(void); } CHANGES[] = {
-    {"row", needs_setup, change_row}, {"card", card_setup, change_card}, {"alert", notif_setup, change_alert},
-    {"turn start", notif_setup, change_turn_start}, {"turn end", turn_setup, change_turn_end},
-    {"touch", notif_setup, change_touch}, {"button", notif_setup, change_button},
+// waits: a Needs you waits after the change, so the rest due shows its card in the clock's place (Diego, 2026-12-17).
+static const struct { const char *name; void (*setup)(void), (*change)(void); bool waits; } CHANGES[] = {
+    {"row", needs_setup, change_row, true}, {"card", card_setup, change_card, false}, {"alert", notif_setup, change_alert, false},
+    {"turn start", notif_setup, change_turn_start, false}, {"turn end", turn_setup, change_turn_end, false},
+    {"touch", notif_setup, change_touch, false}, {"button", notif_setup, change_button, false},
 };
 static void each_change_starts_the_ten_minutes_again(void) {
     for (unsigned i = 0; i < sizeof CHANGES / sizeof CHANGES[0]; i++) {
@@ -3174,10 +3175,12 @@ static void each_change_starts_the_ten_minutes_again(void) {
         now = start + POD_REST_AFTER_MS;
         pro_app_glass_tick();
         if (pod_ui_resting(&U)) fprintf(stderr, "%s: no change\n", CHANGES[i].name);
-        CHECK(!pod_ui_resting(&U) && !pro_app_asleep());
+        CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U) && !pro_app_asleep());
         now = changed + POD_REST_AFTER_MS;
         pro_app_glass_tick();
-        CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pro_app_asleep());
+        if (pod_ui_resting(&U) == CHANGES[i].waits) fprintf(stderr, "%s: the wrong rest\n", CHANGES[i].name);
+        CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) != CHANGES[i].waits && pod_ui_card_up(&U) == CHANGES[i].waits);
+        CHECK(!pro_app_asleep());
     }
     // The ticks of a running turn change nothing: the clock shows 10 min after the turn started.
     turn_setup();
@@ -3227,7 +3230,9 @@ static void card_stays_over_the_clock(void) {
 
 // The button pressed on the clock is the tap on it (#5553, test_ph_glue's rest_tap_shows_the_waiting_card): a Needs you
 // card that waits shows, never hidden behind the clock, and the press does nothing more (the card stays up, its hold
-// keeps the glass lit). None waiting: the screen under the clock.
+// keeps the glass lit). None waiting: the screen under the clock. The rest itself shows a card that waits in the clock's
+// place (rest_due_shows_the_waiting_card); one comes to wait under the clock when a row held there, waiting on nobody,
+// is given a button: no new row, so no change.
 static void rest_on(void) {
     changed_now();
     now += POD_REST_AFTER_MS;
@@ -3236,10 +3241,12 @@ static void rest_on(void) {
 }
 static void button_on_the_clock_shows_the_waiting_card(void) {
     needs_setup();
-    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);   // in Notices: it never took the screen
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);   // in Notices: it never took the screen
     pro_app_needs(&c1, 1, 1);
-    CHECK(!pod_ui_card_up(&U));
     rest_on();
+    c1.act = HT_NEED_VOICE;
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
     pro_app_button_press();
     pro_app_button_hold();
     CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && !pro_app_asleep() && pod_ui_card_up(&U));
@@ -3292,6 +3299,93 @@ static void alert_ends_the_rest_screen_under_its_lock(void) {
     if (RESTING_AFTER) fprintf(stderr, "held card: the clock outlived its lock\n");
     else ended++;
     CHECK(ended == 3);
+}
+
+// Diego's rule (2026-12-17, #5553): a Needs you that waits is always shown, over the rest screen too. The rest due with
+// a card set aside (the button, the swipe up from the bottom) or one that never took the screen: the first waiting card
+// comes up in the clock's place, as the tap on the clock opens it, drawn at once and its whole text asked at the render
+// task's next pass; no rest screen is counted.
+static void card_aside_c1(void) {   // c1 took the screen by itself, then the button set it aside once its 0.7 s were over
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    now += HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.model.needs.row[0].state == HT_NEED_ASIDE);
+}
+static const char *page(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
+static void rest_due_shows_the_waiting_card(void) {
+    field_measures_t m;
+    card_aside_c1();
+    const uint32_t aside = now;   // the press is a change: the 10 min count from it
+    now = aside + POD_REST_AFTER_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    (void)pro_app_test_take_dirty();
+    pro_app_tick();
+    const int asked = NT.n;
+    now = aside + POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
+    CHECK(!pro_app_asleep() && BEEPS == 0 && m.rests == 0 && pro_app_test_take_dirty());
+    pro_app_tick();   // the render task's next pass, which the redraw wakes
+    CHECK(LOCK_DEPTH == 0 && asked < 8 && NT.n == asked + 1 && !strcmp(NT.id[asked], "c1"));
+    // One that never took the screen, in Notices, comes the same way.
+    needs_setup();
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c2, 1, 1);
+    changed_now();
+    now += POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c2"));
+}
+
+// The swipe up from the bottom sets the card aside and shows the screen under it; 10 min with nothing new, the card
+// comes back, never the clock.
+static void swipe_aside_then_rest_shows_the_card(void) {
+    needs_setup();
+    const int depth = U.nav.depth;
+    const pod_view_t view = top();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    render();
+    CHECK(pod_ui_card_up(&U));
+    now += HT_NEEDS_DEAD_MS;
+    drag(205, 650, 205, 520, 4);
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.nav.depth == depth && top() == view && !pod_ui_resting(&U));
+    const uint32_t lifted = now;
+    now = lifted + POD_REST_AFTER_MS - 1;
+    pro_app_glass_tick();
+    CHECK(!pod_ui_card_up(&U) && !pod_ui_resting(&U));
+    now = lifted + POD_REST_AFTER_MS;
+    pro_app_glass_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1") && !pro_app_asleep());
+}
+
+// Locked and dark with a card set aside: the unlock lights the glass onto that card, not the clock, counted as an unlock
+// and no rest screen, with no beep.
+static void unlock_lights_onto_the_waiting_card(void) {
+    field_measures_t m;
+    card_aside_c1();
+    pro_app_host_sleep();
+    CHECK(pro_app_asleep());
+    pro_app_host_wake();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
+    CHECK(m.wakes_unlock == 1 && m.rests == 0 && BEEPS == 0);
+}
+
+// Nothing waiting on the person, a row that waits on nobody included: the clock, as before, counted once.
+static void rest_due_with_nothing_waiting_shows_the_clock(void) {
+    field_measures_t m;
+    needs_setup();
+    ht_need_t told = need_row("c6", "a2", HT_NEED_CARD, 0, false, false);
+    pro_app_needs(&told, 1, 1);
+    rest_on();
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U) && m.rests == 1);
 }
 
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
@@ -4325,6 +4419,10 @@ int main(int argc, char **argv) {
         {"each_change_ends_the_rest_screen", each_change_ends_the_rest_screen}, {"card_stays_over_the_clock", card_stays_over_the_clock},
         {"button_on_the_clock_shows_the_waiting_card", button_on_the_clock_shows_the_waiting_card},
         {"alert_ends_the_rest_screen_under_its_lock", alert_ends_the_rest_screen_under_its_lock},
+        {"rest_due_shows_the_waiting_card", rest_due_shows_the_waiting_card},
+        {"swipe_aside_then_rest_shows_the_card", swipe_aside_then_rest_shows_the_card},
+        {"unlock_lights_onto_the_waiting_card", unlock_lights_onto_the_waiting_card},
+        {"rest_due_with_nothing_waiting_shows_the_clock", rest_due_with_nothing_waiting_shows_the_clock},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"lock_waits_for_the_recording", lock_waits_for_the_recording},

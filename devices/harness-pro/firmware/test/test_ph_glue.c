@@ -4316,7 +4316,7 @@ static void xmas_not_muse(void) {
 
 
 // ---- the rest screen (#5465, #5553): 10 min unchanged, or the unlock lighting a dark glass, shows the clock, unless a
-// Needs you card is up ----
+// Needs you card is up or waits ----
 // The rest screen: counts only, no hit, nothing of the stack under it (a1 works in fresh(); the wall is not set).
 static bool rest_drawn(uint32_t t) {
     render(t);
@@ -4326,7 +4326,7 @@ static bool rest_drawn(uint32_t t) {
 static void rest_begins_and_ends(void) {
     fresh();
     CHECK(!pod_ui_resting(&U));
-    pod_ui_rest_begin(&U);
+    pod_ui_rest_begin(&U, 1000);
     CHECK(pod_ui_resting(&U) && pod_ui_take_changed(&U) && rest_drawn(1000));
     // The touch that ends it is not for the screen under it, nor is the rest of that contact: with no Needs you card
     // waiting, the screen under the clock shows.
@@ -4338,71 +4338,97 @@ static void rest_begins_and_ends(void) {
     render(2100);
     CHECK(!text_of("1 working") || U.frame.hit_count > 0);   // the stack is back, with its hits
     // pod_ui_rest_end (a change: a press, an alert, a row, a turn) ends it too.
-    pod_ui_rest_begin(&U);
+    pod_ui_rest_begin(&U, 3000);
     pod_ui_rest_end(&U);
     CHECK(!pod_ui_resting(&U));
 }
 
+// Diego (2026-12-17, #5553): the rest due with a Needs you waiting shows its card, never the clock: the first waiting
+// row, one in Notices or set aside alike, opened as the tap on the clock opens it, drawn at once with its whole text
+// asked. The person's own open, so no dead time: the button sets it aside at once. A row that waits on nobody is no
+// card waiting: the clock.
+static void rest_shows_the_waiting_card(void) {
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);   // in Notices: it never took the screen
+    render(500);
+    (void)pod_ui_take_changed(&U);
+    (void)asks(500);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_take_changed(&U) && asks(1000) == 1 && !strcmp(asked[0], "c2"));
+    render(1000);
+    CHECK(find(POD_A_NEED_REPLY) && !text_of("1 working"));
+    // Set aside: the next rest shows it again.
+    CHECK(pod_ui_card_aside(&U, 1001) && !pod_ui_card_up(&U));
+    pod_ui_rest_begin(&U, 3000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c2"));
+    // Two waiting: the first of the list.
+    CHECK(pod_ui_card_aside(&U, 4000));
+    const ht_need_t c5 = need_("c5", "a1", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(2, (ht_need_t[]){c5, C2}, 5000);
+    pod_ui_rest_begin(&U, 6000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c5"));
+    // A row with no button and nowhere to answer it waits on nobody: the clock.
+    needs_fresh();
+    const ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_resting(&U) && !pod_ui_card_up(&U) && rest_drawn(1000));
+}
+
+// A card up stays as it is, the first waiting row behind it too: it waits on the person.
 static void rest_keeps_the_card_up(void) {
     needs_fresh();
-    feed(1, (ht_need_t[]){C2}, 100);   // a row that waits in Notices takes nothing: the rest screen, as with none
-    pod_ui_rest_begin(&U);
-    CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
-    // A card up stays as it is: it waits on the person.
-    needs_fresh();
-    feed(1, (ht_need_t[]){C1}, 100);
-    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U));
-    pod_ui_rest_begin(&U);
+    feed(2, (ht_need_t[]){C1, C2}, 100);
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    pod_ui_rest_begin(&U, 4000);
     CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c1"));
 }
 
-// The update and Talk own the glass while they are up: no clock waits under them to show when they end.
+// The update and Talk own the glass while they are up: no clock waits under them to show when they end, nor a card
+// that waits.
 static void rest_not_over_an_update_or_talk(void) {
-    fresh();
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);
     pod_ui_ota(&U, "0.1.38", "0.1.39", 40, false);
-    pod_ui_rest_begin(&U);
-    CHECK(!pod_ui_resting(&U));
-    fresh();
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);
     to_agent(0, 0);
     CHECK(act(POD_A_TALK, 0).fx == POD_FX_VOICE_BEGIN && pod_ui_talking(&U));
-    pod_ui_rest_begin(&U);
-    CHECK(!pod_ui_resting(&U));
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U) && pod_ui_talking(&U));
 }
 
 // A tap on the clock with a Needs you card waiting shows that card, never the screen under the clock (Diego, 2026-12-16,
-// #5553): the first waiting row, as the band's tap would open it, one in Notices or set aside alike. The tap is the
-// clock's: its lift does nothing on the card. A row that waits on nobody is no card waiting.
+// #5553): the first waiting row, as the band's tap would open it. The tap is the clock's: its lift does nothing on the
+// card. A row that waits on nobody is no card waiting. The rest itself shows a card that waits in the clock's place
+// (rest_shows_the_waiting_card): here the rows come under the clock.
 static void rest_tap_shows_the_waiting_card(void) {
     needs_fresh();
+    pod_ui_rest_begin(&U, 50);
     feed(1, (ht_need_t[]){C2}, 100);   // in Notices: it never took the screen
-    pod_ui_rest_begin(&U);
     render(1000);
     const int depth = U.nav.depth;
     CHECK(t_(true, 360, 360, 2000).fx == POD_FX_NONE);
     CHECK(!pod_ui_resting(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     CHECK(t_(false, 360, 360, 2050).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     CHECK(U.nav.depth == depth);
-    // Set aside, then the clock again: the tap shows it again.
-    CHECK(pod_ui_card_aside(&U, 9000) && !pod_ui_card_up(&U));
-    pod_ui_rest_begin(&U);
-    render(10000);
-    t_(true, 360, 360, 11000);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    t_(false, 360, 360, 11050);
     // Two waiting: the first of the list.
-    CHECK(pod_ui_card_aside(&U, 12000) && !pod_ui_card_up(&U));
+    needs_fresh();
+    pod_ui_rest_begin(&U, 50);
     const ht_need_t c5 = need_("c5", "a1", HT_NEED_CARD, HT_NEED_VOICE, false);
-    feed(2, (ht_need_t[]){c5, C2}, 13000);
-    pod_ui_rest_begin(&U);
-    render(14000);
-    t_(true, 360, 360, 15000);
+    feed(2, (ht_need_t[]){c5, C2}, 100);
+    render(1000);
+    t_(true, 360, 360, 2000);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c5"));
-    t_(false, 360, 360, 15050);
+    t_(false, 360, 360, 2050);
     // A row with no button and nowhere to answer it waits on nobody: the screen under the clock.
     needs_fresh();
     const ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
     feed(1, &told, 100);
-    pod_ui_rest_begin(&U);
+    pod_ui_rest_begin(&U, 500);
     render(1000);
     t_(true, 360, 360, 2000);
     CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U));
@@ -4411,6 +4437,7 @@ static void rest_tap_shows_the_waiting_card(void) {
 
 int main(void) {
     rest_begins_and_ends();
+    rest_shows_the_waiting_card();
     rest_keeps_the_card_up();
     rest_not_over_an_update_or_talk();
     rest_tap_shows_the_waiting_card();

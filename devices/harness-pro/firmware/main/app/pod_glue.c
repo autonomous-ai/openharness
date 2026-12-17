@@ -1251,8 +1251,9 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
-void pod_ui_rest_begin(pod_ui_t *u)
+void pod_ui_rest_begin(pod_ui_t *u, uint32_t now_ms)
 {
+    (void)now_ms;
     if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
     u->rest = true;
     u->dirty = true;

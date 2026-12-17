@@ -251,7 +251,7 @@ bool pod_ui_card_up(const pod_ui_t *);
 // you card that is up stays as it is: it waits on the person (a row that may take the screen has taken it already; one
 // set aside or waiting in Notices stays there). Not over an update or Talk, which own the glass while they are up.
 // Counts only, no hits, until pod_ui_rest_end, pod_ui_rest_leave or a touch, whose contact it swallows.
-void pod_ui_rest_begin(pod_ui_t *);
+void pod_ui_rest_begin(pod_ui_t *, uint32_t now_ms);
 void pod_ui_rest_end(pod_ui_t *);   // a change: a row, a card, an alert, a turn starting or ending
 // The person ends it, a tap on it or the button: the first Needs you card that waits shows, else the screen under it.
 void pod_ui_rest_leave(pod_ui_t *, uint32_t now_ms);
