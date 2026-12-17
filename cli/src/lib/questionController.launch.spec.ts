@@ -220,7 +220,7 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
-    it('a dialog held past its cap still hands over at the bind: rung once, closed once, under its id', async () => {
+    it('a dialog held past its cap still hands over at the bind: one request id, told again to the device that joined, closed once', async () => {
       const t = launching('claude')
       t.state.screen = CLAUDE_TRUST_PROMPT
       t.watcher.readLaunch(t.row)
@@ -231,7 +231,7 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       t.state.screen = NONE
       await t.advance(POLL_MS * 3)
       const D = dialogRequestId('a1', 'trust')
-      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['dialog', D, 's1|trust'], ['gone', D, 's1']])
       t.watcher.stopAll()
     })
   })
@@ -330,7 +330,7 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=2'])
     })
 
-    it('a launch capped before its bind ends there with no second line, and nothing moves', async () => {
+    it('a launch capped before its bind ends there with no second line, holding nothing to move', async () => {
       const t = launching('codex')
       t.watcher.readLaunch(t.row)
       await t.advance(2 * 60 * MINUTE)
@@ -340,7 +340,7 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       t.watcher.readLaunch(t.row)
       await t.advance(60 * MINUTE)
       expect(t.reads).toHaveLength(12 + 7)
-      expect(t.calls).toEqual([])
+      expect(t.calls).toEqual([['rekey', 'a1', 's1']])
       expect(t.ended()).toEqual(['[question] a1 launch read ended · cap · reads=12'])
     })
 

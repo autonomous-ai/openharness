@@ -1154,6 +1154,21 @@ export class QuestionWatcher {
     this.armLaunches()
   }
 
+  /**
+   * Past its cap, no launch read begins, whatever opens it: a back-off step, a client's coming (clientCame), a device's
+   * join (reset), an answer (noteAnswered) or a dialog's slow reads. Checked where every read begins, the tick, so no
+   * path is left out; such a window costs one tick of the clock, once, as the key is then neither unread nor kept. What
+   * it holds stays told, unread, until the bind hands it over (bound) or its row goes. Whether it is past.
+   */
+  private capped(agentId: string, launch: LaunchRead): boolean {
+    if (Date.now() - launch.startedAt < LAUNCH_READ_MS) return false
+    this.unwatch(launch.key)
+    this.unread.delete(launch.key)
+    this.kept.delete(launch.key)
+    this.endLaunch(agentId, launch, 'cap')
+    return true
+  }
+
   private armLaunches(): void {
     if (this.launchTimer) clearTimeout(this.launchTimer)
     this.launchTimer = undefined
@@ -1200,10 +1215,10 @@ export class QuestionWatcher {
   private bound(session: RegisteredSession): boolean {
     const launch = this.launches.get(session.agentId)
     if (!launch || session.boundAt === null) return false
-    // Capped before it bound: nothing of it is read, and a bound row starts none.
-    if (launch.ended) { this.launches.delete(session.agentId); return false }
     if (launch.key !== session.sessionId) this.rekey(launch.key, session.sessionId)
-    this.endLaunch(session.agentId, launch, 'bound')
+    // Capped before it bound: what it held is the session's all the same, with no second line.
+    if (launch.ended) this.launches.delete(session.agentId)
+    else this.endLaunch(session.agentId, launch, 'bound')
     return true
   }
 
@@ -1677,8 +1692,10 @@ export class QuestionWatcher {
     const session = this.deps.getSession(sessionId)
     const terminalTarget = session?.agentId || session?.sessionId
     if (!terminalTarget || session?.active === false || (session?.engine && !pollsQuestions(session.engine))) { this.stop(sessionId); return }
-    // Bound since: a launch read's own key reads nothing more (#5650).
+    // Bound since: a launch read's own key reads nothing more (#5650). Past its cap, none begins.
     if (session!.boundAt !== null && this.launchOf(sessionId, session) && this.bound(session!) && sessionId !== session!.sessionId) return
+    const launch = this.launchOf(sessionId, session)
+    if (launch && this.capped(session!.agentId, launch)) return
     // Both of these silently do nothing, which is how a live dialog can sit on the terminal with no trace
     // in the log. Say it once per transition rather than every 1.5s tick.
     const blocked = !this.deps.hasDevice(sessionId) ? 'no device' : this.deps.isDriving?.(sessionId) ? 'driving an answer' : ''
@@ -1711,7 +1728,6 @@ export class QuestionWatcher {
         if (!open) this.forget(sessionId)
         // Unwatched now, so nothing reads it to announce it again.
         else this.closeTurnQuestion(sessionId, open, false)
-        const launch = this.launchOf(sessionId, session)
         if (launch) this.backOff(session!.agentId, launch)
         return
       } else {
@@ -1727,7 +1743,6 @@ export class QuestionWatcher {
     let view: PaneView = null
     let dialog: PersonDialog | null = null
     let queued: QueuedReading | undefined
-    const launch = this.launchOf(sessionId, session)
     if (launch) launch.reads++
     try {
       capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
