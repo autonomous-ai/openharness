@@ -53,18 +53,24 @@ class PhoneSearchCatalogCache {
 
   static List<Object?> _presentationOf(AppNotifier notifier) => [
     for (final machine in notifier.machines) machine,
-    for (final machine in notifier.machineStates.values) ...[
-      machine.machine,
-      machine.nodeOnline,
-      machine.needsLink,
-      machine.connectionStatus,
-      machine.agentLoadStatus,
-      // The list's identity, not its contents: `_replaceAgents` hands over a
-      // new list whenever anything about the agents changed, and nothing else
-      // reassigns it.
-      machine.agents,
-      machine.agents.length,
-    ],
+    for (final machine in notifier.machineStates.values) ..._shapeOf(machine),
+    // Other accounts' machines are in no [AppNotifier.machineStates].
+    for (final machine in notifier.sharedMachines)
+      if (notifier.stateOf(machine.machineId) case final state?)
+        ..._shapeOf(state),
+  ];
+
+  static List<Object?> _shapeOf(MachineState machine) => [
+    machine.machine,
+    machine.nodeOnline,
+    machine.needsLink,
+    machine.connectionStatus,
+    machine.agentLoadStatus,
+    // The list's identity, not its contents: `_replaceAgents` hands over a
+    // new list whenever anything about the agents changed, and nothing else
+    // reassigns it.
+    machine.agents,
+    machine.agents.length,
   ];
 }
 

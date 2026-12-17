@@ -645,6 +645,12 @@ class AppNotifier extends ChangeNotifier {
     _deviceRegisteredAt = null;
     _awaitingVouched.clear();
     _vouchedRedials.clear();
+    // The shares are the account's: the client's answer, and a read of it still in flight, go too.
+    api.resetAccountCache();
+    _sharesAnswer = const [];
+    _sharedMachines = const [];
+    _sharedStates.clear();
+    _sharesFailing = false;
     return ++_authRevision;
   }
 
@@ -664,6 +670,43 @@ class AppNotifier extends ChangeNotifier {
   CurrentUserProfile? currentUser;
   List<Machine> machines = [];
   final Map<String, MachineState> machineStates = {};
+
+  /// Other accounts' machines holding harnesses shared with this one, as `/api/harness-shares`
+  /// names them (#5592). Beside [machines], never in it: no computer list (Settings ▸ Computers,
+  /// Profile, New's chooser) and no disk store ([MachineCache]) holds another account's machine.
+  /// In memory only, and gone at sign-out. Their agents reach Find and Home ([listedMachines]).
+  List<Machine> get sharedMachines => _sharedMachines;
+  List<Machine> _sharedMachines = const [];
+
+  /// Each of [sharedMachines]' states, built from its grants ([_applySharedMachines]) and never
+  /// dialled ([_conn]). [stateOf] answers from here; [machineStates] never holds one.
+  final Map<String, MachineState> _sharedStates = {};
+
+  /// The last shares answer read for this sign-in, the account's own machines not yet taken out.
+  List<Machine> _sharesAnswer = const [];
+
+  /// The sign-in whose first shares read has ended, answered or failed.
+  int? _sharesSettledFor;
+
+  /// The sign-in whose own machine list has landed: a shared row is told apart from the account's
+  /// own machines only against it, so none of them is ever taken for another account's.
+  int? _ownListedFor;
+
+  /// The shares' last read failed: the next failure in a row goes unlogged.
+  bool _sharesFailing = false;
+
+  /// The account's machines, then the shared ones: what Find and Home list agents from.
+  List<Machine> get listedMachines =>
+      _sharedMachines.isEmpty ? machines : [...machines, ..._sharedMachines];
+
+  /// Whether [machineId] is another account's machine.
+  bool isSharedMachine(String machineId) =>
+      _sharedStates.containsKey(machineId);
+
+  /// The first shares read of this sign-in has ended, answered or failed: until then a shared tab
+  /// on the desk is empty because its machine is still on its way, not because its owner is away.
+  bool get sharesSettled => _sharesSettledFor == _authRevision;
+
   final Set<String> expandedMachines = {};
   String? selectedMachineId;
 
@@ -1628,7 +1671,8 @@ class AppNotifier extends ChangeNotifier {
   /// minute, on each machine, was a stall in somebody's typing every minute.
   static const agentSyncInterval = Duration(minutes: 5);
 
-  MachineState? stateOf(String machineId) => machineStates[machineId];
+  MachineState? stateOf(String machineId) =>
+      machineStates[machineId] ?? _sharedStates[machineId];
 
   // ── the grid ────────────────────────────────────────────────────────────────────────────────────
 
@@ -2972,6 +3016,8 @@ class AppNotifier extends ChangeNotifier {
   Future<void> refreshMachines() async {
     final revision = _authRevision;
     if (!_authWorkCurrent(revision)) return;
+    // Beside the account's own list, never ahead of it: a slow shares read holds nothing back.
+    unawaited(_readShares(revision));
     if (machines.isEmpty &&
         !machinesLoading &&
         _machinesFetchedFor != revision) {
@@ -3040,6 +3086,9 @@ class AppNotifier extends ChangeNotifier {
     machines = list
         .where((machine) => machine.authMode == MachineAuthMode.remote)
         .toList();
+    // Before anything below dials: a shared row naming one of these gives way to it.
+    _ownListedFor = revision;
+    _applySharedMachines();
     // A wait for a computer that an earlier launch left open, with the computer now here.
     if (machines.isNotEmpty) unawaited(onboardingMeasurement.computersSeen());
     // What this launch's wait for a computer is up against, as the list says.
@@ -3101,6 +3150,69 @@ class AppNotifier extends ChangeNotifier {
     final cache = _machineCache;
     if (cache != null) _writeMachineCache(cache);
     notifyListeners();
+  }
+
+  /// The machines other accounts share harnesses on, read for the sign-in [revision] and applied
+  /// only while it lasts. [ApiClient.harnessShares] joins a read under way, reads the backend at
+  /// most every 15 minutes unless a push says they changed, and stands on its last answer through
+  /// a failure.
+  Future<void> _readShares(int revision) async {
+    try {
+      final answer = await api.harnessShares();
+      if (!_authWorkCurrent(revision)) return;
+      _sharesFailing = false;
+      // The client's own answer again: nothing changed since it was applied.
+      if (identical(answer, _sharesAnswer) && sharesSettled) return;
+      _sharesAnswer = answer;
+      // Before the account's own list, nothing tells its machines from another's: the list applies
+      // this when it lands.
+      if (_ownListedFor == revision) _applySharedMachines();
+    } catch (error) {
+      if (!_authWorkCurrent(revision)) return;
+      if (!_sharesFailing) {
+        appLog.warn('shares', 'Shares not read', error: error);
+      }
+      _sharesFailing = true;
+      if (sharesSettled) return;
+    }
+    _sharesSettledFor = revision;
+    notifyListeners();
+  }
+
+  /// [_sharesAnswer] as the phone keeps it: rows naming one of the account's own machines left
+  /// out, and each other machine's agents built from its grants, as the desktop builds them
+  /// (`desktop/lib/state/app_state.dart`, the shared branch of its machine list). Silent: the
+  /// caller notifies.
+  void _applySharedMachines() {
+    final own = {for (final machine in machines) machine.machineId};
+    final shared = [
+      for (final machine in _sharesAnswer)
+        if (!own.contains(machine.machineId)) machine,
+    ];
+    final ids = {for (final machine in shared) machine.machineId};
+    _sharedStates.removeWhere((id, _) => !ids.contains(id));
+    for (final machine in shared) {
+      final kept = _sharedStates[machine.machineId];
+      if (kept != null && identical(kept.machine, machine)) continue;
+      (kept ?? (_sharedStates[machine.machineId] = MachineState(machine)))
+        ..machine = machine
+        ..agents = [
+          for (final grant in machine.shares)
+            Agent(
+              id: grant.agentId,
+              name: grant.name,
+              engine: grant.engine,
+              terminalAvailable: true,
+            ),
+        ]
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..needsLink = false
+        // The owner's computer up or not, as the backend's presence says: no socket says more.
+        ..nodeOnline = machine.status == 'running'
+        ..terminalCapabilityAvailable = true
+        ..terminalNoTakeoverAvailable = true;
+    }
+    _sharedMachines = List.unmodifiable(shared);
   }
 
   /// [cache] written out with this run's machines, and the launch record for the machine the next
@@ -4021,8 +4133,9 @@ class AppNotifier extends ChangeNotifier {
     }
     if (_disposed ||
         gen != _pendingSyncGen ||
-        status != AppStatus.authenticated)
+        status != AppStatus.authenticated) {
       return;
+    }
     final frozen = listing.frozen != null;
     final tooMany = listing.registerError == 'TOO_MANY';
     final frozenChanged =
@@ -4103,8 +4216,9 @@ class AppNotifier extends ChangeNotifier {
     if (log == null) return;
     final now = DateTime.now();
     if (_deviceLogReadAt case final last?
-        when now.difference(last) < const Duration(seconds: 30))
+        when now.difference(last) < const Duration(seconds: 30)) {
       return;
+    }
     _deviceLogReadAt = now;
     unawaited(log.ensureRegistered());
   }
@@ -4716,6 +4830,11 @@ class AppNotifier extends ChangeNotifier {
   }
 
   WsConn _conn(String machineId) {
+    // Another account's machine is never dialled (#5592): a dial here is a bug, thrown for a test
+    // to catch, never sent.
+    if (isSharedMachine(machineId)) {
+      throw StateError("Another account's machine is never dialled.");
+    }
     final testConnection = connectionForTest;
     if (testConnection != null) return testConnection(machineId);
     // Every machine is dialled through the relay: there is no local CLI to proxy for it.
@@ -11113,7 +11232,9 @@ class AppNotifier extends ChangeNotifier {
       case 'machines_changed':
         // The account's machine list changed somewhere: a machine created, renamed or deleted. The
         // payload is only a reason; the list itself is read again (once per machine socket it
-        // arrives on: concurrent reads share one).
+        // arrives on: concurrent reads share one). `harness_shares`: a harness was shared with
+        // this account or taken back, so that read reads the shares too, not 15 minutes later.
+        if (payload['reason'] == 'harness_shares') api.sharesChanged();
         _rereadMachines();
         return;
       case 'desk_changed':
