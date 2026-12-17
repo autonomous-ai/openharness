@@ -15066,6 +15066,23 @@ describe('what the dial cannot do for an agent', () => {
     } finally { await session.stop() }
   })
 
+  // #5598 review: a host that cannot describe the agent (the fleet off) left the toast with no name, "Not sent:  did not
+  // answer.". The ring the dial holds names it; an agent it does not hold is refused by the app.
+  it('a refusal for an agent the host cannot describe names it from the dial\'s ring, else says the app refused it', async () => {
+    const stopTurn = vi.fn(() => false)
+    const { session, port } = await greeted(caps({ stopTurn, describe: () => undefined }))
+    try {
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'turn.stop', agentId: 'unlisted' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      expect(toasts(port)).toEqual([
+        { t: 'toast', text: 'Not sent: Device firm… did not answer.' },
+        { t: 'toast', text: 'Not sent: Tim refused it.' },
+      ])
+    } finally { await session.stop() }
+  })
+
   // #5598 review: whether its agent is outside Harness was read once the words came back, so one that left the list
   // while its source refused them was told the router's refusal. Decided before the words go, as voice's is.
   it('a turn.send to an agent outside Harness that leaves the list meanwhile is not told as the router\'s refusal', async () => {
