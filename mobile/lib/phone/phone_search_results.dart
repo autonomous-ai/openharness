@@ -86,8 +86,8 @@ class PhoneSearchResults extends StatefulWidget {
   /// search away first. Null on the pick-up page, which is a route of its own.
   final VoidCallback? onOpen;
 
-  /// The agent Find was opened over: its row says `current`, sits after the recent ones, and a
-  /// tap on it is Cancel.
+  /// The agent Find was opened over: its row says `current`, sits after the recent ones on All
+  /// (in a tab it keeps its place), and a tap on it is Cancel.
   final AgentRef? showing;
 
   @override
@@ -99,8 +99,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   void openFirst() {
     final search = widget.controller;
     final showing = widget.showing;
-    final shown = _narrowed(search.rows, _tab(_tabs(search)));
-    final rows = search.matchQuery.trim().isEmpty && showing != null
+    final shown = _listed(
+      search.rows,
+      _tab(_tabs(search)),
+      typed: _typed(search),
+    );
+    final rows = !_typed(search) && showing != null
         ? [
             for (final row in shown)
               if (!_isShowing(row, showing)) row,
@@ -114,8 +118,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     }
   }
 
-  /// The desk tab the list is narrowed to as drawn — the chip lit — or null on All, and off the
-  /// plain list, where no chips are drawn. Where New Harness puts what it makes: a harness made
+  /// The desk tab the list is narrowed to as drawn — the chip lit, the phone's kept pick
+  /// ([AppNotifier.activeDeskTabId]) — or null on All, and off the plain list, where no chips are
+  /// drawn. Where New Harness puts what it makes: a harness made
   /// with a tab picked joins THAT tab, not the tab of the harness Find was opened over
   /// (`NewAgentPage.deskTabId`).
   String? get deskTabId => _tab(_tabs(widget.controller))?.id;
@@ -127,12 +132,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   /// person who only meant to open one.
   String? _resuming;
 
-  /// The desk tab the list is narrowed to; null is All. Only ever a choice: a tab closed on another
-  /// computer while it was picked leaves the list on All ([_tab]) rather than on a filter nothing
-  /// on screen names.
-  String? _tabId;
-
-  /// The order Find opened with — each row's section (needs you, recent, the one on screen,
+  /// All's order as Find first drew it — each row's section (needs you, recent, the one on screen,
   /// paused) and place in it, by id. Held while Find is open: a harness that starts or stops
   /// asking, pauses, or does something new keeps its place and only its words change, so the row
   /// under your finger is the row you meant. Rows that arrive later — a machine answering —
@@ -254,7 +254,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                   ),
               ],
               selected: tab?.id,
-              onSelected: (id) => setState(() => _tabId = id),
+              onSelected: widget.notifier.selectDeskTab,
               onNewTab: widget.notifier.deskWritable ? widget.onNewTab : null,
               onLongPress: widget.notifier.deskWritable ? _holdTab : null,
             ),
@@ -262,7 +262,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
             child: _rowsDue
                 ? _find(
                     search,
-                    _narrowed(all, tab),
+                    _listed(all, tab, typed: _typed(search)),
                     tab: tab,
                     everywhere: _sessions(all),
                   )
@@ -302,11 +302,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           PhoneSheetAction(
             icon: LucideIcons.x300,
             label: 'Close Tab',
-            onTap: () {
-              notifier.closeDeskTab(tabId);
-              // The list was narrowed to it: back to All, as for a tab closed on another computer.
-              if (mounted && _tabId == tabId) setState(() => _tabId = null);
-            },
+            // Closing the picked tab puts the pick, and so this list, on All (`PhoneDesk.closeTab`).
+            onTap: () => notifier.closeDeskTab(tabId),
           ),
         ],
       ),
@@ -327,35 +324,52 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   List<DeskTabFilter> _tabs(PhoneSearchController search) =>
       _plain(search) ? deskTabFilters(widget.notifier) : const [];
 
-  /// The picked tab among [tabs]; null is All.
-  DeskTabFilter? _tab(List<DeskTabFilter> tabs) =>
-      tabs.where((tab) => tab.id == _tabId).firstOrNull;
+  /// The picked tab among [tabs]; null is All. A pick no chip names — a tab closed on another
+  /// computer — is All here too, rather than a filter nothing on screen names.
+  DeskTabFilter? _tab(List<DeskTabFilter> tabs) {
+    final picked = widget.notifier.activeDeskTabId;
+    return tabs.where((tab) => tab.id == picked).firstOrNull;
+  }
+
+  static bool _typed(PhoneSearchController search) =>
+      search.matchQuery.trim().isNotEmpty;
 
   static bool _inTab(DeskTabFilter tab, PhoneDestination row) {
     final entry = row.entry;
     return entry != null && tab.holds(entry);
   }
 
-  /// [rows] narrowed to [tab] — to harnesses only, since a tab holds nothing else: a machine, a
-  /// project, a conversation Harness did not start are on no tab.
-  static List<PhoneDestination> _narrowed(
+  /// The rows Find lists, in its order: the one list it draws, Enter opens the first of, and a row
+  /// opens with. On All, [rows] as ranked. In [tab], its harnesses only — a machine, a project, a
+  /// conversation Harness did not start are on no tab — in the desktop's order
+  /// ([DeskTabFilter.placeOf]), or [typed], the matches in their ranked order.
+  static List<PhoneDestination> _listed(
     List<PhoneDestination> rows,
-    DeskTabFilter? tab,
-  ) => tab == null
-      ? rows
-      : [
-          for (final row in rows)
-            if (_inTab(tab, row)) row,
-        ];
+    DeskTabFilter? tab, {
+    required bool typed,
+  }) {
+    if (tab == null) return rows;
+    final held = [
+      for (final row in rows)
+        if (_inTab(tab, row)) row,
+    ];
+    if (!typed) {
+      held.sort(
+        (a, b) => tab.placeOf(a.entry!)!.compareTo(tab.placeOf(b.entry!)!),
+      );
+    }
+    return held;
+  }
 
   /// The sessions among [rows] — harnesses and the conversations Harness did not start — which is
   /// what All's chip counts.
   static int _sessions(List<PhoneDestination> rows) =>
       rows.where((row) => row.isAgent || row.external != null).length;
 
-  /// Find's list: grows down from the field at the top. With nothing typed, `needs you` (newest
-  /// question first) then `recent`, the harness on screen last, `+ New Harness` at the end; typed,
-  /// the matches in their order, then the commands that match, then `+ New Harness in <project>`.
+  /// Find's list: grows down from the field at the top. With nothing typed, on All, `needs you`
+  /// (newest question first) then `recent`, the harness on screen last, `+ New Harness` at the end;
+  /// in a tab, the tab in the desktop's order, each row with its own words; typed, the matches in
+  /// their order, then the commands that match, then `+ New Harness in <project>`.
   /// See docs/plans/2026-09-26-003-mobile-find-new-spec.md.
   Widget _find(
     PhoneSearchController search,
@@ -368,8 +382,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     final showing = widget.showing;
     final now = DateTime.now();
     final tty = Tty.of(context);
-    final typed = search.matchQuery.trim().isNotEmpty;
+    final typed = _typed(search);
     final plain = _plain(search);
+    // All's sections and freeze. A tab is in the desktop's order, which does not move with state:
+    // a row asking keeps its place and only its words change, so there is nothing to freeze.
+    final sectioned = !typed && plain && tab == null;
     bool asking(PhoneDestination row) => row.entry?.isWaiting ?? false;
     DateTime since(PhoneDestination row) {
       final entry = row.entry;
@@ -383,7 +400,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     List<PhoneDestination> rest;
     var pausedRows = const <PhoneDestination>[];
     PhoneDestination? current;
-    if (!typed && plain) {
+    if (sectioned) {
       current = showing == null
           ? null
           : rows.where((row) => _isShowing(row, showing)).firstOrNull;
@@ -404,7 +421,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       needsYou = const [];
       rest = rows;
     }
-    if (!typed && plain) {
+    if (sectioned) {
       final frozen = _openedOrder ??= rows.isEmpty
           ? null
           : {
@@ -490,7 +507,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
             detail: typed
                 ? '$everywhere ${everywhere == 1 ? 'match' : 'matches'} in all tabs'
                 : null,
-            onTap: () => setState(() => _tabId = null),
+            onTap: () => widget.notifier.selectDeskTab(null),
           ),
         );
       }
@@ -870,20 +887,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // walks exactly what the query returned, in the order the person was
     // looking at when they tapped.
     final search = widget.controller;
-    final tab = _tab(_tabs(search));
-    // ⚠️ **The tab picked here is the tab Home opens in (owner, 2026-10-01).** The chips narrowed
-    // this list to one tab, and the session tapped is that tab's — but Home chose its tab on its
-    // own, from the tab the phone was last in ([activeDeskGroup]), so a session that sits in two
-    // tabs opened in the other one, and the swipe then walked that tab's panes rather than the ones
-    // just looked at. Selected before the open, so the pager is built in it. Only for a session the
-    // tab holds, and never on All: there the phone's own last tab still decides.
-    if (tab != null && tab.holds(entry)) {
-      widget.notifier.selectDeskTab(tab.id);
-    }
     openAgentPager(
       context,
       widget.notifier,
-      phoneSearchAgentEntries(_narrowed(search.rows, tab)),
+      phoneSearchAgentEntries(
+        _listed(search.rows, _tab(_tabs(search)), typed: _typed(search)),
+      ),
       entry,
     );
   }

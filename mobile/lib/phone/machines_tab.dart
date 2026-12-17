@@ -765,20 +765,16 @@ class _StartButtonState extends State<_StartButton> {
       }
     } else {
       _app.setMachineStarting(widget.machineId, false);
-      // There already, in a tab (the screen's own) or in none: one of none gets its "code" tab.
+      // There already, in a tab or in none: one of none gets its "code" tab. One in a tab opens as
+      // any harness does, and the pick follows it by Home's rule (`AppNotifier.noteDeskTab`) — on
+      // All it stays All.
       final ref = (machineId: widget.machineId, agentId: harness.id);
-      final tab = _app.deskTabs
-          .where(
-            (t) => t.panes.any(
-              (p) => p.machineId == ref.machineId && p.agentId == ref.agentId,
-            ),
-          )
-          .firstOrNull;
-      if (tab != null) {
-        _app.selectDeskTab(tab.id);
-      } else {
-        _app.createDeskTabFor(ref, name: 'code');
-      }
+      final inTab = _app.deskTabs.any(
+        (t) => t.panes.any(
+          (p) => p.machineId == ref.machineId && p.agentId == ref.agentId,
+        ),
+      );
+      if (!inTab) _app.createDeskTabFor(ref, name: 'code');
     }
     _app.sawMachine(widget.machineId);
     if (mounted) openAgent(context, _app, widget.machineId, harness.id);
