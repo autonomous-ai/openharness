@@ -792,6 +792,19 @@ export async function setDeviceDials(deviceId: string, connToken: string, dials:
   }
 }
 
+/** The 15 s refresh: writes only while the key is gone or still holds THIS connection's token. A superseded socket's last
+ *  tick would otherwise overwrite its successor's count, and its close would then delete it until the next tick. */
+export async function refreshDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if not v or string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3]) end return 0",
+      1, deviceDialsKey(deviceId), connToken, `${dials}:${connToken}`, ttlSec,
+    )
+  } catch (err) {
+    logger.error('[bus] refreshDeviceDials failed', err, { deviceId })
+  }
+}
+
 /** Conditional delete: only removes the key while it still holds THIS connection's token. */
 export async function clearDeviceDials(deviceId: string, connToken: string): Promise<void> {
   try {
@@ -818,6 +831,30 @@ export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map
     logger.error('[bus] readDeviceDials failed', err, { count: deviceIds.length })
   }
   return out
+}
+
+// A revoked computer opens no send-only lane for a day (#5597, security review). A lane has no device row for the revoke
+// to delete, so this mark is what refuses it; a day, so a revoke is not undone by the lane's next reconnect, and cleaning
+// up a stale device does not mute that computer's notices for good. Its device socket pairs again, as a deleted row does.
+const deviceRevokedKey = (deviceId: string): string => `device:${deviceId}:revoked`
+const DEVICE_REVOKED_TTL_SEC = 24 * 60 * 60
+
+export async function markDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.set(deviceRevokedKey(deviceId), '1', 'EX', DEVICE_REVOKED_TTL_SEC)
+  } catch (err) {
+    logger.error('[bus] markDeviceRevoked failed', err, { deviceId })
+  }
+}
+
+/** False when Redis cannot say: a lane then carries nothing anyway, as its machines are reached through Redis too. */
+export async function isDeviceRevoked(deviceId: string): Promise<boolean> {
+  try {
+    return (await pub.exists(deviceRevokedKey(deviceId))) === 1
+  } catch (err) {
+    logger.error('[bus] isDeviceRevoked failed', err, { deviceId })
+    return false
+  }
 }
 
 export async function getDevicePresence(deviceId: string): Promise<boolean> {
