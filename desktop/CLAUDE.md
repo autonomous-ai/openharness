@@ -934,8 +934,9 @@ add a kind there, not at the call site.
   `state` at start; `DevicesLockReporter` posts `{"type":"lock"}` or `{"type":"unlock"}` to the devices' own
   listener: `devices.sock` after the CLI's privacy check, or on Windows the pipe `devices.json` names, proving
   `devices-token`. It posts the state at start and again whenever this computer's `dial_status` starts
-  carrying `notify` (a devices listener newly open), one at a time and never as a retry, with one log line
-  each (`devices lock · posted|no listener|unproven|refused <status>|failed`). Linux's runner has no lock
+  carrying `notify` (a devices listener newly open), one at a time, with one log line each
+  (`devices lock · posted|no listener|unproven|refused <status>|failed`). A post that failed or was refused
+  429 or 5xx is tried once more 2 s later, unless a newer state goes first. Linux's runner has no lock
   source, so the app there sends neither.
 - `lib/update/desktop_updater.dart` self-updates from the GCS manifest (sha256-verified, strictly
   newer only, on macOS and Windows signed by the running app's own publisher:

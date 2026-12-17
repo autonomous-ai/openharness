@@ -17,6 +17,9 @@ import '../ws/windows_pipe.dart';
 /// it.
 const devicesLockBound = Duration(seconds: 2);
 
+/// How long a post that failed waits for its one more try, in awake time.
+const devicesLockRetry = Duration(seconds: 2);
+
 /// In the daemon's data folder: the devices' socket, and on Windows their
 /// pipe's record and token (CLI `devices/listenerPath.ts`,
 /// `devices/listenerPipe.ts`).
@@ -41,9 +44,8 @@ const _notOurs = 13;
 ///
 /// One log line a post, in fixed words with no path or id: `devices lock ·`
 /// then `posted`, `no listener`, `unproven` (not this account's devices),
-/// `refused <status>` (404: a CLI older than the lock) or `failed`. Nothing is
-/// retried: a devices process that starts listening later is told the state
-/// then ([DevicesLockReporter]).
+/// `refused <status>` (404: a CLI older than the lock) or `failed`. The poster
+/// never retries; [DevicesLockReporter] decides what is tried again.
 class DevicesLockPoster {
   /// Over the socket at [path], found again for each post. Nothing is sent to
   /// a socket that is not what the CLI makes, as its own clients check before
@@ -198,6 +200,11 @@ Future<String> Function(List<int> body) _overPipe(TrustedPipe pipe) =>
 /// one that started after the last post has heard nothing. That is also why a
 /// post that found no listener is never retried.
 ///
+/// A post that failed, or that the listener refused as busy (429) or broken
+/// (5xx), is tried once more [devicesLockRetry] later: the devices may be
+/// listening and would otherwise keep the older word until the next change.
+/// A newer state goes instead, at once.
+///
 /// One post at a time: two on their own connections could cross and leave the
 /// devices with the older word. A change meanwhile waits for its end, and only
 /// the latest state is posted then.
@@ -220,6 +227,9 @@ class DevicesLockReporter {
   bool _again = false;
   bool _stopped = false;
 
+  /// The one more try of a post that failed, while it waits.
+  Timer? _retry;
+
   void start() {
     _listening = _dial.status.listening;
     _dial.addListener(_dialChanged);
@@ -234,6 +244,7 @@ class DevicesLockReporter {
 
   void dispose() {
     _stopped = true;
+    _retry?.cancel();
     _dial.removeListener(_dialChanged);
     unawaited(_changes?.cancel());
   }
@@ -251,19 +262,36 @@ class DevicesLockReporter {
     if (opened && _locked != null) _post();
   }
 
-  void _post() {
+  void _post({bool retry = false}) {
+    // What is posted now is the state a waiting retry would post, or newer.
+    _retry?.cancel();
+    _retry = null;
     if (_posting) {
       _again = true;
       return;
     }
     _posting = true;
     unawaited(
-      _poster.post(_locked!).whenComplete(() {
+      _poster.post(_locked!).then((outcome) {
         _posting = false;
-        if (!_again || _stopped) return;
-        _again = false;
-        _post();
+        if (_stopped) return;
+        if (_again) {
+          _again = false;
+          _post();
+        } else if (!retry && _worthRetry(outcome)) {
+          _retry = SleepAwareTimer(devicesLockRetry, () => _post(retry: true));
+        }
       }),
     );
   }
+}
+
+/// Whether a post may go through on a second try: it failed (no answer in
+/// time, a broken connection) or the listener was busy (429) or broken (5xx).
+/// Not no listener or unproven, nor a refusal the same post would get again.
+bool _worthRetry(String outcome) {
+  if (outcome.startsWith('failed')) return true;
+  if (!outcome.startsWith('refused ')) return false;
+  final status = int.tryParse(outcome.substring('refused '.length));
+  return status != null && (status == 429 || status >= 500 && status < 600);
 }
