@@ -13,7 +13,7 @@ import { Prisma } from '@prisma/client'
 import type { z } from 'zod'
 import { prisma } from '../lib/prisma.js'
 import { publishDeskChanged } from '../lib/bus.js'
-import { applyDeskOps, deskOpsBodySchema, parseTabs, type DeskDoc, type DeskDropped } from '../lib/desk.js'
+import { applyDeskOps, deskOpsBodySchema, servedTabs, storedTabs, tabsToStore, type DeskDropped, type StoredTab } from '../lib/desk.js'
 import { validateBody } from '../middlewares/validation.js'
 import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -28,14 +28,17 @@ function logDropped({ panes, layoutEntries }: DeskDropped): void {
   if (panes || layoutEntries) logger.info('desk write dropped what is over the cap', { panes, layoutEntries })
 }
 
-async function readDesk(userId: string): Promise<DeskDoc> {
+/** Every stored tab, an UnreadTab too: a write stores them all (lib/desk.ts), an answer serves what it reads. */
+async function readDesk(userId: string): Promise<{ revision: number; tabs: StoredTab[] }> {
   const row = await prisma.desk.findUnique({ where: { userId } })
-  return row ? { revision: row.revision, tabs: parseTabs(row.tabs) } : { revision: 0, tabs: [] }
+  return row ? { revision: row.revision, tabs: storedTabs(row.tabs) } : { revision: 0, tabs: [] }
 }
+
+const served = ({ revision, tabs }: { revision: number; tabs: StoredTab[] }) => ({ revision, tabs: servedTabs(tabs) })
 
 export async function deskRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/desk', async (req, reply) => {
-    sendSuccess(reply, await readDesk(req.user!.sub))
+    sendSuccess(reply, served(await readDesk(req.user!.sub)))
   })
 
   app.post<{ Body: z.infer<typeof deskOpsBodySchema> }>(
@@ -49,10 +52,10 @@ export async function deskRoutes(app: FastifyInstance): Promise<void> {
         // Nothing moved — the same click twice, or ops on tabs already gone. Say where we are.
         if (!applied.changed) {
           logDropped(dropped)
-          return sendSuccess(reply, current)
+          return sendSuccess(reply, served(current))
         }
         const next = { revision: current.revision + 1, tabs: applied.tabs }
-        const tabs = next.tabs as unknown as Prisma.InputJsonValue
+        const tabs = tabsToStore(next.tabs) as Prisma.InputJsonValue
         // Compare-and-set on the revision: whoever wrote first wins, the other re-reads and replays.
         const bumped = await prisma.desk.updateMany({ where: { userId, revision: current.revision }, data: { revision: next.revision, tabs } })
         if (bumped.count !== 1) {
@@ -68,7 +71,7 @@ export async function deskRoutes(app: FastifyInstance): Promise<void> {
         }
         logDropped(dropped)
         void publishDeskChanged(userId, { revision: next.revision })
-        return sendSuccess(reply, next)
+        return sendSuccess(reply, served(next))
       }
       return sendError(reply, 'The desk is changing too quickly; try again.', 'DESK_BUSY', 409)
     },
