@@ -306,6 +306,29 @@ Future<Future<void> Function()> _show(
     '4:manual',
     PaneArrangement(PanePreset.quad.tilesFor(4)),
   );
+  // Main left past 20 panes: 21 plain shells, signed out, as a tab past the
+  // desk's arranged 20 draws it whatever the desk's cap.
+  final wideApp = createApp();
+  addTearDown(wideApp.dispose);
+  wideApp.machineStates['m']!
+    ..nodeOnline = true
+    ..agents = [
+      for (var i = 0; i < 21; i++)
+        Agent(
+          id: 'w$i',
+          name: 'Agent $i',
+          engine: kTerminalEngine,
+          terminalAvailable: true,
+        ),
+    ];
+  final widePanes = [
+    for (var i = 0; i < 21; i++)
+      wideApp.adoptSessionForTest(
+        terminal('w$i', [])..engineId = kTerminalEngine,
+      ),
+  ];
+  wideApp.setPreset(21, PanePreset.mainAndGrid);
+  wideApp.focusPane(widePanes.first.id);
   // A message from lead to api, a harness's keys in web's pane, and ops
   // stopped by the rate limit, each as its daemon's frame tells it. The marks
   // last longer than the test.
@@ -352,7 +375,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 9700);
+  tester.view.physicalSize = const Size(760, 10100);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -366,6 +389,7 @@ Future<Future<void> Function()> _show(
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
           paneApp: paneApp,
+          wideApp: wideApp,
           inboxApp: inboxApp,
           paneMarks: paneMarks,
           listApp: listApp,
@@ -378,6 +402,26 @@ Future<Future<void> Function()> _show(
     ),
   );
   await tester.pump();
+  await tester.pump();
+  // Main left past 20, its right column scrolled a row and a half.
+  final wide = find.byKey(const ValueKey('gallery-pane-wide'));
+  final wideScroll = tester
+      .widgetList<SingleChildScrollView>(
+        find.descendant(of: wide, matching: find.byType(SingleChildScrollView)),
+      )
+      .firstWhere((view) => view.scrollDirection == Axis.vertical)
+      .controller!;
+  double wideTop(int i) => tester
+      .getRect(
+        find.descendant(
+          of: wide,
+          matching: find.byKey(ValueKey('pane-frame:${widePanes[i].id}')),
+        ),
+      )
+      .top;
+  final wideRow = wideTop(3) - wideTop(1);
+  // Measured at half size: the area is drawn at half its size.
+  wideScroll.jumpTo(wideRow * 2 * 1.5);
   await tester.pump();
   // The pane area's scrollbar thumbs fade in once their area overflows;
   // before the Stop below, so its spinner holds its first frame.
@@ -674,6 +718,7 @@ class _Gallery extends StatelessWidget {
     required this.deviceAppBands,
     required this.deviceAppRows,
     required this.paneApp,
+    required this.wideApp,
     required this.inboxApp,
     required this.paneMarks,
     required this.listApp,
@@ -695,6 +740,9 @@ class _Gallery extends StatelessWidget {
   /// Four harnesses in the quad layout, whose pane area overflows its box
   /// both ways.
   final AppNotifier paneApp;
+
+  /// 21 harnesses in Main left, past the 20 a layout arranges.
+  final AppNotifier wideApp;
 
   /// The inbox's two unread rows.
   final AppNotifier inboxApp;
@@ -993,12 +1041,27 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-area',
-            'The pane area\'s scrollbars, while four panes overflow it both ways',
+            'The pane area\'s scrollbars, while four panes overflow it both '
+                'ways; Main left past 20 panes, scrolled part way: the main '
+                'pane still, no dividers, drawn at half size',
             [
               SizedBox(
                 width: 400,
                 height: 300,
                 child: PaneGrid(notifier: paneApp, swarmMode: true),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: 720,
+                height: 320,
+                child: FittedBox(
+                  child: SizedBox(
+                    key: const ValueKey('gallery-pane-wide'),
+                    width: 1440,
+                    height: 640,
+                    child: PaneGrid(notifier: wideApp, swarmMode: true),
+                  ),
+                ),
               ),
             ],
           ),
@@ -1007,7 +1070,7 @@ class _Gallery extends StatelessWidget {
             'List: its column, a row working and selected (Claude), asking, '
                 'idle, working since a time unknown, and a viewer; the Layout '
                 'palette with List last and the cursor on it; List current; '
-                'an agent and its Browser on a portrait screen (narrow), then '
+                'the palette past 20 panes, Main left then List; an agent and its Browser on a portrait screen (narrow), then '
                 'on a landscape one (70%), drawn at half size',
             [
               SizedBox(
@@ -1051,6 +1114,27 @@ class _Gallery extends StatelessWidget {
                   cursor: false,
                   onTap: () {},
                 ),
+              ),
+              const SizedBox(height: 10),
+              // Past 20 panes the palette offers two shapes.
+              Row(
+                children: [
+                  for (final (i, preset) in PanePreset.paletteFor(21).indexed)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: SizedBox(
+                        width: 108,
+                        child: LayoutChoiceCard(
+                          preset: preset,
+                          count: 21,
+                          index: i + 1,
+                          selected: i == 0,
+                          cursor: false,
+                          onTap: () {},
+                        ),
+                      ),
+                    ),
+                ],
               ),
               // Wide enough for the agent's minimum beside a Browser at 70%,
               // and tall enough that a landscape screen's shape passes 70%:
