@@ -642,6 +642,27 @@ describe('createDialPluginSetup', () => {
     expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
   })
 
+  // A dial elsewhere seen while the start's pass runs (#5597): the pass asked then runs once more after it, not at some
+  // later moment.
+  it('a pass asked while one runs runs once more after it, attached if one asker was, and its askers get its result', async () => {
+    const claude = fakeClaude()
+    const shells: boolean[] = []
+    const { setup, state, marketplace } = rig(claude, { claude: async (shell) => {
+      shells.push(shell)
+      return claude.run
+    } })
+    state.wanted = false
+    const first = setup.pass()
+    // Wanted from now: the first pass read it as not.
+    state.wanted = true
+    const second = setup.pass(true)
+    const third = setup.pass()
+    expect(await Promise.all([first, second, third])).toEqual([false, true, true])
+    // One rerun, at once as at an attach.
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
+    expect(shells).toEqual([true])
+  })
+
   it('a record that is not saved is failed · save', async () => {
     const claude = fakeClaude()
     const { setup, state, counted } = rig(claude)

@@ -51,7 +51,7 @@ function desk(opts: {
   const ends: string[][] = []
   /** The same, each with the whole card it was told with. */
   const gone: Array<[string, GoneCard, NoticeEnd]> = []
-  /** Each card found under another agent's id: that agent, the card's id and its kind. */
+  /** Each card found again, its agent back, under that agent's id: that agent, the card's id and its kind. */
   const moved: string[][] = []
   /** Each time cards left the dial to wait for their agent: their ids. */
   const aways: string[][] = []
@@ -1259,8 +1259,8 @@ describe('its agent\'s leaving keeps its waiting and plain cards', () => {
     expect(rig.state.redraws).toEqual([[agent.agentId]])
     expect(rig.notices.rows('m')).toEqual([row(`${W(2)} (1/2)`, agent.agentId)])
     expect(rig.ends).toEqual([])
-    // Under a new id, each one's wait on the person is that agent's from now.
-    expect(rig.moved).toEqual(agent.agentId === 'a' ? [] : [[agent.agentId, cid(1), 'waiting'], [agent.agentId, cid(2), 'waiting']])
+    // Each one is told found again, under its id or a new one, whose wait on the person is that agent's from now.
+    expect(rig.moved).toEqual([[agent.agentId, cid(1), 'waiting'], [agent.agentId, cid(2), 'waiting']])
     clear(rig)
     rig.notices.attached()
     expect(rig.calls).toEqual([['hold', agent.agentId, qid(2), card(`${W(2)} (1/2)`, app)]])
@@ -1271,7 +1271,17 @@ describe('its agent\'s leaving keeps its waiting and plain cards', () => {
     say(rig, W(3))
     expect(rig.calls).toEqual([['ask', 'a', qid(3), card(`${W(3)} (1/3)`)]])
     expect(lines(rig)).toEqual([W(1), W(2), W(3)])
-    expect(rig.moved).toEqual([])
+    expect(rig.moved).toEqual([['a', cid(1), 'waiting'], ['a', cid(2), 'waiting']])
+  })
+
+  // #5597, Q8: dials elsewhere let a card go as its agent leaves (away), and are posted it again as it is found (moved).
+  it('a card found again under its own id is told found once; one never away is not', () => {
+    const rig = left()
+    say(rig, W(3), 'b')
+    rig.notices.look(false, () => [{ agentId: 'a', panes: [] }, { agentId: 'b', panes: [] }])
+    rig.notices.look(false, () => [{ agentId: 'a', panes: [] }, { agentId: 'b', panes: [] }])
+    say(rig, W(4))
+    expect(rig.moved).toEqual([['a', cid(1), 'waiting'], ['a', cid(2), 'waiting']])
   })
 
   it('its session\'s next card under another agent\'s id takes them over, their waits too', () => {

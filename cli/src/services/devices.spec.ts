@@ -32034,6 +32034,21 @@ describe('the cards between computers of one account', () => {
     ])
   })
 
+  it('posts a card again restored when its agent is reopened under the same id, ringing none', async () => {
+    const { listener, port } = await home([B])
+    const asked = hostsTake((_, id) => took(id))
+    const { id } = await listener.notice(ASK) as { id: string }
+    port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+    seen.cable.calls.length = 0
+    // The core reopens it under its own id, read as a list is built.
+    await seen.fleet!.deps.refresh!()
+    await landed()
+    expect(posts(asked).at(-1)).toEqual([B, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: true,
+      cards: [expect.objectContaining({ id, sound: false, agent: expect.objectContaining({ id: 'h1' }) })] }, 15_000])
+    expect(posts(asked)).toHaveLength(2)
+    expect(calls('question')).toEqual([])
+  })
+
   it('reads the list once when a host says it has no dial, and lets the lane go', async () => {
     const { listener, core } = await home([B])
     const { machines } = seen.fleet!.deps
