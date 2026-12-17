@@ -2052,8 +2052,21 @@ class _TerminalPageState extends State<TerminalPage>
   Widget? _sharedStatusLine(Tty tty) {
     final pane = widget.notifier.paneOfAgent(widget.machineId, widget.agentId);
     final session = pane?.session;
+    if (pane == null || session == null) return null;
+    final live =
+        widget.notifier.sharedWindowStatus(pane) == SharedWindowStatus.live;
+    // A person's take still out, over the screen it keeps while it reopens: the Desktop band's
+    // `busy` title, with nothing under it. Only a person's take asks for it on a guest's session
+    // ([TerminalSession.takeover]).
+    if (live &&
+        !_sharedViewOnly(session) &&
+        session.status == TerminalSessionStatus.opening &&
+        session.takeover &&
+        (session.hasScreen || session.showsEarlierScreen)) {
+      return _StatusLine(text: 'Taking control…', color: tty.faint);
+    }
     // With no screen, the cover in the terminal's place says it ([_sharedCover]).
-    if (pane == null || session == null || !session.hasScreen) return null;
+    if (!session.hasScreen) return null;
     switch (widget.notifier.sharedWindowStatus(pane)) {
       case SharedWindowStatus.connecting || SharedWindowStatus.ownerAway:
         return _StatusLine(text: _ownerAwayLine, color: tty.yellow);
@@ -2062,9 +2075,9 @@ class _TerminalPageState extends State<TerminalPage>
       case _:
         return null;
     }
-    if (_sharedViewOnly(session) ||
-        !(session.watching ||
-            session.status == TerminalSessionStatus.takenOver)) {
+    if (_sharedViewOnly(session)) return null;
+    if (!(session.watching ||
+        session.status == TerminalSessionStatus.takenOver)) {
       return null;
     }
     return _StatusLine(
