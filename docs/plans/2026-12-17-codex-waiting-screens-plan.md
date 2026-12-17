@@ -40,15 +40,15 @@ whole before any task. The issue thread (`gh issue view 5623 --comments`) holds 
   fake stdio MCP server declared in the throwaway `config.toml`. Format `tmux capture-pane -p -e -J -S -100`, SGR kept,
   at 100×30, 80×24 and 60×20 where reached. Redactions `<tmp>`, `<home>`. Never a real account, a production backend,
   the person's own Codex home or a machine-wide path.
-- **Machine.** The Mac Studio only for anything that spawns codex (`hostname` is `Macs-Mac-Studio-3.local`). The
+- **Machine.** The Mac Studio only for anything that spawns codex. The
   Windows sandbox prompt is read from source: no VM.
 - **#5638 (#5622) extends the same lists.** Whichever of #5623 and #5638 merges second rebases. Before Task 4 starts,
   run `gh pr view 5638 --json state -q .state`; if `MERGED`, rebase the item branch onto `origin/main` first. Counts
   below are written "7 (16 after #5638)": 5 kinds on main + 2, or #5638's 14 + 2.
-- **Shell.** Work in `/Users/macken/harnesses/openharness-wt/5623-codex-screens` (every command names that path or
-  `cd`s into it). If `node` is not on PATH, prefix `PATH=/Users/macken/.harness/runtime/node-v24.22.3-darwin-arm64/bin:$PATH`.
+- **Shell.** Work in `<wt>`, the item worktree (every command names that path or `cd`s into it). If `node` is not on
+  PATH, put the runtime Node first: `PATH=<node>/bin:$PATH`.
   The main checkout has no `cli/node_modules` or `backend/node_modules`: `npm ci` once in each (docs/joining/roles.md).
-  Flutter: `/Users/macken/harnesses/flutter/bin/flutter`, run as `env -u TMUX flutter test …` from `desktop/`.
+  Flutter: `<flutter>/bin/flutter`, run as `env -u TMUX flutter test …` from `desktop/`.
   `HARNESS_TEST_WORKERS=4` is already set on the Mac Studio. No fixed sleeps. End only processes you started, by pid;
   `rm -rf` only with `"${VAR:?}"` or a literal path.
 - **Copy.** Names and words per `docs/naming-system.md`. Vendor names intact: Codex, Claude Code. Comments say why.
@@ -88,7 +88,7 @@ whole before any task. The issue thread (`gh issue view 5623 --comments`) holds 
    `sandbox_open`: `${name} is asking whether to set up its sandbox. Answer it in its terminal, then send the message again.`
 10. **Ledger `since`:** the closed entries keep `'0.174.0'`; the 8 new screens take `'0.178.0'`, the first snapshot that
     lists them.
-11. **The two `codex-0165-*` fixtures** holding `/Users/harnessteam/…` are redacted to `<home>/…`, so the redaction spec
+11. **The two `codex-0165-*` fixtures** holding a `/Users/…` home are redacted to `<home>/…`, so the redaction spec
     holds for the whole folder (Open question 4).
 
 ## Review Focus
@@ -166,7 +166,7 @@ it('answers the models it is told', async () => {
 ```
 
 - [ ] **Step 2: Run them to see them fail**
-  Run: `cd /Users/macken/harnesses/openharness-wt/5623-codex-screens/cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/codexStub.spec.ts`
+  Run: `cd <wt>/cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/codexStub.spec.ts`
   Expected: the two new cases FAIL (no header; the models are `[MODEL]`).
 - [ ] **Step 3: Implement** both options in `startStub` and `startupAnswers(base, models?)`. No answer changes when
   neither is given.
@@ -198,7 +198,7 @@ it('holds no home, account, key or machine path in any Codex fixture (#5623)', (
 - [ ] **Step 2: Run it to see it fail**
   Run: `cd …/cli && npx vitest run src/engines/codex/fixtureRedaction.spec.ts`
   Expected: FAIL naming `codex-0165-open-restricted.txt: /\/Users\//` and `codex-0165-trust-fresh-home.txt: /\/Users\//`.
-- [ ] **Step 3: Redact** `/Users/harnessteam` to `<home>` in those two files, nothing else.
+- [ ] **Step 3: Redact** that `/Users/…` home to `<home>` in those two files, nothing else.
 - [ ] **Step 4: Run** the spec and the specs that read those files:
   `npx vitest run src/engines/codex/fixtureRedaction.spec.ts src/engines/codex/screenHolds.spec.ts src/engines/codex/shortPane.spec.ts src/engines/waitingScreens`
   Expected: PASS (trust still reads as `trust`).
@@ -223,7 +223,7 @@ No behavior change: data and provenance only, one commit. Its check is Task 2's 
   scratch note (not committed) for the builder: per screen, reached or not, and what was tried.
 
 How each screen is reached (from the 0.178.0 source read; the vendor tree is at
-`/private/tmp/claude-502/s/239780109004/scratchpad/codex-src/codex`, tag `rust-v0.178.0`, commit
+`<scratch>/codex-src/codex`, tag `rust-v0.178.0`, commit
 `1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`; if gone, `git clone --filter=blob:none --sparse --depth 1 --branch
 rust-v0.178.0 https://github.com/openai/codex` into your scratch folder, sparse `codex-rs/tui/src` and what you read):
 
@@ -244,7 +244,7 @@ rust-v0.178.0 https://github.com/openai/codex` into your scratch folder, sparse 
 | daemon mismatch | a local daemon of the throwaway `CODEX_HOME` started with one feature set, then `codex` (no `--no-daemon`) with another (`--enable <feature>`); else from source (`daemon_recovery.rs`) |
 | user verification, Windows sandbox (enable, fallback), workspace-owner nudge | from source only: `bottom_pane/user_verification.rs`, `chatwidget/windows_sandbox_prompts.rs`, `chatwidget/rate_limits.rs` with `bottom_pane/actionable_banner.rs`; vendor strings from their `snapshots/*.snap` where one exists; Windows ones on a `-windows-100x30` capture's frame |
 
-- [ ] **Step 1: Check the machine and install.** `hostname` is `Macs-Mac-Studio-3.local`. `npm install --prefix
+- [ ] **Step 1: Check the machine and install.** It is the Mac Studio. `npm install --prefix
   "<scratch>/codex-0.178.0" @openai/codex@0.178.0`; `"<scratch>/codex-0.178.0/node_modules/.bin/codex" --version`
   says `codex-cli 0.178.0`.
 - [ ] **Step 2: Per screen and size:** a fresh throwaway `HOME` and `CODEX_HOME`; the stub started from a scratch
@@ -445,7 +445,7 @@ No behavior change (test data; the readers already match both): one commit.
 
 ---
 
-### Task 8: The dial rings for the rate-limit nudge (fake engine and e2e, Mac Studio)
+### Task 8: The dial rings for the rate-limit nudge (fake engine and e2e, Linux)
 
 **Effort:** high. **Depends on:** Task 3 (`rate-limit-nudge-0.178.0-80x24.txt`), Task 6 (its reader).
 
@@ -584,8 +584,9 @@ captures read as their readers read them).
   flutter test test/pending_question_test.dart`.
 - **Not run by PR CI:** the stub's spec (`cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts
   evals/dial-skill/codexStub.spec.ts`; the eval config keeps it out of CI).
-- **End to end, the Mac Studio** (an isolated daemon per test with the in-memory fake backend, a fake needs dial and the
-  fake Codex, no account): `cd cli && TMPDIR=/tmp npx vitest run --config vitest.e2e.config.ts e2e/dialNeeds.e2e.ts
+- **End to end, in a Linux container** (the Mac Studio's dial USB belongs to its console user, not the builder's
+  account; an isolated daemon per test with the in-memory fake backend, a fake needs dial and the fake Codex, no
+  account): `cd cli && TMPDIR=/tmp npx vitest run --config vitest.e2e.config.ts e2e/dialNeeds.e2e.ts
   e2e/codexQueuedQuestion.e2e.ts e2e/updates.e2e.ts` (the nudge case; Codex's queued question and update prompt, whose
   reader paths Task 6 touches). A person would see the Codex pane's row `Switch model?` on the dial, one ring, gone once
   Esc closes the nudge. PR CI's `linux-e2e` runs `dialNeeds.e2e.ts` on Linux, with the canary for the

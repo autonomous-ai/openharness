@@ -189,7 +189,8 @@ identifiers.
 
 - The readers parse pane text, alike on macOS, Linux and Windows. The captures are macOS; the Windows sandbox prompt
   is from source and its fixture laid out as Codex draws on Windows.
-- The e2e runs on Linux in CI and on the Mac Studio.
+- The e2e runs on Linux: in a container (the Mac Studio's dial USB belongs to its console user, not the builder's
+  account) and in PR CI's `linux-e2e`.
 
 ## Left to the builder
 
