@@ -749,6 +749,21 @@ describe('DialogLook', () => {
     expect(r.calls.reads).toEqual(['%100'])
   })
 
+  // kitty's adapter asks each maker's listening socket: one of another program (systemd --user, an IPC socket, ssh-agent,
+  // a tmux server) would be sent kitty's `get-text`.
+  it('a kitty with remote control off under a program listening on a socket of ours: kitty alone is asked, and has no socket', async () => {
+    const w = world()
+    w.rows!.push(mac(5, 1, '/usr/lib/systemd/systemd', 'systemd --user'), mac(20, 5, KITTY), mac(21, 20, '/bin/zsh', '-zsh'),
+      mac(22, 21, CLAUDE))
+    w.ttys.set(21, 'ttys022').set(22, 'ttys022')
+    w.panes.set('ttys022', 'no socket')
+    const r = rig(w)
+    await r.look.look()
+    expect(r.calls.panes).toEqual([{ host: 'kitty', found: [{ pid: 22, tty: 'ttys022', window: 21, makers: [20] }] }])
+    expect(r.logs).toEqual(['[dialogs] kitty · no socket'])
+    expect(r.calls.reads).toEqual([])
+  })
+
   it('on macOS, with comm cut to 16 bytes and its whole path in commandPath, kitty and WezTerm are still found', async () => {
     const w = world()
     // kitty's window made by a kitty helper below the kitty that listens.
