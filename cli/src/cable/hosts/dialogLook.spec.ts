@@ -305,6 +305,29 @@ describe('DialogLook', () => {
     expect(r.calls.panes).toHaveLength(1)
   })
 
+  // Every hook rechecks (devices.ts): with nothing held, it asks no list at all.
+  it('recheck asks no list while it holds nothing, the listed processes only for a process and herdr\'s only for a herdr agent', async () => {
+    const w = world()
+    const asked = { listed: 0, herdr: 0 }
+    const r = rig(w, {
+      listed: () => { asked.listed++; return w.listed },
+      herdr: () => { asked.herdr++; return w.herdr },
+    })
+    const rechecked = () => {
+      const before = { ...asked }
+      r.look.recheck()
+      return [asked.listed - before.listed, asked.herdr - before.herdr]
+    }
+    expect(rechecked()).toEqual([0, 0])
+    w.herdr = [{ agentId: 'herdr-agent-1', engine: 'claude', pane: 'w1-1', working: false }]
+    await looks(r, 0, 0)
+    expect(rechecked()).toEqual([0, 1])
+    w.herdr = []
+    inTmux(w, mac(100, 10, CLAUDE), IDLE)
+    await looks(r, 1, 1)
+    expect(rechecked()).toEqual([1, 0])
+  })
+
   it('a look reads at most 8 screens and 16 ttys; the rest wait for the next look', async () => {
     const w = world()
     const agents = Array.from({ length: 20 }, (_, i) => inTmux(w, mac(100 + i, 10, CLAUDE), IDLE))
