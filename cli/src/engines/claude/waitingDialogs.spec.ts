@@ -100,6 +100,19 @@ describe('the screens Claude Code waits on the person at', () => {
     expectWaiting(lines.join('\n'), 'held_message', 'held_message_open')
   })
 
+  // #5648 maps 2.1.351's `A message from another session needs your approval` here: it rings with its kind's fixed line,
+  // as a sender's self-chosen name could pass for the person's own session.
+  it('sends no sender name, socket or message text of a held message', () => {
+    const files = SCREENS.map(([file]) => file).filter(file => file.startsWith('cross-session-held-2.1.351-'))
+    expect(files).toHaveLength(3)
+    // The sender's name is `@sender` in the conversation and `sender2` in the dialog: the reading carries neither.
+    const PRIVATE = /sender|uds:|peer claims|cc-socks|Please run the test suite/
+    for (const file of files) {
+      expect(stripVTControlCharacters(own(file))).toMatch(/@sender\b[\s\S]*sender2/)
+      expect(JSON.stringify(screen.inspect(own(file)))).not.toMatch(PRIVATE)
+    }
+  })
+
   // The fake engine's `!elicit` (e2e/harness/fakeEngine.mjs) draws numbered rows and a bare `Esc to cancel`, no screen of
   // Claude Code's own: hookStatus.e2e.ts answers it as a question, so it must stay one.
   it('reads the fake engine\'s numbered MCP request as the question it is', () => {
