@@ -4,10 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PersonDialog } from '../../engines/facets/screen.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_TRUST_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
+import { BACK_OFF_MIN } from '../../lib/questionController.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import type { Pane } from './adapter.js'
 import {
-  BACK_OFF_MIN, type DialogHostId, DialogLook, type DialogLookDeps, type HerdrCandidate, LOOK_MS, LOOK_READS_MAX,
+  type DialogHostId, DialogLook, type DialogLookDeps, type HerdrCandidate, LOOK_MS, LOOK_READS_MAX,
   LOOK_TTYS_MAX, NEVER_MAX, RECORDS_MAX,
 } from './dialogLook.js'
 import { UNKNOWN_APP } from './hostDetect.js'

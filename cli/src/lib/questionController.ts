@@ -875,13 +875,14 @@ const SLOW_READS = Math.ceil(KEPT_READ_MS / SLOW_READ_MS)
 // next client that joins starts it again (reset).
 const NO_CLIENT_MS = 10 * 60_000
 const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
-/** Minutes from each read with no dialog to the next, the last repeated: 6 reads the first hour, 2 an hour after. The one
- *  definition, which the devices' dialog look outside a pane (#5644, cable/hosts/dialogLook.ts) reads too. */
+/** Minutes from each read with no dialog to the next, the last repeated. The one definition, for two readers. The devices'
+ *  look outside a pane (#5644, cable/hosts/dialogLook.ts) takes every step while a process runs: 6 reads the first hour,
+ *  2 an hour after. A launch read (#5650) takes the first five, then stops at its cap (LAUNCH_READ_MS). */
 export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
 /** No launch read begins past this from its launch (#5650): 12 reads with no dialog, then none until the bind. */
 export const LAUNCH_READ_MS = 60 * 60_000
-/** Launch reads kept, at most one an agent: past it the oldest goes, and a scan's next look may start it again, still
- *  within its own cap. */
+/** Launch records kept, one an agent while it runs (LaunchRead.end): past it the oldest goes, and its agent's next look
+ *  may read that launch again, within a cap of its own. */
 export const LAUNCHES_MAX = 256
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.

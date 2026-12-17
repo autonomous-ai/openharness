@@ -62,9 +62,6 @@ export const RECORDS_MAX = 64
 /** Processes never read (Harness's own pane, a terminal no host the look reads made), kept by pid and start alone,
  *  outside RECORDS_MAX, so none is walked again while it runs: past it the oldest is forgotten, and walked again. */
 export const NEVER_MAX = 256
-/** Minutes from each read with no dialog to the next: the question watcher's, which reads a Harness pane before its bind
- *  on the same steps (#5650). */
-export { BACK_OFF_MIN }
 
 const MINUTE_MS = 60_000
 /** Reads in a row with no dialog that close a row: a screen caught mid-redraw closes none. */
