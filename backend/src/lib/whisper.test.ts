@@ -109,12 +109,29 @@ describe('the Whisper client', () => {
     expect(calls.map((call) => call.body.language)).toEqual(['en', 'en'])
   })
 
-  it('cuts silence at the latest frame that ends by 30 s, and a 60 s clip in three pieces', async () => {
-    // All frames tie: the latest wins, whose start is 30 s less one 20 ms frame.
+  it('cuts silence at the latest frame that ends by 30 s and leaves the last piece 1 s at least: 60 s in three', async () => {
+    // All frames tie: the latest wins, whose start is 30 s less one 20 ms frame; the second piece's search ends 1 s
+    // before the clip does, at 59 s, so its cut is at 58.98 s.
     const silent = wavFile({ seconds: 60 })
     pcmOf(silent).fill(0)
     await whisper()(silent, 'en')
-    expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([479_680, 479_680, 960_000 - 2 * 479_680])
+    expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([479_680, 464_000, 16_320])
+  })
+
+  it('a clip just over 30 s, silent, keeps 1 s at least in its last piece', async () => {
+    const silent = wavFile({ seconds: 30.05 })
+    pcmOf(silent).fill(0)
+    await whisper()(silent, 'en')
+    // The search ends at 29.05 s, so the latest frame that ends by then starts at 29.02 s.
+    expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([464_320, 16_480])
+  })
+
+  it('a clip whose quiet is only past 29.5 s keeps 1 s at least in its last piece', async () => {
+    const clip = wavFile({ seconds: 30.5 })
+    pcmOf(clip).fill(0, Math.round(29.9 * 32_000))
+    await whisper()(clip, 'en')
+    expect(calls).toHaveLength(2)
+    expect(readWav(calls[1]!.body.input_audio.data).pcm.length / 2).toBeGreaterThanOrEqual(16_000)
   })
 
   it('cuts a clip just over 30 s into two', async () => {
