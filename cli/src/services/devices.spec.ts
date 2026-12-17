@@ -17395,6 +17395,34 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(logs.join('\n')).not.toContain(SCREEN_WORDS)
       })
 
+      // Decision 6 (docs/plans/2026-12-17-startup-dialogs-outside-pane-plan.md): a dialog there before the dial came is a
+      // row with no ring when its read lands within PANE_SETTLE_MS of the dial's coming, as a pane's dialog is (needs.pane).
+      // One the attach's look reads later, its reads before it slow, rings, though it was there before the dial too.
+      it('a dialog there before the dial came: read within 5 s of its coming, a row with no ring; read later, it rings', async () => {
+        const { asked, reads } = fakeReads(4545, 4646)
+        const read = reads.hosts.tmux.read
+        let land = (): void => {}
+        reads.hosts.tmux.read = async (pane) => {
+          const screen = await read(pane)
+          if (pane.id === '%4646') await new Promise<void>((resolve) => { land = resolve })
+          return screen
+        }
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ agentId: outsideId(4545), text: TRUST })]))
+          await eventually(() => expect(asked.reads).toEqual(['%4545', '%4646']))
+          expect(rang(needs)).toEqual([])
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          land()
+          await eventually(() => expect(rows()).toHaveLength(2))
+          const late = rows().find(({ agentId }) => agentId === outsideId(4646))!
+          expect(rang(needs)).toEqual([`${late.id} take`])
+        })
+        expect(dialogCounts(await counted(port))).toEqual({ dial_needs_dialog_trust: 1 })
+        expect(looked().filter((line) => line.startsWith('[dialogs] trust'))).toEqual(['[dialogs] trust · quiet', '[dialogs] trust · rang'])
+      })
+
       it('the same dialog again is the row already held: no second ring, no second count', async () => {
         const { add, asked, reads } = fakeReads()
         const { port } = devices({ dialogs: reads })
