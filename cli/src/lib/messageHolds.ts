@@ -5,7 +5,9 @@ export type { MessageHold } from '../engines/facets/screen.js'
 const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'question_open', 'menu_open', 'rewind_picker_open',
   'transcript_open', 'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
   'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open', 'held_message_open',
-  'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open'])
+  'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open',
+  // Codex's own screens that wait on the person (#5623).
+  'daemon_open', 'sandbox_open'])
 
 /**
  * The holds that can be passing: an engine still starting draws nothing yet, a redraw can be caught
@@ -91,6 +93,12 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
       return `${name} is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.`
     case 'renderer_open':
       return `${name} is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.`
+    // Codex's own screens that wait on the person (#5623): its server restart prompt, its Windows sandbox setup.
+    case 'daemon_open':
+      return `${name} is asking whether to restart its background server. `
+        + 'Answer it in its terminal, then send the message again.'
+    case 'sandbox_open':
+      return `${name} is asking whether to set up its sandbox. Answer it in its terminal, then send the message again.`
     case 'popup_open':
       return `${name} message not sent. Close suggestions with Esc in its terminal, then retry.`
     case 'prompt_hidden':
