@@ -89,8 +89,18 @@ it('a pid kill -0 answers and ps does not print has ended', () => {
   expect(running([process.pid])).toEqual([])
 })
 
-it('a pid keeps kill -0\'s answer when the ps read fails', () => {
+it('a pid ps shows dead has ended', () => {
+  // As Linux's ps shows a pid while its parent reaps it, after kill -0 answered for it.
+  fakePs(`echo '${process.pid} X'`)
+  expect(running([process.pid])).toEqual([])
+})
+
+it.each([
   // As ps ends at its timeout's signal.
-  fakePs('kill -9 $$')
+  ['is killed', 'kill -9 $$'],
+  // As a ps that takes other options than these refuses them.
+  ['refuses it', 'echo "ps: illegal option -- w" >&2; exit 1'],
+])('a pid keeps kill -0\'s answer when the ps read %s', (_, script) => {
+  fakePs(script)
   expect(running([process.pid])).toEqual([process.pid])
 })
