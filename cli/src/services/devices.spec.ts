@@ -17327,6 +17327,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // A Harness agent's engine runs in a pane of tmux, which says the pane is Harness's: the look knows its process
+      // from the core, and walks none of it.
+      it('a Harness agent\'s own process is never walked: no terminal of it read, no host listing it', async () => {
+        const [HARNESS, OUTSIDE] = [4242, 4545]
+        const { asked, reads } = fakeReads(HARNESS, OUTSIDE)
+        const own = { agentId: 'h1', processIdentity: { pid: HARNESS, executable: 'claude', startMarker: `g${HARNESS}` } } as AgentView
+        const { port } = devices({ core: fakeCore({ dataDir, agents: { live: vi.fn(() => [own]) } }), dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(asked.reads).toEqual([`%${OUTSIDE}`]))
+          expect(asked.tty).toEqual([OUTSIDE, MAKERS.tmux.pid])
+          expect(asked.panes).toEqual([OUTSIDE])
+        })
+      })
+
       it('an unhooked Claude Code at its trust dialog in tmux rings Needs you: its line, in tmux, Claude Code\'s, counted once, logged by its kind alone', async () => {
         const { add, asked, reads } = fakeReads()
         const { port } = devices({ dialogs: reads })

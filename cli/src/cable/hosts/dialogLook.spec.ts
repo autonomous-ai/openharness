@@ -469,6 +469,24 @@ describe('DialogLook', () => {
     }
   })
 
+  // Each dial's going clears the look: what it never reads is still known at the next dial's first look.
+  it('a process never read is not walked again after a clear: neither its terminal nor Harness\'s own pane', async () => {
+    const w = world()
+    w.rows!.push(mac(60, 10, '/opt/homebrew/bin/zellij', 'zellij'), mac(61, 60, CLAUDE))
+    w.ttys.set(61, 'ttys061')
+    inTmux(w, mac(102, 10, CLAUDE), IDLE)
+    w.panes.set('ttys102', 'harness')
+    const r = rig(w)
+    await looks(r, 0, 0)
+    expect(r.calls.tty).toEqual([61, 60, 102, 10])
+    expect(r.calls.panes).toHaveLength(1)
+    r.look.clear()
+    await looks(r, 1, 1)
+    expect(r.calls.tty).toEqual([61, 60, 102, 10])
+    expect(r.calls.panes).toHaveLength(1)
+    expect(r.logs).toEqual(['[dialogs] tmux · harness'])
+  })
+
   it('the screen\'s words are in no log line, ring, kept agent or thrown error', async () => {
     const MARKER = 'marker-5624-not-for-logs'
     const w = world()
