@@ -35,6 +35,7 @@ class PhoneDesk {
     required this.write,
     required this.onChanged,
     this.onPicked,
+    this.shows,
     this.onRefused,
     this.pollInterval = safetyNetInterval,
     this.writeMaxBytes = deskWriteMaxBytes,
@@ -71,6 +72,12 @@ class PhoneDesk {
   /// so the next launch opens in it. Handed every change but [restore]'s,
   /// which is already what is kept.
   final void Function(String? tabId)? onPicked;
+
+  /// Whether this phone shows the tab: a machine profile hides the desk's
+  /// other tabs (`AppNotifier.profileDeskTabs`). A pick it hides reads as All
+  /// and is kept as it is, so [adopt] must not fall back on it. Null shows
+  /// every tab.
+  final bool Function(String tabId)? shows;
 
   /// A write the desk refused for good was dropped, and the tabs show the
   /// desk's again: the person is told a tab change did not sync. Called at
@@ -288,19 +295,19 @@ class PhoneDesk {
   ///
   /// Without this a phone-made agent would belong to no tab at all: invisible in
   /// every window's tab bar, and — now that a swipe stays inside the tab — only
-  /// reachable here through search. Nothing to do when the phone is not in a tab
-  /// (the desk is empty, or the person is in the group for agents no tab holds):
-  /// the agent is then exactly where it would have been anyway.
+  /// reachable here through search. Nothing to do on All with no tab handed in,
+  /// or where the desk is empty: the agent is then exactly where it would have
+  /// been anyway.
   ///
   /// [name] is the agent's own, and it is used only for a tab of its own
   /// ([newTab], [openNextAgentInNewTab]) — a tab made for one agent is named
   /// after it, which is what a window does with a tab it opens.
   ///
   /// [tabId] is the tab the agent joins — Find's chip, or on All the tab of the
-  /// agent on screen; a fork's source tab — else the pick. Making an agent moves
-  /// no pick: a tab handed in on All would otherwise take the phone off All. A
-  /// tab closed on another computer while the form was open falls back to the
-  /// pick.
+  /// agent on screen; a fork's source tab — else the pick, when this phone shows
+  /// it ([shows]). Making an agent moves no pick: a tab handed in on All would
+  /// otherwise take the phone off All. A tab closed on another computer while
+  /// the form was open falls back to the pick.
   ///
   /// [newTab] is the `+` at the end of Find's tab chips: the agent opens a tab
   /// of its own ([createTabFor]), the way the desktop's `+` opens a New Tab that
@@ -346,16 +353,15 @@ class PhoneDesk {
   }
 
   /// The tab [adopt] puts an agent in: the one handed in, when it is still on
-  /// the desk, else the pick.
+  /// the desk, else the pick, when this phone still shows it ([shows]).
   DeskTab? _adoptingTab(String? tabId) {
     final handed = tabId == null
         ? null
         : _state.synced.where((t) => t.id == tabId).firstOrNull;
     if (handed != null) return handed;
     final active = _activeTabId;
-    return active == null
-        ? null
-        : _state.synced.where((t) => t.id == active).firstOrNull;
+    if (active == null || !(shows?.call(active) ?? true)) return null;
+    return _state.synced.where((t) => t.id == active).firstOrNull;
   }
 
   /// A new tab holding [agent] alone, and the phone is in it from here.

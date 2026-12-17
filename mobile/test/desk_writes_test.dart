@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
 
 import 'agent_pager_fixture.dart';
@@ -110,6 +111,47 @@ void main() {
       ]);
     },
   );
+
+  // A pick this phone no longer shows reads as All (`AppNotifier.activeDeskTabId`), and stays kept:
+  // reading never writes. The harness made on All must not land in it.
+  test('an agent created on All joins no tab, even with the pick before it hidden since', () async {
+    final app = await deskApp(
+      _Conn(),
+      opensTerminals: false,
+      tabs: [
+        deskTab('t1', 'Desktop', ['a']),
+        deskTab('t2', 'Docker', ['c']),
+      ],
+    );
+    addTearDown(app.dispose);
+    // This phone shows only `m`'s tabs, and Docker is picked.
+    app.setMachineProfile('m');
+    app.selectDeskTab('t2');
+    // A desktop adds a harness of another computer to Docker: the profile hides it now.
+    final api = deskApiOf(app);
+    api.tabs = [
+      api.tabs.first,
+      DeskTab(
+        id: 't2',
+        name: 'Docker',
+        nameIsCustom: true,
+        panes: [
+          ...api.tabs.last.panes,
+          const DeskPaneRef(machineId: 'other', agentId: 'x'),
+        ],
+      ),
+    ];
+    api.revision++;
+    await syncDesk(app);
+    expect(app.activeDeskTabId, isNull);
+
+    final error = await app.createAgent('m', engine: 'claude', folder: '/work');
+    await pumpEventQueue();
+
+    expect(error, isNull);
+    expect(agentsOf(app, 't2'), ['c', 'x']);
+    expect(api.written, isEmpty);
+  });
 
   test('a Check status after a lost reply keeps the tab picked', () async {
     final app = await deskApp(

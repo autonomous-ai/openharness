@@ -683,6 +683,7 @@ class AppNotifier extends ChangeNotifier {
     // Every move of the pick is kept for the next launch, All included (which
     // deletes the key) — sign-out's among them.
     onPicked: (tabId) => lastOpenedAgent.rememberTab(tabId),
+    shows: (tabId) => profileDeskTabs.any((tab) => tab.id == tabId),
   );
 
   /// Set by the phone shell: a tab change the desk refused for good was
