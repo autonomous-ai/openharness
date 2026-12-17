@@ -63,6 +63,9 @@ AppNotifier createApp({
   LocalCliDiscovery? localCliDiscovery,
   Future<String> Function(ProjectFolderRequest request)? prepareFolder,
   SystemNotifications? systemNotifications,
+
+  /// How many harnesses machine `m` lists, `a0` on.
+  int agents = 70,
 }) {
   final app =
       (prepareFolder == null
@@ -105,7 +108,7 @@ AppNotifier createApp({
         : ConnectionStatus.disconnected
     ..agentLoadStatus = AgentLoadStatus.loaded
     ..agents = [
-      for (var i = 0; i < 70; i++)
+      for (var i = 0; i < agents; i++)
         Agent(
           id: 'a$i',
           name: 'Agent $i',

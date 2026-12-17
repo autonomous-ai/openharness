@@ -1,8 +1,9 @@
-// Every path that puts a harness into a tab the desk holds refuses the 21st
-// (#4963, Task D2): the desk keeps [deskMaxPanes] harnesses a tab and drops a
-// `pane.add` past them without a word, so a tile placed here past 20 would be
-// gone at the desk's next reply. Each test is a full tab the desk holds, with
-// the desk joined; the tab keeps its 20 and no `pane.add` reaches the desk.
+// Every path that puts a harness into a full tab the desk holds refuses it
+// (#4963, Task D2; 128 since #5612): the desk keeps [deskMaxPanes] harnesses a
+// tab and drops a `pane.add` past them without a word, so a tile placed here
+// past the cap would be gone at the desk's next reply. Each test is a full tab
+// the desk holds, with the desk joined; the tab keeps its harnesses and no
+// `pane.add` reaches the desk.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
@@ -19,7 +20,10 @@ import 'support/desk_api.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
-const _fullCopy = 'This tab holds 20 harnesses. Close one, then try again.';
+const _fullCopy = 'This tab holds 128 harnesses. Open another tab to add more.';
+
+/// A harness the machine lists and no full tab shows.
+const _outside = 'a$deskMaxPanes';
 
 /// The machine as the daemon answers it: its list, a fork, and what was asked.
 class _Machine extends WsConn {
@@ -55,7 +59,9 @@ class _Machine extends WsConn {
     calls.add(type);
     return switch (type) {
       'agents_list' => {
-        'agents': [for (var i = 0; i < 48; i++) _agent('a$i')],
+        'agents': [
+          for (var i = 0; i < 2 * deskMaxPanes + 2; i++) _agent('a$i'),
+        ],
       },
       'agent_fork' => {'agent': _agent('fork'), 'level': 'native'},
       'terminal_capabilities' when terminals => {
@@ -87,13 +93,14 @@ Map<String, dynamic> _agent(String id, {String? parent, String? viewerUrl}) => {
 };
 
 class _Fixture {
-  _Fixture(this.app, this.api, this.machine, this.full);
+  _Fixture(this.app, this.api, this.machine, this.full, this.count);
   final AppNotifier app;
   final DeskApi api;
   final _Machine machine;
 
-  /// The tab of 20 harnesses, `a0`…`a19`.
+  /// The tab of [count] harnesses, `a0` on.
   final Swarm full;
+  final int count;
 
   int get harnesses => full.panes.where((p) => p.agentId != null).length;
 
@@ -105,16 +112,17 @@ class _Fixture {
       if (op['op'] == 'pane.add' && op['tabId'] == full.id) op,
   ];
 
-  /// The tab and the desk both still hold the 20.
-  void holdsTwenty() {
-    expect(harnesses, deskMaxPanes);
-    expect(api.tab(full.id)!.panes, hasLength(deskMaxPanes));
+  /// The tab and the desk both still hold its [count].
+  void holdsAll() {
+    expect(harnesses, count);
+    expect(api.tab(full.id)!.panes, hasLength(count));
     expect(addsHere, isEmpty);
   }
 }
 
 /// A tab of [harnesses] adopted harnesses, `a0` on, on a machine that lists
-/// 48. With [joined], the desk holds it (a desk tab, the desk joined).
+/// twice as many. With [joined], the desk holds it (a desk tab, the desk
+/// joined).
 Future<_Fixture> _tab({
   int harnesses = deskMaxPanes,
   bool joined = true,
@@ -131,7 +139,7 @@ Future<_Fixture> _tab({
   final full = app.activeSwarm;
   if (joined) await app.deskStartForTest();
   api.batches.clear();
-  return _Fixture(app, api, machine, full);
+  return _Fixture(app, api, machine, full, harnesses);
 }
 
 void main() {
@@ -144,8 +152,8 @@ void main() {
       final app = f.app;
       app.newSwarm(name: 'Other');
       final other = app.activeSwarm;
-      await app.addAgentToSwarm('m', 'a20', swarmId: other.id);
-      final pane = other.panes.singleWhere((p) => p.agentId == 'a20');
+      await app.addAgentToSwarm('m', _outside, swarmId: other.id);
+      final pane = other.panes.singleWhere((p) => p.agentId == _outside);
 
       expect(
         app.movePaneToSwarm(pane.id, f.full.id, sourceSwarmId: other.id),
@@ -157,8 +165,8 @@ void main() {
         'That tab holds 20 harnesses. Close one there to move this in.',
       );
       expect(other.panes, contains(pane));
-      expect(f.shows('a20'), isFalse);
-      f.holdsTwenty();
+      expect(f.shows(_outside), isFalse);
+      f.holdsAll();
     },
   );
 
@@ -170,7 +178,7 @@ void main() {
       app.selectSwarm(f.full.id);
       await app.closePane(f.full.panes.firstWhere((p) => p.agentId == 'a0').id);
       final closed = app.closedHistory.single.historyId;
-      await app.addAgentToSwarm('m', 'a20', swarmId: f.full.id);
+      await app.addAgentToSwarm('m', _outside, swarmId: f.full.id);
       expect(f.harnesses, deskMaxPanes);
       f.api.batches.clear();
 
@@ -180,7 +188,7 @@ void main() {
 
       expect(app.closedHistory.map((entry) => entry.historyId), [closed]);
       expect(f.shows('a0'), isFalse);
-      f.holdsTwenty();
+      f.holdsAll();
     },
   );
 
@@ -190,18 +198,20 @@ void main() {
       final f = await _tab();
       final app = f.app;
       // A tab of two: one harness closed, then the tab; the harness reopened
-      // brings the tab back with it, and the tab fills to 20.
+      // brings the tab back with it, and the tab fills to the cap.
       app.newSwarm(name: 'Pair');
       final pair = app.activeSwarm;
-      await app.addAgentToSwarm('m', 'a20', swarmId: pair.id);
-      await app.addAgentToSwarm('m', 'a21', swarmId: pair.id);
-      await app.closePane(pair.panes.firstWhere((p) => p.agentId == 'a20').id);
+      await app.addAgentToSwarm('m', _outside, swarmId: pair.id);
+      await app.addAgentToSwarm('m', 'a${deskMaxPanes + 1}', swarmId: pair.id);
+      await app.closePane(
+        pair.panes.firstWhere((p) => p.agentId == _outside).id,
+      );
       final harness = app.closedHistory.single.historyId;
       await app.closeSwarm(pair.id);
       final tab = app.closedSwarms.single.historyId;
       expect(app.reopenClosed(historyId: harness), isTrue);
       final back = app.swarms.singleWhere((s) => s.id == pair.id);
-      for (var i = 22; back.panes.length < deskMaxPanes; i++) {
+      for (var i = deskMaxPanes + 2; back.panes.length < deskMaxPanes; i++) {
         await app.addAgentToSwarm('m', 'a$i', swarmId: back.id);
       }
       await app.deskFlushForTest();
@@ -213,15 +223,19 @@ void main() {
       expect(app.reopenClosed(historyId: tab), isFalse);
 
       expect(app.closedHistory.map((entry) => entry.historyId), [tab]);
-      expect(back.panes.any((p) => p.agentId == 'a21'), isFalse);
+      expect(
+        back.panes.any((p) => p.agentId == 'a${deskMaxPanes + 1}'),
+        isFalse,
+      );
       expect(back.panes, hasLength(deskMaxPanes));
       expect(f.api.tab(back.id)!.panes, hasLength(deskMaxPanes));
-      expect(f.api.addsOf('a21'), isEmpty);
+      expect(f.api.addsOf('a${deskMaxPanes + 1}'), isEmpty);
     },
   );
 
   test('a closed tab of more harnesses than the desk keeps does not reopen and stays in the list', () async {
-    // A tab of 21 from before the desk was joined: the desk reads it whole.
+    // A tab past the cap from before the desk was joined: the desk reads it
+    // whole.
     final f = await _tab(harnesses: deskMaxPanes + 1);
     final app = f.app;
     expect(f.api.tab(f.full.id)!.panes, hasLength(deskMaxPanes + 1));
@@ -286,7 +300,7 @@ void main() {
         expect(app.lastError, _fullCopy);
         await refused;
         expect(f.shows('saved'), isFalse);
-        f.holdsTwenty();
+        f.holdsAll();
       },
     );
   }
@@ -306,7 +320,7 @@ void main() {
       expect(app.allPanes.any((p) => p.agentId == 'kid'), isFalse);
       // Still the machine's, so ⌘O finds it.
       expect(app.machineStates['m']!.agents.any((a) => a.id == 'kid'), isTrue);
-      f.holdsTwenty();
+      f.holdsAll();
     },
   );
 
@@ -323,14 +337,17 @@ void main() {
 
     expect(error, 'This tab is full. Open a new tab to start a harness.');
     expect(f.machine.calls, isNot(contains('agent_create')));
-    f.holdsTwenty();
+    f.holdsAll();
   });
 
   for (final joined in [true, false]) {
     testWidgets(
       joined ? 'a full tab offers no split' : 'signed out, a tab of 20 offers no split either, and one of 19 does',
       (tester) async {
-        final f = await _tab(joined: joined);
+        final f = await _tab(
+          harnesses: joined ? deskMaxPanes : deskMaxArrangedTiles,
+          joined: joined,
+        );
         final app = f.app;
         await mount(tester, app);
         await tester.pump(const Duration(milliseconds: 100));
@@ -338,7 +355,7 @@ void main() {
         expect(app.preparePaneSplit(PaneResizeAxis.x), isNull);
         expect(app.preparePaneSplit(PaneResizeAxis.y), isNull);
         if (joined) {
-          f.holdsTwenty();
+          f.holdsAll();
         } else {
           // A 21st tile would pass [deskMaxArrangedTiles] (#5612). With one
           // closed the same tab splits, so the refusal is not the room on
@@ -367,13 +384,13 @@ void main() {
 
     // The dial's fork, placed by the window.
     app.selectSwarm(f.full.id);
-    await app.placeFork('m', 'a20', sourceAgentId: 'a0');
+    await app.placeFork('m', _outside, sourceAgentId: 'a0');
     expect(app.activeSwarm, isNot(same(f.full)));
-    expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
+    expect(app.activeSwarm.panes.map((p) => p.agentId), [_outside]);
 
     expect(f.shows('fork'), isFalse);
-    expect(f.shows('a20'), isFalse);
-    f.holdsTwenty();
+    expect(f.shows(_outside), isFalse);
+    f.holdsAll();
   });
 
   test('revealing a harness from a full tab opens a new tab', () async {
@@ -381,12 +398,12 @@ void main() {
     final app = f.app;
     app.selectSwarm(f.full.id);
 
-    await app.revealAgentFromAlert('m', 'a20');
+    await app.revealAgentFromAlert('m', _outside);
 
     expect(app.activeSwarm, isNot(same(f.full)));
-    expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
-    expect(f.shows('a20'), isFalse);
-    f.holdsTwenty();
+    expect(app.activeSwarm.panes.map((p) => p.agentId), [_outside]);
+    expect(f.shows(_outside), isFalse);
+    f.holdsAll();
   });
 
   test(
@@ -396,12 +413,12 @@ void main() {
       final app = f.app;
       app.selectSwarm(f.full.id);
 
-      await app.focusAgentFromDevice('m', 'a20');
+      await app.focusAgentFromDevice('m', _outside);
 
       expect(app.activeSwarm, isNot(same(f.full)));
-      expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
-      expect(f.shows('a20'), isFalse);
-      f.holdsTwenty();
+      expect(app.activeSwarm.panes.map((p) => p.agentId), [_outside]);
+      expect(f.shows(_outside), isFalse);
+      f.holdsAll();
     },
   );
 
@@ -418,7 +435,7 @@ void main() {
         'payload': {'online': false},
       });
       // Selected while the machine was away, and shown in no tab yet.
-      machine.pendingOfflineAgentId = 'a20';
+      machine.pendingOfflineAgentId = _outside;
       f.machine.terminals = true;
 
       await app.handleEventForTest('m', {
@@ -431,16 +448,18 @@ void main() {
 
       expect(machine.pendingOfflineAgentId, isNull);
       expect(app.activeSwarm, isNot(same(f.full)));
-      expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
-      expect(f.shows('a20'), isFalse);
-      f.holdsTwenty();
+      expect(app.activeSwarm.panes.map((p) => p.agentId), [_outside]);
+      expect(f.shows(_outside), isFalse);
+      f.holdsAll();
     },
   );
 
   test(
-    'twenty harnesses and a viewer: the viewer opens, a 21st harness does not',
+    'a viewer takes a tile: with it, a tab of 127 harnesses is full',
     () async {
-      final f = await _tab();
+      // One count bounds a tab, its tiles, so the desk's count of harnesses
+      // never binds first (#5612).
+      final f = await _tab(harnesses: deskMaxPanes - 1);
       final app = f.app;
 
       await app.handleMachineEventForTest('m', {
@@ -448,26 +467,26 @@ void main() {
         'payload': {'agent': _agent('a0', viewerUrl: 'http://127.0.0.1:4179/')},
       });
       expect(f.full.panes.where((p) => p.isWeb), hasLength(1));
-      expect(f.full.panes, hasLength(deskMaxPanes + 1));
+      expect(f.full.panes, hasLength(deskMaxPanes));
 
-      await app.assignAgentToPane(null, 'm', 'a20', swarmId: f.full.id);
+      await app.assignAgentToPane(null, 'm', _outside, swarmId: f.full.id);
 
       expect(app.lastError, _fullCopy);
-      expect(f.shows('a20'), isFalse);
-      expect(f.full.panes, hasLength(deskMaxPanes + 1));
-      f.holdsTwenty();
+      expect(f.shows(_outside), isFalse);
+      expect(f.full.panes, hasLength(deskMaxPanes));
+      f.holdsAll();
     },
   );
 
-  test('twenty harnesses and a viewer are Main left: nothing of 21 tiles is kept or sent, and the desk\'s 20 still applies', () async {
-    final f = await _tab();
+  test('twenty harnesses and a viewer are Main left: nothing of 21 tiles is kept or sent, and the desk\'s shape for 20 still applies', () async {
+    final f = await _tab(harnesses: deskMaxArrangedTiles);
     final app = f.app;
     await app.handleMachineEventForTest('m', {
       'type': 'agent_synced',
       'payload': {'agent': _agent('a0', viewerUrl: 'http://127.0.0.1:4179/')},
     });
     final count = f.full.panes.length;
-    expect(count, deskMaxPanes + 1);
+    expect(count, deskMaxArrangedTiles + 1);
     final key = '$count:manual';
 
     // A person's hand: a shape from the full palette and the 21 tiles sized.
@@ -510,7 +529,7 @@ void main() {
           t.id == held.id
               ? t.copyWith(
                   layout: DeskLayout(
-                    presets: {'$deskMaxPanes': PanePreset.balanced3.id},
+                    presets: {'$deskMaxArrangedTiles': PanePreset.balanced3.id},
                     sizes: held.layout?.sizes ?? const {},
                   ),
                 )
@@ -519,18 +538,29 @@ void main() {
     );
     await app.deskFetchForTest();
 
-    expect(f.full.presets[deskMaxPanes], PanePreset.balanced3);
+    expect(f.full.presets[deskMaxArrangedTiles], PanePreset.balanced3);
     expect(app.presetFor(count), PanePreset.mainAndGrid);
   });
 
-  test('signed out, a tab takes a 21st harness', () async {
-    final f = await _tab(joined: false);
+  test('a tab takes the 128th harness and refuses the 129th', () async {
+    final f = await _tab(harnesses: deskMaxPanes - 1);
     final app = f.app;
 
-    await app.assignAgentToPane(null, 'm', 'a20', swarmId: f.full.id);
+    await app.assignAgentToPane(null, 'm', _outside, swarmId: f.full.id);
+    await app.deskFlushForTest();
 
     expect(app.lastError, isNull);
-    expect(f.shows('a20'), isTrue);
-    expect(f.harnesses, deskMaxPanes + 1);
+    expect(f.shows(_outside), isTrue);
+    expect(f.harnesses, deskMaxPanes);
+    expect(f.api.tab(f.full.id)!.panes, hasLength(deskMaxPanes));
+
+    const next = 'a${deskMaxPanes + 1}';
+    await app.assignAgentToPane(null, 'm', next, swarmId: f.full.id);
+    await app.deskFlushForTest();
+
+    expect(app.lastError, _fullCopy);
+    expect(f.shows(next), isFalse);
+    expect(f.harnesses, deskMaxPanes);
+    expect(f.api.addsOf(next), isEmpty);
   });
 }
