@@ -1,0 +1,16 @@
+# The Pro's GT911 config block (0x8047..0x8100) as the display module ships it (TXW395039B0-HYE, GT911 FW 0x1060,
+# config v0x43), read by the hardware team on 2026-12-17 before any change (#5613). The record of what the chip held
+# before firmware/main/display/gt911_config.c tuned it (the chip keeps its config across firmware); test_gt911_config.c
+# reads it.
+43 D0 02 D0 02 05 35 20 03 2A 1E 0F 5A 3C 03 05
+00 00 00 00 02 02 06 18 1A 1E 14 8A 20 0A 7F 81
+7C 06 00 00 01 00 02 1C 00 01 00 00 00 00 00 00
+00 00 00 5A B4 94 C5 03 07 00 00 04 A3 60 00 8F
+6F 00 80 7F 00 72 92 00 66 A8 00 66 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+14 12 10 0E 0C 0A 08 06 04 02 FF FF FF FF FF FF
+FF FF FF FF FF FF FF FF FF FF FF FF FF FF 12 10
+0F 0C 0A 08 06 04 02 00 FF FF FF FF FF FF FF FF
+FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+FF FF FF FF FF FF FF FF 81 00

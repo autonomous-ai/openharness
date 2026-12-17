@@ -37,7 +37,7 @@ vi.mock('../lib/managers.js', () => ({ selectManagerId: selectManager }))
 vi.mock('../lib/provision.js', () => ({ provisionViaManager: provision }))
 vi.mock('../lib/bus.js', () => ({
   getAgentPresence: vi.fn(), clearAgentPresence: clearPresence, publishDown,
-  publishDeviceMachineListChanged: publishMachineList,
+  publishDeviceMachineListChanged: publishMachineList, readDeviceDials: vi.fn(async () => new Map()),
 }))
 vi.mock('../utils/crypto.js', () => ({ generateApiKey: vi.fn(() => 'agent-key'), machineIdFromKey: vi.fn(() => 'a'.repeat(32)) }))
 vi.mock('../utils/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))

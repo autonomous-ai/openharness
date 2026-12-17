@@ -103,31 +103,47 @@ String _underHome(p.Context context, String home, String value) {
   );
 }
 
-/// The pipe and token of the daemon on [port] in [dataDir], or null when there
-/// is nothing to trust: no record, a record that names no pipe or not a Harness
-/// pipe, no token, a token of the wrong length or form, a link where a file
-/// should be, or a file that cannot be read. [isWindows] (the host by default)
-/// decides which pipe names count.
+/// The pipe and token of the daemon on [port] in [dataDir] ([readPipeRecord]).
 DaemonPipeRecord? readDaemonPipeRecord({
   required String dataDir,
   required int port,
   bool? isWindows,
+}) => readPipeRecord(
+  dataDir: dataDir,
+  record: 'daemon-$port.json',
+  token: 'daemon-token',
+  isWindows: isWindows,
+);
+
+/// The pipe the [record] file in [dataDir] names and the [token] file beside
+/// it that proves it: the daemon's, or the devices' (`devices.json` and
+/// `devices-token`, CLI `devices/listenerPipe.ts`), which serve theirs from
+/// the core's process on Windows. Null when there is nothing to trust: no
+/// record, a record that names no pipe or not a Harness pipe, no token, a
+/// token of the wrong length or form, a link where a file should be, or a
+/// file that cannot be read. [isWindows] (the host by default) decides which
+/// pipe names count.
+DaemonPipeRecord? readPipeRecord({
+  required String dataDir,
+  required String record,
+  required String token,
+  bool? isWindows,
 }) {
   final windows = isWindows ?? Platform.isWindows;
   try {
-    final record = _regularFile(p.join(dataDir, 'daemon-$port.json'));
-    if (record == null || record.lengthSync() > _maxRecordBytes) return null;
-    final value = jsonDecode(record.readAsStringSync());
+    final file = _regularFile(p.join(dataDir, record));
+    if (file == null || file.lengthSync() > _maxRecordBytes) return null;
+    final value = jsonDecode(file.readAsStringSync());
     final pipe = value is Map ? value['pipe'] : null;
     if (pipe is! String) return null;
     final match = (windows ? _localPipe : _standIn).firstMatch(pipe);
     if (match == null) return null;
-    final token = _readToken(p.join(dataDir, 'daemon-token'));
-    if (token == null) return null;
+    final secret = _readToken(p.join(dataDir, token));
+    if (secret == null) return null;
     return DaemonPipeRecord(
       pipePath: pipe,
       pipeId: match.group(1)!,
-      token: token,
+      token: secret,
     );
   } on FileSystemException {
     return null;

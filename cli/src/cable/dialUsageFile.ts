@@ -32,8 +32,12 @@ interface Usage {
   series: number
   connectedBefore: boolean
   usedBefore: boolean
+  attachedBefore: boolean
   days: Record<string, Counts>
 }
+/** A file from before the first plug-in's mark (#5604) has no attachedBefore: its reader sets it. */
+type Parsed = Omit<Usage, 'attachedBefore'> & { attachedBefore: boolean | undefined }
+type Mark = 'connected' | 'used' | 'attached'
 
 /** Why a file is dropped whole: one fixed word, never the path or what the file says. */
 type Dropped = 'long' | 'json' | 'version' | 'shape'
@@ -44,7 +48,7 @@ const FLAGS = new Set<string>(DIAL_FLAG_METRICS)
 /** A flag is one computer, so it is never above 1. */
 const ceiling = (metric: string): number => FLAGS.has(metric) ? 1 : DIAL_USAGE_MAX_COUNT
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-const markField = (mark: 'connected' | 'used') => mark === 'connected' ? 'connectedBefore' : 'usedBefore'
+const markField = (mark: Mark) => `${mark}Before` as const
 
 /** A real UTC day among the last DIAL_USAGE_DAYS, today's included: a later one is another clock's. */
 const recent = (day: string, now: number): boolean => {
@@ -70,7 +74,7 @@ const knownCounts = (counts: unknown): Counts => {
   return kept
 }
 
-const parse = (text: string, now: number): Usage | Dropped => {
+const parse = (text: string, now: number): Parsed | Dropped => {
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -79,19 +83,20 @@ const parse = (text: string, now: number): Usage | Dropped => {
   }
   if (!isObject(value)) return 'shape'
   if (value.version !== DIAL_USAGE_FILE_VERSION) return 'version'
-  const { series, connectedBefore, usedBefore, days } = value
+  const { series, connectedBefore, usedBefore, attachedBefore, days } = value
   if (typeof series !== 'number' || !Number.isSafeInteger(series) || series <= 0
-    || typeof connectedBefore !== 'boolean' || typeof usedBefore !== 'boolean' || !isObject(days)) return 'shape'
+    || typeof connectedBefore !== 'boolean' || typeof usedBefore !== 'boolean'
+    || (attachedBefore !== undefined && typeof attachedBefore !== 'boolean') || !isObject(days)) return 'shape'
   const kept: Record<string, Counts> = {}
   for (const [day, counts] of Object.entries(days)) {
     if (!recent(day, now)) continue
     const known = knownCounts(counts)
     if (Object.keys(known).length > 0) kept[day] = known
   }
-  return { version: DIAL_USAGE_FILE_VERSION, series, connectedBefore, usedBefore, days: kept }
+  return { version: DIAL_USAGE_FILE_VERSION, series, connectedBefore, usedBefore, attachedBefore, days: kept }
 }
 
-const load = (file: string, now: number): Usage | Dropped | 'missing' | 'unreadable' => {
+const load = (file: string, now: number): Parsed | Dropped | 'missing' | 'unreadable' => {
   // Its size before its bytes: a file much larger than ours is not ours, and reading it whole would cost the start.
   try {
     if (statSync(file).size > DIAL_USAGE_FILE_MAX_BYTES) return 'long'
@@ -115,7 +120,10 @@ export class DialUsageFile implements DialUsageSink {
 
   /** Reads the file. Nothing in it may stop the devices' process from starting, so this never throws. */
   constructor(private readonly deps: DialUsageFileDeps) {
-    this.usage = { version: DIAL_USAGE_FILE_VERSION, series: deps.now(), connectedBefore: false, usedBefore: false, days: {} }
+    this.usage = {
+      version: DIAL_USAGE_FILE_VERSION, series: deps.now(), connectedBefore: false, usedBefore: false, attachedBefore: false,
+      days: {},
+    }
     this.unread = !this.read()
   }
 
@@ -131,14 +139,14 @@ export class DialUsageFile implements DialUsageSink {
     return true
   }
 
-  firstEver(mark: 'connected' | 'used'): boolean {
+  firstEver(mark: Mark): boolean {
     if (!this.unreached(mark)) return false
     this.usage[markField(mark)] = true
     this.changed()
     return true
   }
 
-  unreached(mark: 'connected' | 'used'): boolean {
+  unreached(mark: Mark): boolean {
     return this.counting() && !this.unread && !this.usage[markField(mark)]
   }
 
@@ -171,14 +179,16 @@ export class DialUsageFile implements DialUsageSink {
           into[metric] = Math.min((into[metric] ?? 0) + n, ceiling(metric))
         }
       }
-      this.usage = loaded
+      // A file from before the first plug-in's mark: a dial connected or set up before this release is no new dial.
+      this.usage = { ...loaded, attachedBefore: loaded.attachedBefore ?? (loaded.connectedBefore || this.deps.hadDial()) }
       return true
     }
     if (loaded !== 'missing') this.deps.log(`[device] usage · dropped · ${loaded}`)
-    // A computer that had a dial before this file existed spends no first connection or first use on it.
+    // A computer that had a dial before this file existed spends no first connection, use or plug-in on it.
     const before = this.deps.hadDial()
     this.usage.connectedBefore = before
     this.usage.usedBefore = before
+    this.usage.attachedBefore = before
     return true
   }
 

@@ -135,6 +135,8 @@ export interface HookServerHandlers {
   onTurnStop?: (body: {
     sessionId: string
     status?: string
+    /** A Claude Code StopFailure's kind: one of CLAUDE_STOP_FAILURE_KINDS. */
+    reason?: string
     transcriptPath?: string
     /** When the engine ran the hook; absent from a hook client too old to say. */
     firedAt?: number
@@ -508,6 +510,11 @@ export interface HookServerOptions {
 /** Claude Code's own SessionEnd reasons, its hook input's `reason` (read from Claude Code 2.1.330): fixed words, logged as
  *  they are. Any other engine's reason is logged as a code or a length. */
 const SESSION_END_REASONS: readonly string[] = ['clear', 'resume', 'logout', 'prompt_input_exit', 'other']
+/** Claude Code's StopFailure kinds, its hook input's `error`, a closed set: fixed words, logged as they are.
+ *  hook/notify.mjs keeps a copy, which its spec holds equal, and sends any other as `unknown`. */
+export const CLAUDE_STOP_FAILURE_KINDS: readonly string[] = ['rate_limit', 'authentication_failed', 'oauth_org_not_allowed',
+  'account_on_hold', 'billing_error', 'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens',
+  'cloud_credential_error', 'unknown']
 
 /** A session's follow-up hooks: each needs its session bound, and waits behind its session's admission until it is. */
 const FOLLOW_UP_ROUTES = new Map<string, WaitingRoute>([
@@ -621,8 +628,10 @@ export function startHookServer(
         break
       case 'turn-stop': {
         const identity = paneReadIdentity(owner)
-        console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}`)
-        const stop = { sessionId, status: body.status, transcriptPath: body.transcriptPath, ...at }
+        // Claude Code's own kinds alone reach the core; any other text a hook sends, as `unknown`.
+        const reason = body.reason === undefined ? undefined : CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : 'unknown'
+        console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}${reason ? ` · reason=${reason}` : ''}`)
+        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at }
         if (handlers.stopHookDelayMs) setTimeout(() => {
           if (paneReadIdentity(registry.byAgent(owner.agentId)) === identity) handlers.onTurnStop?.(stop)
         }, handlers.stopHookDelayMs)

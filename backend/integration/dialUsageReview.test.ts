@@ -56,15 +56,16 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   await usage.recordVoiceUsage(outside, yesterday, voiceIncrements('dial', 0, 30_000, 1_000))
   await usage.recordVoiceUsage(outside, yesterday, voiceIncrements('rest', 30_000, 45_000, 2_000))
   await usage.flushRelayUsage()
-  // Yesterday's N+28 cohort, 29 days back, past what a report may still date: its used day is read, a return or another
+  // Yesterday's N+28 cohort, 29 days back, past what a report may still date: its used, active and new-dial days are read, a return or another
   // name that far back is not, nor a used day 60 days back.
   const ago = (n: number) => new Date(yesterday.getTime() - (n - 1) * DAY)
   await db.productUsageTotal.createMany({ data: [{ dayUtc: ago(29), metric: 'dial_used_installation_days', value: 6 },
+    { dayUtc: ago(29), metric: 'dial_active_installation_days', value: 6 }, { dayUtc: ago(29), metric: 'dial_new_installations', value: 5 },
     { dayUtc: ago(40), metric: 'dial_d28_returning_installations', value: 7 },
     { dayUtc: ago(40), metric: 'dial_connected_installation_days', value: 8 }, { dayUtc: ago(60), metric: 'dial_used_installation_days', value: 9 }] })
 
   const entries = await profiled(db, () => review.readDialRows(db, now))
-  // Two reads of the totals: 28 days of every name, then the 28 before them of the used days. The first's list of
+  // Two reads of the totals: 28 days of every name, then the 28 before them of the returns' day N. The first's list of
   // names passes the profiler's 50 KB, which keeps no filter of it.
   const read = entries.filter(e => e.ns.endsWith('.product_usage_totals'))
   expect(read, JSON.stringify(plan(read))).toHaveLength(2)
@@ -81,7 +82,9 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   const rows = await review.readDialRows(db, now)
   expect(rows.filter(r => r.metric.endsWith(retired))).toEqual([])
   const value = (metric: string) => rows.find(r => r.metric === metric)?.value
-  expect(rows.filter(r => r.dayUtc < ago(28)).map(r => [r.metric, r.value])).toEqual([['dial_used_installation_days', 6]])
+  // Sorted by name: the read's order is not fixed.
+  expect(rows.filter(r => r.dayUtc < ago(28)).map(r => [r.metric, r.value]).sort()).toEqual([['dial_active_installation_days', 6],
+    ['dial_new_installations', 5], ['dial_used_installation_days', 6]])
   expect([value('voice_dial_clips'), value('voice_dial_audio_s'), value('voice_rest_clips'), value('voice_rest_audio_s')])
     .toEqual([1, 30, 1, 45])
   const section = review.dailyDialReview(rows, [], now)
@@ -92,6 +95,9 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   const returns = section.outsideTeam.find(s => s.name.startsWith('Return'))!.rows
   expect(returns.find(r => r.name === 'Again on N+28')?.computers.day).toBe(5)
   expect(returns.find(r => r.name === 'Used on day N (N+28 complete)')?.computers.day).toBe(6)
+  const funnel = section.outsideTeam.find(s => s.name.startsWith('Funnel'))?.rows
+  expect(funnel?.find(r => r.name === 'Active on day N (N+28 complete)')?.computers.day).toBe(6)
+  expect(funnel?.find(r => r.name === 'New dials on day N (N+28 complete)')?.computers.day).toBe(5)
   const skill = (sections: typeof section.outsideTeam, name: string) => sections.find(s => s.name === 'Dial skill')?.rows
     .find(r => r.name === name)
   expect(skill(section.outsideTeam, 'claude: skill installed (computer-days)')?.computers.day).toBe(5)

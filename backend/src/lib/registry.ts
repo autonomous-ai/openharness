@@ -39,6 +39,10 @@ export interface ClientConn {
   // machine that reads only its own replies. Like a guest it hears only the frames addressed to it, and it is no app, so
   // it never opens the machine's viewer gate (`ui`) and live events stay off the relay.
   relayIsolated?: boolean
+  // A computer's send-only device lane (`/api/device-ws?lane=send`, #5597): a commander on each machine of its owner only
+  // to send its own requests (the account's notices). It hears only the answers addressed to it, and no node counts it:
+  // counted, every machine would run a recap and stream its cards to each computer of the account that holds one.
+  sendOnly?: true
 }
 
 export interface QueuedCommanderFrame {
@@ -137,6 +141,7 @@ export function clientCounts(machineId: string): { ui: number; commander: number
   let commander = 0
   let commanderActive = 0
   if (m) for (const c of m.values()) {
+    if (c.sendOnly) continue
     if (c.kind === 'commander') { commander++; if (c.active) commanderActive++ }
     else if (!c.relayIsolated) ui++
   }
