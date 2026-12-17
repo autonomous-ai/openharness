@@ -26,10 +26,10 @@
  *
  * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript can be tried again by
  * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set. The
- * daemon's one retry of a heard clip then sends `fallback=1`, and that upload goes to the fallback instead of Deepgram,
- * paid on OpenRouter's key and bounded by the same three checks, for a clip of at most FALLBACK_MAX_MS. Its seconds are
- * kept when the fallback answered, words or none (a clip with no speech is answered empty without a call). When it
- * failed or timed out, the same upload goes on to Deepgram as any other does.
+ * daemon's one retry of a heard clip then sends `fallback=1`, and that upload goes to the fallback as it came instead
+ * of Deepgram, paid on OpenRouter's key and bounded by the same three checks, for a clip of at most FALLBACK_MAX_MS. Its
+ * seconds are kept when the fallback answered, words or none. When it failed or timed out, the same upload goes on to
+ * Deepgram as any other does.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
