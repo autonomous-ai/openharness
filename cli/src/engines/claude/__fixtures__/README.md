@@ -144,7 +144,8 @@ scratch copy, never the installed one. Each capture ran in:
 
 The machine-wide managed-settings path was never written. Format: `tmux capture-pane -p -e -J -S -100`, SGR kept.
 A screen was left with Esc or Ctrl-C, never answered. Redactions: the throwaway home is written `<home>` (the banner's
-`~/work` as drawn), a key as `x`s of its length, and a process id as `<pid>`.
+`~/work` as drawn), a key as `x`s of its length, and a process id as `<pid>`. At 60 × 20 the teammate prompt's folder
+took the two lines under its row 2: it is written `<home>/work` on the first.
 
 | File | Columns × rows | Shows | Reached by |
 |---|---|---|---|

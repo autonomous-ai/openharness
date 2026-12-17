@@ -1521,6 +1521,12 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(labels(['1. Yes, the cache is warm', 'and the relay keeps a copy of it.', '2. No, the store is cold', '', FOOTER])).toBeNull()
   })
 
+  // A blank line is blank whether it is empty or spaces alone, as a capture keeps the blanks a row was drawn with
+  // (`capture-pane -J`, lib/tmuxCapture.ts): numbered prose with a blank line between its rows is no prompt.
+  it('reads no prompt where a line of spaces alone sits between its rows', () => {
+    expect(labels([' ❯ 1. Yes', '   2. Yes, and allow reads', '          ', '   3. No', '', FOOTER])).toBeNull()
+  })
+
   it('reads no prompt where the line under a row starts left of its label', () => {
     expect(labels([' ❯ 1. Yes', '   2. Yes, and always allow access to', '    <home>/work from this project', '   3. No', '', FOOTER])).toBeNull()
   })
