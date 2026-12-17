@@ -190,6 +190,7 @@ panel:226-229, 382-386).
 | Input frame, pieces, pace, queue | 512 KiB, 32,832-byte pieces, 60 messages a second, 256 waiting | `relay.ts:51-59`, `input.ts:13-24`, unchanged |
 
 - Reads happen on the existing triggers only.
+- Known limit: link queueing or a clock jump can let 16 windows use 75% of a bucket in one backend minute, not 50%.
 
 ### Design (docs/feature-design-rules.md)
 
