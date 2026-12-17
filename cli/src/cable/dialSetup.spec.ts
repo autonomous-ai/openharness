@@ -204,6 +204,31 @@ describe('createDialSetup', () => {
     expect(r.counted).toEqual([['codex', 'set up'], ['claude', 'set up']])
   })
 
+  it('sets Claude Code and Codex up on a computer whose account has a dial', async () => {
+    const r = rig()
+    await r.setup.started()
+    expect(r.looked).toEqual([])
+
+    await r.setup.accountDialSeen()
+
+    expect(hasSkill(r.codexHome)).toBe(true)
+    expect(r.fake.writes()).toEqual([add(r.dataDir), INSTALL])
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
+    // As an attach's: the login shell's PATH at once.
+    expect(r.shells).toEqual([true])
+    expect(readSetup(r.dataDir)).toMatchObject({ dial: false, accountDial: true, plugin: '0.6.59' })
+    // The editor extensions and the app plugins stay with a dial attached here.
+    expect(r.setup.vscode()).toEqual({ dial: false })
+    expect(r.setup.orca()).toEqual({ dial: false })
+
+    // A start that finds the account's dial now sets up too.
+    const start = rig({ accountDial: () => true })
+    await start.setup.started()
+    expect(hasSkill(start.codexHome)).toBe(true)
+    expect(start.fake.writes()).toEqual([add(start.dataDir), INSTALL])
+    expect(readSetup(start.dataDir)).toMatchObject({ dial: false, accountDial: true })
+  })
+
   it('a computer that never had a dial gets nothing, and claude is not looked for', async () => {
     const r = rig()
 
