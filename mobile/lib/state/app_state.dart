@@ -824,6 +824,22 @@ class AppNotifier extends ChangeNotifier {
     return profileDeskTabs.any((tab) => tab.id == picked) ? picked : null;
   }
 
+  /// The shown tab holding [agent]: the pick when it holds it, else the first; null when none does.
+  /// Home's choice of group (`activeDeskGroup`), for code that has no groups — a harness made here
+  /// on All goes beside the one on screen, as the desktop places it.
+  String? deskTabHolding(AgentRef agent) {
+    final holding = profileDeskTabs.where(
+      (tab) => tab.panes.any(
+        (pane) =>
+            pane.machineId == agent.machineId && pane.agentId == agent.agentId,
+      ),
+    );
+    final picked = activeDeskTabId;
+    return (holding.where((tab) => tab.id == picked).firstOrNull ??
+            holding.firstOrNull)
+        ?.id;
+  }
+
   /// Whether the desk's first read has come back — see [PhoneDesk.settled].
   bool get deskSettled => _desk.settled;
 
@@ -6929,9 +6945,9 @@ class AppNotifier extends ChangeNotifier {
   /// reads the pair, and `[folder]` stays required so the ordinary case — a folder the person
   /// picked — cannot be forgotten.
   ///
-  /// [deskTabId] is the desk tab the agent joins once started — the one Find was narrowed to —
-  /// instead of the tab the phone is in. [newDeskTab] opens a desk tab of its own for it instead —
-  /// Find's `+` at the end of the tab chips. See [PhoneDesk.adopt].
+  /// [deskTabId] is the desk tab the agent joins once started — Find's chip, or on All the tab of
+  /// the harness on screen — else it joins the pick. [newDeskTab] opens a desk tab of its own for
+  /// it instead — Find's `+` at the end of the tab chips. See [PhoneDesk.adopt].
   Future<String?> createAgent(
     String machineId, {
     required String engine,
@@ -7571,10 +7587,10 @@ class AppNotifier extends ChangeNotifier {
       notifyListeners();
       return null;
     }
-    // Created HERE, so it joins the tab this phone is in — the way an agent
-    // created in a window joins that window's tab — or the tab picked for it,
-    // or a tab of its own. See [PhoneDesk.adopt] for what happens when the
-    // phone is in no tab.
+    // Created HERE, so it joins the tab handed in — Find's chip, or on All the
+    // tab of the harness on screen — else the pick, the way an agent created in
+    // a window joins that window's tab; or a tab of its own for Find's `+`.
+    // See [PhoneDesk.adopt] for what happens on All with no tab handed in.
     creation._deskRefusal = _desk.adopt(
       (machineId: machineId, agentId: agent.id),
       name: agent.displayName,
@@ -9031,12 +9047,13 @@ class AppNotifier extends ChangeNotifier {
       _agentForks.remove((machineId, agentId));
     }
     _upsertAgent(machine, fork, json: json);
-    // Into the tab the phone is in — the source's, since Fork is asked from its terminal — the way
-    // the desktop places a fork beside its source.
-    final refused = _desk.adopt((
-      machineId: machineId,
-      agentId: fork.id,
-    ), name: fork.displayName);
+    // Beside its source, the way the desktop places a fork — on All too, where the source's tab is
+    // handed in and the pick stays All. A source in no tab leaves it to the pick.
+    final refused = _desk.adopt(
+      (machineId: machineId, agentId: fork.id),
+      name: fork.displayName,
+      tabId: deskTabHolding((machineId: machineId, agentId: agentId)),
+    );
     notifyListeners();
     return ForkAgentResult(
       level: result['level'] == 'handoff' ? 'handoff' : 'native',

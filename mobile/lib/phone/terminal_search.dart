@@ -270,7 +270,9 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// ⚠️ **Into the tab the chips are narrowed to, not the tab Find was opened over.** The chip is
   /// the phone's kept pick ([AppNotifier.activeDeskTabId]), which `AgentHome` no longer re-derives
   /// while the form is up, and its tab travels with the request (`NewAgentPage.deskTabId`), so the
-  /// harness joins the tab that was lit when it was asked for.
+  /// harness joins the tab that was lit when it was asked for. On All, the tab of the harness on
+  /// screen goes with the request instead ([AppNotifier.deskTabHolding]), as the phone did before
+  /// the pick, and the pick stays All.
   ///
   /// [newTab] — the `+` after the last tab chip — puts it in a tab of its own instead, the desktop's
   /// New Tab (`NewAgentPage.newDeskTab`); the tab the chips are narrowed to is not read then.
@@ -297,7 +299,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
     if (!ready && first == null) return null;
     return (place, {newTab = false}) {
       // Read before Find goes away with the chips.
-      final deskTabId = newTab ? null : _results.currentState?.deskTabId;
+      final deskTabId = newTab
+          ? null
+          : (_results.currentState?.deskTabId ??
+                (showing == null
+                    ? null
+                    : widget.notifier.deskTabHolding(showing)));
       _close();
       if (place != null) {
         unawaited(
