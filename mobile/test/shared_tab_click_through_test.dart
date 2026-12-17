@@ -693,6 +693,25 @@ void main() {
     await shutDown(tester);
   });
 
+  testWidgets("another account's agent in Find: its machine, no colon with no "
+      'project after it', (tester) async {
+    await launch(tester);
+    await openFind(tester);
+    await tester.tap(chip('Launch'));
+    await tester.pump();
+
+    Finder inFind(Finder finder) => find.descendant(
+      of: find.byType(TerminalSearchOverlay),
+      matching: finder,
+    );
+    expect(inFind(find.text('Ann Mac', findRichText: true)), findsWidgets);
+    expect(
+      inFind(find.textContaining('Ann Mac:', findRichText: true)),
+      findsNothing,
+    );
+    await shutDown(tester);
+  });
+
   testWidgets("dimmed while the owner's computer is offline", (tester) async {
     await launch(tester);
     await openShared(tester, 'Fix login');
