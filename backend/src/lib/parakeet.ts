@@ -1,7 +1,8 @@
 // NVIDIA's hosted Parakeet: the voice route's fallback when Deepgram answers a heard dial clip with no words (#5574).
-// One gRPC call per clip, paid on NVIDIA_API_KEY: Recognize or StreamingRecognize, as the model's row says. It never logs (the route writes the fallback line), never
-// throws, and its result never carries the key or an error's words: only the gRPC status name, or a fixed one for a
-// failure before the call (AUDIO, CLIENT) or in reading its answer (RESPONSE).
+// One gRPC call per clip, paid on NVIDIA_API_KEY: Recognize or StreamingRecognize, as the model's row says. It never
+// logs (the route writes the fallback line), never throws, and its result never carries the key or an error's words:
+// only the gRPC status name, or a fixed one for a failure before the call (AUDIO, CLIENT) or in reading its answer
+// (RESPONSE).
 
 import * as grpc from '@grpc/grpc-js'
 import { env } from '../config/env.js'
@@ -157,28 +158,23 @@ export function createParakeet(target: {
         // the stream is the whole answer.
         const call = client.StreamingRecognize(metadata, options)
         const finals: Result[] = []
-        let settled = false
-        const settle = (result: ParakeetResult) => {
-          if (settled) return
-          settled = true
-          resolve(result)
-        }
         // Its handlers run on grpc-js's ticks, so a throw there would be uncaught. One that cannot read the answer
-        // cancels the call, which would otherwise run on to its deadline.
+        // cancels the call, which would otherwise run on to its deadline. The first resolve wins: the error a cancel
+        // brings changes nothing.
         const guarded = <A extends unknown[]>(read: (...args: A) => void) => (...args: A) => {
           try {
             read(...args)
           } catch {
-            settle(unreadable(ms()))
+            resolve(unreadable(ms()))
             call.cancel()
           }
         }
         call.on('data', guarded((response: StreamingRecognizeResponse) => {
           finals.push(...response.results.filter((result) => result.is_final))
         }))
-        call.on('end', guarded(() => settle(answered(words(finals), ms()))))
+        call.on('end', guarded(() => resolve(answered(words(finals), ms()))))
         // Every failure, the deadline and a cancel included, ends here; grpc-js has then closed the call.
-        call.on('error', (error: grpc.ServiceError) => settle(failure(error, ms())))
+        call.on('error', (error: grpc.ServiceError) => resolve(failure(error, ms())))
         call.write({ streaming_config: { config, interim_results: false } })
         for (let at = 0; at < wav.pcm.length; at += PARAKEET_CHUNK_BYTES) {
           call.write({ audio_content: wav.pcm.subarray(at, at + PARAKEET_CHUNK_BYTES) })
