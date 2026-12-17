@@ -285,6 +285,35 @@ void main() {
     expect(gets(), 1);
   });
 
+  test(
+    'a push while a read is in flight reads again once it ends, never joins it',
+    () async {
+      backend.serve([_row('om')]);
+      backend.holding = true;
+      final first = api.harnessShares();
+      await pumpEventQueue();
+
+      // Its answer may predate what the push says changed.
+      api.sharesChanged();
+      final second = api.harnessShares();
+      await pumpEventQueue();
+      expect(gets(), 1, reason: 'one read at a time');
+
+      backend.release();
+      expect(ids(await first), ['om']);
+      backend.serve([_row('om2')]);
+      await pumpEventQueue();
+      expect(gets(), 2);
+      backend.release();
+      expect(ids(await second), ['om2']);
+
+      // Both covered: nothing more to read.
+      backend.holding = false;
+      expect(ids(await api.harnessShares()), ['om2']);
+      expect(gets(), 2);
+    },
+  );
+
   test('a read in flight across resetAccountCache is dropped', () async {
     backend.serve([_row('om')]);
     backend.holding = true;
