@@ -170,41 +170,76 @@ void main() {
     });
   });
 
-  test(
-    'an older computer, a refusal, or no answer in 15 s: the next computer',
-    () {
-      fakeAsync((async) {
-        final shared = window(own: ['m1', 'm2', 'm3', 'm4', 'm5']);
-        unawaited(shared.open());
+  test('an older computer, a refusal, or a full one: the next computer', () {
+    fakeAsync((async) {
+      final shared = window(own: ['m1', 'm2', 'm3', 'm4']);
+      unawaited(shared.open());
+      async.flushMicrotasks();
+      for (final (machineId, code) in [
+        ('m1', 'UNSUPPORTED'),
+        ('m2', 'NOT_ALLOWED'),
+        ('m3', 'BUSY'),
+      ]) {
+        dial[machineId].up();
+        dial[machineId].refuse(code);
         async.flushMicrotasks();
-        for (final (machineId, code) in [
-          ('m1', 'UNSUPPORTED'),
-          ('m2', 'NOT_ALLOWED'),
-          ('m3', 'BUSY'),
-        ]) {
-          dial[machineId].up();
-          dial[machineId].refuse(code);
-          async.flushMicrotasks();
-          // A computer's refusal is never the share ending.
-          expect(shared.status, SharedWindowStatus.connecting);
-          expect(dial[machineId].closed, isTrue);
-        }
-        expect(dial.dialled, ['m1', 'm2', 'm3', 'm4']);
+        // A computer's refusal is never the share ending.
+        expect(shared.status, SharedWindowStatus.connecting);
+        expect(dial[machineId].closed, isTrue);
+      }
+      expect(dial.dialled, ['m1', 'm2', 'm3', 'm4']);
 
-        dial['m4'].up();
-        async.elapse(const Duration(seconds: 14));
-        expect(dial.dialled, ['m1', 'm2', 'm3', 'm4']);
-        async.elapse(const Duration(seconds: 1));
-        expect(dial['m4'].closed, isTrue);
-        expect(dial.dialled, ['m1', 'm2', 'm3', 'm4', 'm5']);
+      dial['m4'].up();
+      dial['m4'].answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(shared.status, SharedWindowStatus.live);
+    });
+  });
 
-        dial['m5'].up();
-        dial['m5'].answer(readOnly: false);
-        async.flushMicrotasks();
-        expect(shared.status, SharedWindowStatus.live);
-      });
-    },
-  );
+  // The carrying computer's relay waits 15 s for the owner's machine once it has read the list of
+  // shares (cli/src/sharing/relay.ts), so an owner already away is answered after that: the answer
+  // is the computer's, and says the owner is away, not that this computer cannot carry it.
+  test('the computer\'s answer after 16 s that the owner is away keeps that computer', () {
+    fakeAsync((async) {
+      final shared = window();
+      unawaited(shared.open());
+      async.flushMicrotasks();
+      final m1 = dial['m1']..up();
+      async.elapse(const Duration(seconds: 16));
+      expect(shared.status, SharedWindowStatus.connecting);
+      expect(dial.dialled, ['m1']);
+
+      m1.refuse('SHARE_UNAVAILABLE');
+      async.flushMicrotasks();
+      expect(shared.status, SharedWindowStatus.ownerAway);
+      expect(m1.closed, isFalse);
+      async.elapse(const Duration(seconds: 1));
+      expect(m1.payloadsOf(sharedWindowOpen), hasLength(2));
+      expect(dial.dialled, ['m1']);
+    });
+  });
+
+  test('a computer that does not answer in 30 s: owner away there, asked again on its wait', () {
+    fakeAsync((async) {
+      final shared = window();
+      unawaited(shared.open());
+      async.flushMicrotasks();
+      final m1 = dial['m1']..up();
+      async.elapse(const Duration(seconds: 29));
+      expect(shared.status, SharedWindowStatus.connecting);
+      async.elapse(const Duration(seconds: 1));
+      expect(shared.status, SharedWindowStatus.ownerAway);
+      expect(m1.closed, isFalse);
+      expect(dial.dialled, ['m1']);
+
+      async.elapse(const Duration(seconds: 1));
+      expect(m1.payloadsOf(sharedWindowOpen), hasLength(2));
+      m1.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(shared.status, SharedWindowStatus.live);
+      expect(dial.dialled, ['m1']);
+    });
+  });
 
   test('the carrying computer goes offline: the next computer carries it', () {
     fakeAsync((async) {
@@ -304,7 +339,7 @@ void main() {
     });
   });
 
-  test('owner away: opens again after 1 s, 2 s, 4 s … 30 s, on the same connection', () {
+  test('owner away: asked again 1 s, 2 s, 4 s … 30 s after each answer, on the same connection', () {
     fakeAsync((async) {
       final shared = window();
       unawaited(shared.open());
@@ -312,9 +347,16 @@ void main() {
       final m1 = dial['m1']..up();
       int opens() => m1.payloadsOf(sharedWindowOpen).length;
 
-      m1.refuse('OWNER_OFFLINE');
-      async.flushMicrotasks();
-      expect(shared.status, SharedWindowStatus.ownerAway);
+      // As the computer answers for an owner who is not there: once its relay stopped waiting for
+      // the owner's machine, 15 s after its list read.
+      void away(String code) {
+        async.elapse(const Duration(seconds: 16));
+        m1.refuse(code);
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ownerAway);
+      }
+
+      away('OWNER_OFFLINE');
       for (final (wait, code) in [
         (1, 'SHARE_UNAVAILABLE'),
         (2, 'OWNER_OFFLINE'),
@@ -329,9 +371,7 @@ void main() {
         expect(opens(), before, reason: 'not before $wait s');
         async.elapse(const Duration(milliseconds: 1));
         expect(opens(), before + 1, reason: 'at $wait s');
-        m1.refuse(code);
-        async.flushMicrotasks();
-        expect(shared.status, SharedWindowStatus.ownerAway);
+        away(code);
       }
       async.elapse(const Duration(seconds: 30));
       m1.answer(readOnly: false);
