@@ -88,7 +88,8 @@ class SharedHarness {
 
   bool get canWrite => permission == 'write';
 
-  /// Null for a grant missing what opening it needs; its name made plain, being another account's.
+  /// Null for a grant missing what opening it needs; its name and engine made plain, being another
+  /// account's.
   static SharedHarness? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final id = raw['id'], agentId = raw['agentId'], name = raw['name'];
@@ -105,7 +106,7 @@ class SharedHarness {
       id: id,
       agentId: agentId,
       name: plainSharedText(name),
-      engine: engine is String ? engine : null,
+      engine: engine is String ? plainSharedText(engine) : null,
       expiresAt: expiresAt,
       ownerPublicKey: ownerPublicKey is String ? ownerPublicKey : null,
       // Anything but an explicit write is read: an older backend names none.
