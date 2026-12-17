@@ -281,6 +281,9 @@ const readers = vi.hoisted(() => ({
   /** When a transcript last grew, by its path. */
   grew: new Map<string, number>(),
   scans: 0,
+  /** How many of the open scan's next looks read the machine's processes through the scan's own view, as a fresh look
+   *  does; the others answer as one OpenSessions keeps for 5 s, reading none. None unless a spec gives some. */
+  lists: 0,
   /** While set, the open scan's look at the processes waits for it: a scan that lands late. */
   ownersHeld: undefined as Promise<void> | undefined,
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
@@ -324,6 +327,10 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
     async owners() {
       readers.scans++
       await readers.ownersHeld
+      if (readers.lists > 0) {
+        readers.lists--
+        await (readers.open?.view as (() => ProcessView) | undefined)?.().list()
+      }
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
@@ -821,6 +828,7 @@ beforeEach(() => {
   readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
   readers.failures.clear()
   readers.scans = 0
+  readers.lists = 0
   readers.ownersHeld = undefined
   vi.clearAllMocks()
   readers.answer.mockResolvedValue(undefined)
@@ -17299,7 +17307,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           },
           hosts: { tmux: host('tmux'), wezterm: host('wezterm'), kitty: host('kitty') },
         } satisfies DevicesDeps['dialogs']
-        return { add, asked, reads }
+        return { add, asked, reads, table }
       }
 
       // The PO's first (2026-12-17): an agent a hook or the scan lists costs no read, at work or idle. The fourth process,
@@ -17474,6 +17482,31 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           land()
           await vi.advanceTimersByTimeAsync(0)
           expect(asked.processes).toBe(1)
+        })
+      })
+
+      // The look runs no `ps` of its own: it takes the list the open scan's own look read (devices.ts openScan), kept while a
+      // dial is attached alone, as OpenSessions answers from its last look for 5 s and the look may come after such a scan.
+      it('the look takes the open scan\'s own process list, dropped as the last dial goes and never kept with none', async () => {
+        const { asked, table, reads: { processes: _, ...reads } } = fakeReads(4545)
+        readers.listProcesses.mockImplementation(async () => table)
+        readers.lists = 1
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await eventually(() => expect(asked.reads).toEqual(['%4545']))
+          // A scan answered from its last look: the look still has that look's list, and reads the open row again.
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(asked.reads).toEqual(['%4545', '%4545']))
+          expect(readers.listProcesses).toHaveBeenCalledTimes(1)
+          void seen.host.watching!(false)
+          // A read of the machine's processes with no dial, as a Clarify's look asks one.
+          await (readers.open!.view as () => ProcessView)().list()
+          // The next dial's scan answers from a look before it came: the look has no list, and reads nothing.
+          void seen.host.watching!(true)
+          await eventually(() => expect(readers.scans).toBe(3))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(asked.reads).toEqual(['%4545', '%4545'])
         })
       })
 
