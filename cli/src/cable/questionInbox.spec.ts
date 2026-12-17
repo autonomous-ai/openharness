@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CABLE_MAX_PAYLOAD } from './cableFrame.js'
-import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type AnswerReceipt, type ReviewedAnswer } from './questionInbox.js'
 
 const question = () => [{ key: 'scope', q: 'Which scope?', options: ['This file', 'Whole project'], multi: false }]
 const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
@@ -63,6 +63,30 @@ describe('QuestionInbox', () => {
     inbox.close('a', 'q2')
     expect((await queued).ok).toBe(false)
     expect(send).toHaveBeenCalledTimes(1)
+  })
+  // #5598: refused before anything was sent (its machine could not be reached), the answer was kept as the receipt, and
+  // the dial could not answer that question again once the machine was back. One refused after sending is kept.
+  it('a refusal before sending is no answer, and is answered again; one after sending is kept', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'q', question()); const { token } = read(inbox)
+    const unavailable = 'That machine is unavailable. Check its connection.'
+    const send = vi.fn(async (_answer: ReviewedAnswer): Promise<AnswerReceipt> =>
+      ({ ok: false, error: unavailable, unsent: true }))
+    // The dial is told the refusal in its words alone.
+    expect(await inbox.submit('a', token, [1], send)).toEqual({ ok: false, error: unavailable })
+    expect(read(inbox).submitted).toBe(false)
+    send.mockResolvedValueOnce({ ok: true, pending: true })
+    expect(await inbox.submit('a', token, [2], send)).toEqual({ ok: true, pending: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][0]).toMatchObject({ selections: { scope: ['Whole project'] } })
+    expect(read(inbox).submitted).toBe(true)
+    // After sending: the agent had it and said no, so it is kept and never sent again.
+    inbox.set('b', 'q', question()); const b = read(inbox, 'b').token
+    const after = vi.fn(async (): Promise<AnswerReceipt> =>
+      ({ ok: false, error: 'Could not confirm the answer. Check the terminal.' }))
+    const first = await inbox.submit('b', b, [1], after)
+    expect(await inbox.submit('b', b, [1], after)).toEqual(first)
+    expect(after).toHaveBeenCalledTimes(1)
   })
   it('bounds the pending set', () => {
     const inbox = new QuestionInbox()

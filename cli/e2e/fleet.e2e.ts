@@ -202,19 +202,28 @@ describe('two machines in one fleet', () => {
     onB.close()
   }, 300_000)
 
-  it('the dial\'s routing failing through the port leaves the dial serving A, and ⌘K serving both machines', async () => {
+  /** The test below's time, and how long it holds what B sends A while it cuts B off: past its end, so nothing held
+   *  comes back during it. */
+  const ANSWER_AGAIN_MS = 300_000
+  it('the dial\'s routing failing at the port leaves the dial serving A, refusing B by name, and ⌘K both', async () => {
     const f = await fresh({ dialOnA: true, envA: { HARNESSD_TEST_FAULTS: 'fleet.sendTurn' } })
-    const { a, b } = f
+    const { a, b, backend } = f
     const dial = f.dial!
     const { onA, onB, agentId } = await linked(f)
     // The dial's words to B's agent fail at the port, every run: A's core never holds that agent, so the devices have
     // no pane to deliver them to (cable/paneDelivery.ts `paneAgent`) and ask the fleet's sendTurn. A's agent is no such
     // target: since #5497 the dial's words to one running in its pane go by the pane delivery, which never asks it.
-    // The fallback is the host's own router, which never listed B's agent: it takes it for this computer's and hands
-    // it to A's core, which has no such agent and drops the words. B never runs them, so ⌘K's turn below is B's first.
+    // The fallback is the host's own router, which never listed B's agent and has no lane: it refuses it by name and
+    // the dial is told, where it took it for this computer's and A's core dropped the words while the dial heard
+    // nothing (#5598). B never runs them, so ⌘K's turn below is B's first.
+    const toldAt = dial.messages.length
     dial.send({ t: 'turn.send', agentId, text: 'from the dial on a to b' })
     const failed = '[devices] fleet.sendTurn failed · Error'
     await until('the dial\'s routing to fail at the port', () => a.daemon.log().includes(failed) || null)
+    const toast = await dial.next((m) => m.t === 'toast', 30_000, 'the refusal toast', toldAt)
+    expect(toast.text).toMatch(/^Not sent: .+ did not answer\.$/)
+    const refusal = `cable: refused a turn for ${agentId.slice(0, 8)} — no machine`
+    await until('A to log the refusal', () => a.daemon.log().includes(refusal) || null, 10_000)
     // And the dial still serves this computer: its words to its own agent go by the pane delivery, which never asks
     // the fleet's sendTurn, and its turn runs.
     const onlyA = await boundAgent(a.daemon, onA, 'on-a')
@@ -229,9 +238,77 @@ describe('two machines in one fleet', () => {
     expect(await routeSend(onA, agentId, 'cmd-k still reaches b')).toMatchObject({ ok: true })
     expect((await startedB).payload?.userMessage).toBe('cmd-k still reaches b')
     expect(b.daemon.coresStarted()).toBe(1)
+    await notWorking(onB, agentId)
+
+    // B's agent asks; A's dial answers while A cannot reach B. Refused before anything is sent, so it is no answer: B's
+    // question stays open and the dial's stays unanswered (#5598). B stops answering A, its words held as a slow
+    // machine's are, but its daemon lives on: a restarted one asks the open question again under an id of its own
+    // reading, and only the same question, under the same token, shows that an answer refused before it was sent can
+    // be given again.
+    const pane = String((await row(onB, agentId))?.tmuxPane)
+    // The dial's question read and answer, each heard back under its own request id.
+    const read = async (requestId: string, ms = 30_000) => {
+      const since = dial.messages.length
+      dial.send({ t: 'question.read', agentId, requestId })
+      return dial.next((m) => m.t === 'question.state' && m.requestId === requestId, ms, 'the question read', since)
+    }
+    const coffee = (state: Record<string, any>) => [1 << state.questions[0].options.indexOf('Coffee')]
+    const press = async (requestId: string, state: Record<string, any>, ms = 30_000) => {
+      const since = dial.messages.length
+      dial.send({ t: 'answer.reviewed', agentId, requestId, token: state.token, choices: coffee(state) })
+      return dial.next((m) => m.t === 'answer.receipt' && m.requestId === requestId, ms, 'the receipt', since)
+    }
+    const asked = dial.messages.length
+    const askedOnB = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === agentId, 30_000,
+      'the question on B')
+    expect(await routeSend(onA, agentId, '!ask')).toMatchObject({ ok: true })
+    await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the question from B', asked)
+    // Awaited now, while its timer runs: left for the long waits below, a failure there would reject it unhandled.
+    const onBQuestion = payloadOf(await askedOnB).requestId
+    const open = await read('read-1')
+    expect(open).toMatchObject({ ok: true, submitted: false })
+    // Nothing B sends reaches A from here until the cut is lifted: held past this test's own time, so none of it comes
+    // back later in it. What goes down to B still does, so a refusal is all that keeps the answer off B.
+    const listsLost = () => a.daemon.log().split('device: agents_list timed out').length
+    const lost = listsLost()
+    backend.slowUp.set(b.machineId, ANSWER_AGAIN_MS)
+    // A's next list to B does not come back: what refuses a turn for a machine whose last request did not come back
+    // refuses an answer for it too. Waited on in A's log, as a turn sent to find out would reach B.
+    await until('a list from A to B not to come back', () => listsLost() > lost || null, 60_000, 500)
+    const refused = await press('send-1', open)
+    expect(refused).toMatchObject({ ok: false, error: 'That machine is unavailable. Check its connection.' })
+    expect(refused).not.toHaveProperty('unsent')
+    const answerRefused = `cable: refused an answer for ${agentId.slice(0, 8)} — `
+    await until('A to log the answer\'s refusal', () => a.daemon.log().includes(answerRefused) || null, 10_000)
+    expect(await read('read-2')).toMatchObject({ ok: true, id: open.id, token: open.token, submitted: false })
+    expect(await b.daemon.capture(pane)).not.toContain('you chose')
+    // And B's own side, read there: a window that attaches to B now is told its agent's question is still open.
+    const window = await LocalClient.connect(b.daemon, { machineId: b.machineId })
+    try {
+      const stillOpen = await window.waitFor((frame) => frame.type === 'commander_questions_open', 10_000,
+        'B\'s open questions')
+      expect(stillOpen.payload?.requestIds).toContain(onBQuestion)
+    } finally { window.close() }
+
+    // B answers again. The dial answers the same question again, and this time it lands. A press made before A has heard
+    // B again is refused as above, and is no answer.
+    backend.slowUp.delete(b.machineId)
+    let presses = 0
+    const answered = await until('the dial on A to answer B\'s question again', async () => {
+      const n = ++presses
+      const state = await read(`read-back-${n}`, 15_000)
+      if (!state.ok) return null
+      const receipt = await press(`send-back-${n}`, state, 15_000)
+      return receipt.ok ? state : null
+    }, 120_000, 1_000)
+    // The question the refused press was for: A's inbox kept its entry and its token, so only the inbox letting go of
+    // the refusal lets it land.
+    expect(answered).toMatchObject({ id: open.id, token: open.token })
+    const landed = async () => (await b.daemon.capture(pane)).includes('you chose Coffee') || null
+    await until('the answer to land on B', landed, 45_000, 500)
     onA.close()
     onB.close()
-  })
+  }, ANSWER_AGAIN_MS)
 
   it('A\'s fleet service failing costs A its routing to B and nothing else', async () => {
     for (const [faults, reason] of [['fleet', 'no agent list yet'], ['fleet.routeTask,fleet.routeSend', 'the fleet service is unavailable']]) {
