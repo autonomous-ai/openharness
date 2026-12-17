@@ -11108,6 +11108,20 @@ describe('ObservedSource and the approved command\'s process', () => {
     expect(w.agent().state).toBe('working')
   })
 
+  // Codex works on past a question it queued, so a shell prompt over it is the one it waits on: its command's child
+  // answers it, and the queued question, which Codex holds until its turn ends, is the row again with no clear (#5621).
+  it('a Codex shell prompt over a queued question, approved: its command\'s child gives that question its row back', async () => {
+    const queued = { engine: 'codex', tool: 'request_user_input_async', summary: 'Which database?' } as const
+    const w = await waiting({ served: vi.fn(async (asks: readonly ServedAsk[]) => asks.map(() => undefined)) }, queued)
+    w.src.ingest(asked({ engine: 'codex' }))
+    w.table.push(approved(w, child('macos-codex')))
+    await w.check()
+    expect(w.agent().state).toBe('needs-you')
+    expect(w.src.waitingOn(w.agent().id)).toBe('Which database?')
+    expect(w.src.waitsOnQueued(w.agent().id)).toBe(true)
+    expect(w.src.takeCleared(w.agent().id)).toBeUndefined()
+  })
+
   it('two live sessions in one process: neither clears by process', async () => {
     const w = await waiting()
     w.src.ingest(w.ev('turn-start', { sessionId: 's2', transcriptPath: '/t/s2.jsonl' }))
