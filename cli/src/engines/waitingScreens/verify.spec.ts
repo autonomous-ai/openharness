@@ -119,3 +119,35 @@ it('a capture version that is not a version is a problem', () => {
 it('a screen listed twice is a problem', () => {
   expect(atBaseline([approval({}), approval({})])).toEqual(['screen approval: listed twice'])
 })
+
+it('a new source with its own version needs a capture at or after that version, not the screen it joins', () => {
+  const dated = { ...NEW_PROMPT, version: '0.174.5' }
+  const snapshots = [base, { ...next, sources: [APPROVAL, dated] }]
+  const joined = (version: string): Screen[] => [
+    approval({ sources: [APPROVAL.id, dated.id], outcome: { read: 'permission', captures: [{ file: 'ok.txt', version }] } }),
+  ]
+  expect(verifyProblems('codex', '0.175.0', joined(BASELINE), snapshots, BASELINE, read)).toEqual([
+    'screen approval: source view:NewPrompt is from 0.174.5, but no capture is at or after it',
+  ])
+  expect(verifyProblems('codex', '0.175.0', joined('0.174.5'), snapshots, BASELINE, read)).toEqual([])
+})
+
+it('a new source with no version of its own is from the lowest snapshot that lists it', () => {
+  const later: Snapshot = { ...next, version: '0.176.0' }
+  const snapshots = [base, later, next]
+  const fromSource = (version: string): Screen[] => [
+    approval({
+      sources: [APPROVAL.id, NEW_PROMPT.id],
+      outcome: { read: 'permission', fromSource: NEW_PROMPT.where, captures: [{ file: 'ok.txt', version }] },
+    }),
+  ]
+  expect(verifyProblems('codex', '0.176.0', fromSource(BASELINE), snapshots, BASELINE, read)).toEqual([
+    'screen approval: source view:NewPrompt is from 0.175.0, but no capture is at or after it',
+  ])
+  expect(verifyProblems('codex', '0.176.0', fromSource('0.175.0'), snapshots, BASELINE, read)).toEqual([])
+})
+
+it('a new source a notAWait screen maps needs no capture', () => {
+  const ledger = [approval({}), approval({ id: 'new-prompt', sources: [NEW_PROMPT.id], outcome: { notAWait: 'person-started' } })]
+  expect(verifyProblems('codex', '0.175.0', ledger, [base, next], BASELINE, read)).toEqual([])
+})
