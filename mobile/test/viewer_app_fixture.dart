@@ -15,8 +15,10 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
+import 'package:harness_mobile/state/kept_screens.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -494,12 +496,17 @@ class ViewerRig {
 /// agent open — held in memory. Given one, the app also keeps its machine
 /// cache (in memory unless [machineCache] says otherwise) and would reach the
 /// OS notification centre, which is silenced here.
+///
+/// [sharedWindowDial] stands in for the connections another account's harness rides on
+/// (`sharing/shared_window.dart`); [keptScreenStore] for the screens the app keeps.
 ViewerRig viewerApp({
   bool signedIn = true,
   MachineCache? machineCache,
   LocalKeyValueStore? storage,
   Duration turnActivityTimeout = const Duration(seconds: 12),
   ProductMeasurement? productMeasurement,
+  SharedWindowDial? sharedWindowDial,
+  KeptScreenStore? keptScreenStore,
 }) {
   final session = AuthSession(storage: MemoryKeyValueStore());
   final viewer = FakeViewer(session);
@@ -519,8 +526,10 @@ ViewerRig viewerApp({
     machineCache:
         machineCache ??
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
+    keptScreenStore: keptScreenStore,
     turnActivityTimeout: turnActivityTimeout,
     productMeasurement: productMeasurement,
+    sharedWindowDialForTest: sharedWindowDial,
     connectionForTest: (machineId) => conns.putIfAbsent(
       machineId,
       () => ScriptedConn(clock: () => app.syncClock()),
