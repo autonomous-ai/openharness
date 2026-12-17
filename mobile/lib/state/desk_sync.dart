@@ -16,12 +16,12 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
-/// The panes one tab holds on the desk: the backend's `DESK_MAX_PANES`, which
-/// ignores a pane added past it. The phone refuses a 21st itself and says so
-/// (`PhoneDesk.tabFullText`), and its replay adds none past it either. Tabs read
-/// from the desk may hold more (another surface, a later backend); the phone
-/// keeps every one of those.
-const int deskMaxPanes = 20;
+/// The panes one tab holds, on the desk and in a tab of this phone's own: the
+/// backend's `DESK_MAX_PANES`, which ignores a pane added past it. The phone
+/// refuses the 129th itself and says so (`PhoneDesk.tabFullText`), and its
+/// replay adds none past it either. A tab read from the desk that holds more
+/// (an older backend's surface) keeps every one.
+const int deskMaxPanes = 128;
 
 /// The most ops one desk write carries: the backend's `deskOpsBodySchema`
 /// takes `.max(200)` (`backend/src/lib/desk.ts`) and refuses the whole write
