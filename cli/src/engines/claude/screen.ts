@@ -91,7 +91,8 @@ function takeover(capture: string): PaneTakeover | null {
   const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
   const shown = (...patterns: RegExp[]) => patterns.every(pattern => below.some(line => pattern.test(line)))
   const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
-  // The transcript view and the history search, by their own footer at the bottom, which no dialog's body reaches.
+  // The transcript view and the history search first, by their own footer in the screen's last lines: the conversation
+  // the view shows may quote any dialog's lines.
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Two screens mid-session whose bodies are someone else's words (2.1.351, #5622): a message another session sent, and an
