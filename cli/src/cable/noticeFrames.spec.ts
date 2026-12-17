@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Asker } from '../core/api.js'
 import {
-  noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, parseNoticePostAnswer, parseNoticeSyncAnswer,
+  noticeSender, parseNoticeAnswer, parseNoticeAnswerOutcome, parseNoticeClose, parseNoticePost, parseNoticePostAnswer,
+  parseNoticeSyncAnswer,
 } from './noticeFrames.js'
 
 const B = 'machine-b'
@@ -213,6 +214,28 @@ describe('parseNoticeAnswer', () => {
     { name: 'refuses an id that is not one', payload: { id: 'card-1', close: true }, want: null },
   ])('$name', ({ payload, want }) => {
     expect(parseNoticeAnswer(payload)).toEqual(want)
+  })
+})
+
+describe('parseNoticeAnswerOutcome', () => {
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads sent', payload: { outcome: 'sent' }, want: { outcome: 'sent' } },
+    { name: 'reads held', payload: { outcome: 'held' }, want: { outcome: 'held' } },
+    { name: 'reads closed', payload: { outcome: 'closed' }, want: { outcome: 'closed' } },
+    { name: 'reads not sent with its words', payload: { outcome: 'not sent', message: 'Answered elsewhere.' },
+      want: { outcome: 'not sent', message: 'Answered elsewhere.' } },
+    { name: 'cleans the words as the dial draws them', payload: { outcome: 'not sent', message: `Not ${EMOJI} sent` },
+      want: { outcome: 'not sent', message: 'Not ? sent' } },
+    { name: 'reads words of 239 bytes', payload: { outcome: 'not sent', message: `${VI.repeat(79)}ab` },
+      want: { outcome: 'not sent', message: `${VI.repeat(79)}ab` } },
+    { name: 'ignores extra fields', payload: { outcome: 'sent', extra: 1 }, want: { outcome: 'sent' } },
+    { name: 'refuses words past 239 bytes', payload: { outcome: 'not sent', message: VI.repeat(80) }, want: null },
+    { name: 'refuses words that are not text', payload: { outcome: 'not sent', message: 7 }, want: null },
+    { name: 'refuses empty words', payload: { outcome: 'not sent', message: '' }, want: null },
+    { name: 'refuses an outcome it does not know', payload: { outcome: 'maybe' }, want: null },
+    { name: 'refuses a refusal', payload: { error: 'NOT_ALLOWED' }, want: null },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticeAnswerOutcome(payload)).toEqual(want)
   })
 })
 

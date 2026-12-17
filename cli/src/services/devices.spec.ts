@@ -31716,6 +31716,24 @@ describe('the cards between computers of one account', () => {
     await eventually(() => expect(logs).toContain('[device] notice · close · failed'))
   })
 
+  it('says where a tapped card is and opens nothing', async () => {
+    const { requests, core } = await linked()
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard(), farCard({ id: '0a1b2c3e', agent: { id: AGENT2, name: 'web', pane: true } })])
+    const host = seen.dial as unknown as DaemonCableHost
+    const ON = { ok: false, line: { kind: 'on_machine', name: 'Studio' } }
+    for (const { id, agentId } of remoteRows()) {
+      // Its row, and its question.
+      expect(await host.openAgent(agentId, undefined, id)).toEqual(ON)
+      expect(await host.openAgent(agentId, 'question')).toEqual(ON)
+    }
+    expect(vi.mocked(core.clients.sendLocal).mock.calls.filter(([frame]) => frame.type === 'dial_open')).toEqual([])
+    // A pane agent of that computer with no card of it here opens as it did.
+    await requests.notice_close({ machineId: B, ids: ['0a1b2c3e'] }, from(B), never)
+    expect(await host.openAgent(AGENT2, 'question')).not.toEqual(ON)
+  })
+
   it('closes a lost machine\'s cards after 60 s with no ring, and shows them again with no second ring when it comes online', async () => {
     vi.useFakeTimers()
     const { requests } = await linked({ now: () => Date.now() })

@@ -4785,6 +4785,17 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(sendReply.mock.calls).toEqual([[QUOTA, WORDS, TELL]])
     })
 
+    // #5597: another computer's card is a row of its own id here, and its Reply is pinned as a card's.
+    it('a press on another computer\'s card pins it by its row', async () => {
+      const REMOTE: ReplyPin = { ...PIN, id: 'r0a1b2c3d' }
+      const replyPin = vi.fn<NonNullable<CableHost['replyPin']>>(() => ({ ok: true, pin: REMOTE, name: NAME }))
+      const { host, sendReply } = desk({ replyPin })
+      const { said } = await dial(host)
+      expect(await said({ agentId: 'o9', replyId: 'r0a1b2c3d' })).toEqual(transcript('reply-1'))
+      expect(replyPin.mock.calls).toEqual([['r0a1b2c3d', 'o9']])
+      expect(sendReply.mock.calls).toEqual([[REMOTE, WORDS, TELL]])
+    })
+
     it('are told as the pin\'s agent and name, cut as the dial keeps it, for one of the ring too', async () => {
       const { host, voiceEnded } = desk({ replyPin: () => ({ ok: true, pin: { ...PIN, agentId: 'a1' }, name: `${'Ghostty '.repeat(8)}agent` }) })
       const { said } = await dial(host)
@@ -4912,6 +4923,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       ['malformed beside a form', { ...PRESS, replyId: 7, ...FORM }],
       ['a quota id of 7 digits', { ...PRESS, replyId: 'u0a1b2c3' }],
       ['a quota id in upper case', { ...PRESS, replyId: 'U0A1B2C3D' }],
+      ['another computer\'s row id of 7 digits', { ...PRESS, replyId: 'r0a1b2c3' }],
     ])('a replyId %s', async (_, begin) => {
       const purposes = { form: vi.fn(), selectPassage: vi.fn(async () => READ), canSpeakQuestion: vi.fn(() => true), route: vi.fn(), routeInWindow: vi.fn() }
       const { host, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, lines } = desk(purposes)
