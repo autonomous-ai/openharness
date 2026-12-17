@@ -42,3 +42,15 @@ CONFIG_MBEDTLS_SSL_ALPN=y
 
 # A 30 s call is not a hang. The UI never blocks on the network, so the watchdog stays as it is.
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+
+# Upload speed (#5617): lwIP's 5,760-byte send buffer and window, with no scaling, cap TCP at one window per round
+# trip, about 19 KB/s to the US services from here (a 538 KB clip took the whole 30 s to Deepgram). 64 KB of each,
+# with window scaling, in PSRAM.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
+CONFIG_LWIP_TCP_WND_DEFAULT=65535
+CONFIG_LWIP_WND_SCALE=y
+CONFIG_LWIP_TCP_RCV_SCALE=2
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=64
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=64

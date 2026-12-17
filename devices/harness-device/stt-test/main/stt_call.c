@@ -24,7 +24,7 @@
 
 static const char *TAG = "stt";
 
-#define CALL_MS      30000        // one call, connect to answer
+#define CALL_MS      60000        // one call, connect to answer
 #define SOCKET_MS    10000        // one socket wait inside it
 #define RESP_MAX     (64 * 1024)  // an answer past this is cut, and then fails to parse
 #define AUTH_MAX     320
@@ -33,7 +33,7 @@ static const char *const DEEPGRAM_LANG[] = { "vi", "en", "multi" };
 // backend/src/lib/parakeet.ts's PARAKEET_MODELS: the hosted model per language, its function id and code.
 static const struct { const char *name, *code, *function_id; } PARAKEET[] = {
     { "vi", "vi-VN", "f3dff2bb-99f9-403d-a5f1-f574a757deb0" },   // parakeet-ctc-0.6b-vi
-    { "en", "en-US", "2b940e91-a70e-4483-a958-d50408b96589" },   // parakeet-tdt-0.6b
+    { "en", "en", "2b940e91-a70e-4483-a958-d50408b96589" },   // parakeet-tdt-0.6b
 };
 static const char *const WHISPER_MODEL[] = { "gpt-4o-transcribe", "whisper-1" };
 
