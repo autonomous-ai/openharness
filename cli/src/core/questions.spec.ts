@@ -452,6 +452,37 @@ describe('questions', () => {
       [asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined'],
     ])
   })
+
+  // A pane read from its launch rings under its agent id; at the bind the watcher moves it to the session (#5650), and
+  // what this module holds of it moves too, so it is still open there and closes once, under the id it rang with.
+  it('moves what it holds of a question asked before the bind to the session at the hand-over, and closes it once', () => {
+    const bound = { agentId: 'a7', sessionId: 's7', engine: 'claude' } as RegisteredSession
+    const { deps, asking } = setup({
+      resolve: (id) => id === 'a7' || id === 's7' ? bound : agents.get(id),
+      agentIdFor: (id) => id === 's7' ? 'a7' : agents.get(id)?.agentId ?? id,
+    })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const watcher = given(asking.questionWatcher)
+    watcher.onQuestion('a7', 'r7', [{ q: 'Ship it?', options: [] }])
+    const asked = asking.openQuestions.get('a7')
+    watcher.onRekey('a7', 's7')
+    expect(asking.monitorActivity('s7')).toBe('needsInput')
+    expect(asking.monitorActivity('a7')).toBe('idle')
+    expect(asking.pendingQuestion('s7')).toMatchObject({ text: 'Ship it?' })
+    expect(asking.pendingQuestion('a7')).toBeNull()
+    expect(asking.openQuestionFrames()).toEqual([asked])
+    const remote = vi.mocked(deps.clients.sendRemote)
+    remote.mockClear()
+    asking.reannounceRemote('joined')
+    expect(remote.mock.calls).toEqual([[asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r7'] } }, 'joined']])
+
+    const local = vi.mocked(deps.clients.sendLocal)
+    local.mockClear()
+    watcher.onQuestionGone('s7', 'r7')
+    expect(local.mock.calls).toEqual([[{ type: 'commander_question_close', agentId: 'a7', dbSessionId: 's7', payload: { requestId: 'r7' } }]])
+    expect(asking.openQuestionFrames()).toEqual([])
+    expect(asking.monitorActivity('s7')).toBe('idle')
+  })
 })
 
 describe('question_response', () => {
