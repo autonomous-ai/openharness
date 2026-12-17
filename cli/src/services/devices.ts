@@ -2494,7 +2494,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const [agentId, entry] of want) {
       const line = waiting(entry)
       if (shown.has(agentId) || !line) continue
-      if (!quiet.has(agentId) && !reasked.has(agentId) && cable.isConnected) rung((rings) => rings.waitRang(`outside:${agentId}`, agentId, 'hook', outsidePresent(entry)))
+      if (!quiet.has(agentId) && !reasked.has(agentId) && cable.isConnected) {
+        rung((rings) => rings.waitRang(`outside:${agentId}`, agentId, 'hook', outsidePresent(entry)))
+        // Counted as a pane's queued question is (#5520): by its ring of a dial that says `needs`, with nothing of it.
+        if (observed!.waitsOnQueued(agentId) && cable.wantsNeeds()) count((usage) => usage.needsQuestion('queued'))
+      }
       ask(agentId, { id: `${SHOWN_ONLY_PREFIX}${randomUUID()}`, line, quiet: quiet.has(agentId),
         questions: [{ key: 'prompt', q: line, options: [`In ${hostDisplayName(entry.agent.host)}`] }] })
       if (quiet.has(agentId)) redrawn.add(agentId)

@@ -76,6 +76,9 @@ const STAMP_WAIT_MS = 1_000
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
 const CODEX_ASKS_KEPT = 64
+/** The tool Codex queues a question with and works on past (deviceClaude/codexAsked.ts, #5621): its rollout grows while
+ *  the question waits, so only its turn's own end closes the wait. */
+const QUEUED_ASK = 'request_user_input_async'
 /** The outside agents kept unlisted for their stop mid-turn, so a tap on its row reaches their place: past it, the oldest
  *  goes, as Needs you keeps at most as many stopped rows (FAILED_KEPT, #5545). */
 export const STOPS_KEPT = 64
@@ -1919,6 +1922,11 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.asked
   }
 
+  /** Whether the agent waits on a question Codex queued (#5621): its ring counts as a pane's queued question's. */
+  waitsOnQueued(agentId: string): boolean {
+    return this.entries.get(agentId)?.askedTool === QUEUED_ASK
+  }
+
   /** The error an outside Codex's rollout ended its turn on, masked, while that agent is listed error by it (Entry.failure). */
   failureOf(agentId: string): string | undefined {
     const e = this.entries.get(agentId)
@@ -2345,6 +2353,8 @@ export class ObservedSource implements HostSource {
     const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
+    // The first question queued keeps its row, as in a pane (#5583): one queued after it in the turn changes nothing.
+    if (e.tool === QUEUED_ASK && entry.askedTool === QUEUED_ASK) return
     const now = this.deps.now()
     entry.heard++
     entry.prompts++
@@ -2369,9 +2379,9 @@ export class ObservedSource implements HostSource {
   }
 
   /** Whether Codex hooked this permission ask in the session before; kept for the next time if not. A question form is
-   *  asked anew each time, as no answer stops Codex asking it. */
+   *  asked anew each time, as no answer stops Codex asking it, and so is a queued question, whose row its turn holds. */
   private codexAskedBefore(entry: Entry, e: ObservedAsked): boolean {
-    if (e.engine !== 'codex' || e.tool === 'request_user_input') return false
+    if (e.engine !== 'codex' || e.tool === 'request_user_input' || e.tool === QUEUED_ASK) return false
     const ask = `${e.tool ?? ''}\n${e.summary ?? ''}`
     entry.codexAsks ??= new Set()
     if (entry.codexAsks.has(ask)) return true
@@ -2970,7 +2980,8 @@ export class ObservedSource implements HostSource {
     const answeredAfter = (e: Entry): number => e.since + (e.asked === undefined ? 0 : ASK_SETTLE_MS)
     const by = this.deps.now() + STAMP_WAIT_MS
     for (const e of all) {
-      if (e.agent.state !== 'needs-you' || !e.transcriptPath) continue
+      // A queued question's turn writes on as it works: its own end closes the wait.
+      if (e.agent.state !== 'needs-you' || !e.transcriptPath || e.askedTool === QUEUED_ASK) continue
       // A read that lost is no stamp: the next pass reads again.
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
