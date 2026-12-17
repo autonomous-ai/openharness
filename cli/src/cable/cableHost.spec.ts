@@ -409,7 +409,7 @@ it('transcribes with the wiring\'s transcriber when given, and posts nothing', a
   const heard: unknown[][] = []
   const host = new DaemonCableHost(wiring({ transcribe: async (...args) => { heard.push(args); return 'Eval words' } }))
   const pcm = Buffer.alloc(2)
-  expect(await host.transcribe(pcm, 16000, 'en')).toBe('Eval words')
+  expect(await host.transcribe(pcm, 16000, 'en')).toEqual({ transcript: 'Eval words', fallback: false })
   expect(heard).toEqual([[pcm, 16000, 'en', undefined]])
   expect(posted).not.toHaveBeenCalled()
 })
