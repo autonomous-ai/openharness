@@ -169,6 +169,13 @@ describe('the fallback client', () => {
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.74 * 32_000, 11.34 * 32_000))
   })
 
+  it('a short reply between two taps is heard: a tap never lifts the cut-off over what the dial gate hears', async () => {
+    // 1 s: a full-scale tap of two frames at each end and 0.4 s of speech at 1,500, which the dial's gate hears.
+    const clip = made(1, [0, 1, 0], [0, 0.04, 32_767], [0.3, 0.7, 1_500], [0.96, 1, 32_767])
+    expect((await fallback()(clip, 'vi')).transcript).toBe('words 0')
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
+  })
+
   it('a clip with no speech is empty QUIET, with no call: silence, noise, or noise with a tap at each end', async () => {
     const tapped = made(10, [0, 10, 150], [0, 0.04, 32_767], [9.96, 10, 32_767])
     for (const clip of [made(40, [0, 40, 0]), made(40, [0, 40, 150]), tapped]) {
