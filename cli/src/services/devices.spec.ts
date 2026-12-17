@@ -17802,6 +17802,29 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(questions(await counted(port))).toEqual({ dial_needs_question_queued: 1 })
         })
 
+        // Its row keeps its id and its ring meanwhile (Needs.waits), so a dial that says `needs` rings it no more.
+        it.each<[string, (port: DevicesPort) => Promise<void>]>([
+          ["a window's tab covered it", async (port) => {
+            port.swarms(TAB)
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(rows()).toEqual([])
+            port.swarms(null)
+          }],
+          ['the dial went and came', async () => {
+            seen.host.watching!(false)
+            await vi.advanceTimersByTimeAsync(1_000)
+            seen.host.watching!(true)
+          }],
+        ])('counts once when %s and its row came back', async (_, between) => {
+          const { port } = working()
+          port.observed(queued())
+          const [{ id }] = rows()
+          await between(port)
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows().map((row) => row.id)).toEqual([id])
+          expect(questions(await counted(port))).toEqual({ dial_needs_question_queued: 1 })
+        })
+
         it('a permission ask counts none, nor a queued question with no dial that says needs', async () => {
           const { port } = working()
           port.observed(asked({ ...CODEX }))
