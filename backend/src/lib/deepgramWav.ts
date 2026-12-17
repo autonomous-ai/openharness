@@ -6,6 +6,8 @@
 import { env } from '../config/env.js'
 import { deepgramListenUrl } from './deepgramListen.js'
 import { STT_TIMEOUT_MS } from './sttTimeout.js'
+import { wavDurationMs } from './wav.js'
+import { logger } from '../utils/logger.js'
 
 /**
  * A TWIN of VOICE_LANGS in lib/deepgram.ts, copied rather than imported.
@@ -45,8 +47,29 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
     throw new Error(`Deepgram HTTP ${res.status}: ${detail.slice(0, 200)}`)
   }
   const data = (await res.json()) as {
-    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string; confidence?: number }> }> }
+    metadata?: { request_id?: unknown; duration?: unknown }
+    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string; confidence?: unknown }> }> }
   }
   const alt = data.results?.channels?.[0]?.alternatives?.[0]
-  return (alt?.transcript ?? '').trim()
+  const transcript = (alt?.transcript ?? '').trim()
+  // #5574: Vietnamese turns came back as an empty 200 for audio that reached Deepgram whole, and the log said
+  // only `chars: 0`. This line tells whether Deepgram heard the whole clip, and its request id lets Deepgram
+  // look the request up. Only numbers and a plain id: never the transcript, the audio or the rest of the answer.
+  if (!transcript) {
+    const id = data.metadata?.request_id
+    const seconds = data.metadata?.duration
+    logger.warn('deepgram empty transcript', {
+      requestId: typeof id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(id) ? id : undefined,
+      deepgramMs: finite(seconds) ? Math.round(seconds * 1000) : undefined,
+      audioMs: wavDurationMs(audio),
+      model,
+      lang,
+      confidence: finite(alt?.confidence) ? alt.confidence : undefined,
+    })
+  }
+  return transcript
+}
+
+function finite(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n)
 }
