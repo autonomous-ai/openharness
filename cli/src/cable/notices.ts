@@ -61,7 +61,7 @@ export interface NoticesDeps {
   /** Told once as an agent leaves (ended), with the ids of its cards that leave the dial to wait for it: dials elsewhere
    *  let them go, as this one does (docs/plans/2026-12-17-notify-across-machines-design.md, Q8). One found again is told
    *  by moved. */
-  away?(ids: readonly string[]): void
+  away(ids: readonly string[]): void
 }
 
 /** The cards pending at once, every agent's. One more takes the place of the oldest card that waits for its agent, on no
@@ -506,7 +506,7 @@ export class Notices {
         else card.unfound = true
       }
     })
-    if (away.length > 0) this.deps.away?.(away.map(({ id }) => cardId(id)))
+    if (away.length > 0) this.deps.away(away.map(({ id }) => cardId(id)))
   }
 
   /** That caller's conversation is over in its process, which runs on: Claude Code's `/clear` or `/resume`, no exit

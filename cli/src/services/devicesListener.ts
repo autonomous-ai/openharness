@@ -599,10 +599,17 @@ export function noticeDoneHandler(done: (who: NoticeWho, id: string) => number):
   }
 }
 
+/** A notice's answer: the id of the card it made, or with `no dial` the names of the account's dial hosts elsewhere that
+ *  took no card (devices/notice.ts says each). */
+export interface NoticeReply { result: NoticeResult; id?: string; missed?: string[] }
+
 /** An agent's notice, from `harness device notify`: handed on as five typed fields, answered `{ result }`, with the id
  *  of the card it made so its agent can close that card without a list. It keeps nothing and logs nothing: the line and
- *  the whole text are the agent's words. */
-export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult; id?: string }): ListenerHandler {
+ *  the whole text are the agent's words. A notice offered to dials on other computers is answered once they took it or
+ *  not (cable/noticePosts.ts NOTICE_TAKE_MS). */
+export function noticeHandler(notify: (ask: NoticeAsk) => NoticeReply | Promise<NoticeReply>): ListenerHandler {
+  const answer = ({ result, id, missed }: NoticeReply): NoticeReply =>
+    id !== undefined && NOTICE_CARD_ID.test(id) ? { result, id } : missed ? { result, missed } : { result }
   return {
     maxBytes: NOTICE_MAX_BYTES,
     perSecond: NOTICE_PER_SECOND,
@@ -614,8 +621,8 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
       if (whole === REFUSED) return REFUSED
       const caller = callerOf(message)
       if (caller === REFUSED) return REFUSED
-      const { result, id } = notify({ text, ...whole, ...caller })
-      return id !== undefined && NOTICE_CARD_ID.test(id) ? { result, id } : { result }
+      const told = notify({ text, ...whole, ...caller })
+      return told instanceof Promise ? told.then(answer) : answer(told)
     },
   }
 }

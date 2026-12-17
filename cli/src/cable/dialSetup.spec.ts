@@ -173,6 +173,7 @@ function rig(over: Partial<DialSetupDeps> = {}) {
     claudePlugin: { folder: join(dataDir, 'claude-marketplace'), files: () => FILES },
     version: '0.6.59',
     temporary: { roots: [], ignoreCase: false },
+    accountDial: () => false,
     ...over,
   }
   return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, versions, clock, setup: createDialSetup(deps) }

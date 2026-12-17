@@ -101,13 +101,13 @@ import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
-import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome, type PinAnswer, type ReplyPin } from '../cable/notices.js'
+import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NeedCard, type NoticeCaller, type NoticeOffer, type NoticeOutcome, type PinAnswer, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
-import { parseNoticeAnswerOutcome } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
+import { parseNoticeAnswerOutcome, type NoticePostCard } from '../cable/noticeFrames.js'
+import { NOTICE_POST_WAIT_MS, NoticePosts, type PostResult } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange } from '../cable/remoteNotices.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -132,10 +132,10 @@ import { createWindowRouter } from '../cable/windowRoute.js'
 import { WindowSelection } from '../cable/windowSelection.js'
 import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
-import { accountDialHosts, linkedIn, linkedMachines } from '../lib/accountDial.js'
+import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
-import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
+import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
@@ -154,7 +154,7 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { answerNotice, deviceNoticeRequests, laneAsks, postCard } from './devicesNotices.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_NO_ROUTE, TURN_UNANSWERED } from './fleetRouter.js'
@@ -366,6 +366,9 @@ const PROMPTED_MAX = 64
 /** Another computer's agents whose open question is one they queued while they work (#5520): a bound on what a fleet
  *  leaves, as no far agent's going is told here. One that goes has its next queued question rung once more. */
 const FAR_QUEUED_MAX = 64
+/** A dial host that took one of this computer's cards this recently still hears its notices, though the list says no
+ *  dial there now (#5597): the second look and the reminder read it so. */
+const NOTICE_REACH_MS = 60_000
 
 /** Whether [path] is a file: false when nothing is there, it is a folder, or on any error. */
 function isFile(path: string): boolean {
@@ -591,6 +594,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The lane's hello says 1 while one is (#5597): the backend reads the count only as above 0, and `watching` is told for
   // the first dial and the last alone, so it is exact for all it drives.
   const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh, dials: () => (dialOn ? 1 : 0) }).fleet, FLEET_FALLBACKS)
+  // The account's other computers this one can seal for (#5597): pinned here, and not as another account's share. Those
+  // with a dial now are the account's dial hosts, read fresh from the list each time: the card's home posts to them, holds
+  // its lane for them, and sets its agents up for them.
+  const linked = linkedIn(deps.peers ?? new MachinePeerStore())
+  const hosts = (): AccountMachine[] => accountDialHosts(machines.list().machines, linked)
 
   // ── the window bridges ─────────────────────────────────────────────────────────────────────────────
   //
@@ -1062,6 +1070,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     codexVersion: (version) => count((usage) => usage.codexVersion(version)),
     claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', accountHome()), files: carriedClaudePlugin },
     version: VERSION,
+    // At its start, from machines.json as the list's copy loaded it; later ones are told by accountDialSeen.
+    accountDial: () => hosts().length > 0,
   }) : null
   /** The dial setup's start pass, after a read of Orca's homes: the first, and each that changes them. A read that lands
    *  once the devices stopped starts none. */
@@ -2697,6 +2707,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     else if (heldWaiting.length < NOTICES_PENDING_MAX) heldWaiting.push(run)
   }
   deps.onFirstView?.(() => { for (const run of heldWaiting.splice(0)) count(run) })
+  /** This computer's machine id, which another computer checks against its sealed session's. */
+  const self = (): string => core.machine.id()
+  const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
+  const noticeAsk = laneAsks(fleet)
+  /** A card open here as a post to the account's dial hosts carries it, named as its agent is here. */
+  const asPost = (card: NeedCard, sound: boolean): NoticePostCard => postCard(card, cableHost.describe(card.agentId)?.name, sound)
+  // Built before the desk, which tells it each close from its first card on: one aged out of the file at the start too.
+  const posts = new NoticePosts({
+    hosts,
+    ask: noticeAsk,
+    // A sync's cards are restored, which never ring.
+    open: () => notices.open().map((card) => asPost(card, false)),
+    self,
+    now: monotonic,
+    setTimer: noticeTimer,
+    log,
+  })
   // Typed, or its type would be read from itself: the cable host's wiring reads it, and it reads the cable built on that host.
   const notices: Notices = new Notices({
     connected: () => cable.isConnected,
@@ -2746,10 +2773,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (end === 'replied') usage.answeredOnDial(key)
         usage.waitEnded(key, answered ? 'answered' : 'gone')
       })
+      // Gone from the dials elsewhere too, whatever closed it.
+      posts.closed(card.id)
     },
     // Its wait outlives its agent's leaving (noticeWait), and a tap or words to the agent it was found under answer it.
     // Only a waiting or plain card's wait is its own: a proceeding card's is its new agent's key, already that agent's.
-    moved: (agentId, card) => count((usage) => usage.waitMoved(noticeWait(agentId, card), agentId)),
+    // Found again, its agent back (Q8): posted again to the dials elsewhere, restored, so it shows there with no ring.
+    moved: (agentId, card) => {
+      count((usage) => usage.waitMoved(noticeWait(agentId, card), agentId))
+      posts.repost(asPost(notices.card(card.id)!, false))
+    },
+    // Its agent left: off the dials elsewhere, as off this one (Q8).
+    away: (ids) => { for (const id of ids) posts.closed(id) },
   })
   /** What is sent for a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
   const replySends: ReplySends = new ReplySends({
@@ -2797,29 +2832,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── the cards between computers of one account (#5597) ─────────────────────────────────────────────
   //
   // A dial host shows the account's other computers' cards (RemoteNotices) and asks each for its open ones (NoticeSyncs);
-  // the card's home offers its cards to the account's dial hosts (NoticePosts) and answers their Reply or ✕ here. Each
-  // request goes sealed on the fleet's lane, to a computer of the account that is pinned here alone.
-  const linked = linkedIn(deps.peers ?? new MachinePeerStore())
-  /** This computer's machine id, which another computer checks against its sealed session's. */
-  const self = (): string => core.machine.id()
-  const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
-  const noticeAsk = laneAsks(fleet)
+  // the card's home offers its cards to the account's dial hosts (NoticePosts, above the desk, whose every close it
+  // hears) and answers their Reply or ✕ here. Each request goes sealed on the fleet's lane, to a computer of the account
+  // that is pinned here alone.
   const remote = new RemoteNotices({
     now: monotonic,
     clock: Date.now,
     hex8: () => randomBytes(4).toString('hex'),
     setTimer: noticeTimer,
     changed: (change) => part.call('dial', () => remoteChanged(change)),
-  })
-  const posts = new NoticePosts({
-    hosts: () => accountDialHosts(machines.list().machines, linked),
-    ask: noticeAsk,
-    // A sync's cards are restored, which never ring.
-    open: () => notices.open().map((card) => postCard(card, cableHost.describe(card.agentId)?.name, false)),
-    self,
-    now: monotonic,
-    setTimer: noticeTimer,
-    log,
   })
   const syncs = new NoticeSyncs({
     machines: () => linkedMachines(machines.list().machines, linked),
@@ -2843,6 +2864,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remote.back(machineId)
     syncs.online(machineId)
   }))
+  /** The send-only lane is held while the account has a dial elsewhere and none is attached here, and never once the
+   *  devices stop (fleet.ts laneForSend). */
+  const holdLane = (): void => fleet?.laneForSend(!stopped && !dialOn && hosts().length > 0)
+  /** The lane held for the dial hosts, and a sealed session started with each, so a notice pays no handshake. */
+  const followHosts = (): void => {
+    holdLane()
+    for (const { machineId } of hosts()) fleet?.laneEstablish(machineId)
+  }
+  // No change of a dial is pushed: the list's reads and its live rows tell it. One elsewhere sets the agents up here as a
+  // dial here would; the start's pass read machines.json for it (accountDial).
+  machines.onDial(() => part.call('dial', () => {
+    followHosts()
+    if (skill && hosts().length > 0) part.call('skill', () => skillPassed(skill.accountDialSeen()))
+  }))
+  /** A list that names a dial host with no dial, or a dial host as none: read once more, which the fleet bounds to once in
+   *  45 s, so a burst reads once (Review Focus 4). */
+  const listStale = (): void => fleet?.readList()
 
   // Another computer's cards on the dials here: each agent's newest as its question, rung once, and every one a row of the
   // dials that say `needs`. Named by that computer's name on this one's list, never the card's.
@@ -3037,13 +3075,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'nudged'], log)
   /** The tally's word for each reason a no held: Clarify's turn and the once rule read as nudged, as they did. */
   const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
+  /** Whether a dial hears this computer's notices: one attached here, a dial host that took one of its cards within the
+   *  minute, or a dial host on the list now (#5597). */
+  const reach = (): boolean => {
+    const took = posts.lastTakenAt()
+    return cable.isConnected || (took !== undefined && monotonic() - took < NOTICE_REACH_MS) || hosts().length > 0
+  }
   /** Whether that agent's ask gets a second look. Each ask is counted with whether its agent rang as the answer reads it
    *  (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
   const askedYes = (engine: NudgeAsk['engine'], agentId: string): boolean => {
     const rang = rangThisTurn.has(agentId)
     // The first reason that held, read once in the answer's own order: it is both the answer and the no's count, so the
     // count changes no answer.
-    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang'
+    const why: DialNoNudge | null = !reach() ? 'no_dial' : rang ? 'rang'
       // Clarify's turn gets none (Diego, 2026-12-01): an agent asked to ask again in its own app is not pushed to ring. By its
       // caller, as its notice: one a Harness pane holds is nudged.
       : observed?.clarifyLook(agentId) ? 'clarify' : nudgeOf(agentId) ? 'cooldown' : null
@@ -3066,7 +3110,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Whatever this stop gets, what follows it is not the turn after an earlier reminder.
     remindedHarness.delete(agentId)
     const answer = reminder.stopped(agentId, {
-      attached: cable.isConnected, again, clarify: observed?.clarifyLook(agentId) === true, cards: notices.list(caller),
+      attached: reach(), again, clarify: observed?.clarifyLook(agentId) === true, cards: notices.list(caller),
     })
     if ('why' in answer) {
       remindTally(engine, REMIND_WORDS[answer.why])
@@ -4194,6 +4238,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const dialAttached = (on: boolean): Promise<void> => {
     dialOn = on
     fleet?.dialsChanged()
+    holdLane()
     needs.attached(on)
     for (const timer of attached) clearInterval(timer)
     attached = []
@@ -4411,6 +4456,67 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!stop) return undefined
     return quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, true, 'harness')
   }
+  /** A notice's outcome as the agent is told it, and for a card shown and new, its ring in this turn and its counts.
+   *  [stops]: a session's notice, which the second look and the reminder read. */
+  const noticeTold = (caller: NoticeCaller, stops: boolean, { result, card, same }: NoticeOutcome): NoticeReply => {
+    // The same need rung again is its open card: a look at its list, and nothing new shown or counted, nor this turn's
+    // card, as it may be an earlier turn's, which silences no alert end of this one (#4825). A proceeding card is a look
+    // too, yet no need: never what a reminder is about, nor its outcome.
+    if (stops) reminder.rang(caller.agentId, card !== undefined && !same && card.kind !== 'proceeding')
+    if (card && !same) {
+      // A card the limits made quiet is shown but never sounded, so it rang nothing in this turn: its alert end
+      // still rings, and the person hears one sound (#4830).
+      if (!card.quiet) noteCard(caller.agentId)
+      noticeShown(caller, card, notices.list(caller).filter(({ kind }) => kind !== 'proceeding').length)
+    }
+    return card ? { result, id: card.id } : { result }
+  }
+  /** A new card here as its post carries it: it rings there as it may here. */
+  const outgoing = ({ id, quiet }: NonNullable<NoticeOutcome['card']>): NoticePostCard => asPost(notices.card(id)!, !quiet)
+  /** One post of a new card to the account's dial hosts, never retried: one that says it has no dial shows the list behind. */
+  const postOut = async (card: NoticePostCard): Promise<PostResult> => {
+    const result = await posts.post(card)
+    if (result.stale) listStale()
+    return result
+  }
+  /** A card offered to the dials elsewhere: shown once one took it (NOTICE_TAKE_MS), else as if never made, and closed at a
+   *  host that takes it late. `no dial` names each host that took nothing. */
+  const offered = async (caller: NoticeCaller, stops: boolean, offer: NoticeOffer): Promise<NoticeReply> => {
+    const card = outgoing(offer.outcome.card!)
+    const { taken, limited, missed } = await postOut(card)
+    let answer: NoticeReply = { result: 'no dial' }
+    part.call('notices', () => {
+      if (taken) {
+        answer = noticeTold(caller, stops, offer.take())
+        return
+      }
+      // Q3: a host past its limits, and none took it, is the agent's `limited`, as its own limits' is.
+      answer = { ...noticeTold(caller, stops, offer.withdraw(limited ? 'limited' : 'no dial')), ...(!limited && { missed }) }
+      posts.withdrawn(card.id)
+    })
+    return answer
+  }
+  /** An agent's notice: rung on a dial here as always, and posted to the account's dials elsewhere too; with none here,
+   *  posted to those alone, and answered once one took it. With no dial anywhere, `no dial` at once. */
+  const noticeAsked = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
+    let answer: NoticeReply | Promise<NoticeReply> = { result: 'no dial' }
+    part.call('notices', () => {
+      // Only a session's notice: none other is ever nudged or reminded. Nor one of Clarify's turn: with a dial or with
+      // none it rings nowhere, and is asked again in its app.
+      const caller = noticeCaller(ask)
+      const stops = Boolean(ask.engine && ask.sessionId) && !clarifying(caller.agentId)
+      if (stops) noteRang(caller.agentId)
+      if (cable.isConnected || hosts().length === 0) {
+        const outcome = notices.notify(ask)
+        answer = noticeTold(caller, stops, outcome)
+        if (outcome.card && !outcome.same) void postOut(outgoing(outcome.card))
+        return
+      }
+      const offer = notices.offer(ask)
+      answer = offer.pending ? offered(caller, stops, offer) : noticeTold(caller, stops, offer.outcome)
+    })
+    return answer
+  }
   // `harness hardware watch` tells the devices' own listener which app is in front, and the dial follows it once it
   // settles, with no window or with one in the apps view (cable/hosts/appFilter.ts), the harness-device mod tells it the
   // session the Claude app shows, `harness device notify` an agent's notice, and `harness device claude stop` or `codex
@@ -4434,29 +4540,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     noticeList: noticeListHandler(noticeList),
     noticeDone: noticeDoneHandler(noticeDone),
-    notice: noticeHandler((ask) => {
-      let answer: { result: NoticeResult; id?: string } = { result: 'no dial' }
-      part.call('notices', () => {
-        // Only a session's notice: none other is ever nudged or reminded. Nor one of Clarify's turn: with a dial or with
-        // none it rings nowhere, and is asked again in its app.
-        const caller = noticeCaller(ask)
-        const stops = Boolean(ask.engine && ask.sessionId) && !clarifying(caller.agentId)
-        if (stops) noteRang(caller.agentId)
-        const { result, card, same } = notices.notify(ask)
-        answer = card ? { result, id: card.id } : { result }
-        // The same need rung again is its open card: a look at its list, and nothing new shown or counted, nor this turn's
-        // card, as it may be an earlier turn's, which silences no alert end of this one (#4825). A proceeding card is a look
-        // too, yet no need: never what a reminder is about, nor its outcome.
-        if (stops) reminder.rang(caller.agentId, card !== undefined && !same && card.kind !== 'proceeding')
-        if (card && !same) {
-          // A card the limits made quiet is shown but never sounded, so it rang nothing in this turn: its alert end
-          // still rings, and the person hears one sound (#4830).
-          if (!card.quiet) noteCard(caller.agentId)
-          noticeShown(caller, card, notices.list(caller).filter(({ kind }) => kind !== 'proceeding').length)
-        }
-      })
-      return answer
-    }),
+    notice: noticeHandler(noticeAsked),
     nudge: nudgeHandler((ask) => {
       let answer: NudgeAnswer = { nudge: false }
       part.call('notices', () => { answer = nudged(ask) })
@@ -4480,6 +4564,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     .catch((error: unknown): null => { log(`[devices] listener not opened · ${errorKind(error)}`); return null })
 
   let stopped = false
+  // The account's dial hosts as machines.json names them at the start.
+  followHosts()
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {
@@ -5284,7 +5370,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       linked,
       // With no dial attached it takes nothing, and says so: the card's computer answers `no dial` (Review Focus 4).
       posted: (from, post) => dialOn ? { ...remote.post(from, post), dial: true } : { taken: [], limited: [], dial: false },
-      synced: (_from, sync) => posts.synced(sync),
+      // A sync comes from a dial host only: a row that says no dial is behind.
+      synced: (from, sync) => {
+        if (!machines.find(from)!.dial) listStale()
+        return posts.synced(sync)
+      },
       closed: (from, ids) => remote.close(from, ids),
       answered: (_from, answer) => answerNotice(notices, replySends, answer),
       now: monotonic,

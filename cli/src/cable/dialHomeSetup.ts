@@ -39,9 +39,8 @@ export interface DialHomeSetupDeps {
   /** One event in the day's tally; [reason] a fixed word, never a path. */
   count(engine: DialEngine, kind: SetupCount, reason?: string): void
   log(line: string): void
-  /** Whether another linked machine of the account shows a dial now (lib/accountDial.ts), read at each start; absent
-   *  until the devices pass it, which reads as no. */
-  accountDial?(): boolean
+  /** Whether another linked machine of the account shows a dial now (lib/accountDial.ts), read at each start. */
+  accountDial(): boolean
 }
 
 export interface DialHomeSetup {
@@ -535,7 +534,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
   return {
     started() {
       if (!readRecord()) return
-      if (!setUp() && (deps.accountDial?.() !== true || !marked('accountDial'))) return
+      if (!setUp() && (!deps.accountDial() || !marked('accountDial'))) return
       readAgents()
       run(startPass)
     },

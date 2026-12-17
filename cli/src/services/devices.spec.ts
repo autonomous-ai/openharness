@@ -22258,13 +22258,16 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
   // read: the agents are set up as for a dial here, recorded as the account's.
   describe('when the list shows a dial elsewhere', () => {
     const studio = { machineId: 'machine-b', computerId: 'computer-b', name: 'Studio', status: 'running', dial: true }
-    const pinned: NonNullable<Parameters<typeof start>[0]['peers']> = {
+    const pinned: NonNullable<DevicesDeps['peers']> = {
       get: (machineId) => machineId === studio.machineId ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null }
     const reads = () => fakeCore({ dataDir, account: { machines: vi.fn(async () => ({ status: 200, body: { success: true, data: { machines: [studio] } } })) } })
 
     it('sets up the skill and both plugins when the list shows a dial elsewhere', async () => {
       const claude = fakeClaude()
-      await start({ core: reads(), peers: pinned, listen: fakeListener().listen, claude: claude.found }).orcaHomes.landed()
+      // Orca's homes still read, so the start's pass waits: the list's read is the first moment.
+      const orcaHomes = fakeOrcaHomes()
+      orcaHomes.held = true
+      start({ core: reads(), peers: pinned, listen: fakeListener().listen, claude: claude.found, orcaHomes })
       expect(existsSync(join(dataDir, 'dial-setup.json'))).toBe(false)
       await seen.fleet!.deps.machines.refresh()
       expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
@@ -31821,7 +31824,7 @@ describe('the cards between computers of one account', () => {
       ({ machineId, computerId: `computer-${machineId}`, name, status: 'running', ...(dials.includes(machineId) && { dial: true }) })),
   ] } } })
   /** B and E pinned, D pinned as another account's share, C not at all. */
-  const pins: NonNullable<Parameters<typeof start>[0]['peers']> = { get: (machineId) =>
+  const pins: NonNullable<DevicesDeps['peers']> = { get: (machineId) =>
     machineId === B || machineId === E ? { machineId, pub: 'pub', label: machineId, linkedAt: 1 }
       : machineId === D ? { machineId, pub: 'pub', label: 'Shared', linkedAt: 1, shared: true } : null }
   const dialHere = (on: boolean) => { (seen.cable as unknown as { connected: boolean }).connected = on }
@@ -31865,6 +31868,9 @@ describe('the cards between computers of one account', () => {
       [machineId, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: false, cards: [card] }, 15_000]))
     // Kept here, its home: its agent lists it.
     expect(cardsOf(listener)).toMatchObject([{ id: answer.id }])
+    // The same need again is its open card: answered at once, and posted nowhere again.
+    expect(listener.notice(ASK)).toEqual(answer)
+    expect(posts(asked)).toHaveLength(2)
   })
 
   it('answers no dial, stores nothing, and names each host that did not answer in 3 s', async () => {

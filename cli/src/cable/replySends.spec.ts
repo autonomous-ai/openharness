@@ -71,6 +71,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       if (state.endThrows) throw new Error('the end')
     },
     moved: () => {},
+    away: () => {},
   })
   /** What a press asked of the desk, every call by its name, in order. */
   const asked: string[] = []

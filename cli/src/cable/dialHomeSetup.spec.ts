@@ -111,6 +111,7 @@ function rig(over: Partial<DialHomeSetupDeps> = {}, dial = true) {
     now: () => clock.at,
     count: (engine, kind, reason) => { counted.push(reason === undefined ? [engine, kind] : [engine, kind, reason]) },
     temporary: { roots: [], ignoreCase: false },
+    accountDial: () => false,
     ...over,
     dataDir,
     removed: () => {
