@@ -11,6 +11,8 @@ import { inspectCloseActivity } from './closeAgentService.js'
 import { CODEX_PARAGRAPH_DRAFT } from './__fixtures__/codexParagraphDraft.js'
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+/** Claude Code 2.1.351 asking about the one server a project's `.mcp.json` names, as captured (#5622). */
+const CLAUDE_MCP_APPROVE = readFileSync(new URL('../engines/claude/__fixtures__/mcp-approve-one-2.1.351-100x30.txt', import.meta.url), 'utf8')
 const RULE = '─'.repeat(100)
 
 /**
@@ -163,7 +165,7 @@ describe('the engines\' own screens that take the composer\'s place', () => {
 
   it('reads Claude Code\'s question about an inherited MCP server as the person\'s to answer, never as a draft', () => {
     // What `harness wait` and `close` read: a harness at it needs the person, and has no conversation yet.
-    const reading = claudeScreen.inspect(TAKEOVER.CLAUDE_MCP_SERVER_PROMPT)
+    const reading = claudeScreen.inspect(CLAUDE_MCP_APPROVE)
     // A dialog before anything a composer holds, as at the folder's trust: its `❯` row is no draft to wait on.
     expect(reading.pane).toMatchObject({ dialog: true, idle: false })
     expect(reading.teamHold).toBe('team_waiting_user')
@@ -174,7 +176,8 @@ describe('the engines\' own screens that take the composer\'s place', () => {
     const kind = (name: keyof typeof TAKEOVER) => (name.startsWith('CLAUDE') ? claudeScreen : codexScreen).inspect(TAKEOVER[name]).dialog
     expect(kind('CLAUDE_ACCOUNT_PROMPT')).toBe('account')
     expect(kind('CLAUDE_TRUST_PROMPT')).toBe('trust')
-    expect(kind('CLAUDE_MCP_SERVER_PROMPT')).toBe('trust')
+    // A question about trusting what the folder brings: held as trust, and the person answers it.
+    expect(claudeScreen.inspect(CLAUDE_MCP_APPROVE).dialog).toBe('trust')
     expect(kind('CLAUDE_SIGN_IN')).toBe('sign_in')
     expect(kind('CODEX_SIGN_IN')).toBe('sign_in')
     expect(kind('CODEX_TRUST_PROMPT')).toBe('trust')
@@ -283,7 +286,7 @@ describe('the engines\' own screens that take the composer\'s place', () => {
     expect(messageHold('codex', `${TAKEOVER.CODEX_TRUST_PROMPT}\n\n${CODEX_PROMPT}`)).toBeNull()
     expect(messageHold('codex', `${TAKEOVER.CODEX_UPDATE_PROMPT}\n\n${CODEX_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `${TAKEOVER.CLAUDE_TRUST_PROMPT}\n${CLAUDE_PROMPT}`)).toBeNull()
-    expect(messageHold('claude', `${TAKEOVER.CLAUDE_MCP_SERVER_PROMPT}\n${CLAUDE_PROMPT}`)).toBeNull()
+    expect(messageHold('claude', `${CLAUDE_MCP_APPROVE}\n${CLAUDE_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `⏺ It said: New MCP server found in this project: argent\n  ❯ Continue without using this MCP server, it said\n${CLAUDE_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `${TAKEOVER.CLAUDE_SIGN_IN}\n${CLAUDE_PROMPT}`)).toBeNull()
     // Another engine's pane is not read for them.
