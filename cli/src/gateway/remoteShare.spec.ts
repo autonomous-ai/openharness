@@ -88,6 +88,7 @@ function daemon({ served = true } = {}) {
     frame: vi.spyOn(socket.fromGateway, 'frame'),
     binary: vi.spyOn(socket.fromGateway, 'binary').mockImplementation(() => {}),
     disconnected: vi.spyOn(socket.fromGateway, 'disconnected'),
+    device: vi.spyOn(socket.fromGateway, 'device').mockImplementation(() => {}),
   }
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   const into = gateway as unknown as {
@@ -279,6 +280,20 @@ it('a phone whose session goes after the link went is forgotten: it is told noth
   expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } }])
   await dispatchDown(socket, again.seal('terminal_open', take), PHONE)
   expect(core.frame).toHaveBeenCalledWith(PHONE, { type: 'terminal_open', payload: take }, 'relay', 'web')
+  await socket.stop()
+})
+
+it('a connection that asked for a window reaches no device service: its device requests go nowhere', async () => {
+  const { socket, core, phone } = await windowOpen()
+  const request = { requestId: 'd', op: 'hello' }
+  await dispatchDown(socket, phone.seal('autonomous_device_request', request), PHONE)
+  await dispatchDown(socket, { type: 'autonomous_device_request', payload: request }, PHONE)
+  // A device that asked once, refused: held all the same, its requests sealed under its own session.
+  const device = await pairedClient(socket, OTHER, { role: 'device', label: 'Desk dial' })
+  await dispatchDown(socket, device.seal(...open()), OTHER)
+  await dispatchDown(socket, device.seal('autonomous_device_request', request), OTHER)
+  expect(core.device).not.toHaveBeenCalled()
+  expect(core.frame).not.toHaveBeenCalled()
   await socket.stop()
 })
 
