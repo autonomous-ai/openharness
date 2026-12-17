@@ -314,10 +314,12 @@ void main() {
     },
   );
 
-  testWidgets('a scroll that flips no tile rebuilds no pane', (tester) async {
+  testWidgets('a scroll rebuilds no pane and no canvas, tiles flipped or not', (
+    tester,
+  ) async {
     final tab = _Tab(64);
     final previous = debugOnRebuildDirtyWidget;
-    final rebuilt = <Key?>[];
+    final rebuilt = <String>[];
     try {
       await _mount(tester, tab.app);
       final mouse = await _mouseOver(tester, tab);
@@ -327,8 +329,13 @@ void main() {
           if (_painted(pane)) pane.id,
       };
       debugOnRebuildDirtyWidget = (element, _) {
-        if ('${element.widget.runtimeType}' == '_PaneCell') {
-          rebuilt.add(element.widget.key);
+        final type = '${element.widget.runtimeType}';
+        if (const {
+          '_SwarmCanvas',
+          '_PaneCell',
+          'TerminalPanel',
+        }.contains(type)) {
+          rebuilt.add(type);
         }
       };
 
@@ -341,11 +348,7 @@ void main() {
       final after = painted();
       final flipped = before.difference(after).union(after.difference(before));
       expect(flipped, isNotEmpty, reason: 'a row of tiles left or came');
-      expect(rebuilt, hasLength(flipped.length));
-      expect({
-        for (final pane in tab.panes)
-          if (rebuilt.contains(pane.cellKey)) pane.id,
-      }, flipped);
+      expect(rebuilt, isEmpty);
     } finally {
       debugOnRebuildDirtyWidget = previous;
       await _close(tester, tab.app);
