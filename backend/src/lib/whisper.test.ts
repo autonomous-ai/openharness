@@ -44,6 +44,15 @@ const hang = (_index: number, signal: AbortSignal) => new Promise<Response>((_re
 /** The samples of a 16 kHz clip made by wavFile (its data starts at byte 44). */
 const pcmOf = (file: Buffer) => file.subarray(44)
 
+/** Sets a 16 kHz clip's samples from `from` to `to` seconds to ±`rms`, alternating: every 20 ms frame there has that
+ *  RMS, and all of them tie. 0 is digital silence. */
+function level(file: Buffer, from: number, to: number, rms: number): void {
+  for (let i = Math.round(from * 16_000); i < Math.round(to * 16_000); i++) pcmOf(file).writeInt16LE(i % 2 ? -rms : rms, i * 2)
+}
+
+/** How many samples each call sent. */
+const sentSamples = () => calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)
+
 /** What a piece's WAV says about itself, read byte by byte. */
 function readWav(base64: string): { rate: number; channels: number; bits: number; format: number; pcm: Buffer } {
   const file = Buffer.from(base64, 'base64')
@@ -128,19 +137,19 @@ describe('the Whisper client', () => {
     expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([297_000, 441_000 - 297_000])
   })
 
-  it('cuts silence at the latest frame that ends by 30 s and leaves the last piece 1 s at least: 60 s in three', async () => {
+  it('cuts at the latest of equally quiet frames that ends by 30 s and leaves the last piece 1 s at least: 60 s in three', async () => {
     // All frames tie: the latest wins, whose start is 30 s less one 20 ms frame; the second piece's search ends 1 s
     // before the clip does, at 59 s, so its cut is at 58.98 s.
-    const silent = wavFile({ seconds: 60 })
-    pcmOf(silent).fill(0)
-    await whisper()(silent, 'en')
+    const even = wavFile({ seconds: 60 })
+    level(even, 0, 60, 1_000)
+    await whisper()(even, 'en')
     expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([479_680, 464_000, 16_320])
   })
 
-  it('a clip just over 30 s, silent, keeps 1 s at least in its last piece', async () => {
-    const silent = wavFile({ seconds: 30.05 })
-    pcmOf(silent).fill(0)
-    await whisper()(silent, 'en')
+  it('a clip just over 30 s, its frames all equal, keeps 1 s at least in its last piece', async () => {
+    const even = wavFile({ seconds: 30.05 })
+    level(even, 0, 30.05, 1_000)
+    await whisper()(even, 'en')
     // The search ends at 29.05 s, so the latest frame that ends by then starts at 29.02 s.
     expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([464_320, 16_480])
   })
@@ -151,6 +160,61 @@ describe('the Whisper client', () => {
     await whisper()(clip, 'en')
     expect(calls).toHaveLength(2)
     expect(readWav(calls[1]!.body.input_audio.data).pcm.length / 2).toBeGreaterThanOrEqual(16_000)
+  })
+
+  it('sends no quiet before the speech and after it but 300 ms', async () => {
+    const trailing = wavFile({ seconds: 14 })
+    level(trailing, 10, 14, 0)
+    await whisper()(trailing, 'vi')
+    expect(sentSamples()).toEqual([10.3 * 16_000])
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(trailing).subarray(0, 10.3 * 32_000))
+
+    calls = []
+    const leading = wavFile({ seconds: 14 })
+    level(leading, 0, 4, 0)
+    await whisper()(leading, 'vi')
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(leading).subarray(3.7 * 32_000))
+  })
+
+  it('a tail of noise under the floor is trimmed as silence is', async () => {
+    const clip = wavFile({ seconds: 14 })
+    level(clip, 10, 14, 150)
+    await whisper()(clip, 'vi')
+    expect(sentSamples()).toEqual([10.3 * 16_000])
+  })
+
+  it('a tail of hum under a tenth of the speech is trimmed, though over the floor', async () => {
+    const clip = wavFile({ seconds: 14 })
+    level(clip, 0, 10, 20_000)
+    level(clip, 10, 14, 1_000)
+    await whisper()(clip, 'vi')
+    expect(sentSamples()).toEqual([10.3 * 16_000])
+  })
+
+  it('a quiet speaker is still heard: the threshold is relative, with a floor', async () => {
+    const clip = wavFile({ seconds: 5 })
+    level(clip, 0, 5, 400)
+    expect((await whisper()(clip, 'vi')).transcript).toBe('piece 0')
+    expect(sentSamples()).toEqual([5 * 16_000])
+  })
+
+  it('a piece with no voice is not sent, and the others are joined in order', async () => {
+    // Speech to 26 s, silence to 59 s, speech to the end: the second piece, 29.98-58.98 s, is all silence.
+    const clip = wavFile({ seconds: 60 })
+    level(clip, 26, 59, 0)
+    const result = await whisper()(clip, 'vi')
+    expect(sentSamples()).toEqual([479_680, 16_320])
+    expect(readWav(calls[1]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(943_680 * 2))
+    expect(result).toStrictEqual({ transcript: 'piece 0 piece 1', outcome: 'text', ms: expect.any(Number) })
+  })
+
+  it('a clip with no voice is empty, with no call', async () => {
+    for (const rms of [0, 150]) {
+      const clip = wavFile({ seconds: 40 })
+      level(clip, 0, 40, rms)
+      expect(await whisper()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: 0 })
+    }
+    expect(stubFetch).not.toHaveBeenCalled()
   })
 
   it('cuts a clip just over 30 s into two', async () => {
