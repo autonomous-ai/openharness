@@ -1,6 +1,6 @@
 import { activity } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
-import { claudeBoxBottom, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
+import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
@@ -85,18 +85,21 @@ function takeover(capture: string): PaneTakeover | null {
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
   // titled rule (`/rename`, task #2428) or on Windows under its `>` box, the trust question quoted in the transcript read
   // as the trust dialog open, and read from the `❯` row down, a draft quoting it did (#4820). With no box, a dialog is
-  // drawn in its place: looked for anywhere on the screen.
-  const composer = claudeBoxBottom(lines)
-  const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
+  // drawn in its place under a rule of its own, the screen's last: read below it. Read from anywhere on the screen, a reply
+  // quoting a waiting screen's lines read as that screen over the transcript view, the Rewind menu and a live permission
+  // prompt, whose rows it then dropped (#5622).
+  const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
+  const shown = (...patterns: RegExp[]) => patterns.every(pattern => below.some(line => pattern.test(line)))
   const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
+  // The transcript view and the history search, by their own footer at the bottom, which no dialog's body reaches.
+  if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
+  if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Two screens mid-session whose bodies are someone else's words (2.1.351, #5622): a message another session sent, and an
-  // MCP server's request. Read first, so a body quoting any other screen's lines never reads as that screen; before them,
-  // the held message read idle and both held every message as a hidden prompt.
+  // MCP server's request. Read before the Rewind menu and every other dialog, so a body quoting any of their lines never
+  // reads as it; before them, the held message read idle and both held every message as a hidden prompt.
   if (anyTwo(HELD_MESSAGE_LINES)) return 'held_message'
   if (anyTwo(MCP_INPUT_LINES)) return 'mcp_input'
   if (claudeRewindMenuOpen(capture)) return 'rewind'
-  if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
-  if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
   // Which account a resumed session goes on with (2.1.347, #5479): the person's to answer, with accounts on its rows.
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
