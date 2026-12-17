@@ -394,21 +394,61 @@ describe('DialogLook', () => {
     expect(t.calls.reads).toEqual([])
   })
 
-  it('at most 64 records, the oldest dropped first with its row', async () => {
+  // 70 at once churned the records (8 screens and 16 terminals read every look, no ring): the cap now holds the ones kept.
+  it('past 64 kept, no more is kept until one goes: the ones kept ring and back off, and nothing is said twice', async () => {
     expect(RECORDS_MAX).toBe(64)
     const w = world()
-    const oldest = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
-    for (let i = 1; i < 64; i++) inTmux(w, mac(100 + i, 10, CLAUDE), IDLE)
+    const shown = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
+    const idle = Array.from({ length: 69 }, (_, i) => inTmux(w, mac(101 + i, 10, CLAUDE), IDLE))
     const r = rig(w)
-    await looks(r, 0, 0)
-    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(oldest)])
-    expect(r.look.kept(idOf(oldest))).toBeDefined()
+    let minute = 0
+    const readAt = new Map<string, number[]>()
+    r.hooks.read = async (pane) => {
+      readAt.set(pane.id, [...readAt.get(pane.id) ?? [], minute])
+      return w.screens.get(pane.id) ?? null
+    }
+    for (; minute <= 120; minute++) await looks(r, minute, minute)
 
-    inTmux(w, mac(500, 10, CLAUDE), IDLE)
-    await looks(r, 1, 1)
-    expect(r.clears).toEqual([[idOf(oldest), `${idOf(oldest)}:trust:1`]])
-    expect(r.logs).toContain('[dialogs] closed · full')
-    expect(r.look.kept(idOf(oldest))).toBeUndefined()
+    expect(r.rings).toEqual([[idOf(shown), `${idOf(shown)}:trust:1`, ...TRUST]])
+    expect(r.clears).toEqual([])
+    // Each kept process's terminal is read once: it and the tmux server.
+    expect(r.calls.tty).toHaveLength(2 * RECORDS_MAX)
+    // Each idle one kept is read on its back-off from its first read, never sooner; the six past 64 are not read.
+    const kept = idle.slice(0, RECORDS_MAX - 1)
+    for (const row of kept) {
+      const at = readAt.get(`%${row.pid}`)!
+      expect(at.length).toBeGreaterThanOrEqual(7)
+      at.slice(1).forEach((read, step) => {
+        expect(read - at[step]).toBeGreaterThanOrEqual(BACK_OFF_MIN[Math.min(step, BACK_OFF_MIN.length - 1)])
+      })
+    }
+    expect(idle.slice(RECORDS_MAX - 1).filter((row) => readAt.has(`%${row.pid}`))).toEqual([])
+    expect(r.logs.filter((line) => !line.startsWith('[dialogs] look'))).toEqual(['[dialogs] full'])
+
+    // One goes: the next left out is kept, and read.
+    w.rows = w.rows!.filter((row) => row.pid !== shown.pid)
+    await looks(r, minute, minute)
+    expect(r.clears).toEqual([[idOf(shown), `${idOf(shown)}:trust:1`]])
+    expect(readAt.get(`%${idle[RECORDS_MAX - 1].pid}`)).toEqual([minute])
+    expect(r.logs.filter((line) => !line.startsWith('[dialogs] look'))).toEqual(['[dialogs] full', '[dialogs] closed · exit'])
+  })
+
+  it('a process never read takes no place among the 64, and is not walked again while it runs', async () => {
+    const w = world()
+    // 70 in Zellij, which a tmux pane started: its own server made their terminals.
+    w.rows!.push(mac(60, 10, '/opt/homebrew/bin/zellij', 'zellij'))
+    for (let i = 0; i < 70; i++) {
+      w.rows!.push(mac(1000 + i, 60, CLAUDE))
+      w.ttys.set(1000 + i, `ttys${1000 + i}`)
+    }
+    const shown = inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
+    const r = rig(w)
+    await looks(r, 0, 20)
+    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(shown)])
+    // Each walked once: it and Zellij's server, it and tmux's.
+    expect(r.calls.tty).toHaveLength(2 * 71)
+    await looks(r, 21, 40)
+    expect(r.calls.tty).toHaveLength(2 * 71)
   })
 
   it('the screen\'s words are in no log line, ring, kept agent or thrown error', async () => {
