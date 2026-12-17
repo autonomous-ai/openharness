@@ -294,12 +294,14 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:5be4ad3a'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
-  // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it.
+  // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it. At
+  // a short pane, its notice (103556053), read by its first sentence.
   {
     id: 'computer-use-toggle',
     since: '2.1.351',
     sources: ['need:f9c91ac0'],
-    outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('computer-use-toggle')] },
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648,
+      captures: [fromSource('computer-use-toggle'), fromSource('computer-use-toggle-too-small')] },
   },
   // Ultraplan's choice to run in the cloud, drawn in this session's pane as a prompt runs `/ultraplan`. Read by its title
   // alone (106323881): its rows are unknown, as `/ultraplan` is held back by a server-side gate and no string names them.

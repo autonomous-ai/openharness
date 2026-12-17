@@ -896,6 +896,64 @@ describe('ultraplan\'s cloud choice', () => {
 })
 
 /**
+ * Computer use's on/off choice in a pane too small for it (#5648), from source (computer-use-toggle-too-small-2.1.351-
+ * from-source.txt, __fixtures__/README.md): Claude Code draws `This terminal is too small to show the whole question.`
+ * (linux-x64 103556053). That form is unseen, and which rows it draws, if any, is unknown, so it is read by the notice's
+ * first sentence over its footer, as Leader01 ruled: its rows are never read, and the reading offers the full form's
+ * three, each answered on the computer. So it rings, and the dial sends nothing over rows the person cannot see.
+ */
+describe('computer use\'s on/off choice too small for its pane', () => {
+  const NAME = 'computer-use-toggle-too-small-2.1.351-from-source.txt'
+  const TITLE = 'Turn on computer use?'
+  // Written out, not walked(): walked() leaves Not now unmarked, as the full form offers it to the dial.
+  const ROWS: QuestionRow[] = ['Turn on', 'Turn off computer use in all projects', 'Not now']
+    .map((label, index) => ({ number: String(index), label, checked: false, walk: 'down', onComputer: true }))
+  /** The fixture with each drawn row's line given as [change] gives it (an empty list drops it). */
+  const rowsAs = (change: (line: string) => string[]) => own(NAME).split('\n').flatMap(line => {
+    const text = stripVTControlCharacters(line).trim()
+    return text === '❯ Turn off computer use in all projects' || text === 'Not now' ? change(line) : [line]
+  }).join('\n')
+
+  it('reads the notice as the choice, every row answered on the computer', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  // The notice wins over rows drawn under it: with all three drawn, the cursor on Turn on, Not now is still never sent
+  // from a pane too small for the question.
+  it('reads the same question with all three rows drawn, or none', () => {
+    const three = rowsAs(line => stripVTControlCharacters(line).includes('❯')
+      ? ['  ❯ Turn on', '    Turn off computer use in all projects'] : [line])
+    expect(stripVTControlCharacters(three)).toMatch(/^ {2}❯ Turn on\n {4}Turn off computer use in all projects\n {4}Not now$/m)
+    expect(asking(three)).toEqual(walkedQuestion(TITLE, ROWS))
+    const none = rowsAs(() => [])
+    expect(stripVTControlCharacters(none)).not.toMatch(/Turn off|Not now/)
+    expect(asking(none)).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of the notice into the reading', () => {
+    const capture = own(NAME)
+    expect(stripVTControlCharacters(capture)).toContain('too small to show the whole question')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/too small|font smaller/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  it('rings once from the watch an attach opens, every row answered on the computer', async () => {
+    expect(await ringsOnAttach(own(NAME))).toEqual([[expect.objectContaining({ q: TITLE, multi: false,
+      options: ['Turn on (answer on the computer)', 'Turn off computer use in all projects (answer on the computer)',
+        'Not now (answer on the computer)'] })]])
+  })
+
+  it('sends no key for any row', () => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind === 'question' && view.rows.length).toBe(3)
+    for (const row of view?.kind === 'question' ? view.rows : ROWS) refusedByProtocol(row)
+  })
+})
+
+/**
  * Every walked screen (#5640) under a theme that colours word by word: its second row and its footer each a run of SGR
  * per word. The reader finds a walked screen by its footer, the capture's last line read without its colour, so no row
  * or title has to come through whole in the raw capture for the screen to ring.

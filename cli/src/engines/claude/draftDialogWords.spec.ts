@@ -247,6 +247,10 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
   // Computer use's on/off choice (#5648, from source): unnumbered rows over the same footer.
   const TOGGLE = [RULE, '  Turn on computer use?', '', '  Claude takes screenshots as it works, even if your device is locked.', '',
     '  ❯ Turn on', '    Turn off computer use in all projects', '    Not now', '', '  enter to confirm · esc to cancel']
+  // Its notice at a short pane (#5648, from source): read by the notice's first sentence over the same footer.
+  const TOO_SMALL = [RULE, '  Turn on computer use?', '', '  This terminal is too small to show the whole question.',
+    '  Make it larger or the font smaller to turn computer use', '  on.', '', '  ❯ Turn off computer use in all projects',
+    '    Not now', '', '  enter to confirm · esc to cancel']
   // Ultraplan's cloud choice (#5648, from source): read by its title alone over the same footer, its rows unknown.
   const ULTRAPLAN = [RULE, '  Run ultraplan in the cloud?', '', '  ❯ <row>', '    <row>', '    <row>', '', '  enter to confirm · esc to cancel']
   // Remote Control's send (#5648, from source): unnumbered rows over the same footer.
@@ -255,7 +259,7 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
     '    Not now', '', '  enter to confirm · esc to cancel']
   const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL, 'auto mode setup review': REVIEW,
     'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER, 'computer use approval': COMPUTER,
-    'cloud launch question': CLOUD, 'computer use on/off choice': TOGGLE,
+    'cloud launch question': CLOUD, 'computer use on/off choice': TOGGLE, 'computer use too small notice': TOO_SMALL,
     'ultraplan cloud choice': ULTRAPLAN, 'remote control send choice': REMOTE })
   const nothingAsked = (capture: string) => {
     readsNothing(capture)
