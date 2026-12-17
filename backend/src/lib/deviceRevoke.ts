@@ -12,7 +12,8 @@ import { logger } from '../utils/logger.js'
  *  1. delete the binding, which is what makes the next connect fail;
  *  2. push `device_revoked` on EVERY machine of the owner — a per-user device is attached under
  *     whichever machine it currently has selected, and only the socket holding it delivers;
- *  3. mark the computer revoked, which refuses its send-only lane a new connect (it has no binding);
+ *  3. mark the computer revoked, which refuses its send-only lane a new connect (it has no binding)
+ *     until the computer pairs again;
  *  4. push on the devctl channel too, which covers a device parked on the machine PICKER (no hub
  *     attach at all) and the computer's send-only lane, and closes the socket, so even firmware that
  *     ignores the frame falls into its reconnect → 401 → re-pair path.

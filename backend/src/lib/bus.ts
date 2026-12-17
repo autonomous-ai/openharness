@@ -833,9 +833,9 @@ export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map
   return out
 }
 
-// A revoked computer opens no send-only lane for a day (#5597, security review). A lane has no device row for the revoke
-// to delete, so this mark is what refuses it; a day, so a revoke is not undone by the lane's next reconnect, and cleaning
-// up a stale device does not mute that computer's notices for good. Its device socket pairs again, as a deleted row does.
+// A revoked computer opens no send-only lane until it pairs again (#5597, security review), as its device row is gone until
+// then. A lane has no device row for the revoke to delete, so this mark is what refuses it, and the row made again clears
+// it (DeviceService.resolveOrCreateForComputer). The day only bounds the key.
 const deviceRevokedKey = (deviceId: string): string => `device:${deviceId}:revoked`
 const DEVICE_REVOKED_TTL_SEC = 24 * 60 * 60
 
@@ -844,6 +844,14 @@ export async function markDeviceRevoked(deviceId: string): Promise<void> {
     await pub.set(deviceRevokedKey(deviceId), '1', 'EX', DEVICE_REVOKED_TTL_SEC)
   } catch (err) {
     logger.error('[bus] markDeviceRevoked failed', err, { deviceId })
+  }
+}
+
+export async function clearDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.del(deviceRevokedKey(deviceId))
+  } catch (err) {
+    logger.error('[bus] clearDeviceRevoked failed', err, { deviceId })
   }
 }
 

@@ -3,7 +3,7 @@ import { prisma, machineAlive } from '../lib/prisma.js'
 import { sha256hex } from '../utils/crypto.js'
 import { logger } from '../utils/logger.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
-import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus } from '../lib/bus.js'
+import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked } from '../lib/bus.js'
 import { env } from '../config/env.js'
 import { AppError } from '../errors/index.js'
 import { HARNESS_CLI_CHIP } from '../lib/clientVersion.js'
@@ -158,7 +158,10 @@ export const deviceService = {
       throw new AppError('Too many new devices on this account, try again later', 429, 'NEW_DEVICE_RATE_LIMITED')
     }
     try {
-      return await prisma.deviceBinding.create({ data: { userId, deviceId, computerId, name, lastSeenAt: new Date() } })
+      const row = await prisma.deviceBinding.create({ data: { userId, deviceId, computerId, name, lastSeenAt: new Date() } })
+      // Paired again: a revoke of this computer (lib/deviceRevoke.ts) no longer refuses its send-only lane (#5597).
+      await clearDeviceRevoked(deviceId)
+      return row
     } catch (err) {
       // Two dials of the same computer raced past the lookup; the id is derived, so the loser's row IS
       // the winner's — converge on it exactly as the upsert used to.
