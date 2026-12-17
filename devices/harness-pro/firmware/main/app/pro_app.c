@@ -1078,15 +1078,16 @@ void pro_app_field_measures(field_measures_t *out)
     };
 }
 
-// The rest screen (pod_glue.h), counted each time it comes up. The caller holds the lock. False: it was up already, or
-// a card, Talk or the update keeps it away.
+// The rest due (pod_glue.h): the rest screen, counted each time it comes up, or the Needs you card that waits, drawn in
+// its place as the tap on the clock draws it (#5553). The caller holds the lock. False: no rest screen, as it was up
+// already, a card shows, or Talk or the update keeps it away.
 static bool rest_begin(void)
 {
     if (pod_ui_resting(&s_pod)) return false;
     pod_ui_rest_begin(&s_pod, ms());
+    if (pod_ui_take_changed(&s_pod)) change();
     if (!pod_ui_resting(&s_pod)) return false;
     s_rests++;
-    change();
     return true;
 }
 
@@ -1107,7 +1108,8 @@ void pro_app_host_sleep(void)
 }
 
 // The computer unlocked (pro_app_api.h, #5553): a dark glass lights with no beep, counted as an unlock, to the Needs
-// you card that is up, else the rest screen; a lit one, the rest screen included, stays as it is and counts nothing.
+// you card that is up, else the first that waits, else the rest screen; a lit one, the rest screen included, stays as
+// it is and counts nothing.
 // Dark or not is decided under the lock with the wake, so a touch that lit the glass first is never covered by a rest
 // screen.
 void pro_app_host_wake(void)

@@ -248,9 +248,10 @@ bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
 bool pod_ui_card_up(const pod_ui_t *);
 // The rest screen (ph_view_rest, #5465, #5553): the glass 10 min unchanged, or lit by the computer's unlock. A Needs
-// you card that is up stays as it is: it waits on the person (a row that may take the screen has taken it already; one
-// set aside or waiting in Notices stays there). Not over an update or Talk, which own the glass while they are up.
-// Counts only, no hits, until pod_ui_rest_end, pod_ui_rest_leave or a touch, whose contact it swallows.
+// you card that is up stays as it is: it waits on the person. With none up, the first that waits, set aside or in
+// Notices, comes up in the clock's place (Diego, 2026-12-17), as pod_ui_rest_leave opens it. Not over an update or
+// Talk, which own the glass while they are up. Counts only, no hits, until pod_ui_rest_end, pod_ui_rest_leave or a
+// touch, whose contact it swallows.
 void pod_ui_rest_begin(pod_ui_t *, uint32_t now_ms);
 void pod_ui_rest_end(pod_ui_t *);   // a change: a row, a card, an alert, a turn starting or ending
 // The person ends it, a tap on it or the button: the first Needs you card that waits shows, else the screen under it.

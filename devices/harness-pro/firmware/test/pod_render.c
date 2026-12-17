@@ -11,7 +11,8 @@
 //   need:menu|menu:picked|menu:sending|menu:upgrade|menu:closed (Claude Code's usage-limit menu alone, #5326: its choices, Wait
 //   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
-//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need). The demo is the
+//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the rest due
+//   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 //   The holiday look (#5141): any screen with ":xmas" at its end is drawn in season (the glue switches it by the wall clock; this
 //   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
@@ -384,6 +385,22 @@ static bool need_screen(const char *screen)
     return true;
 }
 
+// rest:need | rest:need:aside: the rest due over fw's room with the Needs you rows waiting (Diego, 2026-12-17, #5553):
+// not the clock but the first waiting card, billing-migrate, opened as pod_ui_rest_begin opens it (this tool does not
+// link the glue): one in Notices, or (:aside) set aside by the swipe up from the bottom, the rest due 10 min later.
+static bool rest_need_screen(const char *screen)
+{
+    const bool aside = !strcmp(screen, "rest:need:aside");
+    if ((!aside && strcmp(screen, "rest:need")) || !open_agent("fw")) return false;
+    pod_card_res_t r;
+    if (aside) {
+        if (!pod_card_open(&M, &N.card, "n1", T0, &r)) return false;
+        pod_card_close(&M, &N.card, T0, &r);   // the swipe up from the bottom (pod_glue.c card_lift)
+    }
+    int first;
+    return ht_needs_waiting(&M.needs, &first) && pod_card_open(&M, &N.card, M.needs.row[first].id, T0, &r);
+}
+
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).
 // Run kinds 1..5 are pro_canvas.c's private PRO_TEXT / PRO_RECT / PRO_IMAGE / PRO_RECT_AA / PRO_RECT_AA_STROKE; 16..19 are pod_draw.h's. Colours are RGB565
 // (the scene's own) expanded to 8 bits per channel; build.py recovers the original hex from the C(0x...) sources.
@@ -559,6 +576,7 @@ int main(int argc, char **argv)
     int ota_pct = -1;   // ota:<pct> | ota:restart (the update screen, the mockup's 0.1.2 -> 0.1.3); restart is -2
     // rest | rest:nosync | rest:0 | rest:linkdown: the rest screen (#5465, #5553), over the demo (fw, ota, be,
     // web and cur work), the wall at 10:42 UTC on Wed 9 Dec; nosync: before the clock frame; 0: nobody working.
+    // rest:need, rest:need:aside: a Needs you card in its place (rest_need_screen).
     bool rest = false;
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
     if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
@@ -662,6 +680,8 @@ int main(int argc, char **argv)
             notice_bad = !strcmp(suffix, "failed");
             notice_text = notice_bad ? "Update failed \xc2\xb7 trying again later" : "Updated to 0.1.3";
         }
+    } else if (!strncmp(screen, "rest:need", 9)) {
+        if (!rest_need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "rest") || !strncmp(screen, "rest:", 5)) {
         rest = true;
         if (strcmp(screen, "rest:nosync")) pod_model_wall(&M, 1796812920u, 0, 0);

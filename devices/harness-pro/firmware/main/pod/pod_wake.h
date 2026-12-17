@@ -3,9 +3,9 @@
 // (it passes at least once a second), so the one loop is the one timer.
 //
 // The glass goes dark when the computer locks (the daemon's `sleep`) or the button is held, never because nobody
-// touched it (Diego, 2026-12-16). Lit with nothing new for POD_REST_AFTER_MS, it shows the rest screen (the clock). Lit
-// again while the computer stays locked (a touch, the button, an alert), it goes dark after POD_LOCKED_AWAKE_MS with no
-// touch.
+// touched it (Diego, 2026-12-16). Lit with nothing new for POD_REST_AFTER_MS, it shows the rest screen (the clock), or
+// the Needs you card that waits in its place (Diego, 2026-12-17: pod_glue.h's pod_ui_rest_begin). Lit again while the
+// computer stays locked (a touch, the button, an alert), it goes dark after POD_LOCKED_AWAKE_MS with no touch.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
