@@ -8,6 +8,7 @@ import { mkdtemp, rename, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { RECORDED_HERDR } from './recordedHerdr.js'
 
 /** What herdr 0.8.0 wrote on a subscription in the spike, line by line: its folders read /work/hh. */
 export const RECORDED = {
@@ -99,6 +100,13 @@ const parse = (text: string): unknown => {
 const RECORDED_ANSWER = /^\{"id":"r1",/
 
 const refused = (code: string): FakeHerdrAnswer => ({ line: { error: { code, message: code } } })
+/** A line herdr 0.9.5 answered, under the request's id. */
+const recorded = (text: string): FakeHerdrAnswer => {
+  const { id: _id, ...line } = JSON.parse(text) as Record<string, unknown>
+  return { line }
+}
+/** The pane whose visible screen herdr 0.9.5 was recorded reading: the trust dialog's text. */
+const READ_PANE = (JSON.parse(RECORDED_HERDR.paneRead.request) as { params: { pane_id: string } }).params.pane_id
 // herdr answers a line it cannot read under "" (the spike). An unknown method is answered the same here, which the spike
 // did not record: an assumption.
 const INVALID: FakeHerdrAnswer = { line: { id: '', error: { code: 'invalid_request', message: 'invalid request' } } }
@@ -135,6 +143,8 @@ export async function fakeHerdr(): Promise<FakeHerdr> {
         if (!held) return refused('agent_not_found')
         return params.text === '' ? refused('empty_agent_prompt') : { line: { result: { type: 'agent_prompted' } } }
       case 'events.subscribe': return { line: { result: { type: 'subscription_started' } } }
+      // The recorded pane's screen, any other pane not found, as herdr 0.9.5 answered each.
+      case 'pane.read': return recorded(params.pane_id === READ_PANE ? RECORDED_HERDR.paneRead.answer : RECORDED_HERDR.paneReadMissing.answer)
       default: return INVALID
     }
   }

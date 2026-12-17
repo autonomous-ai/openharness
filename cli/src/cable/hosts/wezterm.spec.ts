@@ -3,6 +3,8 @@ import type { Place } from './adapter.js'
 import { MAX_TEXT, type OrcaDeps } from './orca.js'
 import { RECORDED_WEZTERM } from '../../testing/recordedWezterm.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
+import { cutScreen, type DialogFound, SCREEN_BOUNDS } from './screenRead.js'
+import { screenFor } from '../../engines/screens.js'
 import { createWeztermAdapter, createWeztermTabAdapter, FOCUS_CLIENTS_MAX, LISTED_PANES_MAX } from './wezterm.js'
 
 const APP_WEZTERM = '/Applications/WezTerm.app/Contents/MacOS/wezterm'
@@ -373,7 +375,7 @@ describe("WezTerm's tab of an outer place", () => {
 })
 
 /** A runner that runs nothing and answers each call the next of [answers], then exit 1: the focused pane is read from
- *  what `list-clients` printed. */
+ *  what `list-clients` printed, a dialog's pane from what `list` printed and its screen from what `get-text` did. */
 function focusRecorder(answers: Array<{ code: number | null; stdout: string }>, over: Partial<OrcaDeps> = {}) {
   const calls: Call[] = []
   const deps: OrcaDeps = {
@@ -485,5 +487,68 @@ describe("WezTerm's focused pane (docs/plans/2026-11-23-dial-wezterm-kitty-focus
     const { calls, adapter } = focusRecorder([], { onPath: () => null })
     expect(await adapter.focusedPane()).toBeUndefined()
     expect(calls).toEqual([])
+  })
+})
+
+/** An engine process the dialog look found on a terminal WezTerm made (#5624). */
+const found = (pid: number, tty: string): DialogFound => ({ pid, tty, window: pid - 1, makers: [pid - 2] })
+const getText = RECORDED_WEZTERM.getText
+const missingText = RECORDED_WEZTERM.getTextMissing
+
+describe("a startup dialog in WezTerm's pane outside Harness (#5624)", () => {
+  it('dialogPanes reads the list once and names the pane on each tty', async () => {
+    const { calls, adapter } = focusRecorder([listed])
+    const panes = await adapter.dialogPanes([found(10, 'pts/0'), found(20, 'pts/2'), found(30, 'pts/9')])
+    expect(panes).toEqual(new Map<number, unknown>([[10, pane('0')], [20, pane('2')], [30, 'no pane']]))
+    expect(calls).toEqual([list])
+    // macOS names the tty as `ps` does too, `ttys004` for `/dev/ttys004`.
+    const mac = focusRecorder([{ code: 0, stdout: JSON.stringify([{ ...recordedEntries[0]!, pane_id: 4, tty_name: '/dev/ttys004' }]) }],
+      { platform: 'darwin' })
+    expect(await mac.adapter.dialogPanes([found(10, 'ttys004')])).toEqual(new Map([[10, pane('4')]]))
+    // Nothing found: nothing listed.
+    const none = focusRecorder([])
+    expect(await none.adapter.dialogPanes([])).toEqual(new Map())
+    expect(none.calls).toEqual([])
+  })
+
+  it('no wezterm, a list that failed or one out of form: each process found is not read', async () => {
+    const two = [found(10, 'pts/0'), found(20, 'pts/2')]
+    const notRead = new Map([[10, 'not read'], [20, 'not read']])
+    for (const answer of [{ code: 1, stdout: '' }, { code: null, stdout: '' }, { code: 0, stdout: 'not json' },
+      { code: 0, stdout: JSON.stringify([{ ...recordedEntries[0]!, pane_id: '0' }]) }]) {
+      const { calls, adapter } = focusRecorder([answer])
+      expect(await adapter.dialogPanes(two), JSON.stringify(answer)).toEqual(notRead)
+      expect(calls).toEqual([list])
+    }
+    const none = focusRecorder([], { onPath: () => null })
+    expect(await none.adapter.dialogPanes(two)).toEqual(notRead)
+    expect(none.calls).toEqual([])
+  })
+
+  it('readScreen gets the visible screen with its escapes', async () => {
+    const { calls, adapter } = focusRecorder([{ code: getText.exitCode, stdout: getText.stdout }])
+    const text = await adapter.readScreen!(pane(String(getText.argv[5])), SCREEN_BOUNDS)
+    expect(calls).toEqual([{ file: FAKE_PATH_WEZTERM, args: getText.argv.slice(1), timeoutMs: 2_000 }])
+    expect(getText.argv.slice(1)).toEqual(['cli', '--no-auto-start', 'get-text', '--pane-id', getText.argv[5], '--escapes'])
+    // WezTerm ends each row in \r\n and writes each colour reset after an `ESC ( B` (the recording): read as printed, the
+    // charset escape stays in front of the question's words and Claude Code's reader finds no dialog. The screen comes in
+    // the form a tmux capture has, rows ending in \n and SGR alone.
+    expect(screenFor('claude').inspect(getText.stdout).dialog).toBeNull()
+    expect(text).toBe(cutScreen(getText.stdout.replaceAll('\u001b(B', '').replaceAll('\r\n', '\n'), SCREEN_BOUNDS))
+    expect(screenFor('claude').inspect(text!).dialog).toBe('trust')
+  })
+
+  it('a pane no pane has, a failed run or one past its time reads null', async () => {
+    const { calls, adapter } = focusRecorder([{ code: missingText.exitCode, stdout: missingText.stdout }, { code: null, stdout: '' }])
+    expect(missingText.exitCode).not.toBe(0)
+    expect(await adapter.readScreen!(pane('99'), SCREEN_BOUNDS)).toBeNull()
+    expect(await adapter.readScreen!(pane('1'), SCREEN_BOUNDS)).toBeNull()
+    expect(calls.map(({ args }) => args)).toEqual([missingText.argv.slice(1), ['cli', '--no-auto-start', 'get-text', '--pane-id', '1', '--escapes']])
+    // A pane out of form, a held one among them, is never asked; with no wezterm nothing runs.
+    for (const id of ['held:1', '1; rm -rf /', '--help', '']) expect(await adapter.readScreen!(pane(id), SCREEN_BOUNDS), id).toBeNull()
+    expect(calls).toHaveLength(2)
+    const none = focusRecorder([], { onPath: () => null })
+    expect(await none.adapter.readScreen!(pane('1'), SCREEN_BOUNDS)).toBeNull()
+    expect(none.calls).toEqual([])
   })
 })

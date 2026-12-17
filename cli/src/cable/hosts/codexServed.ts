@@ -58,7 +58,8 @@ export interface ServedAsk { pid: number; cwd?: string }
  *  that TUI's tab and process. Several TUIs all in one app give that app alone, and their processes beside it: the app
  *  is certain only while every one of them runs (observed.ts tick). A TUI in tmux or herdr gives the app holding the
  *  multiplexer's client, that multiplexer and the TUI's pane in it, and the TUI beside them; `nest` and `pane` come only
- *  with a client. */
+ *  with a client. With no app known, the TUIs found are beside no client: one of them is its client, which the dialog
+ *  look never reads (#5624). */
 export interface Served { client?: Outer; clients?: readonly ServedClient[]; nest?: Nest; pane?: Pane }
 
 /** A TUI that may be a session's client, with its start as the table read it (RunningProcess.generation), so a later
@@ -140,7 +141,9 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
       const tui = found.length === 1 ? found[0]!.pid : undefined
       const place = tui === undefined ? undefined : nestedAt.get(tui)
       // The multiplexer's client is the tab, and the TUI is beside it: either gone, so is the place (observed.ts tick).
-      return place ? { ...place, clients: [servedClient(tui!)] } : {}
+      if (place) return { ...place, clients: [servedClient(tui!)] }
+      // No place, and the TUIs found beside, as one of them is its client: the dialog look reads none of them (#5624).
+      return found.length ? { clients: found.map(({ pid }) => servedClient(pid)) } : {}
     }
     // Several TUIs in one app: that app holds whichever is the client, but which one it is stays unknown, so neither a
     // tab nor a process is given and a tap only brings the app forward (Ken's VM, 2026-11-27, #4663 step 10).

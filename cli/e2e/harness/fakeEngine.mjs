@@ -690,8 +690,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // else the home folder (2.1.290: `join(CLAUDE_CONFIG_DIR || homedir(), '.claude.json')`), read past a leading BOM as
   // its settings are and saved whole, without one; Codex's
   // `[projects."<folder>"] trust_level = "trusted"` in its CODEX_HOME's config.toml (0.160:
-  // onboarding/directory_trust.rs, whatever the permission flags). Enter or 1 trusts and saves it as they
-  // do; Esc, 2 or ctrl+c quits. Off unless a test asks: the real ones also skip folders this models
+  // onboarding/directory_trust.rs, whatever the permission flags). Codex: Enter or 1 trusts and saves it as it
+  // does; Esc, 2 or ctrl+c quits. Claude Code draws its dialog as recorded (src/lib/__fixtures__/takeoverScreens.ts
+  // CLAUDE_TRUST_PROMPT, 2.1.289), which its screen reader names: `No, exit` first and highlighted, so Enter quits,
+  // and Down then Enter trusts; Esc or ctrl+c quits. The fake's own numbered rows were read as no dialog (#5624).
+  // Off unless a test asks: the real ones also skip folders this models
   // nothing of (Codex a folder outside any project, Claude Code a sandbox), and the daemon answers the
   // question only for folders it made empty (lib/claudeTrust.ts).
   if (config.trustPrompt) {
@@ -710,14 +713,30 @@ export async function run(engine, config = {}, { native = false } = {}) {
       } catch { return false }
     })()
     if (!trusted) {
+      // Claude Code's highlighted row: `No, exit` until Down moves it.
+      let yes = false
+      const claudeRow = (label, on) => on ? ` \x1b[38;5;153m❯\x1b[39m \x1b[38;5;153m${label}\x1b[39m` : `   ${label}`
+      const claudeDialog = () => ['\x1b[H\x1b[2J' + `\x1b[38;5;220m${'─'.repeat(100)}\x1b[39m`,
+        ' \x1b[1m\x1b[38;5;220mAccessing workspace:\x1b[0m', '', ` \x1b[1m${cwd}\x1b[0m`, '',
+        ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open',
+        ' source project, or work from your team). If not, take a moment to review what’s in this folder first.', '',
+        ' Claude Code’ll be able to read, edit, and execute files here.', '', ' \x1b[2mSecurity guide\x1b[0m', '',
+        claudeRow('No, exit', !yes), claudeRow('Yes, I trust this folder', yes), '',
+        ' \x1b[2m\x1b[3mEnter to confirm · Esc to cancel\x1b[0m', ''].join('\r\n')
       process.stdout.write(engine === 'claude'
-        ? `\r\n Accessing workspace:\r\n\r\n ${cwd}\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n`
-          + ' \x1b[36m❯ 1. Yes, I trust this folder\x1b[39m\r\n   2. No, exit\r\n\r\n Enter to confirm · Esc to cancel\r\n'
+        ? claudeDialog()
         : `\r\n> You are in ${cwd}\r\n\r\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.\r\n\r\n`
           + '\x1b[36m› 1. Trust and continue\x1b[39m\r\n  2. Quit\r\n\r\n  enter\x1b[2m continue · \x1b[0mesc\x1b[2m quit\x1b[0m\r\n')
       const trust = await new Promise((resolve) => {
         const keys = (chunk) => {
-          for (const token of String(chunk).match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1b|[\s\S]/g) ?? []) {
+          for (const token of String(chunk).match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]/g) ?? []) {
+            if (engine === 'claude') {
+              // Down or Up, in either cursor-key mode, moves the highlight to its other row.
+              if (/^\x1b[[O][AB]$/.test(token)) { yes = token.endsWith('B'); process.stdout.write(claudeDialog()); continue }
+              if (token === '\r' || token === '\n') { process.stdin.off('data', keys); resolve(yes); return }
+              if (token === '\x1b' || token === '\x03') { process.stdin.off('data', keys); resolve(false); return }
+              continue
+            }
             if (token === '\r' || token === '\n' || token === '1') { process.stdin.off('data', keys); resolve(true); return }
             if (token === '\x1b' || token === '2' || token === '\x03') { process.stdin.off('data', keys); resolve(false); return }
           }
