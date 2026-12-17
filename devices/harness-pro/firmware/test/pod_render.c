@@ -18,7 +18,8 @@
 //   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
 //   scene (rest work ask relax listen send work_alt) in season as the Agent room draws it: the snow and the pet at 2x on black in the
 //   room's square, at the step's time. `pod_render --pet-screens` lists every such screen.
-//   mock:<before|a|b|c>:<room|working|recap>[...]: the #5643 mockup's scenes, only in a -DPH_MOCKUP build (pod_render.py's; see below).
+//   mock:<before|tray|orbs|fan>:<room|working|recap>[...]: the #5643 mockup's scenes, only in a -DPH_MOCKUP build (pod_render.py's; see below).
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -552,27 +553,36 @@ static void overlay(bool banner, bool toast, uint32_t now)
 }
 
 #ifdef PH_MOCKUP
-// ---- Mockup #5643 (a scratch branch, never merged): the leader's two asks, Status and Needs me ----------------------------------
-// mock:<before|a|b|c>:<room|working|recap>[:open][:need][:long]. The demo's "site" becomes Diego-lead (Claude): idle with no recap
-// (room), a short turn (working) or done with a recap (recap). The asks are drawn over pod_render's frame with the firmware's own
-// pieces only: the Needs you card's pill (ph_pill) in its Clarify paint, the room's thought paint, Home's Tabs | Apps paint and
-// cell, the band's chevron (ph_chevron), the Pets faces. :need adds the Needs you rows (the band), :long a long name, a two-row
-// activity and a recap past 8 rows; c:<screen>:open is the Ask pill opened.
-//   a  Two pills in the foot (the swipe-up zone, y >= POD_BOTTOM_Y 620): Dismiss's size and paint, 56 tall, ph_sb_26.
-//   b  Two small chips under what the screen ends with (the pet, the status line, the recap's name): Home's status pill
-//      geometry (46 tall, ph_sb_22, 18 px padding) in the thought bubble's paint, the room's own.
-//   c  One Ask pill in the foot (Home's Tabs | Apps pill: 46 tall, its edge and ground, ph_sb_22) with the band's chevron turned up;
-//      open: the pet stays, the bubble's place holds the two asks as the card menu's choices (#5326), the Ask pill holds
-//      its Tabs cell's fill and the chevron turns down.
+// ---- Mockup #5643, round 2 (a scratch branch, never merged): the leader's two asks, Status and Needs me, icon-first -----------
+// mock:<idea>:<room|working|recap>[:<state>][:need][:long], idea before | tray | orbs | fan. The demo's "site" becomes Diego-lead
+// (Claude): idle with no recap (room), a short turn (working) or done with a recap (recap). The asks are drawn over pod_render's
+// frame with the Pro's own runs: images over a coverage map (test/mock_art.py bakes them as the app icons and engine logos are
+// baked; ph_talk.c's spark() fills one coverage with any ink), pod_veil for the dimmed room, ht_pro_rect_aa for the tray, pod_grad_aa
+// for a disc (a pressed one wears the engine's cover gradient, Home's card), pod_arc for the ripple, ph_thought_dots, Pets faces.
+//   tray  a smoked tray risen from the foot over the dimmed room: two 132 px discs with a halo in the engine's colour.
+//         The rest state is today's screen. :open the tray; :press Status under the finger (its label shown).
+//   orbs  two 88 px orbs resting in the room's lower corners, lit from inside in the engine's colours, their halo breathing.
+//         :press Status pressed.
+//   fan   holding the pet: the room dims, the pet stays lit and the two asks fan out above its head on the thought bubble's dots.
+//         The rest state is today's screen. :open the fan; :press the finger slid onto Status (its label shown).
+//   :tap<ms>  the tap moment, <ms> after the finger lands (0 the rest); :sent  the Pro's sent state, Talk's SEND scene.
+// :need adds the Needs you rows (the band), :long a long name, a two-row activity and a recap past 8 rows.
+#include "mock_art.inc"
+#include "pod/pod_draw.h"
+#include "pod/pod_pet.h"
+ph_mock_t ph_mock;
+
 static const char *const MOCK_LABEL[2] = {"Status", "Needs me"};
-static const ph_button_t MOCK_THOUGHT = {0x6A625B, 0x2C2826, 0xEFE7DE, 2};   // ph_bubble.c's THOUGHT edge, fill and ink
-static const ph_button_t MOCK_ASK = {PH_BORDER, PH_GROUND, PH_INK, 2};         // ph_overview.c home_pill's edge and ground
-enum { MOCK_LIFT = 28,                                                    // the working room's pet and status line rise this much
-       A_Y = 640, A_H = 56, A_PAD = 36, A_GAP = 16, A_FOOT = 96,          // a: the pills' row; the recap centres above 720 - A_FOOT
-       B_H = 46, B_PAD = 18, B_GAP = 12, B_DROP_ROOM = 24, B_DROP_LINE = 30, B_DROP_NAME = 26, B_NAME_DY = 26,
-       C_Y = 640, C_H = 46, C_PAD = 26, C_CHEV_GAP = 8, C_CHEV_W = 16, C_CHEV_H = 10, C_FOOT = 80,
-       C_CHOICE_X = 40, C_CHOICE_W = 640, C_CHOICE_H = 80, C_CHOICE_STEP = 92, C_CHOICE_Y = 100,
-       STATUS_CY = 636 };                                                 // ph_agent.c's status line
+static const int MOCK_GLYPH[3][2] = {{MA_STATUS_56, MA_HAND_56}, {MA_STATUS_44, MA_HAND_44}, {MA_STATUS_50, MA_HAND_50}};   // tray, orbs, fan
+// Warm greys RGB565 holds exactly (a grey between its steps turns olive on the glass): a disc's rim and glass, the tray, the orb's glass.
+enum { MOCK_RIM_TOP = 0x524D4A, MOCK_RIM_BOTTOM = 0x211C18, MOCK_GLASS_TOP = 0x292421, MOCK_GLASS_BOTTOM = 0x181410,
+       MOCK_TRAY = 0x211C18, MOCK_ORB_GLASS = 0x100C08,
+       DIM_K = 165, DIM_PCT = 35,                                           // the room behind an open tray or fan: 35 % of itself
+       TRAY_Y = 448, TRAY_R = 44, TRAY_DISC = 132, TRAY_CY = 572, TRAY_DX = 124, TRAY_LABEL_CY = 676,
+       ORB_D = 88, ORB_X = 100, ORB_CY = 620, BREATH_MS = 2400,              // the asking dot pulses over 1200 ms; the orbs breathe at half its pace
+       FAN_DISC = 116, FAN_R = 270, FAN_DEG = 34,
+       RECAP_FOOT = 140,                                                    // the recap's group centres over the glass less this, clear of the orbs
+       TAP_PRESS_MS = 90, TAP_MS = 240 };                                   // the response: in by 90 ms; the ripple runs 240
 static const char MOCK_RECAP[] =
     "Four tasks are open in this tab. #5631 merged this morning, #5625 is in review with Builder07, and the #5643 mockup is "
     "with Builder14. Nothing waits on you.";
@@ -580,17 +590,20 @@ static const char MOCK_RECAP_LONG[] =
     "Six tasks are open in this tab. #5631 merged this morning after its second review. #5625 is in review with Builder07, "
     "who asked for one more test on Windows. The #5643 mockup is with Builder14 and should reach you before lunch. #5640 and "
     "#5641 wait on the backend deploy, which is green. Nothing waits on you right now, and the release can go tonight.";
-static char s_mock, s_mock_screen;   // the option ('n' for before, 'a', 'b', 'c'; 0 not a mock scene) and the screen ('r', 'w', 'c')
-static bool s_mock_open;
+static char s_mock, s_mock_screen;   // the idea ('n' before, 't' tray, 'o' orbs, 'f' fan; 0 not a mock scene) and the screen ('r', 'w', 'c')
+static char s_mock_state;            // 0 rest, 'o' open, 'p' press, 'k' the tap moment (s_mock_tap ms in), 's' sent
+static int s_mock_tap;
 
 static bool mock_setup(const char *screen)
 {
-    char opt[8], what[12];
-    if (sscanf(screen, "mock:%7[a-z]:%11[a-z]", opt, what) != 2) return false;
-    s_mock = !strcmp(opt, "before") ? 'n' : !strcmp(opt, "a") ? 'a' : !strcmp(opt, "b") ? 'b' : !strcmp(opt, "c") ? 'c' : 0;
+    char idea[8], what[12];
+    if (sscanf(screen, "mock:%7[a-z]:%11[a-z]", idea, what) != 2) return false;
+    s_mock = !strcmp(idea, "before") ? 'n' : !strcmp(idea, "tray") ? 't' : !strcmp(idea, "orbs") ? 'o' : !strcmp(idea, "fan") ? 'f' : 0;
     s_mock_screen = !strcmp(what, "room") ? 'r' : !strcmp(what, "working") ? 'w' : !strcmp(what, "recap") ? 'c' : 0;
-    s_mock_open = strstr(screen, ":open") != NULL;
-    if (!s_mock || !s_mock_screen || (s_mock_open && s_mock != 'c')) return false;
+    const char *tap = strstr(screen, ":tap");
+    s_mock_state = strstr(screen, ":open") ? 'o' : strstr(screen, ":press") ? 'p' : tap ? 'k' : strstr(screen, ":sent") ? 's' : 0;
+    s_mock_tap = tap ? atoi(tap + 4) : 0;
+    if (!s_mock || !s_mock_screen || (s_mock == 'n' && s_mock_state)) return false;
     const bool lg = strstr(screen, ":long") != NULL;
     pod_agent_t *a = (pod_agent_t *)pod_model_find(&M, "site");
     snprintf(a->name, sizeof a->name, "%s", lg ? "Diego-lead-marketing-site-redesign-with-a-long-name" : "Diego-lead");
@@ -607,80 +620,237 @@ static bool mock_setup(const char *screen)
     if (!open_agent("site")) return false;
     const pod_view_t want = s_mock_screen == 'c' ? POD_V_RECAP : POD_V_AGENT;
     if (N.stack[N.depth - 1].view != want) pod_nav_act(&N, &M, POD_A_RECAP, 0, T0);
-    memset(&ph_mock, 0, sizeof ph_mock);
-    if (s_mock != 'n' && s_mock_screen == 'w') ph_mock.lift = MOCK_LIFT;
-    if (s_mock_screen == 'c') {
-        ph_mock.foot = s_mock == 'a' ? A_FOOT : s_mock == 'c' ? C_FOOT : 0;
-        ph_mock.name_dy = s_mock == 'b' ? B_NAME_DY : 0;
-    }
+    ph_mock.foot = s_mock == 'o' && s_mock_screen == 'c' ? RECAP_FOOT : 0;
     return true;
 }
 
-// Pills side by side from x, each its label's width plus pad on either side (equal: the widest label's); returns the row's width.
-static int mock_row(int x, int y, int h, int pad, int gap, bool equal, const ph_button_t *paint, const ht_pro_font_t *face, bool draw)
+// A coverage map from mock_art.inc filled with one colour, centred on (cx, cy), at opacity (255 whole, 0 nothing). Each image keeps its
+// own pixels until the frame is rasterised, as the scene points at them.
+enum { MOCK_POOL = 40, MOCK_POOL_PX = 232 * 232 };
+static uint16_t s_pool[MOCK_POOL][MOCK_POOL_PX];
+static int s_pool_n;
+static void mock_img(int cx, int cy, int art, unsigned rgb, unsigned opacity)
 {
-    int tw[2], wmax = 0;
-    for (int k = 0; k < 2; k++) {
-        tw[k] = ht_pro_width(face, MOCK_LABEL[k]);
-        if (tw[k] > wmax) wmax = tw[k];
-    }
-    int at = x;
-    for (int k = 0; k < 2; k++) {
-        const int w = (equal ? wmax : tw[k]) + 2 * pad;
-        if (draw) ph_pill(&S, at, y, w, h, paint, face, MOCK_LABEL[k], true);
-        at += w + (k ? 0 : gap);
-    }
-    return at - x;
+    const int w = MOCK_ART[art].w, h = MOCK_ART[art].h;
+    if (!opacity || s_pool_n >= MOCK_POOL || w * h > MOCK_POOL_PX) return;
+    uint16_t *px = s_pool[s_pool_n++];
+    const uint16_t ink = ht_rgb(rgb);
+    for (int i = 0; i < w * h; i++) px[i] = ink;
+    const ht_pro_bitmap_t b = {px, MOCK_ART[art].a, (uint16_t)w, (uint16_t)h, (uint32_t)s_pool_n, NULL};
+    if (opacity >= 255) ht_pro_image(&S, cx - w / 2, cy - h / 2, &b);
+    else ht_pro_image_faded(&S, cx - w / 2, cy - h / 2, &b, opacity);
+}
+static void mock_img_at(int x, int y, int art, unsigned rgb, unsigned opacity)
+{
+    mock_img(x + MOCK_ART[art].w / 2, y + MOCK_ART[art].h / 2, art, rgb, opacity);
+}
+static int mock_tri(uint32_t t, uint32_t period)   // 0..100, ph_overview.c's
+{
+    uint32_t p = t % period, half = period / 2;
+    return (int)((p < half ? p : period - p) * 100 / half);
+}
+static unsigned mock_mix(unsigned a, unsigned b, unsigned k)   // k of 255 of a over b, per channel (0xRRGGBB)
+{
+    unsigned out = 0;
+    for (int sh = 0; sh <= 16; sh += 8)
+        out |= ((((a >> sh) & 255) * k + ((b >> sh) & 255) * (255 - k) + 127) / 255) << sh;
+    return out;
+}
+// 0..100 of the tap's response at `ms`: up by TAP_PRESS_MS, then held until the send.
+static int mock_response(int ms)
+{
+    if (ms <= 0) return 0;
+    if (ms < TAP_PRESS_MS) return ms * 100 / TAP_PRESS_MS;
+    return 100;
 }
 
-// c's Ask pill: Tabs | Apps' paint, "Ask" and the band's chevron (up while closed); open, its inside holds the Tabs cell's fill.
-static void mock_ask(bool open)
+// A disc (the tray's and the fan's), d across (the press changes it): a bevelled rim (lighter on top) round dark glass, the glyph in
+// ink; pressed, the engine's cover gradient (Home's card) and the glyph white. Dithered as Home's cards are, so they do not band.
+static void mock_disc(int cx, int cy, int d, int glyph, bool pressed, unsigned c1, unsigned c2)
 {
-    const int tw = ht_pro_width(&ph_sb_22, "Ask"), w = 2 * C_PAD + tw + C_CHEV_GAP + C_CHEV_W, x = (POD_W - w) / 2;
-    ph_pill(&S, x, C_Y, w, C_H, &MOCK_ASK, &ph_sb_22, "", true);
-    if (open) ht_pro_rect_aa(&S, x + 4, C_Y + 4, w - 8, C_H - 8, C_H / 2 - 4, ht_rgb(PH_TRACK));
-    ph_text(&S, x + C_PAD, C_Y + C_H / 2, tw + 2, &ph_sb_22, PH_INK, "Ask");
-    ph_chevron(&S, x + C_PAD + tw + C_CHEV_GAP, C_Y + C_H / 2 - C_CHEV_H / 2, ht_rgb(PH_INK), !open);
+    const int r = d / 2;
+    if (pressed) {
+        pod_grad_aa_dither(&S, cx - r, cy - r, d, d, r, ht_rgb(ph_mix(0xFFFFFF, c1, 18)), ht_rgb(c2));
+        pod_grad_aa_dither(&S, cx - r + 2, cy - r + 2, d - 4, d - 4, r - 2, ht_rgb(c1), ht_rgb(c2));
+    } else {
+        pod_grad_aa_dither(&S, cx - r, cy - r, d, d, r, ht_rgb(MOCK_RIM_TOP), ht_rgb(MOCK_RIM_BOTTOM));
+        pod_grad_aa_dither(&S, cx - r + 2, cy - r + 2, d - 4, d - 4, r - 2, ht_rgb(MOCK_GLASS_TOP), ht_rgb(MOCK_GLASS_BOTTOM));
+    }
+    mock_img(cx, cy, glyph, pressed ? 0xFFFFFF : PH_INK, 255);
+}
+static void mock_label(int cx, int cy, const char *t)
+{
+    const int w = ht_pro_width(&ph_sb_22, t);
+    ph_text(&S, cx - w / 2, cy, w + 2, &ph_sb_22, PH_INK, t);
 }
 
-// c opened: the room's ground, name and pet in its screen's scene where the closed screen has it (and the working turn's status
-// line, as ph_room words it); the two asks where the bubble was; the Ask pill open.
-static void mock_open(uint32_t now)
+// The room dimmed where it has something: one veil over the union of the runs drawn from `first` on, its bottom at most y_end. The
+// ground around them is black already; a veil over the whole glass cost a tray's open frame 1356 host us against 90 for the room.
+static void mock_dim(int first, int y_end)
+{
+    int x0 = POD_W, y0 = y_end, x1 = 0, y1 = 0;
+    for (int i = first; i < S.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&S.runs[i]);
+        if (b.w <= 0 || b.h <= 0) continue;
+        if (b.x < x0) x0 = b.x;
+        if (b.y < y0) y0 = b.y;
+        if (b.x + b.w > x1) x1 = b.x + b.w;
+        if (b.y + b.h > y1) y1 = b.y + b.h;
+    }
+    x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0, x1 = x1 > POD_W ? POD_W : x1, y1 = y1 > y_end ? y_end : y1;
+    if (x1 > x0 && y1 > y0) pod_veil(&S, x0, y0, x1 - x0, y1 - y0, x1, true, 0, 1, 0, 0, 0, DIM_K);
+}
+
+// The tray: the room dimmed where it has something, then a solid warm near-black panel (anti-aliased top corners, its bottom ones past
+// the glass) with a hairline of light along its top edge and corners, and the two discs with their halos; `press` the disc under the
+// finger (-1 none), `k` 0..100 of its response. There is no blur: at 93 % a veil of the tray's colour read as this solid panel.
+static void mock_tray(int press, int k, unsigned c1, unsigned c2)
+{
+    mock_dim(0, TRAY_Y + TRAY_R);   // the room above the tray and beside its corners
+    ht_pro_rect_aa(&S, 0, TRAY_Y, POD_W, POD_W - TRAY_Y + TRAY_R, TRAY_R, ht_rgb(MOCK_TRAY));
+    ht_pro_rect(&S, TRAY_R, TRAY_Y, POD_W - 2 * TRAY_R, 1, 0, ht_rgb(mock_mix(0xFFFFFF, MOCK_TRAY, 46)));
+    ht_pro_rect(&S, TRAY_R, TRAY_Y + 1, POD_W - 2 * TRAY_R, 1, 0, ht_rgb(mock_mix(0xFFFFFF, MOCK_TRAY, 18)));
+    mock_img_at(0, TRAY_Y, MA_RIM_L, 0xFFFFFF, 40);
+    mock_img_at(POD_W - TRAY_R, TRAY_Y, MA_RIM_R, 0xFFFFFF, 40);
+    for (int i = 0; i < 2; i++) {
+        const int cx = POD_W / 2 + (i ? TRAY_DX : -TRAY_DX), on = press == i ? k : 0;
+        mock_img(cx, TRAY_CY, MA_GLOW_TRAY, c1, (unsigned)(70 + on * 150 / 100));
+        mock_disc(cx, TRAY_CY, TRAY_DISC - on * 10 / 100, MOCK_GLYPH[0][i], on > 0, c1, c2);
+        if (on) mock_label(cx, TRAY_LABEL_CY, MOCK_LABEL[i]);
+    }
+}
+
+// An orb's body, composed once per orb and press (ph_talk.c's spark() fills its art once the same way): the dark glass lit from inside
+// in the engine's deep colour and its bright one (brighter pressed), light caught at its foot, a cool edge and a highlight on top,
+// the glyph in ink (white pressed), flattened into one image whose alpha is the glass's edge. An orb is then two runs, its halo and
+// this, and a breath re-rasters only those.
+static const ht_pro_bitmap_t *mock_orb_body(int i, bool pressed, unsigned c1, unsigned c2)
+{
+    static uint16_t px[4][ORB_D * ORB_D];
+    static ht_pro_bitmap_t bm[4];
+    const int slot = i * 2 + pressed, glyph = MOCK_GLYPH[1][i], g = MOCK_ART[glyph].w, off = (ORB_D - g) / 2;
+    if (bm[slot].pixels) return &bm[slot];
+    const struct { int art; unsigned rgb, op; } layer[] = {
+        {MA_ORB_DEEP, c2, 255}, {MA_ORB_CORE, c1, pressed ? 255 : 160}, {MA_ORB_RIM, mock_mix(0xFFFFFF, c1, 89), 220},
+        {MA_ORB_TOP, 0x9A908A, 120}, {MA_ORB_SPEC, 0xFFFFFF, 52}};
+    for (int y = 0; y < ORB_D; y++)
+        for (int x = 0; x < ORB_D; x++) {
+            unsigned rgb = MOCK_ORB_GLASS;
+            for (unsigned l = 0; l < sizeof layer / sizeof layer[0]; l++)
+                rgb = mock_mix(layer[l].rgb, rgb, MOCK_ART[layer[l].art].a[y * ORB_D + x] * layer[l].op / 255);
+            if (x >= off && x < off + g && y >= off && y < off + g)
+                rgb = mock_mix(pressed ? 0xFFFFFF : PH_INK, rgb, MOCK_ART[glyph].a[(y - off) * g + x - off]);
+            px[slot][y * ORB_D + x] = ht_rgb(rgb);
+        }
+    bm[slot] = (ht_pro_bitmap_t){px[slot], MOCK_ART[MA_ORB_DISC].a, ORB_D, ORB_D, 200u + (unsigned)slot, NULL};
+    return &bm[slot];
+}
+
+// Orb i at (cx, cy): its halo, breathing with `breath` 0..100, and its body. `k` 0..100 of a tap's response: the halo goes full, the
+// body takes its pressed look, the label shows above it, and a ring ripples out from its edge.
+static void mock_orb(int i, int cx, int cy, unsigned c1, unsigned c2, int breath, int k, int ripple_ms)
+{
+    mock_img(cx, cy, MA_GLOW_ORB, c1, (unsigned)(k ? 150 + k * 105 / 100 : 60 + breath * 70 / 100));
+    ht_pro_image(&S, cx - ORB_D / 2, cy - ORB_D / 2, mock_orb_body(i, k > 0, c1, c2));
+    if (k) mock_label(cx, cy - ORB_D / 2 - 34, MOCK_LABEL[i]);   // above it: a finger comes from below
+    if (ripple_ms > 0 && ripple_ms < TAP_MS) {   // the ring leaves the edge, grows 44 px and fades into the black
+        const int r16 = (ORB_D / 2 + 6) * 16 + ripple_ms * 44 * 16 / TAP_MS, fade = 100 - ripple_ms * 100 / TAP_MS;
+        pod_arc(&S, cx * 16, cy * 16, r16, 3 * 16, 90, 180, ht_rgb(ph_mix(ph_mix(0xFFFFFF, c1, 30), PH_AGENT_BG, (unsigned)fade)));
+    }
+}
+
+// Where the frame's pet stands: (cx, head) its top's middle and (cx, cy) its middle; the room's own numbers (ph_agent.c), the recap's from
+// its bubble (ph_recap.c: x 60, 600 wide; the who row 18 px under it, the 150 px pet 10 px above the row).
+typedef struct { int cx, cy, head, x, y, side; bool small; } mock_pet_t;
+static mock_pet_t mock_pet(const pod_agent_t *a)
+{
+    if (s_mock_screen == 'c') {
+        for (int i = 0; i < S.count; i++)
+            if (S.runs[i].x == 60 && S.runs[i].w == 600) {
+                const int y = S.runs[i].y + S.runs[i].pro_height + 18 - 10;
+                return (mock_pet_t){16 + 75, y + 75, y + 30, 16, y, 150, true};
+            }
+    }
+    const int cx = s_mock_screen == 'w' ? 380 : 360, foot = 566;
+    const pod_scene_t scene = s_mock_screen == 'w' ? ph_work_scene(a) : POD_SCENE_REST;
+    const int h = pod_pet_ink_h(a->engine, scene, 260, 16);
+    return (mock_pet_t){cx, foot - h / 2, foot - h, 0, 0, 0, false};
+}
+
+// The fan: the two asks take the thought bubble's place on an arc above the pet's head, each trailing the bubble's two dots back
+// to it; the room dims and the pet is drawn again over it, lit. The room and the working room are drawn again without their bubble,
+// their name and status line (as ph_room words it) in dimmed colours and the band veiled; the recap keeps its text, dimmed, and its small pet's two asks sit
+// beside it in the who row, in the name's place. `press` the disc under the finger: it grows, wears the engine's gradient and shows its label.
+static void mock_fan(int press, int k, unsigned c1, unsigned c2, uint32_t now)
 {
     const pod_agent_t *a = pod_model_find(&M, "site");
-    ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
-    F.hit_count = 0;
-    ph_room_chrome(&F, &N, &M, a);
-    const pod_scene_t scene = s_mock_screen == 'w' ? ph_work_scene(a) : s_mock_screen == 'c' ? POD_SCENE_RELAX : POD_SCENE_REST;
-    ph_room_pet(&S, &M, a, scene, 360, 566 - ph_mock.lift, now, 0);
-    if (s_mock_screen == 'w') {
-        char t[12], line[POD_VERB_BYTES + 24];
-        pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now));
-        snprintf(line, sizeof line, "%s\xe2\x80\xa6 %s", a->verb, t);
-        const int w = ht_pro_width(&ph_sb_34, line);
-        ph_text(&S, (POD_W - w) / 2, STATUS_CY - ph_mock.lift, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
+    const mock_pet_t p = mock_pet(a);
+    if (!p.small) {   // drawn again in their dimmed colours: no veil
+        ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
+        F.hit_count = 0;
+        const bool band = ph_band_count(&N, &M, NULL) > 0;
+        char name[HT_TEXT_BYTES];
+        ph_fit(name, sizeof name, a->name, &ph_sb_26, 640);   // ph_title's cut
+        int w = ht_pro_width(&ph_sb_26, name);
+        ph_text(&S, (POD_W - w) / 2, band ? PH_NAME_CY_BAND : PH_NAME_CY, w + 2, &ph_sb_26, ph_mix(PH_ROOM_INK, PH_AGENT_BG, DIM_PCT), name);
+        if (s_mock_screen == 'w') {
+            char t[12], line[POD_VERB_BYTES + 24];
+            pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now));
+            snprintf(line, sizeof line, "%s\xe2\x80\xa6 %s", a->verb, t);
+            w = ht_pro_width(&ph_sb_34, line);
+            ph_text(&S, (POD_W - w) / 2, 636, w + 2, &ph_sb_34, ph_mix(PH_ROOM_GREEN, PH_AGENT_BG, DIM_PCT), line);   // ph_agent.c STATUS_CY
+        }
+        if (band) {
+            const int first = S.count;
+            ph_band(&F, &N, &M);
+            mock_dim(first, PH_BAND_H);
+        }
+    } else {
+        ht_pro_rect(&S, 160, p.y, POD_W - 160, p.side, 0, ht_rgb(PH_AGENT_BG));   // the asks take the name's place (ph_recap.c NAME_X)
+        mock_dim(0, POD_W);
     }
-    const int y0 = C_CHOICE_Y + (ph_band_count(&N, &M, NULL) > 0 ? PH_NAME_CY_BAND - PH_NAME_CY : 0);
-    for (int k = 0; k < 2; k++)
-        ph_pill(&S, C_CHOICE_X, y0 + k * C_CHOICE_STEP, C_CHOICE_W, C_CHOICE_H, &PH_BTN_CLARIFY, &ph_sb_26, MOCK_LABEL[k], true);
-    ph_band(&F, &N, &M);
-    mock_ask(true);
+    if (p.small) pod_pet_draw_flat(&S, p.x, p.y, p.side, a->engine, POD_SCENE_RELAX, now, 0, PH_AGENT_BG, 8);
+    else ph_room_pet(&S, &M, a, s_mock_screen == 'w' ? ph_work_scene(a) : POD_SCENE_REST, p.cx, 566, now, 0);
+    for (int i = 0; i < 2; i++) {
+        // Above the room's pet on an arc, FAN_DEG either side of straight up, its dots trailing back to the head; beside the recap's
+        // small pet, in its who row in the name's place (no dots: at that scale they are as big as its head).
+        const double t = (i ? FAN_DEG : -FAN_DEG) * 3.14159265358979 / 180;
+        const int cx = p.small ? p.cx + 150 + i * 150 : p.cx + (int)(FAN_R * sin(t)), cy = p.small ? p.cy - 4 : p.cy - (int)(FAN_R * cos(t));
+        const int on = press == i ? k : 0;
+        if (!p.small) {   // the big dot 30 px off the disc's edge toward the head, the small one 45 % of the way back to it
+            const int hx = p.cx + (int)(50 * sin(t)), hy = p.head - 10, gap = FAN_DISC / 2 + 30;
+            const double len = sqrt((double)(cx - hx) * (cx - hx) + (double)(cy - hy) * (cy - hy));
+            const int bx = cx - (int)((cx - hx) * gap / len), by = cy - (int)((cy - hy) * gap / len);
+            ph_thought_dots(&S, bx, by, hx + (bx - hx) * 45 / 100, hy + (by - hy) * 45 / 100);
+        }
+        mock_img(cx, cy, MA_GLOW_FAN, c1, (unsigned)(80 + on * 150 / 100));
+        mock_disc(cx, cy, FAN_DISC + on * 12 / 100, MOCK_GLYPH[2][i], on > 0, c1, c2);
+        if (on) mock_label(cx, p.small ? cy + FAN_DISC / 2 + 34 : cy - FAN_DISC / 2 - 34, MOCK_LABEL[i]);   // the recap's text is above
+    }
 }
 
-// The option's asks over the frame pod_render drew.
+// The idea's asks over the frame pod_render drew (the sent state replaces it with Talk's sending screen).
 static void mock_draw(uint32_t now)
 {
-    if (s_mock == 'a') {
-        const int w = mock_row(0, 0, A_H, A_PAD, A_GAP, true, &PH_BTN_CLARIFY, &ph_sb_26, false);
-        mock_row((POD_W - w) / 2, A_Y, A_H, A_PAD, A_GAP, true, &PH_BTN_CLARIFY, &ph_sb_26, true);
-    } else if (s_mock == 'b') {
-        const int w = mock_row(0, 0, B_H, B_PAD, B_GAP, false, &MOCK_THOUGHT, &ph_sb_22, false);
-        if (s_mock_screen == 'c') mock_row(ph_mock.ax, ph_mock.ay + B_DROP_NAME, B_H, B_PAD, B_GAP, false, &MOCK_THOUGHT, &ph_sb_22, true);
-        else mock_row((POD_W - w) / 2, ph_mock.ay + (s_mock_screen == 'w' ? B_DROP_LINE : B_DROP_ROOM), B_H, B_PAD, B_GAP, false,
-                      &MOCK_THOUGHT, &ph_sb_22, true);
-    } else if (s_mock == 'c') {
-        if (s_mock_open) mock_open(now);
-        else mock_ask(false);
+    s_pool_n = 0;
+    if (s_mock == 'n') return;
+    const pod_agent_t *a = pod_model_find(&M, "site");
+    unsigned c1, c2;
+    ph_engine_tint(a->engine, &c1, &c2);
+    if (s_mock_state == 's') {   // sent: what a voice reply shows once it leaves, the pet posting it (Talk's SEND scene)
+        ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
+        F.hit_count = 0;
+        ph_talk_scene(&F, a->engine, a->name, true, T0, now);
+        return;
+    }
+    const int tap = s_mock_state == 'k' ? s_mock_tap : -1, k = s_mock_state == 'p' ? 100 : mock_response(tap);
+    const int press = s_mock_state == 'p' || (s_mock_state == 'k' && tap > 0) ? 0 : -1;
+    if (s_mock == 't' && (s_mock_state || tap >= 0)) mock_tray(press, k, c1, c2);
+    else if (s_mock == 'f' && (s_mock_state || tap >= 0)) mock_fan(press, k, c1, c2, now);
+    else if (s_mock == 'o') {
+        const int breath = mock_tri(now, BREATH_MS);
+        for (int i = 0; i < 2; i++)
+            mock_orb(i, i ? POD_W - ORB_X : ORB_X, ORB_CY, c1, c2, breath, press == i ? k : 0, press == i ? tap : -1);
     }
 }
 #endif
@@ -878,6 +1048,9 @@ int main(int argc, char **argv)
             ht_scene_clear(&S, ht_rgb(0xffffffu));
             pod_render(&F, &N, &M, now);
             overlay(banner, toast, now);   // the glue draws it after pod_render: time it too
+#ifdef PH_MOCKUP
+            if (s_mock) mock_draw(now);   // the mockup's asks are part of the frame they cost
+#endif
             clock_gettime(CLOCK_MONOTONIC, &b);
             build += (double)(b.tv_sec - a.tv_sec) * 1e6 + (double)(b.tv_nsec - a.tv_nsec) / 1e3;
             clock_gettime(CLOCK_MONOTONIC, &a);

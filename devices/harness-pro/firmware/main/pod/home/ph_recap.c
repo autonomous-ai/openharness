@@ -213,7 +213,5 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
             name[n] = 0;
         }
     }
-    const int name_cy = pet_y + PET_SIDE / 2 - PH_MOCK_NAME_DY;
-    ph_text(s, NAME_X, name_cy, max_w + 2, &ph_sb_34, PH_ROOM_INK, name);   // the name centred on the pet
-    PH_MOCK_ANCHOR(NAME_X, name_cy);
+    ph_text(s, NAME_X, pet_y + PET_SIDE / 2, max_w + 2, &ph_sb_34, PH_ROOM_INK, name);   // the name centred on the pet
 }
