@@ -9,6 +9,7 @@
  * 4. An agent may have a pane in more than one adapter: the source keeps them all, and each verb uses the first whose
  *    adapter can do it. So `paneOf` answers from its own app's values alone, never from another app's being absent.
  */
+import type { ScreenBounds } from './screenRead.js'
 import type { PaneSwitch, PaneTell, TypeResult } from './types.js'
 
 /** The terminal app holding a multiplexer's client, that client's tab and its process: the place the person sees the
@@ -136,6 +137,10 @@ export interface HostAdapter {
    *  whether it waits on the person, the folder it started in and its transcript path. `false` at once when no key may
    *  go and nothing was read; else a promise, never rejected, settled within the adapter's own deadline. */
   pageKeys?(pane: Pane, agent: PageAgent): false | Promise<boolean>
+  /** The pane's visible screen, cut by `cutScreen` to [bounds], or null when it was not read (no host, a failed run,
+   *  past `bounds.timeoutMs`); never throws. The text is the person's: it never leaves the caller, in a log line, an
+   *  error, a record or a count. */
+  readScreen?(pane: Pane, bounds: ScreenBounds): Promise<string | null>
   /** Scrolls the app's view of the pane's history by whole lines, n < 0 toward older lines. Fire and forget: a line it
    *  could not send is never retried into the program. `page`: this stroke's `pageKeys` said yes, and the lines may
    *  carry those keys too. */
