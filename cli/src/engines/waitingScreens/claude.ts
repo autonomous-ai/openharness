@@ -309,9 +309,17 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:4b74f6bf'],
     outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('ultraplan-cloud-choice')] },
   },
+  // Remote Control's offer when `/send-to-project` finds it off, drawn in this session's pane. Its siblings `confirm:
+  // turning Remote Control on to send`, `choose: the project this session is sent to` and `confirm: the message sent to
+  // the project` (103550169, 103553669, 103553458) are grandfathered with the rest.
+  {
+    id: 'remote-control-send-choice',
+    since: '2.1.351',
+    sources: ['need:1bb8fc0e'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('remote-control-send-choice')] },
+  },
   // The waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
   // open, the baseline's own state, not grandfathered.
-  { id: 'remote-control-send-choice', since: '2.1.351', sources: ['need:1bb8fc0e'], outcome: { open: '#5648' } },
   { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },
   { id: 'remote-hook-confirmation', since: '2.1.351', sources: ['need:51e8d999'], outcome: { open: '#5648' } },
 ]

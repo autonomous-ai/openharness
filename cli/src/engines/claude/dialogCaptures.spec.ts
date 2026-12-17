@@ -425,7 +425,7 @@ const asking = (capture: string) => {
  *  other walked row is a one-session allow or a decline, answered from the dial. */
 const ON_COMPUTER = new Set(['Install it2 now', 'Use tmux instead', 'Looks good — save it', 'Remove them all',
   'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions',
-  'Turn on', 'Turn off computer use in all projects', 'Choose'])
+  'Turn on', 'Turn off computer use in all projects', 'Choose', 'Turn on Remote Control and send'])
 const walked = (...labels: string[]): QuestionRow[] => labels.map((label, index) =>
   ({ number: String(index), label, checked: false, walk: 'down', ...ON_COMPUTER.has(label) ? { onComputer: true } : {} }))
 const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
@@ -764,6 +764,70 @@ describe('computer use\'s on/off choice', () => {
 })
 
 /**
+ * Claude Code 2.1.351's offer to turn Remote Control on (#5648), from source (remote-control-send-choice-2.1.351-from-
+ * source.txt, __fixtures__/README.md): drawn in this session's pane when `/send-to-project` finds Remote Control off.
+ * Its rows are Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor
+ * there; its body is never read, nor needed, as that line may belong to the confirm step after it. `Turn on Remote
+ * Control and send` changes a lasting setting and sends the session out: answered on the computer, only `Not now` from
+ * the dial. Before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ */
+describe('Remote Control\'s send', () => {
+  const NAME = 'remote-control-send-choice-2.1.351-from-source.txt'
+  // Its apostrophe is U+2019, as the binary stores it (102786204).
+  const TITLE = 'Remote Control is off, so this session can\u2019t be sent'
+  const ROWS = walked('Turn on Remote Control and send', 'Not now')
+
+  it('reads the from-source offer as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it without its body line as the same question', () => {
+    const lines = own(NAME).split('\n')
+    const body = lines.findIndex(line => stripVTControlCharacters(line).includes('/send-to-project'))
+    expect(body).toBeGreaterThan(0)
+    expect(stripVTControlCharacters(lines[body + 1]).trim()).toBe('')
+    const capture = lines.filter((_line, index) => index !== body && index !== body + 1).join('\n')
+    expect(stripVTControlCharacters(capture)).not.toContain('/send-to-project')
+    expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its body into the reading', () => {
+    const capture = own(NAME)
+    expect(stripVTControlCharacters(capture)).toContain('/send-to-project needs Remote Control')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/send-to-project|Claude Project|read this session/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  // Not now is Down, then Enter, never a bare Enter, which would turn Remote Control on and send the session.
+  it.each([[1, ['Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[1])).toEqual(keys)
+  })
+
+  // Turning Remote Control on is a lasting setting and sends the session to a project: answered on the computer, and no
+  // path sends a key for it (#5648).
+  it('sends no key for Turn on Remote Control and send, answered on the computer', () => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+  })
+
+  it('reads no question with the cursor on Not now', () => {
+    const moved = cursorOn(own(NAME), 'Turn on Remote Control and send', 'Not now')
+    expect(stripVTControlCharacters(moved)).toContain('  ❯ Not now')
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
  * Claude Code 2.1.351's choice to run ultraplan in the cloud (#5648), from source (ultraplan-cloud-choice-2.1.351-from-
  * source.txt, __fixtures__/README.md): drawn in this session's pane as a prompt runs `/ultraplan`. `/ultraplan` is held
  * back by a server-side gate and no string names its rows, so it is read by its title alone, as Leader01 ruled: its
@@ -863,6 +927,8 @@ describe('a walked screen coloured word by word', () => {
     ['computer-use-toggle-2.1.351-from-source.txt', 'Turn off', 'Turn on computer use?',
       walked('Turn on', 'Turn off computer use in all projects', 'Not now')],
     ['ultraplan-cloud-choice-2.1.351-from-source.txt', '<row>', 'Run ultraplan in the cloud?', walked('Choose')],
+    ['remote-control-send-choice-2.1.351-from-source.txt', 'Not now', 'Remote Control is off, so this session can\u2019t be sent',
+      walked('Turn on Remote Control and send', 'Not now')],
   ]
 
   // Every walked choice keeps a row the dial may send, its decline; only a screen read by a line of its own has every row
@@ -932,7 +998,8 @@ describe('a walked screen\'s rows as a dial answers them', () => {
   const SCREENS = ['teammate-setup-2.1.351-100x30.txt', 'auto-mode-setup-review-2.1.351-100x30.txt',
     'auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'auto-mode-default-offer-2.1.351-100x30.txt',
     'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt',
-    'computer-use-toggle-2.1.351-from-source.txt', 'ultraplan-cloud-choice-2.1.351-from-source.txt']
+    'computer-use-toggle-2.1.351-from-source.txt', 'ultraplan-cloud-choice-2.1.351-from-source.txt',
+    'remote-control-send-choice-2.1.351-from-source.txt']
   const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
 
   /** [option] of the question [asked] answered on [capture], reviewed or plain: what came back and the rows stepped. */
