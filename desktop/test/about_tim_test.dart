@@ -6,11 +6,13 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
+import 'package:harness/shared/theme/app_theme.dart';
 import 'package:harness/shortcuts/app_shortcuts.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
@@ -163,6 +165,83 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  // The box is dark in both themes, so its × has to read on #121212 while the
+  // app is light too: hovered and pressed, not only at rest.
+  testWidgets('the close control reads on the dark box in a light theme', (
+    tester,
+  ) async {
+    final before = AppTheme.brightness.value;
+    AppTheme.brightness.value = Brightness.light;
+    addTearDown(() => AppTheme.brightness.value = before);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness: Brightness.light),
+        home: const Scaffold(body: AboutTimBox(version: '9.8.7')),
+      ),
+    );
+
+    double luminance(Color c) => c.computeLuminance();
+    double contrast(Color a, Color b) {
+      final (hi, lo) = luminance(a) > luminance(b)
+          ? (luminance(a), luminance(b))
+          : (luminance(b), luminance(a));
+      return (hi + .05) / (lo + .05);
+    }
+
+    final close = find.byKey(const ValueKey('about-tim-close'));
+    final buttonFinder = find.descendant(
+      of: close,
+      matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+    );
+    // The wash under the ×, as the button takes it: its own style first,
+    // then its icon-button theme.
+    Color wash(WidgetState state) {
+      final button = tester.widget<ButtonStyleButton>(buttonFinder);
+      final theme = IconButtonTheme.of(tester.element(buttonFinder)).style;
+      return (button.style?.overlayColor ?? theme?.overlayColor)?.resolve({
+            state,
+          }) ??
+          const Color(0x00000000);
+    }
+
+    // The × as drawn.
+    Color ink() => tester
+        .widget<RichText>(
+          find.descendant(of: close, matching: find.byType(RichText)),
+        )
+        .text
+        .style!
+        .color!;
+
+    void readsOnTheBox(WidgetState state) {
+      final ground = Color.alphaBlend(wash(state), AboutTimBox.ground);
+      expect(
+        contrast(ink(), ground),
+        greaterThanOrEqualTo(3),
+        reason: '${state.name}: × ${ink()} on $ground',
+      );
+      // A wash drawn for a dark ground lifts it; one for a light ground
+      // darkens a box that is already near black, and shows nothing.
+      expect(
+        luminance(ground),
+        greaterThan(luminance(AboutTimBox.ground)),
+        reason: '${state.name}: wash ${wash(state)}',
+      );
+    }
+
+    // Under the pointer, then held down, as a person closes it.
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(close));
+    await tester.pumpAndSettle();
+    readsOnTheBox(WidgetState.hovered);
+    await mouse.down(tester.getCenter(close));
+    await tester.pump();
+    readsOnTheBox(WidgetState.pressed);
+    await mouse.up();
+  });
 
   // A row reads its keys from the table: an action gone from it fails here,
   // rather than printing keys nobody binds.
