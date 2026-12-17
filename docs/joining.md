@@ -100,18 +100,17 @@ the signed comment of the same step.
   `help wanted`, with `needs:windows`, `needs:linux` or `needs:macos` for a machine the part needs (Help between tabs in
   leader.md).
 
-**The GitHub watch.** A Claude Code role waits on GitHub without spending a turn:
+**The GitHub watch.** The PM and each leader wait on GitHub without spending a turn:
 `python3 scripts/watch-github.py [--since <t>] [--skip <label>]... <label>...`, a background command from its clone,
 asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs
 nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its update time, its labels)
 and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads what changed (the labels,
 the comments others signed), acts, and starts it again with that `since`; its own changes come back once and need
 nothing. The PM runs two: `--skip approved --skip rejected proposal`, and `waiting:pm ready-to-merge`. A leader: its
-tab's label and `'help wanted'` (one label, quoted). A builder: its `builder:` label, only while it waits with nothing
-running; it stops the watch (TaskStop) when a ping wakes it first. A Codex builder runs none: a background command does
-not wake it. Three failed asks in a row end it with exit 1 and the reason on stderr: start it again once; failing again,
-tell the user (a builder: the leader) once, and the 2-hour scheduled runs still cover the role. At start it needs no
-`--since`; at Restarted, Back in a new process and Resuming, when none runs, start it with `--since` two hours back.
+tab's label and `'help wanted'` (one label, quoted). A builder runs none: its leader's ping wakes it. Three failed asks
+in a row end it with exit 1 and the reason on stderr: start it again once; failing again, tell the user once, and the
+2-hour scheduled runs still cover the role. At start it needs no `--since`; at Restarted and Back in a new process,
+when none runs, start it with `--since` two hours back.
 
 **The bell between tabs.** One encrypted `pmchat` channel for the PM and every leader, the main channel beside
 GitHub: GitHub holds every decision, `pmchat` tells the other side at once. Builders never use it. The user makes one
