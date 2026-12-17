@@ -619,6 +619,34 @@ describe('a turn, delivered and said so', () => {
     for (const call of [fleet.sendTurn, fleet.stopTurn, fleet.answer, local.sendTurn, local.stopTurn, local.answer]) expect(call).not.toHaveBeenCalled()
   })
 
+  // #5598, Linux e2e: the devices' copy of the core's agents is read at the dial's tick, so an agent created a moment
+  // ago was not in it, and with no lane the dial's words to this computer's own new agent were refused.
+  it('asks the core again for an agent no list placed and its copy does not hold, and refuses only one it never holds', async () => {
+    const sessions: RegisteredSession[] = []
+    const log = vi.fn()
+    const refresh = vi.fn(async () => { sessions.splice(0, sessions.length, session('fresh', 1, 'claude')) })
+    const local = localOf({ log, refresh, answerReviewed: vi.fn(async () => true) })
+    local.sessions = () => [...sessions]
+    const router = new FleetRouter(local)
+    expect(await router.sendTurn('fresh', 'hello')).toEqual({ ok: true })
+    expect(local.sendTurn).toHaveBeenCalledWith('fresh', 'hello')
+    expect(await router.stopTurn('fresh')).toBe(true)
+    expect(await router.answer('fresh', 'q', { k: 'v' })).toBe(true)
+    expect(await router.answerReviewed({ agentId: 'fresh', requestId: 'q', questions: [], answers: {}, selections: {} }))
+      .toEqual({ ok: true })
+    // Never held by the core: refused by name after one more ask, and this computer is never touched.
+    expect(await router.sendTurn('ghost', 'hi')).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    expect(await router.stopTurn('ghost')).toBe(false)
+    expect(await router.answer('ghost', 'q', { k: 'v' })).toBe(false)
+    expect(local.sendTurn).toHaveBeenCalledTimes(1)
+    expect(local.stopTurn).toHaveBeenCalledTimes(1)
+    expect(local.answer).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledWith('cable: refused a turn for ghost — no machine')
+    // A core that cannot be asked holds nothing new: refused.
+    refresh.mockRejectedValue(new Error('the core went away'))
+    expect(await router.sendTurn('ghost', 'hi')).toMatchObject({ ok: false, reason: TURN_NO_ROUTE })
+  })
+
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
     vi.mocked(transcriptActivityAt).mockImplementation(async (path) => (path === '/t' ? 500 : null))
     const at = (agentId: string, over: object) => ({ ...session(agentId, 1, 'claude'), ...over }) as unknown as RegisteredSession
