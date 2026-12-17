@@ -1472,4 +1472,15 @@ describe('a dialog that counts down to an automatic block (#5599)', () => {
     expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n esc to interrupt\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n esc to interrupt\n'))
     expect(run(' ⚠ deploy in 1:30 (5s)\n rm -rf ~\n')).not.toBe(run(' ⚠ deploy in 1:30 (5s)\n ls ~\n'))
   })
+
+  // Codex's queued-question line and its hint (#5520), drawn under the notice: the hint starts lowercase, as a notice's
+  // wrap does, but the `?` line ends the notice first, so neither is joined into it and the queue's words stay.
+  it('keeps a queued-question line under the notice as its own line', () => {
+    const queued = (view: QuestionView, count: string) =>
+      edited(view, /session\n/, `session\n  ? ${count}\n    shift+← to answer\n`)
+    expect(id(queued(ticked, '2 questions'))).toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(narrow, '2 questions'))).toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(wide, '1 question'))).not.toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(wide, '2 questions'))).not.toBe(id(wide))
+  })
 })
