@@ -10,7 +10,13 @@ export interface HookSession {
   transcriptPath?: string | null
 }
 
-export interface HookStop { sessionId: string; status?: string; firedAt?: number }
+export interface HookStop {
+  sessionId: string
+  status?: string
+  /** A StopFailure's kind, as its engine's hook names it: Claude Code's `error`. */
+  reason?: string
+  firedAt?: number
+}
 
 /** Core supplies immutable observations and owns the event funnel. The kit's Stop rule decides what a Stop means. */
 export interface HookTurnContext {
@@ -25,10 +31,13 @@ export interface HookTurnContext {
   /** The turn whose end the transcript has read and core holds for its Stop. */
   heldEnd(sessionId: string): { identity?: string; openedAt?: number } | undefined
   /** A Stop came before its turn's end: the end of this open turn (its identity), or, when no turn of it was read yet,
-   *  of the turn opened by the time the Stop ran (its `firedAt`), goes on as it is read, not held. */
-  awaitEnd(sessionId: string, turn: string | number): void
-  /** The held end goes to the funnel. False when none is held. */
-  deliverHeldEnd(sessionId: string): boolean
+   *  of the turn opened by the time the Stop ran (its `firedAt`), goes on as it is read, not held, and aborted when its
+   *  turn failed. */
+  awaitEnd(sessionId: string, turn: string | number, aborted: boolean): void
+  /** The held end goes to the funnel, aborted when its turn failed. False when none is held. */
+  deliverHeldEnd(sessionId: string, aborted: boolean): boolean
+  /** The turn failed: one error card, which rings as failed (core/turns/funnel.ts). */
+  announceTurnAborted(sessionId: string, message: string): void
   /** Subagents of the session run: a Stop leaves its turn open. */
   subagentsRun(sessionId: string): boolean
   /** The held end was read before an earlier hook of its turn: what the lead wrote since lands after this Stop. */

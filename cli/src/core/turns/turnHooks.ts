@@ -13,7 +13,7 @@
  * docs/design/2026-10-03-harnessd.md).
  */
 import { hooksFor } from '../../engines/hooks.js'
-import type { HookTurnContext } from '../../engines/facets/hooks.js'
+import type { HookStop, HookTurnContext } from '../../engines/facets/hooks.js'
 import { isOtherEngine, STOP_RULES } from '../../engines/otherEngines.js'
 import type { OtherStreams } from '../engines/otherStreams.js'
 import type { TurnRecaps } from './recaps.js'
@@ -38,6 +38,8 @@ export const HOOK_SILENCE_MS = 120_000
 export const SUBAGENTS_MAX = 64
 /** Subagents running with no hook and no progress for this long lost a SubagentStop: none is counted (R5). */
 export const SUBAGENT_TIMEOUT_MS = 600_000
+/** A failed or cancelled turn's end: no recap follows it (lib/commander.ts). */
+const abortedEnd = (): LiveEvent => ({ type: 'turn_ended', payload: { aborted: true } })
 
 /** What a session's hooks have said of its turn. One a session. When the daemon read or heard something (`held.at`,
  *  `hookAt`, `progressAt`) is on the monotonic clock: it times the waits, which a wall clock set back would stretch. */
@@ -51,6 +53,8 @@ interface HookTurn {
   /** The turn a Stop came for before its end was read, by identity, or by the time the Stop ran when none of its turn
    *  was read yet: that end goes on as it is read (R2). */
   awaited?: string | number
+  /** That turn failed: its end goes on aborted. */
+  awaitedFailed?: boolean
   /** When its latest end or wait hook reached the daemon: an engine still sending them has not lost the Stop. */
   hookAt: number
   /** When the hook of the wait on the person ran, while it is open (R4). */
@@ -107,13 +111,14 @@ export function createTurnHooks({
   const turns = new Map<string, HookTurn>()
   /** The person is no longer waited on (R4): its turn ended, a question closed, or the pane read clear. */
   const waitOver = (sessionId: string): void => { const turn = turns.get(sessionId); if (turn) turn.waitAt = undefined }
-  /** The held end goes to the funnel, its turn closed and its wait over before: what the funnel runs on it reads so. */
-  const deliver = (sessionId: string): boolean => {
+  /** The held end goes to the funnel, its turn closed and its wait over before: what the funnel runs on it reads so. A
+   *  failed turn's end goes aborted, as a cancel's (lib/commander.ts): no recap, no finished ring. */
+  const deliver = (sessionId: string, aborted = false): boolean => {
     const turn = turns.get(sessionId)
     if (!turn?.held) return false
     const { end } = turn.held
     turn.held = turn.waitAt = undefined
-    emit(sessionId, [end])
+    emit(sessionId, [aborted ? abortedEnd() : end])
     return true
   }
   /** The session's record, made the newest. The oldest makes room, its held end delivered first. */
@@ -152,11 +157,13 @@ export function createTurnHooks({
     if (!turn?.endsByHook || (!turn.held && !events.some(event => event.type === 'turn_ended'))) return emit(sessionId, events)
     // An aborted end, one no Stop follows (a paused /goal pass), and one its Stop came for already go on at once.
     const { awaited } = turn, ofTurn = read.turn
-    const atOnce = read.over || (ofTurn && (ofTurn.identity === awaited
-      || (typeof awaited === 'number' && ofTurn.openedAt !== undefined && ofTurn.openedAt <= awaited)))
+    const ofAwaited = !!ofTurn && (ofTurn.identity === awaited
+      || (typeof awaited === 'number' && ofTurn.openedAt !== undefined && ofTurn.openedAt <= awaited))
+    const atOnce = read.over || ofAwaited
     const out: LiveEvent[] = []
     for (const event of events) {
       if (event.type === 'turn_started' && turn.held) { out.push(turn.held.end); turn.held = undefined }
+      if (event.type === 'turn_ended' && ofAwaited && turn.awaitedFailed) { out.push(abortedEnd()); continue }
       if (event.type !== 'turn_ended' || event.payload.aborted || atOnce) { out.push(event); continue }
       turn.held = { end: event, identity: read.turn?.identity, openedAt: read.turn?.openedAt, at: performance.now() }
     }
@@ -170,7 +177,7 @@ export function createTurnHooks({
   }
   /** The lead's subagents run: work goes on with nothing in its transcript (lib/turnActivity.ts). */
   const atWork = (sessionId: string): boolean => !!turns.get(sessionId)?.subagents
-  const hookTurns: Omit<HookTurnContext, 'heldBeforeHook'> = {
+  const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'announceTurnAborted'> = {
     turnState: (sessionId) => {
       const parser = liveParsers.get(sessionId)
       return parser && parser.engine === resolve(sessionId)?.engine ? parser.snapshot() : undefined
@@ -189,7 +196,10 @@ export function createTurnHooks({
     emit,
     graceMs: STOP_HOOK_GRACE_MS,
     heldEnd: (sessionId) => turns.get(sessionId)?.held,
-    awaitEnd: (sessionId, identity) => { const turn = turns.get(sessionId); if (turn) turn.awaited = identity },
+    awaitEnd: (sessionId, identity, aborted) => {
+      const turn = turns.get(sessionId)
+      if (turn) { turn.awaited = identity; turn.awaitedFailed = aborted }
+    },
     deliverHeldEnd: deliver,
     subagentsRun: atWork,
   }
@@ -204,7 +214,7 @@ export function createTurnHooks({
   const onToolStart = ({ sessionId, toolUseId, toolName, input: toolInput }: { sessionId: string; toolUseId: string; toolName: string; input: unknown }): void => {
     if (toolName === 'Task' && resolve(sessionId)?.engine === 'cursor') others.task(sessionId, toolUseId, toolInput)
   }
-  const onTurnStop = ({ sessionId, status, firedAt: ran }: { sessionId: string; status?: string; firedAt?: number }): void => {
+  const onTurnStop = ({ sessionId, status, reason, firedAt: ran }: HookStop): void => {
     const session = resolve(sessionId)
     if (!session) return
     const firedAt = ordered(sessionId, ran)
@@ -246,7 +256,7 @@ export function createTurnHooks({
         // turn opened, is about an earlier turn (kit/stopHook.ts).
         const open = hookTurns.turnState(sessionId)
         if (current() && open?.turnOpen && !(firedAt !== undefined && Math.max(turn.promptAt ?? 0, open.openedAt ?? 0) > firedAt)
-          && hookTurns.closeTurn(sessionId, open.identity)) emit(sessionId, [{ type: 'turn_ended', payload: { aborted: true } }])
+          && hookTurns.closeTurn(sessionId, open.identity)) emit(sessionId, [abortedEnd()])
         return
       }
       // That is all a Codex Stop says: Codex runs it before it writes the turn's end, which goes on as it is read.
@@ -260,9 +270,10 @@ export function createTurnHooks({
         closeTurn: (id, identity) => current() && hookTurns.closeTurn(id, identity),
         noteEngineStopped: id => { if (current()) hookTurns.noteEngineStopped(id) },
         emit: (id, events) => { if (current()) emit(id, events) },
-        deliverHeldEnd: id => current() && deliver(id),
+        deliverHeldEnd: (id, aborted) => current() && deliver(id, aborted),
+        announceTurnAborted: (id, message) => { if (current()) announceTurnAborted(id, session.engine, message) },
       }
-      try { void Promise.resolve(onStop(context, { sessionId, status, firedAt })).catch(failed) } catch (error) { failed(error) }
+      try { void Promise.resolve(onStop(context, { sessionId, status, reason, firedAt })).catch(failed) } catch (error) { failed(error) }
       return
     }
     if (!rule || !current()) return

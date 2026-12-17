@@ -658,8 +658,8 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     vi.spyOn(engineHooks.claude, 'onStop').mockImplementationOnce(value => { context = value })
     const run = setup(engine)
     run.hooks.onTurnStop({ sessionId: 's1' })
-    context.awaitEnd('s1', 't1')
-    context.awaitEnd('nobody', 't1')
+    context.awaitEnd('s1', 't1', false)
+    context.awaitEnd('nobody', 't1', false)
     run.hooks.transcript('s1', END, { turn: turnOf('t1') })
     expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
     // A read that names no turn, or another turn, is held for its own Stop.
@@ -1457,7 +1457,7 @@ it('rejects delayed engine emissions after its binding changes, even if the hold
     run.hooks.transcript('s1', END, { turn: { identity: 't1', turnOpen: false, continued: false } })
     row.evidenceRevision = 2
     context.emit('s1', [{ type: 'turn_ended', payload: {} }])
-    expect(context.deliverHeldEnd('s1')).toBe(false)
+    expect(context.deliverHeldEnd('s1', false)).toBe(false)
     expect(holdStop).toHaveBeenCalledWith(row, true)
     expect(run.deps.emit).not.toHaveBeenCalled()
     expect(run.hooks.held('s1')).toBe(true)
