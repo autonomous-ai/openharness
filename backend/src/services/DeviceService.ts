@@ -95,6 +95,33 @@ export function machineComputerDeviceId(machine: Pick<Machine, 'userId' | 'auton
   return computerId ? computerDeviceId(machine.userId, storedAutonomousEnvironment(machine.autonomousEnv), computerId) : null
 }
 
+/** A machine as the device's machine picker shows it, and as a send-only lane sends to it. */
+export interface PickerMachine {
+  machineId: string
+  name: string
+  authMode: 'self' | 'managed' | 'remote' | 'provider'
+  remote: boolean
+  computerDeviceId: string | null
+}
+
+/** The fields a picker machine is made of: never the api key or a credential. */
+const PICKER_SELECT = {
+  machineId: true, userId: true, autonomousEnv: true, computerId: true, name: true, authMode: true, sessionKind: true, billingStatus: true,
+} as const satisfies Prisma.MachineSelect
+
+/** A row as the picker shows it, or null for one it never shows: a Harness Team account's machine (Team accounts are gone,
+ *  2026-11-10; goes on or after 2026-12-10), or one whose billing keeps it off the data plane. */
+function pickerMachine(r: Prisma.MachineGetPayload<{ select: typeof PICKER_SELECT }>): PickerMachine | null {
+  if (r.sessionKind === 'team' || !machineBillingAllowsDataPlane(r)) return null
+  const authMode = r.authMode === 'managed' || r.authMode === 'remote' || r.authMode === 'provider' ? r.authMode : 'self'
+  // `remote` here means "backed by the owner's own machine", which drives the device's
+  // "Offline" badge. A provider machine is never offline in that sense, so it is NOT remote.
+  return {
+    machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote',
+    computerDeviceId: machineComputerDeviceId(r),
+  }
+}
+
 export const deviceService = {
   /**
    * The one way a device comes into existence: resolve the row for a COMPUTER, creating it on first sight.
@@ -177,23 +204,26 @@ export const deviceService = {
    *
    *  Scoped to ONE Autonomous plane. The same person legitimately owns separate machines per environment,
    *  and showing them together would let a device select a machine its token cannot drive — the check
-   *  `webWs` has always made and this plane could not, until it gained an authenticated env of its own. */
-  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag'): Promise<Array<{ machineId: string; name: string; authMode: 'self' | 'managed' | 'remote' | 'provider' | 'provider'; remote: boolean; computerDeviceId: string | null }>> {
+   *  `webWs` has always made and this plane could not, until it gained an authenticated env of its own.
+   *
+   *  With `seenLast`, only that many: those whose daemon was seen last. A send-only lane's list (#5597, security
+   *  recheck): it has no device row, so nothing else bounds what it reads, and it needs only the machines that can have a
+   *  dial now, whose daemon is up. */
+  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag', seenLast?: number): Promise<PickerMachine[]> {
     const rows = await prisma.machine.findMany({
       where: { userId, ...(autonomousEnv ? { autonomousEnv } : {}), ...machineAlive },
-      orderBy: { createdAt: 'asc' },
+      select: PICKER_SELECT,
+      orderBy: seenLast ? { lastSeenAt: 'desc' } : { createdAt: 'asc' },
+      take: seenLast,
     })
-    // Never a Harness Team account's machine (Team accounts are gone, 2026-11-10), as the account's machine list. Goes on or
-    // after 2026-12-10.
-    return rows.filter((r) => r.sessionKind !== 'team' && machineBillingAllowsDataPlane(r)).map((r) => {
-      const authMode = r.authMode === 'managed' || r.authMode === 'remote' || r.authMode === 'provider' ? r.authMode : 'self'
-      // `remote` here means "backed by the owner's own machine", which drives the device's
-      // "Offline" badge. A provider machine is never offline in that sense, so it is NOT remote.
-      return {
-        machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote',
-        computerDeviceId: machineComputerDeviceId(r),
-      }
-    })
+    return rows.flatMap((r) => pickerMachine(r) ?? [])
+  },
+
+  /** The one machine of the user a send-only lane's frame is for (#5597, security recheck), read alone by its id, as the
+   *  list above reads it; null for any machine that list would not show. */
+  async machineForUser(userId: string, machineId: string, autonomousEnv: 'prod' | 'stag'): Promise<PickerMachine | null> {
+    const row = await prisma.machine.findFirst({ where: { machineId, userId, autonomousEnv, ...machineAlive }, select: PICKER_SELECT })
+    return row ? pickerMachine(row) : null
   },
 
   /** A user's paired devices (no tokens). */

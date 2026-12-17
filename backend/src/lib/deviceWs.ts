@@ -127,7 +127,8 @@ function helloDials(payload: Record<string, unknown>): number {
   return typeof dials === 'number' && Number.isInteger(dials) && dials >= 0 && dials <= 16 ? dials : 1
 }
 
-/** The most machines a send-only lane holds at once (#5597): the CLI posts a notice to at most 16 machines with a dial. */
+/** The most machines a send-only lane holds at once, and reads of its owner's (#5597): the CLI posts a notice to at most 16
+ *  machines with a dial. */
 const SEND_LANE_MACHINES = 16
 const SEND_LANE_SEALED_TYPES = new Set(['notice_post', 'notice_answer', 'notice_close'])
 
@@ -389,7 +390,8 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
     }
     // A send-only lane is no device, so it has no row, and no device ceiling or new-id rate refuses it. A revoke of its
     // computer does: the device id it names is made from the token's user and the computer id, so it is that computer's
-    // alone, and no other account's or computer's revoke reaches it.
+    // alone, and no other account's or computer's revoke reaches it. A revoke Redis cannot read throws, and is answered
+    // 503 below like any dependency down: its CLI dials again, never reading it as signed out.
     const laneDeviceId = sendOnly ? computerDeviceId(user.sub, user.autonomousEnv, computerId!) : undefined
     if (laneDeviceId && await isDeviceRevoked(laneDeviceId)) {
       logger.warn('device-ws send lane refused: its computer was revoked', { userId: user.sub })
@@ -603,7 +605,12 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       controlUnsub = unsub
       // A revoke between the upgrade's check and this subscription was published to nobody here; its mark says so.
       if (await isDeviceRevoked(id)) closeRevoked(id)
-    }).catch((err) => logger.warn('device control subscribe failed', { userId, deviceId: id, error: errMsg(err) }))
+    }).catch((err) => {
+      // A lane that cannot hear or read its computer's revoke is closed (#5597, security recheck): its CLI dials again,
+      // and the upgrade's check refuses it until Redis answers.
+      logger.warn('device-ws send lane closed: its computer\'s revoke cannot be read', { userId, error: errMsg(err) })
+      closeBoth()
+    })
   }
 
   // ── Voice capture state (per connection) ─────────────────────────────────────────────────────────
@@ -749,19 +756,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     sendDevice({ type: 'machines_status', payload: { ...(full ? { full: true } : {}), statuses } })
   }
   let watchGen = 0
-  // Settled the first time any pass fills machineMeta, or when the newest pass cannot read the list. A send-only lane's
-  // frame waits on this, never on the first pass alone: a list change can start a pass before the first one's read
-  // returns, and the first then fills nothing.
-  let machinesListed!: () => void
-  const listed = new Promise<void>((resolve) => { machinesListed = resolve })
   const watchMachines = async (): Promise<void> => {
     const gen = ++watchGen
-    // ALWAYS re-derived from the DB. A lane frame waiting on a read that failed is refused rather than held; a newer
-    // pass, when there is one, settles it instead.
-    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv).catch((err: unknown) => {
-      if (gen === watchGen) machinesListed()
-      throw err
-    })
+    // ALWAYS re-derived from the DB. A send-only lane's is only the machines it may send to (deviceService.machinesForUser).
+    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv, sendOnly ? SEND_LANE_MACHINES : undefined)
     if (gen !== watchGen || closed) return
     const wanted = new Map(machines.map((f) => [f.machineId, f]))
     for (const [id, unsub] of statusSubs) {
@@ -777,7 +775,6 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     }
     for (const [id, f] of wanted) machineMeta.set(id, { name: f.name, authMode: f.authMode, remote: f.remote })
     for (const id of [...machineMeta.keys()]) if (!wanted.has(id)) { machineMeta.delete(id); machineApp.delete(id) }
-    machinesListed()
     for (const [id] of wanted) {
       if (statusSubs.has(id)) continue
       // `status:{id}` carries only node_status / machine_app_status — not the machine's turn stream,
@@ -1253,9 +1250,11 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     laneRefusalLogged = true
     logger.warn('device-ws send lane refused a frame', { userId, type: String(msg.type).slice(0, 64), error })
   }
-  // A lane holds a machine only once it sends it something, and only a machine of its owner's list: at most
-  // SEND_LANE_MACHINES, the one it used longest ago let go first. So it costs the machines it talks to, never every machine
-  // of the account. A frame sent before its list is read (the CLI's handshake starts as the socket opens) waits for it.
+  // A lane holds a machine only once it sends it something, and only a machine of its owner's: at most SEND_LANE_MACHINES,
+  // the one it used longest ago let go first. So it costs the machines it talks to, never every machine of the account.
+  // The machine is read alone, by its id (deviceService.machineForUser), never from its owner's whole list, so a frame
+  // sent before the lane's list is read (the CLI's handshake starts as the socket opens) waits for nothing else. A held
+  // machine that leaves the lane's list (watchMachines) is let go, and read again by its next frame.
   const sendOnLane = async (msg: CommanderMsg): Promise<void> => {
     const machineId = typeof msg.machineId === 'string' ? msg.machineId : ''
     const held = commanderClients.get(machineId)
@@ -1266,11 +1265,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       held.sendDown(msg as Frame)
       return
     }
-    await listed
-    const meta = machineMeta.get(machineId)
-    if (!meta || closed) { refuseOnLane(msg, 'NOT_YOUR_MACHINE'); return }
+    const machine = machineId ? await deviceService.machineForUser(userId, machineId, opts.autonomousEnv) : null
+    if (!machine || closed) { refuseOnLane(msg, 'NOT_YOUR_MACHINE'); return }
     if (commanderClients.size >= SEND_LANE_MACHINES) detachCommander(commanderClients.keys().next().value!)
-    attachCommander(machineId, meta.remote).sendDown(msg as Frame)
+    attachCommander(machineId, machine.remote).sendDown(msg as Frame)
   }
 
   const handleFrame = async (msg: CommanderMsg): Promise<void> => {

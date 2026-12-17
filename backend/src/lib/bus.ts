@@ -855,13 +855,14 @@ export async function clearDeviceRevoked(deviceId: string): Promise<void> {
   }
 }
 
-/** False when Redis cannot say: a lane then carries nothing anyway, as its machines are reached through Redis too. */
+/** Throws when Redis cannot say: a send-only lane is then refused as a dependency down (deviceWs.ts), never let in as
+ *  not revoked (#5597, security recheck). */
 export async function isDeviceRevoked(deviceId: string): Promise<boolean> {
   try {
     return (await pub.exists(deviceRevokedKey(deviceId))) === 1
   } catch (err) {
     logger.error('[bus] isDeviceRevoked failed', err, { deviceId })
-    return false
+    throw err
   }
 }
 

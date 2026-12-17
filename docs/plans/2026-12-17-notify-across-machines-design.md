@@ -91,14 +91,18 @@ old backend leaves `notify` answering `no dial` at once.
   most 16, as a commander that is **not** `commanderEligible` for broadcast up-frames (it gets only `*_result` frames
   that carry its `targetConnId`) and is **not** counted in the node's commander count, so no node runs its recap for it and no computer receives another's
   card stream (without this, K computers would hold K² streams). Its down frames route as a commander's do
-  (`deviceWs.ts:1212-1223`). Same user only: `machinesForUser` (`DeviceService.ts:161-175`).
+  (`deviceWs.ts:1212-1223`). Same user only: `machineForUser` (`DeviceService.ts`).
   After the reviews: it sends only its hello, ping, `e2e_hello` and sealed `notice_post`/`notice_answer`/`notice_close`
   (anything else, voice included, is refused `SEND_ONLY_LANE`); it attaches to a machine of its owner only when it sends
-  that machine a frame, holding at most 16 (the one used longest ago is let go); one user holds at most the device
+  that machine a frame, holding at most 16 (the one used longest ago is let go). It never reads its owner's whole list:
+  a machine it sends to is read alone, by its id, owner and environment, and its live list (`machines_status`) is the
+  16 of its owner's machines seen last (`Machine.lastSeenAt`), as a dial host's daemon is up; a held machine that leaves
+  that list is let go and read again by its next frame. One user holds at most the device
   limit of lanes in one backend process (429 past it); it cannot select a machine. A revoke of its computer (the device
   id built from the token's user and `computer=`) closes it and marks `device:{deviceId}:revoked` (kept 24 h at most,
   marked before the device row is deleted, so a pairing again that lands during the revoke clears it), which refuses
-  that computer new lanes (403) until it pairs again, when the mark is deleted.
+  that computer new lanes (403) until it pairs again, when the mark is deleted. A mark Redis cannot read is no answer:
+  a new lane is refused as a dependency down (503) and an open one is closed, so its CLI dials again.
 - **`GET /api/machines`** (`MachineService.toOwner`) gains `dial: boolean` on the owner's own rows only; shared
   machines (`sharedMachines`) never carry it. `machines_status` (the device socket's live list) carries the same flag.
 - **No push** (the leader, Q1 and Q5): nothing new is sent to the account's computers when a dial comes or goes.
