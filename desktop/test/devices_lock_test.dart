@@ -27,12 +27,15 @@ class FakeSessionLock implements SessionLock {
   bool? now;
   final _changes = StreamController<bool>.broadcast();
 
+  /// Set to hold the answer for the state until it is completed.
+  Completer<bool?>? answer;
+
   void lock() => _changes.add(now = true);
 
   void unlock() => _changes.add(now = false);
 
   @override
-  Future<bool?> locked() async => now;
+  Future<bool?> locked() async => answer == null ? now : answer!.future;
 
   @override
   Stream<bool> get changes => _changes.stream;
@@ -276,6 +279,55 @@ void main() {
       expect(poster.posted, [true, false]);
     },
   );
+
+  testWidgets('the state at start comes too late for a change heard first', (
+    tester,
+  ) async {
+    final lock = FakeSessionLock(false)..answer = Completer();
+    final poster = FakePoster();
+    await mount(tester, lock, poster);
+    expect(poster.posted, isEmpty);
+
+    lock.lock();
+    await tester.pump();
+    expect(poster.posted, [true]);
+
+    // Asked before the lock, answered after it: older than what was heard.
+    lock.answer!.complete(false);
+    await tester.pump();
+    expect(poster.posted, [true]);
+  });
+
+  testWidgets('nothing is posted once the window is gone', (tester) async {
+    final lock = FakeSessionLock(false);
+    final poster = FakePoster()..hold = true;
+    final app = await mount(tester, lock, poster);
+    // A post under way, and a change waiting for it.
+    lock.lock();
+    await tester.pump();
+    expect(poster.posted, [false]);
+
+    await tester.pumpWidget(const SizedBox());
+    poster.held.single.complete('posted');
+    lock.unlock();
+    await status(tester, app, 'here', {'attached': true, 'notify': 'you'});
+    await tester.pump(const Duration(seconds: 5));
+    expect(poster.posted, [false]);
+  });
+
+  testWidgets('a retry still waiting when the window goes is not posted', (
+    tester,
+  ) async {
+    final lock = FakeSessionLock(true);
+    final poster = FakePoster()..answer = 'failed · timeout';
+    await mount(tester, lock, poster);
+    expect(poster.posted, [true]);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+    expect(poster.posted, [true]);
+  });
 
   testWidgets('with no lock source nothing is posted', (tester) async {
     final poster = FakePoster();
