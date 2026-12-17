@@ -14,12 +14,10 @@ function getAllTsFiles(dir, fileList = []) {
   return fileList
 }
 
-const outdir = process.argv[2] ?? 'dist'
-
 try {
   await esbuild.build({
     entryPoints: getAllTsFiles('src'),
-    outdir,
+    outdir: 'dist',
     bundle: false,
     platform: 'node',
     format: 'esm',
