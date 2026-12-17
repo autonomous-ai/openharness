@@ -906,6 +906,19 @@ class WsConn {
       case 'e2e_rekey':
         codec.handleRekey(payload);
         return;
+      // The machine holds no session for this connection any more: its 64 were full and this one
+      // went, or this phone was unpaired. It detached a shared window with it and drops whatever is
+      // sealed here unread, and nothing else redials an isolated connection (the app's own hear
+      // their machine through `node_status`), so it dials a new session, as the CLI's relay does
+      // (`remoteRelay.ts`): a fresh handshake, or the machine's refusal.
+      case 'e2e_session_unknown' when isolated:
+        if (!_ready) return;
+        appLog.info(
+          'ws',
+          'session gone · ${_short(machineId)}; dialling again',
+        );
+        unawaited(forceReconnect());
+        return;
     }
     // A large sealed payload is opened off the UI isolate, by a codec that can.
     final clear = codec is OffThreadRelayDecoder
