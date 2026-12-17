@@ -8,7 +8,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import type { Pane } from './adapter.js'
 import {
   BACK_OFF_MIN, type DialogHostId, DialogLook, type DialogLookDeps, type HerdrCandidate, LOOK_MS, LOOK_READS_MAX,
-  LOOK_TTYS_MAX, RECORDS_MAX,
+  LOOK_TTYS_MAX, NEVER_MAX, RECORDS_MAX,
 } from './dialogLook.js'
 import { UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId } from './observed.js'
@@ -449,6 +449,24 @@ describe('DialogLook', () => {
     expect(r.calls.tty).toHaveLength(2 * 71)
     await looks(r, 21, 40)
     expect(r.calls.tty).toHaveLength(2 * 71)
+  })
+
+  it('at most 256 processes never read are kept, the oldest forgotten first and walked again: one a look past it', async () => {
+    expect(NEVER_MAX).toBe(256)
+    const w = world()
+    w.rows!.push(mac(60, 10, '/opt/homebrew/bin/zellij', 'zellij'))
+    for (let i = 0; i <= NEVER_MAX; i++) {
+      w.rows!.push(mac(2000 + i, 60, CLAUDE))
+      w.ttys.set(2000 + i, `ttys${2000 + i}`)
+    }
+    const r = rig(w)
+    // 257 walks of two terminals each, 16 terminals a look.
+    await looks(r, 0, 40)
+    for (let minute = 41; minute <= 45; minute++) {
+      const before = r.calls.tty.length
+      await looks(r, minute, minute)
+      expect(r.calls.tty.length - before).toBe(2)
+    }
   })
 
   it('the screen\'s words are in no log line, ring, kept agent or thrown error', async () => {
