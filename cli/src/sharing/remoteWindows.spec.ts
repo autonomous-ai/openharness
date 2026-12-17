@@ -673,7 +673,7 @@ describe("sixteen hostile windows against the link's own budgets", () => {
   // as its sealed frame's bytes. The windows' frames are sealed here as the gateway seals them (e2ee manager.ts
   // `wrapTarget`, `wrapTerminalBinary`). Whatever the owners send, the link keeps half of every budget for this
   // computer's own terminals, in frames and in bytes, in any minute the link counts.
-  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(0) })
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(0) })
   afterEach(() => { vi.useRealTimers() })
 
   interface Guard { allow(type: string, bytes: number): boolean }
@@ -776,6 +776,17 @@ describe("sixteen hostile windows against the link's own budgets", () => {
     for (const sink of sinks) flood(sink)
     vi.setSystemTime(60_000)
     for (const sink of sinks) flood(sink)
+    // The rest of the link's minute, each window's phone keeping as many chunks owed as a window holds, and each owner
+    // answering them as fast as it likes: 16 windows of 80 owed once passed 1,280 progress frames in a minute of the
+    // link's 600, and 8 honest 20 MiB uploads 640 (#5592 security review, point d).
+    const progress = json.find(({ type }) => type === 'terminal_chunked_upload_progress')!
+    while (Date.now() < 119_000) {
+      for (let index = 0; index < 16; index++) {
+        for (let chunk = 0; chunk < 80; chunk++) await hostile.binary(`c${index}`, { ...clear(TerminalBinaryKind.pasteFile, 'chunk'), streamId: UPLOAD })
+      }
+      for (const sink of sinks) for (let round = 0; round < 100; round++) sink.sendFrame(progress)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
 
     // The owners reached each kind of budget: output, keyframes, syncs, an upload's progress and the other JSON frames'.
     for (const budget of ['terminal_output', 'terminal_keyframe', 'terminal_sync', 'terminal_capabilities_result',
