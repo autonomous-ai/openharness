@@ -1094,7 +1094,7 @@ describe('a startup dialog\'s pane in the person\'s tmux', () => {
   it('dialogPanes lists the panes once for every process found, and names each one\'s pane by its tty', async () => {
     const { calls, logs, adapter } = recorder({}, [], { panes: PANES })
     const panes = await adapter.dialogPanes([dialogFound(100, 'ttys010'), dialogFound(200, 'ttys003'), dialogFound(300, 'ttys010')])
-    expect(panes).toEqual(new Map([[100, { adapter: 'tmux', id: '%3:100' }], [200, 'no pane'], [300, { adapter: 'tmux', id: '%3:300' }]]))
+    expect(panes).toEqual(new Map<number, unknown>([[100, { adapter: 'tmux', id: '%3:100' }], [200, 'no pane'], [300, { adapter: 'tmux', id: '%3:300' }]]))
     expect(calls).toEqual([panesListed])
     expect(logs).toEqual([])
     // Linux names its ttys pts/N.
@@ -1162,8 +1162,9 @@ describe('a startup dialog\'s pane in the person\'s tmux', () => {
       expect(await failed.adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS), String(code)).toBeNull()
       expect(failed.calls).toEqual([captured()])
     }
-    const thrown = recorder({ run: () => Promise.reject(new Error('timed out')) })
-    expect(await thrown.adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBeNull()
+    for (const over of [{ run: () => Promise.reject(new Error('timed out')) }, { tmux: () => Promise.reject(new Error('finder')) }]) {
+      expect(await recorder(over).adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBeNull()
+    }
     const absent = recorder({ tmux: async () => ({ state: 'absent', reason: 'tmux was not found' }) }, [], { screen: 'r1' })
     expect(await absent.adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBeNull()
     expect(absent.calls).toEqual([])
