@@ -95,6 +95,9 @@ function takeover(capture: string): PaneTakeover | null {
   // the view shows may quote any dialog's lines.
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
+  // A permission prompt, by its own footer: the command or diff it shows under its rule is the agent's, and a heredoc
+  // writing a waiting screen's lines read as that screen, its rows dropped (#5622). No waiting screen draws that footer.
+  if (bottom.some((line) => CLAUDE_PERMISSION_FOOTER.test(line))) return null
   // Two screens mid-session whose bodies are someone else's words (2.1.351, #5622): a message another session sent, and an
   // MCP server's request. Read before the Rewind menu and every other dialog, so a body quoting any of their lines never
   // reads as it; before them, the held message read idle and both held every message as a hidden prompt.
@@ -217,6 +220,10 @@ const CLAUDE_TRANSCRIPT_FOOTER = /^\s*(?:dialog waiting · )?Showing detailed tr
 /** Claude Code's prompt-history search (ctrl+r), under the prompt: `search prompts: <query>`, or
  *  `no matching prompt: <query>` (2.1.289). */
 const CLAUDE_HISTORY_SEARCH = /^\s*(?:search prompts|no matching prompt): /
+
+/** A permission prompt's footer: `Esc to cancel · Tab to amend · ctrl+e to explain` (2.1.232,
+ *  lib/__fixtures__/permission-claude.txt), `tab to amend · esc to cancel` (2.1.351). */
+const CLAUDE_PERMISSION_FOOTER = /^\s*(?:esc to cancel · )?tab to amend\b/i
 
 const CLAUDE_REWIND_BODY = /^(?:Restore the code\b|Restore and fork\b|Confirm you want to restore\b|Nothing to rewind to\b)/
 
