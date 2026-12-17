@@ -87,13 +87,32 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
     rows: [onComputer('Turn on'), onComputer('Turn off computer use in all projects'), walkedRow('Not now')] },
 ]
 
+/** A Claude Code question read by one fixed line of its own and its footer alone (#5648): its rows are unknown, so none
+ *  is read, and its reading offers fixed rows, each answered on the computer. It rings, and the dial sends nothing. */
+interface ShownChoice {
+  title: string
+  /** The line that tells it apart, matched at the start of a line's text. */
+  shownBy: string
+  footer: RegExp
+  rows: readonly string[]
+}
+
+const SHOWN_CHOICES: readonly ShownChoice[] = [
+  // Ultraplan's choice to run in the cloud, drawn in the pane as a prompt runs `/ultraplan` (ultraplan-cloud-choice-
+  // 2.1.351-from-source.txt, #5648): the title (linux-x64 106323881). `/ultraplan` is held back by a server-side gate and
+  // no string names its rows, so their number, words and order are unknown (Leader01's ruling): one fixed row, `Choose`.
+  { title: 'Run ultraplan in the cloud?', shownBy: 'Run ultraplan in the cloud?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: ['Choose'] },
+]
+
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
 const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
- * cloud session's launch question and computer use's on/off choice (#5648). The shared parser reads
+ * cloud session's launch question and computer use's on/off choice (#5648); and, first, ultraplan's cloud choice
+ * (#5648), read by its title alone (SHOWN_CHOICES), so its line wins over rows drawn under it. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
@@ -108,6 +127,12 @@ function walkedChoice(capture: string): FoundDialog | null {
   // and needs no word of a row, which a theme colouring word by word splits (#5640).
   const last = lastLine(capture)
   let lines: string[] | undefined
+  for (const choice of SHOWN_CHOICES) {
+    if (!choice.footer.test(last)) continue
+    lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+    const found = shownRows(lines, choice)
+    if (found) return found
+  }
   for (const choice of WALKED_CHOICES) {
     if (!choice.footer.test(last)) continue
     lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
@@ -126,6 +151,18 @@ function lastLine(capture: string): string {
     end = start - 1
   }
   return ''
+}
+
+/** [choice] read by its own line between the screen's last rule and its footer, the last line: no row, cursor or count
+ *  is read, so nothing is sent from it. */
+function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const footer = lines.findLastIndex(line => line.trim())
+  if (footer < from || !choice.footer.test(lines[footer])) return null
+  if (!lines.slice(from, footer).some(line => line.trim().startsWith(choice.shownBy))) return null
+  const rows = choice.rows.map((label, index) =>
+    ({ number: String(index), label, checked: false, walk: 'down' as const, onComputer: true as const }))
+  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
 }
 
 function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {

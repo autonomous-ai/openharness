@@ -44,6 +44,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Computer use approval (`Claude wants these permissions`) | question, walked to as the setup review is; its text the dialog's own title, never its apps | — | `computer-use-approval-2.1.351-from-source.txt` |
 | Cloud launch question (`Run this machine's hooks for cloud sessions?`) | question, walked to as the setup review is; its text the question's own title, never the person's hooks | — | `cloud-launch-question-2.1.351-from-source.txt`; the other launch questions have none |
 | Computer use on/off choice (`Turn on computer use?`) | question, walked to as the setup review is; `Turn on` and `Turn off computer use in all projects` answered on the computer | — | `computer-use-toggle-2.1.351-from-source.txt`; the short-pane form has none |
+| Ultraplan cloud choice (`Run ultraplan in the cloud?`) | question, read by its title alone: its rows are unknown and never read, offered as one row `Choose`, answered on the computer; with its title out of the pane, nothing | — | `ultraplan-cloud-choice-2.1.351-from-source.txt` |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
 (`Blocked <host> · … ctrl+x y to always allow · ctrl+x o to allow for this session`) and the turn goes on, so the pane
@@ -121,6 +122,12 @@ then Enter (#5648). Its body says what computer use may do (control the allowed 
 offers the rows without it. No fake reaches it, so its fixture is from source. A pane too short for the whole question
 may draw `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer
 use on.` in its place, perhaps without `Turn on`: that form is unseen, and nothing reads it yet.
+
+**Ultraplan cloud choice.** Drawn in the session's pane as a prompt runs `/ultraplan`, before any cloud session starts.
+At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows it, and no string names its rows: their
+number, labels and order are unknown, and the fixture draws three `<row>`. It is read by its title over its footer
+alone (#5648): no row, cursor or count is read, and the dial is offered one fixed row, `Choose`, answered on the
+computer. So it rings, and nothing is sent from the dial. A pane too short for its title reads nothing.
 
 ## Question dialogs (#4872)
 
@@ -307,3 +314,4 @@ never run. Each string's place is its byte offset in that binary, not the darwin
 | File | Strings (byte offset) |
 |---|---|
 | computer-use-toggle-2.1.351-from-source.txt | 100 × 30, in #5622's layout. The title `Turn on computer use?` (103556300); the body `Claude can do anything the apps you allow can do, including changing or deleting files anywhere on your computer. Some actions can’t be undone.` (UTF-16, 103556822; U+2019), `It can make mistakes or be tricked by websites and docs.` (103555997) and `Claude takes screenshots as it works, even if your device is locked, and saves them with your conversation. Close anything sensitive.` (103556167); the rows `Turn on` (no string of its own, named by `Computer use enable refused: no Turn on in its dialog`, 109318859), `Turn off computer use in all projects` (103565851) and `Not now` (a shared string), in the order of the wait line `choose: turn computer use on, turn it off, or not now` (103549266). Not drawn: `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.` (103556053) and the way in, `Computer use still needs your OK. Run /mcp, choose computer-use, then Enable.` (103566290). Tried on the rig (2.1.351 darwin-arm64, fakes): `/mcp` lists no server, so Enable is never reached. Assumed, not seen: the layout, the body's order and its two paragraphs, the rows unnumbered, the footer `enter to confirm · esc to cancel` and the cursor on `Turn on`; whether a short pane draws the rows or the notice, and at which sizes |
+| ultraplan-cloud-choice-2.1.351-from-source.txt | 100 × 30, in #5622's layout. The title `Run ultraplan in the cloud?` (106323881), alone in a pool of status strings beside `ultraplan needs your input` (106323580), not in the launch cluster. Not drawn: `ultraplan-choice` (108822330) and `This will try to clone your git remote and fall back to uploading this repository.` (108822346), drawn perhaps in one case only (`run_with_upload_notice`, beside `tengu_ultraplan_dialog_choice`, near 106288220); the `ultraplan-launch` step's strings (108822428-108822583: `Loading…`, `turn off Remote Control and run in a cloud session`, `More information: `, `Proceed?`, `This turns off Remote Control for this session.`, `Prompt (sent from a connected channel): `), whose words apply only while Remote Control is on; `Refine local plan` (106288220), among launch-failure codes, not rows. Tried on the rig (fakes): `/ultraplan` is `Unknown command`. Assumed, not seen: the prompt box over the dialog, empty; the layout, with no body; the rows, three `<row>` unnumbered, the spec's guess; the cursor on the first; the footer `enter to confirm · esc to cancel`, in no string of the launch cluster |
