@@ -202,6 +202,70 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
   })
 
+  // A day as the devices that count active leave it, and a computer's first plug-in ever.
+  const active = { dial_funnel_connected_installation_days: 1, dial_active_installation_days: 1 }
+  const first = { dial_first_attach_installations: 1 }
+
+  it('active returns from D−1, D−7, D−28 go on D, from active days alone (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const days = [shift(day, -28), shift(day, -7), shift(day, -1), day]
+    const { record, adds } = merge(freshDialRecord(false), fileOf(Object.fromEntries(days.map(d => [d, active]))), TODAY)
+    expect(totals(adds, /^dial_active_d/)).toEqual({
+      [`${day} dial_active_d1_returning_installations`]: 1,
+      [`${day} dial_active_d7_returning_installations`]: 1,
+      [`${day} dial_active_d28_returning_installations`]: 1,
+    })
+    expect(record.activeDays).toEqual(days)
+    // An older CLI's used day is not active.
+    const older = fileOf({ [shift(day, -1)]: { dial_used_installation_days: 1 }, [day]: active })
+    expect(totals(merge(freshDialRecord(false), older, TODAY).adds, /^dial_active_d/)).toEqual({})
+  })
+
+  it('a new dial: its first plug-in on a day with the funnel base (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const close = (counts: DialFileRead['days'][string]) => merge(freshDialRecord(false), fileOf({ [day]: counts }), TODAY)
+    const both = close({ ...active, ...first })
+    expect(totals(both.adds, /^dial_new_/))
+      .toEqual({ [`${day} dial_new_installations`]: 1, [`${day} dial_new_active_installations`]: 1 })
+    expect(both.record.newDialDay).toBe(day)
+    expect(totals(close({ dial_funnel_connected_installation_days: 1, ...first }).adds, /^dial_new_/))
+      .toEqual({ [`${day} dial_new_installations`]: 1 })
+    // Older devices set no funnel base: their first connection is no new dial, and no date is kept.
+    const older = close({ dial_connected_installation_days: 1, dial_used_installation_days: 1, ...first })
+    expect(totals(older.adds, /^dial_new_/)).toEqual({})
+    expect(older.record.newDialDay).toBeNull()
+    expect(totals(close(active).adds, /^dial_new_/)).toEqual({})
+    // A first agent is no longer the new dial's day.
+    const firstAgent = close({ ...active, dial_first_agent_first_1m_to_3m_installations: 1 })
+    expect(totals(firstAgent.adds, /^dial_new_/)).toEqual({})
+    expect(firstAgent.record.newDialDay).toBeNull()
+  })
+
+  it('a new dial active again on exactly N+1, N+7 and N+28, across a restart (#5604)', () => {
+    const n = shift(TODAY, -29)
+    const one = merge(freshDialRecord(false), fileOf({ [n]: { ...active, ...first }, [shift(n, 1)]: active,
+      [shift(n, 2)]: active }), shift(n, 3))
+    const restarted = cleanDialRecord(JSON.parse(JSON.stringify(one.record)), within(shift(n, 8)))
+    const two = merge(restarted, fileOf({ [shift(n, 7)]: active }), shift(n, 8))
+    const three = merge(two.record, fileOf({ [shift(n, 28)]: active }), TODAY)
+    expect(totals([...one.adds, ...two.adds, ...three.adds], /^dial_new_d/)).toEqual({
+      [`${shift(n, 1)} dial_new_d1_returning_installations`]: 1,
+      [`${shift(n, 7)} dial_new_d7_returning_installations`]: 1,
+      [`${shift(n, 28)} dial_new_d28_returning_installations`]: 1,
+    })
+  })
+
+  it('a baseline keeps the active days and the new-dial day, and derives no funnel row (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const { record } = merge(freshDialRecord(false), fileOf({ [day]: { ...active, ...first } }), TODAY)
+    const file = fileOf({ [TODAY]: { ...active, ...first } })
+    const base = merge({ ...record, baseline: true }, file, TODAY)
+    expect(base.record.activeDays).toEqual([day])
+    expect(base.record.newDialDay).toBe(day)
+    // The day open at the baseline closes with no derivation: no return to D−1, no second new dial.
+    expect(merge(base.record, file, shift(TODAY, 1)).adds.filter(({ metric }) => /^dial_(active_d|new_)/.test(metric))).toEqual([])
+  })
+
   it('waits go to the used or the unused day, with its flag', () => {
     const elsewhereDay = shift(TODAY, -4), usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
     const file = fileOf({
@@ -330,11 +394,19 @@ describe('the gateway\'s merge of the dial\'s day', () => {
         [shift(TODAY, -40)]: { dial_open_ok: 1 }, PRIVATE_PROJECT_CANARY: { dial_open_ok: 1 } },
       earlierWaits: { [TODAY]: { dial_wait_none: 3, PRIVATE_PROJECT_CANARY: 1 }, [shift(TODAY, -40)]: { dial_wait_none: 1 } },
       usedDays: [TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', TODAY, 5], usedOutsideDays: 'no',
-      valueDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY'] }, within(TODAY)))
+      valueDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY'],
+      activeDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', 5], newDialDay: TODAY }, within(TODAY)))
       .toEqual({ series: 3, baseline: true, closedThrough: ahead, sent: { [TODAY]: { dial_open_ok: 2 } },
-        earlierWaits: { [TODAY]: { dial_wait_none: 3 } }, usedDays: [TODAY], usedOutsideDays: [], valueDays: [TODAY] })
+        earlierWaits: { [TODAY]: { dial_wait_none: 3 } }, usedDays: [TODAY], usedOutsideDays: [], valueDays: [TODAY],
+        activeDays: [TODAY], newDialDay: TODAY })
     expect(cleanDialRecord(undefined, within(TODAY))).toEqual(freshDialRecord(false))
     expect(cleanDialRecord({ closedThrough: '2026-02-30', series: 1.5 }, within(TODAY))).toEqual(freshDialRecord(false))
+    // A new-dial day past the window, or not a day, is none.
+    expect(cleanDialRecord({ newDialDay: shift(TODAY, -40) }, within(TODAY)).newDialDay).toBeNull()
+    expect(cleanDialRecord({ newDialDay: 'PRIVATE_PROJECT_CANARY' }, within(TODAY)).newDialDay).toBeNull()
+    // A queue file from before the active funnel has neither.
+    expect(cleanDialRecord({ series: 1, usedDays: [] }, within(TODAY))).toMatchObject({ activeDays: [], newDialDay: null })
+    expect(merge({ ...freshDialRecord(false), newDialDay: shift(TODAY, -40) }, fileOf({}), TODAY).record.newDialDay).toBeNull()
     const { record } = merge(freshDialRecord(false), fileOf({ [TODAY]: { dial_open_ok: 1 } }), shift(TODAY, 1))
     expect(merge(record, fileOf({ [TODAY]: { dial_open_ok: 4 } }), TODAY).adds).toEqual([])
   })

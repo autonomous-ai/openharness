@@ -244,7 +244,7 @@ describe('the Windows release workflows', () => {
     expect(build).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n')
     expect(build).toContain("if: matrix.arch == 'x64'")
     expect(build).not.toContain('gcloud')
-    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release ${DESKTOP_BRIDGE:-}')
+    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release\n')
     expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows\]/)
     expect(release).toContain("needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success'")
     expect(release).toMatch(/candidate:\n\s+needs: \[version, build-macos, upload-linux, upload-windows\]/)

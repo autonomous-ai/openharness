@@ -21,6 +21,7 @@ import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
 import { CableSession, type CableAgent, type CableHost, type CablePort, type WindowRoute } from './cableSession.js'
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
+import type { Transcription } from './voiceSegments.js'
 import { AuthSessionError } from '../lib/authSession.js'
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER } from '../lib/dialUsageContract.js'
 
@@ -32,6 +33,8 @@ const pcm = Buffer.alloc(32_000)
 const ok = () => new Response(JSON.stringify({ success: true, data: { transcript: 'a test sentence' } }), {
   headers: { 'content-type': 'application/json' },
 })
+/** The host's answer: the words, and whether the backend offers a fallback for an empty one (#5574). */
+const transcription = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const rejected = (status: number, code: string, message = 'private response detail') => new Response(JSON.stringify({
   success: false, error: { code, message },
 }), { status, headers: { 'content-type': 'application/json', 'cf-ray': '0123456789abcdef-HKG' } })
@@ -58,7 +61,7 @@ describe('cabled voice transcription', () => {
   it('uploads a WAV with the signed-in environment and returns the transcript', async () => {
     const { host, fetchMock } = setup()
     fetchMock.mockResolvedValue(ok())
-    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toBe('a test sentence')
+    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
     const [url, options] = fetchMock.mock.calls[0]!
     expect(url).toBe('https://api.example.test/api/voice/stt?lang=en')
     expect(options?.headers).toMatchObject({ authorization: 'Bearer test-access-token', 'x-autonomous-env': 'prod' })
@@ -66,11 +69,28 @@ describe('cabled voice transcription', () => {
     expect((options?.body as Buffer).includes(Buffer.from('WAVE'))).toBe(true)
   })
 
+  it('asks for the fallback with fallback=1, and reads whether the answer offers one (#5574)', async () => {
+    const { host, fetchMock } = setup()
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, data: { transcript: '', fallback: true } }),
+      { headers: { 'content-type': 'application/json' } }))
+    await expect(host.transcribe(pcm, 16000, 'vi', undefined, { fallback: true })).resolves.toEqual({ transcript: '', fallback: true })
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.test/api/voice/stt?lang=vi&fallback=1')
+  })
+
+  // An older backend, or a proxy in between, sends no field or another value: no fallback, and today's rule (#5574).
+  it('an answer with no fallback field, or one that is not true, offers none', async () => {
+    const { host, fetchMock } = setup()
+    fetchMock.mockResolvedValueOnce(ok()).mockResolvedValueOnce(new Response(JSON.stringify({
+      success: true, data: { transcript: '', fallback: 'yes' } }), { headers: { 'content-type': 'application/json' } }))
+    await expect(host.transcribe(pcm, 16000, 'vi')).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
+    await expect(host.transcribe(pcm, 16000, 'vi')).resolves.toEqual({ transcript: '', fallback: false })
+  })
+
   it('forces one refresh after 401 even before the stored expiry, reusing the same audio', async () => {
     const { host, fetchMock } = setup()
     auth.accessToken.mockResolvedValueOnce('old-token').mockResolvedValueOnce('new-token')
     fetchMock.mockResolvedValueOnce(rejected(401, 'UNAUTHORIZED')).mockResolvedValueOnce(ok())
-    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toBe('a test sentence')
+    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
     expect(auth.accessToken.mock.calls).toEqual([[], [{ force: true, failedToken: 'old-token' }]])
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[1]![1]?.headers).toMatchObject({ authorization: 'Bearer new-token' })
@@ -80,7 +100,7 @@ describe('cabled voice transcription', () => {
   it('marks the upload as the dial\'s, on the retry too, and with nothing else', async () => {
     const { host, fetchMock } = setup()
     fetchMock.mockResolvedValueOnce(rejected(401, 'UNAUTHORIZED')).mockResolvedValueOnce(ok())
-    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toBe('a test sentence')
+    await expect(host.transcribe(pcm, 16000, 'en')).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     for (const [, options] of fetchMock.mock.calls) {
       expect(options?.headers).toMatchObject({ [DIAL_VOICE_SURFACE_HEADER]: DIAL_VOICE_SURFACE })
@@ -93,7 +113,7 @@ describe('cabled voice transcription', () => {
     const { host, fetchMock } = setup()
     const c = new AbortController()
     fetchMock.mockResolvedValueOnce(rejected(401, 'UNAUTHORIZED')).mockResolvedValueOnce(ok())
-    await expect(host.transcribe(pcm, 16000, 'en', c.signal)).resolves.toBe('a test sentence')
+    await expect(host.transcribe(pcm, 16000, 'en', c.signal)).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
     expect(fetchMock.mock.calls[0]![1]?.signal).toBe(c.signal)
     expect(fetchMock.mock.calls[1]![1]?.signal).toBe(c.signal)
   })
@@ -173,7 +193,7 @@ describe('cabled voice transcription', () => {
       auth.accessToken.mockImplementation(after(30, 'test-access-token'))
       fetchMock.mockImplementation(after(12_000,
         timed('cfL4;desc="?proto=TCP&rtt=175", read;dur=400, quota;dur=20, stt;dur=11000, total;dur=11500')))
-      await expect(host.transcribe(pcm, 16000, 'vi')).resolves.toBe('a test sentence')
+      await expect(host.transcribe(pcm, 16000, 'vi')).resolves.toEqual({ transcript: 'a test sentence', fallback: false })
       expect(said(log)).toEqual(['cable: stt token=30ms wait=12000ms posts=1 · server read=400ms quota=20ms stt=11000ms total=11500ms'])
     })
 
@@ -322,7 +342,7 @@ async function talk(over: Partial<CableHost> = {}) {
     answer: vi.fn(), focus: vi.fn(), openAgent: vi.fn(), updateAgent: vi.fn(), listModels: async () => [],
     recentSummaries: async () => [], log: () => {},
     forkAgent: async () => ({ ok: false as const, error: 'no' }),
-    transcribe: async () => 'fix the login screen',
+    transcribe: async () => transcription('fix the login screen'),
     route: async () => ({ agentId: 'a1', confidence: 0.9, reason: 'matched' }),
     voiceEnded,
     ...over,
@@ -410,7 +430,7 @@ describe('each voice turn reports one end', () => {
     onTestFinished(() => { date.mockRestore() })
     const takes = (ms: number) => { clock += ms }
     const { port, voiceEnded, answered } = await talk({
-      transcribe: async () => { takes(2_000); return 'fix the login screen' },
+      transcribe: async () => { takes(2_000); return transcription('fix the login screen') },
       ...(way === 'direct' ? { sendTurn: vi.fn(async () => { takes(1_000) }) }
         : { routeInWindow: async () => { takes(1_000); return { t: 'sent' as const, agentId: 'a2' } } }),
     })
@@ -457,13 +477,13 @@ describe('each voice turn reports one end', () => {
   })
 
   it('each voice turn reports one end: cancelled while transcribing', async () => {
-    let heard!: (text: string) => void
-    const transcribe = vi.fn(() => new Promise<string>((resolve) => { heard = resolve }))
+    let heard!: (answer: Transcription) => void
+    const transcribe = vi.fn(() => new Promise<Transcription>((resolve) => { heard = resolve }))
     const { port, host, voiceEnded, speak } = await talk({ transcribe })
     speak({ agentId: 'a1' })
     await vi.waitFor(() => expect(transcribe).toHaveBeenCalled())
     port.say({ t: 'voice.abort', uploadId: 'u1' })
-    heard('fix the login screen')
+    heard(transcription('fix the login screen'))
     await vi.waitFor(() => expect(voiceEnded).toHaveBeenCalled())
     expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }]])
     expect(host.sendTurn).not.toHaveBeenCalled()
@@ -560,7 +580,7 @@ describe('each voice turn reports one end', () => {
   // The dial's own voice gate heard nothing in either: a press with nothing said.
   it('each voice turn reports one end: no_speech, an empty transcript of silence or a short clip', async () => {
     // A second of silence: long enough to be sent, and the transcriber answers it with nothing.
-    const silentTranscribe = vi.fn(async () => '')
+    const silentTranscribe = vi.fn(async () => transcription(''))
     const silent = await talk({ transcribe: silentTranscribe })
     silent.port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
     for (let at = 0; at < 32_000; at += 8_000) silent.port.pcm(Buffer.alloc(8_000))
@@ -569,7 +589,7 @@ describe('each voice turn reports one end', () => {
     expect(silent.voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
 
     // 100 ms, loud: a tap, under the gate's 320 ms, and under a second, so it is never sent.
-    const shortTranscribe = vi.fn(async () => '')
+    const shortTranscribe = vi.fn(async () => transcription(''))
     const short = await talk({ transcribe: shortTranscribe })
     short.port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
     short.port.pcm(Buffer.alloc(3200, 7))
@@ -580,7 +600,7 @@ describe('each voice turn reports one end', () => {
 
   // Speech the transcriber wrote nothing for: seen on a dial as loud clipped speech Deepgram returned empty.
   it('each voice turn reports one end: no_words, an empty transcript of 400 ms of loud audio', async () => {
-    const { port, voiceEnded, answered } = await talk({ transcribe: async () => '' })
+    const { port, voiceEnded, answered } = await talk({ transcribe: async () => transcription('') })
     port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
     for (const frame of heardClip()) port.pcm(frame)
     port.say({ t: 'voice.end' }); await answered()
@@ -612,7 +632,7 @@ describe('each voice turn reports one end', () => {
   })
 
   it('each voice turn reports one end: refused, an agent that takes no voice', async () => {
-    const transcribe = vi.fn(async () => 'fix the login screen')
+    const transcribe = vi.fn(async () => transcription('fix the login screen'))
     const { voiceEnded, speak, answered } = await talk({ transcribe, capsOf: () => 's' })
     speak({ agentId: 'a1' }); await answered()
     expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'refused', agentId: 'a1' }]])
@@ -666,7 +686,7 @@ describe('each voice turn reports one end', () => {
 describe('PCM frames of the Pro and the Max', () => {
   it('1024 B frames between voice.begin and voice.end, then a 320 B rest, are decoded and counted whole', async () => {
     const heard: number[] = []
-    const { port, voiceEnded, answered } = await talk({ transcribe: async (pcm) => { heard.push(pcm.length); return 'fix the login screen' } })
+    const { port, voiceEnded, answered } = await talk({ transcribe: async (pcm) => { heard.push(pcm.length); return transcription('fix the login screen') } })
     port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
     for (let i = 0; i < 32; i++) port.pcm(Buffer.alloc(1024, 7))
     port.pcm(Buffer.alloc(320, 7))

@@ -6,13 +6,16 @@ import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen } from '../kit/screen.js'
 import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
+import { isQueuedView, readQueued, withCodexLabels } from './asyncQuestions.js'
 import { policy } from './submissionPolicy.js'
 
 // Codex shows a call's questions one a screen, so two that mask alike cannot be told apart by comparing them: each
 // gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
+// The view a queued question opens (#5520) ends in the same `enter submit` footer, but it waits on no one: the turn goes
+// on under it, and it is read as the queued question it is.
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
-  if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
+  if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   const view = withCodexLabels(found.view)
   return maskPaneView(view, capture, questionCounter(capture, view))
 }
@@ -21,17 +24,13 @@ export const paneModal = (capture: string) => readModal('codex', capture, takeov
 export const screen: EngineScreen = {
   inspect(capture) {
     const pane = inspectRuntimePane(capture)
-    return assembleScreen('codex', capture, pane, questionPane(capture), paneModal(capture),
-      composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy)
+    const queued = readQueued(capture)
+    return {
+      ...assembleScreen('codex', capture, pane, questionPane(capture), paneModal(capture),
+        composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
+      ...(queued && { queued }),
+    }
   },
-}
-
-function withCodexLabels(view: PaneView): PaneView {
-  if (!view || view.kind !== 'question') return view
-  return {
-    ...view,
-    rows: view.rows.map((r) => ({ ...r, label: r.label.split(/\s{2,}/)[0].trim() || r.label })),
-  }
 }
 
 function takeover(capture: string, currentUi: string): PaneTakeover | null {

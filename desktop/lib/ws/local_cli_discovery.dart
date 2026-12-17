@@ -272,13 +272,16 @@ class LocalCliDiscovery {
        _clock = monotonicClock ?? _stopwatchClock(),
        _dio =
            dio ??
-           Dio(
-             BaseOptions(
-               connectTimeout: const Duration(milliseconds: 400),
-               receiveTimeout: const Duration(milliseconds: 400),
-               sendTimeout: const Duration(milliseconds: 400),
-             ),
-           );
+           (Dio(
+               BaseOptions(
+                 connectTimeout: const Duration(milliseconds: 400),
+                 receiveTimeout: const Duration(milliseconds: 400),
+                 sendTimeout: const Duration(milliseconds: 400),
+               ),
+             )
+             ..httpClientAdapter = IOHttpClientAdapter(
+               createHttpClient: loopbackHttpClient,
+             ));
 
   Future<String?> computerId() => identity.computerId();
 

@@ -39,11 +39,27 @@ const _maxSocketPathBytes = 96;
 /// Where the socket of the daemon on [port] would be —
 /// `$ADAPTER_DATA_DIR/daemon-<port>.sock`, by default
 /// `cli/data/daemon-<port>.sock` in Harness's data root — or null where there
-/// is none (Windows, or a home too long as well). [look] is for tests: both
-/// folders' roots, whether it is Linux and `XDG_RUNTIME_DIR` are found by it,
-/// this computer's by default.
+/// is none ([defaultSocketPath]).
 String? defaultDaemonSocketPath(
   int port, {
+  Map<String, String>? environment,
+  bool? isWindows,
+  HomeLook? look,
+}) => defaultSocketPath(
+  daemonSocketName(port),
+  environment: environment,
+  isWindows: isWindows,
+  look: look,
+);
+
+/// Where the socket [name] in the daemon's data folder would be, by the CLI's
+/// rule (`lib/localSocket.ts` `socketPathIn`): the daemon's own, or the
+/// devices' `devices.sock` (`devices/listenerPath.ts`). Null where there is
+/// none (Windows, or a home too long as well). [look] is for tests: both
+/// folders' roots, whether it is Linux and `XDG_RUNTIME_DIR` are found by it,
+/// this computer's by default.
+String? defaultSocketPath(
+  String name, {
   Map<String, String>? environment,
   bool? isWindows,
   HomeLook? look,
@@ -59,9 +75,9 @@ String? defaultDaemonSocketPath(
     look: rule,
   );
   if (dataDir == null) return null;
-  final path = '$dataDir/${daemonSocketName(port)}';
+  final path = '$dataDir/$name';
   if (utf8.encode(path).length <= _maxSocketPathBytes) return path;
-  // Too long to hold a socket: the daemon's is in a short folder named by the
+  // Too long to hold a socket: its sockets are in a short folder named by the
   // folder's hash (CLI `lib/localSocket.ts` `socketPathIn`): on Linux under
   // XDG_RUNTIME_DIR while that is the account's own, else in the state root.
   // No HOME: the empty path has no socket, so this reads as the daemon being
@@ -84,7 +100,7 @@ String? defaultDaemonSocketPath(
           join: separatorJoin('/'),
           look: rule,
         ).path(HarnessEntry.s);
-  final short = '$sockets/$hex/${daemonSocketName(port)}';
+  final short = '$sockets/$hex/$name';
   return utf8.encode(short).length <= _maxSocketPathBytes ? short : null;
 }
 
@@ -123,12 +139,24 @@ String? readDaemonCredential({Map<String, String>? environment}) {
 }
 
 /// An [HttpClient] whose every connection goes to the socket at [path],
-/// whatever host the URL names.
+/// whatever host the URL names. No proxy: one from `http_proxy` would turn the
+/// request line into an absolute URL, which the daemon refuses (#5605).
 HttpClient unixHttpClient(String path) => HttpClient()
+  ..findProxy = ((_) => 'DIRECT')
   ..connectionFactory = (uri, proxyHost, proxyPort) => Socket.startConnect(
     InternetAddress(path, type: InternetAddressType.unix),
     0,
   );
+
+/// An [HttpClient] for the daemon's loopback port. Dart takes `http_proxy`
+/// for loopback too, which would send the request and its local credential to
+/// the proxy (#5605); any other host keeps the environment's proxy.
+HttpClient loopbackHttpClient() => HttpClient()
+  ..findProxy = (uri) =>
+      uri.host == 'localhost' ||
+          (InternetAddress.tryParse(uri.host)?.isLoopback ?? false)
+      ? 'DIRECT'
+      : HttpClient.findProxyFromEnvironment(uri);
 
 /// Which way the app currently reaches the daemon. One instance is shared by
 /// discovery, REST and the local WebSocket so they agree.
@@ -274,7 +302,9 @@ class LocalDaemonHttpAdapter implements HttpClientAdapter {
   /// the same client sends anywhere else (a loopback override for another
   /// local service) goes where its URL says.
   final Uri daemonBase;
-  final IOHttpClientAdapter _tcp = IOHttpClientAdapter();
+  final IOHttpClientAdapter _tcp = IOHttpClientAdapter(
+    createHttpClient: loopbackHttpClient,
+  );
   IOHttpClientAdapter? _unix;
   String? _unixPath;
 

@@ -62,7 +62,7 @@ for i in 0 1; do
     exit 1
   }
   # Tim's shape on Tim's keys: a staging build's updater reads only tim-windows-* and installs only Tim.exe.
-  python3 "$REPO/desktop/scripts/check-windows-zip.py" "$zip" "$VERSION" Tim
+  python3 "$REPO/desktop/scripts/check-windows-zip.py" "$zip" "$VERSION"
   object="${STAGING_PREFIX}/desktop/${VERSION}/${name}"
   url="${CDN_ASSET_BASE_URL%/}/${object}"
   size="$(wc -c < "$zip" | tr -d ' ')"

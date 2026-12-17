@@ -13,6 +13,7 @@ import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
 import { ENGINES } from './engines/types.js'
+import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
 import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
@@ -2407,6 +2408,36 @@ describe('hook notify Command Code re-registration', () => {
     })
 
     expect(requests.map((r) => r.url)).toEqual(['/api/hook/turn-stop'])
+    expect(requests[0].body).not.toHaveProperty('reason')
+  })
+
+  // #5620: the kind decides the card's words in the daemon; the error's own text never leaves the hook.
+  it('a claude StopFailure in a pane sends its kind alone, one it does not know as unknown', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-cc4-'))
+    tmpDirs.push(dir)
+    const transcript = join(dir, 'projects', 'demo', 'abc.jsonl')
+    mkdirSync(join(dir, 'projects', 'demo'), { recursive: true })
+    writeFileSync(transcript, '{}\n')
+    const { port, requests } = await collect()
+    await Promise.all(['server_error', 'Overloaded: /Users/sentinel/x', undefined].map((error) => runHook({
+      port,
+      tmuxPane: '%4',
+      dataDir: join(dir, 'data'),
+      claudeProjectsDir: join(dir, 'projects'),
+      input: { hook_event_name: 'StopFailure', session_id: 'abc', transcript_path: transcript, error,
+        error_details: '529 sentinel-details', last_assistant_message: 'sentinel-message' },
+    })))
+    expect(requests.map((r) => [r.url, r.body.status, r.body.reason]).sort()).toEqual([
+      ['/api/hook/turn-stop', 'error', 'server_error'],
+      ['/api/hook/turn-stop', 'error', 'unknown'],
+      ['/api/hook/turn-stop', 'error', 'unknown'],
+    ])
+    expect(JSON.stringify(requests)).not.toContain('sentinel')
+  })
+
+  it('knows Claude Code\'s StopFailure kinds as the daemon does', () => {
+    const line = readFileSync(HOOK, 'utf8').match(/^const CLAUDE_STOP_FAILURE_KINDS = (\[.*\])$/m)
+    expect(runInNewContext(line?.[1] ?? 'null')).toEqual([...CLAUDE_STOP_FAILURE_KINDS])
   })
 })
 
@@ -4676,6 +4707,61 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       const stdout = await runHook({ port, tmuxPane: '%4', input: asking([yes]) })
       server.closeAllConnections()
       expect([stdout, urls(seen)]).toEqual(['', ['/api/hook/wait']])
+    })
+  })
+
+  // Codex fires PreToolUse before it checks the call's input, and PostToolUse once it queued the questions (#5520).
+  describe('Codex\'s PostToolUse for a question queued while it works (#5520)', () => {
+    const fixture = (name: string) => readFileSync(new URL(`./engines/codex/__fixtures__/${name}`, import.meta.url), 'utf8')
+    const posted = JSON.parse(fixture('async-question-hook-post-two-in-one-call-0.175.0.json')) as Record<string, unknown>
+    const pre = JSON.parse(fixture('async-question-hook-pre-two-in-one-call-0.175.0.json')) as Record<string, unknown>
+    /** The call's id as Codex's rollout records the call. */
+    const callId = fixture('async-question-rollout-two-in-one-call-0.175.0.jsonl').split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line) as { payload: { type: string; call_id?: string } })
+      .find((record) => record.payload.type === 'function_call')!.payload.call_id
+    const queue = (fields: Record<string, unknown>) => ({ ...posted, ...fields })
+    const questions = [
+      { question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] },
+      { question: 'Ship it today?', options: ['Yes', 'No'] },
+    ]
+
+    it('posts the call\'s questions in order with its id, and nothing else of the payload', async () => {
+      const { port, requests } = await collect()
+      const stdout = await runHook({ port, engine: 'codex', tmuxPane: '%4', input: posted })
+      expect(stdout).toBe('')
+      expect(callId).toBe('c1')
+      expect(urls(requests)).toEqual(['/api/hook/question'])
+      expect(requests[0].body).toEqual({
+        engine: 'codex', sessionId: posted.session_id, tmuxPane: '%4', runtimeHints: [{ backend: 'tmux', paneId: '%4' }],
+        callerPid: expect.any(Number), callId, questions,
+      })
+    })
+
+    it('takes a call id of 128 units', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, engine: 'codex', tmuxPane: '%4', input: queue({ tool_use_id: 'c'.repeat(128) }) })
+      expect(urls(requests)).toEqual(['/api/hook/question'])
+      expect(requests[0].body.callId).toBe('c'.repeat(128))
+    })
+
+    const title = (text: string) => ({ title: text, options: Array.from({ length: 8 }, () => '\ud800'.repeat(200)) })
+    it.each([
+      ['its PreToolUse', pre],
+      ['another tool', queue({ tool_name: 'exec_command' })],
+      ['a call Codex refused', queue({ tool_response: '{"accepted":false}' })],
+      ['a response not JSON', queue({ tool_response: 'not json' })],
+      ['no response', queue({ tool_response: undefined })],
+      ['no call id', queue({ tool_use_id: undefined })],
+      ['an empty call id', queue({ tool_use_id: '' })],
+      ['a call id with a line break', queue({ tool_use_id: 'c\n1' })],
+      ['a call id of 129 units', queue({ tool_use_id: 'c'.repeat(129) })],
+      ['five questions', queue({ tool_input: { questions: Array.from({ length: 5 }, () => ({ title: 'Ship it today?', options: ['Yes'] })) } })],
+      // A lone surrogate is 6 bytes in JSON: 14,400 of them pass the route's 48 KiB.
+      ['a body past the route\'s limit', queue({ tool_input: { questions: Array.from({ length: 4 }, () => title('\ud800'.repeat(2000))) } })],
+    ])('posts nothing for %s', async (_name, input) => {
+      const { port, requests } = await collect()
+      const stdout = await runHook({ port, engine: 'codex', tmuxPane: '%4', input })
+      expect([stdout, requests]).toEqual(['', []])
     })
   })
 

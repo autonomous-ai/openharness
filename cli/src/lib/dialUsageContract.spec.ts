@@ -213,6 +213,16 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": written out from it, not from the contract's lists.
+  it('names the queued question ring: one count, no flag (#5520)', () => {
+    const name = 'dial_needs_question_queued'
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_question_/.test(m))).toEqual([name])
+    expect(new Set<string>(DIAL_USAGE_METRICS).has(name)).toBe(true)
+    expect(new Set<string>(DIAL_FLAG_METRICS).has(name)).toBe(false)
+    expect(name.length).toBeLessThanOrEqual(64)
+    expect(name).toMatch(/^dial_[a-z0-9_]+$/)
+  })
+
   // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
   it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
     const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }
@@ -262,5 +272,20 @@ describe('the dial usage vocabulary', () => {
   it('marks the dial\'s voice with one fixed lower-case header and value', () => {
     expect(DIAL_VOICE_SURFACE_HEADER).toBe('x-harness-voice-surface')
     expect(DIAL_VOICE_SURFACE).toBe('dial')
+  })
+
+  // docs/plans/2026-12-17-dial-active-funnel-design.md: written out from it, not from the lists.
+  it('names the active funnel: three device flags, eight gateway flags (#5604)', () => {
+    const device = ['dial_active_installation_days', 'dial_funnel_connected_installation_days',
+      'dial_first_attach_installations']
+    const derived = ['dial_active_d1_returning_installations', 'dial_active_d7_returning_installations',
+      'dial_active_d28_returning_installations', 'dial_new_installations', 'dial_new_active_installations',
+      'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(active|funnel|first_attach)_/.test(m)).sort()).toEqual([...device].sort())
+    expect(DIAL_DERIVED_METRICS.filter((m) => /^dial_(active|new)_/.test(m)).sort()).toEqual([...derived].sort())
+    expect(DIAL_USAGE_METRICS).toEqual(expect.arrayContaining([...device, ...derived]))
+    expect(DIAL_FLAG_METRICS).toEqual(expect.arrayContaining([...device, ...derived]))
+    const file = new Set<string>(DIAL_FILE_METRICS)
+    expect(derived.filter((m) => file.has(m))).toEqual([])
   })
 })

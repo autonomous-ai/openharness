@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The update pair on macOS (README.md): an installed Harness.app, in /Applications and in the Dock, updates to the
-# bridge and is Tim.app in place.
+# The update pair on macOS (README.md): an installed Tim.app, in /Applications and in the Dock, updates to this branch's
+# Tim in place.
 #
 #   bash desktop/scripts/update-pair/macos.sh build <N-1 checkout> <vX.Y.Z_desktop> <out>
 #   bash desktop/scripts/update-pair/macos.sh run <N-1 checkout> <out>
 #
 # build: N-1 from the release tag's checkout, as that release's version, and N from this checkout, the next patch, each
-# a release build signed ad hoc (no Apple identity is here); N zipped as the bridge's Harness-macos zip (top level
-# Harness.app) and offered on the old keys from 127.0.0.1:8899. Both ask only that manifest (DESKTOP_UPDATE_METADATA_URL).
+# a release build signed ad hoc (no Apple identity is here) and named Tim.app, as upload-desktop.sh packages it; N
+# zipped with Tim.app at the top and offered on Tim's keys from 127.0.0.1:8899. Both ask only that manifest
+# (DESKTOP_UPDATE_METADATA_URL).
 # run: installs N-1 as a person has it, adds it to the Dock, opens it, has N-1's own updater install N
 # (drive_old_updater.dart), and checks what the person has then. Prints `ok:` lines and stops at the first `FAILED:`.
 # It changes /Applications, the Dock and ~/.harness, so it runs on a GitHub-hosted runner only.
@@ -20,7 +21,6 @@ source "$here/lib.sh"
 
 ID=ai.autonomous.harness
 APPS=/Applications
-HARNESS="$APPS/Harness.app"
 TIM="$APPS/Tim.app"
 case "$(uname -m)" in
   arm64) arch=arm64 ;;
@@ -38,8 +38,8 @@ if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
   exit 2
 fi
 
-# build_app <desktop folder> <version> <log>: a release build of that folder's Harness.app, signed ad hoc, as
-# tool/native_benchmark/prepare.py builds one without the Developer ID identity the Release config names.
+# build_app <desktop folder> <version> <log>: a release build of that folder's app (Xcode names it Harness.app), signed
+# ad hoc, as tool/native_benchmark/prepare.py builds one without the Developer ID identity the Release config names.
 build_app() {
   local folder="$1" version="$2" log="$3" plist
   if ! (
@@ -69,27 +69,29 @@ build() {
 
   build_app "$old/desktop" "$old_version" "$logs/build-n1.log"
   mkdir -p "$out/n1"
-  ditto "$built" "$out/n1/Harness.app"
-  ok "N-1 is $2's Harness.app, $old_version"
+  ditto "$built" "$out/n1/Tim.app"
+  ok "N-1 is $2's app as Tim.app, $old_version"
 
   build_app "$desktop" "$new_version" "$logs/build-n.log"
-  # The bridge's Harness-shaped zip: Harness.app at its top level, as upload-desktop.sh packages it.
-  local zip="$out/Harness-macos-$arch.zip"
-  (cd "$(dirname "$built")" && ditto -c -k --sequesterRsrc --keepParent Harness.app "$zip")
+  # Tim.app at the zip's top level, as upload-desktop.sh packages it.
+  mkdir -p "$out/n"
+  ditto "$built" "$out/n/Tim.app"
+  local zip="$out/Tim-macos-$arch.zip"
+  (cd "$out/n" && ditto -c -k --sequesterRsrc --keepParent Tim.app "$zip")
   pair manifest macos "$arch" "$new_version" "$zip" "$out/serve" "$BASE_URL"
   save_versions "$old_version" "$new_version"
-  ok "N is this branch's Harness.app, $new_version, zipped as the bridge's Harness-macos zip"
+  ok "N is this branch's app as Tim.app, $new_version, zipped as a release zips it"
 }
 
-# app_pid <app>: the app running from that bundle; false when none does.
-app_pid() {
+# tim_pid: the app running from Tim.app; false when none does.
+tim_pid() {
   local found
-  found="$(pgrep -f "^$1/Contents/MacOS/Harness( |\$)" | head -n 1 || true)"
+  found="$(pgrep -f "^$TIM/Contents/MacOS/Harness( |\$)" | head -n 1 || true)"
   [[ -n "$found" ]] && echo "$found"
 }
-harness_pid() { app_pid "$HARNESS"; }
-tim_running() { app_pid "$TIM" >/dev/null; }
-moved() { tim_running && [[ ! -e "$HARNESS" && ! -e "$HARNESS.prev" ]]; }
+shown_version() { plutil -extract CFBundleShortVersionString raw "$TIM/Contents/Info.plist" 2>/dev/null; }
+# N runs from Tim.app and the swap's backup is gone.
+updated() { [[ "$(shown_version)" == "$new_version" && ! -e "$TIM.prev" ]] && tim_pid >/dev/null; }
 
 dock_says() { "$out/dock" show "$ID"; }
 # What a person sees in the Dock, with the app not running (so no running app's own item stands in for a broken one):
@@ -113,54 +115,48 @@ restart_dock() {
 
 cleanup() {
   set +e
-  pkill -f "^$APPS/(Harness|Tim)\\.app/Contents/MacOS/Harness( |\$)"
+  pkill -f "^$TIM/Contents/MacOS/Harness( |\$)"
   [[ -z "${server_pid:-}" ]] || kill "$server_pid"
   "$out/dock" show "$ID" >"$logs/dock-at-exit.json" 2>&1
-  ls -d "$APPS"/Harness* "$APPS"/Tim* "$HOME"/.Trash/Harness* >"$logs/applications-at-exit.txt" 2>&1
+  ls -d "$APPS"/Tim* "$HOME"/.Trash/Tim* >"$logs/applications-at-exit.txt" 2>&1
   keep_app_logs
 }
 
 run() {
-  local old="$1" pid shown
+  local old="$1" pid
   load_versions
-  [[ -d "$out/n1/Harness.app" ]] || fail "no N-1 in $out: run build first"
-  for path in "$HARNESS" "$TIM"; do
-    [[ ! -e "$path" ]] || fail "$path is already here: this runner is not fresh"
-  done
+  [[ -d "$out/n1/Tim.app" ]] || fail "no N-1 in $out: run build first"
+  [[ ! -e "$TIM" ]] || fail "$TIM is already here: this runner is not fresh"
   pgrep -x Dock >/dev/null || fail "no Dock runs: this runner has no desktop session"
   swiftc -O "$here/dock.swift" -o "$out/dock" >"$logs/dock-build.log" 2>&1 || fail "dock.swift did not build"
   trap cleanup EXIT
 
   # --- N-1 as a person has it: in /Applications and in the Dock, opened from there, with settings of its own
-  ditto "$out/n1/Harness.app" "$HARNESS"
-  "$out/dock" add "$HARNESS" >/dev/null || fail "could not add $HARNESS to the Dock"
+  ditto "$out/n1/Tim.app" "$TIM"
+  "$out/dock" add "$TIM" >/dev/null || fail "could not add $TIM to the Dock"
   restart_dock
-  waits 30 dock_leads_to "$HARNESS" || fail "the Dock's new item does not lead to $HARNESS: $(dock_says)"
-  ok "$HARNESS ($old_version) is installed and in the Dock ($(dock_evidence))"
+  waits 30 dock_leads_to "$TIM" || fail "the Dock's new item does not lead to $TIM: $(dock_says)"
+  ok "$TIM ($old_version) is installed and in the Dock ($(dock_evidence))"
   seed_settings
   serve
-  open "$HARNESS"
-  waits "$APP_WAIT" harness_pid >/dev/null || fail "N-1 did not start from $HARNESS within $APP_WAIT s"
-  pid="$(harness_pid)" || fail "N-1 stopped running from $HARNESS"
-  ok "N-1 runs from $HARNESS (pid $pid)"
+  open "$TIM"
+  waits "$APP_WAIT" tim_pid >/dev/null || fail "N-1 did not start from $TIM within $APP_WAIT s"
+  pid="$(tim_pid)" || fail "N-1 stopped running from $TIM"
+  ok "N-1 runs from $TIM (pid $pid)"
 
-  # --- the update, by N-1's own updater; N then moves itself
-  drive "$old" "$HARNESS" "$pid"
-  if ! waits "$MOVE_WAIT" moved; then
-    ls -d "$APPS"/Harness* "$APPS"/Tim* >&2 2>/dev/null || true
-    fail "within $MOVE_WAIT s of N-1 quitting, Tim did not run from $TIM with no $HARNESS left"
+  # --- the update, by N-1's own updater
+  drive "$old" "$TIM" "$pid"
+  if ! waits "$UPDATE_WAIT" updated; then
+    ls -d "$APPS"/Tim* >&2 2>/dev/null || true
+    fail "within $UPDATE_WAIT s of N-1 quitting, $new_version did not run from $TIM with no Tim.app.prev left"
   fi
-  ok "Tim runs from $TIM"
+  ok "Tim $new_version runs from $TIM"
+  ok "no Tim.app.prev is left in $APPS"
 
   # --- what the person has now
-  shown="$(plutil -extract CFBundleShortVersionString raw "$TIM/Contents/Info.plist")"
-  [[ "$shown" == "$new_version" ]] || fail "$TIM is $shown, not $new_version"
-  ok "$TIM is $new_version"
-  ok "no Harness.app or Harness.app.prev is left in $APPS"
-  check_logged "moving Harness.app to Tim.app"
   # Quit, as a person quits it, and the Dock started again: its item is then the one the person kept, read from its
   # record, and the settings are on disk.
-  pid="$(app_pid "$TIM")" || fail "Tim stopped running from $TIM"
+  pid="$(tim_pid)" || fail "Tim stopped running from $TIM"
   kill -TERM "$pid"
   waits 30 gone "$pid" || fail "Tim (pid $pid) did not quit within 30 s of TERM"
   restart_dock

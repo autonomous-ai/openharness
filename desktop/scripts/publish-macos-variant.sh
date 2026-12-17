@@ -23,8 +23,7 @@
 # The Intel build is on the key without a CPU, `tim-macos`, which every Mac reads and the website download
 # serves (`tim-macos-dmg`): a new visitor gets a build that works on whatever Mac they have. Apple Silicon
 # takes the newer of it and tim-macos-arm64 (lib/update/desktop_updater.dart — the keys below must match
-# it). This publishes Tim's shape only: the bridge release's Harness-shaped packages on the old desktop-*
-# keys come from build-macos-variants.py --bridge, in CI (RELEASE.md, "Tim: the bridge release").
+# it).
 #
 # The version is REQUIRED: two runs have to publish one version, and upload-desktop.sh's auto-bump
 # reads the manifest, so the second run would see the first one's upload and bump again.
@@ -167,7 +166,6 @@ fi
 
 # --- publish the selected bundle ---
 export APP_BUNDLE OTA_KEY
-export APP_NAME=Tim
 export DMG_KEY="$OTA_KEY-dmg"
 export GCS_PATH="harness/desktop/$VER/$ARTIFACT.zip"
 export DMG_GCS_PATH="harness/desktop/$VER/$ARTIFACT.dmg"

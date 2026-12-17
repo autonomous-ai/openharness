@@ -88,7 +88,7 @@ About 365 lines, no new file. Cut since the draft (about 400): the pane read at 
 
 The tasks cite these by number.
 
-- **R0 Ends by hook.** A session's turns end by hook from the first Stop, StopFailure or Interrupt it sends in this daemon run. Until then every read goes to the funnel as it came.
+- **R0 Ends by hook.** A session's turns end by hook from the first Stop, StopFailure or Interrupt it sends in this daemon run, and a Claude Code session's from its first prompt hook too, so its first turn's end waits for its Stop or StopFailure (#5620); until its first Stop, a held end waits 5 s for it (R6's `FIRST_STOP_MS`), so an engine that sends none still ends its turns from the transcript. Until then every read goes to the funnel as it came.
 - **R1 The pass** (a live read of a session whose turns end by hook):
   1. a replay goes on as it came; when it carries a turn's start or end, what is held is dropped (the transcript was read again);
   2. an aborted end, or the end of a read the engine marked `over`, goes on at once. `over` is an end no Stop follows: Claude Code's `turn_duration` (a paused `/goal` pass, Task 6); every Codex end, since Codex runs its Stop and waits for it before it writes the end, and runs none for a turn that ended in an error or was stopped by a prompt hook (it has no StopFailure, Task 25);

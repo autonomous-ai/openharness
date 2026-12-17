@@ -149,10 +149,12 @@ it('preserves marker-only commands and foreign siblings of the exact Messages ho
   expect(await installHookSettings('codex', codex.settings, 19473, home)).toBe(true)
   const settings = JSON.parse(readFileSync(file, 'utf8'))
   expect(settings.hooks[event].slice(0, 3)).toEqual([blocks[0], { ...blocks[1], hooks: [sibling] }, blocks[2]])
-  expect(settings.hooks[event][3].hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
+  // 3 is notify.mjs's own PostToolUse block, for a question Codex queues while it works (#5520).
+  expect(settings.hooks[event][3].matcher).toBe('request_user_input_async')
+  expect(settings.hooks[event][4].hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
   const records = [...reviewRecords(codex.settings.reviewed!, file, settings).keys()]
   const label = codex.settings.reviewed!.events[event]
-  expect(records.filter(key => key.includes(`:${label}:`))).toEqual([`${file}:${label}:3:0`])
+  expect(records.filter(key => key.includes(`:${label}:`))).toEqual([`${file}:${label}:3:0`, `${file}:${label}:4:0`])
 })
 
 it('approves the required Codex hook when an earlier optional hook uses the same event', async () => {
@@ -673,7 +675,8 @@ it('launches Codex when its rules file cannot be written, and says so', async ()
   writeFileSync(join(home, 'rules'), 'a file where the folder goes')
   expect(await installHookSettings('codex', codex.settings, 19473, home)).toBe(true)
   expect(warn).toHaveBeenCalledWith("[hooks] could not allow Harness's agent commands in Codex's rules/harness.rules (the engine asks before each one):", expect.stringMatching(/^[A-Za-z_$][\w$]*( [A-Z][A-Z0-9_]+)?$/))
-  expect(JSON.parse(readFileSync(join(home, 'hooks.json'), 'utf8')).hooks.PostToolUse[0].hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
+  const blocks: HookBlock[] = JSON.parse(readFileSync(join(home, 'hooks.json'), 'utf8')).hooks.PostToolUse
+  expect(blocks.filter(isMessagesBlock).map(block => block.hooks[0].command)).toEqual([messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR)])
 })
 
 it.skipIf(process.getuid?.() === 0)('says only the allowance failed when a read-only file already has the hook', async () => {
@@ -745,10 +748,13 @@ it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]]
     writeFileSync(dir, 'a file where the folder goes')
     const installed = await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))
     const written = JSON.parse(readFileSync(file, 'utf8'))
-    expect(written.hooks[event]).toEqual(before ? [theirs] : undefined)
+    // Codex's notify.mjs block of its own in the same event stays, and is the one recorded there (#5520).
+    const notify = engine === 'codex' ? [{ matcher: 'request_user_input_async', hooks: [written.hooks.Stop[0].hooks[0]] }] : []
+    const left = [...notify, ...(before ? [theirs] : [])]
+    expect(written.hooks[event]).toEqual(left.length ? left : undefined)
     if (engine === 'codex') {
       const keys = Object.keys((parseToml(readFileSync(join(home, codex.settings.reviewed!.fileName), 'utf8')) as { hooks: { state: object } }).hooks.state)
-      expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([])
+      expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([`${realpathSync(file)}:post_tool_use:0:0`])
       expect(keys.some(key => key.includes(':stop:'))).toBe(true)
       expect(readFileSync(join(home, 'rules', 'harness.rules'), 'utf8')).toContain('decision="allow"')
     } else expect(written.permissions.allow).toEqual(claudeRules())
@@ -780,7 +786,8 @@ it.skipIf(process.getuid?.() === 0).each(['claude', 'codex'] as const)(
       ])
       if (engine === 'codex') {
         const keys = Object.keys((parseToml(readFileSync(join(home, codex.settings.reviewed!.fileName), 'utf8')) as { hooks: { state: object } }).hooks.state)
-        expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([])
+        // notify.mjs's own PostToolUse block, first, keeps its record; Agent Messages', after it, has none (#5520).
+        expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([`${realpathSync(file)}:post_tool_use:0:0`])
         expect(keys.some(key => key.includes(':stop:'))).toBe(true)
       }
     } finally { chmodSync(file, 0o644) }

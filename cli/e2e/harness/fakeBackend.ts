@@ -147,6 +147,8 @@ export class FakeBackend {
   /** How long what each machine sends up to the devices' lanes is held, ms, by machine id: a machine slow to answer
    *  (Diego's, 10-30), not a slow relay. Its handshakes and replies come late alike; what goes down to it does not. */
   readonly slowUp = new Map<string, number>()
+  /** What `slowUp` holds, cleared at close so nothing it held fires after the backend is gone. */
+  private readonly heldUp = new Set<NodeJS.Timeout>()
   /** What each web client sent towards its machine, as sent (sealed), by connection id. */
   readonly webSent = new Map<string, Frame[]>()
   /** What reached each web client from its machine, as relayed (sealed), by connection id. */
@@ -474,6 +476,8 @@ export class FakeBackend {
   }
 
   async close(): Promise<void> {
+    for (const held of this.heldUp) clearTimeout(held)
+    this.heldUp.clear()
     for (const client of this.wss.clients) client.terminate()
     await new Promise<void>((done) => this.wss.close(() => done()))
     await new Promise<void>((done) => this.server.close(() => done()))
@@ -831,8 +835,9 @@ export class FakeBackend {
   /** What a machine sends up to a device, later by `slowUp` if the machine is slow: equal delays fire in order. */
   private upToDevice(device: Device, machineId: string, frame: Frame): void {
     const late = this.slowUp.get(machineId) ?? 0
-    if (late > 0) setTimeout(() => this.sendDevice(device, frame), late)
-    else this.sendDevice(device, frame)
+    if (late <= 0) { this.sendDevice(device, frame); return }
+    const held = setTimeout(() => { this.heldUp.delete(held); this.sendDevice(device, frame) }, late)
+    this.heldUp.add(held)
   }
 
   private sendDevice(device: Device, frame: Frame): void {

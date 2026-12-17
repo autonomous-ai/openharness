@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { screenFor } from '../engines/screens.js'
+import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import type { PaneAsk, PaneView, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
 import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps } from './questionController.js'
@@ -1401,5 +1401,86 @@ describe('a cut Claude Code dialog and its hook question', () => {
       await tick(w)
       expect(onQuestion.mock.calls[0][2][0].q).toBe('and the relay, now and next week?')
     })
+  })
+})
+
+// Claude Code 2.1.347's own safety prompt on `rm -rf "$X"/*`, in bypass mode, counts down to an automatic block: the
+// clock ticks every second, and the pane's width decides where it and the reason wrap. One such dialog was announced as
+// 80 questions in 2 minutes (#5599). Real captures, engines/claude/__fixtures__/README.md.
+describe('a dialog that counts down to an automatic block (#5599)', () => {
+  const read = (name: string) => parseEngineQuestionPane('claude', readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')) as QuestionView
+  const wide = read('autoblock-2.1.347-100x30'), ticked = read('autoblock-ticked-2.1.347-100x30'), narrow = read('autoblock-2.1.347-60x30')
+  const id = (view: QuestionView) => questionRequestId('s1', view)
+  const COMMAND = ' rm -rf "$X"/*\n'
+  const edited = (view: QuestionView, from: string | RegExp, to: string): QuestionView => {
+    const dialog = view.dialog!.replace(from, to)
+    expect(dialog).not.toBe(view.dialog)
+    return { ...view, dialog }
+  }
+
+  it('keeps one id while its clock ticks', () => {
+    expect(ticked.dialog).not.toBe(wide.dialog)
+    expect(id(ticked)).toBe(id(wide))
+    expect(id(edited(wide, 'in 2:00', 'in 1:59:59'))).toBe(id(wide))
+  })
+
+  it('keeps that id in a narrower pane, where its reason and its clock wrap elsewhere', () => {
+    expect(id(narrow)).toBe(id(wide))
+  })
+
+  it('keeps the question line under the notice, also with no blank line between them', () => {
+    const close = edited(narrow, /session\n+/, 'session\n')
+    expect(id(close)).toBe(id(narrow))
+    expect(id(edited(close, 'Do you want to proceed?', 'Do you want to continue?'))).not.toBe(id(close))
+  })
+
+  it('is another question when an option, the command or the reason differs', () => {
+    expect(id({ ...wide, rows: [wide.rows[0], { ...wide.rows[1], label: 'No, and tell Claude what to do differently' }] })).not.toBe(id(wide))
+    expect(id(edited(wide, COMMAND, ' rm -rf "$HOME"/*\n'))).not.toBe(id(wide))
+    expect(id(edited(narrow, COMMAND, `${COMMAND} rm -rf ~\n`))).not.toBe(id(narrow))
+    // A command's line break is meaning: two commands are not one command with two arguments.
+    expect(id(edited(wide, COMMAND, ' rm -rf a\n b\n'))).not.toBe(id(edited(wide, COMMAND, ' rm -rf a b\n')))
+    expect(id(edited(wide, 'possibly-empty variable', 'unset variable'))).not.toBe(id(wide))
+    expect(id(edited(narrow, '│ path)', '│ path) twice'))).not.toBe(id(narrow))
+  })
+
+  it('keeps every word of a command that holds a clock', () => {
+    const run = (command: string) => id(edited(wide, COMMAND, ` ${command}\n`))
+    expect(run('echo at 10:30')).not.toBe(run('echo at 11:30'))
+    expect(run('echo in 1:30')).not.toBe(run('echo in 1:31'))
+  })
+
+  it('keeps a warning that counts nothing down', () => {
+    const warned = (words: string) => id(edited(wide, COMMAND, `${COMMAND} ⚠ ${words}\n`))
+    expect(warned('this deletes\n the folder')).not.toBe(warned('this deletes\n the home folder'))
+  })
+
+  // A heredoc or a commit message can start a command's line with `⚠` and hold a clock: only the clock may go.
+  it('keeps every word of a command line that starts with a warning and holds a clock', () => {
+    const run = (lines: string) => id(edited(wide, COMMAND, lines))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n'))
+    expect(run(' ⚠ deploy in 1:30\n')).not.toBe(run(' ⚠ release in 1:30\n'))
+    expect(run(' ⚠ backup at 10:30:00\n')).not.toBe(run(' ⚠ backup at 11:30:00\n'))
+    expect(run(' ⚠ wait in 1:30\n sleep 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n sleep 6s\n'))
+    expect(run(' ⚠ wait in 1:30\n 5s\n')).not.toBe(run(' ⚠ wait in 1:30\n 6s\n'))
+  })
+
+  // A status-shaped line drops only itself: joined into the notice, it would take the warning and the command with it.
+  it('keeps the command lines around a status-shaped line under a warning that holds a clock', () => {
+    const run = (lines: string) => id(edited(wide, COMMAND, lines))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n sleep 1 (5s)\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n sleep 1 (5s)\n'))
+    expect(run(' ⚠ deploy in 1:30\n rm -rf ~\n esc to interrupt\n')).not.toBe(run(' ⚠ deploy in 1:30\n ls ~\n esc to interrupt\n'))
+    expect(run(' ⚠ deploy in 1:30 (5s)\n rm -rf ~\n')).not.toBe(run(' ⚠ deploy in 1:30 (5s)\n ls ~\n'))
+  })
+
+  // Codex's queued-question line and its hint (#5520), drawn under the notice: the hint starts lowercase, as a notice's
+  // wrap does, but the `?` line ends the notice first, so neither is joined into it and the queue's words stay.
+  it('keeps a queued-question line under the notice as its own line', () => {
+    const queued = (view: QuestionView, count: string) =>
+      edited(view, /session\n/, `session\n  ? ${count}\n    shift+← to answer\n`)
+    expect(id(queued(ticked, '2 questions'))).toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(narrow, '2 questions'))).toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(wide, '1 question'))).not.toBe(id(queued(wide, '2 questions')))
+    expect(id(queued(wide, '2 questions'))).not.toBe(id(wide))
   })
 })

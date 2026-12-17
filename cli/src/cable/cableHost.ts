@@ -26,13 +26,14 @@ import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
 import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
-import { FleetRouter } from '../services/fleetRouter.js'
+import { FleetRouter, when } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
+import type { TranscribeOptions, Transcription } from './voiceSegments.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -202,7 +203,7 @@ export interface CableHostWiring {
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap, nor
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
-  /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
+  /** The dial answered a Harness agent's question, told once it is handed on, for the same counts: with the fleet
    *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. */
   answered?: (agentId: string, requestId: string) => void
   notificationRead?: (machineId: string, agentId: string, readToken: string) => void
@@ -881,9 +882,10 @@ export class DaemonCableHost implements CableHost {
     return this.windowOf(opts) === null ? this.registry?.entries().find((e) => e.agent.id === agentId) : undefined
   }
 
-  /** An agent of another app or terminal, heard on this computer, or undefined. Nothing of it may reach the core: the
-   *  fleet's router takes an id it does not know for a local agent and asks the core's doors, so each route here that
-   *  names an agent answers for it first. Asked with a window too: the dial may still hold it from the machine list. */
+  /** An agent of another app or terminal, heard on this computer, or undefined. The fleet's router refuses it as no
+   *  machine's (#5598), which the dial would show as "did not answer": each route here that names an agent answers for
+   *  it first, with the line that sends the person to its app or with nothing. Asked with a window too: the dial may
+   *  still hold it from the machine list. */
   private outside(agentId: string): HostAgent | undefined {
     return this.registry?.outside(agentId)
   }
@@ -905,6 +907,12 @@ export class DaemonCableHost implements CableHost {
   /** Whether the dial's id is another app's agent: the test `focus`, a tap and a swipe already make. */
   isOutside(agentId: string): boolean {
     return this.outsideEntry(agentId) !== undefined
+  }
+
+  /** Whether sendTurn answers that agent as another app's: one another app's source holds, listed or not, whatever the
+   *  dial's tab. Not isOutside, which a tap and a swipe ask of the machine list's copy alone. */
+  runsOutside(agentId: string): boolean {
+    return this.outside(agentId) !== undefined
   }
 
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
@@ -1603,8 +1611,12 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.lastRouted())
   }
 
-  stopTurn(agentId: string): void {
-    if (!this.outside(agentId)) this.viaFleet((r) => r.stopTurn(agentId))
+  /** False when the router refused it: its agent's machine is not known, has no lane, or did not answer its last
+   *  request (#5598). True for an agent outside Harness, which nothing reaches: the dial has its in-app line for it,
+   *  never "did not answer", which a dial on a window's tab, not knowing it is another app's, would show
+   *  (#5598 review). */
+  stopTurn(agentId: string): boolean | Promise<boolean> {
+    return !!this.outside(agentId) || this.viaFleet((r) => r.stopTurn(agentId))
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -1613,17 +1625,27 @@ export class DaemonCableHost implements CableHost {
 
   answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
-    this.answered(answer.agentId, answer.requestId)
-    return this.viaFleet((r) => r.answerReviewed(answer))
+    // Told once at most: a fleet's router that told it and then failed is asked again here as this host's own, which
+    // tells it again for the same answer (#5598 review).
+    let counted = false
+    return this.viaFleet((r) => r.answerReviewed(answer, () => {
+      if (counted) return
+      counted = true
+      this.answered(answer.agentId, answer.requestId)
+    }))
   }
 
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void {
-    if (this.outside(agentId)) return
-    this.answered(agentId, requestId)
-    this.viaFleet((r) => r.answer(agentId, requestId, answers))
+  /** False when refused, and true for an agent outside Harness, as `stopTurn`. */
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
+    if (this.outside(agentId)) return true
+    return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
+      if (sent) this.answered(agentId, requestId)
+      return sent
+    })
   }
 
-  /** An answer on the dial, for the dial's usage counts. A count never changes where the answer goes. */
+  /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the
+   *  dial answering again it would count one answer twice (#5598). A count never changes where the answer goes. */
   private answered(agentId: string, requestId: string): void {
     try { this.wiring.answered?.(agentId, requestId) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
   }
@@ -1936,15 +1958,17 @@ export class DaemonCableHost implements CableHost {
    * `signal` reaches both posts, so a recording the person cancelled stops uploading instead of spending
    * their voice quota on words nobody will read.
    */
-  async transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal): Promise<string> {
-    if (this.wiring.transcribe) return this.wiring.transcribe(pcm, sampleRate, lang, signal)
+  async transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> {
+    if (this.wiring.transcribe) {
+      return { transcript: await this.wiring.transcribe(pcm, sampleRate, lang, signal), fallback: false }
+    }
     // The text reaches the dial's glass as a toast, so it is addressed to the person holding it, not to
     // a terminal: signing in happens on the computer, and that is the one thing they need to know.
     const accessToken = this.wiring.accessToken
     if (!accessToken || this.wiring.signedIn?.() === false) throw new DeviceLine('signed_out')
     const autonomousEnv = this.wiring.environment?.() ?? ''
 
-    const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}`
+    const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}${options?.fallback ? '&fallback=1' : ''}`
     // The WAV is built ONCE: it is the same bytes on a retry, and re-encoding megabytes to say the same
     // thing twice is time taken out of a person's turn.
     const boundary = `harness-${Math.random().toString(36).slice(2)}`
@@ -2011,7 +2035,7 @@ export class DaemonCableHost implements CableHost {
       throw failure.line
     }
 
-    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string }; error?: { code?: unknown } }
+    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string; fallback?: unknown }; error?: { code?: unknown } }
     if (!json.success) {
       // A 200 that says success:false comes from something in between (a proxy, an older backend): its message is that
       // program's words, so only its code is read, through the known list, and the line is fixed by it (#5352).
@@ -2021,7 +2045,8 @@ export class DaemonCableHost implements CableHost {
         ? new DeviceLine('sign_in')
         : new DeviceLine('stt_failed')
     }
-    return json.data?.transcript ?? ''
+    // Only a true offers a fallback: an older backend sends no field, and a proxy's other value keeps today's rule (#5574).
+    return { transcript: json.data?.transcript ?? '', fallback: json.data?.fallback === true }
   }
 
   /** The control plane, derived from the socket URL the daemon already talks to. */
@@ -2176,8 +2201,8 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog } | null {
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2185,7 +2210,8 @@ export function cableQuestionFor(
   // A dialog the engine waits on (#5479): a code, which only the known ones pass. Another is no question with none to
   // ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions }
+  // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

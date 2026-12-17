@@ -271,6 +271,7 @@ engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
 engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
+engines/codex/asyncQuestions.spec.ts
 engines/codex/lastTurn.spec.ts
 engines/codex/providerMove.spec.ts
 engines/codex/screenHolds.spec.ts
@@ -722,6 +723,7 @@ lib/publishedGridConfig.spec.ts
 lib/purgeAgentService.folder.spec.ts
 lib/purgeAgentService.spec.ts
 lib/purgeAtFolderTrust.spec.ts
+lib/questionController.queued.spec.ts
 lib/questionController.spec.ts
 lib/recapReads.spec.ts
 lib/registry.admission.spec.ts

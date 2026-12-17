@@ -30,7 +30,8 @@ it('composes only what a contract declares: Claude Code corrects transcripts and
 it('declares Codex\'s events, and no subagent event', () => {
   expect(hookContracts.codex.settings.events).toEqual([
     { event: 'SessionStart', matcher: 'startup|resume|clear|compact' }, { event: 'UserPromptSubmit' }, { event: 'Stop' },
-    { event: 'PermissionRequest' }, { event: 'PreToolUse', matcher: 'request_user_input' }, { event: 'Interrupt', timeout: 3 }])
+    { event: 'PermissionRequest' }, { event: 'PreToolUse', matcher: 'request_user_input' },
+    { event: 'PostToolUse', matcher: 'request_user_input_async' }, { event: 'Interrupt', timeout: 3 }])
 })
 
 // Only the engine's own word for a conversation that starts with no history replays its first turn after a rebind
@@ -133,6 +134,7 @@ it('does not emit an end when core rejects a stale closure proposal', async () =
     turnState: () => parser.snapshot(), closeTurn, latestPromptAt: () => undefined,
     drain: async () => {}, noteEngineStopped: () => {}, emit, graceMs: 0,
     heldEnd: () => undefined, awaitEnd: () => {}, deliverHeldEnd: () => false, subagentsRun: () => false, heldBeforeHook: false,
+    announceTurnAborted: () => {},
   }, { sessionId: 'session' })
   expect(closeTurn).toHaveBeenCalledWith('session', parser.snapshot().identity)
   expect(emit).not.toHaveBeenCalled()

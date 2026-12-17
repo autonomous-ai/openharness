@@ -8,9 +8,9 @@
  *   throws, or whose promise rejects, is logged, at most once a minute per part with a count of the rest,
  *   and goes no further.
  * - `start` builds a part with members the others call in line (the fleet's routing), each with its
- *   fallback. A part whose start throws is left off; a member that throws answers its fallback, and five
- *   failures in a minute switch the part off for the life of the process. A `FAIL` fallback throws
- *   `ServiceUnavailableError`, which the dial's host reads as "route this computer by yourself".
+ *   fallback. A part whose start throws is left off; a member that throws, or whose promise rejects, answers its
+ *   fallback, and five failures in a minute switch the part off for the life of the process. A `FAIL` fallback
+ *   throws (or rejects) `ServiceUnavailableError`, which the dial's host reads as "route this computer by yourself".
  *
  * `HARNESSD_TEST_FAULTS` names fail them for the end-to-end suite: `<part>` its start, or every call into
  * a notice part, and `<part>.<member>` one member.
@@ -108,7 +108,9 @@ export function createPartGuard(options: PartGuardOptions = {}) {
             failed(part, member, error, stop)
             return answer(error)
           }
-          if (!deferred) return result
+          // A member that answers at once or later (the fleet's sendTurn, when its router asks the core again) is
+          // guarded either way: an answer at once stays one, and a rejection fails as a throw does (#5598 review).
+          if (!deferred && !(result instanceof Promise)) return result
           return Promise.resolve(result).catch((error: unknown) => {
             failed(part, member, error, stop)
             return answer(error)

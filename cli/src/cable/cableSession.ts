@@ -25,7 +25,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText } from './dialPlainText.js'
-import { VoiceSegments, realTimer } from './voiceSegments.js'
+import { VoiceSegments, realTimer, type TranscribeOptions, type Transcription } from './voiceSegments.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
@@ -565,13 +565,14 @@ export interface CableHost {
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
-  stopTurn(agentId: string): void
+  /** False when refused: nothing was sent, and the dial is told. */
+  stopTurn(agentId: string): boolean | Promise<boolean>
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
    * and travels verbatim, but for half an emoji the dial read as '?', put back — re-deriving it, or keying it by the
    * requestId, is how a rename at either end becomes an answer nobody gave.
    */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
   answerReviewed?(answer: ReviewedAnswer): Promise<AnswerReceipt>
   canSpeakQuestion?(agentId: string): boolean
   /** What the dial may do with an agent of the machine list, as letters of s v f a; undefined (an older host, a
@@ -584,6 +585,9 @@ export interface CableHost {
   routeMayCome?(agentId: string, opts?: { apps?: boolean }): boolean
   /** The app or terminal that agent runs in (`orca`, `ghostty`, …), for the words of a refusal. */
   hostOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
+  /** Whether that agent runs in another app or terminal, held in the machine list or heard on this computer: asked
+   *  whatever the dial's tab, where hostOf names no app on a window's. */
+  runsOutside?(agentId: string): boolean
   /** The dial is on that agent: its finished answer counts as seen. */
   markSeen?(agentId: string, opts?: { apps?: boolean }): void
   /** A rest of the dial on that agent switches its app's pane, or on tmux's or herdr's page brings its app: the session
@@ -653,8 +657,9 @@ export interface CableHost {
   scrolled(phase: 'down' | 'move' | 'up', dy: number, velocity: number): void
   updateAgent(agentId: string, model?: string, effort?: string): void
   /** PCM is 16-bit mono at `sampleRate`; the daemon owns the credential this needs. `signal` aborts the upload of a
-   *  recording that ended without its words being wanted; a host may ignore it. */
-  transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal): Promise<string>
+   *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
+   *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
+  transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
   /**
@@ -2363,11 +2368,23 @@ export class CableSession {
         if (this.link === link) await this.send({ t: 'visit.state', requestId, visitId, ...result })
         return
       }
-      case 'turn.send':
-        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame.
-        if (str('agentId') && str('text')) void Promise.resolve(this.host.sendTurn(str('agentId')!, str('text')!, undefined, this.tell))
+      case 'turn.send': {
+        const agentId = str('agentId'), text = str('text')
+        if (!agentId || !text) return
+        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next
+        // frame. Told only the router's refusal, the one outcome with a `reason` for a Harness agent (#5598): its
+        // words went nowhere and the dial took them for sent. The pane delivery's has a `message` alone: its
+        // `unknown` may be in the pane, where "Not sent" would have them said twice, and a held refusal has a line
+        // of its own (paneDelivery.ts). Decided before the words go, as voice's: an agent that leaves the list while
+        // its source refuses them is still another app's. A window's tab names no app (hostOf), yet the dial may hold
+        // an outside agent from the machine list, whose send answers with its source's reason: the host is asked too.
+        const outside = this.outsideHarness(agentId) || this.host.runsOutside?.(agentId) === true
+        void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
+          .then((sent) => sent && !sent.ok && sent.reason !== undefined && !outside
+            ? this.notAnswered(agentId) : undefined)
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
+      }
       case 'turn.stop': {
         const agentId = str('agentId')
         if (!agentId) return
@@ -2375,7 +2392,7 @@ export class CableSession {
           await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
-        this.host.stopTurn(agentId)
+        if (!await this.host.stopTurn(agentId)) await this.notAnswered(agentId)
         return
       }
       case 'draft.command': {
@@ -2441,7 +2458,7 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
           if (!asked) { await this.toast({ kind: 'answer_here' }); return }
-          this.host.answer(agentId, requestId, asked)
+          if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
       }
@@ -2595,7 +2612,7 @@ export class CableSession {
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
           this.voiceSegments = new VoiceSegments({ rate, lang, timer: realTimer,
-            transcribe: (pcm, signal) => this.host.transcribe(pcm, rate, lang, signal) })
+            transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options) })
         }
         return
       }
@@ -3334,9 +3351,10 @@ export class CableSession {
     }
     logTurn(String(transcript.length))
     if (!current()) return
-    // Speech the gate heard and the transcriber returned nothing for, when it went up raised: sent once more as the dial
-    // recorded it, unraised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). One that went up as it
-    // came is not, as it would be the same request (#5340). Lengths only in the log.
+    // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
+    // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
+    // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered is not, as it
+    // would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry
@@ -4811,13 +4829,14 @@ export class CableSession {
     await this.giveQuestion(agentId, id, open.questions[0].q)
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
-   *  restarted rang before it (cable/notices.ts). */
-  async hold(agentId: string, id: string, questions: unknown): Promise<void> {
+   *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).
+   *  [replaces]: it takes the place of the agent's open pane question, which no close will name. */
+  async hold(agentId: string, id: string, questions: unknown, replaces = false): Promise<void> {
     const open = this.questionInbox.read(agentId)
     // A quiet prompt of Clarify's turn (Diego, 2026-12-01) takes the place of a card with no frame of its own, and that
-    // card's close is dropped from here on: an older round dial kept its screen up. Never a pane question's: a card held
-    // over a stale one closes nothing.
-    const closed = open.ok && open.id !== id && open.id.startsWith(SHOWN_ONLY_PREFIX) && this.shows(agentId, open.id)
+    // card's close is dropped from here on: an older round dial kept its screen up. A pane question's only when the next
+    // replaces it, as every dial kept the first's frame and words: a card held over a stale one closes nothing.
+    const closed = open.ok && open.id !== id && (replaces || open.id.startsWith(SHOWN_ONLY_PREFIX)) && this.shows(agentId, open.id)
     this.questionInbox.set(agentId, id, questions, true)
     if (closed) await this.sendClose(agentId, open.id)
   }
@@ -5010,6 +5029,14 @@ export class CableSession {
   /** A listed line, never text: the dial, the Pro and the Max show the same words (toastLine.ts, #5364). */
   async toast(line: ToastLine): Promise<void> {
     await this.send({ t: 'toast', text: toastText(line) })
+  }
+
+  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). An agent the host
+   *  cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is refused by Harness,
+   *  never "Not sent:  did not answer." with no name (#5598 review). */
+  private notAnswered(agentId: string): Promise<void> {
+    const name = this.whoIs(agentId).name || this.lastRing.find((a) => a.id === agentId)?.name
+    return this.toast(name ? { kind: 'no_answer', name } : { kind: 'refused', app: 'harness' })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest

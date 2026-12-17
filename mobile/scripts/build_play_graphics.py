@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 MOBILE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(MOBILE.parent / "docs" / "branding" / "tim"))
-from build_icons import GREEN, ios_square  # noqa: E402  Tim's icon, as every launcher slot draws it
+from build_icons import draw, master  # noqa: E402  Tim's icon, as every launcher slot draws it
 REPO = MOBILE.parent
 OUT = MOBILE / "store" / "google-play"
 
@@ -42,9 +42,9 @@ FONT_TAGLINE = FONTS / "Geist-Regular.ttf"
 BACKGROUND = (10, 10, 10)
 INK = (250, 250, 250)
 INK_MUTED = (163, 163, 163)
-GLOW = GREEN  # the T's green
+GLOW = master().green  # the T's green
 
-MASTER = 2048
+MASTER = 1024
 # Everything is drawn at this multiple and resampled down once, so edges and
 # glyphs come out antialiased rather than stair-stepped.
 SUPERSAMPLE = 2
@@ -52,7 +52,7 @@ SUPERSAMPLE = 2
 
 def render_master() -> Image.Image:
     """The icon as a full-bleed square, as the iOS slots are drawn."""
-    return ios_square(MASTER)
+    return draw(MASTER, square=True)
 
 
 def build_icon(master: Image.Image) -> Image.Image:

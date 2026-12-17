@@ -14,8 +14,8 @@ menu (`About Tim`, `Quit Tim`), About, the setup tour (`Welcome to Tim`,
 `Opening Tim…`), update copy (`Tim 1.4.0 is available`) and the system's
 notification and privacy settings on macOS and Linux. Windows lists the app's
 notifications under its Start Menu shortcut, `Harness`, until the install moves,
-so the Windows hint names Harness. Its icon is the T turned on its side, one green shape on a navy tile
-(`docs/branding/tim/`), at every size the platforms draw. Copy that names the product, the account, the daemon, the CLI or
+so the Windows hint names Harness. Its icon is the T turned on its side, one green shape on a navy tile in a light
+grey frame (`docs/branding/tim/`), at every size the platforms draw. Copy that names the product, the account, the daemon, the CLI or
 one agent session stays Harness: `Sign in to Harness`, `Update Harness on <machine>`,
 `New Harness`, `Harness Store`. The app's files, folders, bundle and ids keep
 the Harness name (`Harness.app`, `Harness.exe`, `Programs\Harness`) until the

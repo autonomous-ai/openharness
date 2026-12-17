@@ -115,7 +115,10 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
-question keeps its frame. A dial that does not say `needs` gets what it got before.
+question keeps its frame. A question an agent queued while it works that follows its open queued question in the same
+turn (#5520) keeps the row's `id`, with its own line, and does not ring again. Every dial, `needs` or not, gets a
+`question.close` of the first's id, and no `question` frame of the next: it is held, never asked, read when its row is
+opened.
 
 **`agent.open.id`** (dial to daemon, optional, at most 15 B; a longer one is none): the row tapped, as an agent may have
 several. The round dial puts a tapped row's agent on its face (#4764), so with no `reason` the daemon records that agent
@@ -157,7 +160,8 @@ session, an unknown id counting; a faster one is dropped, with `cable: needs.tex
 at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
 asks nothing and draws the line.
 
-**`needs.ignore`: the Pro's ✕ clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179).
+**`needs.ignore`: the Pro's Dismiss clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179;
+a ✕ until #5603).
 The person knows, and wants the row gone without sending the agent anything.
 
 | | |
@@ -177,7 +181,7 @@ hidden changes nothing and counts nothing. The daemon takes it only from a dial 
 a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
 each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
 presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
-second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
+second. An older daemon names no `needsIgnore`, and the Pro's Dismiss sets aside, as before.
 
 **`needs.pick`: Send on Claude Code's usage-limit menu** (#5326). Claude Code draws "What do you want to do?" as a turn
 ends on a usage limit. To a dial that picks, its row is a pane row with `act: "m"`, the quota stop's line as its `text`,
@@ -303,8 +307,10 @@ the locked minute, never because nobody touched it.
   minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
   the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
   when it has heard the computer lock since it started.
-- With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose
-  hello has no `glass` keeps its own idle sleep.
+- The Desktop on macOS and Windows tells the devices each lock and unlock (`desktop/lib/devices/devices_lock.dart`),
+  and the state again when a devices process starts listening; on Linux it tells neither. With no Desktop running, or
+  on Linux, nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose hello has no
+  `glass` keeps its own idle sleep.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
 the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`.

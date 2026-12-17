@@ -1,7 +1,7 @@
 /**
  * Transcription for the cabled dial.
  *
- *   POST /api/voice/stt?lang=vi    multipart, one part `file` (WAV) → { transcript, lang }
+ *   POST /api/voice/stt?lang=vi[&fallback=1]    multipart, one part `file` (WAV) → { transcript, lang, fallback }
  *
  * ONE difference from routes/cursor.ts's endpoint, and it is the whole reason this file exists: this one
  * is authenticated by the caller's **SSO access token**, not by a shared secret. The `harness` CLI signs
@@ -24,6 +24,13 @@
  *      Deepgram is called and given back when Deepgram fails. Only PCM WAV is taken, so that length is
  *      known from the bytes (wavDurationMs).
  *
+ * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript can be tried again by
+ * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set. The
+ * daemon's one retry of a heard clip then sends `fallback=1`, and that upload goes to the fallback as it came instead
+ * of Deepgram, paid on OpenRouter's key and bounded by the same three checks, for a clip of at most FALLBACK_MAX_MS. Its
+ * seconds are kept when the fallback answered, words or none. When it failed or timed out, the same upload goes on to
+ * Deepgram as any other does.
+ *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
  */
@@ -34,6 +41,7 @@ import multipart from '@fastify/multipart'
 import { VOICE_WAV_LANGS, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
+import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from '../lib/voiceQuota.js'
 import { voiceIncrements, voiceSurface } from '../lib/voiceUsage.js'
@@ -50,6 +58,15 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 /** Per account. Dictation is a clip every few seconds at most; a client in a loop does not get far. */
 const PER_MINUTE = 10
 const MINUTE_MS = 60_000
+
+/** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. This bounds its length, and so
+ *  the wait, as the clip's deadline grows with it, at 29 s; FALLBACK_MAX_BYTES bounds its size. */
+const FALLBACK_MAX_MS = 60_000
+/** The largest clip the fallback is asked: 60 s of mono 16-bit at 48 kHz, the highest rate the route takes, plus room
+ *  for the header. The clip goes up whole, base64 in one JSON request, copies the voice budget does not count, so
+ *  without this a stereo or 32-bit header would make a minute 2-4 times larger (23 MB at 48 kHz stereo 32-bit). A
+ *  larger clip goes to Deepgram as any upload does. */
+const FALLBACK_MAX_BYTES = 60 * 48_000 * 2 + 64 * 1024
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
@@ -70,6 +87,8 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
   const perMinute = createRateLimiter('voice-stt', MINUTE_MS, PER_MINUTE)
+
+  if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
   app.post(VOICE_STT_PATH, async (req, reply) => {
     const userId = req.user?.sub ?? ''
@@ -152,13 +171,38 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const quotaMs = since(quotaStarted)
-    const lang = pickLang((req.query as { lang?: unknown } | undefined)?.lang)
+    const query = req.query as { lang?: unknown; fallback?: unknown } | undefined
+    const lang = pickLang(query?.lang)
+    const offered = sttFallback()
+    // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
+    const viaFallback = query?.fallback === '1' && offered && durationMs <= FALLBACK_MAX_MS
+      && audio.length <= FALLBACK_MAX_BYTES
     const started = performance.now()
     const timed = (sttMs: number) => reply.header('server-timing',
       `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)
     try {
-      // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
-      const transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang)
+      let transcript: string | undefined
+      if (viaFallback) {
+        // It never throws, and its result carries no error's words: only a status to log.
+        const result = await transcribeFallback(audio, lang)
+        if (result.outcome === 'text' || result.outcome === 'empty') transcript = result.transcript
+        logger.info('voice-stt fallback', {
+          user: userId,
+          model: FALLBACK_MODEL,
+          lang,
+          ms: result.ms,
+          chars: transcript?.length ?? 0,
+          outcome: result.outcome,
+          ...(result.status ? { status: result.status } : {}),
+        })
+      }
+      // The fallback down, out of credit or past its deadline: the upload goes to Deepgram as any other, so a raised
+      // clip's unraised Deepgram retry (#5173), which this one is, still finds the words.
+      const viaDeepgram = transcript === undefined
+      if (transcript === undefined) {
+        // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
+        transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang)
+      }
       const transcribeMs = performance.now() - started
       const sttMs = Math.round(transcribeMs)
       await voiceQuotaService.commit(uploadId).catch((err) => {
@@ -173,18 +217,20 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       }
       // The user is logged, the words are not. A transcript is the most private thing this service sees,
       // and the useful diagnostics — did it arrive, how big, what language, did it come back empty — do
-      // not require keeping it.
-      logger.info('voice-stt', {
-        user: userId,
-        bytes: audio.length,
-        lang,
-        chars: transcript.length,
-        readMs,
-        quotaMs,
-        sttMs,
-      })
+      // not require keeping it. A clip the fallback answered has only its fallback line above.
+      if (viaDeepgram) {
+        logger.info('voice-stt', {
+          user: userId,
+          bytes: audio.length,
+          lang,
+          chars: transcript.length,
+          readMs,
+          quotaMs,
+          sttMs,
+        })
+      }
       timed(sttMs)
-      sendSuccess(reply, { transcript, lang })
+      sendSuccess(reply, { transcript, lang, fallback: offered })
     } catch (err) {
       const sttMs = since(started)
       await voiceQuotaService.release(uploadId).catch(() => { /* the cleanup worker releases a stale pending one */ })

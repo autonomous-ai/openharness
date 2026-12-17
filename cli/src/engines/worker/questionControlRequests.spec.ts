@@ -57,6 +57,25 @@ describe('private question-control worker', () => {
     expect(keys).toEqual([...(engine === 'codex' ? ['2', 'Enter'] : ['2']), '2', '2', 'text:My answer', 'Enter', '2', 'Tab', '2', 'text:Custom choice', 'Enter', 'Tab', 'Enter'])
   })
 
+  it('presses Shift+Left or Shift+Right as a step of its own: one key, then the repaint wait (#5520)', async () => {
+    const s = setup('codex'), wait = vi.fn(async (_ms: number) => {})
+    s.control.apply = codex(wait).apply
+    for (const key of ['S-Left', 'S-Right'] as const) {
+      s.deps.query.mockClear(); wait.mockClear()
+      expect(await s.requests[APPLY]({ ...request, step: { kind: 'press', key } }, asker)).toEqual({ version: 1, ok: true })
+      expect(s.deps.query.mock.calls.map(call => (call as unknown as [string, { action: unknown }])[1].action)).toEqual([{ kind: 'key', key }])
+      expect(wait.mock.calls).toEqual([[350]])
+    }
+  })
+
+  it('takes no other key as a press, and no shifted key but the two as an effect (#5520)', () => {
+    for (const key of ['S-Left', 'S-Right']) expect(questionControlStep({ kind: 'press', key })).toBe(true)
+    for (const key of ['Escape', 'Enter', 'S-Up', '2', '', undefined]) expect(questionControlStep({ kind: 'press', key })).toBe(false)
+    expect(questionControlStep({ kind: 'press', key: 'S-Left', row })).toBe(false)
+    for (const key of ['S-Left', 'S-Right']) expect(questionControlAction({ kind: 'key', key })).toBe(true)
+    for (const key of ['C-c', 'Escape', 'S-Up']) expect(questionControlAction({ kind: 'key', key })).toBe(false)
+  })
+
   it('bounds the step and effect vocabulary, including total payload bytes', () => {
     for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: 1 }, { ...step, row: { ...row, number: 'C-c' } },
       { ...step, row: { ...row, walk: 'up' } }, { kind: 'text', row, text: 'a\u0000b' }, { kind: 'text', row, text: 'x'.repeat(32769) },

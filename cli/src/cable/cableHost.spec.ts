@@ -409,7 +409,7 @@ it('transcribes with the wiring\'s transcriber when given, and posts nothing', a
   const heard: unknown[][] = []
   const host = new DaemonCableHost(wiring({ transcribe: async (...args) => { heard.push(args); return 'Eval words' } }))
   const pcm = Buffer.alloc(2)
-  expect(await host.transcribe(pcm, 16000, 'en')).toBe('Eval words')
+  expect(await host.transcribe(pcm, 16000, 'en')).toEqual({ transcript: 'Eval words', fallback: false })
   expect(heard).toEqual([[pcm, 16000, 'en', undefined]])
   expect(posted).not.toHaveBeenCalled()
 })
@@ -1109,9 +1109,9 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     expect(fleet.sendTurn).not.toHaveBeenCalled()
   })
 
-  it('drops a turn for an agent it has never listed rather than guessing a machine', async () => {
-    // Falling back to the selected machine here is how a turn lands on the wrong computer. The local
-    // wiring is the only safe default: it is the machine the cable can vouch for.
+  it('refuses a turn for an agent it has never listed rather than guessing a machine', async () => {
+    // Falling back to the selected machine here is how a turn lands on the wrong computer, and to this computer how it is
+    // dropped by a core that has no such agent while the dial is told it was sent (#5598): it is refused, by name.
     AGENTS.length = 0
     const sendTurn = vi.fn()
     const fleet = crossFleet({ other: [{ id: 'r1', name: 'api' }] })
@@ -1119,9 +1119,9 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     await settled(host)
     await host.selectMachine('other')
 
-    host.sendTurn('ghost', 'where does this go?')
+    expect(host.sendTurn('ghost', 'where does this go?')).toMatchObject({ ok: false })
     expect(fleet.sendTurn).not.toHaveBeenCalled()
-    expect(sendTurn).toHaveBeenCalledWith('ghost', 'where does this go?')
+    expect(sendTurn).not.toHaveBeenCalled()
   })
 
   it('holds a machine’s last good list through a failure instead of blanking its tiles', async () => {
@@ -4001,6 +4001,20 @@ describe('cableQuestionFor a dialog (#5479)', () => {
   })
 })
 
+// A question Codex queued while it works (#5520): the core flags it, and only a flag of true is carried.
+describe('cableQuestionFor a queued question (#5520)', () => {
+  const frame = (payload: Record<string, unknown>) =>
+    ({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'qu_1', questions: [], ...payload } })
+
+  it('carries queued: true beside its questions', () => {
+    expect(cableQuestionFor(frame({ queued: true }))).toEqual({ agentId: 'a1', requestId: 'qu_1', questions: [], queued: true })
+  })
+
+  it.each([['yes'], [1], [false], [undefined]])('leaves it out for %s', (queued) => {
+    expect(cableQuestionFor(frame({ queued }))).not.toHaveProperty('queued')
+  })
+})
+
 describe('reviewed device answer receipts', () => {
   const answer = { agentId: 'review-local', requestId: 'question-1',
     questions: [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false }],
@@ -4142,6 +4156,36 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect((await host.listAgentsFlat()).map((a) => a.id)).toEqual(['local-1'])
   })
 
+  // #5598: this host's own router has no lane. Another machine's agent, never placed by it (r1) or placed only by a
+  // card that came while the fleet failed too (r9), went to this computer's core, which dropped it, and the dial heard
+  // ok.
+  it('refuses another machine\'s agent while the fleet is unavailable, never touching this computer', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'local-1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    const thrown = () => { throw unavailable() }
+    const fleet = port({ sendTurn: vi.fn(thrown), stopTurn: vi.fn(thrown), answer: vi.fn(thrown),
+      noteAgent: vi.fn(thrown), isLocalAgent: vi.fn(thrown), answerReviewed: vi.fn(async () => thrown()) })
+    const w = wiring({ fleet: () => fleet })
+    const host = new DaemonCableHost(w)
+    host.noteAgent('other', 'r9')
+    for (const id of ['r1', 'r9']) {
+      expect(host.sendTurn(id, 'hi')).toMatchObject({ ok: false })
+      expect(host.stopTurn(id)).toBe(false)
+      expect(host.answer(id, 'q', { k: 'v' })).toBe(false)
+      expect(await host.answerReviewed({ agentId: id, requestId: 'q', questions: [], answers: {}, selections: {} }))
+        .toMatchObject({ ok: false, error: 'That machine is unavailable. Check its connection.' })
+      expect(await host.activityText(id)).toBeNull()
+    }
+    expect(w.sendTurn).not.toHaveBeenCalled()
+    expect(w.stopTurn).not.toHaveBeenCalled()
+    expect(w.answer).not.toHaveBeenCalled()
+    // This computer's own agent still goes to its door, and says so.
+    expect(host.stopTurn('local-1')).toBe(true)
+    expect(host.answer('local-1', 'q', { k: 'v' })).toBe(true)
+    expect(w.stopTurn).toHaveBeenCalledWith('local-1')
+    expect(w.answer).toHaveBeenCalledWith('local-1', 'q', { k: 'v' })
+  })
+
   it('lets any other failure through, as before: only an unavailable fleet is routed around', async () => {
     const host = new DaemonCableHost(wiring({ fleet: () => port({
       knows: vi.fn(() => { throw new TypeError('a bug') }),
@@ -4190,11 +4234,15 @@ describe('the dial reaches the fleet through the core\'s port', () => {
 
   // With the fleet on, an answer goes through the fleet's router to the core, never through the wiring's own `answer`:
   // the devices hear of it here, for the count of a wait answered on the dial.
-  it('an answer on the dial is told before the fleet\'s router takes it, never for an agent outside Harness', async () => {
+  it('an answer on the dial is told as the fleet\'s router hands it on, never for an agent outside Harness', async () => {
     const told: string[] = []
     const fleet = port({
-      answer: vi.fn(() => { told.push('fleet answer') }),
-      answerReviewed: vi.fn(async () => { told.push('fleet reviewed'); return { ok: true as const, pending: true } }),
+      answer: vi.fn(() => { told.push('fleet answer'); return true }),
+      answerReviewed: vi.fn(async (_answer: unknown, handing?: () => void) => {
+        handing?.()
+        told.push('fleet reviewed')
+        return { ok: true as const, pending: true }
+      }),
     })
     const answered = vi.fn((agentId: string, requestId: string) => { told.push(`answered ${agentId} ${requestId}`) })
     const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
@@ -4208,7 +4256,56 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await reviewed('r1', 'q2')).toEqual({ ok: true, pending: true })
     host.answer('outside-1', 'q3', { k: 'v' })
     await reviewed('outside-1', 'q4')
-    expect(told).toEqual(['answered r1 q1', 'fleet answer', 'answered r1 q2', 'fleet reviewed'])
+    expect(told).toEqual(['fleet answer', 'answered r1 q1', 'answered r1 q2', 'fleet reviewed'])
+  })
+
+  // #5598 review: a refused send is not an answer, and with the dial answering again it would count one answer twice.
+  it('an answer refused before it was sent counts nothing; one sent counts once', async () => {
+    const fleet = port({
+      answer: vi.fn(() => false),
+      answerReviewed: vi.fn(async () => ({ ok: false as const, error: 'That machine is unavailable.', unsent: true as const })),
+    })
+    const answered = vi.fn()
+    const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
+    const reviewed = () => host.answerReviewed({ agentId: 'r1', requestId: 'q2', questions: [], answers: {}, selections: {} })
+    expect(host.answer('r1', 'q1', { k: 'v' })).toBe(false)
+    expect(await reviewed()).toMatchObject({ ok: false, unsent: true })
+    expect(answered).not.toHaveBeenCalled()
+    vi.mocked(fleet.answer).mockReturnValue(true)
+    vi.mocked(fleet.answerReviewed).mockImplementation(async (_answer, handing) => { handing?.(); return { ok: true, pending: true } })
+    expect(host.answer('r1', 'q1', { k: 'v' })).toBe(true)
+    expect(await reviewed()).toEqual({ ok: true, pending: true })
+    expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
+  })
+
+  // An answer the router placed only after asking the core again is counted as it comes back, as one placed at once.
+  it('an answer the fleet\'s router refuses later counts nothing; one it sends later counts once', async () => {
+    const fleet = port({ answer: vi.fn(async () => false) })
+    const answered = vi.fn()
+    const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
+    expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(false)
+    expect(answered).not.toHaveBeenCalled()
+    vi.mocked(fleet.answer).mockResolvedValue(true)
+    expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(true)
+    expect(answered.mock.calls).toEqual([['r1', 'q1']])
+  })
+
+  // #5598 review: the fleet's router told it was handing the answer on, then failed, and this host's own router handed it
+  // on again: one answer counted twice.
+  it('an answer the fleet failed after telling it, then this host\'s router handed on, counts once', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'local-1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    const fleet = port({ answerReviewed: vi.fn(async (_answer: unknown, handing?: () => void) => {
+      handing?.()
+      throw unavailable()
+    }) })
+    const answered = vi.fn()
+    const w = wiring({ fleet: () => fleet, answered, answerReviewed: vi.fn(async () => true) })
+    const host = new DaemonCableHost(w)
+    expect(await host.answerReviewed({ agentId: 'local-1', requestId: 'q', questions: [], answers: {}, selections: {} }))
+      .toEqual({ ok: true })
+    expect(w.answerReviewed).toHaveBeenCalledTimes(1)
+    expect(answered.mock.calls).toEqual([['local-1', 'q']])
   })
 
   it('an answer told that throws changes nothing the dial does', async () => {
@@ -4495,6 +4592,21 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
       expect(host.isOutside('o1')).toBe(false)
       expect(host.isOutside('r1')).toBe(false)
+    })
+
+    // #5598 review: sendTurn answers both copies with a reason of their own, on a window's tab too, where hostOf names
+    // no app: the dial must not tell either as the router's refusal.
+    it('runsOutside: the machine list\'s copy and one only heard here are, on a window\'s tab too', () => {
+      const { host, w } = setup()
+      onTab(host, ['r1'])
+      expect(host.hostOf('o1')).toBeUndefined()
+      expect(host.runsOutside('o1')).toBe(true)
+      const advertised = w.sessions
+      w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+      expect(host.isOutside('o1')).toBe(false)
+      expect(host.runsOutside('o1')).toBe(true)
+      expect(host.runsOutside('r1')).toBe(false)
+      expect(host.runsOutside('h-unknown')).toBe(false)
     })
 
     // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
@@ -4786,15 +4898,25 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside
-    // Harness, whatever its id, approves nothing, and the fleet never hears of it.
+    // Harness, whatever its id, approves nothing, and the fleet never hears of it. Nor is it a refusal the dial is told
+    // (#5598 review): the dial shows the in-app line for it, and "did not answer" would be wrong.
     it('an answer or a reviewed answer for an agent outside Harness, an approval\'s id or not, reaches nothing', async () => {
       const { host, fleet, heard } = setup()
-      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBeUndefined()
+      expect(host.answer('o1', 'approval:7', { approval: 'Allow' })).toBe(true)
       expect(await host.answerReviewed({ agentId: 'o1', requestId: 'approval:8', questions: [], answers: { approval: 'Allow' }, selections: {} }))
         .toEqual({ ok: false, error: 'Use the terminal to answer this question.' })
       expect(fleet.answer).not.toHaveBeenCalled()
       expect(fleet.answerReviewed).not.toHaveBeenCalled()
       expect(JSON.stringify(heard())).not.toContain('approval:')
+    })
+
+    // #5598 review: a Stop for an agent outside Harness reaches nothing, and is no refusal the dial is told: on a window's
+    // tab the dial does not know it is another app's, and "Not sent: it did not answer." would be wrong.
+    it('a Stop for an agent outside Harness reaches nothing and is not told as refused', async () => {
+      const { host, fleet, heard } = setup()
+      expect(host.stopTurn('o1')).toBe(true)
+      expect(fleet.stopTurn).not.toHaveBeenCalled()
+      expect(JSON.stringify(heard())).not.toContain('o1')
     })
 
     it('an answer for a Harness agent goes to the fleet as before, whatever its id', async () => {

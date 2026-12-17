@@ -9,7 +9,7 @@
  * than echo it back, because the bug this guards against is exactly the semantic Prisma+Mongo gets wrong:
  * a MISSING field is not null, so `{deletedAt: null}` alone silently drops every legacy row.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const findMany = vi.hoisted(() => vi.fn())
 const groupBy = vi.hoisted(() => vi.fn())
@@ -29,7 +29,10 @@ vi.mock('../lib/prisma.js', () => ({
     $runCommandRaw: runCommandRaw,
   },
 }))
-vi.mock('../lib/bus.js', () => ({
+// The real bus otherwise, so the dial read below is the real one, over a `pub` that has no Redis (noRedis.test-support.ts)
+// unless a test answers its MGET.
+vi.mock('../lib/bus.js', async original => ({
+  ...await original<typeof import('../lib/bus.js')>(),
   getAgentPresence,
   readAgentPresence,
   clearAgentPresence: vi.fn(),
@@ -46,6 +49,8 @@ const warn = vi.hoisted(() => vi.fn())
 vi.mock('../utils/logger.js', () => ({ logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
 const { machineService, MACHINE_LIST_MAX } = await import('./MachineService.js')
+const { computerDeviceId } = await import('./DeviceService.js')
+const { pub } = await import('../lib/bus.js')
 
 type Row = Record<string, unknown>
 type Where = Record<string, unknown>
@@ -195,7 +200,7 @@ describe('listForUser — what it reads', () => {
       machineId: 'm-full', computerId: 'cmp-1', workspaceId: 'ws-1', planId: 'plan-1', autonomousEnv: 'prod',
       authMode: 'remote', planName: 'Remote', billingStatus: 'active', createdAt: new Date('2026-03-01'),
       status: 'running', agentCount: 3, engine: 'claude', name: 'Studio', hostname: 'studio.local',
-      sessionKind: 'computer', hostMachineId: null,
+      sessionKind: 'computer', hostMachineId: null, dial: false,
     })
     expect(JSON.stringify(machine)).not.toContain(API_KEY)
   })
@@ -229,5 +234,59 @@ describe('listForUser — what it reads', () => {
   it('logs nothing for an account under the limit', async () => {
     await machineService.listForUser('u1')
     expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+// Which of the owner's machines has a dial attached now (#5597): the dials its computer's device socket says, kept under
+// that computer's device id (bus.setDeviceDials). The CLI offers a card to another machine only when its row says so.
+describe('listForUser — which machine has a dial', () => {
+  const [COMPUTER_A, COMPUTER_B] = ['a'.repeat(32), 'b'.repeat(32)]
+  const computer = (machineId: string, computerId: string, createdAt = new Date('2026-01-01')): Row =>
+    ({ ...base, machineId, userId: 'u1', computerId, autonomousEnv: 'prod', authMode: 'remote', createdAt })
+  /** What Redis holds: the keys the device sockets wrote. */
+  const keys = new Map<string, string>()
+  const say = (userId: string, computerId: string, dials: number) =>
+    keys.set(`device:${computerDeviceId(userId, 'prod', computerId)}:dials`, `${dials}:token-1`)
+  const mget = () => vi.spyOn(pub, 'mget')
+  const dialOf = async (): Promise<Record<string, unknown>> =>
+    Object.fromEntries((await machineService.listForUser('u1')).map((m) => [m.machineId, m.dial]))
+
+  beforeEach(() => {
+    keys.clear()
+    mget().mockImplementation((async (...wanted: string[]) => wanted.map((k) => keys.get(k) ?? null)) as never)
+    findMany.mockImplementation(async (args: Parameters<typeof answer>[1]) =>
+      answer([computer('a', COMPUTER_A), computer('b', COMPUTER_B), { ...base, machineId: 'cloud', userId: 'u1' }], args))
+  })
+  afterEach(() => { vi.mocked(pub.mget).mockRestore() })
+
+  it("says which of the owner's machines has a dial now", async () => {
+    say('u1', COMPUTER_A, 1)
+    say('u1', COMPUTER_B, 0)
+    expect(await dialOf()).toEqual({ a: true, b: false, cloud: false })
+  })
+
+  it("never counts another user's dial on the same computer", async () => {
+    say('u2', COMPUTER_A, 2)
+    expect(await dialOf()).toEqual({ a: false, b: false, cloud: false })
+  })
+
+  it("reads every row's dials in one round trip", async () => {
+    const many = Array.from({ length: MACHINE_LIST_MAX }, (_, i) =>
+      computer(`m-${i}`, i.toString(16).padStart(32, '0'), new Date(Date.UTC(2026, 0, 1, 0, i))))
+    findMany.mockImplementation(async (args: Parameters<typeof answer>[1]) => answer(many, args))
+    say('u1', (7).toString(16).padStart(32, '0'), 1)
+
+    const listed = await machineService.listForUser('u1')
+
+    expect(listed).toHaveLength(MACHINE_LIST_MAX)
+    expect(listed.filter((m) => m.dial).map((m) => m.machineId)).toEqual(['m-7'])
+    expect(pub.mget).toHaveBeenCalledOnce()
+    expect(vi.mocked(pub.mget).mock.calls[0]).toHaveLength(MACHINE_LIST_MAX)
+  })
+
+  it('reads no dial while Redis is down', async () => {
+    say('u1', COMPUTER_A, 1)
+    mget().mockRejectedValue(new Error('ECONNREFUSED'))
+    expect(await dialOf()).toEqual({ a: false, b: false, cloud: false })
   })
 })
