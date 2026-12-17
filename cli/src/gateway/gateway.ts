@@ -683,7 +683,9 @@ export class RelayGateway implements GatewayPort {
       return
     }
     if (type === 'autonomous_device_request') {
-      await this.deviceRequest(connId, frame)
+      // Taken before the E2EE gate below, and so before a share window's hold (#5592): a connection that asked for one
+      // reaches its window or nothing, never the device service in the core.
+      if (!this.remoteWindows?.holds(connId)) await this.deviceRequest(connId, frame)
       return
     }
     // ⚠️ Default-deny: the relay is NOT trusted. A frame is acted on only if it opens under this connId's
