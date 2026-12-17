@@ -25056,7 +25056,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     expect(existsSync(usageFile())).toBe(false)
   })
 
-  // The sign-in comes with the core's first view, which a dial's hello can come before.
+  // The sign-in comes with the core's first view, which a dial's hello can come before. No turn: a use sets connected
+  // on its own. The funnel's base goes with it (docs/plans/2026-12-17-dial-active-funnel-design.md, Decided 3).
   it('a dial attached before the sign-in was read is connected at the read that says signed in', async () => {
     vi.useFakeTimers()
     let signedIn = true
@@ -25069,8 +25070,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     seen.host.watching!(true)
     signedIn = true
     await host().listAgentSnapshot()
-    turnTo('h1')
-    expect(await counted(port)).toMatchObject({ dial_connected_installation_days: 1 })
+    expect(await counted(port)).toEqual({ dial_connected_installation_days: 1, dial_funnel_connected_installation_days: 1 })
   })
 
   it('counts the engine and host shown', async () => {
