@@ -31,7 +31,7 @@ import { procSockets } from './herdrOuter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import { parentChain, readPtyMaker, type ProcessName } from './scannedApp.js'
-import { cutScreen, type DialogFound, type DialogMiss } from './screenRead.js'
+import { cutScreen, SCREEN_BOUNDS, type DialogFound, type DialogMiss } from './screenRead.js'
 import { PID } from './tmux.js'
 import type { PaneSwitch } from './types.js'
 
@@ -52,6 +52,9 @@ const TAB = /^([1-9][0-9]{0,9})@(.+)$/
 const BY_PROCESS = /^pid:([1-9][0-9]{0,9})@(.+)$/
 /** The socket paths one process is read as listening on at most. */
 export const LISTENING_MAX = 16
+/** The kittys one dialogPanes call reads the sockets of at most: each read has a screen read's 2 s, and the look that
+ *  asks has 20 s for all its hosts. */
+export const KITTYS_ASKED_MAX = 4
 /** One `ss -xlnH` row of a listening unix stream socket at a path: its path, with no space as kitty's socket form has
  *  none, and its inode. An abstract socket's address starts with `@`. */
 const SS_LISTENING = /^u_str\s+LISTEN\s+[0-9]+\s+[0-9]+\s+(\/\S*)\s+([0-9]{1,20})\s+\*\s+[0-9]+\s*$/
@@ -77,8 +80,8 @@ export interface KittyDeps {
   now(): number
   /** The identity (`<dev>:<ino>`) of the socket at [path]; null when none is there, it is no socket, or on any error. */
   socketId(path: string): string | null
-  /** The unix socket paths a process listens on (listeningSockets); none when they cannot be read. This machine's
-   *  when not given. */
+  /** The unix socket paths a process listens on (listeningSockets); none when they cannot be read. This machine's,
+   *  by one listeningSockets reader a dialogPanes call, when not given. */
   listening?(pid: number): Promise<readonly string[] | undefined>
 }
 
@@ -92,33 +95,39 @@ export interface ListeningDeps {
   sockets(pid: number): Promise<readonly string[] | undefined>
 }
 
-/** The unix socket paths [pid] listens on, at most LISTENING_MAX, from that process's own sockets alone: never its
- *  environment, its arguments or kitty's `ls`, which holds every window's environment (#4227). macOS: lsof's `n` rows
- *  that name a path, its listening socket's and each connection accepted on it; a connection the process made names
- *  only its peer's address, `->0x…` (RECORDED_KITTY.byProcess.lsof). Linux: ss's listening rows whose inode is among
- *  the process's descriptors, as ss names a socket's process only by reading every process of the account (`-p`). None
- *  when they cannot be read: lsof or ss not run, ss failing, or the descriptors another account's. */
-export async function listeningSockets(pid: number, deps: ListeningDeps): Promise<readonly string[] | undefined> {
-  let paths: string[]
-  if (deps.platform === 'darwin') {
-    const { code, stdout } = await deps.run('/usr/sbin/lsof', ['-a', '-p', String(pid), '-U', '-F', 'n'], RUN_TIMEOUT_MS)
-    // lsof exits 1 having printed nothing for a process with no unix socket, or with none at all.
-    if (code === null) return undefined
-    paths = stdout.split('\n').filter((line) => line.startsWith('n/')).map((line) => line.slice(1))
-  } else {
-    const ss = deps.platform === 'linux' ? deps.onPath('ss') : null
-    const held = ss ? await deps.sockets(pid) : undefined
-    if (!ss || held === undefined) return undefined
-    if (held.length === 0) return []
-    const listed = await deps.run(ss, ['-xlnH'], RUN_TIMEOUT_MS)
-    if (listed.code !== 0) return undefined
-    const inodes = new Set(held)
-    paths = listed.stdout.split('\n').flatMap((line) => {
-      const row = SS_LISTENING.exec(line)
-      return row && inodes.has(row[2]) ? [row[1]] : []
-    })
+/** A reader of the unix socket paths a process listens on, at most LISTENING_MAX, from that process's own sockets alone:
+ *  never its environment, its arguments or kitty's `ls`, which holds every window's environment (#4227). macOS: lsof's
+ *  `n` rows that name a path, its listening socket's and each connection accepted on it; a connection the process made
+ *  names only its peer's address, `->0x…` (RECORDED_KITTY.byProcess.lsof). Linux: ss's listening rows whose inode is
+ *  among the process's descriptors, as ss names a socket's process only by reading every process of the account
+ *  (`-p`); ss lists the whole machine's, so it runs once a reader. Each command has a screen read's time, as the look
+ *  that asks has 20 s for all. None when they cannot be read: lsof or ss not run, ss failing, or the descriptors another
+ *  account's. */
+export function listeningSockets(deps: ListeningDeps): (pid: number) => Promise<readonly string[] | undefined> {
+  let listed: ReturnType<ListeningDeps['run']> | undefined
+  return async (pid) => {
+    let paths: string[]
+    if (deps.platform === 'darwin') {
+      const { code, stdout } = await deps.run('/usr/sbin/lsof', ['-a', '-p', String(pid), '-U', '-F', 'n'], SCREEN_BOUNDS.timeoutMs)
+      // lsof exits 1 having printed nothing for a process with no unix socket, or with none at all.
+      if (code === null) return undefined
+      paths = stdout.split('\n').filter((line) => line.startsWith('n/')).map((line) => line.slice(1))
+    } else {
+      const ss = deps.platform === 'linux' ? deps.onPath('ss') : null
+      const held = ss ? await deps.sockets(pid) : undefined
+      if (!ss || held === undefined) return undefined
+      if (held.length === 0) return []
+      listed ??= deps.run(ss, ['-xlnH'], SCREEN_BOUNDS.timeoutMs)
+      const { code, stdout } = await listed
+      if (code !== 0) return undefined
+      const inodes = new Set(held)
+      paths = stdout.split('\n').flatMap((line) => {
+        const row = SS_LISTENING.exec(line)
+        return row && inodes.has(row[2]) ? [row[1]] : []
+      })
+    }
+    return [...new Set(paths)].slice(0, LISTENING_MAX)
   }
-  return [...new Set(paths)].slice(0, LISTENING_MAX)
 }
 
 /** A kitten in a folder the core looks in for tmux without a shell, else on macOS kitty.app's own. */
@@ -181,7 +190,8 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
    *  entry and is not asked. */
   focusedWindows(panes: readonly Pane[], signal?: AbortSignal): Promise<Map<string, string | null> | undefined>
   /** Per process found, by its pid, its window by the window's own process, on the socket of the first of its makers
-   *  that listens on one in form that is this account's; `no socket` when none does. Each maker is asked once a call. */
+   *  that listens on one in form that is this account's; `no socket` when none does, `not read` when one of its makers
+   *  was past KITTYS_ASKED_MAX. Each maker is asked once a call. */
   dialogPanes(found: readonly DialogFound[]): Promise<ReadonlyMap<number, Pane | DialogMiss>>
 } {
   // Per window, the words being typed: two sends at once would mix in its prompt. Busy queues nothing.
@@ -211,10 +221,10 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     return at ? { match: `id:${at.id}`, listenOn: at.listenOn, path: at.path } : byProcess(pane)
   }
   // This machine's sockets when the caller gives none: lsof on macOS, ss on the PATH and /proc on Linux.
-  const listening = deps.listening ?? ((pid: number) => listeningSockets(pid, {
+  const machine = (): ((pid: number) => Promise<readonly string[] | undefined>) => listeningSockets({
     run: (file, args, timeoutMs) => deps.run(file, args, timeoutMs), platform: deps.platform,
     onPath: (name) => resolveBinaryOnPath(name, process.env), sockets: procSockets,
-  }))
+  })
 
   const refuse = (listenOn: string, path: string | undefined) => {
     if (refused.size === FOCUS_CALLS_MAX) refused.delete(refused.keys().next().value!)
@@ -303,9 +313,12 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     async dialogPanes(found) {
       // The windows of one kitty share its socket. A maker's paths come from its sockets, not a hook: each is held to the
       // form a hook's socket is, then to this account.
+      const listening = deps.listening ?? machine()
       const sockets = new Map<number, string | undefined>()
-      const listenedAt = async (maker: number): Promise<string | undefined> => {
+      // Its socket; null past KITTYS_ASKED_MAX kittys this call.
+      const listenedAt = async (maker: number): Promise<string | undefined | null> => {
         if (!sockets.has(maker)) {
+          if (sockets.size === KITTYS_ASKED_MAX) return null
           const paths = await listening(maker)
           sockets.set(maker, paths?.find((path) => PATH_SOCKET.test(`unix:${path}`) && ours(deps, path)))
         }
@@ -313,12 +326,13 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
       }
       const panes = new Map<number, Pane | DialogMiss>()
       for (const { pid, window, makers } of found) {
-        let path: string | undefined
+        // A maker not asked stops the walk: a kitty above it would be taken before the maker's own socket.
+        let path: string | undefined | null
         for (const maker of makers) {
           path = await listenedAt(maker)
           if (path !== undefined) break
         }
-        panes.set(pid, path === undefined ? 'no socket' : { adapter: 'kitty', id: `pid:${window}@unix:${path}` })
+        panes.set(pid, path === null ? 'not read' : path === undefined ? 'no socket' : { adapter: 'kitty', id: `pid:${window}@unix:${path}` })
       }
       return panes
     },

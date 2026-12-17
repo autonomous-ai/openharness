@@ -1098,7 +1098,7 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
 
   it("dialogPanes names the window by its own process on its kitty's listening socket", async () => {
     const linux = onLinux()
-    const { adapter, calls } = recorder({ listening: (pid) => listeningSockets(pid, linux.deps) })
+    const { adapter, calls } = recorder({ listening: listeningSockets(linux.deps) })
     const panes = await adapter.dialogPanes([IN_KITTY])
     expect(panes).toEqual(new Map([[IN_KITTY.pid, pane('pid:1526@unix:/tmp/kitty')]]))
     expect(linux.runs).toEqual([SS_RUN])
@@ -1126,7 +1126,7 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     for (const kitty of [MAKER, OFF]) expect(RECORDED_ROWS.find((p) => p.pid === kitty)?.executable, String(kitty)).toBe('kitty')
     const linux = onLinux()
     const asked: number[] = []
-    const { adapter } = recorder({ listening: (pid) => { asked.push(pid); return listeningSockets(pid, linux.deps) } })
+    const { adapter } = recorder({ listening: (pid) => { asked.push(pid); return listeningSockets(linux.deps)(pid) } })
     expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [MAKER, OFF] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
     expect(asked).toEqual([MAKER])
     asked.length = 0
@@ -1149,7 +1149,7 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
 
   it('kitty with remote control off listens on nothing: no socket', async () => {
     const linux = onLinux()
-    const { adapter, calls, owners } = recorder({ listening: (pid) => listeningSockets(pid, linux.deps) })
+    const { adapter, calls, owners } = recorder({ listening: listeningSockets(linux.deps) })
     expect(await adapter.dialogPanes([IN_KITTY_OFF])).toEqual(new Map([[IN_KITTY_OFF.pid, 'no socket']]))
     expect(calls).toEqual([])
     expect(owners).toEqual([])
@@ -1158,7 +1158,7 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
   it("another account's socket, an abstract one or one out of form is none", async () => {
     // User v's kitty: its descriptors are not this account's to read.
     const linux = onLinux()
-    const theirs = recorder({ listening: (pid) => listeningSockets(pid, linux.deps) })
+    const theirs = recorder({ listening: listeningSockets(linux.deps) })
     expect(await theirs.adapter.dialogPanes([IN_THEIR_KITTY])).toEqual(new Map([[IN_THEIR_KITTY.pid, 'no socket']]))
     expect(theirs.owners).toEqual([])
     // A socket at a path another account owns, as v's /tmp/kitty-v (uid 1001), however it was found.
@@ -1260,14 +1260,14 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
 
   it("listeningSockets reads lsof's unix rows on macOS and ss's listening rows by the process's inodes on Linux", async () => {
     const mac = onMac()
-    expect(await listeningSockets(LISTENER, mac.deps)).toEqual([LISTENER_PATH])
+    expect(await listeningSockets(mac.deps)(LISTENER)).toEqual([LISTENER_PATH])
     // Its client listens at its own path; its connection to the listener names no path.
-    expect(await listeningSockets(ITS_CLIENT, mac.deps)).toEqual(['/private/tmp/kb'])
-    expect(await listeningSockets(Number(lsof.none.args[3]), mac.deps)).toEqual([])
+    expect(await listeningSockets(mac.deps)(ITS_CLIENT)).toEqual(['/private/tmp/kb'])
+    expect(await listeningSockets(mac.deps)(Number(lsof.none.args[3]))).toEqual([])
     expect(mac.runs).toEqual([lsof.listener, lsof.client, lsof.none].map(({ args }) => listed(args)))
     const linux = onLinux()
-    expect(await listeningSockets(MAKER, linux.deps)).toEqual(['/tmp/kitty'])
-    expect(await listeningSockets(IN_KITTY_OFF.makers[0], linux.deps)).toEqual([])
+    expect(await listeningSockets(linux.deps)(MAKER)).toEqual(['/tmp/kitty'])
+    expect(await listeningSockets(linux.deps)(IN_KITTY_OFF.makers[0])).toEqual([])
     expect(linux.runs).toEqual([SS_RUN, SS_RUN])
   })
 
@@ -1281,19 +1281,19 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
 
   it('listeningSockets: none when they cannot be read', async () => {
     // Linux: another account's descriptors, no ss on the PATH, or ss failing.
-    expect(await listeningSockets(IN_THEIR_KITTY.makers[0], onLinux().deps)).toBeUndefined()
+    expect(await listeningSockets(onLinux().deps)(IN_THEIR_KITTY.makers[0])).toBeUndefined()
     const noSs = onLinux({ onPath: () => null })
-    expect(await listeningSockets(MAKER, noSs.deps)).toBeUndefined()
+    expect(await listeningSockets(noSs.deps)(MAKER)).toBeUndefined()
     expect(noSs.runs).toEqual([])
     for (const code of [null, 1]) {
       const failed = onLinux({ run: async () => ({ code, stdout: byProcess.ss.stdout }) })
-      expect(await listeningSockets(MAKER, failed.deps), String(code)).toBeUndefined()
+      expect(await listeningSockets(failed.deps)(MAKER), String(code)).toBeUndefined()
     }
     // macOS: lsof that did not run.
-    expect(await listeningSockets(LISTENER, { ...onMac().deps, run: async () => ({ code: null, stdout: '' }) })).toBeUndefined()
+    expect(await listeningSockets({ ...onMac().deps, run: async () => ({ code: null, stdout: '' }) })(LISTENER)).toBeUndefined()
     // Windows: no socket a process listens on is read there.
     const windows = onLinux({ platform: 'win32' })
-    expect(await listeningSockets(MAKER, windows.deps)).toBeUndefined()
+    expect(await listeningSockets(windows.deps)(MAKER)).toBeUndefined()
     expect(windows.runs).toEqual([])
   })
 
@@ -1302,9 +1302,9 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     const paths = Array.from({ length: 20 }, (_, i) => `/tmp/k${i}`)
     const rows = paths.map((path, i) => `u_str LISTEN 0      128             ${path} ${1000 + i} * 0\n`).join('')
     const many = onLinux({ run: async () => ({ code: 0, stdout: rows }), sockets: async () => paths.map((_, i) => String(1000 + i)) })
-    expect(await listeningSockets(MAKER, many.deps)).toEqual(paths.slice(0, 16))
+    expect(await listeningSockets(many.deps)(MAKER)).toEqual(paths.slice(0, 16))
     const lines = `p${LISTENER}\n${paths.map((path, i) => `f${i + 3}\nn${path}\n`).join('')}`
-    expect(await listeningSockets(LISTENER, { ...onMac().deps, run: async () => ({ code: 0, stdout: lines }) })).toEqual(paths.slice(0, 16))
+    expect(await listeningSockets({ ...onMac().deps, run: async () => ({ code: 0, stdout: lines }) })(LISTENER)).toEqual(paths.slice(0, 16))
   })
 
   it("with no listening given, the adapter reads a maker's sockets itself: on macOS by lsof, through its own run", async () => {
