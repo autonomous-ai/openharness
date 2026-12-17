@@ -22,7 +22,7 @@ Future<void> showAboutTim(BuildContext context) async {
 }
 
 /// The four rows, in order: the action whose keys a row prints, and its text.
-const kAboutTimRows = [
+const _aboutTimRows = [
   (ShortcutAction.newAgent, 'for a new agent'),
   (ShortcutAction.newSwarm, 'for a new tab'),
   (ShortcutAction.showLayout, 'to change the layout'),
@@ -163,7 +163,7 @@ class AboutTimBox extends StatelessWidget {
   /// the keys and the texts line up.
   Widget _rows(Map<ShortcutAction, AppShortcut> table, TextStyle body) {
     final rows = <TableRow>[];
-    for (final (action, words) in kAboutTimRows) {
+    for (final (action, words) in _aboutTimRows) {
       final shortcut = table[action];
       // A row whose action left the table would print keys nobody bound.
       assert(

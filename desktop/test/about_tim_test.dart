@@ -3,8 +3,6 @@
 /// come from the shortcut table, each platform's own.
 library;
 
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -69,13 +67,12 @@ void main() {
         await tap(tester, 'menu-bar-tim');
         await tap(tester, 'menu-bar-about');
       default:
-        final answered = Completer<void>();
         tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           'harness/app_menu',
           const StandardMethodCodec().encodeMethodCall(
             const MethodCall('showAbout'),
           ),
-          (_) => answered.complete(),
+          (_) {},
         );
         await settle(tester);
     }
@@ -154,6 +151,12 @@ void main() {
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(tester);
+      expect(box, findsNothing);
+
+      // And its ×, clicked as a person does.
+      await openAbout(tester);
+      expect(box, findsOneWidget);
+      await tap(tester, 'about-tim-close');
       expect(box, findsNothing);
 
       await tester.pumpWidget(const SizedBox());

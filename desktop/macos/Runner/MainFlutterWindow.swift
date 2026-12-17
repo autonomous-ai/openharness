@@ -90,7 +90,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     // several `orderFrontStandardAboutPanel` overloads, so the literal form is
     // ambiguous enough that the compiler offers a fix-it for a DIFFERENT method
     // — and a mismatch here fails silently: the guard falls through, the item
-    // keeps its stock action, and the About box quietly keeps its parenthesis.
+    // keeps its stock action, and About Tim quietly opens AppKit's stock panel
+    // in place of Tim's box.
     guard let about = appMenu.items.first(where: {
       $0.action.map(NSStringFromSelector) == "orderFrontStandardAboutPanel:"
     }) else { return }
