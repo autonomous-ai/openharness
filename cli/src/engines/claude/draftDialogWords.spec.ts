@@ -151,6 +151,10 @@ const WAIT_LINES: Record<string, string[]> = {
   mcp_input_form: ['  MCP server “deploy-helper” requests your input', '    Accept    Decline'],
   mcp_input_url: ['  MCP server “deploy-helper” wants to open a URL', '  ←/→ to switch · esc to cancel'],
   auto_mode: ["  Auto mode can't check actions in this session", '  enter to stay in auto mode · shift+tab to leave for accept edits mode and stop'],
+  org_settings: ['  Managed settings require approval', '    Yes, I trust these settings'],
+  resume: ['  This conversation has been inactive for 3 hours, so to continue, Claude has to re-read all 9 tokens.', '  ❯ Compact, then continue'],
+  credits: ['  Opus now runs on usage credits. Switch models?', '    Continue with usage credits'],
+  account: ["    Continue, and don't ask again for <account>", '    Change login'],
 }
 
 describe("a waiting screen's words outside its live dialog (#5622)", () => {

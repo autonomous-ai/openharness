@@ -13,6 +13,16 @@ import { screen } from './screen.js'
 const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
   ['100x30', '80x24', '60x20'].map(size => [`${screenName}-2.1.351-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
 
+/** Screens no capture reached (#5622): built from the 2.1.351 binary's own strings (__fixtures__/README.md), with a
+ *  person's values as `<account>`, `<model>`, `<setting>` and `N`. The account dialog at 2.1.351 has no title among its
+ *  strings, so its first line stands in for one. */
+const FROM_SOURCE: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
+  ['org-settings-2.1.351-from-source.txt', 'org_settings', 'org_settings_open', /^\s*Managed settings require approval/],
+  ['resume-2.1.351-from-source.txt', 'resume', 'resume_open', /^\s*Continue this conversation\?/],
+  ['credits-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*\S+ now runs on usage credits\. Switch models\?/],
+  ['account-2.1.351-from-source.txt', 'account', 'account_open', /^\s*Started as\b/],
+]
+
 const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
   ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code running in Bypass Permissions mode/),
   ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom API key in your environment/),
@@ -25,6 +35,7 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('mcp-elicitation-url', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” wants to open a URL/),
   // Auto mode's safety check unreachable, as through a gateway that does not pass it: captured at 100x30 only.
   ['auto-mode-cant-check-2.1.351-100x30.txt', 'auto_mode', 'auto_mode_open', /^\s*Auto mode can't check actions in this session/],
+  ...FROM_SOURCE,
 ]
 
 const dir = new URL('./__fixtures__/', import.meta.url)
@@ -97,6 +108,19 @@ describe('the screens Claude Code waits on the person at', () => {
     const reading = screen.inspect(capture)
     expect(reading.dialog).toBeNull()
     expect(reading.question).toMatchObject({ kind: 'question', question: expect.stringContaining('Deploy to staging?') })
+  })
+
+  // A costly resume and the switch to usage credits both speak of a usage limit's cost: neither reads as the other, and
+  // no one of these screens' lines counts toward another's.
+  it('reads each from-source screen as its own kind and no other', () => {
+    const kinds = FROM_SOURCE.map(([file]) => screen.inspect(own(file)).dialog)
+    expect(kinds).toEqual(FROM_SOURCE.map(([, dialog]) => dialog))
+    const titles = FROM_SOURCE.map(([file, , , title]) => own(file).split('\n').map(plain).find(line => title.test(line))!)
+    for (const [at, one] of titles.entries()) {
+      for (const other of titles.filter((_, index) => index !== at)) {
+        expect(screen.inspect(['', '─'.repeat(100), one, '', other].join('\n')).dialog, `${one} / ${other}`).toBeNull()
+      }
+    }
   })
 
   it('sends no part of the API key screen\'s key line', () => {
