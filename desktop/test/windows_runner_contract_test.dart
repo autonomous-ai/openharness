@@ -210,7 +210,6 @@ void main() {
         'WTS_SESSION_UNLOCK',
         'WTSQuerySessionInformationW(',
         'WTSSessionInfoEx',
-        'WTS_SESSIONSTATE_LOCK',
         'WTSFreeMemory(',
       ]) {
         expect(lock, contains(text), reason: text);
@@ -247,5 +246,34 @@ void main() {
     for (final other in ['flutter_window.cpp', 'fonts.cpp']) {
       expect(runner(other), isNot(contains('0x4854')), reason: other);
     }
+  });
+
+  // Microsoft documents WTSINFOEX_LEVEL1_W.SessionFlags as
+  // WTS_SESSIONSTATE_LOCK 0x0, WTS_SESSIONSTATE_UNLOCK 0x1 and
+  // WTS_SESSIONSTATE_UNKNOWN 0xFFFFFFFF. Read the other way round, a Pro's
+  // glass goes dark at every unlock. The reading is one header-only function
+  // that integration_test/windows_runner_native tests against those values on
+  // Windows CI; this keeps its shape and its test in the build.
+  test('the session flags are read as Microsoft documents them, an unknown '
+      'one never guessed', () {
+    final lock = runner('session_lock.cpp');
+    expect(lock, contains('#include "session_lock_flags.h"'));
+    expect(lock, contains('SessionLockedFromFlags('));
+    expect(lock, isNot(contains('SessionFlags ==')));
+    // Not known: `state` answers null, and Dart posts nothing at start.
+    expect(lock, contains('flutter::EncodableValue()'));
+    final flags = runner('session_lock_flags.h');
+    for (final shape in [
+      r'case WTS_SESSIONSTATE_LOCK:\s+return true;',
+      r'case WTS_SESSIONSTATE_UNLOCK:\s+return false;',
+      r'default:\s+return std::nullopt;',
+    ]) {
+      expect(flags, matches(RegExp(shape)), reason: shape);
+    }
+    expect('return true;'.allMatches(flags), hasLength(1));
+    final native = File('integration_test/windows_runner_native/CMakeLists.txt')
+        .readAsStringSync();
+    expect(native, contains('session_lock_flags_test.cpp'));
+    expect(native, contains('add_test(NAME session-lock-flags'));
   });
 }
