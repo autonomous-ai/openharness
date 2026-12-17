@@ -16,6 +16,7 @@ import { trackSocketLiveness } from './hub.js'
 import { createOrderedInbox } from './orderedInbox.js'
 import { declaredKind, trackSocket } from './wsAttribution.js'
 import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 
 const wss = createWss(WS_LIMITS.web, { echoFirstProtocol: true })
 const RECHECK_MS = 60_000
@@ -111,8 +112,8 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
     if (closed || ws.readyState !== WebSocket.OPEN) return
     if (Date.now() - windowStart >= 1000) { windowStart = Date.now(); count = 0 }
     if (binary || (Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw.byteLength) > 64 * 1024 || ++count > 120) { ws.close(1008, 'Invalid observer message'); return }
-    let frame: { type?: string; payload?: Record<string, unknown> }
-    try { frame = JSON.parse(raw.toString()) } catch { ws.close(1008, 'Invalid observer message'); return }
+    const frame = parseFrame<{ type?: string; payload?: Record<string, unknown> }>(raw, 'observer')
+    if (!frame) { ws.close(1008, 'Invalid observer message'); return }
     if (!opened && frame.type === 'observer_hello' && typeof frame.payload?.ephemeral === 'string'
       && /^[A-Za-z0-9+/]{43}=$/.test(frame.payload.ephemeral)) {
       opened = true

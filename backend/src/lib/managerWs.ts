@@ -11,6 +11,7 @@
  */
 import type { IncomingMessage } from 'http'
 import { frameKind, markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import type { Duplex } from 'stream'
 import { randomUUID } from 'crypto'
 import { WebSocket, type RawData } from 'ws'
@@ -229,8 +230,8 @@ export function attachManager(ws: WebSocket, managerId: string, poolKind: 'contr
   ws.on('message', (raw: RawData) => {
     lastSeen = Date.now()
     const rawBytes = Buffer.isBuffer(raw) ? raw.length : Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw.byteLength
-    let frame: ManagerFrame
-    try { frame = JSON.parse(raw.toString()) as ManagerFrame } catch { return }
+    const frame = parseFrame<ManagerFrame>(raw, 'manager')
+    if (!frame) return
     markCpuKind(frameKind('manager-ws', frame.t, MANAGER_FRAME_TYPES))
     switch (frame.t) {
       case 'up': {
