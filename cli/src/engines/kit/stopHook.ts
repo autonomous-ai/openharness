@@ -8,13 +8,26 @@ import { sid } from '../../lib/log.js'
 import type { HookStop, HookTurnContext } from '../facets/hooks.js'
 import type { LiveTurn } from '../facets/live.js'
 
+/** A failure's card, by its kind (Claude Code's StopFailure `error`); any other kind is an API error. A quota stop
+ *  (`rate_limit`) has none: the harness-device plugin's quota report gives it its own row. */
+const FAILURE_CARDS = new Map([
+  ['server_error', 'API overloaded or down'], ['authentication_failed', 'Signed out: run /login'],
+])
+const failureCard = (status: string | undefined, reason: string | undefined): string | undefined =>
+  status !== 'error' || reason === undefined || reason === 'rate_limit' ? undefined
+    : FAILURE_CARDS.get(reason) ?? 'API error'
+
 /** Capture the arrival's turn before the first await: a drain can open the next turn. */
 export async function closeTurnOnStop(
   { turnState, closeTurn, latestPromptAt, drain, noteEngineStopped, emit, graceMs, heldEnd, awaitEnd, deliverHeldEnd,
-    subagentsRun, heldBeforeHook }: HookTurnContext,
-  { sessionId, status, firedAt }: HookStop,
+    subagentsRun, heldBeforeHook, announceTurnAborted }: HookTurnContext,
+  { sessionId, status, reason, firedAt }: HookStop,
 ): Promise<void> {
   const hook = status === 'error' ? 'StopFailure' : 'Stop'
+  // A failure with a card ends its turn aborted, after that card, as every other pane engine's does
+  // (engines/otherEngines.ts STOP_RULES): the card rings it failed, and no recap follows to ring it finished too. A hook
+  // too old to send the kind says none.
+  const card = failureCard(status, reason)
   // A lead whose subagents run has not finished: its end stays held, and its first Stop with none running, after its
   // wrap-up, ends the turn. A failure ends it whatever runs.
   if (hook === 'Stop' && subagentsRun(sessionId)) { console.log(`[turn] ${sid(sessionId)} Stop left its turn open · subagents run`); return }
@@ -49,7 +62,7 @@ export async function closeTurnOnStop(
   }
   // None of its turn read yet (its tail lags, or an attach is reading the transcript): the turn opened by the time it
   // ran is its own, and that turn's end goes on as it is read, in the drain below or after it.
-  if (!held && !arrived?.turnOpen && firedAt !== undefined) awaitEnd(sessionId, firedAt)
+  if (!held && !arrived?.turnOpen && firedAt !== undefined) awaitEnd(sessionId, firedAt, card)
   await drain(sessionId)
   // A Stop hook is the one precise "the engine stopped writing" signal we get. When the mirror is
   // HOLDING a turn-end for finished async sub-agents, this is what tells it the wrap-up message is
@@ -61,17 +74,18 @@ export async function closeTurnOnStop(
   if (heldBeforeHook) { await new Promise(resolve => setTimeout(resolve, graceMs)); await drain(sessionId) }
   // The end the transcript read for this Stop's turn goes on.
   const end = heldEnd(sessionId)
-  if (end && ofIt(end) && deliverHeldEnd(sessionId)) return
+  if (end && ofIt(end) && deliverHeldEnd(sessionId, card)) return
   const open = turnState(sessionId)
   if (!open?.turnOpen || stale || !ofIt(open)) { leftAsLater(open, end); return } // its end already went on → nothing to do
   // Still open: the Stop hook beats the transcript's final text by about 200 ms (lib/commander.ts). Its end goes on
   // the moment it is read; none within the grace and a re-poll, and only then a force-close of a wedged turn, whose
   // assistant text is on disk by now.
-  awaitEnd(sessionId, open.identity)
+  awaitEnd(sessionId, open.identity, card)
   await new Promise(resolve => setTimeout(resolve, graceMs)); await drain(sessionId)
   const st = turnState(sessionId)
   if (st?.turnOpen && ofIt(st) && closeTurn(sessionId, st.identity)) {
     console.log(`[turn] ${sid(sessionId)} force-closed by ${hook} hook (after grace)`)
-    emit(sessionId, [{ type: 'turn_ended', payload: {} }])
+    if (card !== undefined) announceTurnAborted(sessionId, card)
+    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : { aborted: true } }])
   } else leftAsLater(st)
 }

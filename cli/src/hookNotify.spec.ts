@@ -13,6 +13,7 @@ import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
 import { ENGINES } from './engines/types.js'
+import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
 import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
@@ -2407,6 +2408,36 @@ describe('hook notify Command Code re-registration', () => {
     })
 
     expect(requests.map((r) => r.url)).toEqual(['/api/hook/turn-stop'])
+    expect(requests[0].body).not.toHaveProperty('reason')
+  })
+
+  // #5620: the kind decides the card's words in the daemon; the error's own text never leaves the hook.
+  it('a claude StopFailure in a pane sends its kind alone, one it does not know as unknown', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-cc4-'))
+    tmpDirs.push(dir)
+    const transcript = join(dir, 'projects', 'demo', 'abc.jsonl')
+    mkdirSync(join(dir, 'projects', 'demo'), { recursive: true })
+    writeFileSync(transcript, '{}\n')
+    const { port, requests } = await collect()
+    await Promise.all(['server_error', 'Overloaded: /Users/sentinel/x', undefined].map((error) => runHook({
+      port,
+      tmuxPane: '%4',
+      dataDir: join(dir, 'data'),
+      claudeProjectsDir: join(dir, 'projects'),
+      input: { hook_event_name: 'StopFailure', session_id: 'abc', transcript_path: transcript, error,
+        error_details: '529 sentinel-details', last_assistant_message: 'sentinel-message' },
+    })))
+    expect(requests.map((r) => [r.url, r.body.status, r.body.reason]).sort()).toEqual([
+      ['/api/hook/turn-stop', 'error', 'server_error'],
+      ['/api/hook/turn-stop', 'error', 'unknown'],
+      ['/api/hook/turn-stop', 'error', 'unknown'],
+    ])
+    expect(JSON.stringify(requests)).not.toContain('sentinel')
+  })
+
+  it('knows Claude Code\'s StopFailure kinds as the daemon does', () => {
+    const line = readFileSync(HOOK, 'utf8').match(/^const CLAUDE_STOP_FAILURE_KINDS = (\[.*\])$/m)
+    expect(runInNewContext(line?.[1] ?? 'null')).toEqual([...CLAUDE_STOP_FAILURE_KINDS])
   })
 })
 

@@ -928,6 +928,22 @@ add a kind there, not at the call site.
   macOS text-editing shortcuts serve ⌥⌫ and ⌘⌫.
 - The app has no flash UI: the dial is flashed with `harness flash`. `SerialPortLease` sees that
   flash's lease file and pauses daemon supervision so `harness start` cannot steal the port mid-write.
+- **The computer's lock reaches the devices** (#5553, `lib/devices/devices_lock.dart`), so a Harness Pro's
+  glass goes dark at the lock and lights at the unlock. The runner says each lock and unlock on
+  `harness/session_lock` (`macos/Runner/SessionLock.swift`, `windows/runner/session_lock.cpp`) and answers
+  `state` at start; `DevicesLockReporter` posts `{"type":"lock"}` or `{"type":"unlock"}` to the devices' own
+  listener: `devices.sock` after the CLI's privacy check, or on Windows the pipe `devices.json` names, proving
+  `devices-token`. It posts the state at start and again whenever this computer's `dial_status` starts
+  carrying `notify` (a devices listener newly open; also after every lost window connection, since
+  `DialState.disconnect` forgets the listener), one at a time, with one log line each
+  (`devices lock · posted|no listener|unproven|refused <status>|failed · timeout|failed · busy|failed · broken|failed · error [<errno>]`).
+  A post that failed or was refused 429 or 5xx is tried once more 2 s later, unless a newer state goes
+  first. Linux's runner has no lock source, so the app there sends neither.
+  On Windows `state` is null when the session's flags are not known (`session_lock_flags.h`), and nothing is
+  posted at start. `WTSRegisterSessionNotification` can be refused while Remote Desktop Services is not ready
+  (an app restored at sign-in): the runner retries it every 5 s, up to 12 times, and until it holds `state`
+  answers the error `not_heard`, which Dart logs once as `session lock · not heard`. A registration that holds
+  on a retry sends the state then as `locked` or `unlocked`, which is posted as any change.
 - `lib/update/desktop_updater.dart` self-updates from the GCS manifest (sha256-verified, strictly
   newer only, on macOS and Windows signed by the running app's own publisher:
   `lib/update/update_signature.dart`, and on Linux carrying Harness's Tauri signature for that file and version,

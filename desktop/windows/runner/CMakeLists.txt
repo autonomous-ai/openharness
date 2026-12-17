@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "fonts.cpp"
   "main.cpp"
+  "session_lock.cpp"
   "single_instance.cpp"
   "utils.cpp"
   "win32_window.cpp"
@@ -56,6 +57,8 @@ target_link_libraries(harness_notifications PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE harness_notifications "windowsapp.lib")
 # WIC encodes/decodes clipboard PNGs and keeps them in a COM stream.
 target_link_libraries(${BINARY_NAME} PRIVATE "windowscodecs.lib" "ole32.lib")
+# The session's lock and unlock, and whether it is locked now (session_lock.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "wtsapi32.lib")
 set_source_files_properties("notifications.cpp" PROPERTIES COMPILE_OPTIONS "/bigobj;/permissive-")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

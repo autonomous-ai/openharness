@@ -68,6 +68,7 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<HarnessClipboardImage>(messenger, GetHandle());
   fonts_ = std::make_shared<HarnessFonts>(messenger, GetHandle());
   fonts_->Start();
+  session_lock_ = std::make_unique<HarnessSessionLock>(messenger, GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -90,6 +91,8 @@ void FlutterWindow::OnDestroy() {
     fonts->Shutdown();
   }
   clipboard_image_ = nullptr;
+  // Unregistered while the window still exists.
+  session_lock_ = nullptr;
   // Every feature's channel goes before the engine its messenger belongs to.
   HarnessCommunityLinks::Instance().Detach();
   notifications_ = nullptr;
@@ -114,6 +117,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   const auto fonts = fonts_;
   if (fonts && fonts->HandleMessage(message, wparam)) {
     return 0;
+  }
+
+  // Heard, not taken: WM_WTSSESSION_CHANGE goes on to Flutter and its plugins.
+  if (session_lock_) {
+    session_lock_->HandleMessage(message, wparam);
   }
 
   if (message == WM_TIMER && wparam == kQuitTimer) {

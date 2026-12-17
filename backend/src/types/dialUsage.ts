@@ -200,6 +200,10 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_RING_FAILED_SOURCES.flatMap(s => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`] as const),
   ...DIAL_RING_FAILED_KINDS.map(k => `dial_ring_failed_kind_${k}` as const),
   'dial_ring_installation_days',
+  // The active funnel's day flags: active, and its own connected base (docs/plans/2026-12-17-dial-active-funnel-design.md).
+  'dial_active_installation_days', 'dial_funnel_connected_installation_days',
+  // A computer's first plug-in ever, the funnel's new dial (docs/plans/2026-12-17-dial-active-funnel-design.md, Decided 5).
+  'dial_first_attach_installations',
 ] as const
 
 /** In the file only, never sent: the gateway turns them into the used-day and unused-day waits as a day closes. */
@@ -229,6 +233,10 @@ export const DIAL_DERIVED_METRICS = [
   ...DIAL_WAIT_BUCKETS.map(b => `dial_wait_unused_day_elsewhere_${b}` as const),
   'dial_wait_unused_day_none',
   'dial_file_unreadable_installation_days',
+  // The active funnel's returns and new dials (docs/plans/2026-12-17-dial-active-funnel-design.md).
+  ...RETURN_DAYS.map(d => `dial_active_d${d}_returning_installations` as const),
+  'dial_new_installations', 'dial_new_active_installations',
+  ...RETURN_DAYS.map(d => `dial_new_d${d}_returning_installations` as const),
 ] as const
 
 export const DIAL_FILE_METRICS = [...DIAL_DEVICE_METRICS, ...DIAL_WAIT_RAW_METRICS] as const
@@ -249,9 +257,9 @@ export interface DialUsageSink {
    * changed it: a flag set today already, by this run or an earlier one, answers false. */
   add(metric: DialFileMetric, n?: number): boolean
   /** True the first time this computer ever reaches [mark]; kept in the file past its 35 days. */
-  firstEver(mark: 'connected' | 'used'): boolean
+  firstEver(mark: 'connected' | 'used' | 'attached'): boolean
   /** What firstEver would answer now, spending nothing. */
-  unreached(mark: 'connected' | 'used'): boolean
+  unreached(mark: 'connected' | 'used' | 'attached'): boolean
 }
 export type DialVoiceEnd =
   // since: when the send began, wall-clock ms: the words can start the agent's turn before the send returns.

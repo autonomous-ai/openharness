@@ -279,6 +279,7 @@ class DialStatus {
     this.updating,
     this.problem,
     this.eye,
+    this.listening = false,
   });
 
   static const none = DialStatus(attached: false);
@@ -334,6 +335,12 @@ class DialStatus {
   /// computer's own.
   final HarnessEye? eye;
 
+  /// Whether the devices process's own listener is open: the door the window
+  /// tells this computer's lock and unlock by (`devices/devices_lock.dart`).
+  /// The devices send `notify`, the Notifications mode, only while it is (CLI
+  /// `services/devices.ts` `sayStatus`), and only to this computer's windows.
+  final bool listening;
+
   /// What to call this robot on screen.
   ///
   /// `hw` is what the firmware detected itself as at boot — `cst816s`, `cst9217+axp2101` — which is a
@@ -374,6 +381,7 @@ class DialStatus {
         ? json['problem'] as String
         : null,
     eye: HarnessEye.fromJson(json['eye']),
+    listening: json['notify'] is String,
   );
 }
 
@@ -426,9 +434,15 @@ class DialState extends ChangeNotifier {
   }
 
   /// A lost host connection cannot leave USB controls writable. Retain the
-  /// last readings until the daemon greets this window again.
+  /// last readings until the daemon greets this window again. Nor does it
+  /// leave the devices' listener open: the devices process that answers the
+  /// next connection may be a new one, which has not heard the lock.
   void disconnect() {
-    if (!status.attached && !devices.any((d) => d.attached)) return;
+    if (!status.attached &&
+        !status.listening &&
+        !devices.any((d) => d.attached)) {
+      return;
+    }
     apply(
       DialStatus(
         attached: false,

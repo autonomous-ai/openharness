@@ -25009,7 +25009,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     expect(existsSync(usageFile())).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect(Object.values(written())).toEqual([
-      { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_first_use_installations: 1 },
+      {
+        dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_first_use_installations: 1,
+        dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1, dial_first_attach_installations: 1,
+      },
     ])
   })
 
@@ -25018,7 +25021,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
     seen.host.watching!(true)
     turnTo('h1')
-    expect(await counted(port)).toEqual({ dial_connected_installation_days: 1, dial_used_installation_days: 1 })
+    expect(await counted(port)).toEqual({
+      dial_connected_installation_days: 1, dial_used_installation_days: 1,
+      dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1,
+    })
   })
 
   // dial-ports.json has kept each board that greeted as a dial since long before dial-setup.json's mark.
@@ -25055,7 +25061,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     expect(existsSync(usageFile())).toBe(false)
   })
 
-  // The sign-in comes with the core's first view, which a dial's hello can come before.
+  // The sign-in comes with the core's first view, which a dial's hello can come before. No turn: a use sets connected
+  // on its own. The funnel's base goes with it (docs/plans/2026-12-17-dial-active-funnel-design.md, Decided 3), and the
+  // first plug-in the attach signed out could not spend (Decided 5).
   it('a dial attached before the sign-in was read is connected at the read that says signed in', async () => {
     vi.useFakeTimers()
     let signedIn = true
@@ -25068,8 +25076,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     seen.host.watching!(true)
     signedIn = true
     await host().listAgentSnapshot()
-    turnTo('h1')
-    expect(await counted(port)).toMatchObject({ dial_connected_installation_days: 1 })
+    expect(await counted(port)).toEqual({
+      dial_connected_installation_days: 1, dial_funnel_connected_installation_days: 1, dial_first_attach_installations: 1,
+    })
   })
 
   it('counts the engine and host shown', async () => {
@@ -25278,7 +25287,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     seen.host.watching!(true)
     await port.stop()
     const at = readFileSync(usageFile(), 'utf8')
-    expect(Object.values(written())).toEqual([{ dial_connected_installation_days: 1 }])
+    expect(Object.values(written())).toEqual([
+      { dial_connected_installation_days: 1, dial_funnel_connected_installation_days: 1, dial_first_attach_installations: 1 },
+    ])
     turnTo('h1')
     await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
     expect(readFileSync(usageFile(), 'utf8')).toBe(at)

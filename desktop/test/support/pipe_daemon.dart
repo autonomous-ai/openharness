@@ -187,6 +187,10 @@ class PipeDaemon {
         );
       case 'GET /api/status':
         response.write(jsonEncode(status ?? {'pid': pid}));
+      // The devices' listener's one route (CLI `services/devicesListener.ts`),
+      // on a pipe of its own: a message taken is answered with nothing.
+      case 'POST /':
+        response.statusCode = 204;
       default:
         response.statusCode = 404;
         response.write(jsonEncode({'error': 'NOT_FOUND'}));
