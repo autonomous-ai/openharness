@@ -33,6 +33,20 @@ export function verifyProblems(
   }
 
   const known = new Set(own.flatMap((snapshot) => snapshot.sources.map((source) => source.id)))
+  // A source's version: its own (Claude Code's CHANGELOG section), else the lowest snapshot that lists it (Codex). An
+  // own version that does not parse falls back to the snapshot's, so a typo still needs a capture rather than none.
+  const sourceVersion = new Map<string, string>()
+  for (const snapshot of own) {
+    const at = parseVersion(snapshot.version)
+    if (!at) continue
+    for (const source of snapshot.sources) {
+      const was = sourceVersion.get(source.id)
+      if (was === undefined || versionAtLeast(was, at)) sourceVersion.set(source.id, snapshot.version)
+    }
+  }
+  for (const snapshot of own) {
+    for (const { id, version } of snapshot.sources) if (version && parseVersion(version)) sourceVersion.set(id, version)
+  }
   const seen = new Set<string>()
   for (const screen of ledger) {
     const problem = (text: string) => problems.push(`screen ${screen.id}: ${text}`)
@@ -66,6 +80,15 @@ export function verifyProblems(
         else if (result === 'misread') problem(`capture ${label(capture)} does not read as ${outcome.read}`)
       }
       if ('fromSource' in outcome && outcome.fromSource.trim() === '') problem('fromSource names no source')
+      // A screen's older capture shows only the sources it already had: each new one needs a capture of its own.
+      for (const id of screen.sources) {
+        const from = sourceVersion.get(id)
+        const at = parseVersion(from ?? null)
+        if (!base || grandfathered.has(id) || !at) continue
+        if (!outcome.captures.some((capture) => versionAtLeast(capture.version, at))) {
+          problem(`source ${id} is from ${from}, but no capture is at or after it`)
+        }
+      }
     } else if (outcome.notAWait.trim() === '') problem('notAWait gives no reason')
     for (const id of screen.sources) {
       if (!known.has(id)) problem(`source ${id} is in no ${engine} snapshot`)
