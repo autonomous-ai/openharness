@@ -329,7 +329,7 @@ void main() {
         expect(log.lines, ['devices: devices lock · failed · timeout']);
       });
 
-      test('a failure names the Windows error, or none it has not', () async {
+      test('a failure names the Windows error, or what it was', () async {
         await devices();
         expect(
           await poster(dial: (path) async => throw PipeOpenFailed(path, 5))
@@ -338,11 +338,16 @@ void main() {
         );
         expect(
           await poster(dial: (path) async => throw PipeBusy(path)).post(false),
-          'failed · error',
+          'failed · busy',
+        );
+        expect(
+          await poster(dial: (_) async => throw const PipeBroken()).post(true),
+          'failed · broken',
         );
         expect(log.lines, [
           'devices: devices lock · failed · error 5',
-          'devices: devices unlock · failed · error',
+          'devices: devices unlock · failed · busy',
+          'devices: devices lock · failed · broken',
         ]);
       });
     },
