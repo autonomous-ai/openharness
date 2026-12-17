@@ -10,7 +10,8 @@ import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
-  const found = locateQuestionPane(capture) ?? teammateSetup(capture)
+  const located = locateQuestionPane(capture)
+  const found = located ? goalProposal(capture, located) : teammateSetup(capture)
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -61,6 +62,32 @@ function teammateSetup(capture: string): FoundDialog | null {
   if (found.length < 2 || !found[0][1] || found.slice(1).some(row => row[1])) return null
   const rows = found.map((row, index) => ({ number: String(index), label: row[2], checked: false, walk: 'down' as const }))
   return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
+}
+
+/** The session goal proposal's two titles, the new goal's and the replacing one's, and its one row in each (2.1.351,
+ *  #5640; from source: 88141181, 88141350, 88141620, 88141229). */
+const GOAL_TITLE = /^\s*Claude proposes (?:a goal|replacing the goal)\s*$/
+const GOAL_ROW = /^(?:Set this goal|Replace the goal)$/
+
+/**
+ * Claude Code's session goal proposal (2.1.351, #5640; session-goal-proposal-2.1.351-from-source.txt), the model's
+ * SetGoal tool asking the person: one numbered row under a body of the model's condition, and in the replace form the
+ * person's earlier goal after `Current goal:`. The shared parser reads its row, but takes the line over it, a line of
+ * the body, as its question, which could be either of those: so the question is the screen's own title, found between
+ * the screen's last rule and the row, and the body is never carried. With the title out of the pane it is open, and too
+ * little to announce. Read only with its footer the screen's last line, as the live screen draws it: a draft that typed
+ * it whole with its rule, or the conversation over the transcript view quoting it, read as an open question.
+ */
+function goalProposal(capture: string, found: FoundDialog): FoundDialog | null {
+  const view = found.view
+  // The one row first: a question of any other rows costs nothing more at each look.
+  if (view?.kind !== 'question' || view.permission || view.typeRow || view.rows.length !== 1 || !GOAL_ROW.test(view.rows[0].label)) return found
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  if (lines.slice(found.at + 1).some(line => line.trim())) return null
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const title = lines.findLastIndex((line, index) => index >= from && index < found.at && GOAL_TITLE.test(line))
+  const { dialog: _body, ...asked } = view
+  return { ...found, view: title < 0 ? { ...asked, question: '', partial: true } : { ...asked, question: lines[title].trim() } }
 }
 
 function startsAtRowOne(capture: string): boolean {
