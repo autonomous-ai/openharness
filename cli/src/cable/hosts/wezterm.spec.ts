@@ -499,7 +499,7 @@ describe("a startup dialog in WezTerm's pane outside Harness (#5624)", () => {
   it('dialogPanes reads the list once and names the pane on each tty', async () => {
     const { calls, adapter } = focusRecorder([listed])
     const panes = await adapter.dialogPanes([found(10, 'pts/0'), found(20, 'pts/2'), found(30, 'pts/9')])
-    expect(panes).toEqual(new Map([[10, pane('0')], [20, pane('2')], [30, 'no pane']]))
+    expect(panes).toEqual(new Map<number, unknown>([[10, pane('0')], [20, pane('2')], [30, 'no pane']]))
     expect(calls).toEqual([list])
     // macOS names the tty as `ps` does too, `ttys004` for `/dev/ttys004`.
     const mac = focusRecorder([{ code: 0, stdout: JSON.stringify([{ ...recordedEntries[0]!, pane_id: 4, tty_name: '/dev/ttys004' }]) }],
