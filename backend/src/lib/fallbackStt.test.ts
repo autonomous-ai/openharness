@@ -169,6 +169,26 @@ describe('the fallback client', () => {
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.74 * 32_000, 11.34 * 32_000))
   })
 
+  it('speech is 16 voiced frames unbroken: 320 ms is sent with 300 ms either side, 300 ms is QUIET', () => {
+    const run = made(2, [0, 2, 0], [1, 1.32, 3_000])
+    expect(trimmedAudio(pcmOf(run), 16_000)).toEqual(pcmOf(run).subarray(0.7 * 32_000, 1.62 * 32_000))
+    expect(trimmedAudio(pcmOf(made(2, [0, 2, 0], [1, 1.3, 3_000])), 16_000)).toBeNull()
+  })
+
+  it('a softer start over a tenth of the speech is kept', () => {
+    const clip = made(7, [0, 7, 0], [1, 1.5, 400], [1.5, 6, 3_000])
+    expect(trimmedAudio(pcmOf(clip), 16_000)).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 6.3 * 32_000))
+  })
+
+  it('trims on 20 ms frames of whole samples at another rate, keeping the samples after the last frame', async () => {
+    // 11,025 Hz: 220-sample frames, 150 of them and 75 samples over. Silence to 1 s: the first speech frame starts at
+    // sample 11,000, so the clip goes up from 15 frames before it, sample 7,700, to its very end.
+    const clip = wavFile({ seconds: 3, rate: 11_025 })
+    level(pcmOf(clip), 0, 1, 0, 11_025)
+    await fallback()(clip, 'vi')
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(7_700 * 2))
+  })
+
   it('a short reply between two taps is heard: a tap never lifts the cut-off over what the dial gate hears', async () => {
     // 1 s: a full-scale tap of two frames at each end and 0.4 s of speech at 1,500, which the dial's gate hears.
     const clip = made(1, [0, 1, 0], [0, 0.04, 32_767], [0.3, 0.7, 1_500], [0.96, 1, 32_767])
@@ -216,8 +236,8 @@ describe('the fallback client', () => {
     const signals: AbortSignal[] = []
     answer = (index, signal) => { signals.push(signal); return hang(index, signal) }
     let result: unknown
-    // 1 s plus 100 ms for each of 40 s: 5 s.
-    void fallback(1_000, 100)(wavFile({ seconds: 40 }), 'vi').then((r) => { result = r })
+    // 1 s plus 100 ms for each of the 40 s the clip came with, though 1.3 s of it is sent: 5 s.
+    void fallback(1_000, 100)(made(40, [1, 40, 0]), 'vi').then((r) => { result = r })
     await vi.advanceTimersByTimeAsync(4_999)
     expect(result).toBeUndefined()
     expect(signals.map((signal) => signal.aborted)).toEqual([false])

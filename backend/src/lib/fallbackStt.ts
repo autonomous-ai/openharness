@@ -19,17 +19,17 @@ const FALLBACK_DEADLINE_MS_PER_SECOND = 400
 
 const FRAMES_PER_SECOND = 50
 /**
- * Only the clip's edges are trimmed, from MARGIN_MS before its first speech to MARGIN_MS after its last: a transcriber
- * invents words where no one speaks (Whisper large-v3 answered a 55.7 s vi clip padded with 4.3 s of digital silence
- * whole plus 15 made-up words), and a silent tail made a 60 s clip's answer take 17 s instead of 3.7 s. Its pauses go up
- * untouched: on 12-17 (#5574) every way of cutting them out lost real words with gpt-4o-transcribe (66% and 44% of the
- * words matched), while the whole clip and the edge trim alone kept 99-100%, none made up.
- * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR and VOICED_SHARE of the clip's 95th-percentile frame:
- *   the dial's noise floor in the logs runs ~200-670 while speech frames run in the thousands, and the share is
- *   relative so a quiet speaker still counts. The share is capped at VOICED_CAP: on a clip of a second or so the
- *   full-scale taps are its 95th-percentile frame, and a tenth of them would hide a short reply. A frame the dial's own
- *   gate counts (cli/src/cable/voiceLevel.ts: mean |sample| over 600, so RMS over 600) is always voiced here, so a clip
- *   the dial heard is never QUIET.
+ * Only the clip's edges are trimmed, from MARGIN_MS before its first speech to MARGIN_MS after its last, for the wait:
+ * on 12-17 (#5574) a 60 s clip with a silent tail took ~17 s whole and ~3.7 s trimmed. Its pauses go up untouched: every
+ * way of cutting them out lost real words with gpt-4o-transcribe (66% and 44% of the words matched), while the whole
+ * clip and the edge trim alone kept 99-100%, none made up. (Whisper large-v3, tried first, made words up in silence:
+ * 15 at the end of a clip padded with 4.3 s of it.)
+ * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR and VOICED_SHARE of the clip's 95th-percentile frame,
+ *   so a quiet speaker still counts. Room noise above a tenth of the speech, such as 450 under 3,000 (the dial's floor
+ *   in the logs runs ~200-670), counts as voice and is sent: it costs wait, not words. The share is capped at
+ *   VOICED_CAP: on a clip of a second or so the full-scale taps are its 95th-percentile frame, and a tenth of them would
+ *   hide a short reply. A frame the dial's own gate counts (cli/src/cable/voiceLevel.ts: mean |sample| over 600, so RMS
+ *   over 600) is always voiced here, so a clip the dial heard is never QUIET.
  * - Speech is a run of SPEECH_RUN_FRAMES voiced frames unbroken, 320 ms, the dial's own voice gate: the full-scale taps
  *   that start and end a dial recording, and clicks, are a frame or two and never count.
  */
