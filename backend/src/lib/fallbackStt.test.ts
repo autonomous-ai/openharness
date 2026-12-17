@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFallbackStt, FALLBACK_TARGET, sttFallback, voicedAudio } from './fallbackStt.js'
+import { createFallbackStt, FALLBACK_TARGET, sttFallback, trimmedAudio } from './fallbackStt.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -48,22 +48,6 @@ function level(pcm: Buffer, from: number, to: number, rms: number, rate = 16_000
   for (let i = Math.round(from * rate); i < Math.round(to * rate); i++) pcm.writeInt16LE(i % 2 ? -rms : rms, i * 2)
 }
 
-/**
- * A breath at RMS 100 from 0.35 s to 0.6 s of every whole second: under the voice, and a quarter of the frames, so the
- * clip's 20th-percentile frame is a breath, as a speaker's quiet between words is; never 0.8 s, so never a pause. A clip
- * whose frames are all equally loud, as wavFile's alone are, holds no frame above its own quiet: no voice.
- */
-function breathe(pcm: Buffer, seconds: number, rate = 16_000): void {
-  for (let k = 0; k + 1 <= seconds; k++) level(pcm, k + 0.35, k + 0.6, 100, rate)
-}
-
-/** wavFile's loud samples, breathed: speech from start to end, in one span. */
-function spoken(seconds: number, rate = 16_000, before?: Buffer): Buffer {
-  const file = wavFile({ seconds, rate, before })
-  breathe(file.subarray(file.length - Math.round(seconds * rate) * 2), seconds, rate)
-  return file
-}
-
 /** A 16 kHz clip of `seconds`, its samples set by `parts` of [from, to, rms] in turn. */
 function made(seconds: number, ...parts: Array<[number, number, number]>): Buffer {
   const file = wavFile({ seconds })
@@ -90,12 +74,12 @@ function readWav(base64: string): { rate: number; channels: number; bits: number
 }
 
 describe('the production client', () => {
-  it('asks OpenRouter on the trimmed key, in 5 s plus 250 ms a second of the clip', () => {
+  it('asks OpenRouter on the trimmed key, in 5 s plus 400 ms a second of the clip', () => {
     expect(FALLBACK_TARGET).toStrictEqual({
       endpoint: 'https://openrouter.ai/api/v1/audio/transcriptions',
       key: expect.any(Function),
       deadlineMs: 5_000,
-      deadlineMsPerSecond: 250,
+      deadlineMsPerSecond: 400,
     })
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     expect(FALLBACK_TARGET.key()).toBe(KEY)
@@ -117,7 +101,7 @@ describe('the fallback client', () => {
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     // Another chunk before the samples and a 24 kHz rate: the speech is sent with a 44-byte header at the clip's rate.
     const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
-    const clip = spoken(2, 24_000, fllr)
+    const clip = wavFile({ seconds: 2, rate: 24_000, before: fllr })
     const result = await fallback()(clip, 'vi')
     expect(result).toStrictEqual({ transcript: 'words 0', outcome: 'text', ms: expect.any(Number) })
     expect(calls).toHaveLength(1)
@@ -135,98 +119,80 @@ describe('the fallback client', () => {
   })
 
   it('sends a whole minute of unbroken speech in one call, uncut', async () => {
-    const clip = spoken(60)
+    const clip = wavFile({ seconds: 60 })
     expect((await fallback()(clip, 'en')).transcript).toBe('words 0')
     expect(calls).toHaveLength(1)
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
   })
 
-  it('sends no silence before the speech or after it but 200 ms', async () => {
+  it('sends no silence before the speech or after it but 300 ms', async () => {
     const trailing = made(14, [10, 14, 0])
     await fallback()(trailing, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(trailing).subarray(0, 10.2 * 32_000))
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(trailing).subarray(0, 10.3 * 32_000))
 
     calls = []
     const leading = made(14, [0, 4, 0])
     await fallback()(leading, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(leading).subarray(3.8 * 32_000))
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(leading).subarray(3.7 * 32_000))
+  })
+
+  it('sends the pauses between the speech untouched', async () => {
+    // Silence to 1 s, speech, pauses of 3 s and 4 s, speech to 21 s, silence to 22 s: 0.7 s to 21.3 s goes up whole.
+    const clip = made(22, [0, 1, 0], [6, 9, 0], [13, 17, 0], [21, 22, 0])
+    await fallback()(clip, 'vi')
+    expect(sentSamples()).toEqual([20.6 * 16_000])
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
+    expect(trimmedAudio(pcmOf(clip), 16_000)).toEqual(pcmOf(clip).subarray(0.7 * 32_000, 21.3 * 32_000))
   })
 
   it('a tail of noise under the floor is not sent, as silence is not', async () => {
     await fallback()(made(14, [10, 14, 150]), 'vi')
-    expect(sentSamples()).toEqual([10.2 * 16_000])
+    expect(sentSamples()).toEqual([10.3 * 16_000])
   })
 
-  it('a tail of hum under three times the clip\'s quiet is not sent, though over the floor', async () => {
+  it('a tail of hum under a tenth of the speech is not sent, though over the floor', async () => {
     await fallback()(made(14, [0, 10, 20_000], [10, 14, 1_000]), 'vi')
-    expect(sentSamples()).toEqual([10.2 * 16_000])
+    expect(sentSamples()).toEqual([10.3 * 16_000])
   })
 
   it('a quiet speaker over a quieter room is still heard: the threshold is relative, with a floor', async () => {
-    const clip = made(9, [0, 9, 150], [2, 7, 500])
+    const clip = made(9, [0, 9, 150], [2, 7, 400])
     expect((await fallback()(clip, 'vi')).transcript).toBe('words 0')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(1.8 * 32_000, 7.2 * 32_000))
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(1.7 * 32_000, 7.3 * 32_000))
   })
 
-  it('sends the speech alone: not the taps that start and end a dial recording, the silence or the room after', async () => {
-    // A full-scale tap of two frames at each end, 1 s of silence, 10 s of speech at 3,000 and 4 s of room at 450.
-    const clip = made(15.08, [0, 0.04, 32_767], [0.04, 1.04, 0], [1.04, 11.04, 3_000], [11.04, 15.04, 450], [15.04, 15.08, 32_767])
+  it('sends the speech alone: not the taps that start and end a dial recording, the silence or the noise after', async () => {
+    // A full-scale tap of two frames at each end, 1 s of silence, 10 s of speech at 3,000 and 4 s of noise at 150.
+    const clip = made(15.08, [0, 0.04, 32_767], [0.04, 1.04, 0], [1.04, 11.04, 3_000], [11.04, 15.04, 150], [15.04, 15.08, 32_767])
     await fallback()(clip, 'vi')
     expect(sentSamples()).toHaveLength(1)
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.84 * 32_000, 11.24 * 32_000))
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.74 * 32_000, 11.34 * 32_000))
   })
 
-  it('a pause of 0.8 s or more is never sent: the speech around each goes up joined in order, in one call', async () => {
-    const clip = made(20, [5, 8, 0], [12, 16, 0])
-    await fallback()(clip, 'vi')
-    const at = (from: number, to = 20) => pcmOf(clip).subarray(from * 32_000, to * 32_000)
-    const joined = Buffer.concat([at(0, 5.2), at(7.8, 12.2), at(15.8)])
-    expect(sentSamples()).toEqual([13.8 * 16_000])
-    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(joined)
-    expect(voicedAudio(pcmOf(clip), 16_000)).toEqual(joined)
-  })
-
-  it('a pause just under 0.8 s is kept, as the quiet between words is; one of 0.8 s is not', () => {
-    const kept = spoken(13)
-    level(pcmOf(kept), 5, 5.78, 0)
-    expect(voicedAudio(pcmOf(kept), 16_000)).toEqual(pcmOf(kept))
-    const dropped = spoken(13)
-    level(pcmOf(dropped), 5, 5.8, 0)
-    expect(voicedAudio(pcmOf(dropped), 16_000))
-      .toEqual(Buffer.concat([pcmOf(dropped).subarray(0, 5.2 * 32_000), pcmOf(dropped).subarray(5.6 * 32_000)]))
-  })
-
-  it('room noise in a pause is not sent', async () => {
-    const clip = made(13, [0, 13, 3_000], [5, 8, 450])
-    await fallback()(clip, 'vi')
-    expect(readWav(calls[0]!.body.input_audio.data).pcm)
-      .toEqual(Buffer.concat([pcmOf(clip).subarray(0, 5.2 * 32_000), pcmOf(clip).subarray(7.8 * 32_000)]))
-  })
-
-  it('a clip with no speech is empty QUIET, with no call: silence, noise, or room with a tap at each end', async () => {
-    const tapped = made(10, [0, 10, 450], [0, 0.04, 32_767], [9.96, 10, 32_767])
+  it('a clip with no speech is empty QUIET, with no call: silence, noise, or noise with a tap at each end', async () => {
+    const tapped = made(10, [0, 10, 150], [0, 0.04, 32_767], [9.96, 10, 32_767])
     for (const clip of [made(40, [0, 40, 0]), made(40, [0, 40, 150]), tapped]) {
       expect(await fallback()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: 0, status: 'QUIET' })
-      expect(voicedAudio(pcmOf(clip), 16_000)).toBeNull()
+      expect(trimmedAudio(pcmOf(clip), 16_000)).toBeNull()
     }
     expect(stubFetch).not.toHaveBeenCalled()
   })
 
   it('an answer with no words is empty, with no status', async () => {
     answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
-    expect(await fallback()(spoken(40), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+    expect(await fallback()(wavFile({ seconds: 40 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
   })
 
   it('an answer with another HTTP status is failed with that status, and none of its words', async () => {
     answer = async () => json({ error: { message: `Insufficient credits for ${KEY}` } }, 402)
-    const result = await fallback()(spoken(40), 'vi')
+    const result = await fallback()(wavFile({ seconds: 40 }), 'vi')
     expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: '402' })
     expect(JSON.stringify(result)).not.toContain(KEY)
   })
 
   it('a network error is failed NETWORK, with none of its words', async () => {
     answer = async () => { throw new TypeError(`fetch failed: Bearer ${KEY}`) }
-    const result = await fallback()(spoken(1), 'vi')
+    const result = await fallback()(wavFile({ seconds: 1 }), 'vi')
     expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'NETWORK' })
     expect(JSON.stringify(result)).not.toContain(KEY)
   })
@@ -234,7 +200,7 @@ describe('the fallback client', () => {
   it('an answer that is not JSON, or has no string text, is failed RESPONSE', async () => {
     for (const body of [new Response('<html>busy</html>', { status: 200 }), json({ usage: {} }), json({ text: 5 }), json(null)]) {
       answer = async () => body
-      expect(await fallback()(spoken(1), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'RESPONSE' })
+      expect(await fallback()(wavFile({ seconds: 1 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'RESPONSE' })
     }
   })
 
@@ -244,7 +210,7 @@ describe('the fallback client', () => {
     answer = (index, signal) => { signals.push(signal); return hang(index, signal) }
     let result: unknown
     // 1 s plus 100 ms for each of 40 s: 5 s.
-    void fallback(1_000, 100)(spoken(40), 'vi').then((r) => { result = r })
+    void fallback(1_000, 100)(wavFile({ seconds: 40 }), 'vi').then((r) => { result = r })
     await vi.advanceTimersByTimeAsync(4_999)
     expect(result).toBeUndefined()
     expect(signals.map((signal) => signal.aborted)).toEqual([false])
