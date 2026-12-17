@@ -65,9 +65,9 @@ const MAKERS = 4
 const HOSTS: readonly DialogHostId[] = ['tmux', 'wezterm', 'kitty']
 
 type Engine = 'claude' | 'codex'
-/** Why a row closed: two reads with no dialog, its process gone, a list holding it, the last dial gone, or past
- *  RECORDS_MAX. */
-type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'full'
+/** Why a row closed: two reads with no dialog, its process gone, a list holding it, the last dial gone, past
+ *  RECORDS_MAX, or herdr saying its agent works, its dialog answered. */
+type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'full' | 'working'
 
 interface BaseRecord {
   readonly agentId: string
@@ -101,6 +101,8 @@ interface ProcessRecord extends BaseRecord {
 interface HerdrRecord extends BaseRecord {
   readonly of: 'herdr'
   readonly pane: string
+  /** herdr says it works, as its last list or change said: not read, its back-off held where it is. */
+  working: boolean
 }
 
 type DialogRecord = ProcessRecord | HerdrRecord
@@ -134,14 +136,14 @@ export class DialogLook implements HostSource {
   }
 
   /** A list changed: what a hook or the scan lists now, by the last look's list (listedHold), and the herdr agents herdr
-   *  names or no longer lists, are dropped with their rows at once, not at the next look. Every hook rechecks, so each
-   *  list is asked only for a record that needs it. */
+   *  names or no longer lists, are dropped with their rows at once, not at the next look, and a herdr agent herdr says
+   *  works closes its row. Every hook rechecks, so each list is asked only for a record that needs it. */
   recheck(): void {
     let held: ((pid: number) => boolean) | undefined
     let herdr: ReadonlyMap<string, HerdrCandidate> | undefined
     for (const r of this.records.values()) {
-      if (r.of === 'process' ? (held ??= listedHold(this.parents, this.deps.listed()))(r.pid)
-        : !(herdr ??= this.herdrCandidates()).has(r.agentId)) this.drop(r, 'listed')
+      if (r.of === 'herdr') this.herdrSays(r, (herdr ??= this.herdrAgents()).get(r.agentId))
+      else if ((held ??= listedHold(this.parents, this.deps.listed()))(r.pid)) this.drop(r, 'listed')
     }
   }
 
@@ -200,7 +202,8 @@ export class DialogLook implements HostSource {
     const table = new Map(names.map((row) => [row.pid, row]))
     this.parents = new Map(rows.map(({ pid, ppid }) => [pid, { pid, ppid }]))
     this.update(rows, look.start)
-    const due = [...this.records.values()].filter((r) => !r.never && r.dueAt <= look.start)
+    const due = [...this.records.values()]
+      .filter((r) => !r.never && !(r.of === 'herdr' && r.working) && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
     await this.findTerminals(due, names, table, look)
     const panes = await this.listPanes(due, look)
@@ -224,11 +227,10 @@ export class DialogLook implements HostSource {
   private update(rows: readonly RunningProcess[], start: number): void {
     const live = new Set(rows.map((row) => `${row.pid}:${row.generation}`))
     const candidates = new Map(dialogCandidates(rows, this.deps.listed()).map((c) => [processAgentId(c), c]))
-    const herdr = this.herdrCandidates()
+    const herdr = this.herdrAgents()
     for (const r of this.records.values()) {
-      if (r.of === 'herdr') {
-        if (!herdr.has(r.agentId)) this.drop(r, 'listed')
-      } else if (!live.has(`${r.pid}:${r.generation}`)) this.drop(r, 'exit')
+      if (r.of === 'herdr') this.herdrSays(r, herdr.get(r.agentId))
+      else if (!live.has(`${r.pid}:${r.generation}`)) this.drop(r, 'exit')
       else if (!candidates.has(r.agentId)) this.drop(r, 'listed')
     }
     const fresh = () => ({ dueAt: start, quiet: 0, misses: 0, shown: 0, said: new Set<string>() })
@@ -237,13 +239,31 @@ export class DialogLook implements HostSource {
       this.add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation, ...fresh() })
     }
     for (const agent of herdr.values()) {
-      if (!this.records.has(agent.agentId)) this.add({ of: 'herdr', agentId: agent.agentId, engine: agent.engine, pane: agent.pane, ...fresh() })
+      if (!this.records.has(agent.agentId)) {
+        const { agentId, engine, pane, working } = agent
+        this.add({ of: 'herdr', agentId, engine, pane, working, ...fresh() })
+      }
     }
   }
 
-  /** herdr's agents with no session that herdr does not say work: one at a dialog is not working. */
-  private herdrCandidates(): Map<string, HerdrCandidate> {
-    return new Map(this.deps.herdr().filter((agent) => !agent.working).map((agent) => [agent.agentId, agent]))
+  /** herdr's agents with no session, by herdr's id. */
+  private herdrAgents(): Map<string, HerdrCandidate> {
+    return new Map(this.deps.herdr().map((agent) => [agent.agentId, agent]))
+  }
+
+  /** What herdr says of a herdr agent: one it no longer lists, or names the session of, goes with its row; one it says
+   *  works is at no dialog (it answered it), so its row closes and its back-off starts again, as at two reads with none,
+   *  and it is not read while it works. Its record stays, so its back-off, its lines said and its dialogs shown hold. */
+  private herdrSays(r: HerdrRecord, agent: HerdrCandidate | undefined): void {
+    if (!agent) {
+      this.drop(r, 'listed')
+      return
+    }
+    r.working = agent.working
+    if (!r.working || !r.row) return
+    this.closeRow(r, 'working')
+    r.misses = 0
+    r.quiet = 0
   }
 
   private add(r: DialogRecord): void {
