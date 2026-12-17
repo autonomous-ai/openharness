@@ -18,7 +18,11 @@ type Engine = 'claude' | 'codex'
 /** Words of each fake engine's launch screen (harness/fakeEngine.mjs) that no frame or log line may hold. */
 const WORDS: Record<Engine, string> = { claude: 'Quick safety check', codex: 'Update available' }
 const KIND: Record<Engine, string> = { claude: 'trust', codex: 'update' }
-/** The launch read's first window is 10 s: the screen is drawn as the engine starts. */
+/** The launch read's first window is 10.5 s from the create, and a screen drawn after it is read at the back-off's first
+ *  step, 1 min on: a loaded runner can start the fake engine past the window, so the ring is waited for up to that read
+ *  and 20 s more. */
+const ASKED_MS = 90_000
+/** A close, the bind and the log line each follow a read of the window's 1.5 s polls. */
 const RUNG_MS = 30_000
 
 const rows = async (client: LocalClient): Promise<Array<Record<string, any>>> =>
@@ -53,7 +57,7 @@ describe('a launch screen in a Harness pane', () => {
     const agentId = String(created.agent.id)
 
     // Before any hook: the window is told the screen as a dialog, by its kind, while the row has no conversation.
-    const asked = await client.waitFor(isAsked(agentId), RUNG_MS, `commander_question with the ${KIND[engine]} screen`)
+    const asked = await client.waitFor(isAsked(agentId), ASKED_MS, `commander_question with the ${KIND[engine]} screen`)
     const { requestId } = payloadOf(asked)
     expect(payloadOf(asked)).toMatchObject({ questions: [], dialog: KIND[engine], notification: { id: requestId, kind: 'needsYou' } })
     expect(asked.dbSessionId).toBe(agentId)
@@ -87,5 +91,5 @@ describe('a launch screen in a Harness pane', () => {
     expect(JSON.stringify(client.frames)).not.toContain(WORDS[engine])
     expect(d.log()).not.toContain(WORDS[engine])
     client.close()
-  }, 180_000)
+  }, 240_000)
 })
