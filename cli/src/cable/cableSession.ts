@@ -2371,9 +2371,11 @@ export class CableSession {
         // frame. Told only the router's refusal, the one outcome with a `reason` for a Harness agent (#5598): its
         // words went nowhere and the dial took them for sent. The pane delivery's has a `message` alone: its
         // `unknown` may be in the pane, where "Not sent" would have them said twice, and a held refusal has a line
-        // of its own (paneDelivery.ts).
+        // of its own (paneDelivery.ts). Decided before the words go, as voice's: an agent that leaves the list while
+        // its source refuses them is still another app's.
+        const outside = this.outsideHarness(agentId)
         void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
-          .then((sent) => sent && !sent.ok && sent.reason !== undefined && !this.outsideHarness(agentId)
+          .then((sent) => sent && !sent.ok && sent.reason !== undefined && !outside
             ? this.notAnswered(agentId) : undefined)
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
