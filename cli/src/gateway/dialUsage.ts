@@ -2,8 +2,8 @@
 // signed-in report: what the file holds over what was already sent, and at each day's close what only the gateway
 // knows (outside the app, returns, the period flags, the waits). docs/plans/2026-11-23-dial-usage-counts-design.md.
 import { statSync } from 'node:fs'
-import { DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FIRST_AGENT_BUCKETS, DIAL_FLAG_METRICS, DIAL_USAGE_FILE_MAX_BYTES,
-  DIAL_USAGE_FILE_VERSION, DIAL_USAGE_MAX_COUNT, DIAL_WAIT_BUCKETS, DIAL_WAIT_RAW_METRICS, type DialFileMetric,
+import { DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_USAGE_FILE_MAX_BYTES, DIAL_USAGE_FILE_VERSION,
+  DIAL_USAGE_MAX_COUNT, DIAL_WAIT_BUCKETS, DIAL_WAIT_RAW_METRICS, type DialFileMetric,
   type DialUsageMetric } from '../lib/dialUsageContract.js'
 import { jsonObject, readState } from '../lib/secureState.js'
 
@@ -208,11 +208,11 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
       if (first(valueDays, 28)) add('dial_value_28d_installations', day)
       valueDays.push(day)
     }
-    // Only devices that count active set the funnel's base, so a first connection from older ones, which cannot say
-    // whether the day was active, is no new dial (Decided 3 and 5). Its day stays in this record, never sent.
+    // A new dial counts on the day its dial is first plugged in (Decided 5). The funnel's base stays required, so a day
+    // from older devices, which cannot say whether it was active, is none (Decided 3). Its day stays in this record,
+    // never sent.
     const active = counts.dial_active_installation_days === 1
-    if (counts.dial_funnel_connected_installation_days === 1
-        && DIAL_FIRST_AGENT_BUCKETS.some(b => counts[`dial_first_agent_first_${b}_installations`] === 1)) {
+    if (counts.dial_funnel_connected_installation_days === 1 && counts.dial_first_attach_installations === 1) {
       newDialDay = day
       add('dial_new_installations', day)
       if (active) add('dial_new_active_installations', day)
