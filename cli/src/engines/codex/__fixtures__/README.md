@@ -30,6 +30,7 @@ reads as a permission by its decline row, so a cut title still reads.
 | Rate-limit nudge (`chatwidget/rate_limits.rs`) | `model` | `Switch model?` | `rate-limit-nudge-*` | after a turn |
 | Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
 | Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Fix Codex's server?` | `daemon-mismatch-*` | launch (gap) |
+| Failed reconnect (`chatwidget/reconnect.rs`) | `daemon` | `Fix Codex's server?` | `reconnect-*` | mid-session |
 | Windows sandbox, setup and fallback | `sandbox` | `Set up the sandbox?` | `windows-sandbox-*` | launch (gap) |
 
 - Sign-in is drawn on 0.178.0 with the heading `Choose how you want to use Codex.`; the paid-plan heading is not.
@@ -37,7 +38,9 @@ reads as a permission by its decline row, so a cut title still reads.
 - User verification needs a plugin service and a signed device; the workspace-owner nudge a real business workspace.
   Both are from source, as are the two Windows sandbox prompts (`chatwidget/windows_sandbox_prompts.rs`).
 - The workspace-owner nudge (`Yes (y)` / `No (default) (n)`) is a real yes/no wait, so it reads as a permission.
-- Harness launches with `--no-daemon`, so it never draws the daemon mismatch; a person's own `codex` in a pane can.
+- Harness launches with `--no-daemon`, so it never draws the daemon mismatch or the failed reconnect; a person's own
+  `codex` in a pane can. The failed reconnect is from source: reaching it needs a background server that stops
+  mid-session.
 
 **Not a wait.**
 
@@ -52,7 +55,6 @@ reads as a permission by its decline row, so a cut title still reads.
 | `app/cloud_switch_wait.rs` | a Cloud switch's progress; Cloud only |
 | `app/event_dispatch.rs` | a Cloud skill download's cancel listener; the turn is in flight |
 | `app/reconnect.rs` | `Exit Codex?`, opened by the person's Exit |
-| `chatwidget/reconnect.rs` | `Couldn't reconnect to the app server`: daemon or remote only; Harness has `--no-daemon` |
 | `chatwidget/cloud_plugins.rs` | `/plugins` in Cloud: person-started |
 | `chatwidget/model_popup_state.rs` | `/persistent`'s or a bare `/goal`'s model picker: person-started |
 | `chatwidget/rate_limits.rs`, `You’re no longer close to your usage limit.` | replaces the nudge in place and dismisses itself; the ring closes |
@@ -182,6 +184,7 @@ is assumed, not seen.**
 | `approval-network-0.178.0-from-source.txt` | `bottom_pane/approval_overlay.rs` | snapshot `approval_overlay__tests__network_exec_prompt` (100 columns) | `approval-terminal-input-0.178.0-100x30.txt`, its command `curl` |
 | `user-verification-0.178.0-from-source.txt` | `bottom_pane/user_verification.rs` | snapshot `user_verification__tests__user_verification_prompt` | `mcp-elicitation-0.178.0-100x30.txt`, an MCP call. Reaching it needs a plugin-service route and a signed device |
 | `workspace-owner-nudge-0.178.0-from-source.txt` | `chatwidget/rate_limits.rs` (`open_workspace_owner_nudge_prompt`), drawn as a picker by `bottom_pane/actionable_banner.rs` | snapshot `chatwidget__tests__workspace_member_credits_depleted_prompt` | `rate-limit-nudge-0.178.0-100x30.txt`, after a turn. Reaching it needs a real business workspace |
+| `reconnect-0.178.0-from-source.txt` | `chatwidget/reconnect.rs` (`reconnect_failed`, a retry allowed) | snapshot `app__tests__active_reconnect__reconnect_failed`, less its first line, the test's own error | `rate-limit-nudge-0.178.0-100x30.txt`, after a turn, its usage warning left out. Reaching it needs a background server that stops mid-session |
 | `windows-sandbox-0.178.0-from-source.txt` | `chatwidget/windows_sandbox_prompts.rs` (`open_windows_sandbox_enable_prompt`, non-admin allowed) | the source's strings; its header wrapped at 96 columns as the 120-column snapshot `windows_sandbox_required_enable_prompt` wraps at 116 | the header of `async-question-opened-0.175.0-windows-100x30.txt`, version written 0.178.0. Windows only |
 | `windows-sandbox-fallback-0.178.0-from-source.txt` | `chatwidget/windows_sandbox_prompts.rs` (`open_windows_sandbox_fallback_prompt`, non-admin allowed) | the source's strings, laid out as the snapshot `windows_sandbox_required_fallback_prompt` | the same. Windows only |
 

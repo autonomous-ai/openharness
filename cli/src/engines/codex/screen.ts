@@ -70,7 +70,7 @@ function waitingScreen(below: string[]): PaneTakeover | null {
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
-  if (anyTwo(DAEMON_LINES)) return 'daemon'
+  if (anyTwo(DAEMON_LINES) || anyTwo(RECONNECT_LINES)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   return null
 }
@@ -162,6 +162,14 @@ const DAEMON_LINES = [
   /^\s*Restart will use these shared feature settings:\s*$/,
   row('Run without daemon this time'),
   row('Restart with these settings(?: \\((?:recommended|disabled)\\))?'),
+]
+/** The failed reconnect to the background server, mid-session (chatwidget/reconnect.rs, rust-v0.178.0): its title,
+ *  its subtitle and its two rows. `Try again` alone is other pickers' too. */
+const RECONNECT_LINES = [
+  /^\s*Couldn't reconnect to the app server\s*$/,
+  /^\s*Check that the server is running\./,
+  row('Try again'),
+  row('Exit'),
 ]
 /** Codex's page on its Windows sandbox, which both sandbox prompts link: alone on its line, or after `Learn more`. */
 const SANDBOX_LINK = /^\s*(?:Learn more )?<https:\/\/developers\.openai\.com\/codex\/windows>\s*$/

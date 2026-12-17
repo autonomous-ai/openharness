@@ -102,6 +102,7 @@ screens and the screens already read, not every Codex source. *(Builder's call.)
 | Model migration, required ("… is no longer available … Switch to … to continue") | `model` | capture, stub `/v1/models` | launch (gap) |
 | Rate-limit nudge "Switch to X?" (`chatwidget/rate_limits.rs`) | `model` | capture, stub sends `x-codex-primary-used-percent` | after a turn |
 | Daemon mismatch (`daemon_recovery.rs`): Harness's own launches pass `--no-daemon` and never show it; a person's own `codex` typed in a Harness pane can | `daemon` (new) | capture with a local daemon, else from source | launch (gap) |
+| Failed reconnect (`chatwidget/reconnect.rs`, new in 0.178.0): "Couldn't reconnect to the app server", Try again / Exit, on a person's own daemon-backed `codex` | `daemon` | from source | mid-session |
 | Windows sandbox setup (`chatwidget/windows_sandbox_prompts.rs`) | `sandbox` (new) | from source | launch (gap) |
 
 **Not a wait** (a row each, with the reason):
@@ -110,7 +111,7 @@ screens and the screens already read, not every Codex source. *(Builder's call.)
 - cwd prompt (`cwd_prompt.rs`): Harness resumes an agent in its own folder; the prompt shows only if that folder moved.
 - Unarchive prompt (`unarchive_prompt.rs`): Harness unarchives a thread before it resumes it (`engines/codex/adoption.ts`).
 - `resume_permissions.rs`: draws nothing.
-- The 8 sources new since 0.174.0 (below).
+- 7 of the 8 sources new since 0.174.0 (below); the failed reconnect waits, read as `daemon`.
 
 ### The new dialog kinds
 
@@ -151,13 +152,13 @@ dialog row. These are the lists #5638 also extends: whichever of the two merges 
 - `NEWEST_VERIFIED_CODEX = '0.178.0'` (`cli/src/devices/codexPlugin.ts`).
 - In `waitingScreens/codex.ts`: each `open: '#5623'` entry this item closes takes its outcome above (`read` with its
   captures, `read` + `fromSource` with its `-0.178.0-from-source` fixture, or `notAWait`), and a screen for each of the
-  8 new sources, all `notAWait`:
+  8 new sources, all `notAWait` but the failed reconnect:
   - `loop:app/agents_overview_loading.rs`: transient "Loading task…", no choice.
   - `loop:app/cloud_switch_wait.rs`: a Cloud switch's progress; Cloud only.
   - `loop:app/event_dispatch.rs`: a Cloud skill download's cancel listener; the turn is in flight.
   - `select:app/reconnect.rs`: "Exit Codex?", opened by the person's Exit.
-  - `select:chatwidget/reconnect.rs`: "Couldn't reconnect to the app server", daemon or remote targets only; Harness
-    launches with `--no-daemon`.
+  - `select:chatwidget/reconnect.rs`: "Couldn't reconnect to the app server" is a wait, read as `daemon` from source:
+    Harness launches with `--no-daemon`, but a person's own daemon-backed `codex` in a pane draws it mid-session.
   - `select:chatwidget/cloud_plugins.rs`: `/plugins` in Cloud; person-started.
   - `select:chatwidget/model_popup_state.rs`: `/persistent`'s model picker; person-started.
   - `select:dot/reactions.rs`: the Dot reaction picker; person-started.
