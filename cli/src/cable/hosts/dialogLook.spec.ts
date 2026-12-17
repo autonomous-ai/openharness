@@ -77,6 +77,7 @@ function rig(w: World = world(), over: Partial<DialogLookDeps> = {}) {
   const logs: string[] = []
   /** A test's own answer in place of the world's, or a step before it (a read that takes time). */
   const hooks: {
+    panes?: (host: DialogHostId) => void
     read?: (pane: Pane) => Promise<string | null>
     focus?: (pane: Pane) => Promise<boolean | 'refused'>
     tty?: (pid: number) => void
@@ -84,6 +85,7 @@ function rig(w: World = world(), over: Partial<DialogLookDeps> = {}) {
   const host = (id: DialogHostId): DialogHost => ({
     panes: async (found) => {
       calls.panes.push({ host: id, found: [...found] })
+      hooks.panes?.(id)
       return new Map(found.map((f) => [f.pid, w.panes.get(f.tty) ?? 'no pane']))
     },
     read: async (pane) => {
@@ -503,6 +505,35 @@ describe('DialogLook', () => {
     const kept = r.look.kept(idOf(agent))!
     r.hooks.focus = async () => 'refused'
     await expect(r.look.focus(kept, () => true)).resolves.toBe(false)
+  })
+
+  it('a host that rejects costs the others nothing: what it lists or reads is not read, and a tap it rejects on did not open', async () => {
+    // The error may carry the screen's words: it is dropped unread.
+    const MARKER = 'marker-5624-not-for-logs'
+    const w = world()
+    inTmux(w, mac(100, 10, CLAUDE), CLAUDE_TRUST_PROMPT)
+    w.rows!.push(mac(30, 1, WEZTERM), mac(31, 30, '/bin/zsh', '-zsh'), mac(32, 31, CLAUDE))
+    w.ttys.set(31, 'ttys032').set(32, 'ttys032')
+    w.panes.set('ttys032', { adapter: 'wezterm', id: '7' })
+    w.screens.set('7', CLAUDE_TRUST_PROMPT)
+    const kitty = mac(22, 21, CLAUDE)
+    w.rows!.push(mac(20, 1, KITTY), mac(21, 20, '/bin/zsh', '-zsh'), kitty)
+    w.ttys.set(21, 'ttys022').set(22, 'ttys022')
+    w.panes.set('ttys022', { adapter: 'kitty', id: 'pid:21@unix:/tmp/kitty' })
+    w.screens.set('pid:21@unix:/tmp/kitty', CLAUDE_TRUST_PROMPT)
+    w.herdr = [{ agentId: 'herdr-agent-1', engine: 'claude', pane: 'w1-1', working: false }]
+    const fail = (): never => { throw new Error(MARKER) }
+    const r = rig(w, { herdrRead: async () => fail() })
+    r.hooks.panes = (host) => { if (host === 'tmux') fail() }
+    r.hooks.read = async (pane) => (pane.id === '7' ? fail() : w.screens.get(pane.id) ?? null)
+    r.hooks.focus = async () => fail()
+
+    await expect(r.look.look()).resolves.toBeUndefined()
+    expect(r.calls.reads).toEqual(['7', 'pid:21@unix:/tmp/kitty'])
+    expect(r.rings.map(([agentId]) => agentId)).toEqual([idOf(kitty)])
+    expect(r.logs).toEqual(expect.arrayContaining(['[dialogs] tmux · not read', '[dialogs] wezterm · not read', '[dialogs] herdr · not read']))
+    await expect(r.look.focus(r.look.kept(idOf(kitty))!, () => true)).resolves.toBe(false)
+    expect(r.logs.join('\n')).not.toContain(MARKER)
   })
 
   it('one look at a time', async () => {
