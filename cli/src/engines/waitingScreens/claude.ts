@@ -218,4 +218,58 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: { read: 'renderer', captures: sizes('fullscreen-offer', '2.1.351', SHAPES) },
   },
+  // Waits #5622 found in the 2.1.351 binary's strings but does not read; #5640 reads them.
+  // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
+  {
+    id: 'teammate-setup',
+    since: '2.1.186',
+    sources: ['2.1.186:4b7ecf68'],
+    outcome: { open: '#5640' },
+  },
+  {
+    id: 'session-goal-proposal',
+    since: '2.1.351',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
+  // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog.
+  {
+    id: 'computer-use-approval',
+    since: '2.1.243',
+    sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7'],
+    outcome: { open: '#5640' },
+  },
+  // A teammate in a pane of its own, held until its lead allows a sandboxed host.
+  {
+    id: 'teammate-network-host',
+    since: '2.1.351',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
+  {
+    id: 'cloud-launch-question',
+    since: '2.1.351',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
+  // The setup scan's proposal, ready or with flagged rules: one screen.
+  {
+    id: 'auto-mode-setup-review',
+    since: '2.1.351',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
+  {
+    id: 'auto-mode-default-offer',
+    since: '2.1.351',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
+  // Waits for the answer since 2.1.341, by a Fixed bullet the lister does not list.
+  {
+    id: 'auto-mode-billing-notice',
+    since: '2.1.341',
+    sources: [],
+    outcome: { open: '#5640' },
+  },
 ]
