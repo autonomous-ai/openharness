@@ -98,6 +98,8 @@ const unsent = (error: string): AnswerReceipt => ({ ok: false, error, unsent: tr
 
 /** Another machine's agent's way there: its machine, and the lane to it. */
 interface Lane { machineId: string; fleet: MachineFleet }
+/** What a refusal's log line calls each thing refused. */
+const REFUSED = { turn: 'a turn', stop: 'a Stop', answer: 'an answer' } as const
 
 /** Each other machine's agents, as last read. `asked` throttles the round; `at` ages the answer; `refusedSince` is the
  *  machine's first refusal of a list since its last good one. */
@@ -555,12 +557,7 @@ export class FleetRouter implements FleetRouting {
       const machine = this.knownAgents.get(agentId)?.machine || machineId.slice(0, 8)
       const lane = this.laneTo(agentId, 'turn')
       if (!lane) return { ok: false, machine, reason: TURN_NO_ROUTE }
-      const seen = lane.fleet.reachable?.(machineId)
-      if (seen && !seen.ok) {
-        const ago = Math.round((Date.now() - seen.at) / 1000)
-        this.local.log(`cable: refused a turn for ${agentId.slice(0, 8)} — ${sid(machineId)} last failed ${ago}s ago`)
-        return { ok: false, machine, reason: TURN_UNANSWERED }
-      }
+      if (this.unanswered(agentId, lane, 'turn')) return { ok: false, machine, reason: TURN_UNANSWERED }
       lane.fleet.sendTurn(machineId, agentId, text)
       this.spokeTo(agentId)
       return { ok: true }
@@ -568,6 +565,16 @@ export class FleetRouter implements FleetRouting {
     this.local.sendTurn(agentId, text)
     this.spokeTo(agentId)
     return { ok: true }
+  }
+
+  /** True, and logged, when the lane's machine did not answer its last request: what is sent now is lost unseen, as
+   *  the lane's frames carry no ack. Never asked (null) is not a refusal: a cold start must not read as a failure. */
+  private unanswered(agentId: string, { machineId, fleet }: Lane, what: keyof typeof REFUSED): boolean {
+    const seen = fleet.reachable?.(machineId)
+    if (!seen || seen.ok) return false
+    const why = `${sid(machineId)} last failed ${Math.round((Date.now() - seen.at) / 1000)}s ago`
+    this.local.log(`cable: refused ${REFUSED[what]} for ${agentId.slice(0, 8)} — ${why}`)
+    return true
   }
 
   /**
@@ -588,12 +595,13 @@ export class FleetRouter implements FleetRouting {
     return { agentId: this.lastTurn.agentId, agoMs: Date.now() - this.lastTurn.at }
   }
 
-  /** False when refused: its agent's machine is not known, or has no lane. */
+  /** False when refused: its agent's machine is not known, has no lane, or did not answer its last request. */
   stopTurn(agentId: string): boolean {
     if (this.isLocalAgent(agentId)) { this.local.stopTurn(agentId); return true }
     const lane = this.laneTo(agentId, 'stop')
-    lane?.fleet.stopTurn(lane.machineId, agentId)
-    return !!lane
+    if (!lane || this.unanswered(agentId, lane, 'stop')) return false
+    lane.fleet.stopTurn(lane.machineId, agentId)
+    return true
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -607,7 +615,7 @@ export class FleetRouter implements FleetRouting {
       return unsent('Use the terminal to type this answer.')
     if (!this.isLocalAgent(answer.agentId)) {
       const lane = this.laneTo(answer.agentId, 'answer')
-      if (!lane || lane.fleet.reachable?.(lane.machineId)?.ok === false) return unsent(MACHINE_UNAVAILABLE)
+      if (!lane || this.unanswered(answer.agentId, lane, 'answer')) return unsent(MACHINE_UNAVAILABLE)
       const { machineId, fleet } = lane
       // Older remote drivers split multi-select labels on commas. Do not lose
       // a selected label when that receiver cannot prove support for exact arrays.
@@ -627,8 +635,9 @@ export class FleetRouter implements FleetRouting {
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
     if (this.isLocalAgent(agentId)) { this.local.answer(agentId, requestId, answers); return true }
     const lane = this.laneTo(agentId, 'answer')
-    lane?.fleet.answer(lane.machineId, agentId, requestId, answers)
-    return !!lane
+    if (!lane || this.unanswered(agentId, lane, 'answer')) return false
+    lane.fleet.answer(lane.machineId, agentId, requestId, answers)
+    return true
   }
 
   updateAgent(agentId: string, model?: string, effort?: string): void {
