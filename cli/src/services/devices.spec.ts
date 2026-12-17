@@ -59,7 +59,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type Asker, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { deviceErrorText } from '../core/cardText.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
@@ -841,7 +841,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; peers?: DevicesDeps['peers'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -931,6 +931,8 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
       if (processGroups.held) await new Promise<void>((resolve) => { processGroups.land.push(resolve) })
       return processGroups.answer
     },
+    // No machine pinned unless the spec pins its own: no spec reads this computer's trust.
+    peers: over.peers ?? { get: () => null },
   })
   const port = ports.devices as DevicesPort
   // Stopped once the spec ends, as the process stops them: a dial left attached on real timers keeps its 60 s scan, which
@@ -31421,5 +31423,74 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     expect(atClose).toEqual({ capturing: { done: 5, why: NO_EYE }, waiting: { done: 5, why: NO_EYE }, files: [] })
     // The Eye stops the look no one will take, and its red dot goes off with it.
     expect(fake.received.filter(({ t }) => t === 'eye.close')).toEqual([{ t: 'eye.close', ask: running, why: 'cancelled' }])
+  })
+})
+
+// #5597: the cards between computers of one account. Only another computer of the account, listed here and pinned, may
+// post, sync, answer or close one (cable/noticeFrames.ts noticeSender).
+describe('the cards between computers of one account', () => {
+  const B = 'machine-b'
+  const C = 'machine-c'
+  const ID = '0a1b2c3d'
+  const AGENT = '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c'
+  /** Another computer of the account, as the core names its asker over that computer's own link. */
+  const from = (machineId: string): Asker => ({ local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId, label: null } })
+  const listed = { status: 200, body: { success: true, data: { machines: [
+    { machineId: 'machine-1', computerId: 'computer-1', name: 'This', status: 'running' },
+    { machineId: B, computerId: 'computer-b', name: 'Studio', status: 'running' },
+    { machineId: C, computerId: 'computer-c', name: 'Laptop', status: 'running' },
+  ] } } }
+  /** This computer with B and C on its list, B alone pinned, and h1 a Harness agent here. */
+  const linked = async (over: Parameters<typeof start>[0] = {}) => {
+    const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]
+    const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => listed) }, agents: { advertised: vi.fn(() => sessions) } })
+    const started = start({ core, peers: { get: (machineId) => machineId === B ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null }, ...over })
+    await seen.fleet!.deps.machines.refresh()
+    return started
+  }
+
+  it('refuses notice frames from this computer, a guest, a device, another account and an unlinked machine', async () => {
+    const { requests } = await linked()
+    const askers: Asker[] = [
+      from('machine-1'),
+      { local: false, owner: false, accountOwner: false, guest: 'acct-2', connection: 'remote', machine: { machineId: B, label: null } },
+      { local: false, owner: false, accountOwner: false, connection: 'remote' },
+      { local: false, owner: true, accountOwner: false, connection: 'remote', machine: { machineId: B, label: null } },
+      from(C),
+    ]
+    for (const asker of askers) {
+      expect(await requests.notice_post({ kind: 'sync', machineId: asker.machine?.machineId, held: [] }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+      expect(await requests.notice_answer({ id: ID, close: true }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+      expect(await requests.notice_close({ machineId: asker.machine?.machineId, ids: [ID] }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+    }
+    expect(logs.filter((line) => line.startsWith('[device] notice'))).toEqual(['[device] notice · refused · self',
+      '[device] notice · refused · guest', '[device] notice · refused · not_owner', '[device] notice · refused · unpinned'])
+  })
+
+  it('answers not sent to an answer for a card it no longer holds', async () => {
+    const { requests } = await linked()
+    expect(await requests.notice_answer({ id: ID, reply: 'Yes' }, from(B), never)).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
+    expect(await requests.notice_answer({ id: ID, close: true }, from(B), never)).toEqual({ outcome: 'not sent', message: 'Answered elsewhere.' })
+  })
+
+  it('takes a linked machine\'s post, answers its sync with the cards open here, and closes at its word', async () => {
+    const listener = fakeListener()
+    const { requests } = await linked({ listen: listener.listen })
+    seen.host.watching!(true)
+    const { id } = listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 's-h1' }) as { id: string }
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: ['0000000a'] }, from(B), never)).toEqual({
+      ok: true,
+      post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [
+        { id, kind: 'waiting', line: 'Waiting · Merge it?', sound: false, agent: { id: 'h1', name: expect.any(String), engine: 'claude', pane: true } },
+      ] },
+      gone: ['0000000a'],
+    })
+    const card = { id: ID, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: false } }
+    expect(await requests.notice_post({ kind: 'post', machineId: B, restored: false, cards: [card] }, from(B), never))
+      .toEqual({ taken: [ID], limited: [], dial: true })
+    expect(await requests.notice_close({ machineId: B, ids: [ID] }, from(B), never)).toEqual({ closed: 1 })
+    // A host's ✕ on this computer's card closes it here.
+    expect(await requests.notice_answer({ id, close: true }, from(B), never)).toEqual({ outcome: 'closed' })
+    expect((listener.noticeList({ engine: 'claude', sessionId: 's-h1' }) as { cards: unknown[] }).cards).toEqual([])
   })
 })

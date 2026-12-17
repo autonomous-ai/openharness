@@ -21,3 +21,13 @@ describe('agent_keys', () => {
     expect(encryptRpcResult('agent_keys_result')).toBe(true)
   })
 })
+
+describe('the cards between computers of one account', () => {
+  it('seals the cards between computers both ways', () => {
+    for (const type of ['notice_post', 'notice_answer', 'notice_close']) {
+      expect(encryptDownFrame(type), type).toBe(true)
+      expect(encryptDownFrameFor(type, { strictDown: false }), type).toBe(true)
+      expect(encryptRpcResult(`${type}_result`), type).toBe(true)
+    }
+  })
+})
