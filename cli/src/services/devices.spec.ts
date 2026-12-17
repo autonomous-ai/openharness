@@ -32213,7 +32213,7 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.answers.laneAsk = (async () => ({ ok: false, error: 'TIMEOUT' })) as never
     await post(requests, [farCard({ id: '0a1b2c3e' })], true)
     expect(seen.host.needsIgnore!(remoteRows()[0].id, 'card')).toBe(true)
-    await eventually(() => expect(logs).toContain('[device] notice · close · failed'))
+    await eventually(() => expect(logs).toContain('[device] notice · close · failed · Error'))
   })
 
   it('says where a tapped card is and opens nothing', async () => {

@@ -3098,8 +3098,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return { ok: false, message: 'Answered elsewhere.' }
       }
       return { ok: false, message: told?.message ?? 'Not sent. Try again.' }
-    } catch {
-      log('[device] notice · answer · failed')
+    } catch (error) {
+      log(`[device] notice · answer · failed · ${errorKind(error)}`)
       return { ok: false, message: `Not sent: ${machineName(card.machineId)} did not answer.` }
     } finally {
       remoteSending.delete(pin.id)
@@ -3113,7 +3113,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     rung((rings) => rings.acted(card.agentId))
     remote.done(row)
     void noticeAsk(card.machineId, 'notice_answer', { id: card.id, close: true }, NOTICE_POST_WAIT_MS)
-      .catch(() => log('[device] notice · close · failed'))
+      .catch((error: unknown) => log(`[device] notice · close · failed · ${errorKind(error)}`))
     return true
   }
   /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep

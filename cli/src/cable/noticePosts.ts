@@ -54,9 +54,8 @@ interface Held {
 
 /** A failed ask's kind for the log: its code (UNSUPPORTED from an older CLI, NOT_LINKED, …), never its words, which may
  *  quote what the other computer said. */
-function failure(error: unknown): string {
-  const message = error instanceof Error ? error.message : ''
-  return codeOrLength(message) === message ? message : 'error'
+function failure(code: string): string {
+  return code.startsWith('text(') ? 'error' : code
 }
 
 export class NoticePosts {
@@ -177,7 +176,7 @@ export class NoticePosts {
         if (!answer) log('malformed')
         return answer
       }, (error: unknown) => {
-        log(failure(error))
+        log(failure(codeOrLength(error instanceof Error ? error.message : '')))
         return null
       })
       .then((answer) => {
@@ -208,7 +207,7 @@ export class NoticePosts {
 
   private close(machineId: string, id: string, log: (kind: string) => void): void {
     void this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids: [id] }, NOTICE_POST_WAIT_MS)
-      .catch((error: unknown) => log(failure(error)))
+      .catch((error: unknown) => log(failure(codeOrLength(error instanceof Error ? error.message : ''))))
   }
 
   /** A card no post waits on is forgotten once it is gone, or when no host holds it. */

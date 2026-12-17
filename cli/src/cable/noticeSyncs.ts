@@ -3,6 +3,7 @@
 // that computer's on-demand devices, so its answer can take their start. Its cards come back restored, never ringing.
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
+import { codeOrLength } from '../lib/log.js'
 import { parseNoticeSyncAnswer, type NoticeSyncAnswer } from './noticeFrames.js'
 
 /** At most one sync a minute for each machine, so one that flaps online and offline, or a dial plugged in again and
@@ -66,7 +67,7 @@ export class NoticeSyncs {
     try {
       answer = await this.deps.ask(machineId, payload, NOTICE_SYNC_WAIT_MS)
     } catch (error) {
-      const code = error instanceof Error ? error.message : ''
+      const code = codeOrLength(error instanceof Error ? error.message : '')
       return this.failed(FAILURE_CODES.has(code) ? code.toLowerCase() : 'error')
     }
     const read = parseNoticeSyncAnswer(answer, machineId)
