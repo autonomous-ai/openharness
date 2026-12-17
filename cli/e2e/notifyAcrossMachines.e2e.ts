@@ -147,6 +147,12 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     return { agentId, sessionId, window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
   }
 
+  /** A's fleet lists B's agents every few seconds while a dial is attached here, and a card of B's pane agent hangs on
+   *  that agent on A only once A's fleet places it on B (cable/remoteNotices.ts agentOf): as for an agent that has run a
+   *  while, not one made a moment before its notice. */
+  const placedOnA = (f: Fleet): Promise<unknown> =>
+    until('A\'s fleet to list B\'s agent', () => f.a.daemon.log().includes(`cable: ${f.b.machineId.slice(0, 8)} → 1 agents`) || null, 30_000, 200)
+
   /** A greets its dials, and B holds its send-only lane: B read the list that names A a dial host. */
   async function attached(f: Fleet): Promise<void> {
     await f.dial!.greet()
@@ -195,6 +201,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     const needs = f.secondDial!
     await attached(f)
     const { agentId, window, caller, cwd } = await agentOnB(f)
+    await placedOnA(f)
 
     const since = dial.messages.length
     const sinceNeeds = needs.messages.length
@@ -203,16 +210,13 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     // A round dial with no `needs` is asked the card as B's agent's question; one that says `needs` gets it as a row with
     // Reply and no Clarify, which needs the agent's own app on B.
     const question = await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the card from B', since)
-    expect(question).toMatchObject({ agentId, id: expect.stringMatching(/^shown:r[0-9a-f]{8}$/), questions: [{ key: 'notice', q: waiting(LINE), options: [] }] })
+    // The frame carries the line alone, under no key, as every question frame does (cableSession.ts giveQuestion).
+    expect(question).toMatchObject({ agentId, id: expect.stringMatching(/^shown:r[0-9a-f]{8}$/), questions: [{ key: '', q: waiting(LINE), options: [] }] })
     const row = await needsRow(needs, (each) => each.agentId === agentId && each.text === waiting(LINE), 'the card from B as a row', sinceNeeds)
     expect(row).toMatchObject({ id: expect.stringMatching(ROW), kind: 'card', act: 'v' })
     expect(String(question.id)).toBe(`shown:${row.id}`)
 
-    // Rung once on each: no second question, no second ring of the row, while nothing answered it.
     const pressed = dial.messages.length
-    await until('the row to settle', () => needs.messages.slice(sinceNeeds).some((m) => m.t === 'needs' && rowsOf(m).some((each) => each.id === row.id && each.ring === undefined)) || null, 30_000, 100)
-    expect(rang(dial, agentId, since, pressed)).toEqual([question])
-    expect(rowRang(needs, row.id, sinceNeeds)).toHaveLength(1)
 
     // A Reply spoken into the row on A reaches B's agent as its next prompt, and the card goes from A's dials.
     const started = window.next((frame) => frame.type === 'turn_started' && frame.agentId === agentId && String(frame.payload?.userMessage ?? '').includes(WORDS), 60_000, 'the Reply as B\'s agent\'s prompt')
@@ -225,15 +229,25 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     expect(String((await started).payload?.userMessage)).toContain(`> ${JSON.stringify(waiting(LINE))}`)
     await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, 30_000, 'the card closed on A', pressed)
     await needs.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === row.id), 30_000, 'the row gone on A', pressedNeeds)
+    // Rung once on each: no second question while nothing answered it, and no second ring of the row until it went. A
+    // needs dial is sent no frame of an unchanged row, so the row is read once it is gone, not as it settles.
+    expect(rang(dial, agentId, since, pressed)).toEqual([question])
+    expect(rowRang(needs, row.id, sinceNeeds)).toHaveLength(1)
 
-    // A second notice, then its agent's --done on B: gone from A's dial too.
+    // A second notice within the minute: shown on A with no ring, as one here is (B posts it with no sound), a drawer row
+    // and a row of the needs dial. Then its agent's --done on B: gone from A's dials too.
     const second = dial.messages.length
+    const secondNeeds = needs.messages.length
     const again = await notify(f.b.daemon, caller, cwd, [AGAIN, '--waiting'])
     expect(again, again.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
-    const next = await dial.next((m) => m.t === 'question' && m.agentId === agentId && (m.questions as Row[] | undefined)?.[0]?.q === waiting(AGAIN), 30_000, 'the second card from B', second)
+    const next = await needsRow(needs, (each) => each.agentId === agentId && each.text === waiting(AGAIN), 'the second card from B as a row', secondNeeds)
+    await dial.next((m) => m.t === 'notif.replace' && rowsOf(m).some((item) => item.agentId === agentId && item.question === true && item.summary === waiting(AGAIN)),
+      30_000, 'the second card from B in A\'s drawer', second)
+    expect(rowRang(needs, next.id, secondNeeds)).toEqual([])
     const done = await notify(f.b.daemon, caller, cwd, ['--done', again.out.slice('shown '.length)])
     expect(done).toMatchObject({ code: 0, out: '' })
-    await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === next.id, 30_000, 'the second card closed on A', second)
+    await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === `shown:${String(next.id)}`, 30_000, 'the second card closed on A', second)
+    await needs.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === next.id), 30_000, 'the second row gone on A', secondNeeds)
 
     // Nothing of a card, its words or its id in either log.
     for (const d of [f.a.daemon, f.b.daemon]) {
@@ -247,6 +261,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     const needs = f.secondDial!
     await attached(f)
     const { agentId, caller, cwd } = await agentOnB(f)
+    await placedOnA(f)
     const since = dial.messages.length
     const shown = await notify(f.b.daemon, caller, cwd, [LINE, '--waiting'])
     expect(shown, shown.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
