@@ -269,7 +269,7 @@ Fixtures for the tests: `active = { dial_funnel_connected_installation_days: 1, 
       - `New dials active again on N+${lag}`: `distinct(sum(\`dial_new_d${lag}_returning_installations\`))`
   - One limit, inserted right after `'day is the last complete UTC day; …'`. It stays before `Stops heard:`, so the
     existing order test holds. Exactly:
-    `Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A first connection near midnight can count on the next day. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.`
+    `Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A new dial counts on the day its first agent reached the dial (or an hour after its attach with one running), which can be a later day than its first plug-in. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.`
 
 - [ ] **Step 1: Write the failing tests.**
   1. `it('shows the funnel after the returns, active again on N+L against active on day N, the team apart (#5604)')`.
