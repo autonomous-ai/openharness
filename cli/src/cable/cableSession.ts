@@ -2364,11 +2364,16 @@ export class CableSession {
         if (this.link === link) await this.send({ t: 'visit.state', requestId, visitId, ...result })
         return
       }
-      case 'turn.send':
-        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame.
-        if (str('agentId') && str('text')) void Promise.resolve(this.host.sendTurn(str('agentId')!, str('text')!, undefined, this.tell))
+      case 'turn.send': {
+        const agentId = str('agentId'), text = str('text')
+        if (!agentId || !text) return
+        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame. A
+        // Harness agent's refusal is its router's (#5598): words the dial took for sent were lost, so it is told.
+        void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
+          .then((sent) => sent && !sent.ok && !this.outsideHarness(agentId) ? this.notAnswered(agentId) : undefined)
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
+      }
       case 'turn.stop': {
         const agentId = str('agentId')
         if (!agentId) return
@@ -2376,7 +2381,7 @@ export class CableSession {
           await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
-        this.host.stopTurn(agentId)
+        if (!this.host.stopTurn(agentId)) await this.notAnswered(agentId)
         return
       }
       case 'draft.command': {
@@ -2442,7 +2447,7 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
           if (!asked) { await this.toast({ kind: 'answer_here' }); return }
-          this.host.answer(agentId, requestId, asked)
+          if (!this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
       }
@@ -5011,6 +5016,11 @@ export class CableSession {
   /** A listed line, never text: the dial, the Pro and the Max show the same words (toastLine.ts, #5364). */
   async toast(line: ToastLine): Promise<void> {
     await this.send({ t: 'toast', text: toastText(line) })
+  }
+
+  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). */
+  private notAnswered(agentId: string): Promise<void> {
+    return this.toast({ kind: 'no_answer', name: this.whoIs(agentId).name })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest
