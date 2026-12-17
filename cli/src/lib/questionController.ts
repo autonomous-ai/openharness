@@ -1128,7 +1128,8 @@ export class QuestionWatcher {
    */
   readLaunch(session: RegisteredSession): void {
     if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
-    // Each look of a scan sees the same launch again: it starts nothing, nor once capped. A restart is a launch of its own.
+    // Each look of a scan sees the same launch again: it starts nothing, nor once capped or bound (an unbind after). A
+    // restart is a launch of its own, and so is one after a core's restart, whose records went with it.
     const launch = `${session.registeredAt}|${session.primaryRuntimeKey}`
     const before = this.launches.get(session.agentId)
     if (before?.launch === launch) return
@@ -1162,10 +1163,10 @@ export class QuestionWatcher {
   }
 
   /**
-   * Past its cap, no launch read begins, whatever opens it: a back-off step, a client's coming (clientCame), a device's
-   * join (reset), an answer (noteAnswered) or a dialog's slow reads. Checked where every read begins, the tick, so no
-   * path is left out; such a window costs one tick of the clock, once, as the key is then neither unread nor kept. What
-   * it holds stays told, unread, until the bind hands it over (bound) or its row goes. Whether it is past.
+   * Past its cap, no launch read begins, whatever opens it: a client's coming (clientCame), a device's join (reset), an
+   * answer (noteAnswered) or a dialog's slow reads (backOff schedules no step past it). Checked where every read begins,
+   * the tick, so no path is left out; such a window costs one tick of the clock, once, as the key is then neither unread
+   * nor kept. What it holds stays told, unread, until the bind hands it over (bound) or its row goes. Whether it is past.
    */
   private capped(agentId: string, launch: LaunchRead): boolean {
     if (Date.now() - launch.startedAt < LAUNCH_READ_MS) return false
@@ -1229,7 +1230,7 @@ export class QuestionWatcher {
   /**
    * [session] bound since its launch read began: the read ends, and what it holds under the agent's key moves to the
    * session's (rekey). Told by the first watch of the session (the attach the bind runs, core/transcripts/attach.ts), a
-   * read of the launch's own key, or its due read, whichever comes first. Whether a launch read ended here.
+   * read of the launch's own key, or its due read, whichever comes first. Whether it handed over here.
    */
   private bound(session: RegisteredSession): boolean {
     const launch = this.launches.get(session.agentId)

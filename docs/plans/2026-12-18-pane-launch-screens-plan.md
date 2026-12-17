@@ -27,7 +27,8 @@ path is under `cli/` unless it says otherwise.
 - **Commands** run from `cli/` with `PATH=/Users/macken/harnesses/node-v24.22.3-darwin-arm64/bin:$PATH`.
 - **Values:** `BACK_OFF_MIN = [1, 2, 4, 8, 16, 30]` minutes (moved, one definition), `LAUNCH_READ_MS = 60 min`,
   `LAUNCHES_MAX = 256`, the window `AFTER_TURN_READS` (7) as an attach's, a due read a one-read window.
-- **Log line, exact:** `[question] <sid> launch read ended · bound|cap|gone · reads=<n>`. No screen text, no kind.
+- **Log line, exact:** `[question] <sid> launch read ended · bound|cap|gone|replaced|evicted · reads=<n>`. No screen
+  text, no kind.
 - **Core:** no kind name, engine rule, per-engine list or new file; `src/architecture.coreFiles.txt` unchanged. A new
   spec that guards a core file is listed by `npx tsx scripts/gen-core-specs.ts`.
 - **Timers:** one `setTimeout` (unref'd) for every launch; no `setInterval` of its own; the shared 1.5 s clock runs only
@@ -37,8 +38,8 @@ path is under `cli/` unless it says otherwise.
 
 ### Task 1: `BACK_OFF_MIN` moves into the watcher (one commit, no behaviour)
 
-- Files: `src/lib/questionController.ts` (exports it), `src/cable/hosts/dialogLook.ts` (imports and re-exports it, so
-  `dialogLook.spec.ts` stays as it is).
+- Files: `src/lib/questionController.ts` (exports it), `src/cable/hosts/dialogLook.ts` (imports it). Since review
+  n2 there is no re-export: `dialogLook.spec.ts` imports it from `lib/questionController.js`.
 - Test: `npx vitest run src/cable/hosts/dialogLook.spec.ts` green before and after.
 - Depends on: none. Effort: medium.
 
@@ -101,7 +102,31 @@ path is under `cli/` unless it says otherwise.
 - Files: `docs/plans/2026-12-18-pane-launch-screens-design.md`, in the commit of the change it records.
 - Depends on: the task that changes it. Effort: medium.
 
-Longest chain: 1 → 3 → 4 → 6 → 7 (2 beside 1).
+### Task 9: the review's findings (`f5650-review.md`), red first for each behaviour
+
+- Files: `src/lib/questionController.ts`, the launch spec, `src/core/questions.ts` and its spec, `src/core/main.ts`
+  (`agentEnded`), `src/cable/hosts/dialogLook.ts` and its spec, `e2e/paneLaunchScreens.e2e.ts`, the spec.
+- **I2** (tests only): a test for each part of the hand-over. Each is shown to fail with that part removed alone, in
+  place, then put back.
+- **I1:** the cap is checked in `tick`, where every read begins. Red: a client that comes past the cap (from the first
+  window or a due read with no client), a device's `reset` or a window's `clientCame` while a dialog is held, and a
+  late dialog's slow reads. A capped read still hands over at the bind.
+- **m1, n4's record:** a Stop of a pane whose row stays leaves its read to go on; the record stays `bound` after the
+  bind; `agentGone` from `agentEnded` drops it. Red: a Stop then a scan, a bind then an unbind, and `agentGone` after
+  a cap and after a bind.
+- **m2:** `onRekey` tells the recaps `answered` under the agent id and `asked` under the session. Red in
+  `core/questions.spec.ts`.
+- **m3:** `heldRequestId` keeps a moved approval's id while its whole body is the one rung under the launch key. Ids
+  stay keyed by the watcher's key (not the agent id): see the spec, Hand-over. Red: an approval, the bind, a device
+  joins: one id.
+- **n4:** a replaced or evicted launch read logs its end. Red: the two lines.
+- **n2, n3:** one import path for `BACK_OFF_MIN`, and comments that match (one commit, no behaviour).
+- **m4:** the e2e waits up to 90 s for the ring (the back-off's first read and 20 s more). Test only.
+- **m5:** the idle cost measured again with blank panes and panes at a launch screen, each with a window and with no
+  client (`idle-5650.txt`).
+- **n5:** no counter added: there is no question or read measure in the core's product vocabulary (the spec, Measures).
+
+Longest chain: 1 → 3 → 4 → 6 → 7 (2 beside 1), then 9.
 
 ## Verification
 
@@ -109,10 +134,13 @@ Longest chain: 1 → 3 → 4 → 6 → 7 (2 beside 1).
   src/testing/coreSpecs.spec.ts`, `npm run typecheck`, `HARNESS_TEST_WORKERS=4 npm run test:core` (the local gate
   `python3 scripts/local-checks.py --list` names for these paths: `cli-core`).
 - **E2E (Mac Studio, isolated daemon, fake engines, throwaway home):** `npx vitest run --config vitest.e2e.config.ts
-  e2e/paneLaunchScreens.e2e.ts`, three runs in a row. Then the full `npm run test:e2e` on the final head (the PM's
+  e2e/paneLaunchScreens.e2e.ts`, three runs in a row, and once with the fakes started 15 s late (local only, not
+  committed). Then the full `npm run test:e2e` on the final head (the PM's
   condition).
 - **Idle cost:** 10 unbound fake Codex panes (`lazySessionStart`) with a window attached, core and `engine-codex`
   CPU-ms and event-loop p99 through `e2e/harness/corePerf.cjs` over the first 15 s and to 3 min, then 10 bound idle
-  panes over 5 min; reads from the log line at the bind. Base and head, same machine.
+  panes over 5 min; reads from the log line at the bind. Base and head, same machine. Since the review: also 10 panes
+  held at Codex's update screen, and both kinds with no client (a tool connection only), over the first 15 s and to
+  3 min.
 - **Real engines (tester, later):** Claude Code 2.1.351 at its trust screen and Codex 0.178.0's update screen in a
   Harness pane, throwaway homes, local backend. Windows: the tester job the leader named.

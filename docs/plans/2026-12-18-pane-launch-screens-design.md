@@ -106,12 +106,14 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
    hold:
    - `boundAt === null`;
    - `active !== false`;
-   - `pollsQuestions(engine)` (the existing list);
+   - `pollsQuestions(engine)`: the existing list of the 13 engines whose pane the watcher reads (`QUESTION_ENGINES`).
+     So all 13 are launch-read, not only Claude Code and Codex. That is right for the core: it adds no per-engine
+     list, and an engine whose reader names no dialog before its bind costs the reads below and rings nothing;
    - no launch read is recorded for this agent's launch (`agentId` + `registeredAt` + `primaryRuntimeKey`).
 
    It records `{ key, launch, step: 0, startedAt }` in `launches`, keyed by agent id, with at most
-   `LAUNCHES_MAX = 256`. A scan's look at the same launch starts nothing new. Then it calls `openWindow(key)`: 7 reads
-   on the shared clock, as an attach gets.
+   `LAUNCHES_MAX = 256`. A scan's look at the same launch starts nothing new, whether the read is going, capped or
+   bound. Then it calls `openWindow(key)`: 7 reads on the shared clock, as an attach gets.
 2. **Read.** A launch read is a normal `tick`: the same capture (60 lines), reader, `dialogShown`/`noteGone`,
    `hasDevice` pause and `NO_CLIENT` end. Any dialog the reader names rings through `onDialog`, with its kind as a code.
    The core names no kind.
@@ -126,30 +128,61 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
    - `BACK_OFF_MIN` moves here from `cable/hosts/dialogLook.ts:65`, and `dialogLook.ts` imports it: one definition.
 4. **A dialog shows.** It is held as a kept question is today: read every 30 s for at most 30 min (`slowRead`). Two
    misses close it (`onQuestionGone`), and the back-off starts again at step 0, as #5644 does.
-5. **Stop.**
-   - **Cap:** no launch read begins 60 min (`LAUNCH_READ_MS`) after `startedAt`. The record stays as `ended` while its
-     agent lives, so a later scan does not start it again.
-   - **Bind:** the read ends at the bind.
+5. **Stop.** A launch is read once, up to its cap. Only its row going ends it early.
+   - **Cap:** no launch read begins 60 min (`LAUNCH_READ_MS`) after `startedAt`, on any path. The check sits in `tick`,
+     where every read begins:
+     - a window opened by a client coming (`clientCame`), a device joining (`reset`) or an answer (`noteAnswered`);
+     - a dialog's slow reads;
+     - a due read.
+
+     Such a window costs one 1.5 s tick, once: the key is then neither `unread` nor `kept`, so nothing opens it again.
+     `backOff` also checks the cap, so no step past it is scheduled. Past the cap, a dialog the read holds is still told
+     to every client that attaches (`openQuestionFrames`, `reannounceRemote`) but is no longer read. The bind hands it
+     over, or its row going closes it. The record stays as `cap`.
+   - **Bind:** the read ends at the bind. The record stays as `bound` while its agent runs, so if the same launch is
+     unbound later (`confirmSessionUnbound`, a steal, a lost transcript), nothing starts again.
      - The first `watch(sessionId)` of an agent that has a launch key under its agent id hands that key over before any
        read. The attach the bind runs does that watch (`attach.ts:714`).
      - A due launch read whose row is bound hands over the same way and reads nothing.
      - A resume's key is already its session id: nothing moves, and the launch record ends.
-   - **Gone:** the row is no longer found or no longer active (`tick` stops its key, and `stop` ends a launch read under
-     that key), or a due read finds no row. The record is dropped.
-   - A record capped before its bind is dropped at the bind's first watch, with no second line.
+     - A capped read hands over what it holds too, with no second line.
+   - **A Stop** (`core/turns/cancel.ts` → `stop(sid)`) of a resumed pane not bound yet is not its row going. The read
+     goes on at its next back-off step and keeps its own `startedAt`. A fresh pane's Stop is `stop('')`, which touches
+     no launch.
+   - **Gone:** the record goes, logged `gone` if it was still reading, when:
+     - the row is not found or not active at a tick, a `stop` or a due read;
+     - its agent ends (`core/main.ts` `agentEnded` → `agentGone`), whether the read is going, capped or bound.
+
+     No record outlives its agent.
+   - **Replaced** by its agent's next launch, a restart, or **evicted** as the oldest past `LAUNCHES_MAX`: the read
+     ends with its own line.
+   - **A core restart** starts a fresh read, capped again. The records lived in the old core's memory, and so did what
+     it had told every client. Restarts are rare, and each read is still bounded.
 6. **Hand-over** (`rekey(from, to)`, inside the watcher):
    - It moves that key's held state: `last`, `lastId`, `lastWords`, `misses`, `shown`, `kept`, `answered`. The old key
      is unwatched, which drops its `slow`: the attach's window under the session key reads it from there.
    - While the moved dialog is held, its id stays the launch key's (`idKey`, cleared with `lastId`). The next read under
      the session key finds the same fingerprint, but a read that misses once (a repaint) or a device that joins
      (`reset`) clears it, and the id made then from the session key was a new one: it closed the first and rang again.
+     An approval moved this way keeps its id too (`heldRequestId`): its whole body must be the one rung under the
+     launch key. So a device joining gives no second ring, and an answer to that id is checked against it. An approval
+     still never keeps an id once its body changes.
+   - **Ids stay keyed by the watcher's key, not the agent id.** Keying every dialog and question id by the agent id
+     would remove `idKey`, but it is not smaller. The answer check's owners (`AskQuestionController`, session keys) would
+     change with it, and so would every existing id. Each dialog open across the upgrade would then ring again on the
+     dial, the window and the phone.
    - Through a new dep `onRekey(from, to)`, `core/questions.ts` moves its `openQuestions`, `askedRemotely` and `pending`
-     entries.
+     entries. It tells the recaps `answered` under the agent id and `asked` under the session, so the session's first
+     turn is not told done while the moved dialog waits (`lib/agentNotifications.ts`).
    - No frame is sent. The dialog's close goes out under the same request id and agent id.
 7. **Never a hooked wait.** A launch read needs `boundAt === null`, and every hook binds. So a pane whose engine has sent
    any hook, a wait among them, is never launch-read. What happens after the bind is unchanged.
-8. **Measures.** Each launch read ends with one log line: `[question] <sid> launch read ended · bound|cap|gone ·
-   reads=<n>`. It carries no screen text and no kind. Rings are already counted by kind (`usage.needsDialog`, devices).
+8. **Measures.** Each launch read ends with one log line: `[question] <sid> launch read ended ·
+   bound|cap|gone|replaced|evicted · reads=<n>`. It carries no screen text and no kind. Rings are already counted by
+   kind (`usage.needsDialog`, devices). No counter by outcome is added:
+   - the core's one product counter, `CoreApi.count`, takes a fixed vocabulary (`lib/productUsageContract.ts`). That
+     vocabulary is the backend's contract and has no question or read measure;
+   - the dial's usage counts rings, in the devices process, not the core's reads.
 
 ## Bounds and idle cost
 
@@ -160,9 +193,11 @@ screen is about 12 KB.
 |---|---|---|
 | Bound and idle, from its bind | 7 reads (attach window), then 0 | the same, 0 more |
 | Unbound, no dialog | 0 reads | 7 in the first 10.5 s, then at +1, +3, +7, +15, +31 min: **12 reads**, then 0 (cap 60 min) |
-| Unbound, at a dialog | 0 reads, no ring | the window, then one read per 30 s for ≤30 min (≤60), then none until the bind |
+| Unbound, at a dialog | 0 reads, no ring | the window, then one read per 30 s for ≤30 min (≤60), and none past 60 min from its launch; then none until the bind, whatever client comes or device joins |
+| Unbound, no client from its launch | 0 | no read. The window's 1.5 s clock runs for `NO_CLIENT_MS` (10 min, 400 ticks), as an attach's window with no client does today; then nothing. A client that comes within the cap gets one window; one past it, none |
+| Unbound, no client at a due read | 0 | no read and no clock: the key waits for a client, which gets one window within the cap, none past it |
 | Clock wakeups, unbound | 0 | 23 in its first hour (measured on fake timers): the window's 8 ticks, 2 ticks for each of the 5 due reads (the read, then its window's end), and 5 timeouts; none between reads, none after. Panes launched together share them: 10 cost the same 23 |
-| Memory | none | ≤256 launch records (agent id, key, launch, step, two times), ≤ live agents in use |
+| Memory | none | ≤256 launch records (agent id, key, launch, step, two times), one per agent running here: a record stays, ended, while its agent runs, and goes with it |
 
 - A Codex pane left idle without a prompt is the common unbound case, because it binds at its first prompt. It costs 12
   reads in its first hour and 0 after.
@@ -181,6 +216,17 @@ screen is about 12 KB.
 3. The PR gives each pane: reads in the first hour and after, CPU-ms per read (median of the 70), and CPU-ms per
    unbound pane-hour (12 × per read), beside main's. The target is the daemon at rest at ≤1% of one core.
 
+**Measured** (Mac Studio, 10 fake Codex panes, base main then head, the first 15 s and to 3 min):
+- Blank panes and panes at Codex's update screen, each with a window attached and with no client (a tool connection
+  only). In all four, the core's CPU differs from main's by -225 to +174 ms over 165 s (≤0.1% of one core). That is
+  inside the run-to-run noise of main alone (6,851 to 7,589 ms). The event-loop p99 is 12.4-12.8 ms in both.
+- With no client, nothing is read: `engine-codex` never starts. The window's clock costs 400 ticks over 10 min, shared
+  by every pane in it, and does not show in the core's CPU.
+- Per read in `engine-codex`: ≤6.3 ms at a launch screen (317 ms for about 50 slow reads), ≤31 ms for a blank pane
+  (its process start included).
+- So a pane at a launch screen costs ≤0.43 s of reader CPU (67 reads) in its first hour, and a blank one ≤0.4 s (12
+  reads). Neither costs anything after.
+
 ## Design (docs/feature-design-rules.md)
 
 1. **Growth.** Nothing goes to disk. The only new state in memory is `launches` (≤256, oldest dropped first; a dropped
@@ -190,13 +236,14 @@ screen is about 12 KB.
    |---|---|
    | Created | the first look at an unbound row |
    | Updated | each read, each back-off step |
-   | Ended | bind, cap or gone |
-   | Deleted | bind, gone, `stopAll`, or the core's restart (rebuilt at the restore's look) |
+   | Ended, kept while its agent runs | bind (`bound`) or cap (`cap`) |
+   | Deleted | its agent ends (`agentEnded`), its row gone at a read, a stop or a due read, its agent's next launch (`replaced`), past 256 (`evicted`), `stopAll`, or the core's restart (rebuilt at the restore's look) |
 
    The question state moved by a hand-over keeps its existing lifecycle.
-2. **Concurrency.** There is one writer: the watcher, on the core's event loop. A read that races a bind is dropped by
-   `questionCaptureGeneration` (`:1782`), because it holds `sessionId`. The hand-over runs synchronously in `watch`,
-   before any tick of the new key.
+2. **Concurrency.** There is one writer: the watcher, on the core's event loop. A read that races a bind is dropped
+   twice over: the hand-over's `unwatch` cancels it, and `questionCaptureGeneration` holds `sessionId`. A test holds a
+   capture across the bind and fails with both guards removed. The hand-over runs synchronously in `watch`, before any
+   tick of the new key.
 3. **Read cost.** See Bounds. Only the fixed kind code is sent, never screen bytes. A test asserts the read counts and
    the 60-line capture.
 4. **Scale.** See Bounds. The first warning is the core's event-loop delay in the perf phase.
@@ -233,7 +280,7 @@ screen is about 12 KB.
 - **No new file in the core's process.** `architecture.coreFiles.txt` is unchanged. `BACK_OFF_MIN` moves into a file
   the core already loads, and the import points from the component (devices) to the core, not the other way.
 - **Timers:** one new `setTimeout` for all launches. There is no new `setInterval`, and the shared clock runs only for
-  the window and for due reads.
+  the window and for due reads, and for one tick when a window opens past the cap.
 - **Bounds:**
   - `LAUNCHES_MAX` 256;
   - `LAUNCH_READ_MS` 60 min;
@@ -249,13 +296,17 @@ The core changes:
   - the launch schedule and its timer (new, private);
   - `rekey` (new, private);
   - `watch` (hand-over on the first watch of a session key);
-  - `tick` (the end of a launch window leads to the back-off; a bound due read hands over);
+  - `tick` (the cap; the end of a launch window leads to the back-off; a bound due read hands over);
+  - `stop` (a launch ends only when its row is gone; else it goes on at its next step);
+  - `agentGone` (new: its agent ended, its record goes);
+  - `heldRequestId` (an approval rung before the bind keeps its id while its body is the same);
   - `stopAll` (clears launches);
   - `BACK_OFF_MIN`, `LAUNCH_READ_MS`, `LAUNCHES_MAX` (exported constants).
-- `core/questions.ts`: `createQuestions` (the `onRekey` dep, which moves its three maps).
-- `core/main.ts`: `agentHere` (also calls `questionWatcher.readLaunch`).
+- `core/questions.ts`: `createQuestions` (the `onRekey` dep, which moves its three maps and tells the recaps).
+- `core/main.ts`: `agentHere` (also calls `questionWatcher.readLaunch`) and `agentEnded` (also calls
+  `questionWatcher.agentGone`).
 
-The component change, outside the core: `cable/hosts/dialogLook.ts` imports `BACK_OFF_MIN`.
+The component change, outside the core: `cable/hosts/dialogLook.ts` imports `BACK_OFF_MIN`, with no re-export.
 
 ## Tests
 
@@ -276,10 +327,24 @@ Red first, at the layer where the behaviour lives:
      start one.
   9. A gone row drops its record. Past `LAUNCHES_MAX`, the oldest is dropped.
   10. A dialog that closes restarts the back-off at step 0.
+  11. Past its cap, no read begins: a client that comes hours on (from the first window or a due read with no
+      client), a device that joins or a window that comes while a dialog is held, or a dialog drawn late, whose slow
+      reads stop at the cap. A capped read holding a dialog still hands it over at the bind.
+  12. Once a launch: a Stop on a resumed pane not bound yet goes on to its cap with no restart. A bind then an unbind
+      starts nothing. `agentGone` drops the record, whether it is reading, capped or bound.
+  13. Each part of the hand-over: the turn end's read of a moved dialog (`idKey`); `rekey` moving `misses`, `kept`,
+      `shown`, `answered` and `lastWords`; `rekey`'s `unread.delete`; the `idKey` cleanups at a close and a stop; a
+      read in flight at the bind. Each test fails with its part removed.
+  14. An approval rung before the bind keeps its id when a device joins after it, and `heldRequestId` accepts it.
+      Another approval is never taken for it.
+  15. A replaced or evicted launch read logs its end.
 - **`core/questions.spec.ts`:** `onRekey` moves `openQuestions`, `askedRemotely` and `pending`. `openQuestionFrames`,
-  `monitorActivity` and `forgetGone` see the session key after it.
-- **`cable/hosts/dialogLook.spec.ts`:** unchanged; it imports the moved constant.
+  `monitorActivity` and `forgetGone` see the session key after it. The recaps hear `answered` under the agent id and
+  `asked` under the session, once.
+- **`cable/hosts/dialogLook.spec.ts`:** unchanged but its import, which names `lib/questionController.js`.
 - **New `e2e/paneLaunchScreens.e2e.ts`** (isolated daemon, fake engine, fake dial, `LocalClient`):
+  - The ring is waited for up to 90 s: a screen drawn after the 10.5 s window (a slow engine start) is read at the
+    back-off's +1 min step. With the fakes started 15 s late, both rang 74 s after the create.
   - Fake Claude with `trustPrompt`: before any SessionStart, the window gets `commander_question` with `dialog: 'trust'`
     and no screen words. The fake dial rings once. Answering in the pane binds it. The row closes. There is no second
     ring, and no launch read after the bind (log line `ended · bound`).
