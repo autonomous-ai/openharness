@@ -20,7 +20,7 @@ import 'dart:math';
 /// backend's `DESK_MAX_PANES`, which ignores a pane added past it. The phone
 /// refuses the 129th itself and says so (`PhoneDesk.tabFullText`), and its
 /// replay adds none past it either. A tab read from the desk that holds more
-/// (an older backend's surface) keeps every one.
+/// (a later backend's) keeps every one.
 const int deskMaxPanes = 128;
 
 /// The most ops one desk write carries: the backend's `deskOpsBodySchema`

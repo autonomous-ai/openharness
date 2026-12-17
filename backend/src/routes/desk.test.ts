@@ -500,7 +500,7 @@ describe('an old 20-cap app writing a desk with a tab over 20 panes (#5612)', ()
       { op: 'pane.add', tabId: 'big', machineId: 'm2', agentId: 'new' }, { op: 'tab.rename', id: 'big', name: 'Team' }]],
     ['a tab.layout with presets up to 20', [
       { op: 'tab.layout', id: 'big', layout: { presets: Object.fromEntries(Array.from({ length: 19 }, (_, i) => [String(i + 2), 'list'])) } }]],
-    ['a pane.move of its last pane to the front', [{ op: 'pane.move', tabId: 'big', machineId: 'm1', agentId: 'a0', index: 3 }]],
+    ['a pane.move of its first pane to index 3', [{ op: 'pane.move', tabId: 'big', machineId: 'm1', agentId: 'a0', index: 3 }]],
     ['a pane.add in another tab', [{ op: 'pane.add', tabId: 'small', machineId: 'm2', agentId: 'x' }]],
     ['a seed of another tab', [{ op: 'seed', tabs: [tab('other', panesOf(2))] }]],
   ]
