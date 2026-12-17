@@ -330,7 +330,7 @@ describe('what the person is told', () => {
       'Claude Code has its Rewind menu open, where Enter would pick a point to rewind to. Close it with Esc in its terminal, then send the message again.',
       'Claude Code is showing its transcript (ctrl+o), where a message is not typed. Close it with Esc in its terminal, then send the message again.',
       'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. Close it with ctrl+c in its terminal, then send the message again.',
-      'Claude Code is asking whether to trust this folder or an MCP server it brings. Answer it in its terminal, then send the message again.',
+      'Claude Code is asking whether to trust this folder, an MCP server it brings or files it imports. Answer it in its terminal, then send the message again.',
       'Claude Code is asking whether to update. Answer it in its terminal, then send the message again.',
       'Claude Code is asking whether to switch to a new model. Answer it in its terminal, then send the message again.',
       'Claude Code is asking how to sign in. Sign in in its terminal, then send the message again.',
@@ -350,6 +350,24 @@ describe('what the person is told', () => {
   it('tells the person Claude Code asks which account to use, and where to answer (#5479)', () => {
     expect(messageHoldText('claude', 'account_open')).toBe('Claude Code is asking which Claude account to use. Answer it in its terminal, then send the message again.')
     expect(isMessageHold('account_open')).toBe(true)
+  })
+
+  it('tells the person what each screen of #5622 asks, and where to answer', () => {
+    const texts: Array<[MessageHold, string]> = [
+      ['bypass_open', 'Claude Code is asking whether to allow bypass mode. Answer it in its terminal, then send the message again.'],
+      ['api_key_open', 'Claude Code is asking whether to use an API key. Answer it in its terminal, then send the message again.'],
+      ['org_settings_open', 'Claude Code is asking you to approve your organization\'s settings. Answer it in its terminal, then send the message again.'],
+      ['held_message_open', 'Claude Code is asking whether to deliver a message from another session. Answer it in its terminal, then send the message again.'],
+      ['mcp_input_open', 'Claude Code has an MCP server asking for your input. Answer it in its terminal, then send the message again.'],
+      ['resume_open', 'Claude Code is asking whether to resume this session. Answer it in its terminal, then send the message again.'],
+      ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
+      ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
+      ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
+    ]
+    for (const [hold, text] of texts) {
+      expect(isMessageHold(hold), hold).toBe(true)
+      expect(messageHoldText('claude', hold), hold).toBe(text)
+    }
   })
 
   it('tells a hold from any other refusal', () => {
