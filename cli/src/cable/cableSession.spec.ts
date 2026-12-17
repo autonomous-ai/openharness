@@ -15009,7 +15009,7 @@ describe('what the dial cannot do for an agent', () => {
   })
 
   // #5598: the router refused them (B's agent, with the fleet failing), and the dial was told nothing: words, a Stop or
-  // an answer read as sent. A Harness agent's refusal is its router's, so the toast says its agent did not answer.
+  // an answer read as sent. The router's refusal is told as its agent not answering.
   it('a refused turn.send, turn.stop or answer is told as a toast naming its agent; one taken is not', async () => {
     const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'office-imac', reason: 'unreachable' }))
     const stopTurn = vi.fn(() => false)

@@ -2367,10 +2367,13 @@ export class CableSession {
       case 'turn.send': {
         const agentId = str('agentId'), text = str('text')
         if (!agentId || !text) return
-        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame. A
-        // Harness agent's refusal is its router's (#5598): words the dial took for sent were lost, so it is told.
+        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame. Told
+        // only the router's refusal, the one outcome with a `reason` for a Harness agent (#5598): its words went nowhere and
+        // the dial took them for sent. The pane delivery's has a `message` alone: its `unknown` may be in the pane, where
+        // "Not sent" would have them said twice, and a held refusal has a line of its own (paneDelivery.ts).
         void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
-          .then((sent) => sent && !sent.ok && !this.outsideHarness(agentId) ? this.notAnswered(agentId) : undefined)
+          .then((sent) => sent && !sent.ok && sent.reason !== undefined && !this.outsideHarness(agentId)
+            ? this.notAnswered(agentId) : undefined)
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
       }
