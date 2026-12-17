@@ -598,6 +598,29 @@ void main() {
     await shutDown(tester);
   });
 
+  testWidgets("holding another account's agent in Find offers nothing", (
+    tester,
+  ) async {
+    await launch(tester);
+    await openFind(tester);
+    await tester.tap(chip('Launch'));
+    await tester.pump();
+
+    await tester.longPress(row('Fix login').first);
+    await frames(tester);
+
+    // The Desktop's shared pane has no Stop or Delete, and the owner's harness is not this
+    // account's to take off a list.
+    for (final words in [
+      'Stop Harness…',
+      'Delete Harness…',
+      'Remove from this list',
+    ]) {
+      expect(find.text(words), findsNothing, reason: words);
+    }
+    await shutDown(tester);
+  });
+
   testWidgets("dimmed while the owner's computer is offline", (tester) async {
     await launch(tester);
     await openShared(tester, 'Fix login');
