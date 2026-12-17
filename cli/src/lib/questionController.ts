@@ -1126,7 +1126,7 @@ export class QuestionWatcher {
   readLaunch(session: RegisteredSession): void {
     if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
     // Each look of a scan sees the same launch again: it starts nothing, nor once capped. A restart is a launch of its own.
-    const launch = `${session.registeredAt}|${session.primaryRuntimeKey ?? ''}`
+    const launch = `${session.registeredAt}|${session.primaryRuntimeKey}`
     if (this.launches.get(session.agentId)?.launch === launch) return
     const key = session.sessionId || session.agentId
     this.launches.delete(session.agentId)
