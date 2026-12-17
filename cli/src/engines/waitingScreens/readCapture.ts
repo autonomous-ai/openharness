@@ -31,7 +31,7 @@ export const readCapture: ReadCapture = (engine, capture, kind) => {
   const value = module[capture.export]
   if (typeof value === 'string') return capture.key === undefined ? readPane(engine, value, kind) : 'missing'
   if (value !== quotaStops.QUOTA_CASES || capture.key === undefined) return 'missing'
-  const rows = quotaStops.QUOTA_CASES.filter(row => row.row === capture.key)
+  const rows = quotaStops.QUOTA_CASES.filter(row => row.row === capture.key && row.engine === engine)
   if (rows.length === 0) return 'missing'
   // Decision 10: a quota stop or Codex's capacity sentence, each of which rings as Needs you.
   return kind === 'quota' && rows.every(row => failedKindOf(row.text, row.now) !== 'other') ? 'reads' : 'misread'
