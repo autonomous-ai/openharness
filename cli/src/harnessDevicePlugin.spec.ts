@@ -537,16 +537,17 @@ describe('the harness-device plugin', () => {
     expect(manifest.description).not.toMatch(/allow|deny|approv|answers/i)
   })
 
-  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
+  it('hooks/codex.json holds the PermissionRequest, PostToolUse and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
     expect(json(pluginRoot, 'hooks', 'codex.json')).not.toHaveProperty('modules')
     const hooks = codexHooks()
-    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop'])
+    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart', 'Stop'])
     expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), timeout: 5 }] }])
     expect(hooks.Stop[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-stop"')
     expect(hooks.PermissionRequest.map((block) => block.matcher)).toEqual(['*'])
     expect(hooks.PreToolUse.map((block) => block.matcher)).toEqual(['request_user_input'])
+    expect(hooks.PostToolUse.map((block) => block.matcher)).toEqual(['request_user_input_async'])
     const command = codexHook().command
-    for (const event of ['PermissionRequest', 'PreToolUse']) {
+    for (const event of ['PermissionRequest', 'PostToolUse', 'PreToolUse']) {
       expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, timeout: 5 }])
     }
     expect(hooks.SessionStart.map((block) => block.matcher)).toEqual(['startup|resume|clear|compact'])

@@ -24,26 +24,3 @@ export function wavDurationMs(audio: Buffer): number | null {
   const bytesPerSecond = sampleRate * channels * (bits / 8)
   return Math.ceil(((audio.length - WAV_HEADER_BYTES) / bytesPerSecond) * 1000)
 }
-
-/**
- * The clip's rate and its samples, for a recognizer that takes raw 16-bit mono PCM (Parakeet, #5574), or null when
- * the clip is not that.
- *
- * The samples are found by walking the chunks, not at byte 44: a WAV the dial did not write can hold another chunk
- * first (macOS tools write `FLLR`). A data chunk that claims more than arrived is cut at the end of the clip, and one
- * that ends in half a sample is cut to whole ones: LINEAR_PCM carries only whole samples.
- */
-export function wavPcm(audio: Buffer): { sampleRate: number; pcm: Buffer } | null {
-  if (wavDurationMs(audio) === null || audio.readUInt16LE(22) !== 1 || audio.readUInt16LE(34) !== 16) return null
-  // Each chunk is an id, a 32-bit size and its bytes, padded to an even length.
-  for (let at = 12; at + 8 <= audio.length; ) {
-    const size = audio.readUInt32LE(at + 4)
-    if (audio.toString('ascii', at, at + 4) === 'data') {
-      const pcm = audio.subarray(at + 8, at + 8 + size)
-      const whole = pcm.length - (pcm.length % 2) // 2 bytes a sample: 16-bit mono
-      return whole > 0 ? { sampleRate: audio.readUInt32LE(24), pcm: pcm.subarray(0, whole) } : null
-    }
-    at += 8 + size + (size % 2)
-  }
-  return null
-}

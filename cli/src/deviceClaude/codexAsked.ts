@@ -1,15 +1,17 @@
 /**
- * `harness device codex asked`: the client Codex's PermissionRequest and PreToolUse (request_user_input) hooks run
- * (plugins/harness-device, hooks/codex.json). It tells the daemon that a turn waits on the person, as
- * `harness device claude asked` does, and decides nothing.
+ * `harness device codex asked`: the client Codex's PermissionRequest, PreToolUse (request_user_input) and PostToolUse
+ * (request_user_input_async) hooks run (plugins/harness-device, hooks/codex.json). It tells the daemon that a turn waits
+ * on the person, as `harness device claude asked` does, and decides nothing.
  *
  * No field of Codex's hook input says whether a dialog follows, and Codex runs the hook before its automatic review, so
  * the turn's own setting is read from the session's rollout (codexTurn.ts): a permission ask posts only when the person
- * reviews it, a question only in Plan mode. Anything else posts nothing.
+ * reviews it, a question only in Plan mode. A question Codex queued and works on past (#5621) posts in any mode once its
+ * response says Codex accepted it, as the pane's hook takes it (hook/notify.mjs codexAccepted, queuedQuestions). Anything
+ * else posts nothing.
  *
  * What leaves this process is six typed fields: the engine, the session, the event, the tool's name, a one-line summary
  * and the cwd. Of the tool's input only the summary's line leaves (a command's first line, a patch's first file, a
- * question's text); the rest of it and of the rollout never reaches the daemon.
+ * question's text or title); the rest of it and of the rollout never reaches the daemon.
  */
 import { askedLine, askedSummary } from '../lib/askedSummary.js'
 import { MAX_TOOL_CHARS, cwdField, tellAsked, type AskedBody } from './asked.js'
@@ -34,6 +36,20 @@ const isQuestion = (value: unknown): boolean => isRecord(value) && typeof value.
  *  parse or lack options, and an empty list asks nothing. */
 const showsForm = (input: unknown): boolean => isRecord(input) && someOf(input.questions, isQuestion)
 
+/** The tool Codex queues a question with, and goes on working. */
+const QUEUED_TOOL = 'request_user_input_async'
+const isQueuedQuestion = (value: unknown): boolean =>
+  isRecord(value) && typeof value.title === 'string' && someOf(value.options, (option) => typeof option === 'string')
+const queuesQuestions = (input: unknown): boolean => isRecord(input) && someOf(input.questions, isQueuedQuestion)
+/** Whether Codex queued the call: its response, JSON text, says `accepted: true`. */
+const accepted = (response: unknown): boolean => {
+  try {
+    return typeof response === 'string' && (JSON.parse(response) as { accepted?: unknown } | null)?.accepted === true
+  } catch {
+    return false
+  }
+}
+
 /** The ask's one line: what the tool acts on, or its name when its input does not say. */
 export function codexAskedSummary(tool: string, input: unknown): string {
   // Codex's Bash takes Claude Code's input shape, so its line is Claude Code's.
@@ -44,6 +60,9 @@ export function codexAskedSummary(tool: string, input: unknown): string {
   else if (tool === 'request_user_input' && Array.isArray(fields.questions)) {
     const first: unknown = fields.questions[0]
     if (isRecord(first) && typeof first.question === 'string') shown = first.question
+  } else if (tool === QUEUED_TOOL && Array.isArray(fields.questions)) {
+    const first: unknown = fields.questions[0]
+    if (isRecord(first) && typeof first.title === 'string') shown = first.title
   }
   return askedLine(shown, tool)
 }
@@ -56,6 +75,8 @@ export function codexAskedBody(input: Record<string, unknown>, codexHome: string
     if (tool.startsWith(APP_TOOL) || readTurnSetting(transcript, turnId, codexHome)?.reviewer !== 'user') return null
   } else if (event === 'PreToolUse' && tool === 'request_user_input') {
     if (!showsForm(input.tool_input) || readTurnSetting(transcript, turnId, codexHome)?.mode !== 'plan') return null
+  } else if (event === 'PostToolUse' && tool === QUEUED_TOOL) {
+    if (!accepted(input.tool_response) || !queuesQuestions(input.tool_input)) return null
   } else return null
   return {
     engine: 'codex', sessionId, event: 'asked', tool: tool.slice(0, MAX_TOOL_CHARS),

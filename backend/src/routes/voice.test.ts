@@ -19,11 +19,11 @@ vi.mock('../lib/deepgramWav.js', async (importActual) => ({
   transcribeWavWithDeepgram,
 }))
 
-// The fallback's own client is pinned in lib/parakeet.test.ts; here only what the route does with its result.
-const transcribeWithParakeet = vi.hoisted(() => vi.fn())
-vi.mock('../lib/parakeet.js', async (importActual) => ({
-  ...(await importActual<typeof import('../lib/parakeet.js')>()),
-  transcribeWithParakeet,
+// The fallback's own client is pinned in lib/fallbackStt.test.ts; here only what the route does with its result.
+const transcribeFallback = vi.hoisted(() => vi.fn())
+vi.mock('../lib/fallbackStt.js', async (importActual) => ({
+  ...(await importActual<typeof import('../lib/fallbackStt.js')>()),
+  transcribeFallback,
 }))
 
 const recordVoiceUsage = vi.hoisted(() =>
@@ -185,7 +185,7 @@ const usedSeconds = (user: string) => {
 let app: FastifyInstance
 const budget = env.VOICE_INFLIGHT_MAX_BYTES
 // Off unless a test turns it on, so a local .env's key cannot change what these tests see.
-const nvidiaKey = env.NVIDIA_API_KEY
+const openRouterKey = env.JEV_OPENROUTER_API_KEY
 
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -194,7 +194,7 @@ beforeEach(async () => {
   store.usage.clear()
   store.reservations.clear()
   env.VOICE_INFLIGHT_MAX_BYTES = budget
-  env.NVIDIA_API_KEY = undefined
+  env.JEV_OPENROUTER_API_KEY = undefined
   authenticateAccessToken.mockImplementation(async (token: string) => ({
     sub: token.replace('token-of-', ''), email: 'someone@example.com', role: 'user', autonomousEnv: 'prod',
   }))
@@ -205,7 +205,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close()
   env.VOICE_INFLIGHT_MAX_BYTES = budget
-  env.NVIDIA_API_KEY = nvidiaKey
+  env.JEV_OPENROUTER_API_KEY = openRouterKey
 })
 
 describe('POST /api/voice/stt', () => {
@@ -439,27 +439,27 @@ describe('POST /api/voice/stt', () => {
     })
   })
 
-  describe('the Parakeet fallback (#5574)', () => {
+  describe('the STT fallback (#5574)', () => {
     beforeEach(() => {
-      env.NVIDIA_API_KEY = 'test-nvidia-key'
-      transcribeWithParakeet.mockResolvedValue({ transcript: 'xin chào', outcome: 'text', ms: 840 })
+      env.JEV_OPENROUTER_API_KEY = 'test-openrouter-key'
+      transcribeFallback.mockResolvedValue({ transcript: 'xin chào', outcome: 'text', ms: 840 })
     })
     afterEach(() => { vi.restoreAllMocks() })
 
     const statuses = () => [...store.reservations.values()].map((r) => r.status)
 
-    it('fallback=1 in vi asks Parakeet, not Deepgram, and logs numbers only', async () => {
+    it('fallback=1 in vi asks the fallback, not Deepgram, and logs numbers only', async () => {
       const logged = (['debug', 'info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => {}))
       const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
       expect(res.statusCode).toBe(200)
       expect(res.json().data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: true })
-      expect(transcribeWithParakeet).toHaveBeenCalledWith(expect.any(Buffer), 'vi')
+      expect(transcribeFallback).toHaveBeenCalledWith(expect.any(Buffer), 'vi')
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(logged[1]).toHaveBeenCalledWith('voice-stt fallback',
-        { user: 'user-1', model: 'parakeet-ctc-0.6b-vi', lang: 'vi', ms: 840, chars: 8, outcome: 'text' })
+        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 840, chars: 8, outcome: 'text' })
       const lines = JSON.stringify(logged.map((spy) => spy.mock.calls))
       expect(lines).not.toContain('xin')
-      expect(lines).not.toContain('test-nvidia-key')
+      expect(lines).not.toContain('test-openrouter-key')
       // The fallback line is the upload's only line: it was not sent to Deepgram.
       expect(logged[1]).not.toHaveBeenCalledWith('voice-stt', expect.anything())
       expect(usedSeconds('user-1')).toBe(3)
@@ -467,28 +467,23 @@ describe('POST /api/voice/stt', () => {
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
     })
 
-    it('fallback=1 in en asks Parakeet with the European model', async () => {
+    it('fallback=1 asks the fallback in every language', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
-      transcribeWithParakeet.mockResolvedValueOnce({ transcript: 'hello there', outcome: 'text', ms: 610 })
-      const res = await ask(app, 'lang=en&fallback=1')
-      expect(res.json().data).toEqual({ transcript: 'hello there', lang: 'en', fallback: true })
-      expect(transcribeWithParakeet).toHaveBeenCalledWith(expect.any(Buffer), 'en')
+      transcribeFallback.mockResolvedValueOnce({ transcript: 'こんにちは', outcome: 'text', ms: 610 })
+      const res = await ask(app, 'lang=ja&fallback=1')
+      expect(res.json().data).toEqual({ transcript: 'こんにちは', lang: 'ja', fallback: true })
+      expect(transcribeFallback).toHaveBeenCalledWith(expect.any(Buffer), 'ja')
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(info).toHaveBeenCalledWith('voice-stt fallback',
-        { user: 'user-1', model: 'parakeet-tdt-0.6b', lang: 'en', ms: 610, chars: 11, outcome: 'text' })
+        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'ja', ms: 610, chars: 5, outcome: 'text' })
     })
 
-    it('fallback=1 in a language with no row, or with no key, goes to Deepgram', async () => {
-      const ja = await ask(app, 'lang=ja&fallback=1')
-      expect(ja.json().data).toEqual({ transcript: 'hello there', lang: 'ja', fallback: false })
-      expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'ja')
-
-      env.NVIDIA_API_KEY = undefined
+    it('fallback=1 with no key goes to Deepgram', async () => {
+      env.JEV_OPENROUTER_API_KEY = undefined
       const noKey = await ask(app, 'lang=vi&fallback=1')
       expect(noKey.json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
       expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'vi')
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(2)
-      expect(transcribeWithParakeet).not.toHaveBeenCalled()
+      expect(transcribeFallback).not.toHaveBeenCalled()
     })
 
     it('only fallback=1 asks', async () => {
@@ -496,31 +491,57 @@ describe('POST /api/voice/stt', () => {
         expect((await ask(app, query)).statusCode).toBe(200)
       }
       expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(4)
-      expect(transcribeWithParakeet).not.toHaveBeenCalled()
+      expect(transcribeFallback).not.toHaveBeenCalled()
     })
 
     it('every answer says whether a fallback exists for its language', async () => {
       const offered = async (lang: string) => (await ask(app, `lang=${lang}`)).json().data.fallback
-      expect([await offered('vi'), await offered('en'), await offered('ja')]).toEqual([true, true, false])
-      env.NVIDIA_API_KEY = undefined
+      expect([await offered('vi'), await offered('en'), await offered('ja')]).toEqual([true, true, true])
+      env.JEV_OPENROUTER_API_KEY = undefined
       expect(await offered('vi')).toBe(false)
-      expect(transcribeWithParakeet).not.toHaveBeenCalled()
+      expect(transcribeFallback).not.toHaveBeenCalled()
     })
 
     it('a clip past the daemon\'s 60 s segment goes to Deepgram, even with fallback=1', async () => {
       expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 61)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
-      expect(transcribeWithParakeet).not.toHaveBeenCalled()
+      expect(transcribeFallback).not.toHaveBeenCalled()
       expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
       // 60 s itself is a whole segment, and still asks.
       expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 60)).json().data.transcript).toBe('xin chào')
-      expect(transcribeWithParakeet).toHaveBeenCalledOnce()
+      expect(transcribeFallback).toHaveBeenCalledOnce()
       expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
+    })
+
+    it('a clip larger than a minute of 48 kHz mono 16-bit goes to Deepgram, even with fallback=1', async () => {
+      /** A silent 16-bit WAV of `seconds` at `rate` over `channels`: only its size and header matter here. */
+      const wavOf = (seconds: number, rate: number, channels: number) => {
+        const file = wav(0, rate)
+        file.writeUInt16LE(channels, 22)
+        file.writeUInt32LE(rate * channels * 2, 28)
+        file.writeUInt16LE(channels * 2, 32)
+        const data = Buffer.alloc(seconds * rate * channels * 2)
+        file.writeUInt32LE(36 + data.length, 4)
+        file.writeUInt32LE(data.length, 40)
+        return Buffer.concat([file, data])
+      }
+      const post = (file: Buffer) => {
+        const { payload, headers } = multipart(file)
+        return app.inject({ method: 'POST', url: `${VOICE_STT_PATH}?lang=vi&fallback=1`, payload,
+          headers: { ...headers, authorization: 'Bearer token-of-user-1' } })
+      }
+      // 60 s of 48 kHz stereo is 11.5 MB, twice the most a mono minute takes.
+      expect((await post(wavOf(60, 48_000, 2))).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+      expect(transcribeFallback).not.toHaveBeenCalled()
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
+      // A mono minute at 48 kHz still asks.
+      expect((await post(wavOf(60, 48_000, 1))).json().data.transcript).toBe('xin chào')
+      expect(transcribeFallback).toHaveBeenCalledOnce()
     })
 
     it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
-      transcribeWithParakeet
-        .mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'NOT_FOUND' })
+      transcribeFallback
+        .mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: '402' })
         .mockResolvedValueOnce({ transcript: '', outcome: 'timeout', ms: 5000 })
       for (let i = 0; i < 2; i++) {
         const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
@@ -530,8 +551,8 @@ describe('POST /api/voice/stt', () => {
       }
       expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'vi')
       expect(info.mock.calls.filter(([line]) => line === 'voice-stt fallback')).toEqual([
-        ['voice-stt fallback', { user: 'user-1', model: 'parakeet-ctc-0.6b-vi', lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: 'NOT_FOUND' }],
-        ['voice-stt fallback', { user: 'user-1', model: 'parakeet-ctc-0.6b-vi', lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
+        ['voice-stt fallback', { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '402' }],
+        ['voice-stt fallback', { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
       ])
       // Each upload then has the Deepgram path's own line, as any upload Deepgram answers.
       expect(info.mock.calls.filter(([line]) => line === 'voice-stt')).toHaveLength(2)
@@ -541,7 +562,7 @@ describe('POST /api/voice/stt', () => {
     })
 
     it('a failed fallback whose Deepgram call fails too answers 502 and gives the seconds back', async () => {
-      transcribeWithParakeet.mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'UNAVAILABLE' })
+      transcribeFallback.mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'NETWORK' })
       transcribeWavWithDeepgram.mockRejectedValueOnce(new Error('Deepgram HTTP 500'))
       expect((await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)).statusCode).toBe(502)
       expect(usedSeconds('user-1')).toBe(0)
@@ -549,9 +570,9 @@ describe('POST /api/voice/stt', () => {
       expect(recordVoiceUsage).not.toHaveBeenCalled()
     })
 
-    it('an empty fallback keeps its seconds: Parakeet heard the clip and answered', async () => {
+    it('an empty fallback keeps its seconds: the fallback heard the clip and answered', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
-      transcribeWithParakeet.mockResolvedValueOnce({ transcript: '', outcome: 'empty', ms: 700 })
+      transcribeFallback.mockResolvedValueOnce({ transcript: '', outcome: 'empty', ms: 700 })
       const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
       expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
       // Its answer stands: Deepgram, which already found no words, is not asked again.
@@ -564,14 +585,14 @@ describe('POST /api/voice/stt', () => {
 
     it('says once at start that the fallback is off with no key, whitespace alone being none', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
-      env.NVIDIA_API_KEY = undefined
+      env.JEV_OPENROUTER_API_KEY = undefined
       await (await build()).close()
-      env.NVIDIA_API_KEY = ' \n'
+      env.JEV_OPENROUTER_API_KEY = ' \n'
       await (await build()).close()
-      env.NVIDIA_API_KEY = 'test-nvidia-key'
+      env.JEV_OPENROUTER_API_KEY = 'test-openrouter-key'
       await (await build()).close()
-      expect(info.mock.calls.filter(([line]) => String(line).startsWith('parakeet fallback')))
-        .toEqual([['parakeet fallback off: no NVIDIA_API_KEY'], ['parakeet fallback off: no NVIDIA_API_KEY']])
+      expect(info.mock.calls.filter(([line]) => String(line).startsWith('stt fallback')))
+        .toEqual([['stt fallback off: no JEV_OPENROUTER_API_KEY'], ['stt fallback off: no JEV_OPENROUTER_API_KEY']])
     })
   })
 

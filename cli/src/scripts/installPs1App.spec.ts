@@ -127,7 +127,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
   function world() {
     const home = join(folder('harness-app-home-'), "Nguyễn Văn A' & 100% !x")
     const temp = join(home, 'AppData', 'Local', 'Temp')
-    const install = join(home, 'AppData', 'Local', 'Programs', 'Harness')
+    const install = join(home, 'AppData', 'Local', 'Programs', 'Tim')
     const programs = join(home, 'Start Menu', 'Programs')
     mkdirSync(temp, { recursive: true })
     mkdirSync(programs, { recursive: true })
@@ -201,30 +201,32 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     return { status: run.status, log: existsSync(log) ? readFileSync(log, 'utf8') : '' }
   }
 
-  // What either installer leaves behind: the install, its registration and a running app, and nothing else.
+  // What either installer leaves behind: the install, its registration and a running app, and nothing else. Since #5499
+  // the launcher is Tim's: Tim.exe, Tim.ico and the Start Menu's Tim.lnk.
   function expectInstalled(w: ReturnType<typeof world>, version: string) {
     const app = join(w.install, 'app', version, 'harness-desktop.exe')
     expect(readFileSync(join(w.install, 'current'))).toEqual(Buffer.from(`${version}\r\n`))
-    for (const path of [join(w.install, 'Harness.exe'), join(w.install, 'Harness.ico'), app, join(w.install, 'app', version, 'harness_pipe_io.dll'), join(w.programs, 'Harness.lnk')]) {
+    for (const path of [join(w.install, 'Tim.exe'), join(w.install, 'Tim.ico'), app, join(w.install, 'app', version, 'harness_pipe_io.dll'), join(w.programs, 'Tim.lnk')]) {
       expect(existsSync(path)).toBe(true)
     }
     expect(query(`${w.registry}\\Classes\\harness`, 'URL Protocol').status).toBe(0)
-    expect(registryValue(`${w.registry}\\Classes\\harness\\shell\\open\\command`, '').stdout).toBe(`"${join(w.install, 'Harness.exe')}" "%1"`)
+    expect(registryValue(`${w.registry}\\Classes\\harness\\shell\\open\\command`, '').stdout).toBe(`"${join(w.install, 'Tim.exe')}" "%1"`)
+    // The uninstall entry keeps its key name, Harness, with Tim as its display name (pty/src/desktop/registry.rs).
     const uninstall = `${w.registry}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Harness`
     expect(query(uninstall, 'DisplayVersion').stdout).toMatch(new RegExp(`DisplayVersion\\s+REG_SZ\\s+${version.replace(/\./g, '\\.')}`))
-    expect(registryValue(uninstall, 'DisplayIcon').stdout).toBe(`${join(w.install, 'Harness.ico')},0`)
+    expect(registryValue(uninstall, 'DisplayIcon').stdout).toBe(`${join(w.install, 'Tim.ico')},0`)
     const shortcut = powershell(
       `$ErrorActionPreference = 'Stop'; $shell = New-Object -ComObject Shell.Application; ` +
       `$dir = $shell.Namespace(${quote(w.programs)}); if (-not $dir) { throw 'Start Menu folder could not be opened' }; ` +
-      `$item = $dir.ParseName('Harness.lnk'); if (-not $item) { throw 'Harness.lnk could not be opened' }; ` +
-      `$link = $item.GetLink; if (-not $link) { throw 'Harness.lnk is not a readable shortcut' }; ` +
+      `$item = $dir.ParseName('Tim.lnk'); if (-not $item) { throw 'Tim.lnk could not be opened' }; ` +
+      `$link = $item.GetLink; if (-not $link) { throw 'Tim.lnk is not a readable shortcut' }; ` +
       `$icon = ''; $index = $link.GetIconLocation([ref]$icon); $target = $link.Path; ` +
-      `if (-not $target -or -not $icon) { throw 'Harness.lnk is missing its target or icon' }; ` +
+      `if (-not $target -or -not $icon) { throw 'Tim.lnk is missing its target or icon' }; ` +
       `[pscustomobject]@{ target = $target; icon = $icon; index = $index } | ConvertTo-Json -Compress`,
     )
     expect(shortcut.status, shortcut.stderr).toBe(0)
     expect(JSON.parse(shortcut.stdout)).toEqual({
-      target: join(w.install, 'Harness.exe'), icon: join(w.install, 'Harness.ico'), index: 0,
+      target: join(w.install, 'Tim.exe'), icon: join(w.install, 'Tim.ico'), index: 0,
     })
     expect(existsSync(join(w.home, '.harness'))).toBe(false)
     expect(stagingLeft(w.temp)).toEqual([])
