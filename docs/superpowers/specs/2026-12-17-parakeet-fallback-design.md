@@ -1,7 +1,7 @@
 # Parakeet as the fallback on an empty Deepgram answer (#5574)
 
-> Replaced (12-17, Diego, #5574 7801633787): the fallback is gpt-4o-transcribe through OpenRouter, sent the clip with its
-> silent edges trimmed; see #5574 7802429220 and 7802670479.
+> Replaced (12-17, Diego, #5574 7801633787): the fallback is gpt-4o-transcribe through OpenRouter, sent the clip exactly as
+> uploaded; see #5574 7802429220, 7802670479 and 7803520073.
 
 ## Why
 
