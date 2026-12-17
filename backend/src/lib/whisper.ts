@@ -42,18 +42,22 @@ export type WhisperOutcome = 'text' | 'empty' | 'timeout' | 'failed'
 export interface WhisperResult { transcript: string; outcome: WhisperOutcome; ms: number; status?: string }
 export type WhisperTranscriber = (audio: Buffer, lang: string) => Promise<WhisperResult>
 
-/** Where 16-bit samples are cut: each piece at most `pieceSamples`, the last one whatever remains. */
+/** Where 16-bit samples are cut: each piece at most 30 s, the last one whatever remains, 1 s at least. */
 function cuts(pcm: Buffer, rate: number): number[] {
   const samples = pcm.length / 2
   const pieceSamples = PIECE_SECONDS * rate
   const windowSamples = (PIECE_SECONDS - CUT_WINDOW_SECONDS) * rate
+  // The search stops 1 s before the clip ends: a last piece of a frame or two may be refused, or heard as words that
+  // were never said. A piece's window still has 4 s at least, as only a clip longer than 30 s from `start` is cut.
+  const lastCut = samples - rate
   const frame = Math.max(1, Math.round(rate / FRAMES_PER_SECOND))
   const at: number[] = []
   for (let start = 0; samples - start > pieceSamples; ) {
     let cut = start + pieceSamples
     let quietest = Infinity
     // Frames on the piece's own grid; the latest of equally quiet ones wins, keeping the piece as long as it can be.
-    for (let from = start + Math.ceil(windowSamples / frame) * frame; from + frame <= start + pieceSamples; from += frame) {
+    const end = Math.min(start + pieceSamples, lastCut)
+    for (let from = start + Math.ceil(windowSamples / frame) * frame; from + frame <= end; from += frame) {
       let squares = 0
       for (let i = from; i < from + frame; i++) {
         const s = pcm.readInt16LE(i * 2)
