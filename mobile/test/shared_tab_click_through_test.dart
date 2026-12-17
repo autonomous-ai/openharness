@@ -10,6 +10,7 @@ import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart' show ConnectionStatus;
+import 'package:harness_mobile/phone/agents_list_page.dart';
 import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
 import 'package:harness_mobile/phone/find_models.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
@@ -672,6 +673,23 @@ void main() {
     // The models are the owner's machine's, run on the owner's account: not this one's to pick.
     expect(find.byType(FindModels), findsNothing);
     expect(tester.takeException(), isNull);
+    await shutDown(tester);
+  });
+
+  testWidgets("the Harnesses list holds the account's own agents only", (
+    tester,
+  ) async {
+    await launch(tester);
+    await tester.pumpWidget(
+      MaterialApp(home: AgentsListPage(notifier: rig.app)),
+    );
+    await frames(tester);
+
+    // Another account's agents are in Find and Home only (Decision 8).
+    expect(find.text('Notes', findRichText: true), findsOneWidget);
+    expect(find.text('Fix login', findRichText: true), findsNothing);
+    expect(find.text('Plan launch', findRichText: true), findsNothing);
+    expect(find.textContaining('Ann Mac', findRichText: true), findsNothing);
     await shutDown(tester);
   });
 
