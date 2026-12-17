@@ -216,11 +216,10 @@ describe('two machines in one fleet', () => {
     const failed = '[devices] fleet.sendTurn failed · Error'
     await until('the dial\'s routing to fail at the port', () => a.daemon.log().includes(failed) || null)
     // And the dial still serves this computer: its words to its own agent go by the pane delivery, which never asks
-    // the fleet, and its turn runs.
+    // the fleet's sendTurn, and its turn runs.
     const onlyA = await boundAgent(a.daemon, onA, 'on-a')
-    // As a person talks to an agent the dial shows: its row on the ring says the devices' view lists it, active, with
-    // the runtime a pane Harness opened has from its creation: what their pane delivery asks (cable/paneDelivery.ts
-    // `paneAgent`).
+    // As a person talks to an agent the dial shows: boundAgent's wait has its engine running, and its row on the ring
+    // says the devices' view lists it in its pane: what their pane delivery asks (cable/paneDelivery.ts `paneAgent`).
     await dial.next((m) => m.t === 'agent' && m.id === onlyA, 30_000, 'A\'s agent on the dial\'s ring')
     const started = onA.next(isTurn('turn_started', onlyA), 30_000, 'turn_started on A')
     dial.send({ t: 'turn.send', agentId: onlyA, text: 'from the dial on a' })
