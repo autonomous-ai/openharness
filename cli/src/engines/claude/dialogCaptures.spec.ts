@@ -169,7 +169,7 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
   const TEAMMATE = ['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
 
   it('reads every teammate capture here', () => {
-    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-'))
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-permission-'))
     expect([...TEAMMATE].sort()).toEqual(names.sort())
   })
 
