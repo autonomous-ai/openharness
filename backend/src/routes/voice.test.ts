@@ -512,6 +512,32 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
     })
 
+    it('a clip larger than a minute of 48 kHz mono 16-bit goes to Deepgram, even with fallback=1', async () => {
+      /** A silent 16-bit WAV of `seconds` at `rate` over `channels`: only its size and header matter here. */
+      const wavOf = (seconds: number, rate: number, channels: number) => {
+        const file = wav(0, rate)
+        file.writeUInt16LE(channels, 22)
+        file.writeUInt32LE(rate * channels * 2, 28)
+        file.writeUInt16LE(channels * 2, 32)
+        const data = Buffer.alloc(seconds * rate * channels * 2)
+        file.writeUInt32LE(36 + data.length, 4)
+        file.writeUInt32LE(data.length, 40)
+        return Buffer.concat([file, data])
+      }
+      const post = (file: Buffer) => {
+        const { payload, headers } = multipart(file)
+        return app.inject({ method: 'POST', url: `${VOICE_STT_PATH}?lang=vi&fallback=1`, payload,
+          headers: { ...headers, authorization: 'Bearer token-of-user-1' } })
+      }
+      // 60 s of 48 kHz stereo is 11.5 MB, twice the most a mono minute takes.
+      expect((await post(wavOf(60, 48_000, 2))).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+      expect(transcribeFallback).not.toHaveBeenCalled()
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
+      // A mono minute at 48 kHz still asks.
+      expect((await post(wavOf(60, 48_000, 1))).json().data.transcript).toBe('xin chào')
+      expect(transcribeFallback).toHaveBeenCalledOnce()
+    })
+
     it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       transcribeFallback
