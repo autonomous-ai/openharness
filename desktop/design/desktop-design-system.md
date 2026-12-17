@@ -573,17 +573,20 @@ dot; `View only` for a grant that may not type; one quiet line under it
 is still listed. A read grant has no key bar and its taps take nothing. A
 write grant types, pastes and sends pictures and files only while it
 controls; while another app holds the terminal, the line above it carries the
-Desktop band's title (`<name> took control of this terminal`, or `Another app
-took control of this terminal`) and `Typing is paused. Tap here to take
-control.`, which a typed key turns to `Keys are ignored — tap here to take
-control.` A tap or ⏎ takes; arriving and a scroll never do. Neither grant has
+Desktop band's title (`<name> took control of this terminal`, `Another app
+took control of this terminal`, or `Nobody controls this terminal` once the
+holder let go) and `Typing is paused. Tap here to take control.`, which a key
+typed or pressed on the key bar turns to `Keys are ignored — tap here to take
+control.` until the holder changes. A tap or ⏎ takes, and the line reads
+`Taking control…` until it has; arriving and a scroll never do. Neither grant has
 the mic, Chat UI, answer bands or any row that acts on the owner's harness.
 The owner out of reach reads `Waiting for the owner to reconnect.`; none of
 the account's computers on reads `One of your computers must be on` over the
 terminal, on the offline state's cover.
 
 A tab chip still loading after a cold start (a shared tab waiting on its first
-shares read) is the loading chip: not dimmed, its count kept.
+shares read) is not dimmed; its count is what picking it lists, 0 until the
+shares answer.
 
 ## Surface families
 
