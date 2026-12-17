@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/last_opened_agent.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'agent_pager_fixture.dart';
@@ -171,6 +172,27 @@ void main() {
       expect(shown.activeDeskTabId, isNull);
       expect(store.values[key], 't2');
     });
+  });
+
+  test('the tab holding an agent: the pick when it holds it, else the first shown, else none', () async {
+    final shown = await deskApp(
+      PagerConn(),
+      opensTerminals: false,
+      tabs: [
+        deskTab('t1', 'Desktop', ['a', 'b']),
+        deskTab('t2', 'Docker', ['c', 'a']),
+      ],
+      storage: store,
+    );
+    addTearDown(shown.dispose);
+    AgentRef agent(String id) => (machineId: 'm', agentId: id);
+
+    expect(shown.deskTabHolding(agent('a')), 't1');
+
+    shown.selectDeskTab('t2');
+    expect(shown.deskTabHolding(agent('a')), 't2');
+    expect(shown.deskTabHolding(agent('b')), 't1');
+    expect(shown.deskTabHolding(agent('d')), isNull);
   });
 
   test('a profile change does not turn a tab closed elsewhere into the first shown tab', () async {
