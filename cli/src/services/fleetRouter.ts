@@ -89,6 +89,15 @@ const REMOTE_GRACE_MS = 30_000
 const LIST_TIMED_OUT = 'agents_list timed out'
 /** Why a turn for a machine whose last request did not come back is refused (`sendTurn`). */
 export const TURN_UNANSWERED = 'the last request to it did not come back'
+/** Why a turn is refused for an agent no list placed on a machine, or on one this router has no lane to. */
+export const TURN_NO_ROUTE = 'its machine cannot be reached from here'
+/** The answer a reviewed answer gets when its agent's machine cannot be asked. */
+const MACHINE_UNAVAILABLE = 'That machine is unavailable. Check its connection.'
+/** A reviewed answer refused before anything was handed on: the dial may answer the same question again (#5598). */
+const unsent = (error: string): AnswerReceipt => ({ ok: false, error, unsent: true })
+
+/** Another machine's agent's way there: its machine, and the lane to it. */
+interface Lane { machineId: string; fleet: MachineFleet }
 
 /** Each other machine's agents, as last read. `asked` throttles the round; `at` ages the answer; `refusedSince` is the
  *  machine's first refusal of a list since its last good one. */
@@ -337,10 +346,26 @@ export class FleetRouter implements FleetRouting {
     return this.agentMachine.has(agentId)
   }
 
-  /** True when the agent belongs to this computer (or is unknown, which is handled at the call site). */
+  /**
+   * True when the agent belongs to this computer: listed on it, or, before any list or card placed it, held by its
+   * sessions. Never by default (#5598): an agent no list placed read as this computer's, so a host's router with no
+   * lane handed another machine's agent to this computer's core, which dropped its words, and the dial was told they
+   * were sent.
+   */
   isLocalAgent(agentId: string): boolean {
     const machineId = this.machineOf(agentId)
-    return !machineId || machineId === this.localId()
+    if (machineId) return machineId === this.localId()
+    return this.local.sessions().some((s) => s.agentId === agentId)
+  }
+
+  /** The lane to another machine's agent, or undefined when it has no known machine or this router no lane: a refusal,
+   *  logged by its kind when [what] names one. Asked only of an agent that is not this computer's. */
+  private laneTo(agentId: string, what?: 'turn' | 'stop' | 'answer'): Lane | undefined {
+    const machineId = this.machineOf(agentId)
+    if (machineId && this.fleet) return { machineId, fleet: this.fleet }
+    const why = machineId ? 'no lane' : 'no machine'
+    if (what) this.local.log(`cable: refused a ${what} for ${agentId.slice(0, 8)} — ${why}`)
+    return undefined
   }
 
   /**
@@ -372,6 +397,12 @@ export class FleetRouter implements FleetRouting {
     }
     if (result.ok) this.seenOn.set(result.agentId, machineId)
     return { result, machineId, asked: true }
+  }
+
+  /** A read of another machine's agent through its lane: nothing when it has none, as there is nobody to ask. */
+  private async readThere<T>(agentId: string, read: (fleet: MachineFleet, machineId: string) => Promise<T[]>) {
+    const lane = this.laneTo(agentId)
+    return lane ? read(lane.fleet, lane.machineId) : []
   }
 
   // ── the lane, held while a dial is plugged in ───────────────────────────────────────────────────
@@ -522,13 +553,15 @@ export class FleetRouter implements FleetRouting {
     if (!this.isLocalAgent(agentId)) {
       const machineId = this.machineOf(agentId)
       const machine = this.knownAgents.get(agentId)?.machine || machineId.slice(0, 8)
-      const seen = this.fleet?.reachable?.(machineId)
+      const lane = this.laneTo(agentId, 'turn')
+      if (!lane) return { ok: false, machine, reason: TURN_NO_ROUTE }
+      const seen = lane.fleet.reachable?.(machineId)
       if (seen && !seen.ok) {
         const ago = Math.round((Date.now() - seen.at) / 1000)
         this.local.log(`cable: refused a turn for ${agentId.slice(0, 8)} — ${sid(machineId)} last failed ${ago}s ago`)
         return { ok: false, machine, reason: TURN_UNANSWERED }
       }
-      this.fleet!.sendTurn(machineId, agentId, text)
+      lane.fleet.sendTurn(machineId, agentId, text)
       this.spokeTo(agentId)
       return { ok: true }
     }
@@ -555,9 +588,12 @@ export class FleetRouter implements FleetRouting {
     return { agentId: this.lastTurn.agentId, agoMs: Date.now() - this.lastTurn.at }
   }
 
-  stopTurn(agentId: string): void {
-    if (!this.isLocalAgent(agentId)) { this.fleet!.stopTurn(this.machineOf(agentId), agentId); return }
-    this.local.stopTurn(agentId)
+  /** False when refused: its agent's machine is not known, or has no lane. */
+  stopTurn(agentId: string): boolean {
+    if (this.isLocalAgent(agentId)) { this.local.stopTurn(agentId); return true }
+    const lane = this.laneTo(agentId, 'stop')
+    lane?.fleet.stopTurn(lane.machineId, agentId)
+    return !!lane
   }
 
   canSpeakQuestion(agentId: string): boolean {
@@ -565,43 +601,47 @@ export class FleetRouter implements FleetRouting {
     return this.knows(agentId) && this.isLocalAgent(agentId) && !!this.local.answerReviewed
   }
 
+  /** Each refusal made before the answer is handed on says `unsent`: nothing reached the agent, so it is no answer. */
   async answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
     if (answer.freeTextKeys?.length && !this.canSpeakQuestion(answer.agentId))
-      return { ok: false, error: 'Use the terminal to type this answer.' }
+      return unsent('Use the terminal to type this answer.')
     if (!this.isLocalAgent(answer.agentId)) {
-      const machineId = this.machineOf(answer.agentId)
-      if (!this.fleet || this.fleet.reachable?.(machineId)?.ok === false) {
-        return { ok: false, error: 'That machine is unavailable. Check its connection.' }
-      }
+      const lane = this.laneTo(answer.agentId, 'answer')
+      if (!lane || lane.fleet.reachable?.(lane.machineId)?.ok === false) return unsent(MACHINE_UNAVAILABLE)
+      const { machineId, fleet } = lane
       // Older remote drivers split multi-select labels on commas. Do not lose
       // a selected label when that receiver cannot prove support for exact arrays.
       if (answer.questions.some(q => q.multi && answer.selections[q.key]?.some(label => label.includes(',')))) {
-        return { ok: false, error: 'Use the terminal for this multi-select answer.' }
+        return unsent('Use the terminal for this multi-select answer.')
       }
-      if (this.fleet.answerReviewed) this.fleet.answerReviewed(machineId, answer)
-      else this.fleet.answer(machineId, answer.agentId, answer.requestId, answer.answers)
+      if (fleet.answerReviewed) fleet.answerReviewed(machineId, answer)
+      else fleet.answer(machineId, answer.agentId, answer.requestId, answer.answers)
       return { ok: true, pending: true } // Handoff only; the dialog's close is authoritative.
     }
-    if (!this.local.answerReviewed) return { ok: false, error: 'Update Harness to answer this question.' }
+    if (!this.local.answerReviewed) return unsent('Update Harness to answer this question.')
     const ok = await this.local.answerReviewed(answer)
     return ok ? { ok: true } : { ok: false, error: 'Could not confirm the answer. Check the terminal.' }
   }
 
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void {
-    if (!this.isLocalAgent(agentId)) { this.fleet!.answer(this.machineOf(agentId), agentId, requestId, answers); return }
-    this.local.answer(agentId, requestId, answers)
+  /** False when refused, as `stopTurn`. */
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
+    if (this.isLocalAgent(agentId)) { this.local.answer(agentId, requestId, answers); return true }
+    const lane = this.laneTo(agentId, 'answer')
+    lane?.fleet.answer(lane.machineId, agentId, requestId, answers)
+    return !!lane
   }
 
   updateAgent(agentId: string, model?: string, effort?: string): void {
-    if (!this.isLocalAgent(agentId)) { this.fleet!.updateAgent(this.machineOf(agentId), agentId, model, effort); return }
-    this.local.updateAgent?.(agentId, model, effort)
+    if (this.isLocalAgent(agentId)) { this.local.updateAgent?.(agentId, model, effort); return }
+    const lane = this.laneTo(agentId)
+    lane?.fleet.updateAgent(lane.machineId, agentId, model, effort)
   }
 
   /** The last few turns, newest first, in the shape the dial's tile draws: a headline and a body. */
   async recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>> {
     const raw = this.isLocalAgent(agentId)
       ? await this.local.recent(agentId, 3)
-      : await this.fleet!.recentSummaries(this.machineOf(agentId), agentId)
+      : await this.readThere(agentId, (fleet, machineId) => fleet.recentSummaries(machineId, agentId))
     // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind a dial's restore,
     // long text, drawer and voice route, so none of them masks again.
     return raw
@@ -621,12 +661,12 @@ export class FleetRouter implements FleetRouting {
   async recentAsks(agentId: string): Promise<string[]> {
     const raw = this.isLocalAgent(agentId)
       ? await this.local.recentAsks(agentId)
-      : await this.fleet!.recentAsks(this.machineOf(agentId), agentId)
+      : await this.readThere(agentId, (fleet, machineId) => fleet.recentAsks(machineId, agentId))
     return raw.map((a) => (a || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
   }
 
   async listModels(agentId: string): Promise<string[]> {
-    if (!this.isLocalAgent(agentId)) return this.fleet!.listModels(this.machineOf(agentId), agentId)
+    if (!this.isLocalAgent(agentId)) return this.readThere(agentId, (fleet, id) => fleet.listModels(id, agentId))
 
     const models = (await this.local.listModels?.(agentId)) ?? []
     return models.map((m) => m.id).filter(Boolean)

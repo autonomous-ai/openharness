@@ -22,7 +22,8 @@ export interface ReviewedAnswer {
   selections: Record<string, string[]>
   freeTextKeys?: string[]
 }
-export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string }
+/** `unsent`: refused before anything was handed on (services/fleetRouter.ts), so the question is still unanswered. */
+export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string; unsent?: true }
 export type QuestionSpeech = { agentId: string; token: string; index: number }
 type Draft = { id: string; text: string }
 type Entry = {

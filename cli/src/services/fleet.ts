@@ -52,10 +52,12 @@ export interface FleetRouting {
   lastRouted(): RouterContinuity | undefined
   /** Plain words to [agentId] delivered outside sendTurn: who the person is talking to (the router's spokeTo). */
   spokeTo(agentId: string): void
-  stopTurn(agentId: string): void
+  /** False when refused: the agent's machine is not known, or has no lane. Nothing was sent. */
+  stopTurn(agentId: string): boolean
   canSpeakQuestion(agentId: string): boolean
   answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt>
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void
+  /** False when refused, as `stopTurn`. */
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean
   updateAgent(agentId: string, model?: string, effort?: string): void
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>>
   recentAsks(agentId: string): Promise<string[]>
