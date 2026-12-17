@@ -17779,6 +17779,62 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // A question an outside Codex queued (#5621) counts as a pane's does (#5520): once a row, by the ring of a dial that
+      // says `needs`, with no id, agent or words.
+      describe('dial_needs_question_queued outside a pane', () => {
+        const CODEX = { engine: 'codex' as const, sessionId: 'cx-1', callerPid: 4545, transcriptPath: '/t/cx-1.jsonl' }
+        const questions = (counts: Record<string, number>) =>
+          Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_question_')))
+        const queued = (summary = 'Which database?') => asked({ ...CODEX, tool: 'request_user_input_async', summary })
+        /** cx-1's turn under way, a dial attached. */
+        const working = () => {
+          const all = attached()
+          all.port.observed(hook('session-start', CODEX))
+          all.port.observed(hook('turn-start', CODEX))
+          return all
+        }
+
+        it('rings once and counts once; one queued after it in its row counts nothing', async () => {
+          const { port } = working()
+          port.observed(queued())
+          expect(rows()).toEqual([expect.objectContaining({ agentId: observedAgentId('codex', 'cx-1') })])
+          port.observed(queued('Ship it today?'))
+          expect(questions(await counted(port))).toEqual({ dial_needs_question_queued: 1 })
+        })
+
+        // Its row keeps its id and its ring meanwhile (Needs.waits), so a dial that says `needs` rings it no more.
+        it.each<[string, (port: DevicesPort) => Promise<void>]>([
+          ["a window's tab covered it", async (port) => {
+            port.swarms(TAB)
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(rows()).toEqual([])
+            port.swarms(null)
+          }],
+          ['the dial went and came', async () => {
+            seen.host.watching!(false)
+            await vi.advanceTimersByTimeAsync(1_000)
+            seen.host.watching!(true)
+          }],
+        ])('counts once when %s and its row came back', async (_, between) => {
+          const { port } = working()
+          port.observed(queued())
+          const [{ id }] = rows()
+          await between(port)
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows().map((row) => row.id)).toEqual([id])
+          expect(questions(await counted(port))).toEqual({ dial_needs_question_queued: 1 })
+        })
+
+        it('a permission ask counts none, nor a queued question with no dial that says needs', async () => {
+          const { port } = working()
+          port.observed(asked({ ...CODEX }))
+          port.observed(hook('turn-start', CODEX))
+          cable().needs = false
+          port.observed(queued())
+          expect(questions(await counted(port))).toEqual({})
+        })
+      })
+
       // Its send ends the card's wait before the cable session tells the voice's end, so no turn's start, nor the 10 s a
       // working agent starts none in, is needed to know that the dial answered it.
       it.each<[string, (port: DevicesPort) => void, (port: DevicesPort) => void, string]>([
