@@ -167,6 +167,23 @@ it("the account's phone watches and types through this daemon's Share relay; the
   await socket.stop()
 })
 
+it("the owner's frames go up this computer's link only as a terminal's: none it names otherwise, and no browser bytes", async () => {
+  const { socket, told, shown, phone, owner } = await windowOpen()
+  // The backend acts on these by name on this computer's own link (adapterWs.ts), and on a browser's bytes by kind.
+  for (const type of ['turn_started', 'devlog_append', 'agent_browser_close', 'p2p_answer', 'e2e_denied', 'node_status']) {
+    owner.says({ type, payload: { requestId: 'd', online: false } })
+  }
+  const browser = encodeTerminalLocal({ kind: TerminalBinaryKind.browser, streamId: STREAM, seq: 1, bytes: Buffer.from('vnc'), compressed: false })!
+  owner.says({ type: 'observer_binary', payload: { bytes: Buffer.from(browser).toString('base64') } })
+  owner.says({ type: 'terminal_closed', payload: { streamId: STREAM } })
+  expect(shown(phone, PHONE)).toEqual([])
+  expect(told(phone, PHONE)).toEqual([
+    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } },
+    { type: 'terminal_closed', payload: { streamId: STREAM } },
+  ])
+  await socket.stop()
+})
+
 it("a read share: the phone's keystroke and take reach no owner; it is told VIEW_ONLY", async () => {
   permission = 'read'
   const { socket, into, core, told, phone, owner } = await windowOpen()

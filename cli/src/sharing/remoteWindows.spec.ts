@@ -201,6 +201,35 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(told).toEqual([])
   })
 
+  it("the owner reaches the app only with a terminal's and Share's frames and a terminal's output", async () => {
+    // What this computer sends on goes up its own backend link, whose socket acts on some types by name and reads each
+    // byte frame's kind: an owner that names one could pause this computer's turn starts, spend its budgets, close its
+    // agent browsers' streams, or tell the phone its session or this computer went.
+    const window = await opened('c1')
+    told.length = 0
+    for (const type of ['turn_started', 'devlog_append', 'agent_synced', 'machine_app_status', 'app_presence',
+      'agent_browser_close', 'agent_browser_open_result', 'p2p_answer', 'e2e_denied', 'node_status', 'connected']) {
+      expect(window.sink.sendFrame({ type, payload: { online: false } })).toBe(false)
+    }
+    for (const kind of [TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste,
+      TerminalBinaryKind.pasteFile, TerminalBinaryKind.browser]) {
+      expect(window.sink.sendBinary(encodeTerminalLocal(clear(kind, 'x'))!)).toBe(false)
+    }
+    expect(told).toEqual([])
+    expect(shown).toEqual([])
+
+    // What a real owner and the relay send: its terminal's frames, Share's own, and its output, keyframes and syncs.
+    expect(window.sink.sendFrame({ type: 'terminal_closed', payload: { streamId: STREAM } })).toBe(true)
+    expect(window.sink.sendFrame({ type: 'observer_comments', payload: { comments: [] } })).toBe(true)
+    const output = [clear(TerminalBinaryKind.output, 'x'), { ...clear(TerminalBinaryKind.keyframe, 'x'), cols: 80, rows: 24 },
+      clear(TerminalBinaryKind.sync, '')]
+    for (const frame of output) expect(window.sink.sendBinary(encodeTerminalLocal(frame)!)).toBe(true)
+    expect(told).toEqual([['c1', 'terminal_closed', { streamId: STREAM }], ['c1', 'observer_comments', { comments: [] }]])
+    expect(shown.map(([connId, frame]) => [connId, frame.kind])).toEqual([
+      ['c1', TerminalBinaryKind.output], ['c1', TerminalBinaryKind.keyframe], ['c1', TerminalBinaryKind.sync],
+    ])
+  })
+
   it('says why it could not open by a code alone, and the connection may ask again', async () => {
     const refusals: Array<[unknown, string]> = [
       [new RelayConnectError('SHARING_ENDED', 4403), 'SHARING_ENDED'],
