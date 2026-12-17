@@ -371,6 +371,14 @@ describe('what the person is told', () => {
     }
   })
 
+  it('tells the person Codex asks to restart its server or to set up its sandbox, and where to answer (#5623)', () => {
+    const then = 'Answer it in its terminal, then send the message again.'
+    expect(messageHoldText('codex', 'daemon_open'))
+      .toBe(`Codex is asking whether to restart its background server. ${then}`)
+    expect(messageHoldText('codex', 'sandbox_open')).toBe(`Codex is asking whether to set up its sandbox. ${then}`)
+    for (const hold of ['daemon_open', 'sandbox_open']) expect(isMessageHold(hold), hold).toBe(true)
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)
