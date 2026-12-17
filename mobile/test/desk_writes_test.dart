@@ -101,7 +101,8 @@ void main() {
     expect(error, isNull);
     expect(agentsOf(app, 't1'), ['a']);
     expect(agentsOf(app, 't2'), ['c', 'new']);
-    expect(app.activeDeskTabId, 't2');
+    // The harness joins Docker; the tab picked stays the one it was.
+    expect(app.activeDeskTabId, 't1');
     expect(deskApiOf(app).written, [
       {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
     ]);

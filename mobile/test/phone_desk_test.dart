@@ -125,6 +125,9 @@ void main() {
   var changes = 0;
   var refusedNotices = 0;
 
+  /// Every pick handed on to be kept, in order (null = All).
+  final picks = <String?>[];
+
   PhoneDesk deskOver(
     _Backend backend, {
     Duration? poll,
@@ -134,6 +137,7 @@ void main() {
     read: backend.read,
     write: backend.write,
     onChanged: () => changes++,
+    onPicked: picks.add,
     onRefused: () => refusedNotices++,
     // The shipped net: a test that reads on the clock runs it in fake time.
     pollInterval: poll ?? PhoneDesk.safetyNetInterval,
@@ -144,6 +148,7 @@ void main() {
   setUp(() {
     changes = 0;
     refusedNotices = 0;
+    picks.clear();
     before = appLog;
     appLog = log = _Log();
     addTearDown(() => appLog = before);
@@ -311,21 +316,25 @@ void main() {
 
   // ⚠️ The regression this is here for: Find narrowed to Docker, New Harness tapped over an agent
   // of Desktop — and the new agent landed in Desktop, the tab of the agent on screen.
-  test('an agent made for a tab picked by hand joins that tab, and the phone is in it', () async {
-    await join();
-    // The tab of the agent on screen, which the home screen records.
-    desk.note('t1');
+  test(
+    'an agent made for a tab handed in joins that tab, and the pick stays',
+    () async {
+      await join();
+      desk.note('t1');
+      picks.clear();
 
-    desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
+      desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
 
-    expect(_agentsOf(desk, 't1'), ['a', 'b']);
-    expect(_agentsOf(desk, 't2'), ['c', 'new']);
-    expect(desk.activeTabId, 't2');
-    await pumpEventQueue();
-    expect(backend.received, [
-      {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
-    ]);
-  });
+      expect(_agentsOf(desk, 't1'), ['a', 'b']);
+      expect(_agentsOf(desk, 't2'), ['c', 'new']);
+      expect(desk.activeTabId, 't1');
+      expect(picks, isEmpty);
+      await pumpEventQueue();
+      expect(backend.received, [
+        {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
+      ]);
+    },
+  );
 
   for (final name in <String?>[null, '   ']) {
     test('an unnamed new tab writes the current placeholder ($name)', () async {
@@ -415,17 +424,21 @@ void main() {
     expect(backend.received, isEmpty);
   });
 
-  test('a tab picked by hand counts with the phone in no tab too', () async {
-    await join();
-    desk.note(null);
+  test(
+    'a tab handed to a new harness counts on All too, and moves no pick',
+    () async {
+      await join();
+      desk.note(null);
 
-    desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
-    await pumpEventQueue();
+      desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
+      await pumpEventQueue();
 
-    expect(_agentsOf(desk, 't2'), ['c', 'new']);
-    expect(desk.activeTabId, 't2');
-    expect(backend.received.map((op) => op['tabId']), ['t2']);
-  });
+      expect(_agentsOf(desk, 't2'), ['c', 'new']);
+      expect(desk.activeTabId, isNull);
+      expect(picks, isEmpty);
+      expect(backend.received.map((op) => op['tabId']), ['t2']);
+    },
+  );
 
   test('a picked tab closed on another computer meanwhile leaves the agent in the tab the phone is in', () async {
     await join();
@@ -491,6 +504,66 @@ void main() {
 
     expect([for (final tab in desk.tabs) tab.id], ['t1']);
     expect(desk.activeTabId, 't1');
+  });
+
+  test('every change of the pick is handed on to be kept, All included, and nothing else is', () async {
+    await join();
+
+    desk.select('t2');
+    desk.note('t1');
+    desk.select('t1');
+    desk.select(null);
+
+    expect(picks, ['t2', 't1', null]);
+  });
+
+  test('a tab made here becomes the pick', () async {
+    await join();
+
+    final id = desk.createTabFor((machineId: 'm', agentId: 'new'));
+
+    expect(id, isNotNull);
+    expect(desk.activeTabId, id);
+    expect(picks.last, id);
+  });
+
+  test(
+    'closing the picked tab makes All the pick; closing another leaves it',
+    () async {
+      await join();
+      desk.select('t1');
+
+      desk.closeTab('t2');
+      expect(picks, ['t1']);
+
+      desk.closeTab('t1');
+      expect(picks, ['t1', null]);
+    },
+  );
+
+  test('the pick read back at launch is taken only while nothing is picked, and is not handed on', () async {
+    await join();
+    final drawn = changes;
+
+    desk.restore('t2');
+
+    expect(desk.activeTabId, 't2');
+    expect(picks, isEmpty);
+    expect(changes, drawn);
+
+    desk.select('t1');
+    desk.restore('t2');
+
+    expect(desk.activeTabId, 't1');
+  });
+
+  test('signing out makes All the pick', () async {
+    await join();
+    desk.note('t1');
+
+    desk.reset();
+
+    expect(picks.last, isNull);
   });
 
   test('closing a tab that is gone, or with no desk, writes nothing', () async {
