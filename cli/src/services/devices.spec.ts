@@ -31500,6 +31500,24 @@ describe('the cards between computers of one account', () => {
       '[device] notice · refused · guest', '[device] notice · refused · not_owner', '[device] notice · refused · unpinned'])
   })
 
+  // A devices process woken by a host's sync knows this computer's machine id once the core's view lands (devicesProcess.ts
+  // refresh); inside the core's process, where nothing reads it again, it is not ready.
+  it('answers a sync that came before this computer\'s machine id once the core\'s view names it, never with none', async () => {
+    let id = ''
+    const refresh = vi.fn(async () => { id = 'machine-1' })
+    const core = fakeCore({ dataDir, machine: { id: vi.fn(() => id) }, account: { machines: vi.fn(async () => listed) } })
+    const { requests, port } = start({ core, refresh, peers: { get: (machineId) => machineId === B ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null } })
+    await seen.fleet!.deps.machines.refresh()
+    refresh.mockClear()
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never))
+      .toEqual({ ok: true, post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [] }, gone: [] })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await port.stop()
+    id = ''
+    const inCore = start({ core, peers: { get: () => null } })
+    expect(await inCore.requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toEqual({ error: 'NOT_READY' })
+  })
+
   it('answers closed to an answer for a card it no longer holds', async () => {
     const { requests } = await linked()
     expect(await requests.notice_answer({ id: ID, reply: 'Yes' }, from(B), never)).toEqual({ outcome: 'closed' })

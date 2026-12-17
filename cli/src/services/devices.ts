@@ -5400,6 +5400,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       closed: (from, ids) => remote.close(from, ids),
       answered: (_from, answer) => answerNotice(notices, replySends, answer),
+      viewed: () => deps.refresh?.() ?? Promise.resolve(),
       now: monotonic,
       log,
     }),

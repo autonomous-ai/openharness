@@ -32,6 +32,8 @@ export interface DeviceNoticesDeps {
   closed(from: string, ids: string[]): number
   /** The card's home answers a host's Reply or ✕ (answerNotice). */
   answered(from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome>
+  /** The core's view read again (the devices' `refresh`): what tells a process this computer's machine id. */
+  viewed(): Promise<void>
   /** Monotonic ms. */
   now(): number
   log(line: string): void
@@ -39,6 +41,10 @@ export interface DeviceNoticesDeps {
 
 const NOT_ALLOWED = { error: 'NOT_ALLOWED' }
 const BAD_REQUEST = { error: 'BAD_REQUEST' }
+const NOT_READY = { error: 'NOT_READY' }
+/** How long a request that came before this computer's machine id was known waits for it: a devices process the request
+ *  woke reads it from the core's first view, a local round trip. */
+export const NOTICE_SELF_WAIT_MS = 2_000
 const ANSWERED_ELSEWHERE = 'Answered elsewhere.'
 
 export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_post' | 'notice_answer' | 'notice_close', ServiceRequest> {
@@ -50,6 +56,24 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
       deps.log(`[device] notice · refused · ${kind}`)
     }
     return answer
+  }
+  let notReadyLogged = false
+  /**
+   * [answer] once this computer's machine id is known. A devices process woken by a host's sync knows it only once the
+   * core's view lands: answered before, a sync named its cards' computer '', and the host could hold none of them. Waited
+   * for NOTICE_SELF_WAIT_MS at most, then NOT_READY, which the host reads as a failed ask.
+   */
+  const whenSelf = <T>(answer: () => T): T | Promise<T | typeof NOT_READY> => {
+    if (deps.self()) return answer()
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_SELF_WAIT_MS) })
+    return Promise.race([deps.viewed(), late]).then(() => {
+      clearTimeout(timer)
+      if (deps.self()) return answer()
+      if (!notReadyLogged) deps.log('[device] notice · not ready')
+      notReadyLogged = true
+      return NOT_READY
+    })
   }
   /** The computer that sent the frame, or null for one refused. */
   const senderOf = (asker: Asker): string | null => {
@@ -83,27 +107,27 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
   }
 
   return {
-    notice_post: (payload, asker) => {
+    notice_post: (payload, asker) => whenSelf(() => {
       const from = senderOf(asker)
       if (from === null) return NOT_ALLOWED
       const frame = parseNoticePost(payload, from)
       if ('refused' in frame) return refused(frame.refused, BAD_REQUEST)
       return frame.kind === 'sync' ? { ok: true, ...deps.synced(from, frame) } : { ...deps.posted(from, frame) }
-    },
-    notice_answer: async (payload, asker) => {
+    }),
+    notice_answer: (payload, asker) => whenSelf(async () => {
       const from = senderOf(asker)
       if (from === null) return NOT_ALLOWED
       const answer = parseNoticeAnswer(payload)
       if (!answer) return refused('malformed', BAD_REQUEST)
       return { ...await answerOnce(from, answer) }
-    },
-    notice_close: (payload, asker) => {
+    }),
+    notice_close: (payload, asker) => whenSelf(() => {
       const from = senderOf(asker)
       if (from === null) return NOT_ALLOWED
       const close = parseNoticeClose(payload, from)
       if ('refused' in close) return refused(close.refused, BAD_REQUEST)
       return { closed: deps.closed(from, close.ids) }
-    },
+    }),
   }
 }
 
