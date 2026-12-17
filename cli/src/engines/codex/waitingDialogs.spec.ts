@@ -209,8 +209,7 @@ describe('the screens Codex waits on the person at', () => {
 
     // The command an approval shows is the agent's: an `echo` of a screen's lines keeps the approval, its rows
     // answerable. The kit's parser ends an approval's text at a line with `→` (a tab bar's arrow, kit/questionPane.ts),
-    // so the update prompt's `0.178.0 → 0.179.0` makes it a question with the same rows: a gap of that parser's, not of
-    // this reader's.
+    // so the update prompt's `0.178.0 → 0.179.0` drops its title and `$ ` line; its decline row keeps it an approval.
     it('reads them in an approval\'s command as the approval', () => {
       const capture = own('codex-0.178.0-approval-100x30.txt')
       const approval = screen.inspect(capture).question
@@ -221,7 +220,7 @@ describe('the screens Codex waits on the person at', () => {
       const reading = screen.inspect(lines.join('\n'))
       const rows = approval?.kind === 'question' ? approval.rows : []
       expect(reading).toMatchObject({ dialog: null, question: { kind: 'question', rows } })
-      expect(reading.messageHold).toBe(quoted.some(line => line.includes('→')) ? 'question_open' : 'permission_open')
+      expect(reading.messageHold).toBe('permission_open')
     })
 
     it('reads them under a request_user_input question as the question', () => {
