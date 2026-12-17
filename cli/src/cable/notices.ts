@@ -55,8 +55,8 @@ export interface NoticesDeps {
   /** Each card that went, once, with why, one the file kept too long among them: its wait on the person ends by it
    *  (services/devices.ts). */
   closed(agentId: string, card: GoneCard, end: NoticeEnd): void
-  /** A card found under that agent's id, restored or of an agent that left: its wait on the person is that agent's from
-   *  now (services/devices.ts). */
+  /** A card found again under that agent's id, its own or a new one, restored or of an agent that left: its wait on the
+   *  person is that agent's from now, and dials elsewhere are posted it again (services/devices.ts). */
   moved(agentId: string, card: { id: string; kind: NoticeKind }): void
   /** Told once as an agent leaves (ended), with the ids of its cards that leave the dial to wait for it: dials elsewhere
    *  let them go, as this one does (docs/plans/2026-12-17-notify-across-machines-design.md, Q8). One found again is told
@@ -556,8 +556,7 @@ export class Notices {
         const agent = agents.find((other) => other.agentId === card.agentId)
           ?? agents.find(({ session, panes }) => session ? card.keys.includes(session) : panes.some((pane) => card.keys.includes(pane)))
         if (!agent) continue
-        delete card.unfound
-        if (agent.agentId !== card.agentId) this.move(card, agent.agentId)
+        this.refound(card, agent.agentId)
         this.fit(agent.agentId)
       }
     })
@@ -629,18 +628,19 @@ export class Notices {
     return card?.unfound ? undefined : card
   }
 
-  /** A caller's cards, as mine() found them, are on its dial from now, under its id. */
+  /** A caller's cards, as mine() found them, are on its dial from now, under its id: those waiting for it are found. */
   private adopt(mine: readonly Pending[], agentId: string): void {
-    for (const found of mine) {
-      delete found.unfound
-      if (found.agentId !== agentId) this.move(found, agentId)
-    }
+    for (const card of mine) if (card.unfound) this.refound(card, agentId)
   }
 
-  /** That card, found under that agent's id, is that agent's from now, in its file and in its wait on the person. */
-  private move(card: Pending, agentId: string): void {
-    card.agentId = agentId
-    this.deps.changed()
+  /** That card, waiting for its agent, is found under that agent's id, its own or a new one: on the dial again, that
+   *  agent's from now in its file and in its wait on the person, and told found (moved). */
+  private refound(card: Pending, agentId: string): void {
+    delete card.unfound
+    if (card.agentId !== agentId) {
+      card.agentId = agentId
+      this.deps.changed()
+    }
     this.deps.moved(agentId, { id: cardId(card.id), kind: card.kind })
   }
 
