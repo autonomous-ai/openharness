@@ -24,7 +24,16 @@ String _state(File capture) => capture.uri.pathSegments.last
 /// sets no expectation for the state.
 ({QueuedQuestions? queued})? _expected(String state) {
   final shiftLeft = KeyChord.parse('⇧←')!;
-  if (state == 'queued' || state.startsWith('back-to-queued-line')) {
+  // The first of two opened during the countdown and left: both still wait.
+  if (state == 'back-to-queued-line-countdown-stopped') {
+    return (queued: QueuedQuestions(count: 2, answerKey: shiftLeft));
+  }
+  // `queued-countdown-*`: the queued line with Codex's countdown after it
+  // (`· 20s` to `· 1s`), and plain again once it ends; the question still
+  // waits throughout.
+  if (state == 'queued' ||
+      state.startsWith('queued-countdown') ||
+      state.startsWith('back-to-queued-line')) {
     return (queued: QueuedQuestions(count: 1, answerKey: shiftLeft));
   }
   if (state.startsWith('queued-two-in-one-call') ||
@@ -56,7 +65,7 @@ void main() {
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
 
-  test('the captures are there, on both versions, both sizes and Windows', () {
+  test('the captures are there, on each version, both sizes and Windows', () {
     final names = captures.map((f) => f.uri.pathSegments.last).toSet();
     for (final name in [
       'async-question-queued-0.175.0-100x30.txt',
@@ -70,6 +79,14 @@ void main() {
       'async-question-queued-0.174.0-windows-100x30.txt',
       'async-question-queued-two-in-one-call-0.175.0-windows-100x30.txt',
       'async-question-back-to-queued-line-0.175.0-windows-100x30.txt',
+      // The countdown on the queued line, one question and two, with a
+      // command running, and the line after it ends.
+      'async-question-queued-countdown-20s-0.175.0-100x30.txt',
+      'async-question-queued-countdown-1s-0.175.0-100x30.txt',
+      'async-question-queued-countdown-9s-0.178.0-100x30.txt',
+      'async-question-queued-countdown-ended-0.175.0-100x30.txt',
+      'async-question-queued-two-in-one-call-countdown-0.175.0-100x30.txt',
+      'async-question-queued-two-in-one-call-background-terminal-countdown-9s-0.178.0-80x24.txt',
     ]) {
       expect(names, contains(name));
     }
