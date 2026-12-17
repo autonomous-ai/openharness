@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createWhisper, whisperFallback } from './whisper.js'
+import { wavFile } from './wav.test-support.js'
+
+const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
+vi.mock('../config/env.js', () => ({ env }))
+
+// #5574: the client is tested against a stubbed fetch; it never calls OpenRouter.
+
+const KEY = 'test-openrouter-key'
+const ENDPOINT = 'https://openrouter.test/api/v1/audio/transcriptions'
+
+interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string } }
+let calls: Call[]
+/** Answers the call at this index (0 first); the default answers `{ text: 'piece <index>' }`. */
+let answer: (index: number, signal: AbortSignal) => Promise<Response>
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const stubFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  const index = calls.length
+  calls.push({ url: String(url), init: init!, body: JSON.parse(String(init!.body)) })
+  return answer(index, init!.signal!)
+})
+
+beforeEach(() => {
+  env.JEV_OPENROUTER_API_KEY = KEY
+  calls = []
+  stubFetch.mockClear()
+  answer = async (index) => json({ text: `piece ${index}` })
+})
+afterEach(() => { vi.useRealTimers() })
+
+const whisper = (deadlineMs = 10_000, deadlineMsPerSecond = 0) =>
+  createWhisper({ endpoint: ENDPOINT, key: () => env.JEV_OPENROUTER_API_KEY?.trim() || undefined, deadlineMs, deadlineMsPerSecond,
+    fetch: stubFetch as unknown as typeof fetch })
+
+/** A call that answers only when its signal aborts, and then by rejecting as fetch does. */
+const hang = (_index: number, signal: AbortSignal) => new Promise<Response>((_resolve, reject) => {
+  signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+})
+
+/** The samples of a 16 kHz clip made by wavFile (its data starts at byte 44). */
+const pcmOf = (file: Buffer) => file.subarray(44)
+
+/** What a piece's WAV says about itself, read byte by byte. */
+function readWav(base64: string): { rate: number; channels: number; bits: number; format: number; pcm: Buffer } {
+  const file = Buffer.from(base64, 'base64')
+  expect(file.toString('ascii', 0, 4)).toBe('RIFF')
+  expect(file.readUInt32LE(4)).toBe(file.length - 8)
+  expect(file.toString('ascii', 8, 16)).toBe('WAVEfmt ')
+  expect(file.readUInt32LE(16)).toBe(16)
+  expect(file.toString('ascii', 36, 40)).toBe('data')
+  expect(file.readUInt32LE(40)).toBe(file.length - 44)
+  const rate = file.readUInt32LE(24)
+  expect(file.readUInt32LE(28)).toBe(rate * 2)
+  expect(file.readUInt16LE(32)).toBe(2)
+  return { format: file.readUInt16LE(20), channels: file.readUInt16LE(22), rate, bits: file.readUInt16LE(34), pcm: file.subarray(44) }
+}
+
+describe('whisperFallback', () => {
+  it('is on with a key, for every language, and off with none or whitespace alone', () => {
+    expect(whisperFallback()).toBe(true)
+    env.JEV_OPENROUTER_API_KEY = undefined
+    expect(whisperFallback()).toBe(false)
+    env.JEV_OPENROUTER_API_KEY = ' \n'
+    expect(whisperFallback()).toBe(false)
+  })
+})
+
+describe('the Whisper client', () => {
+  it('posts the clip as a 16-bit mono WAV with the model, the language and the bearer key', async () => {
+    env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
+    // Another chunk before the samples and a 24 kHz rate: the piece is rebuilt with a 44-byte header at the clip's rate.
+    const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
+    const clip = wavFile({ seconds: 2, rate: 24_000, before: fllr })
+    const result = await whisper()(clip, 'vi')
+    expect(result).toStrictEqual({ transcript: 'piece 0', outcome: 'text', ms: expect.any(Number) })
+    expect(calls).toHaveLength(1)
+    const [{ url, init, body }] = calls
+    expect(url).toBe(ENDPOINT)
+    expect(init.method).toBe('POST')
+    expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })
+    expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model'])
+    expect(body.model).toBe('openai/whisper-large-v3')
+    expect(body.language).toBe('vi')
+    expect(body.input_audio.format).toBe('wav')
+    const piece = readWav(body.input_audio.data)
+    expect(piece).toMatchObject({ format: 1, channels: 1, rate: 24_000, bits: 16 })
+    expect(piece.pcm).toEqual(clip.subarray(clip.length - 2 * 24_000 * 2))
+  })
+
+  it('sends a clip of 30 s or less in one call', async () => {
+    const clip = wavFile({ seconds: 30 })
+    expect((await whisper()(clip, 'en')).transcript).toBe('piece 0')
+    expect(calls).toHaveLength(1)
+    expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
+  })
+
+  it('cuts a longer clip at the quietest 20 ms frame in the last 5 s of its first 30 s', async () => {
+    const clip = wavFile({ seconds: 40 })
+    // One silent frame at 27 s: the only quiet one in [25 s, 30 s]. One before 25 s is outside the window.
+    pcmOf(clip).fill(0, 27 * 32_000, 27 * 32_000 + 640)
+    pcmOf(clip).fill(0, 20 * 32_000, 20 * 32_000 + 640)
+    await whisper()(clip, 'en')
+    expect(calls).toHaveLength(2)
+    const [first, second] = calls.map((call) => readWav(call.body.input_audio.data).pcm)
+    expect(first!.length).toBe(27 * 32_000)
+    expect(Buffer.concat([first!, second!])).toEqual(pcmOf(clip))
+    expect(calls.map((call) => call.body.language)).toEqual(['en', 'en'])
+  })
+
+  it('cuts silence at the latest frame that ends by 30 s, and a 60 s clip in three pieces', async () => {
+    // All frames tie: the latest wins, whose start is 30 s less one 20 ms frame.
+    const silent = wavFile({ seconds: 60 })
+    pcmOf(silent).fill(0)
+    await whisper()(silent, 'en')
+    expect(calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)).toEqual([479_680, 479_680, 960_000 - 2 * 479_680])
+  })
+
+  it('cuts a clip just over 30 s into two', async () => {
+    await whisper()(wavFile({ seconds: 30.02 }), 'en')
+    expect(calls).toHaveLength(2)
+  })
+
+  it('sends the pieces at once and joins their words in order, blanks dropped, even when a later piece answers first', async () => {
+    const answers: Array<(response: Response) => void> = []
+    answer = () => new Promise((resolve) => { answers.push(resolve) })
+    const pending = whisper()(wavFile({ seconds: 70 }), 'vi')
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    answers[2]!(json({ text: ' ba. ' }))
+    answers[1]!(json({ text: '  ' }))
+    answers[0]!(json({ text: 'một, hai' }))
+    expect(await pending).toStrictEqual({ transcript: 'một, hai ba.', outcome: 'text', ms: expect.any(Number) })
+  })
+
+  it('no words in any piece is empty', async () => {
+    answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
+    expect(await whisper()(wavFile({ seconds: 40 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+  })
+
+  it('a piece answered with another HTTP status fails the clip with that status, and aborts the others', async () => {
+    const signals: AbortSignal[] = []
+    answer = async (index, signal) => {
+      signals.push(signal)
+      return index === 0 ? json({ error: { message: `Insufficient credits for ${KEY}` } }, 402) : hang(index, signal)
+    }
+    const result = await whisper()(wavFile({ seconds: 40 }), 'vi')
+    expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: '402' })
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+    expect(JSON.stringify(result)).not.toContain(KEY)
+  })
+
+  it('a network error is failed NETWORK, with none of its words', async () => {
+    answer = async () => { throw new TypeError(`fetch failed: Bearer ${KEY}`) }
+    const result = await whisper()(wavFile(), 'vi')
+    expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'NETWORK' })
+    expect(JSON.stringify(result)).not.toContain(KEY)
+  })
+
+  it('an answer that is not JSON, or has no string text, is failed RESPONSE', async () => {
+    for (const body of [new Response('<html>busy</html>', { status: 200 }), json({ usage: {} }), json({ text: 5 }), json(null)]) {
+      answer = async () => body
+      expect(await whisper()(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: 'RESPONSE' })
+    }
+  })
+
+  it('one deadline for the whole clip, growing with it: past it is timeout, and every call is aborted', async () => {
+    vi.useFakeTimers()
+    const signals: AbortSignal[] = []
+    answer = (index, signal) => { signals.push(signal); return hang(index, signal) }
+    let result: unknown
+    // 1 s plus 100 ms for each of 40 s: 5 s, though each piece alone is at most 30 s.
+    void whisper(1_000, 100)(wavFile({ seconds: 40 }), 'vi').then((r) => { result = r })
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(result).toBeUndefined()
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+  })
+
+  it('a clip that is not 16-bit mono PCM, or has no whole sample, is failed AUDIO with no call', async () => {
+    for (const clip of [wavFile({ seconds: 0 }), wavFile({ channels: 2 }), wavFile({ bits: 8 })]) {
+      expect(await whisper()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0, status: 'AUDIO' })
+    }
+    expect(stubFetch).not.toHaveBeenCalled()
+  })
+
+  it('with no key it fails with no call', async () => {
+    for (const key of [undefined, ' \n']) {
+      env.JEV_OPENROUTER_API_KEY = key
+      expect(await whisper()(wavFile(), 'vi')).toStrictEqual({ transcript: '', outcome: 'failed', ms: 0 })
+    }
+    expect(stubFetch).not.toHaveBeenCalled()
+  })
+})
