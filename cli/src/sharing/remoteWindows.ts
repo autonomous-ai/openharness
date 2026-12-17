@@ -11,7 +11,7 @@
 import type { WindowRelay, WindowRelaySession, WindowRelaySink } from '../core/api.js'
 import { knownCode } from '../lib/knownLine.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
-import { decodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
@@ -26,9 +26,17 @@ export const REMOTE_WINDOWS_MAX = 16
 /** The longest id the app may name: a request id as Share takes one (guestStreams.ts); a machine's and a share's are
  *  UUIDs. */
 const ID_MAX = 128
-/** What only this computer says of a window. The owner's frames pass the relay as they are, so one the owner names so
- *  could tell the phone a read share types, or end a window that is open; the relay would still keep it read only. */
-const OWN_TYPES: ReadonlySet<string> = new Set([SHARED_WINDOW_OPEN, SHARED_WINDOW_OPEN_RESULT, SHARED_WINDOW_CLOSED])
+/** What a window hears: its terminal's frames and Share's own, all a real owner (owner.ts, guestStreams.ts) and the
+ *  relay (relay.ts) send. The owner's frames pass the relay as they are, and what goes on leaves by this computer's own
+ *  backend link, whose socket acts on some types by name (adapterWs.ts: `turn_started`, `devlog_append`,
+ *  `agent_browser_*`, `p2p_*`); the phone reads others as the relay's (`e2e_denied`, `node_status`) or this computer's
+ *  (`shared_window_*`). So any other type goes nowhere. */
+const heard = (type: unknown): type is string =>
+  typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
+/** The bytes a terminal sends down (terminalStreamManager.ts). The link reads each one's kind too: a browser's would
+ *  close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
+const OUTPUT_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.output, TerminalBinaryKind.keyframe,
+  TerminalBinaryKind.sync])
 /** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
  *  (mobile shared_window.dart `_ownerAway`), as it does for any close it cannot read. */
 const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
@@ -141,14 +149,15 @@ export class RemoteShareWindows {
           if (sent.type === 'connected') window.readOnly ??= payloadOf(sent).readOnly !== false
           return false
         }
-        if (typeof sent.type !== 'string' || OWN_TYPES.has(sent.type)) return false
+        if (!heard(sent.type)) return false
         this.deps.toClient(connId, sent.type, payloadOf(sent))
         return true
       },
       sendBinary: (bytes) => {
-        const output = current() && window.session ? decodeTerminalLocal(bytes) : null
-        if (output) this.deps.binaryToClient(connId, output)
-        return output !== null
+        const frame = current() && window.session ? decodeTerminalLocal(bytes) : null
+        if (!frame || !OUTPUT_KINDS.has(frame.kind)) return false
+        this.deps.binaryToClient(connId, frame)
+        return true
       },
     }
     const closed = (_code: number, reason: string) => {
