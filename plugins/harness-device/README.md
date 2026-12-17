@@ -38,7 +38,8 @@ for the daemon (its process check up to 3 s, then 1 s for the post).
 
 The same folder is a Codex plugin too (`.codex-plugin/plugin.json`, Codex 0.172.0 or later). Its hooks are in
 `hooks/codex.json`: `PermissionRequest`, on every tool, `PreToolUse`, on `request_user_input`, and `PostToolUse`, on
-`request_user_input_async`. All three run `harness device codex asked` (off Windows through `hooks/codex-asked`), which tells the daemon and decides nothing.
+`request_user_input_async`. All three run `harness device codex asked` (off Windows through `hooks/codex-asked`), which
+tells the daemon and decides nothing.
 Claude Code's `hooks/hooks.json` and its mod stay Claude Code's.
 
 Codex runs these hooks before its own automatic review, and their input does not say whether the person is asked. So
@@ -48,7 +49,8 @@ its end, at most 16 MiB, the `turn_context` line of the hook's turn, and of it o
 the reviewer is `user`, a question when the mode is `plan`. Anything else, a file it may not read, or no such line
 within the bound tells nothing. Nothing of the rollout is kept or sent. A question Codex queues and keeps working past
 (`request_user_input_async`) is told in any mode, with no rollout read, once its response says Codex accepted it. Its
-row stays until the turn ends: a question queued after it in that turn keeps the first's row and rings nothing more.
+row stays until the turn ends, and comes back once an ask over it is answered: a question queued after it in that turn
+keeps the first's row and rings nothing more.
 
 The dial's line: for `Bash`, the command's first line; for `apply_patch`, the first file it adds, updates or deletes;
 for `request_user_input`, its first question; for `request_user_input_async`, its first question's title; for any
