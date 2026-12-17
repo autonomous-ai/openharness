@@ -89,6 +89,11 @@ function takeover(capture: string): PaneTakeover | null {
   const composer = claudeBoxBottom(lines)
   const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
   const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
+  // Two screens mid-session whose bodies are someone else's words (2.1.351, #5622): a message another session sent, and an
+  // MCP server's request. Read first, so a body quoting any other screen's lines never reads as that screen; before them,
+  // the held message read idle and both held every message as a hidden prompt.
+  if (anyTwo(HELD_MESSAGE_LINES)) return 'held_message'
+  if (anyTwo(MCP_INPUT_LINES)) return 'mcp_input'
   if (claudeRewindMenuOpen(capture)) return 'rewind'
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
@@ -112,6 +117,9 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(BYPASS_LINES)) return 'bypass'
   if (anyTwo(API_KEY_LINES)) return 'api_key'
   if (anyTwo(RENDERER_LINES)) return 'renderer'
+  // Auto mode's safety check out of reach mid-turn, as through a gateway that does not pass it (2.1.351, #5622): it held
+  // every message as a hidden prompt.
+  if (anyTwo(AUTO_MODE_LINES)) return 'auto_mode'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -141,6 +149,27 @@ const RENDERER_LINES = [
   /^\s*Try the new fullscreen renderer\?/,
   row('Yes, try it'),
   /^\s*· Flicker-free output:/,
+]
+/** A message from another of the person's sessions, held because its permission mode differs. */
+const HELD_MESSAGE_LINES = [
+  /^\s*Held message from another session\b/,
+  row('Deliver this message to Claude'),
+  row('Deny — drop it and tell the sender it was declined'),
+  /^\s*ctrl\+x a to always deliver\b/,
+]
+/** An MCP server's form, or a URL it wants opened, by the server's name in either quotes and the footers of each. A bare
+ *  `esc to cancel` never counts: the fake engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
+const MCP_INPUT_LINES = [
+  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL)/,
+  row('Accept {2,}Decline'),
+  /^\s*↑\/↓ to navigate · backspace to unset\b/,
+  /^\s*←\/→ to switch · esc to cancel\b/,
+]
+/** Auto mode unable to reach its safety check. */
+const AUTO_MODE_LINES = [
+  /^\s*Auto mode can['’]t check actions in this session\b/,
+  /^\s*enter to stay in auto mode\b/,
+  /^\s*You can stay in auto mode and approve each action\b/,
 ]
 /** A CLAUDE.md importing files outside the folder. */
 const IMPORTS_LINES = [
