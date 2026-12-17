@@ -10,9 +10,8 @@
 - A superpowers skill these files name is missing: stop and tell the leader; never run that step from memory.
 - **The leader stands in for the user** everywhere, in these files and in the superpowers skills: the brainstorm's
   questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue with
-  its ping, wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, start
-  the GitHub watch on your `builder:` label (Claude Code) and end the turn; the reply's ping or the watch's end starts
-  the next (a Codex builder never ends its turn while work runs).
+  its ping, wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, end
+  the turn; the reply's ping starts the next (a Codex builder never ends its turn while work runs).
 - **State file:** `$(git -C <main checkout> rev-parse --git-dir)/team-state.md`, never tracked. Write it in phase 0
   (the leader's name, the item comment's link, size, branch, base) and update it at each phase line and leader decision
   (phase, decisions, running labels, PR, any shared turn held, the user's word received; at the end `ready-to-merge`).
