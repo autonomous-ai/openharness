@@ -127,7 +127,7 @@ void main() {
     expect(full.panes.length, deskMaxPanes);
     expect(
       app.lastError,
-      'That tab holds 128 harnesses. Close one there to move this in.',
+      'That tab holds 128 panes. Close one there to move this in.',
     );
   });
 

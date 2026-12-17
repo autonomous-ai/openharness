@@ -579,7 +579,7 @@ void main() {
       await app.assignAgentToPane(null, 'm', 'a$deskMaxPanes');
       expect(
         app.lastError,
-        'This tab holds 128 harnesses. Open another tab to add more.',
+        'This tab holds 128 panes. Open another tab to add more.',
       );
       expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
       expect(

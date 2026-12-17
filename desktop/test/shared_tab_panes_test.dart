@@ -543,7 +543,7 @@ void main() {
       await settleW(tester);
       expect(
         find.text(
-          'This tab already shows 128 harnesses. Close one, then try again.',
+          'This tab already shows 128 panes. Close one, then try again.',
         ),
         findsOneWidget,
       );
@@ -1011,7 +1011,7 @@ void main() {
       await _settle();
       expect(
         app.lastError,
-        'This tab holds 128 harnesses. Open another tab to add more.',
+        'This tab holds 128 panes. Open another tab to add more.',
       );
       expect(daemon.named('share_add'), isEmpty);
       expect(
@@ -1039,7 +1039,7 @@ void main() {
         await _settle();
         expect(
           app.lastError,
-          'This tab holds 128 harnesses. Open another tab to add more.',
+          'This tab holds 128 panes. Open another tab to add more.',
         );
         expect(daemon.named('share_add'), isEmpty);
       },
@@ -1063,7 +1063,7 @@ void main() {
       );
       expect(
         app.lastError,
-        'That tab holds 128 harnesses. Close one there to move this in.',
+        'That tab holds 128 panes. Close one there to move this in.',
       );
     });
 

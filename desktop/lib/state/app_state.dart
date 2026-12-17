@@ -19086,9 +19086,9 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// What a person is told when a tab cannot take the harnesses asked for
-  /// ([harnessRoom]).
+  /// ([harnessRoom]). It names panes: a viewer takes a tile as a harness does.
   static const _tabFullText =
-      'This tab holds $deskMaxPanes harnesses. Open another tab to add more.';
+      'This tab holds $deskMaxPanes panes. Open another tab to add more.';
 
   /// Whether [tab] takes [count] more harnesses ([harnessRoom]). When it does
   /// not, the person is told as for one, and the caller adds none: a picker
@@ -19993,7 +19993,7 @@ class AppNotifier extends ChangeNotifier {
               .firstOrNull;
     if (twin == null && tabFull(target)) {
       _lastError =
-          'That tab holds $deskMaxPanes harnesses. Close one there to move this in.';
+          'That tab holds $deskMaxPanes panes. Close one there to move this in.';
       _lastErrorRetryable = false;
       notifyListeners();
       return false;

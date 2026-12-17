@@ -15,7 +15,7 @@ import 'support/desk_api.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
-const _fullCopy = 'This tab holds 128 harnesses. Open another tab to add more.';
+const _fullCopy = 'This tab holds 128 panes. Open another tab to add more.';
 
 /// The harnesses of the fixture's tab: room for two more.
 const _held = deskMaxPanes - 2;

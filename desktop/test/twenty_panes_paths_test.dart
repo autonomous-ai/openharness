@@ -20,7 +20,7 @@ import 'support/desk_api.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
-const _fullCopy = 'This tab holds 128 harnesses. Open another tab to add more.';
+const _fullCopy = 'This tab holds 128 panes. Open another tab to add more.';
 
 /// A harness the machine lists and no full tab shows.
 const _outside = 'a$deskMaxPanes';
@@ -162,7 +162,7 @@ void main() {
 
       expect(
         app.lastError,
-        'That tab holds 128 harnesses. Close one there to move this in.',
+        'That tab holds 128 panes. Close one there to move this in.',
       );
       expect(other.panes, contains(pane));
       expect(f.shows(_outside), isFalse);

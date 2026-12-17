@@ -667,8 +667,10 @@ class _AddHarnessesState extends State<_AddHarnesses> {
     return id;
   }
 
+  /// It names panes: a viewer takes a tile as a harness does
+  /// ([AppNotifier.tabFull]).
   static const _fullText =
-      'This tab already shows $deskMaxPanes harnesses. Close one, then try again.';
+      'This tab already shows $deskMaxPanes panes. Close one, then try again.';
 
   Future<void> _add(List<_OwnHarness> all) async {
     if (_busy) return;
