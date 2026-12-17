@@ -3126,11 +3126,11 @@ static void turn_setup(void) {   // a1 in a running turn
     notif_setup();
     pro_app_turn("a1", "started", "", 0);
 }
-static void change_row(void) {   // a new row, which neither rings nor takes the screen
+static void change_row(void) {   // a new row, which neither rings nor takes the screen; it waits on the person
     ht_need_t r = need_row("", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);
     snprintf(r.id, sizeof r.id, "n%d", ++ROW_N);
     pro_app_needs(&r, 1, 1);
-    CHECK(!pod_ui_card_up(&U) && BEEPS == 0);
+    CHECK(BEEPS == 0);
 }
 static void change_card(void) {   // the row in Notices takes the screen, with no ring; then its row goes, which is no change
     ROW.take = true;
@@ -3203,6 +3203,12 @@ static void each_change_ends_the_rest_screen(void) {
         CHANGES[i].change();
         if (pod_ui_resting(&U)) fprintf(stderr, "%s: the clock stays\n", CHANGES[i].name);
         CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U));
+        // What shows: a row that waits on the person has its card in the clock's place (Diego, 2026-12-17), the newest.
+        if (pod_ui_card_up(&U) != CHANGES[i].waits) fprintf(stderr, "%s: the wrong screen\n", CHANGES[i].name);
+        CHECK(pod_ui_card_up(&U) == CHANGES[i].waits);
+        char newest[8];
+        snprintf(newest, sizeof newest, "n%d", ROW_N);
+        CHECK(!CHANGES[i].waits || !strcmp(ht_needs_page(&U.model.needs)->id, newest));
     }
     turn_setup();
     changed_now();
@@ -3469,6 +3475,30 @@ static void row_that_comes_to_wait_replaces_the_clock(void) {
     CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && !pod_ui_card_up(&U) && BEEPS == 0);
     pro_app_host_wake();
     CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
+}
+
+// Diego's rule (2026-12-17, #5553): a new row that waits on the person replaces the clock at its frame, one that does
+// not take the screen too (every row a resync sends again after a daemon restart, a replug or another computer): the
+// change the new row is, or its ring, ends the clock only after the take has put its card in the clock's place. By
+// itself (its first 0.7 s take no press), with no beep; one that rings beeps as a ring does.
+static void new_row_replaces_the_clock(void) {
+    for (int ring = 0; ring < 2; ring++) {
+        needs_setup();
+        rest_on();
+        (void)pro_app_test_take_dirty();
+        ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, ring);
+        pro_app_needs(&c1, 1, 1);
+        if (!pod_ui_card_up(&U)) fprintf(stderr, "ring %d: no card\n", ring);
+        CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
+        CHECK(!pro_app_asleep() && BEEPS == ring && pro_app_test_take_dirty());
+        const uint32_t came = now;
+        now = came + HT_NEEDS_DEAD_MS - 1;
+        pro_app_button_press();
+        CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U));
+        now = came + HT_NEEDS_DEAD_MS;
+        pro_app_button_press();
+        CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
+    }
 }
 
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
@@ -4506,7 +4536,7 @@ int main(int argc, char **argv) {
         {"swipe_aside_then_rest_shows_the_card", swipe_aside_then_rest_shows_the_card},
         {"unlock_lights_onto_the_waiting_card", unlock_lights_onto_the_waiting_card},
         {"rest_due_with_nothing_waiting_shows_the_clock", rest_due_with_nothing_waiting_shows_the_clock},
-        {"row_that_comes_to_wait_replaces_the_clock", row_that_comes_to_wait_replaces_the_clock},
+        {"row_that_comes_to_wait_replaces_the_clock", row_that_comes_to_wait_replaces_the_clock}, {"new_row_replaces_the_clock", new_row_replaces_the_clock},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"lock_waits_for_the_recording", lock_waits_for_the_recording},
