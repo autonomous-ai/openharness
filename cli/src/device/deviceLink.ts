@@ -126,7 +126,7 @@ const DELIVERABLE = new Set(['message', 'cancel', 'question_response'])
 export const SESSION_GONE = 'E2EE_SESSION_GONE'
 /** What a sealed-only request to a machine with no pinned key fails with, before anything is sent (see `rpc`). */
 export const NOT_LINKED = 'NOT_LINKED'
-/** What a request fails with when the lane's socket is not open, nor opened by the dial under way within its time. */
+/** What a request fails with when the lane's socket is not open, nor opened within its time. */
 export const NOT_CONNECTED = 'NOT_CONNECTED'
 
 /** A turn, stop or answer that did not reach its machine, for the dial to say so (deviceFleet.ts). */
@@ -662,8 +662,8 @@ export class DeviceLink {
   }
 
   /**
-   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply. Asked as the lane
-   * opens, it waits for the socket within its own time (`opened`).
+   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply. Asked before the
+   * lane's socket is open, it waits for it within its own time (`opened`).
    *
    * `machineId` names the machine to ask; omitted means the attached one. Passing it is what makes an RPC
    * to a machine the dial is not currently rendering possible at all — the backend routes a device frame
@@ -716,20 +716,17 @@ export class DeviceLink {
   // ── connection ──────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * The lane's socket open: at once when it is, else once the dial under way opens it, waited [ms] at most, joined and
-   * never polled. A dial's attach syncs the account's other computers as its lane opens, and a send-only lane is held as
-   * its first notice is posted: failed then, a sync waited a minute for its next try. NOT_CONNECTED with no socket open
-   * in time, or none being opened.
+   * The lane's socket open: at once when it is, else at its next opening, waited [ms] at most: heard, never polled. A
+   * dial's attach syncs the account's other computers just before the cable host asks for the lane, and a send-only lane
+   * is held as its sessions are started: failed then, a sync waited a minute for its next try. NOT_CONNECTED with no
+   * socket open in time.
    */
-  private async opened(ms: number): Promise<void> {
-    const dialing = this.dialing
-    if (this.ws?.readyState !== WebSocket.OPEN && dialing) {
-      let timer: NodeJS.Timeout | undefined
-      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms) })
-      await Promise.race([dialing.catch(() => {}), late])
-      clearTimeout(timer)
-    }
-    if (this.ws?.readyState !== WebSocket.OPEN) throw new Error(NOT_CONNECTED)
+  private opened(ms: number): Promise<void> {
+    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { stop(); reject(new Error(NOT_CONNECTED)) }, ms)
+      const stop = this.onOpen(() => { clearTimeout(timer); stop(); resolve() })
+    })
   }
 
   /**
