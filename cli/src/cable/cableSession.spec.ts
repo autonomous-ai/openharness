@@ -15034,6 +15034,22 @@ describe('what the dial cannot do for an agent', () => {
     } finally { await session.stop() }
   })
 
+  // A router that asked the core again whose agent it is answers later (fleetRouter.ts placeLocal): refused, told all the
+  // same.
+  it('a turn.stop or answer the router refuses later is told as a toast too', async () => {
+    const stopTurn = vi.fn(async () => false)
+    const answer = vi.fn(async () => false)
+    const { session, port } = await greeted(caps({ stopTurn, answer }))
+    try {
+      await session.question('a2', 'q1', [{ key: 'k', q: 'Ship?', options: ['yes', 'no'] }])
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      expect(toasts(port)).toEqual(Array(2).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+    } finally { await session.stop() }
+  })
+
   // #5598 review: the pane delivery's own outcomes are not the router's refusal. Its `unknown` may have put the words in
   // the pane already, and "Not sent" there would have them said twice (paneDelivery.ts sendTold).
   it('a turn.send the pane delivery answers is not told as the router\'s refusal; the router\'s still is', async () => {

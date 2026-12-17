@@ -655,6 +655,39 @@ describe('a turn, delivered and said so', () => {
     } finally { vi.useRealTimers() }
   })
 
+  // #5598 review: the reads ask the core again as the deliveries do: a just-created agent's recaps, questions and models
+  // are its own, and one the core never holds reads nothing and asks no door.
+  it('reads an agent no list placed after asking the core again, and nothing of one it never holds', async () => {
+    const held: RegisteredSession[] = [], sessions: RegisteredSession[] = []
+    const refresh = vi.fn(async () => { sessions.splice(0, sessions.length, ...held) })
+    const local = localOf({ refresh, recent: vi.fn(() => [{ recap: 'Shipped it.', text: 'Shipped it.' }] as never),
+      recentAsks: vi.fn(() => ['ship it?']), listModels: vi.fn(async () => [{ id: 'opus' }]),
+      answerReviewed: vi.fn(async () => true) })
+    local.sessions = () => [...sessions]
+    const router = new FleetRouter(local)
+    held.push(session('fresh-1', 1, 'claude'))
+    expect(await router.recentSummaries('fresh-1')).toEqual([{ recap: 'Shipped it.', text: 'Shipped it.', ask: '' }])
+    held.push(session('fresh-2', 1, 'claude'))
+    expect(await router.recentAsks('fresh-2')).toEqual(['ship it?'])
+    held.push(session('fresh-3', 1, 'claude'))
+    expect(await router.listModels('fresh-3')).toEqual(['opus'])
+    expect(local.recent).toHaveBeenCalledWith('fresh-1', 3)
+    expect(local.recentAsks).toHaveBeenCalledWith('fresh-2')
+    expect(local.listModels).toHaveBeenCalledWith('fresh-3')
+    expect(refresh).toHaveBeenCalledTimes(3)
+    // Never held: nothing read, no door asked, and an answer refused unsent and never told as handed on.
+    expect(await router.recentSummaries('ghost')).toEqual([])
+    expect(await router.recentAsks('ghost')).toEqual([])
+    expect(await router.listModels('ghost')).toEqual([])
+    const handing = vi.fn()
+    expect(await router.answerReviewed({ agentId: 'ghost', requestId: 'q', questions: [], answers: {}, selections: {} },
+      handing)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
+    expect(handing).not.toHaveBeenCalled()
+    expect(refresh).toHaveBeenCalledTimes(7)
+    for (const door of [local.recent, local.recentAsks, local.listModels]) expect(door).toHaveBeenCalledTimes(1)
+    expect(local.answerReviewed).not.toHaveBeenCalled()
+  })
+
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
     vi.mocked(transcriptActivityAt).mockImplementation(async (path) => (path === '/t' ? 500 : null))
     const at = (agentId: string, over: object) => ({ ...session(agentId, 1, 'claude'), ...over }) as unknown as RegisteredSession

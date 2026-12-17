@@ -4264,6 +4264,18 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
   })
 
+  // An answer the router placed only after asking the core again is counted as it comes back, as one placed at once.
+  it('an answer the fleet\'s router refuses later counts nothing; one it sends later counts once', async () => {
+    const fleet = port({ answer: vi.fn(async () => false) })
+    const answered = vi.fn()
+    const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
+    expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(false)
+    expect(answered).not.toHaveBeenCalled()
+    vi.mocked(fleet.answer).mockResolvedValue(true)
+    expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(true)
+    expect(answered.mock.calls).toEqual([['r1', 'q1']])
+  })
+
   // #5598 review: the fleet's router told it was handing the answer on, then failed, and this host's own router handed it
   // on again: one answer counted twice.
   it('an answer the fleet failed after telling it, then this host\'s router handed on, counts once', async () => {
