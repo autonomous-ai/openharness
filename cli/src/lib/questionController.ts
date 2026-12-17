@@ -1435,9 +1435,11 @@ const QUOTE_RE = /^\s*│(?!.*│\s*$)/
 
 /** The countdown notice that starts at `at`, as one line without its clock, and the line after it; or null. */
 function countdownNotice(lines: string[], at: number): { line: string; next: number } | null {
-  if (!lines[at].trimStart().startsWith('⚠')) return null
+  // A status-shaped line is dropped on its own below; joined into the notice, it would take the notice's other words.
+  const status = (line: string) => TIMER_GROUP_RE.test(line) || STATUS_BITS_RE.test(line)
+  if (!lines[at].trimStart().startsWith('⚠') || status(lines[at])) return null
   let next = at + 1
-  while (next < lines.length && NOTICE_GOES_ON_RE.test(lines[next])) next++
+  while (next < lines.length && NOTICE_GOES_ON_RE.test(lines[next]) && !status(lines[next])) next++
   // Trimmed first, so a join leaves no column gap for the trailing-timer rule to read as one.
   const notice = lines.slice(at, next).map((line) => line.trim()).join(' ')
   return COUNTDOWN_RE.test(notice) ? { line: notice.replace(COUNTDOWN_RE, ''), next } : null
