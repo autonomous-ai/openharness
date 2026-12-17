@@ -25004,7 +25004,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     expect(existsSync(usageFile())).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect(Object.values(written())).toEqual([
-      { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_first_use_installations: 1 },
+      {
+        dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_first_use_installations: 1,
+        dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1,
+      },
     ])
   })
 
@@ -25013,7 +25016,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
     seen.host.watching!(true)
     turnTo('h1')
-    expect(await counted(port)).toEqual({ dial_connected_installation_days: 1, dial_used_installation_days: 1 })
+    expect(await counted(port)).toEqual({
+      dial_connected_installation_days: 1, dial_used_installation_days: 1,
+      dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1,
+    })
   })
 
   // dial-ports.json has kept each board that greeted as a dial since long before dial-setup.json's mark.
@@ -25273,7 +25279,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     seen.host.watching!(true)
     await port.stop()
     const at = readFileSync(usageFile(), 'utf8')
-    expect(Object.values(written())).toEqual([{ dial_connected_installation_days: 1 }])
+    expect(Object.values(written())).toEqual([
+      { dial_connected_installation_days: 1, dial_funnel_connected_installation_days: 1 },
+    ])
     turnTo('h1')
     await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
     expect(readFileSync(usageFile(), 'utf8')).toBe(at)
