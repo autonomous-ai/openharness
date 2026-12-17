@@ -286,6 +286,33 @@ describe('a teammate\'s network host', () => {
       .toEqual({ dialog: null, messageHold: 'permission_open', teamHold: 'team_waiting_user', question: 'Do you want to allow this connection?',
         rows: ['Yes', 'Yes, and don\'t ask again for example.invalid', 'No, and tell Claude what to do differently'] })
   })
+
+  // One request, one ring (#5623): the daemon's watch reads each pane on its own, both turns open, and only the lead's
+  // pane asks, once, as an approval. Read as a question too, the teammate's pane would ring the person a second time.
+  it('rings once for both panes, from the lead\'s, as an approval', async () => {
+    vi.useFakeTimers()
+    try {
+      const panes: Record<string, string> = { teammate: own('teammate-network-host-2.1.351-100x30.txt'),
+        lead: own('teammate-network-host-lead-2.1.351-100x30.txt') }
+      const session = (id: string) =>
+        ({ agentId: id, sessionId: id, engine: 'claude', active: true }) as RegisteredSession
+      const onQuestion = vi.fn()
+      const onDialog = vi.fn()
+      const watcher = new QuestionWatcher({ getSession: session, capture: async target => panes[target] ?? null,
+        hasDevice: () => true, onQuestion, onDialog, readPane: (_session, pane) => {
+          const reading = screen.inspect(pane)
+          return { question: reading.question, dialog: reading.dialog }
+        } })
+      for (const id of Object.keys(panes)) watcher.start(id)
+      await vi.advanceTimersByTimeAsync(10_000)
+      watcher.stopAll()
+      expect({ dialogs: onDialog.mock.calls.length, rings: onQuestion.mock.calls.map(([id, , [asked], detail]) =>
+        [id, asked.q, detail?.permission]) })
+        .toEqual({ dialogs: 0, rings: [['lead', 'Do you want to allow this connection?', true]] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /**
