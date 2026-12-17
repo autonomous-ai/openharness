@@ -173,21 +173,19 @@ function lastLine(capture: string): string {
  *  as it is read before every other question, lower down it was another screen's body, as the condition of a goal the
  *  model proposes, read under this title with no row the dial could send (#5648). With no rule, a pane too short for the
  *  screen has cut its top, and its first line left may be any line of another screen's body: there the line is read only
- *  whole, over nothing but the choice's own rows. It is read on across the lines under it, as a pane under about 58
- *  columns wraps the notice, and the notice is drawn where the terminal is small. */
+ *  whole, under nothing but the choice's own title and over nothing but its rows. It is read on across the lines under
+ *  it, as a pane under about 58 columns wraps the notice, and the notice is drawn where the terminal is small. */
 function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
   const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
   const footer = lines.findLastIndex(line => line.trim())
   if (footer < from || !choice.footer.test(lines[footer])) return null
   const text = lines.slice(from, footer).map(line => line.trim()).filter(Boolean)
+  const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
   if (from === 0) {
     const drawnRow = (line: string) => choice.rows.includes(line.replace(/^[❯›>]\s*/, ''))
-    while (text.length && drawnRow(text[text.length - 1])) text.pop()
-    if (text.join(' ') !== choice.shownBy) return null
-  } else {
-    const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
-    if (!top.join(' ').startsWith(choice.shownBy)) return null
-  }
+    while (top.length && drawnRow(top[top.length - 1])) top.pop()
+    if (top.join(' ') !== choice.shownBy) return null
+  } else if (!top.join(' ').startsWith(choice.shownBy)) return null
   const rows = choice.rows.map((label, index) =>
     ({ number: String(index), label, checked: false, walk: 'down' as const, onComputer: true as const }))
   return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }

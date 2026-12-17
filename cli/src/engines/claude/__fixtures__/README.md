@@ -124,11 +124,11 @@ then Enter (#5648). Its body says what computer use may do (control the allowed 
 offers the rows without it. No fake reaches it, so its fixture is from source. A pane too short for the whole question
 may draw `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer
 use on.` in its place, perhaps without `Turn on`. That form is unseen, so it is read by the whole notice, one fixed
-string, over its footer (#5648): under the title, or at the top of a pane that cuts the title with nothing under it but
-its rows, and read on across the lines a narrow pane wraps it onto. Its rows are never read, and the dial is offered
-all three, each answered on the computer, so nothing is sent over rows the person cannot see. The notice wins over rows
-drawn under it; lower in another screen, as a goal the model proposes, or first in one cut at its top, it is that
-screen's body, and that screen reads as itself.
+string, over its footer (#5648): under the title, or at the top of a pane that cuts the rule or the title with it, with
+nothing under it but its rows, and read on across the lines a narrow pane wraps it onto. Its rows are never read, and
+the dial is offered all three, each answered on the computer, so nothing is sent over rows the person cannot see. The
+notice wins over rows drawn under it; lower in another screen, as a goal the model proposes, or first in one cut at its
+top, it is that screen's body, and that screen reads as itself.
 
 **Ultraplan cloud choice.** Drawn in the session's pane as a prompt runs `/ultraplan`, before any cloud session starts.
 At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows it, and no string names its rows: their
