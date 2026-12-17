@@ -19,6 +19,7 @@ export default defineConfig({ test: {
     'integration/dialUsageReview.test.ts',
     'integration/oldDeviceHello.test.ts',
     'integration/agentMessageTabLeaders.test.ts',
+    'integration/sendLaneMachinePlans.test.ts',
   ],
   hookTimeout: 120000, testTimeout: 30000, setupFiles: ['src/lib/noRedis.test-support.ts'],
   fileParallelism: false, env: { NODE_ENV: 'test', HARNESS_CREDENTIAL_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } } })

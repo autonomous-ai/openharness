@@ -2,7 +2,7 @@ import type { Machine, Prisma } from '@prisma/client'
 import { prisma, machineAlive } from '../lib/prisma.js'
 import { selectManagerId } from '../lib/managers.js'
 import { provisionViaManager } from '../lib/provision.js'
-import { getAgentPresence, readAgentPresence, clearAgentPresence, publishDown, publishDeviceMachineListChanged, pub, consumeNewIdQuota } from '../lib/bus.js'
+import { getAgentPresence, readAgentPresence, clearAgentPresence, publishDown, publishDeviceMachineListChanged, pub, consumeNewIdQuota, readDeviceDials } from '../lib/bus.js'
 import { randomUUID } from 'node:crypto'
 import { generateApiKey, machineIdFromKey } from '../utils/crypto.js'
 import { assertMachineId, isMachineId } from '../utils/slug.js'
@@ -14,6 +14,7 @@ import { env } from '../config/env.js'
 import { encryptMachineCredential } from '../lib/machineCredential.js'
 import { machineBillingService } from './MachineBillingService.js'
 import { storedAutonomousEnvironment, type AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
+import { machineComputerDeviceId } from './DeviceService.js'
 
 /** The agent's tier / how it runs Claude, resolved through its plan.
  *  'self' | 'managed' = a docker agent-node on a manager host; 'remote' = the user's own computer
@@ -60,6 +61,8 @@ export interface OwnerMachine {
   sessionKind: 'computer' | null
   // Always null: it named a Harness Team account's Mac. Kept for clients of the last 30 days; goes on or after 2026-12-10.
   hostMachineId: null
+  // A dial is attached to this machine's computer now (#5597): its device socket says one or more. Read, never pushed.
+  dial: boolean
 }
 
 interface PlanInfo {
@@ -81,7 +84,7 @@ function assertRequesterEnvironment(binding: Machine, requester: MachineRequeste
 
 /** The fields an owner view is built from: the list reads only these, never the api key or billing references. */
 const OWNER_VIEW_SELECT = {
-  machineId: true, computerId: true, workspaceId: true, planId: true, autonomousEnv: true, authMode: true,
+  machineId: true, userId: true, computerId: true, workspaceId: true, planId: true, autonomousEnv: true, authMode: true,
   billingStatus: true, createdAt: true, name: true, hostname: true, sessionKind: true,
 } as const satisfies Prisma.MachineSelect
 type OwnerViewRow = Pick<Machine, keyof typeof OWNER_VIEW_SELECT>
@@ -90,7 +93,7 @@ type OwnerViewRow = Pick<Machine, keyof typeof OWNER_VIEW_SELECT>
  *  past this an account is far outside any real one, and the log says the list was cut. */
 export const MACHINE_LIST_MAX = 200
 
-function toOwner(b: OwnerViewRow, status = 'unknown', agentCount = 0, plan?: PlanInfo, engine = 'claude'): OwnerMachine {
+function toOwner(b: OwnerViewRow, dial: boolean, status = 'unknown', agentCount = 0, plan?: PlanInfo, engine = 'claude'): OwnerMachine {
   return {
     machineId: b.machineId,
     computerId: b.computerId ?? null,
@@ -108,7 +111,19 @@ function toOwner(b: OwnerViewRow, status = 'unknown', agentCount = 0, plan?: Pla
     hostname: b.hostname ?? null,
     sessionKind: b.sessionKind === 'computer' ? b.sessionKind : null,
     hostMachineId: null,
+    dial,
   }
+}
+
+/** The machines whose computer has a dial attached now, read in one MGET for the whole list. Each computer's device id
+ *  is built from its row's own owner (machineComputerDeviceId), so another account's dial never counts. */
+async function machinesWithDial(rows: Array<Pick<Machine, 'machineId' | 'userId' | 'autonomousEnv' | 'computerId'>>): Promise<Set<string>> {
+  const devices = rows.flatMap((r) => {
+    const deviceId = machineComputerDeviceId(r)
+    return deviceId ? [[r.machineId, deviceId] as const] : []
+  })
+  const dials = await readDeviceDials(devices.map(([, deviceId]) => deviceId))
+  return new Set(devices.filter(([, deviceId]) => (dials.get(deviceId) ?? 0) > 0).map(([machineId]) => machineId))
 }
 
 const COMPUTER_CREATE_LOCK_TTL_MS = 15_000
@@ -275,17 +290,18 @@ async function applyRemoteStatus(
 async function ownerViewForBinding(binding: Machine): Promise<OwnerMachine> {
   const machineId = binding.machineId
   if (billingStatusOf(binding) === 'pending') {
-    const plans = await plansByMachine([binding])
-    return toOwner(binding, 'payment_pending', 0, plans.get(machineId), 'claude')
+    const [plans, dial] = await Promise.all([plansByMachine([binding]), machinesWithDial([binding])])
+    return toOwner(binding, dial.has(machineId), 'payment_pending', 0, plans.get(machineId), 'claude')
   }
-  const [info, counts, plans] = await Promise.all([
+  const [info, counts, plans, dial] = await Promise.all([
     nodeInfoByAgent([binding]),
     countByMachine([machineId]),
     plansByMachine([binding]),
+    machinesWithDial([binding]),
   ])
   await applyRemoteStatus([binding], plans, info)
   const ni = info.get(machineId)
-  return toOwner(binding, ni?.status ?? 'unknown', counts.get(machineId) ?? 0, plans.get(machineId), ni?.engine)
+  return toOwner(binding, dial.has(machineId), ni?.status ?? 'unknown', counts.get(machineId) ?? 0, plans.get(machineId), ni?.engine)
 }
 
 /** Best-effort background container teardown for a deleted managed machine. The row is already gone
@@ -366,7 +382,8 @@ export const machineService = {
       })
       await publishDeviceMachineListChanged(userId, { reason: 'created' }).catch(() => { /* best effort */ })
       logger.info('remote agent created (binding only)', { userId, machineId, planId: plan.id })
-      return toOwner(binding, 'offline', 0, planInfo, 'claude')
+      // A machine made here has no computer yet, so no dial.
+      return toOwner(binding, false, 'offline', 0, planInfo, 'claude')
     }
 
     if (!campaignBilled) {
@@ -416,7 +433,8 @@ export const machineService = {
       authMode: planInfo.authMode,
       planId: plan.id,
     })
-    return toOwner(binding, 'payment_pending', 0, planInfo, 'claude')
+    // A machine made here has no computer yet, so no dial.
+    return toOwner(binding, false, 'payment_pending', 0, planInfo, 'claude')
   },
 
   /**
@@ -535,12 +553,12 @@ export const machineService = {
     const rows = read.filter((b) => b.sessionKind !== 'team')
     if (rows.length === 0) return []
     const ids = rows.map((b) => b.machineId)
-    const [info, counts, plans] = await Promise.all([nodeInfoByAgent(rows), countByMachine(ids), plansByMachine(rows)])
+    const [info, counts, plans, dial] = await Promise.all([nodeInfoByAgent(rows), countByMachine(ids), plansByMachine(rows), machinesWithDial(rows)])
     await applyRemoteStatus(rows, plans, info)
     return rows.map((b) => {
-      if (billingStatusOf(b) === 'pending') return toOwner(b, 'payment_pending', 0, plans.get(b.machineId), 'claude')
+      if (billingStatusOf(b) === 'pending') return toOwner(b, dial.has(b.machineId), 'payment_pending', 0, plans.get(b.machineId), 'claude')
       const ni = info.get(b.machineId)
-      return toOwner(b, ni?.status ?? 'unknown', counts.get(b.machineId) ?? 0, plans.get(b.machineId), ni?.engine)
+      return toOwner(b, dial.has(b.machineId), ni?.status ?? 'unknown', counts.get(b.machineId) ?? 0, plans.get(b.machineId), ni?.engine)
     })
   },
 
