@@ -876,9 +876,27 @@ const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
 /** Minutes from each read with no dialog to the next, the last repeated: 6 reads the first hour, 2 an hour after. The one
  *  definition, which the devices' dialog look outside a pane (#5644, cable/hosts/dialogLook.ts) reads too. */
 export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
+/** No launch read begins past this from its launch (#5650): 12 reads with no dialog, then none until the bind. */
+export const LAUNCH_READ_MS = 60 * 60_000
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
+/** A pane Harness opened, read from its launch until its conversation binds (#5650, readLaunch). */
+interface LaunchRead {
+  /** The key it is read under: a resume's session id, else its agent id. */
+  key: string
+  /** Which launch of its agent this is: a restart is another, read again. */
+  launch: string
+  startedAt: number
+  /** Its step in BACK_OFF_MIN: back at the first once a read shows a dialog, as #5644's look does. */
+  step: number
+  /** When its next read is due while it waits; null while it reads, holds a dialog, or ended. */
+  dueAt: number | null
+  reads: number
+  /** Past its cap: kept while its agent is, so a scan's next look starts nothing. */
+  ended: boolean
+}
+
 // The queued questions a session holds (#5520): a call asks at most 4 (hookServer.ts HOOK_QUESTION_BOUNDS). Past this
 // the newest is dropped, since the oldest is shown first.
 const QUEUED_MAX = 16
@@ -963,7 +981,10 @@ export class QuestionWatcher {
   private readonly queued = new Map<string, Queued>()
   /** The sessions whose turn ended in the batch being run, holding queued questions whose block showed (endTurn). */
   private readonly ending = new Set<string>()
-
+  /** agentId → its pane's launch read (#5650). */
+  private readonly launches = new Map<string, LaunchRead>()
+  /** The one timeout every launch read's next read waits on: no clock runs between them. */
+  private launchTimer: NodeJS.Timeout | undefined
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
 
@@ -1097,7 +1118,63 @@ export class QuestionWatcher {
    */
   readLaunch(session: RegisteredSession): void {
     if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
-    this.readAgain(session.sessionId || session.agentId)
+    // Each look of a scan sees the same launch again: it starts nothing, nor once capped. A restart is a launch of its own.
+    const launch = `${session.registeredAt}|${session.primaryRuntimeKey ?? ''}`
+    if (this.launches.get(session.agentId)?.launch === launch) return
+    const key = session.sessionId || session.agentId
+    this.launches.delete(session.agentId)
+    this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, ended: false })
+    this.readAgain(key)
+  }
+
+  /** The launch read [key] is read under for [session]'s agent, while it reads. */
+  private launchOf(key: string, session: RegisteredSession | undefined): LaunchRead | undefined {
+    const read = session && this.launches.get(session.agentId)
+    return read && !read.ended && read.key === key ? read : undefined
+  }
+
+  /**
+   * A launch read's window passed with nothing open: its next read waits its step of #5644's back-off, 1, 2, 4, 8 and 16
+   * minutes, on one timeout for every launch. Counted in polls of the shared clock, as a kept question's slow reads are,
+   * it would wake the daemon about 2,400 times an hour for each unbound pane; this way it wakes it once a read.
+   */
+  private backOff(agentId: string, launch: LaunchRead): void {
+    const dueAt = Date.now() + BACK_OFF_MIN[Math.min(launch.step, BACK_OFF_MIN.length - 1)] * 60_000
+    launch.step++
+    if (dueAt - launch.startedAt >= LAUNCH_READ_MS) { this.endLaunch(agentId, launch, 'cap'); return }
+    launch.dueAt = dueAt
+    this.armLaunches()
+  }
+
+  private armLaunches(): void {
+    if (this.launchTimer) clearTimeout(this.launchTimer)
+    this.launchTimer = undefined
+    let next = Infinity
+    for (const launch of this.launches.values()) if (launch.dueAt !== null && launch.dueAt < next) next = launch.dueAt
+    if (next === Infinity) return
+    // Unref'd: a launch read never holds the daemon's process up.
+    this.launchTimer = setTimeout(() => this.launchesDue(), Math.max(0, next - Date.now()))
+    this.launchTimer.unref()
+  }
+
+  /** Each launch read now due gets one read, on the shared clock. */
+  private launchesDue(): void {
+    this.launchTimer = undefined
+    const now = Date.now()
+    for (const launch of this.launches.values()) {
+      if (launch.dueAt === null || launch.dueAt > now) continue
+      launch.dueAt = null
+      this.openWindow(launch.key, 1)
+    }
+    this.armLaunches()
+  }
+
+  /** One line a launch read, when it ends: how and after how many reads, never what the screen said. */
+  private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone'): void {
+    console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
+    launch.dueAt = null
+    if (why === 'cap') launch.ended = true
+    else this.launches.delete(agentId)
   }
 
   /** A window of reads from now, unless a turn's own watch runs: that reads until its turn ends. */
@@ -1105,9 +1182,9 @@ export class QuestionWatcher {
     if (!this.watching.has(sessionId) || this.readsLeft.has(sessionId)) this.openWindow(sessionId)
   }
 
-  private openWindow(sessionId: string): void {
+  private openWindow(sessionId: string, reads = AFTER_TURN_READS): void {
     if (!this.watch(sessionId)) return
-    this.readsLeft.set(sessionId, AFTER_TURN_READS)
+    this.readsLeft.set(sessionId, reads)
     this.slow.delete(sessionId)
     this.noClient.delete(sessionId)
   }
@@ -1573,6 +1650,8 @@ export class QuestionWatcher {
         if (!open) this.forget(sessionId)
         // Unwatched now, so nothing reads it to announce it again.
         else this.closeTurnQuestion(sessionId, open, false)
+        const launch = this.launchOf(sessionId, session)
+        if (launch) this.backOff(session!.agentId, launch)
         return
       } else {
         // Kept as a turn's end keeps one: an answer through the daemon reads it a window more (noteAnswered).
@@ -1587,6 +1666,8 @@ export class QuestionWatcher {
     let view: PaneView = null
     let dialog: PersonDialog | null = null
     let queued: QueuedReading | undefined
+    const launch = this.launchOf(sessionId, session)
+    if (launch) launch.reads++
     try {
       capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
       if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture))
@@ -1616,7 +1697,11 @@ export class QuestionWatcher {
     }
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
       // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
-      if (dialog) { this.dialogShown(sessionId, dialog); return }
+      if (dialog) {
+        if (launch) launch.step = 0
+        this.dialogShown(sessionId, dialog)
+        return
+      }
       // Nor that, but a question queued while the turn goes on (#5520).
       if (this.queuedShown(sessionId, queued)) return
       // Dialog closed, or moved to review. Either way it is no longer waiting on anybody, so the clients

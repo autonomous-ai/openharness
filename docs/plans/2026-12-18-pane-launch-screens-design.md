@@ -151,7 +151,7 @@ screen is about 12 KB.
 | Bound and idle, from its bind | 7 reads (attach window), then 0 | the same, 0 more |
 | Unbound, no dialog | 0 reads | 7 in the first 10.5 s, then at +1, +3, +7, +15, +31 min: **12 reads**, then 0 (cap 60 min) |
 | Unbound, at a dialog | 0 reads, no ring | the window, then one read per 30 s for ≤30 min (≤60), then none until the bind |
-| Clock wakeups, unbound | 0 | 7 clock ticks plus ≤6 timeouts per launch; none between reads |
+| Clock wakeups, unbound | 0 | 23 in its first hour (measured on fake timers): the window's 8 ticks, 2 ticks for each of the 5 due reads (the read, then its window's end), and 5 timeouts; none between reads, none after. Panes launched together share them: 10 cost the same 23 |
 | Memory | none | ≤256 launch records (agent id, key, launch, step, two times), ≤ live agents in use |
 
 - A Codex pane left idle without a prompt is the common unbound case, because it binds at its first prompt. It costs 12
