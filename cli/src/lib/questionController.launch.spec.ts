@@ -155,6 +155,87 @@ describe('a pane read from its launch until it binds (#5650)', () => {
     t.watcher.stopAll()
   })
 
+  // The cap holds on every path a read can begin from, not only the back-off's next step (review I1).
+  describe('past its cap, no launch read begins', () => {
+    const afterCap = (reads: Array<{ at: number }>, t0: number) => reads.filter((read) => read.at - t0 >= LAUNCH_READ_MS)
+
+    it('with no client from its launch, a client that comes past its cap gets no read', async () => {
+      const t = launching('codex')
+      const t0 = Date.now()
+      t.state.device = false
+      t.watcher.readLaunch(t.row)
+      await t.advance(5 * 60 * MINUTE)
+      t.state.device = true
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.reads).toEqual([])
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · cap · reads=0'])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(afterCap(t.reads, t0)).toEqual([])
+    })
+
+    it('with no client at a due read, a client that comes hours on gets no read', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      t.state.device = false
+      await t.advance(5 * 60 * MINUTE)
+      t.state.device = true
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(7)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · cap · reads=7'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a dialog held past its cap is read no more when a device joins or a window comes, and stays told', async () => {
+      const t = launching('claude')
+      const t0 = Date.now()
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(90 * MINUTE)
+      const read = t.reads.length
+      t.watcher.reset()
+      await t.advance(60 * MINUTE)
+      t.watcher.reset()
+      t.watcher.clientCame()
+      await t.advance(60 * MINUTE)
+      expect(t.reads).toHaveLength(read)
+      expect(afterCap(t.reads, t0)).toEqual([])
+      expect(t.calls).toEqual([['dialog', dialogRequestId('a1', 'trust'), 'a1|trust']])
+      expect(t.ended()).toEqual([`[question] a1 launch read ended · cap · reads=${read}`])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a dialog drawn late in its launch read is read slowly up to its cap, not past it', async () => {
+      const t = launching('codex')
+      const t0 = Date.now()
+      t.watcher.readLaunch(t.row)
+      await t.advance(20 * MINUTE)
+      t.state.screen = CODEX_UPDATE_PROMPT
+      await t.advance(2 * 60 * MINUTE)
+      expect(t.calls).toEqual([['dialog', dialogRequestId('a1', 'update'), 'a1|update']])
+      expect(t.reads.at(-1)!.at - t0).toBeGreaterThan(LAUNCH_READ_MS - MINUTE)
+      expect(afterCap(t.reads, t0)).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a dialog held past its cap still hands over at the bind: rung once, closed once, under its id', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(90 * MINUTE)
+      t.watcher.reset()
+      t.bind()
+      await t.advance(POLL_MS * 3)
+      t.state.screen = NONE
+      await t.advance(POLL_MS * 3)
+      const D = dialogRequestId('a1', 'trust')
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
+      t.watcher.stopAll()
+    })
+  })
+
   describe('the bind', () => {
     const D = dialogRequestId('a1', 'trust')
 
