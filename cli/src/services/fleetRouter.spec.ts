@@ -727,6 +727,8 @@ describe('a turn, delivered and said so', () => {
       const late = router.sendTurn('ghost', 'hi')
       await vi.advanceTimersByTimeAsync(2_000)
       expect(await late).toMatchObject({ ok: false, reason: TURN_NO_ROUTE })
+      // Asked twice there too, the second never answering: no third ask past the 2 s.
+      expect(refresh).toHaveBeenCalledTimes(6)
     } finally { vi.useRealTimers() }
     expect(local.sendTurn).toHaveBeenCalledTimes(1)
   })

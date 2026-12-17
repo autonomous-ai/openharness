@@ -263,6 +263,8 @@ describe('two machines in one fleet', () => {
       'the question on B')
     expect(await routeSend(onA, agentId, '!ask')).toMatchObject({ ok: true })
     await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the question from B', asked)
+    // Awaited now, while its timer runs: left for the long waits below, a failure there would reject it unhandled.
+    const onBQuestion = payloadOf(await askedOnB).requestId
     const open = await read('read-1')
     expect(open).toMatchObject({ ok: true, submitted: false })
     // Nothing B sends reaches A from here until the cut is lifted: held past this test's own time, so none of it comes
@@ -281,7 +283,6 @@ describe('two machines in one fleet', () => {
     expect(await read('read-2')).toMatchObject({ ok: true, id: open.id, token: open.token, submitted: false })
     expect(await b.daemon.capture(pane)).not.toContain('you chose')
     // And B's own side, read there: a window that attaches to B now is told its agent's question is still open.
-    const onBQuestion = payloadOf(await askedOnB).requestId
     const window = await LocalClient.connect(b.daemon, { machineId: b.machineId })
     try {
       const stillOpen = await window.waitFor((frame) => frame.type === 'commander_questions_open', 10_000,
