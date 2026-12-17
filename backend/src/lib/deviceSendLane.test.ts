@@ -89,6 +89,7 @@ vi.mock('./dailyTracking.js', async original => ({ ...await original<typeof impo
 
 import { Prisma } from '@prisma/client'
 import { handleDeviceUpgrade } from './deviceWs.js'
+import { SsoAuthError } from './ssoAuth.js'
 import { attachHubClient, deliverUpLocal } from './hub.js'
 import * as registry from './registry.js'
 import * as bus from './bus.js'
@@ -406,6 +407,18 @@ it('is closed when it cannot hear a revoke of its computer', async () => {
   const lane = await open('&lane=send')
   expect(lane.readyState).toBe(3)
   expect(lane.sent()).not.toContainEqual({ type: 'device_revoked' })
+})
+
+// A computer cut off for good is signed out (#5597, security recheck): its lane's token is then refused as any bad token
+// is, 401, which its CLI stops on (harnessSession.test.ts, 'a computer signed out').
+it('is refused to a computer that is signed out', async () => {
+  m.auth.mockRejectedValueOnce(new SsoAuthError('Invalid token', 'INVALID_TOKEN'))
+  const refused = raw()
+  handleDeviceUpgrade(request('&lane=send'), refused as never, Buffer.alloc(0))
+  await flush()
+  expect(String(refused.write.mock.calls[0]?.[0])).toMatch(/^HTTP\/1\.1 401 /)
+  expect(m.upgrade).not.toHaveBeenCalled()
+  expect(bus.isDeviceRevoked).not.toHaveBeenCalled()
 })
 
 it('is not a commander any node counts', async () => {
