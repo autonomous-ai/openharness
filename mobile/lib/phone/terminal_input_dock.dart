@@ -32,6 +32,7 @@ class TerminalInputDock extends StatefulWidget {
     required this.session,
     required this.keyboardUp,
     required this.onDismiss,
+    this.onRefused,
     this.onClearPrompt,
     this.onPaste,
     this.onPickImage,
@@ -55,6 +56,10 @@ class TerminalInputDock extends StatefulWidget {
 
   /// `⌄` on the key bar: puts the keyboard away.
   final VoidCallback onDismiss;
+
+  /// A key of the bar pressed while the session takes no input — see
+  /// [TerminalKeyBar.onRefused].
+  final VoidCallback? onRefused;
 
   /// `clear` and `paste` on the key bar — see [TerminalKeyBar.onClearPrompt]
   /// and [TerminalKeyBar.onPaste].
@@ -132,6 +137,7 @@ class _TerminalInputDockState extends State<TerminalInputDock>
         enabled: widget.session.acceptsInput,
         onPromptEdited: widget.session.resetInputBuffer,
         onDismissKeyboard: widget.onDismiss,
+        onRefused: widget.onRefused,
         onClearPrompt: widget.onClearPrompt,
         onPaste: widget.onPaste,
         onPickImage: widget.onPickImage,

@@ -68,6 +68,7 @@ class TerminalKeyBar extends StatefulWidget {
     required this.terminal,
     required this.enabled,
     required this.onDismissKeyboard,
+    this.onRefused,
     this.onPromptEdited,
     this.onClearPrompt,
     this.onPaste,
@@ -125,6 +126,10 @@ class TerminalKeyBar extends StatefulWidget {
   /// (it moves with the keyboard, and a row that vanished would take the
   /// keyboard's place with it) but dims and stops answering.
   final bool enabled;
+
+  /// A key pressed while not [enabled]: the page says why, rather than the key going nowhere in
+  /// silence.
+  final VoidCallback? onRefused;
 
   final VoidCallback onDismissKeyboard;
 
@@ -226,7 +231,10 @@ class _TerminalKeyBarState extends State<TerminalKeyBar>
   }
 
   void _send(void Function() action) {
-    if (!widget.enabled) return;
+    if (!widget.enabled) {
+      widget.onRefused?.call();
+      return;
+    }
     HapticFeedback.selectionClick();
     action();
   }

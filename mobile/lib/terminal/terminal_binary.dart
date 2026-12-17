@@ -304,3 +304,14 @@ const terminalUploadChunkBytes = 256 * 1024;
 /// that buffer, and the relay's own queue toward the machine, well below their limits. Every daemon
 /// that accepts a chunked upload acknowledges each chunk (both shipped together).
 const terminalUploadWindowBytes = 4 * terminalUploadChunkBytes;
+
+/// The same on a shared agent, another account's, carried by one of this account's own computers
+/// (#5592). That computer passes the owner's acknowledgements on at most 9 a minute
+/// (`cli/src/sharing/remoteWindows.ts`), each one every byte written so far, and its Share relay
+/// sends the chunks on at 60 pieces of 32 KiB a second (`cli/src/sharing/relay.ts`): 24 chunks keep
+/// that relay busy for 3.3 s between them, so a 20 MiB upload takes its 11 s, not the 133 s 4 took.
+/// Each chunk waits there as 8 pieces: 24 are 192 of the 256 it holds before it refuses input,
+/// leaving room for what the person types meanwhile. The window's connection has no P2P link, so the
+/// data channel's buffer above is not on its way; and 24 more each of 9 acknowledgements a minute
+/// keep it under the backend's 64 MiB of uploads a minute on that connection.
+const terminalGuestUploadWindowBytes = 24 * terminalUploadChunkBytes;

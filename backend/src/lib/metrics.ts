@@ -86,10 +86,12 @@ export const metrics = createMetrics()
 
 /**
  * Where this worker serves /metrics: always on, with no switch; each pm2 worker binds base + its index (as the mesh
- * port does); loopback unless the deploy says otherwise. Never the public control port.
+ * port does); loopback unless the deploy says otherwise. Never the public control port. Base 0 is a port the system
+ * picks, for every worker: the e2e harness runs backends side by side, which all bound 9464 but the first, and reads
+ * the port each said (cli/e2e/harness/realBackend.ts).
  */
 export function metricsAddress({ portBase = 9464, host = '127.0.0.1' }: { portBase?: number; host?: string }, workerIndex: number) {
-  return { port: portBase + workerIndex, host }
+  return { port: portBase && portBase + workerIndex, host }
 }
 
 /** A listener of its own for the scraper: GET /metrics, and 404 for everything else. A failure to bind is logged. */

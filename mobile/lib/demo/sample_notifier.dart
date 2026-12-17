@@ -82,6 +82,10 @@ class SampleApiClient extends ApiClient {
   @override
   Future<List<Machine>> machines() async => machinesOnFile();
 
+  /// No other account shares a harness with the sample's.
+  @override
+  Future<List<Machine>> harnessShares() async => const [];
+
   @override
   Future<String?> renameMachine({
     required String machineId,

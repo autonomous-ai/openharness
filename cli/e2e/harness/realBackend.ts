@@ -6,11 +6,12 @@ import { promisify } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { IsolatedDaemon, until as untilDaemon } from './daemon.js'
 import { LocalClient } from './client.js'
 import { forgetGroup, watchGroup } from './reaper.js'
+import { artifactLog, artifactsEnabled } from './artifacts.js'
 import { ownProcessGroup } from '../../src/lib/windows/noWindow.js'
 import { backendListeningPortIn } from '../../src/testing/backendListeningPort.js'
 
@@ -24,10 +25,31 @@ export const account = (name: string): Account => ({ name, token: `spike-${rando
 export interface RealBackend {
   url: string
   wsUrl: string
-  /** The backend process's own log (stdout and stderr), for a failing test to print. */
+  /** The backend process's own log (stdout and stderr), for a failing test to print; removed with its folder by stop(). */
   logPath: string
   api(a: Account, path: string, method?: string, body?: unknown): Promise<{ status: number; body: any }>
+  /** The responses the backend gave on `route` (`GET /api/harness-shares`: a method and a route pattern) since it
+   *  started, whatever their status and account: its Prometheus count (backend lib/metrics.ts), exact and read at once.
+   *  A test that counted a route by the once-a-minute `route latency` line waited minutes for it, and failed when the
+   *  backend's timer ran 15 s late under load (#5592). */
+  requests(route: string): Promise<number>
   stop(): Promise<void>
+}
+
+/** The port of the backend's metrics listener, from its log (backend lib/metrics.ts startMetricsServer), or null before
+ *  it said one. */
+function metricsPort(log: string): number | null {
+  const line = / backend metrics listener on [^\s]+:(\d+)\n/.exec(log)
+  return line ? Number(line[1]) : null
+}
+
+/** The sum of `http_request_duration_seconds_count` over every status of `route`, in a Prometheus scrape. */
+function routeCount(scrape: string, route: string): number {
+  const space = route.indexOf(' ')
+  const [method, pattern] = [route.slice(0, space), route.slice(space + 1)]
+  return scrape.split('\n').filter((line) => line.startsWith('http_request_duration_seconds_count{')
+    && line.includes(`method="${method}"`) && line.includes(`route="${pattern}"`))
+    .reduce((total, line) => total + Number(line.slice(line.lastIndexOf(' ') + 1)), 0)
 }
 
 /** A backend that stopped answering held its test until Vitest's 180 s limit, with no word of which call. */
@@ -114,14 +136,24 @@ async function boot(accounts: Account[], log: (line: string) => void, stops: Arr
     REDIS_URL: `redis://127.0.0.1:${redisPort}`, HARNESS_BILLING_ENABLED: 'false', MESH_ENABLED: 'false',
     SSO_PROFILE_URL: `http://127.0.0.1:${(sso.address() as { port: number }).port}/profile`,
     SSO_IDENTITY_URL: '', TERMINAL_P2P_ROLLOUT_PERCENT: '0',
+    // Its own metrics port, which `requests` reads: every backend but the first failed to bind 9464.
+    METRICS_PORT_BASE: '0',
     HARNESS_CREDENTIAL_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
   t = Date.now()
   await exec(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'],
     { cwd: join(repo, 'backend'), env, timeout: 180_000 })
   log(`db push ${Date.now() - t}ms`)
   t = Date.now()
-  const logPath = join(mkdtempSync(join(tmpdir(), 'spike-backend-')), 'backend.log')
+  const logFolder = mkdtempSync(join(tmpdir(), 'spike-backend-'))
+  const logPath = join(logFolder, 'backend.log')
   const logFd = openSync(logPath, 'a')
+  // Once the backend has exited (its stop is pushed after this one, so it runs first): each run left this folder in
+  // TMPDIR (#5592). The log goes to a failing file's artifacts first (E2E_ARTIFACTS_DIR, artifacts.ts), as a daemon's does.
+  stops.push(() => {
+    closeSync(logFd)
+    if (artifactsEnabled()) artifactLog('backend.log', readFileSync(logPath, 'utf8'))
+    rmSync(logFolder, { recursive: true, force: true })
+  })
   // PORT=0 and PORT_APP_PROXY=0: the system picks each port as the backend binds it, and the harness reads the port
   // the backend bound from its log. A port picked here ahead could be taken before the backend bound it, as the
   // daemon's was in cli-e2e run 43568618113 (shard 2, turns.e2e.ts), and the harness then waited on whoever held it.
@@ -162,6 +194,13 @@ async function boot(accounts: Account[], log: (line: string) => void, stops: Arr
   const backend: RealBackend = {
     url, wsUrl: `ws://127.0.0.1:${port}`, logPath,
     api: (a, path, method, body) => backendApi(url, a, path, method, body),
+    requests: async (route) => {
+      const metrics = metricsPort(readFileSync(logPath, 'utf8'))
+      if (metrics === null) throw new Error(`the test backend has no metrics listener; backend log ${logPath}`)
+      const scrape = await fetch(`http://127.0.0.1:${metrics}/metrics`, { signal: AbortSignal.timeout(BACKEND_API_TIMEOUT_MS) })
+      if (!scrape.ok) throw new Error(`the test backend's /metrics answered ${scrape.status}`)
+      return routeCount(await scrape.text(), route)
+    },
     stop: () => stopAll(owned.get(backend) ?? [], stops),
   }
   owned.set(backend, [])

@@ -11,6 +11,7 @@ import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/desk_sync.dart' show DeskPaneRef;
 
 import 'agent_index.dart';
 import 'agent_swipe.dart';
@@ -390,8 +391,8 @@ class _AgentHomeState extends State<AgentHome>
         notifier.lastError != null;
   }
 
-  /// Whether [machineId] is on its way — connecting, or connected with its agent list still owed —
-  /// rather than answered, offline, or wanting a password.
+  /// Whether [agent]'s machine is on its way — connecting, or connected with its agent list still
+  /// owed — rather than answered, offline, or wanting a password.
   ///
   /// ⚠️ **"Offline" and a failed agent list are NOT taken at their word here.** A socket that drops
   /// while it is still being dialled marks the node offline for a moment, and `agents_list` answers
@@ -401,9 +402,9 @@ class _AgentHomeState extends State<AgentHome>
   /// is up, and an errored list counts as coming too; the deadline is what ends a wait that is not
   /// going to be met. Only a password prompt, a machine the account says is down, or a list that
   /// LOADED without the agent end it early.
-  bool _machineStillComing(String machineId) {
+  bool _machineStillComing(({String machineId, String agentId}) agent) {
     final notifier = widget.notifier;
-    final machine = notifier.stateOf(machineId);
+    final machine = notifier.stateOf(agent.machineId);
     if (machine == null) {
       // Not on the list: coming only while the list itself is. ⚠️ An empty list that has ANSWERED
       // is the account's word that the machine is not on it — the record names a computer since
@@ -413,10 +414,12 @@ class _AgentHomeState extends State<AgentHome>
       //
       // Nor while a list that FAILED waits on a Try again: nothing is on its way until then, and
       // the wait held "Connecting to your computer…" over the error for the whole timeout.
-      return notifier.machinesLoading ||
-          (notifier.machines.isEmpty &&
-              !notifier.machinesAnswered &&
-              !_machinesUnreadable);
+      //
+      // And while the shares are first read: another account's machine is known only then, and
+      // passing it over settled the launch on one of the account's own agents (#5592).
+      return notifier.deskPaneComing(
+        DeskPaneRef(machineId: agent.machineId, agentId: agent.agentId),
+      );
     }
     return switch (phoneMachineStatusOf(machine)) {
       PhoneMachineStatus.needsPassword => false,
@@ -568,7 +571,7 @@ class _AgentHomeState extends State<AgentHome>
       // is genuinely on its way, and only until [_restoreDeadline] — an agent that was deleted, or a
       // machine that stays down, still falls through to the first agent below.
       if (_neighboursFor == null && !_restoreGaveUp) {
-        if (_machineStillComing(showing.machineId)) {
+        if (_machineStillComing(showing)) {
           _waitingForRestore = true;
           return null;
         }
@@ -591,7 +594,26 @@ class _AgentHomeState extends State<AgentHome>
       _waitingForDesk = true;
       return null;
     }
+    // And the tab of last time while its agents are still on their way — another account's, before
+    // the shares are read (#5592): another tab's agent taken meanwhile would move the pick off it.
+    if (_lastTabComing(entries) && !_restoreGaveUp) {
+      _waitingForDesk = true;
+      return null;
+    }
     return _firstOfLastTab(entries) ?? _mostRecentOpenable(entries);
+  }
+
+  /// Whether the tab the phone was last in has nothing to open yet only because its agents' machines
+  /// are still on their way ([DeskGroup.coming]).
+  bool _lastTabComing(List<AgentEntry> entries) {
+    final notifier = widget.notifier;
+    final last = notifier.activeDeskTabId;
+    if (last == null) return false;
+    final tab = deskGroups(
+      notifier,
+      entries,
+    ).where((tab) => tab.id == last).firstOrNull;
+    return tab != null && tab.isEmpty && tab.coming;
   }
 
   /// The first agent of the tab the phone was last in — or, when that tab has nothing to open, of

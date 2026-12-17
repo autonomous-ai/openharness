@@ -14,7 +14,7 @@
  * E2EE_REQUIRED. backendSocket.spec.ts and gateway/gateway.spec.ts hold each of them.
  */
 import { env } from '../config/env.js'
-import type { BrowserRoute, GatewayEvents, GatewayPort, RemoteRole, RemoteTransport, UsageEvent } from '../core/api.js'
+import type { BrowserRoute, GatewayEvents, GatewayPort, RemoteRole, RemoteTransport, UsageEvent, WindowRelay } from '../core/api.js'
 import { countUsage } from './usageEvents.js'
 import { launchErrorCode, type ProductUsageLaunchSignal } from '../lib/productUsageSignals.js'
 import type { LaunchErrorCode, ProductUsageMetric } from '../lib/productUsageContract.js'
@@ -37,9 +37,15 @@ import {
   type TerminalP2pData,
   type TerminalP2pSignal,
 } from '../lib/terminalP2p.js'
+import { RemoteShareWindows, SHARED_WINDOW_OPEN } from '../sharing/remoteWindows.js'
 import { UpstreamLink } from './upstream.js'
 
 type Frame = Record<string, unknown>
+
+/** The account's own app: a `web` session whose key is paired here, and not because sharing put it there (a guest of
+ *  this machine, or a machine shared with this account). Only it may open the agent browser (core/api.ts
+ *  `mayOpenBrowser`) or a share window (#5592). */
+const isAccountOwner = (role: string | null, peer: { shared?: boolean } | undefined): boolean => role === 'web' && !!peer && !peer.shared
 
 /** Agent browser opens a client may have waiting on its P2P channel: four viewers a browser, with room. */
 const BROWSER_PENDING_OPENS_MAX = 32
@@ -164,6 +170,9 @@ export class RelayGateway implements GatewayPort {
   /** The Wi-Fi device sessions whose app said hello to the device service (in the core), by connection:
    *  the ones told, sealed, that they were unpaired (`onIdentityRevoked`). */
   private readonly deviceClients = new Map<string, string>()
+  /** The share windows of the account's own remote apps (#5592); null until the daemon serves them, when an open goes
+   *  to the core like any frame, and the core answers it UNSUPPORTED. */
+  private remoteWindows: RemoteShareWindows | null = null
 
   /** Answers the trust group's roster exchange (`group_sync`); null until the daemon wires it. */
   groupSync: { handle: (peerPub: string, payload: Record<string, unknown>) => Record<string, unknown> } | null = null
@@ -194,7 +203,11 @@ export class RelayGateway implements GatewayPort {
       events: {
         down: (frame, connId) => this.enqueueDown(frame, connId, 'relay'),
         binary: (connId, clientFrame) => this.enqueueTerminalBinary(connId, clientFrame, 'relay'),
-        up: () => this.onLinkUp?.(),
+        up: () => {
+          // As the socket opens, before any frame on it: each app whose share window the link took hears that it ended.
+          this.remoteWindows?.linkUp()
+          this.onLinkUp?.()
+        },
         gone: () => this.linkGone(),
         status: (connected) => this.core.status(connected),
         revoked: () => this.core.revoked(),
@@ -217,13 +230,16 @@ export class RelayGateway implements GatewayPort {
         const peer = this.e2ee.pairedPeers().find(p => p.identityPub === identity)
         this.core.client(connId, {
           role, label: this.e2ee.sessionLabel(connId), identity, direct: this.directDeviceSinks.has(connId),
-          accountOwner: role === 'web' && !!peer && !peer.shared,
+          accountOwner: isAccountOwner(role, peer),
           ...(peer?.kind === 'machine' && peer.machineId && !peer.shared ? { machineId: peer.machineId } : {}),
           // Trusted only because this machine is shared: that account's guest, never the owner.
           ...(peer?.shared ? { guest: peer.sharedWith ?? '' } : {}),
         })
       },
       onSessionDropped: (connId) => {
+        // A new hello on the connection drops its session first (manager.ts `answerHello`), and so does its leaving
+        // (`__client_disconnected`): its share window goes with the session it was opened under.
+        this.remoteWindows?.drop(connId)
         this.forgetRoutes(connId)
         this.forgetBrowserStreams(connId)
         this.core.client(connId, null)
@@ -266,6 +282,7 @@ export class RelayGateway implements GatewayPort {
     // completing during the gap burns a `claude -p` recap that goes nowhere. attachAdapter always
     // re-pushes the true count via recomputeAndSendClients on reconnect (and 0→N re-fires the replay).
     this.core.linkDown()
+    this.remoteWindows?.close()
     this.setCommanderCount(0, null) // active count is unknown until the next __clients snapshot
     void this.terminalP2p.stop()
     this.p2pPendingOpens.clear()
@@ -335,6 +352,29 @@ export class RelayGateway implements GatewayPort {
     this.localWindows = windows
     try { this.productUsage?.presence(windows.desktop + windows.tui > 0, windows.desktop > 0) } catch { /* Reporting is optional. */ }
     for (const surface of WINDOW_SURFACES) if (windows[surface] === 0) this.link.noLocalClients(surface)
+  }
+
+  /**
+   * One of the account's own remote apps (the phone, which has no daemon) watches and types into a harness another
+   * account shared with it through this computer's Share relay, as a window here does through its local socket (#5592).
+   * From a connection's first `shared_window_open` its frames and bytes go there, never to the core.
+   */
+  serveShareWindows(acquire: NonNullable<WindowRelay['acquireShare']>): void {
+    this.remoteWindows = new RemoteShareWindows({
+      acquire,
+      // To that connection alone, sealed for it, and over the relay only: the window's streams are the owner's, which
+      // this computer's P2P routes know nothing of. Not queued across a reconnect, as a terminal's frames are not.
+      toClient: (connId, type, payload) => {
+        const frame = this.e2ee.wrapTarget(connId, type, payload)
+        if (frame) this.link.sendBestEffort({ t: 'up', targetConnId: connId, webEligible: true, commanderEligible: false, frame })
+      },
+      binaryToClient: (connId, clear) => {
+        const sealed = this.e2ee.wrapTerminalBinary(connId, clear)
+        const packet = sealed ? encodeTerminalHop(TerminalHopDirection.up, connId, sealed) : null
+        if (packet) this.link.sendBinary(packet)
+      },
+      measure: (word) => console.log(`[sharing] ${word}`),
+    })
   }
 
   // ── out, to remote clients ───────────────────────────────────────────────────────────────────────
@@ -581,6 +621,13 @@ export class RelayGateway implements GatewayPort {
       if (env.TYPING_TRACE && (clear.kind === TerminalBinaryKind.input || clear.kind === TerminalBinaryKind.paste)) {
         console.log(`[typing] in conn=${sid(connId)} stream=${sid(clear.streamId)} ${clear.kind === TerminalBinaryKind.paste ? 'paste' : `seq=${clear.seq}`} ${clear.bytes.length}B via=${via}`)
       }
+      // A share window's connection: its bytes go to its window, or nowhere (#5592).
+      if (this.remoteWindows?.holds(connId)) {
+        void this.remoteWindows.binary(connId, clear).catch((err) => {
+          console.error('[sharing] remote window bytes failed:', errorKind(err))
+        })
+        return
+      }
       void Promise.resolve(this.core.binary(connId, clear)).catch((err) => {
         console.error('[backend] binary terminal dispatch failed:', errorKind(err))
       })
@@ -636,7 +683,9 @@ export class RelayGateway implements GatewayPort {
       return
     }
     if (type === 'autonomous_device_request') {
-      await this.deviceRequest(connId, frame)
+      // Taken before the E2EE gate below, and so before a share window's hold (#5592): a connection that asked for one
+      // reaches its window or nothing, never the device service in the core.
+      if (!this.remoteWindows?.holds(connId)) await this.deviceRequest(connId, frame)
       return
     }
     // ⚠️ Default-deny: the relay is NOT trusted. A frame is acted on only if it opens under this connId's
@@ -675,6 +724,25 @@ export class RelayGateway implements GatewayPort {
     // Opened under this connection's session, so it has one: its role is who asked.
     const role = this.e2ee.sessionRole(connId) as RemoteRole
     if (deviceDump.enabled && role === 'device') deviceDump.record('in', 'legacy', connId, opened)
+    // A share window's (#5592): from its first open, whatever the answer, what the connection sends goes to its window or
+    // nowhere, P2P signals too, so no direct link carries its streams. Who asks is the session's word, never the frame's.
+    if (this.remoteWindows && (type === SHARED_WINDOW_OPEN || this.remoteWindows.holds(connId))) {
+      let sent: Promise<void>
+      if (type === SHARED_WINDOW_OPEN) {
+        // Read for an open alone: it copies and searches the paired peers, and a held connection's other frames come at
+        // its terminal's pace.
+        const identity = this.e2ee.sessionIdentity(connId)
+        const peer = this.e2ee.pairedPeers().find((p) => p.identityPub === identity)
+        sent = this.remoteWindows.open(connId, opened, { accountOwner: isAccountOwner(role, peer), transport })
+      } else sent = this.remoteWindows.frame(connId, opened)
+      // Not in the connection's line: an open waits for the share list and the owner's welcome, 15 s or more (relay.ts),
+      // and there it would hold the connection's leaving and its next hello behind it. The window still takes its frames
+      // in the order they came: it hands each on before it awaits anything.
+      void sent.catch((err) => {
+        console.error('[sharing] remote window frame failed:', errorKind(err))
+      })
+      return
+    }
     if (TERMINAL_P2P_SIGNAL_TYPES.has(type)) {
       await this.terminalP2p.handleSignal(connId, type, opened.payload)
       return
