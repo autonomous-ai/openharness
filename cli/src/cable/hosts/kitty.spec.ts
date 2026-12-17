@@ -1118,17 +1118,20 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     expect(asked).toHaveLength(2)
   })
 
-  // The recorded tree has no helper between kitty and the window's own process: kitty made the terminal, and its own
-  // socket is the one taken. A maker that listens on nothing passes to the next of its parents.
-  it("the maker's own socket is taken, before any of its parents'", async () => {
+  // The look hands over the kitty that made the terminal, then the kittys above it: a kitty started in another kitty's
+  // window. The maker's own socket is taken; one that listens on nothing, as kitty with remote control off, passes to the
+  // next kitty. The recorded kittys stand in: 1468 (remote control off) for a kitty started in a window of 1467.
+  it("the maker's own socket is taken, before any kitty's above it", async () => {
+    const [OFF] = IN_KITTY_OFF.makers
+    for (const kitty of [MAKER, OFF]) expect(RECORDED_ROWS.find((p) => p.pid === kitty)?.executable, String(kitty)).toBe('kitty')
+    const linux = onLinux()
     const asked: number[] = []
-    const sockets = new Map([[MAKER, ['/tmp/kitty']], [900, ['/tmp/kitty']], [800, []]])
-    const { adapter } = recorder({ listening: async (pid) => { asked.push(pid); return sockets.get(pid) } })
-    expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [MAKER, 900] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
+    const { adapter } = recorder({ listening: (pid) => { asked.push(pid); return listeningSockets(pid, linux.deps) } })
+    expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [MAKER, OFF] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
     expect(asked).toEqual([MAKER])
     asked.length = 0
-    expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [800, 700, MAKER, 900] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
-    expect(asked).toEqual([800, 700, MAKER])
+    expect(await adapter.dialogPanes([{ ...IN_KITTY, makers: [OFF, MAKER] }])).toEqual(new Map([[IN_KITTY.pid, byPid(1526)]]))
+    expect(asked).toEqual([OFF, MAKER])
   })
 
   it('kitty with remote control off listens on nothing: no socket', async () => {
