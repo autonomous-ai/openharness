@@ -930,6 +930,21 @@ describe('computer use\'s on/off choice too small for its pane', () => {
     expect(asking(none)).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
+  // The notice is drawn where the terminal is small, and a pane under about 58 columns wraps its first sentence: read
+  // on across its lines, or the narrow pane, where the notice is likeliest, rang nothing (#5648).
+  it('reads the notice wrapped in a narrow pane as the same question', () => {
+    const narrow = own(NAME).split('\n').flatMap(line => {
+      const text = stripVTControlCharacters(line).trim()
+      if (text.startsWith('This terminal')) {
+        return ['  This terminal is too small to show the whole', '  question. Make it larger or the font smaller',
+          '  to turn computer use on.']
+      }
+      return text.startsWith('Make it larger') || text === 'on.' ? [] : [line.replace(/─+/, '─'.repeat(48))]
+    }).join('\n')
+    expect(stripVTControlCharacters(narrow)).not.toContain('whole question.')
+    expect(asking(narrow)).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
   it('reads none of the notice into the reading', () => {
     const capture = own(NAME)
     expect(stripVTControlCharacters(capture)).toContain('too small to show the whole question')
@@ -950,6 +965,30 @@ describe('computer use\'s on/off choice too small for its pane', () => {
     const view = screen.inspect(own(NAME)).question
     expect(view?.kind === 'question' && view.rows.length).toBe(3)
     for (const row of view?.kind === 'question' ? view.rows : ROWS) refusedByProtocol(row)
+  })
+})
+
+/**
+ * A screen read by a line of its own (#5648) is read before every other question, so that line is its own only at the
+ * top of the screen, or under its own title. Lower down it is another screen's body: the condition of a goal the model
+ * proposes, which may say anything, or a line of auto mode's setup proposal. Read there, that screen rang under
+ * ultraplan's or computer use's title, every row answered on the computer, and the dial could not answer it.
+ */
+describe('a line a screen is read by, in another screen\'s body', () => {
+  const LINES = ['Run ultraplan in the cloud?', 'This terminal is too small to show the whole question.']
+
+  it.each(LINES)('reads the goal a model proposes as that goal, its condition starting %s', (line) => {
+    const goal = own('session-goal-proposal-2.1.351-from-source.txt').replace('<condition>', `${line} Then ship it.`)
+    expect(stripVTControlCharacters(goal)).toContain(`  ${line} Then ship it.`)
+    expect(asking(goal)).toMatchObject({ question: 'Claude proposes a goal', rows: [{ number: '1', label: 'Set this goal' }] })
+  })
+
+  it.each(LINES)('reads auto mode\'s setup review as itself, a line of its proposal starting %s', (line) => {
+    const review = own('auto-mode-setup-review-2.1.351-100x30.txt').split('\n')
+      .flatMap(row => stripVTControlCharacters(row).includes('· Running npm test in this repo') ? [row, `      ${line}`] : [row])
+      .join('\n')
+    expect(stripVTControlCharacters(review)).toContain(`\n      ${line}\n`)
+    expect(asking(review)).toEqual(walkedQuestion('Review proposed auto-mode setup', walked('Looks good — save it', 'Discard and exit')))
   })
 })
 
