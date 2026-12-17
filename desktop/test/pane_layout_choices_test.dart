@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/pane_preset.dart';
 
@@ -75,7 +76,12 @@ void main() {
           expect(preset, isNot(PanePreset.splitLong));
           seen[key] = preset;
         }
-        expect(seen.length, inInclusiveRange(2, 6), reason: '$count panes');
+        // Past 20 the one grid shape is Main left (#5612); List is the other.
+        expect(
+          seen.length,
+          count <= deskMaxArrangedTiles ? inInclusiveRange(2, 6) : 1,
+          reason: '$count panes',
+        );
       }
     },
   );

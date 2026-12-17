@@ -24,6 +24,12 @@ import 'dart:math';
 /// scrolls past it. ⌘1–⌘9 select tabs, not panes, so the digits do not bound it.
 const int deskMaxPanes = 20;
 
+/// The most tiles a tab lays out with the whole Layout palette or sizes by
+/// hand, mirroring the backend's `DESK_MAX_ARRANGED_TILES`. Past it a tab is
+/// Main left or List and keeps no arrangement: a hand-sized shape of more
+/// tiles is too small to work in, and the desk does not carry one.
+const int deskMaxArrangedTiles = 20;
+
 /// The most ops one desk write carries: the backend's `deskOpsBodySchema`
 /// takes `.max(200)` (`backend/src/lib/desk.ts`) and refuses the whole write
 /// past it.

@@ -304,9 +304,9 @@ void main() {
   );
 
   test(
-    'shared defaults and presets freeze for every supported count',
+    'shared defaults and presets freeze for every count laid out by hand',
     () async {
-      for (var count = 2; count <= deskMaxPanes; count++) {
+      for (var count = 2; count <= deskMaxArrangedTiles; count++) {
         final id = 'shared-$count';
         final api = _DeskApi()
           ..doc = DeskDoc(
@@ -700,7 +700,7 @@ void main() {
         final api = _DeskApi();
         final app = createApp()..api = api;
         addTearDown(app.dispose);
-        for (var i = 0; i < deskMaxPanes; i++) {
+        for (var i = 0; i < deskMaxArrangedTiles; i++) {
           app.adoptSessionForTest(terminal('a$i', []));
         }
         final work = app.activeSwarm;

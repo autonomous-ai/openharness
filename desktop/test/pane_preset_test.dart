@@ -178,7 +178,7 @@ void main() {
     // decides. The window decides how many columns FIT; it does not decide how
     // many someone wants.
     expect(PanePreset.forCount(1), isEmpty);
-    for (var n = 2; n <= deskMaxPanes; n++) {
+    for (var n = 2; n <= deskMaxArrangedTiles; n++) {
       expect(PanePreset.forCount(n).length, greaterThan(1), reason: '$n tiles');
     }
   });
@@ -233,20 +233,92 @@ void main() {
     }
   });
 
-  test("main + grid shapes are offered up to the desk's 20 and no further", () {
-    // A desk tab holds [deskMaxPanes] panes, so every count it can hold offers
-    // the shapes that keep one pane large; past it no tab of the desk exists.
-    for (var count = 10; count <= deskMaxPanes; count++) {
-      expect(
-        PanePreset.forCount(count),
-        containsAll([PanePreset.mainAndGrid, PanePreset.mainOverGrid]),
-        reason: '$count tiles',
-      );
+  test('2 to 20 tiles offer the shapes and defaults they offered before', () {
+    // Pinned as they were before tabs passed 20 (#5612): up to
+    // [deskMaxArrangedTiles] tiles nothing changes.
+    const balanced = [
+      PanePreset.balanced2,
+      PanePreset.balanced3,
+      PanePreset.balanced4,
+      PanePreset.balanced5,
+    ];
+    const mains = [PanePreset.mainAndGrid, PanePreset.mainOverGrid];
+    final offered = {
+      2: const [PanePreset.columns, PanePreset.rows],
+      3: const [
+        PanePreset.cols3,
+        PanePreset.twoOverOne,
+        PanePreset.oneOverTwo,
+        PanePreset.mainLeft,
+        PanePreset.mainRight,
+        PanePreset.rows,
+      ],
+      4: const [
+        PanePreset.quad,
+        PanePreset.mainAndStack,
+        PanePreset.mainOverGrid,
+        PanePreset.cols4,
+        PanePreset.rows,
+      ],
+      5: const [
+        PanePreset.middleMain,
+        PanePreset.balanced3,
+        PanePreset.twoOverThree,
+        PanePreset.mainAndGrid,
+        PanePreset.mainOverGrid,
+        PanePreset.cols5,
+      ],
+      6: const [PanePreset.balanced2, PanePreset.balanced3, ...mains],
+      for (final count in [7, 8, 11, 12, 16])
+        count: [...balanced.take(3), ...mains],
+      9: const [
+        PanePreset.balanced2,
+        PanePreset.balanced3,
+        PanePreset.balanced5,
+        ...mains,
+      ],
+      for (final count in [10, 13, 14, 15, 17, 18, 19, 20])
+        count: [...balanced, ...mains],
+    };
+    expect(offered.keys, unorderedEquals([for (var n = 2; n <= 20; n++) n]));
+    for (var count = 2; count <= deskMaxArrangedTiles; count++) {
+      expect(PanePreset.forCount(count), offered[count], reason: '$count');
+      expect(PanePreset.paletteFor(count), [
+        ...offered[count]!,
+        PanePreset.list,
+      ], reason: '$count');
+      expect(PanePreset.defaultFor(count), switch (count) {
+        2 => PanePreset.splitLong,
+        3 => PanePreset.cols3,
+        4 => PanePreset.quad,
+        5 => PanePreset.middleMain,
+        _ => PanePreset.auto,
+      }, reason: '$count');
     }
-    final past = PanePreset.forCount(deskMaxPanes + 1);
-    expect(past, isNot(contains(PanePreset.mainAndGrid)));
-    expect(past, isNot(contains(PanePreset.mainOverGrid)));
   });
+
+  for (final count in [21, 25, 64, 128]) {
+    test('$count tiles offer Main left and List, and show Main left', () {
+      expect(PanePreset.paletteFor(count), [
+        PanePreset.mainAndGrid,
+        PanePreset.list,
+      ]);
+      expect(PanePreset.forCount(count), [PanePreset.mainAndGrid]);
+      expect(PanePreset.defaultFor(count), PanePreset.mainAndGrid);
+      for (final preset in PanePreset.values) {
+        expect(
+          preset.supportsCount(count),
+          preset == PanePreset.mainAndGrid || preset == PanePreset.list,
+          reason: preset.id,
+        );
+      }
+      // List draws its grid's geometry as the count's default.
+      expect(
+        PanePreset.list.tilesFor(count),
+        PanePreset.mainAndGrid.tilesFor(count),
+      );
+    });
+  }
 
   test(
     'the lattice drawn is the lattice built, row-major with a short last row',

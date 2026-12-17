@@ -28,12 +28,14 @@ List<DeskTab> applyBackendDeskOps(
   return tabs;
 }
 
-/// The backend's `layoutKept`: presets and arrangements for up to
-/// [deskMaxPanes] panes, then the last 16 arrangements (`DESK_MAX_SIZES`).
+/// The backend's `layoutKept`: presets for up to [deskMaxPanes] panes,
+/// arrangements of up to [deskMaxArrangedTiles] tiles
+/// (`DESK_MAX_ARRANGED_TILES`), then the last 16 arrangements
+/// (`DESK_MAX_SIZES`).
 DeskLayout _layoutKept(DeskLayout layout) {
   final sizes = [
     for (final e in layout.sizes.entries)
-      if (e.value.length <= deskMaxPanes) e,
+      if (e.value.length <= deskMaxArrangedTiles) e,
   ];
   return DeskLayout(
     presets: {
