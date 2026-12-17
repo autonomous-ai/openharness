@@ -24,8 +24,9 @@ import { DIAL_PLUGIN_ID } from './dialSkill.js'
 export const MIN_CODEX = '0.172.0'
 const MIN = parseVersion(MIN_CODEX)!
 /** The newest Codex whose hook hash scheme was checked against Codex's source
- *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table): any patch of its minor is known. Raised after
- *  checking a newer one. */
+ *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table), where any patch of its minor is known, and whose
+ *  waiting screens were read (docs/engines.md, "Verifying a new Claude Code or Codex version"), for this exact version
+ *  alone (`engines/waitingScreens/codex.spec.ts`). Raised after checking a newer one. */
 export const NEWEST_VERIFIED_CODEX = '0.174.0'
 const NEWEST = parseVersion(NEWEST_VERIFIED_CODEX)!
 /** The first version past every patch of NEWEST_VERIFIED_CODEX's minor. */
