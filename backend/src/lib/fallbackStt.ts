@@ -26,12 +26,16 @@ const FRAMES_PER_SECOND = 50
  * words matched), while the whole clip and the edge trim alone kept 99-100%, none made up.
  * - A 20 ms frame is voiced when its RMS is at least VOICED_FLOOR and VOICED_SHARE of the clip's 95th-percentile frame:
  *   the dial's noise floor in the logs runs ~200-670 while speech frames run in the thousands, and the share is
- *   relative so a quiet speaker still counts.
+ *   relative so a quiet speaker still counts. The share is capped at VOICED_CAP: on a clip of a second or so the
+ *   full-scale taps are its 95th-percentile frame, and a tenth of them would hide a short reply. A frame the dial's own
+ *   gate counts (cli/src/cable/voiceLevel.ts: mean |sample| over 600, so RMS over 600) is always voiced here, so a clip
+ *   the dial heard is never QUIET.
  * - Speech is a run of SPEECH_RUN_FRAMES voiced frames unbroken, 320 ms, the dial's own voice gate: the full-scale taps
  *   that start and end a dial recording, and clicks, are a frame or two and never count.
  */
 const VOICED_FLOOR = 200
 const VOICED_SHARE = 0.1
+const VOICED_CAP = 600
 const SPEECH_RUN_FRAMES = 16
 const MARGIN_MS = 300
 
@@ -61,7 +65,7 @@ function speechFrames(pcm: Buffer, frame: number): boolean[] {
   })
   const sorted = rms.toSorted((a, b) => a - b)
   const at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))] ?? 0
-  const threshold = Math.max(VOICED_FLOOR, VOICED_SHARE * at(0.95))
+  const threshold = Math.max(VOICED_FLOOR, Math.min(VOICED_CAP, VOICED_SHARE * at(0.95)))
   const speech = rms.map(() => false)
   for (let start = 0; start < rms.length; ) {
     let end = start

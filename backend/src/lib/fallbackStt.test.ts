@@ -151,7 +151,7 @@ describe('the fallback client', () => {
   })
 
   it('a tail of hum under a tenth of the speech is not sent, though over the floor', async () => {
-    await fallback()(made(14, [0, 10, 20_000], [10, 14, 1_000]), 'vi')
+    await fallback()(made(14, [0, 10, 5_000], [10, 14, 450]), 'vi')
     expect(sentSamples()).toEqual([10.3 * 16_000])
   })
 
