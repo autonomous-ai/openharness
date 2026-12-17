@@ -2888,11 +2888,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     if (QUOTA_ROW_ID.test(rowId) || STOPPED_ROW_ID.test(rowId)) return
-    // A startup dialog outside a pane (#5624) rang no wait: the tap opened the pane it is answered in, and that is all.
-    if (dialogs?.kept(agentId)) return
     const row = needRows().find(({ id }) => id === rowId)
     if (row?.agentId !== agentId) return
-    usage.answeredOnDial(row.kind === 'wait' ? `outside:${agentId}` : questionWait(agentId, questionsOpen.get(agentId)!))
+    if (row.kind === 'wait') {
+      usage.answeredOnDial(`outside:${agentId}`)
+      return
+    }
+    // A pane's row with no question open: a startup dialog outside a pane (#5624), a process's or herdr's, which rang no
+    // wait, and whose tap opened the pane it is answered in.
+    const open = questionsOpen.get(agentId)
+    if (open !== undefined) usage.answeredOnDial(questionWait(agentId, open))
   }
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its
    *  own alone. */
