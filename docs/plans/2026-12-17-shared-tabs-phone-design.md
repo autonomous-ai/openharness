@@ -238,8 +238,8 @@ PO, via Leader01, 2026-12-17 (1-3, as amended by 1 below); leader's answers and 
    relay carries them. No Dart port of the relay. What that computer adds is a sharing component, never the core.
 5. Ids on disk are allowed: machine id, agent id and the kept tab id, in the phone's state file. Never names.
 6. A failed first shares read ends the loading, and the tab then dims as today.
-7. `write` covers keys, typed text and paste; images, files and voice go under Found, not done. Flagged: the Desktop
-   gives a write guest image paste and file drop (table above, plan Open question 2).
+7. `write` follows the Desktop: keys, typed text, paste, image paste and file attach, with the Desktop's limits, only
+   while controlling. Voice stays off, as on the Desktop (leader, 2026-12-17, replacing the earlier keys-text-paste answer).
 8. Another account's machine stays out of Settings ▸ Computers, Profile and New's chooser. Its agents show in Find and
    Home only.
 9. The real check is on Ken's own phone against the real PM agent, after the release; none against production before
@@ -248,6 +248,11 @@ PO, via Leader01, 2026-12-17 (1-3, as amended by 1 below); leader's answers and 
     (2026-12-17)", and nothing else about that header: no account names or emails.
 11. The gallery draws no phone screens: only the design doc's Phone section changes.
 12. The Chat UI stays off for shared agents, as the Desktop has none.
+13. None of the account's own computers on (or none can carry the share): the tab and its agents still show; opening
+    one shows the phone's existing offline state plus one short line that one of your computers must be on. No new
+    poll: it opens again only on the phone's existing triggers (leader, 2026-12-17).
+14. Comments and the live viewer stay out unless the phone already has them for its own agents: Found, not done
+    (leader, 2026-12-17).
 
 ## Constraints
 

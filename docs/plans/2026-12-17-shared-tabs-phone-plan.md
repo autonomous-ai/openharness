@@ -767,19 +767,9 @@ the Desktop (2026-12-17)" (Decision 10).
 
 ## Open questions
 
-1. **None of the account's computers can carry the share.** The phone then neither watches nor types (one path, as
-   the Desktop). Proposed: Find and Home list the agent by its owner's computer as today; its page shows a cover,
-   title `Your computers are offline`, hint `turn one on, or run harness start there · this opens by itself when it’s
-   back`, in the words of `_MachineAway` (`terminal_page.dart:4433-4447`). When the computers on are too old to carry
-   it (they answer `UNSUPPORTED`): the same cover with hint `update Harness there · this opens by itself when it’s
-   ready`. Right words? And no read-only fallback straight to `/api/observer-ws` (that would be the second path the
-   answer to question 1 ruled out)?
-2. **Images and files for `write`.** The answer to question 6 left them out, but the Desktop gives a write guest both
-   while it controls: image paste (`desktop/lib/widgets/terminal_panel.dart:2125-2174`, `guest ||` at 2133) and file
-   or image drop (`shared_harness_panel.dart:500-505`, built only for write). The carrying computer's relay already
-   passes them (`relay.ts:48-49`, `input.ts:9-10`). Proposed: follow the Desktop, so a write guest on the phone gets
-   image paste and the key bar's `Choose from library`, `Take a photo`, `Choose a file` while it controls; none for
-   read. Voice stays off (the Desktop has none). Yes, or keep them under Found, not done?
-3. **Comments and the live viewer.** The Desktop shows both to `read` and `write` (`Comments` ⇄ `Watch`, the comment
-   box when the backend allows; `Terminal` / `Viewer`: `shared_harness_bar.dart:199-221`). The issue asks for neither,
-   and the plan lists them under Found, not done. The relay would carry them (`relay.ts:44-45`). Keep them out?
+Answered by the leader on 2026-12-17 (spec Decisions 7, 13 and 14):
+1. No own computer on: the existing offline state plus one short line that one of your computers must be on; no new
+   poll, no timer of the share window's own (Tasks 5, 7, 8).
+2. Image paste and file attach for `write`: follow the Desktop, same limits, only while controlling (Task 8 and the
+   click-through test in Task 10 check both).
+3. Comments and the live viewer: out unless the phone has them for its own agents; Found, not done.
