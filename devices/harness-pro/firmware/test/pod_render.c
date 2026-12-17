@@ -7,7 +7,7 @@
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
-//   need:ignored|ignored:last (need:short's ✕: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
+//   need:ignored|ignored:last (need:short's Dismiss: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
 //   need:menu|menu:picked|menu:sending|menu:upgrade|menu:closed (Claude Code's usage-limit menu alone, #5326: its choices, Wait
 //   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen

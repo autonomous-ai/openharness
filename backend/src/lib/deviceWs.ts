@@ -50,6 +50,7 @@ import { env } from '../config/env.js'
 import type { Machine } from '@prisma/client'
 import { isBackendOnlyDownType } from './backendOnlyFrames.js'
 import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import { HARNESS_CLI_CHIP, sanitizeClientVersion } from './clientVersion.js'
 import {
   VoiceQuotaExceededError,
@@ -1422,8 +1423,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       }
       return // audio is NOT forwarded upstream; non-voice binary is dropped
     }
-    let msg: CommanderMsg
-    try { msg = JSON.parse(raw.toString()) } catch { return }
+    const msg = parseFrame<CommanderMsg>(raw, 'device')
+    if (!msg) return
     // A send-only lane sends what notices need and nothing else: no voice, no select, no other frame to a machine.
     if (sendOnly && !sendLaneFrame(msg)) { refuseOnLane(msg, 'SEND_ONLY_LANE'); return }
     if (msg.type === 'voice_start' || msg.type === 'voice_ask_start') { startVoice(msg); return }

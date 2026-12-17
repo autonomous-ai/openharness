@@ -69,7 +69,8 @@ describe('SerialLink over harness-serial (any OS, the stand-in)', () => {
       listAgents: async () => [], agentTotal: () => 0, activeSwarm: () => 'tab', describe: () => undefined,
       sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(), answer: vi.fn(), focus: vi.fn(),
       openAgent: vi.fn(), forkAgent: async () => ({ ok: true, agentId: 'fork' }), updateAgent: vi.fn(),
-      listModels: async () => [], recentSummaries: async () => [], transcribe: async () => '',
+      listModels: async () => [], recentSummaries: async () => [],
+      transcribe: async () => ({ transcript: '', fallback: false }),
       route: async () => ({ agentId: '', confidence: 0, reason: 'fixture' }), log: vi.fn(),
     }
     const logs = mkdtempSync(join(tmpdir(), 'windows-fleet-'))

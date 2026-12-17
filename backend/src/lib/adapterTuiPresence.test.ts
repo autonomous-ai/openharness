@@ -32,6 +32,7 @@ vi.mock('./dailyTracking.js', async original => ({ ...await original<typeof impo
 vi.mock('../utils/logger.js', () => ({ logger: { warn: m.warn, info: m.info, error: vi.fn(), debug: vi.fn() } }))
 
 import { handleAdapterUpgrade } from './adapterWs.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 const flush = async () => { for (let i = 0; i < 400; i++) await Promise.resolve() }
 
@@ -79,5 +80,18 @@ describe('a terminal app\'s presence', () => {
     ws.frame(presence({ kind: 'ping', surface: 'toaster' }))
     await flush()
     expect(m.noteTui).not.toHaveBeenCalled()
+  })
+})
+
+describe('a machine text frame that parses to something other than a plain object', () => {
+  it('is dropped, like one that does not parse, and the next frame is handled', async () => {
+    const ws = await machineSocket()
+    const before = await droppedFrames('adapter')
+    for (const text of ['null', '1', '"x"', '[]']) ws.emit('message', Buffer.from(text), false)
+    ws.frame({ t: 'up', webEligible: false, commanderEligible: false, frame: { type: 'app_presence', payload: { kind: 'open', surface: 'tui' } } })
+    await flush()
+    expect(m.noteTui.mock.calls).toEqual([['owner', 'open']])
+    expect(ws.close).not.toHaveBeenCalled()
+    expect(await droppedFrames('adapter')).toBe(before + 4)
   })
 })

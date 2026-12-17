@@ -2762,7 +2762,7 @@ static void wake_edges(void) {
 
 // ---- Needs you cards: touch on the card screen ----
 #define LETTER_Y 150                      // in the letter of a one-line page
-#define X_TAP 654, 52                     // ✕
+#define X_TAP 556, 52                     // Dismiss (#5603), its left end: the name row's, before, under the ✕'s 612..695
 #define REPLY_TAP 205, 646                // Reply beside Clarify
 #define CLARIFY_TAP 515, 646
 static char LONG[960];
