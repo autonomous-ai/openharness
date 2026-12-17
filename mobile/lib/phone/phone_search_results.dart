@@ -631,6 +631,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     final state = _stateOf(entry, openable, tty, resuming: _resuming == row.id);
     final asking = question != null && question.isNotEmpty && entry.isWaiting;
     final branch = entry.agent.displayProject?.branch;
+    final project =
+        entry.agent.displayProject?.label ?? entry.project?.name ?? '';
     // Found in what was said rather than in its own name and place: the second line shows where
     // — the desktop Cmd-P's rule.
     final hit = widget.controller.contentHitFor(row.id);
@@ -647,10 +649,13 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       title: row.title,
       strict: true,
       said: said,
-      // `M2:site ⑂ docs-v2` — or, while it asks, its question.
+      // `M2:site ⑂ docs-v2` — or, while it asks, its question. The machine alone where there is no
+      // project, as another account's harness has none.
       detail: asking
           ? '"${question.split('\n').first}"'
-          : '${entry.machineName}:${entry.agent.displayProject?.label ?? entry.project?.name ?? ''}',
+          : project.isEmpty
+          ? entry.machineName
+          : '${entry.machineName}:$project',
       branch: asking || branch == null || branch.isEmpty ? null : branch,
       detailColor: question != null && entry.isWaiting ? tty.text : null,
       state: state.word,
