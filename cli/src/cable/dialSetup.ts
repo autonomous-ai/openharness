@@ -1,7 +1,8 @@
 // The dial's setup in the devices' own process: the skill in each home (dialHomeSetup.ts), then Claude Code's plugin
 // (dialPluginSetup.ts), then Codex's in the Codex homes the skill setup serves (dialCodexPluginSetup.ts), at the service's
-// start, at each attach and at each open scan. The plugin reads from the homes'
-// record whether a dial attached here once, the version that last set it up and the Orca homes it turned on. Harness's
+// start, at each attach, when another machine of the account shows a dial and at each open scan. The plugin reads from
+// the homes' record whether a dial attached here once or on the account, the version that last set it up and the Orca
+// homes it turned on. Harness's
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
 // and Orca's own plugin its versions, so the record has one writer. Each of these moments also looks at the engines'
 // commands that were left, whichever process left them, and while one is, so does each minute. The Codex step reads the
@@ -52,6 +53,7 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
 export interface DialSetup {
   started(): Promise<void>
   attached(): Promise<void>
+  accountDialSeen(): Promise<void>
   scanned(owners: Iterable<RolloutOwner>): Promise<void>
   vscode: DialHomeSetup['vscode']
   recordVscode: DialHomeSetup['recordVscode']
@@ -120,6 +122,8 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
   return {
     started: () => moment(() => homes.started()),
     attached: () => moment(() => homes.attached(), true),
+    // The first moment the plugins are wanted, as at a first attach: the login shell's PATH is read at once.
+    accountDialSeen: () => moment(() => homes.accountDialSeen(), true),
     scanned: (owners) => moment(() => homes.scanned(owners)),
     vscode: () => homes.vscode(),
     recordVscode: (version) => homes.recordVscode(version),

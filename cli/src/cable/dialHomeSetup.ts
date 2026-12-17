@@ -1,5 +1,6 @@
 // The dial skill in every home an engine's sessions use, set up from the devices' own process once a dial has attached
-// on this computer: before that no home is looked at. It writes the daemon's own, adopted and Orca's account homes at
+// on this computer, or another machine of the account showed one (docs/plans/2026-12-17-notify-across-machines-design.md
+// §3): before that no home is looked at. It writes the daemon's own, adopted and Orca's account homes at
 // the service's start and at each attach, a default home made since at the next scan, and each Codex home the open
 // scan finds a session in, but a temporary one (codexTemporaryHome.ts).
 // Each skills folder it writes is in dial-setup.json, its own record, so a `disable` finds it,
@@ -38,6 +39,9 @@ export interface DialHomeSetupDeps {
   /** One event in the day's tally; [reason] a fixed word, never a path. */
   count(engine: DialEngine, kind: SetupCount, reason?: string): void
   log(line: string): void
+  /** Whether another linked machine of the account shows a dial now (lib/accountDial.ts), read at each start; absent
+   *  until the devices pass it, which reads as no. */
+  accountDial?(): boolean
 }
 
 export interface DialHomeSetup {
@@ -46,9 +50,12 @@ export interface DialHomeSetup {
   started(): void
   /** The first dial of the fleet attached. */
   attached(): void
+  /** Another machine of the account showed a dial: as attached(), but recorded as the account's, never as one here. */
+  accountDialSeen(): void
   /** The open scan read these owners. */
   scanned(owners: Iterable<RolloutOwner>): void
-  /** A dial attached here once, and `disable` has not removed [engine]; undefined when dial-skill.json is there but
+  /** A dial attached here once or another machine of the account showed one, and `disable` has not removed [engine];
+   *  undefined when dial-skill.json is there but
    *  could not be read, so whether it did is not known. */
   wanted(engine: DialEngine): boolean | undefined
   /** The CLI version that last set the plugin up or brought it current; undefined: never on this computer. */
@@ -495,6 +502,23 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     report(counts)
   }
 
+  /** Claude Code and Codex are set up: a dial attached here once, or another machine of the account showed one. The
+   *  editor extensions and the app plugins read `dial` alone. */
+  const setUp = (): boolean => record.dial || record.accountDial === true
+
+  /** [mark] saved before any home is touched, so a home is written only on a computer that has had a dial, here or on
+   *  its account; false, and said, when it could not be saved. */
+  const marked = (mark: 'dial' | 'accountDial'): boolean => {
+    if (mark === 'dial' ? record.dial : record.accountDial) return true
+    const next: DialSetupRecord = mark === 'dial' ? { ...record, dial: true } : { ...record, accountDial: true }
+    if (writeSetup(deps.dataDir, next) !== undefined) {
+      deps.log('dial setup: record not saved')
+      return false
+    }
+    record = next
+    return true
+  }
+
   /** The record read anew; false, and said, when it could not be read: written from that read, it would lose the
    *  plugin's version and the homes. */
   const readRecord = (): boolean => {
@@ -510,28 +534,26 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
 
   return {
     started() {
-      if (!readRecord() || !record.dial) return
+      if (!readRecord()) return
+      if (!setUp() && (deps.accountDial?.() !== true || !marked('accountDial'))) return
       readAgents()
       run(startPass)
     },
 
     attached() {
-      if (!readRecord()) return
-      if (!record.dial) {
-        // Saved before any home is touched: a home is written only on a computer that has had a dial.
-        const next = { ...record, dial: true }
-        if (writeSetup(deps.dataDir, next) !== undefined) {
-          deps.log('dial setup: record not saved')
-          return
-        }
-        record = next
-      }
+      if (!readRecord() || !marked('dial')) return
+      readAgents()
+      run(startPass)
+    },
+
+    accountDialSeen() {
+      if (!readRecord() || !marked('accountDial')) return
       readAgents()
       run(startPass)
     },
 
     scanned(owners) {
-      if (!record.dial) return
+      if (!setUp()) return
       // The scan's one read, which the start pass a changed stamp runs takes as its own.
       readAgents()
       run((counts) => {
@@ -578,7 +600,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     },
 
     wanted(engine) {
-      if (!record.dial) return false
+      if (!setUp()) return false
       const removed = deps.removed()
       return removed.unread ? undefined : removed[engine] !== true
     },
