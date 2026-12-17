@@ -187,4 +187,113 @@ void main() {
     }
     expect(runner('CMakeLists.txt'), contains('"windowscodecs.lib"'));
   });
+
+  // #5553: the window tells the devices each lock and unlock
+  // (lib/devices/devices_lock.dart), from the session's own notifications.
+  test(
+    'the session lock tells Dart each lock and unlock, and the state now',
+    () {
+      final cmake = runner('CMakeLists.txt');
+      expect(cmake, contains('"session_lock.cpp"'));
+      expect(cmake, contains('"wtsapi32.lib"'));
+      final lock = runner('session_lock.cpp');
+      for (final text in [
+        '"harness/session_lock"',
+        '"state"',
+        '"locked"',
+        '"unlocked"',
+        'WTSRegisterSessionNotification(',
+        'NOTIFY_FOR_THIS_SESSION',
+        'WTSUnRegisterSessionNotification(',
+        'WM_WTSSESSION_CHANGE',
+        'WTS_SESSION_LOCK',
+        'WTS_SESSION_UNLOCK',
+        'WTSQuerySessionInformationW(',
+        'WTSSessionInfoEx',
+        'WTSFreeMemory(',
+      ]) {
+        expect(lock, contains(text), reason: text);
+      }
+      final window = runner('flutter_window.cpp');
+      expect(window, contains('std::make_unique<HarnessSessionLock>('));
+      expect(window, contains('session_lock_->HandleMessage(message, wparam)'));
+    },
+  );
+
+  // WTSRegisterSessionNotification fails (RPC_S_INVALID_BINDING) when the app
+  // starts before Remote Desktop Services is ready, as an app restored at
+  // sign-in can: nothing would be heard, and nothing would say so.
+  test('a refused registration is retried every 5 s for a minute, and until '
+      'it holds the state says it is not heard', () {
+    final lock = runner('session_lock.cpp');
+    for (final text in [
+      'constexpr UINT_PTR kRegisterTimer = 0x4854;',
+      'constexpr UINT kRegisterRetryMs = 5000;',
+      'constexpr int kRegisterRetries = 12;',
+      '::SetTimer(window_, kRegisterTimer, kRegisterRetryMs, nullptr)',
+      'message == WM_TIMER',
+      '::KillTimer(window_, timer_)',
+      '"not_heard"',
+    ]) {
+      expect(lock, contains(text), reason: text);
+    }
+    expect(
+      'kRegisterRetries'.allMatches(lock).length,
+      greaterThan(1),
+      reason: 'the bound is kept, not only declared',
+    );
+    // Its own timer: the window's others are RequestQuit's and the fonts'.
+    for (final other in ['flutter_window.cpp', 'fonts.cpp']) {
+      expect(runner(other), isNot(contains('0x4854')), reason: other);
+    }
+  });
+
+  // Dart asked `state` once, at start, and heard `not_heard`: without the
+  // state sent when a retry holds, nothing would be posted until the next
+  // lock or unlock (devices_lock_test.dart posts what comes).
+  test('a registration that holds on a retry sends the state now', () {
+    final lock = runner('session_lock.cpp');
+    expect(lock, contains('if (registered_ && retries_ > 0)'));
+    expect(
+      lock,
+      contains(
+        'channel_->InvokeMethod(*locked ? "locked" : "unlocked", '
+        'nullptr)',
+      ),
+    );
+    expect(
+      'SessionLocked()'.allMatches(lock).length,
+      greaterThan(2),
+      reason: 'declared, read for `state`, and read for the late registration',
+    );
+  });
+
+  // Microsoft documents WTSINFOEX_LEVEL1_W.SessionFlags as
+  // WTS_SESSIONSTATE_LOCK 0x0, WTS_SESSIONSTATE_UNLOCK 0x1 and
+  // WTS_SESSIONSTATE_UNKNOWN 0xFFFFFFFF. Read the other way round, a Pro's
+  // glass goes dark at every unlock. The reading is one header-only function
+  // that integration_test/windows_runner_native tests against those values on
+  // Windows CI; this keeps its shape and its test in the build.
+  test('the session flags are read as Microsoft documents them, an unknown '
+      'one never guessed', () {
+    final lock = runner('session_lock.cpp');
+    expect(lock, contains('#include "session_lock_flags.h"'));
+    expect(lock, contains('SessionLockedFromFlags('));
+    expect(lock, isNot(contains('SessionFlags ==')));
+    // Not known: `state` answers null, and Dart posts nothing at start.
+    expect(lock, contains('flutter::EncodableValue()'));
+    final flags = runner('session_lock_flags.h');
+    for (final shape in [
+      r'case WTS_SESSIONSTATE_LOCK:\s+return true;',
+      r'case WTS_SESSIONSTATE_UNLOCK:\s+return false;',
+      r'default:\s+return std::nullopt;',
+    ]) {
+      expect(flags, matches(RegExp(shape)), reason: shape);
+    }
+    expect('return true;'.allMatches(flags), hasLength(1));
+    final native = File('integration_test/windows_runner_native/CMakeLists.txt')
+        .readAsStringSync();
+    expect(native, contains('session_lock_flags_test.cpp'));
+    expect(native, contains('add_test(NAME session-lock-flags'));
+  });
 }

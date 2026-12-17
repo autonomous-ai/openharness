@@ -11,6 +11,7 @@
 #include "notifications.h"
 #include "clipboard_image.h"
 #include "fonts.h"
+#include "session_lock.h"
 
 // A window that hosts a Flutter view, and the Harness features the runner
 // adds. Each feature's channel is registered in OnCreate.
@@ -47,6 +48,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<HarnessNotifications> notifications_;
   std::unique_ptr<HarnessClipboardImage> clipboard_image_;
   std::shared_ptr<HarnessFonts> fonts_;
+  std::unique_ptr<HarnessSessionLock> session_lock_;
 
   bool quitting_ = false;
 };
