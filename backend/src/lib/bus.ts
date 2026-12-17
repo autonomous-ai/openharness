@@ -842,11 +842,14 @@ export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map
 const deviceRevokedKey = (deviceId: string): string => `device:${deviceId}:revoked`
 const DEVICE_REVOKED_TTL_SEC = 24 * 60 * 60
 
+/** Throws when Redis does not take the mark: the revoke then fails and keeps the device row, for the owner to retry,
+ *  rather than leave the computer's send-only lane let in (#5597, security recheck). */
 export async function markDeviceRevoked(deviceId: string): Promise<void> {
   try {
     await pub.set(deviceRevokedKey(deviceId), '1', 'EX', DEVICE_REVOKED_TTL_SEC)
   } catch (err) {
     logger.error('[bus] markDeviceRevoked failed', err, { deviceId })
+    throw err
   }
 }
 

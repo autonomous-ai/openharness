@@ -312,6 +312,7 @@ export const deviceService = {
     if (!d) return null
     // Marked before the row goes: the computer's socket can pair again as soon as it is gone, which clears the mark
     // (resolveOrCreateForComputer), so a mark made after that would refuse a paired computer's send-only lane (#5597).
+    // A mark that fails throws here, before the delete: the row stays and the caller answers a 5xx to retry.
     await markDeviceRevoked(d.deviceId)
     await prisma.deviceBinding.delete({ where: { id: d.id } }).catch(() => {})
     const machines = await prisma.machine.findMany({
