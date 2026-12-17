@@ -26,8 +26,9 @@ const int deskMaxPanes = 20;
 
 /// The most tiles a tab lays out with the whole Layout palette or sizes by
 /// hand, mirroring the backend's `DESK_MAX_ARRANGED_TILES`. Past it a tab is
-/// Main left or List and keeps no arrangement: a hand-sized shape of more
-/// tiles is too small to work in, and the desk does not carry one.
+/// Main left or List and keeps no arrangement, which the desk could not carry
+/// anyway: 16 arrangements of 128 tiles a tab would put a full seed over the
+/// 2 MiB body bound ([deskWriteMaxBytes]).
 const int deskMaxArrangedTiles = 20;
 
 /// The most ops one desk write carries: the backend's `deskOpsBodySchema`

@@ -328,24 +328,24 @@ void main() {
 
   for (final joined in [true, false]) {
     testWidgets(
-      joined
-          ? 'a full tab offers no split'
-          : 'signed out, a tab of 20 still offers a split',
+      joined ? 'a full tab offers no split' : 'signed out, a tab of 20 offers no split either, and one of 19 does',
       (tester) async {
         final f = await _tab(joined: joined);
         final app = f.app;
         await mount(tester, app);
         await tester.pump(const Duration(milliseconds: 100));
 
-        final split = app.preparePaneSplit(PaneResizeAxis.x);
+        expect(app.preparePaneSplit(PaneResizeAxis.x), isNull);
+        expect(app.preparePaneSplit(PaneResizeAxis.y), isNull);
         if (joined) {
-          expect(split, isNull);
-          expect(app.preparePaneSplit(PaneResizeAxis.y), isNull);
           f.holdsTwenty();
         } else {
-          // The same tab held to the window's own 64 splits, so the refusal
-          // above is the desk's 20 and not the room on screen.
-          expect(split, isNotNull);
+          // A 21st tile would pass [deskMaxArrangedTiles] (#5612). With one
+          // closed the same tab splits, so the refusal is not the room on
+          // screen.
+          await app.closePane(f.full.panes.last.id);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(app.preparePaneSplit(PaneResizeAxis.x), isNotNull);
         }
         await tester.pumpWidget(const SizedBox());
       },
@@ -459,7 +459,7 @@ void main() {
     },
   );
 
-  test('a layout of twenty harnesses and a viewer stays, the desk sent only what it keeps', () async {
+  test('twenty harnesses and a viewer are Main left: nothing of 21 tiles is kept or sent, and the desk\'s 20 still applies', () async {
     final f = await _tab();
     final app = f.app;
     await app.handleMachineEventForTest('m', {
@@ -470,8 +470,9 @@ void main() {
     expect(count, deskMaxPanes + 1);
     final key = '$count:manual';
 
-    // A person's hand: the 21 tiles sized, and a shape chosen for them.
-    f.full.presets[count] = PanePreset.balanced4;
+    // A person's hand: a shape from the full palette and the 21 tiles sized.
+    // Past [deskMaxArrangedTiles] neither is taken (#5612).
+    app.setPreset(count, PanePreset.balanced4);
     f.full.savePaneSizes(
       key,
       PaneArrangement([
@@ -483,8 +484,9 @@ void main() {
     await app.deskFlushForTest();
     await app.deskFetchForTest();
 
-    expect(f.full.paneSizes.keys, contains(key));
-    expect(f.full.presets[count], PanePreset.balanced4);
+    expect(f.full.paneSizes.keys, isNot(contains(key)));
+    expect(f.full.presets, isNot(contains(count)));
+    expect(app.presetFor(count), PanePreset.mainAndGrid);
     final layouts = [
       for (final op in f.api.batches.expand((batch) => batch))
         if (op['op'] == 'tab.layout') op['layout'] as Map,
@@ -499,7 +501,7 @@ void main() {
     );
 
     // Another window lays the tab out: the desk's layout replaces what it
-    // holds here, and the window's own 21 stay.
+    // holds here, and the 21 tiles stay Main left.
     final held = f.api.tab(f.full.id)!;
     f.api.doc = DeskDoc(
       revision: f.api.doc.revision + 1,
@@ -518,8 +520,7 @@ void main() {
     await app.deskFetchForTest();
 
     expect(f.full.presets[deskMaxPanes], PanePreset.balanced3);
-    expect(f.full.paneSizes.keys, contains(key));
-    expect(f.full.presets[count], PanePreset.balanced4);
+    expect(app.presetFor(count), PanePreset.mainAndGrid);
   });
 
   test('signed out, a tab takes a 21st harness', () async {

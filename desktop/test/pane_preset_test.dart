@@ -105,6 +105,18 @@ void _expectShape(List<Rect> actual, List<Rect> want) {
   }
 }
 
+/// [_expectShape], except that past [deskMaxArrangedTiles] tiles Main left's
+/// main pane is taller than the area even at 3000px, and a tab's grid draws
+/// it area-tall, still while the rest scroll (#4864, #5612): only its column
+/// is held to its slot.
+void _expectSlots(List<Rect> actual, List<Rect> want) {
+  if (want.length <= deskMaxArrangedTiles) return _expectShape(actual, want);
+  _expectShape(actual.skip(1).toList(), want.skip(1).toList());
+  expect(actual.first.left, closeTo(want.first.left, 0.02), reason: 'main');
+  expect(actual.first.right, closeTo(want.first.right, 0.02), reason: 'main');
+  expect(actual.first.top, closeTo(0, 0.02), reason: 'main');
+}
+
 void main() {
   testWidgets(
     'automatic Tab layouts match the prior geometry at narrow and wide sizes',
@@ -149,15 +161,17 @@ void main() {
         // (#4864), so its drawn box is not its slot on the canvas.
         const size = Size(1600, 3000);
         final legacy = await _layout(tester, notifier, size: size);
-        _expectShape(legacy, preset.tilesFor(count));
+        _expectSlots(legacy, preset.tilesFor(count));
         final swarm = await _layout(
           tester,
           notifier,
           swarmMode: true,
           size: size,
         );
-        _expectShape(swarm, preset.tilesFor(count));
-        for (var i = 0; i < count; i++) {
+        _expectSlots(swarm, preset.tilesFor(count));
+        // Nor is that main pane compared across the two grids: only the
+        // tab's grid draws it area-tall.
+        for (var i = count > deskMaxArrangedTiles ? 1 : 0; i < count; i++) {
           expect(
             (swarm[i].topLeft - legacy[i].topLeft).distance,
             lessThan(0.000001),

@@ -4042,7 +4042,8 @@ class AppNotifier extends ChangeNotifier {
   Map<int, PanePreset> get panePresets => activeSwarm.presets;
 
   /// A tab in List is List at every count, past the [deskMaxPanes] it stores
-  /// `list` for too (20 harnesses and a viewer).
+  /// `list` for too (20 harnesses and a viewer). Past [deskMaxArrangedTiles]
+  /// tiles nothing else is stored, and the default is Main left.
   PanePreset? presetFor(int paneCount) =>
       activeSwarm.inList && PanePreset.list.supportsCount(paneCount)
       ? PanePreset.list
@@ -4069,8 +4070,12 @@ class AppNotifier extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // List is already written for every count it stores.
-    if (!tab.inList) tab.presets[paneCount] = preset;
+    // List is already written for every count it stores. Past
+    // [deskMaxArrangedTiles] the only other shape is the default, Main left,
+    // and it is never written: back at 20 the shape chosen there still holds.
+    if (!tab.inList && paneCount <= deskMaxArrangedTiles) {
+      tab.presets[paneCount] = preset;
+    }
     tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
     tab.arranged = null;
     tab.arrangedKey = null;
@@ -4110,7 +4115,13 @@ class AppNotifier extends ChangeNotifier {
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
     // List's one divider is dragged; this command stays off there (#5308).
-    if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
+    // Past [deskMaxArrangedTiles] nothing is sized by hand (#5612).
+    if (panes.length < 2 ||
+        panes.length > deskMaxArrangedTiles ||
+        zoomedPaneId != null ||
+        paneListShown) {
+      return;
+    }
     _paneResizeRequest++;
     notifyListeners();
   }
@@ -4170,9 +4181,11 @@ class AppNotifier extends ChangeNotifier {
     PaneArrangement arrangement, {
     bool persist = true,
   }) {
+    // Past [deskMaxArrangedTiles] nothing is sized by hand (#5612).
     if (activeSwarmId != swarmId ||
         zoomedPaneId != null ||
         arrangement.tiles.length != panes.length ||
+        arrangement.tiles.length > deskMaxArrangedTiles ||
         activeSwarm.arrangedKey != layoutKey) {
       return false;
     }
@@ -20227,14 +20240,13 @@ class AppNotifier extends ChangeNotifier {
 
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. The
-  /// desk keeps them for up to [deskMaxPanes] tiles only (20 harnesses and a
-  /// viewer are 21), so the rest stay this window's and never travel. It
-  /// carries at most 16 arrangements; the newest are the ones a hand just
-  /// made, so those are what travel.
+  /// desk keeps presets for up to [deskMaxPanes] tiles and arrangements of up
+  /// to [deskMaxArrangedTiles] tiles. It carries at most 16 arrangements; the
+  /// newest are the ones a hand just made, so those are what travel.
   static DeskLayout _deskLayoutOf(Swarm swarm) {
     final sizes = [
       for (final e in swarm.paneSizes.entries)
-        if (e.value.tiles.length <= deskMaxPanes) e,
+        if (e.value.tiles.length <= deskMaxArrangedTiles) e,
     ];
     return DeskLayout(
       presets: {
@@ -20256,11 +20268,11 @@ class AppNotifier extends ChangeNotifier {
     for (final swarm in swarms) {
       final count = swarm.panes.length;
       // Viewers and drafts are local. Their slots cannot be assigned to the
-      // desk's agent-only pane list. A tab past the desk's cap (from another
-      // surface) keeps every pane and gets no layout the desk would refuse.
+      // desk's agent-only pane list. A tab past [deskMaxArrangedTiles] is
+      // Main left or List and keeps no arrangement (#5612).
       if (!_deskTracks(swarm) ||
           count < 2 ||
-          count > deskMaxPanes ||
+          count > deskMaxArrangedTiles ||
           swarm.panes.any((pane) => pane.agentId == null)) {
         continue;
       }
@@ -20290,12 +20302,12 @@ class AppNotifier extends ChangeNotifier {
   /// The desk's layout for a tab, made this window's: presets the shape
   /// supports, arrangements whose tile count matches their key. Replaces
   /// what the desk holds of it — a layout is one thing, not a merge of two —
-  /// and keeps this window's own entries past [deskMaxPanes] tiles, which the
+  /// and keeps this window's own presets past [deskMaxPanes] tiles, which the
   /// desk never holds ([_deskLayoutOf]).
   static void _applyDeskLayout(Swarm swarm, DeskLayout? layout) {
     swarm.presets.removeWhere((count, _) => count <= deskMaxPanes);
     swarm.paneSizes.removeWhere(
-      (_, arrangement) => arrangement.tiles.length <= deskMaxPanes,
+      (_, arrangement) => arrangement.tiles.length <= deskMaxArrangedTiles,
     );
     if (layout == null) return;
     for (final e in layout.presets.entries) {

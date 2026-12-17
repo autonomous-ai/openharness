@@ -1,6 +1,7 @@
 import 'dart:ui' show Size;
 
 import '../core/models.dart' show Agent, isAutomaticHarnessName, kUntitledPane;
+import 'desk_sync.dart' show deskMaxArrangedTiles;
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
 import 'terminal_pane.dart';
@@ -136,7 +137,11 @@ class Swarm {
     return ordered;
   }
 
+  /// Keeps [arrangement] for [key], unless it has more tiles than a tab is
+  /// sized by hand ([deskMaxArrangedTiles]): past that it is Main left or
+  /// List and draws no saved sizes.
   void savePaneSizes(String key, PaneArrangement arrangement) {
+    if (arrangement.tiles.length > deskMaxArrangedTiles) return;
     paneSizes[key] = arrangement;
     while (paneSizes.length > 64) {
       paneSizes.remove(paneSizes.keys.first);
@@ -161,8 +166,10 @@ class Swarm {
     }
     // Every removal returns to the default for the remaining count, including
     // when that count has an older preset or dragged proportions saved. A tab
-    // in List stays in List.
-    forgetPreset(panes.length);
+    // in List stays in List. A close from past [deskMaxArrangedTiles] back to
+    // it keeps the shape chosen there (#5612): the tab was Main left only for
+    // being too big, so the person's earlier layout comes back. Its sizes go.
+    if (panes.length < deskMaxArrangedTiles) forgetPreset(panes.length);
     paneSizes.removeWhere((key, _) => key.startsWith('${panes.length}:'));
     pinnedSlots.remove(pane.id);
     // Keep pins attached to their panes without undoing the visible order.
