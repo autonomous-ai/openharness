@@ -67,7 +67,8 @@
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
-// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), `!elicit`
+// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), and
+// (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `ACCOUNT`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!queued` (Codex) queues a question under its working line as
@@ -2360,6 +2361,17 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error })
       open = null
       say(`\r\n■ ${message}\r\n\r\n`)
+      return
+    }
+    if (engine === 'claude' && directive?.[1] === 'fail') {
+      // A turn the API refused as overloaded, as Claude Code writes one: its error as the turn's last message, then its
+      // StopFailure hooks and no Stop, which Claude Code runs only for a turn that ended well.
+      const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+      claude({ type: 'assistant', isApiErrorMessage: true, message: { id: randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence' } })
+      open = null
+      say(`\r\n${text}\r\n\r\n`)
+      await runHooks('StopFailure', { error: 'server_error', error_details: '529 overloaded_error: Overloaded', last_assistant_message: text })
+      sayStatus('idle')
       return
     }
     if (engine === 'claude' && directive?.[1] === 'account') {

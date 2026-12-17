@@ -2712,6 +2712,9 @@ async function fallbackSessionEnd(sessionId, reason, engine, tmuxPane) {
   void sessionId; void reason; void engine; void tmuxPane
 }
 
+// Claude Code's StopFailure `error` kinds: src/hookServer.ts CLAUDE_STOP_FAILURE_KINDS, which its spec keeps this equal to.
+const CLAUDE_STOP_FAILURE_KINDS = ['rate_limit', 'authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error', 'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens', 'cloud_credential_error', 'unknown']
+
 async function main() {
   if (offComputer()) return
   let port = argPort()
@@ -3037,10 +3040,14 @@ async function main() {
       })
       if (registered === false) await fallbackRegister(input, engine, tmuxPane)
     }
+    // A Claude Code failure's kind decides its card's words (src/engines/kit/stopHook.ts). The kind alone: its details and
+    // last message are the API's text.
+    const failed = engine === 'claude' && event === 'StopFailure'
     await post(port, '/api/hook/turn-stop', {
       sessionId: input.session_id,
       transcriptPath: input.transcript_path,
       status: event === 'StopFailure' ? 'error' : undefined,
+      reason: failed ? (CLAUDE_STOP_FAILURE_KINDS.includes(input.error) ? input.error : 'unknown') : undefined,
       ...mutationFields,
     })
     return

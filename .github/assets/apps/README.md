@@ -21,7 +21,7 @@ this directory.** Each was read on its row's date.
 
 | File | Source | Date | Source px | Upstream SHA-256 |
 |---|---|---|---|---|
-| `harness.png` | The Desktop app's icon, Tim: this repository's `docs/branding/tim/tim-navy-plain-256.png`, re-encoded with no metadata by `docs/branding/tim/build_icons.py` (first-party) | 2026-12-15 | 256 | `a13a1019fb4b800445c13dc2dfd4bd232d1799d4897cbfb49ef63fe1aa1ff286` |
+| `harness.png` | The Desktop app's icon, Tim: this repository's `docs/branding/tim/tim-framed.svg`, drawn at 256 on the macOS icon grid with no metadata by `docs/branding/tim/build_icons.py` (first-party) | 2026-12-17 | 1024 | `1857b2a157fb53ad037d9d4f74a7dad23e09c185963fbe2c58c85e65b19b10ab` |
 | `codex.png` | ChatGPT macOS app, `com.openai.codex` 26.1111.21308, `icon-chatgpt.icns` (not `app.icns`, which is Codex's icon) | 2026-11-20 | 1024 | `8ee5a24e1e32e33f976bc56943c2e8ad0a700449e6857741e543dc738648a2fb` |
 | `claude.png` | Claude macOS app, `com.anthropic.claudefordesktop` 6.6395.1, `electron.icns` | 2026-11-20 | 1024 | `7d0ffbc29b82d47ec63962f60d6dcb8c0659c62959a19d650191006e0d84cc27` |
 | `cursor.png` | Cursor macOS app, `com.todesktop.230313mzl4w4u92` 3.20.21, `Cursor.icns` | 2026-11-20 | 512 | `69257574472105aaae5f369dc141e85e54ea4a06da906133606a2080936cf83a` |

@@ -59,7 +59,7 @@ jobs:
   macos:
     needs: plan
     # Xcode is on GitHub's macOS runners; release-desktop.yml builds on this one.
-    runs-on: macos-15
+    runs-on: macos-26
     # Two release builds (about 15 min each) and the run.
     timeout-minutes: 90
     env:

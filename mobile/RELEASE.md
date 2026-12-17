@@ -157,9 +157,10 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.12 (89)` | 2026-11-20 | Submitted for App Review as 1.0.12, signed and uploaded with the Xcode account (no API key on that Mac). Change agent moves a conversation between Claude and Codex (#4496); OpenCode 2 delete and the moved-folder engine install on Linux (#4490). Built from `main` at `76871383` |
 | `1.0.13 (90)` | — | Uploaded outside this record: App Store Connect refused 90 as already used on 2026-12-16. Do not reuse 90 on either store |
 | `1.0.13 (91)` | 2026-12-16 | TestFlight. The phone app is **Tim**: its name and logo B on iOS and Android (#5407, #5456). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49. Built from `main` at `6c238cc7dd` |
+| `1.0.13 (92)` | 2026-12-17 | TestFlight. Tim's framed icon (#5626). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49 and 91. Built from `main` at `2001bde1c1` |
 
-`pubspec.yaml` is at `1.0.13+91`, the last build uploaded to App Store Connect: **bump the `+N` before the next upload.**
-Build 91 (1.0.13) is the last build on the App Store; 90 was used outside this record. Do not upload 91 or anything below
+`pubspec.yaml` is at `1.0.13+92`, the last build uploaded to App Store Connect: **bump the `+N` before the next upload.**
+Build 92 (1.0.13) is the last build on the App Store; 90 was used outside this record. Do not upload 92 or anything below
 it again. Check App Store Connect before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only

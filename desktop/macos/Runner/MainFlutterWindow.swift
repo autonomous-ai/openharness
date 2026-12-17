@@ -52,6 +52,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     AppDelegate.installCommunityLinks(messenger: flutterViewController.engine.binaryMessenger)
     HarnessDeviceApp.install(messenger: flutterViewController.engine.binaryMessenger)
     MoveToApplications.installChannel(messenger: flutterViewController.engine.binaryMessenger)
+    SessionLock.install(messenger: flutterViewController.engine.binaryMessenger)
 
     menuChannel = FlutterMethodChannel(
       name: kMenuChannel,

@@ -11,6 +11,11 @@ import {
   subscribeStatus,
   setDevicePresence,
   clearDevicePresence,
+  setDeviceDials,
+  refreshDeviceDials,
+  clearDeviceDials,
+  readDeviceDials,
+  isDeviceRevoked,
   publishDeviceStatus,
   subscribeDeviceControl,
   publishDeviceControl,
@@ -27,7 +32,7 @@ import type { Frame } from './tunnel.js'
 import { transcribe, MAX_PCM, normalizeLang } from './stt.js'
 import { reserveVoice, releaseVoice } from './voiceBudget.js'
 import { prisma } from './prisma.js'
-import { deviceService } from '../services/index.js'
+import { computerDeviceId, deviceService } from '../services/index.js'
 import { presenceWriteDue, touchDeviceOnlineDay, type PresenceWriteState } from './dailyTracking.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
 import { utcDayKey } from '../types/analytics.js'
@@ -41,6 +46,7 @@ import { normalizeComputerId } from './deviceAuth.js'
 import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
 import { parseAutonomousEnvironment } from './autonomousEnvironment.js'
 import { AppError } from '../errors/index.js'
+import { env } from '../config/env.js'
 import type { Machine } from '@prisma/client'
 import { isBackendOnlyDownType } from './backendOnlyFrames.js'
 import { markCpuKind } from './selfProfile.js'
@@ -115,6 +121,26 @@ function payloadOf(msg: CommanderMsg): Record<string, unknown> {
   return msg.payload && typeof msg.payload === 'object' ? msg.payload as Record<string, unknown> : {}
 }
 
+/** The dials a harness CLI's hello says are attached to its computer (#5597): an integer from 0 to 16, or 1 for anything
+ *  else and for no field, as an older CLI's open socket is a dial (spec 2026-12-17-notify-across-machines-design.md §1). */
+function helloDials(payload: Record<string, unknown>): number {
+  const dials = payload.dials
+  return typeof dials === 'number' && Number.isInteger(dials) && dials >= 0 && dials <= 16 ? dials : 1
+}
+
+/** The most machines a send-only lane holds at once, and reads of its owner's (#5597): the CLI posts a notice to at most 16
+ *  machines with a dial. */
+const SEND_LANE_MACHINES = 16
+const SEND_LANE_SEALED_TYPES = new Set(['notice_post', 'notice_answer', 'notice_close'])
+
+/** What a send-only lane may send (#5597, the CLI's deviceLink.ts `holdForSend` and `rpc` with `sealedOnly`): its hello and
+ *  ping, the e2e handshake, and the account's notices sealed for their machine, whose content the backend never sees. */
+function sendLaneFrame(msg: CommanderMsg): boolean {
+  if (msg.type === 'device_hello' || msg.type === 'ping' || msg.type === 'e2e_hello') return true
+  const sealed = payloadOf(msg).__e2e
+  return typeof msg.type === 'string' && SEND_LANE_SEALED_TYPES.has(msg.type) && !!sealed && typeof sealed === 'object'
+}
+
 const DEVICE_RECENT_SAFE_FRAME_BYTES = Math.floor(16 * 1024 * 0.9)
 const DEVICE_AGENT_LIST_LIMIT = 100
 const DEVICE_AGENT_NAME_MAX_CODEPOINTS = 15
@@ -150,6 +176,7 @@ export type MachineStatus = {
   reason?: string
   appEngine?: string   // which desktop app this COMPUTER drives ("cursor"); NOT the per-agent engine
   appState?: string    // 'open' | 'closed' | 'missing'
+  dial?: boolean       // a dial is attached to this machine's computer (#5597); on full lists only, as it is read, never pushed
 }
 export type MachineMeta = { name: string; authMode: MachineStatus['authMode']; remote: boolean }
 
@@ -165,7 +192,7 @@ export function buildMachineRow(
   online: boolean,
   meta: MachineMeta | undefined,
   app: { engine: string; state: string } | undefined,
-  extra: { status?: MachineLifecycleStatus; reason?: string } = {},
+  extra: { status?: MachineLifecycleStatus; reason?: string; dial?: boolean } = {},
 ): MachineStatus {
   return {
     machineId,
@@ -176,6 +203,7 @@ export function buildMachineRow(
     ...(extra.status ? { status: extra.status } : {}),
     ...(extra.reason ? { reason: extra.reason } : {}),
     ...(online && app ? { appEngine: app.engine, appState: app.state } : {}),
+    ...(extra.dial !== undefined ? { dial: extra.dial } : {}),
   }
 }
 
@@ -300,6 +328,14 @@ interface RelayOpts {
   autonomousEnv: 'prod' | 'stag'
   /** Cloudflare `CF-IPCountry` at the upgrade (lib/clientGeo.ts); undefined off-Cloudflare. */
   countryCode?: string
+  /** The send-only lane (`lane=send`, #5597): a computer with no dial that only sends the account's notices to the
+   *  machines that have one. It is no device: no row, no presence, dials or device day, no app state seeded and no
+   *  machine restored; its hello changes nothing. It sends only the e2e handshake and sealed notices, each to a machine of
+   *  its owner, on which it is then a commander that no node counts and that hears only what is addressed to it
+   *  (registry `sendOnly`), and it still hears the machine list. */
+  sendOnly?: boolean
+  /** The send-only lane's computer: the device id a revoke of that computer names (DeviceService.computerDeviceId). */
+  computerDeviceId?: string
 }
 
 /** Hook from server.ts `upgrade` for `/api/device-ws`.
@@ -328,11 +364,14 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
   let computerId: string | undefined
   let label: string | undefined
   let autonomousEnv: 'prod' | 'stag' = 'prod'
+  // Only the exact value: anything else is the ordinary socket of today.
+  let sendOnly = false
   try {
     const params = new URL(req.url ?? '', 'http://x').searchParams
     computerId = normalizeComputerId(params.get('computer') ?? '') ?? undefined
     label = params.get('label') || undefined
     autonomousEnv = parseAutonomousEnvironment(params.get('autonomousEnv'))
+    sendOnly = params.get('lane') === 'send'
   } catch { deny(); return }
   // Required: without it there is no stable identity to hang the device row on, and every reconnect
   // would mint a new one.
@@ -350,19 +389,38 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
       deny()
       return
     }
-    const device = await deviceService.resolveOrCreateForComputer(
+    // A send-only lane is no device, so it has no row, and no device ceiling or new-id rate refuses it. A revoke of its
+    // computer does: the device id it names is made from the token's user and the computer id, so it is that computer's
+    // alone, and no other account's or computer's revoke reaches it. A revoke Redis cannot read throws, and is answered
+    // 503 below like any dependency down: its CLI dials again, never reading it as signed out.
+    const laneDeviceId = sendOnly ? computerDeviceId(user.sub, user.autonomousEnv, computerId!) : undefined
+    if (laneDeviceId && await isDeviceRevoked(laneDeviceId)) {
+      logger.warn('device-ws send lane refused: its computer was revoked', { userId: user.sub })
+      denyWith(403, upgradeStatusText(403))
+      return
+    }
+    const device = sendOnly ? null : await deviceService.resolveOrCreateForComputer(
       user.sub,
       user.autonomousEnv,
       computerId!,
       label ?? 'computer',
     )
+    // Checked here, counted in relay(): with no verifyClient, handleUpgrade runs its callback in this same tick, so
+    // two upgrades cannot both pass the check before either is counted.
+    if (sendOnly && env.HARNESS_DEVICE_LIMIT > 0 && (sendLanes.get(user.sub) ?? 0) >= env.HARNESS_DEVICE_LIMIT) {
+      logger.warn('device-ws send lane refused: too many live lanes', { userId: user.sub })
+      denyWith(429, upgradeStatusText(429))
+      return
+    }
     wss.handleUpgrade(req, socket, head, (ws) =>
       relay(ws, {
-        userId: device.userId,
-        deviceId: device.deviceId,
+        userId: device?.userId ?? user.sub,
+        deviceId: device?.deviceId ?? null,
         autonomousEnv: user.autonomousEnv,
         // Where this device is, per Cloudflare (absent off-Cloudflare); lands on the daily presence row.
         countryCode: countryCodeFromHeaders(req.headers),
+        sendOnly,
+        ...(laneDeviceId ? { computerDeviceId: laneDeviceId } : {}),
       }))
   })().catch((err) => {
     if (err instanceof AppError) { denyWith(err.statusCode, upgradeStatusText(err.statusCode)); return }
@@ -370,6 +428,10 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
     denyWith(503, 'Service Unavailable')
   })
 }
+
+/** Each user's live send-only lanes in this process. A lane has no device row, so the device ceiling never counts it:
+ *  without this, one account could hold any number of sockets, each a commander on every one of its machines. */
+const sendLanes = new Map<string, number>()
 
 /** Device authentication is SSO-only: accept precisely the first WS subprotocol, never x-api-key. */
 function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
@@ -381,6 +443,7 @@ function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
 
 function relay(device: WebSocket, opts: RelayOpts): void {
   const { userId } = opts
+  const sendOnly = opts.sendOnly === true
   // Never arm timers/subscriptions on a socket that already died — nothing would fire to clear them.
   if (device.readyState !== WebSocket.OPEN) {
     logger.warn('device relay entered on a non-open socket — skipping', { userId, deviceId: opts.deviceId })
@@ -404,6 +467,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   let deviceMultiMachine = false                          // firmware cap: hold N machines at once vs single-attach
   let deviceId = opts.deviceId              // may be (re)set by device_hello
   let closed = false
+  if (sendOnly) sendLanes.set(userId, (sendLanes.get(userId) ?? 0) + 1)
   const activeClient = (): HubClient | null => (activeMachineId ? commanderClients.get(activeMachineId) ?? null : null)
   const activeRemote = (): boolean => (activeMachineId ? machineRemote.get(activeMachineId) ?? false : false)
   // Move the ACTIVE (rendered) machine pointer, flipping the `commanderActive` signal so ONLY the newly-active
@@ -422,7 +486,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   // Attach/detach a per-machine commander client onto this one device socket. attachHubClient keys clients
   // by (machineId, connId) NOT by socket, so N of them coexist on one socket (each its own up:{machineId} sub).
   const attachCommander = (machineId: string, remote: boolean): HubClient => {
-    const c = attachHubClient(device, machineId, 'commander')
+    const c = attachHubClient(device, machineId, 'commander', { sendOnly })
     commanderClients.set(machineId, c)
     machineRemote.set(machineId, remote)
     if (deviceId) registry.setClientDeviceId(machineId, c.connId, deviceId)
@@ -457,7 +521,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     return true
   }
 
-  logger.info('device relay open (per-user)', { userId })
+  logger.info('device relay open (per-user)', { userId, ...(sendOnly ? { lane: 'send' } : {}) })
 
   // ── Device presence (per-DEVICE: one key + refresh loop per connection; token-scoped supersede) ───
   // Feeds the web's `devices_status` (webWs.watchDevices). The token makes teardown safe when the
@@ -468,6 +532,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   let presenceDeviceId: string | null = null
   let controlUnsub: (() => void) | null = null
   let machineListUnsub: (() => void) | null = null
+  // The dials this socket's last CLI hello said, kept beside its presence (bus.setDeviceDials); null until a CLI hello.
+  let dials: number | null = null
   // Daily device presence: mark today online when this connection starts, refresh `lastSeenAt` on the
   // existing 15s tick (floored to DEVICE_PRESENCE_WRITE_MS), and write once more on close. Same shape
   // as adapterWs.ts's machine presence, and for the same reason: until this rode the floor instead of
@@ -488,6 +554,11 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       .catch((err) => logger.warn('device presence tracking failed', { userId, deviceId: id, kind, error: String(err) }))
       .finally(() => { devicePresenceInFlight = false })
   }
+  const closeRevoked = (id: string): void => {
+    logger.info('device control: revoked — notifying + closing socket', { userId, deviceId: id })
+    safeSend(device, { type: 'device_revoked' })
+    setTimeout(() => closeBoth(), 250) // let the frame flush before tearing down
+  }
   const startPresence = (id: string): void => {
     if (closed || presenceDeviceId === id) return
     presenceDeviceId = id
@@ -497,6 +568,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     if (presenceTimer) clearInterval(presenceTimer)
     presenceTimer = setInterval(() => {
       void setDevicePresence(id, connToken)
+      if (dials !== null) void refreshDeviceDials(id, connToken, dials)
       touchDevicePresence(id, 'tick')
     }, DEVICE_PRESENCE_REFRESH_MS)
     // Control channel: a revoke must reach the device even when it's parked on the machine PICKER
@@ -514,10 +586,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
         closeBoth()
         return
       }
-      if (msg.action !== 'revoked') return
-      logger.info('device control: revoked — notifying + closing socket', { userId, deviceId: id })
-      safeSend(device, { type: 'device_revoked' })
-      setTimeout(() => closeBoth(), 250) // let the frame flush before tearing down
+      if (msg.action === 'revoked') closeRevoked(id)
     }).then((unsub) => {
       if (closed) { unsub(); return }
       controlUnsub?.()
@@ -526,6 +595,24 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     }).catch((err) => logger.warn('device control subscribe failed', { userId, deviceId: id, error: errMsg(err) }))
   }
   if (deviceId) startPresence(deviceId)
+  // A send-only lane has no device row, but a revoke of its computer names the id it would have: it ends the lane as it
+  // ends that computer's device socket. Never `superseded`, either way: that is between a device's own sockets.
+  if (opts.computerDeviceId) {
+    const id = opts.computerDeviceId
+    void subscribeDeviceControl(id, (msg) => {
+      if (msg.action === 'revoked') closeRevoked(id)
+    }).then(async (unsub) => {
+      if (closed) { unsub(); return }
+      controlUnsub = unsub
+      // A revoke between the upgrade's check and this subscription was published to nobody here; its mark says so.
+      if (await isDeviceRevoked(id)) closeRevoked(id)
+    }).catch((err) => {
+      // A lane that cannot hear or read its computer's revoke is closed (#5597, security recheck): its CLI dials again,
+      // and the upgrade's check refuses it until Redis answers.
+      logger.warn('device-ws send lane closed: its computer\'s revoke cannot be read', { userId, error: errMsg(err) })
+      closeBoth()
+    })
+  }
 
   // ── Voice capture state (per connection) ─────────────────────────────────────────────────────────
   let voiceActive = false
@@ -662,7 +749,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   const machineRow = (
     machineId: string,
     online: boolean,
-    extra: { status?: MachineLifecycleStatus; reason?: string } = {},
+    extra: { status?: MachineLifecycleStatus; reason?: string; dial?: boolean } = {},
   ): MachineStatus =>
     buildMachineRow(machineId, online, machineMeta.get(machineId), machineApp.get(machineId), extra)
   const sendMachines = (statuses: MachineStatus[], full = false): void => {
@@ -672,7 +759,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   let watchGen = 0
   const watchMachines = async (): Promise<void> => {
     const gen = ++watchGen
-    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv) // ALWAYS re-derived from the DB
+    // ALWAYS re-derived from the DB. A send-only lane's is only the machines it may send to (deviceService.machinesForUser).
+    const machines = await deviceService.machinesForUser(userId, opts.autonomousEnv, sendOnly ? SEND_LANE_MACHINES : undefined)
     if (gen !== watchGen || closed) return
     const wanted = new Map(machines.map((f) => [f.machineId, f]))
     for (const [id, unsub] of statusSubs) {
@@ -735,9 +823,15 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       }
     }
     // Seed the full current picture (presence keys = source of truth) so the list is right immediately.
-    // Presence and app state come back in one MGET each, instead of 2 GETs per machine.
+    // Presence, app state and dials come back in one MGET each, instead of 2 GETs per machine. A send-only lane shows no
+    // machine to a person, so it reads no app state.
     const ids = [...wanted.keys()]
-    const [presence, appStates] = await Promise.all([getAgentPresenceMany(ids), getMachineAppStateMany(ids)])
+    const dialDevices = [...wanted.values()].flatMap((f) => f.computerDeviceId ? [f.computerDeviceId] : [])
+    const [presence, appStates, dials] = await Promise.all([
+      getAgentPresenceMany(ids),
+      sendOnly ? new Map<string, { engine: string; state: string }>() : getMachineAppStateMany(ids),
+      readDeviceDials(dialDevices),
+    ])
     const statuses = await Promise.all(
       ids.map(async (machineId) => {
         const online = !!presence.get(machineId)
@@ -746,7 +840,9 @@ function relay(device: WebSocket, opts: RelayOpts): void {
         // an hour sees "Cursor open" immediately instead of waiting for the next transition.
         const app = online ? appStates.get(machineId) ?? null : null
         if (app) machineApp.set(machineId, app); else machineApp.delete(machineId)
-        return machineRow(machineId, online, { status: status === 'unknown' ? 'offline' as const : status })
+        const computer = wanted.get(machineId)!.computerDeviceId
+        const dial = computer !== null && (dials.get(computer) ?? 0) > 0
+        return machineRow(machineId, online, { status: status === 'unknown' ? 'offline' as const : status, dial })
       }),
     )
     if (gen === watchGen && !closed) sendMachines(statuses, true)
@@ -879,6 +975,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   const closeBoth = (): void => {
     if (closed) return
     closed = true
+    if (sendOnly) {
+      const left = (sendLanes.get(userId) ?? 1) - 1
+      if (left > 0) sendLanes.set(userId, left); else sendLanes.delete(userId)
+    }
     releaseLiveness()
     clearInterval(pendingRoutesPrune)
     pendingRoutes.clear()
@@ -894,6 +994,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       // same rule to a superseded adapter. `seenAt` is taken here, at the close, not after the Redis
       // round trip, so what lands is when the device went away — the thing a session is measured by.
       const seenAt = new Date()
+      if (dials !== null) void clearDeviceDials(id, connToken)
       fireAndForget(clearDevicePresence(id, connToken).then((outcome) => {
         if (outcome === 'superseded') return
         // 'unknown' (Redis unreachable) still writes these two: we watched this socket until now, so
@@ -1077,6 +1178,11 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   }
 
   const handleHello = (msg: CommanderMsg): void => {
+    // A send-only lane is no device: whatever its hello says (a device id, its dials, its caps) gives it no presence,
+    // no dials and no device row, and it holds a machine of its owner only once it sends it a frame, at most
+    // SEND_LANE_MACHINES at once (sendOnLane). Its deviceId stays null for its whole life, which also keeps it from the
+    // machine restore, a voice resume and the active-machine mirror.
+    if (sendOnly) return
     const payload = payloadOf(msg)
     const chip = typeof payload.chip === 'string' ? payload.chip : null
     // A CLI's version is never firmware (spec, 2026-11-27): an older CLI still sends its version as
@@ -1097,6 +1203,12 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     const reported = typeof payload.deviceId === 'string' && payload.deviceId ? payload.deviceId : null
     if (reported && !deviceId) deviceId = reported
     if (deviceId) startPresence(deviceId) // legacy fw path: deviceId only known after hello
+    // Written only when the count changes: the 15 s presence tick keeps it alive between.
+    // Not once closed: closeBoth already cleared the dials, and a late hello would write them back until they expire.
+    if (isCli && presenceDeviceId && !closed) {
+      const said = helloDials(payload)
+      if (said !== dials) { dials = said; void setDeviceDials(presenceDeviceId, connToken, said) }
+    }
     if (deviceId) for (const [fid, c] of commanderClients) registry.setClientDeviceId(fid, c.connId, deviceId)
     // Snapshot what the device just reported, so a client with no socket of its own (the mobile app)
     // can render firmware/chip/WiFi over REST. BOTH auth modes reach relay(), so this one call covers
@@ -1127,11 +1239,48 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     await ensureMachineReady(activeBinding)
   }
 
+  // ── Send-only lane (#5597) ──────────────────────────────────────────────────────────────────────────
+  // Refused in the error style of the frame refused. Logged once a socket: the device hears each refusal itself.
+  let laneRefusalLogged = false
+  const refuseOnLane = (msg: CommanderMsg, error: 'SEND_ONLY_LANE' | 'NOT_YOUR_MACHINE' | 'UNAVAILABLE'): void => {
+    const p = payloadOf(msg)
+    if (msg.type === 'machine_select') sendDeviceNow({ type: 'machine_select_error', payload: { machineId: p.machineId, error } })
+    else if (typeof p.requestId === 'string' && typeof msg.type === 'string') sendDeviceNow({ type: `${msg.type}_result`, payload: { requestId: p.requestId, error } })
+    else sendDeviceNow({ type: 'error', message: error })
+    if (laneRefusalLogged) return
+    laneRefusalLogged = true
+    logger.warn('device-ws send lane refused a frame', { userId, type: String(msg.type).slice(0, 64), error })
+  }
+  // A lane holds a machine only once it sends it something, and only a machine of its owner's: at most SEND_LANE_MACHINES,
+  // the one it used longest ago let go first. So it costs the machines it talks to, never every machine of the account.
+  // The machine is read alone, by its id (deviceService.machineForUser), never from its owner's whole list, so a frame
+  // sent before the lane's list is read (the CLI's handshake starts as the socket opens) waits for nothing else. A held
+  // machine that leaves the lane's list (watchMachines) is let go, and read again by its next frame.
+  const sendOnLane = async (msg: CommanderMsg): Promise<void> => {
+    const machineId = typeof msg.machineId === 'string' ? msg.machineId : ''
+    const held = commanderClients.get(machineId)
+    if (held) {
+      // Set again, so the map's order is the order of use.
+      commanderClients.delete(machineId)
+      commanderClients.set(machineId, held)
+      held.sendDown(msg as Frame)
+      return
+    }
+    // A read that fails is answered at once, so the CLI does not wait out its timeout; the inbox logs the cause.
+    const machine = machineId
+      ? await deviceService.machineForUser(userId, machineId, opts.autonomousEnv).catch((err: unknown) => { refuseOnLane(msg, 'UNAVAILABLE'); throw err })
+      : null
+    if (!machine || closed) { refuseOnLane(msg, 'NOT_YOUR_MACHINE'); return }
+    if (commanderClients.size >= SEND_LANE_MACHINES) detachCommander(commanderClients.keys().next().value!)
+    attachCommander(machineId, machine.remote).sendDown(msg as Frame)
+  }
+
   const handleFrame = async (msg: CommanderMsg): Promise<void> => {
     const type = msg.type
     // A device is a client: whatever it sends is relayed down under its own connId, so the backend's own
     // control frames are refused here as on the web socket (lib/backendOnlyFrames.ts).
     if (isBackendOnlyDownType(type)) return
+    if (sendOnly) { await sendOnLane(msg); return }
     if (type === 'machine_select') { await bindMachine(payloadOf(msg).machineId); return }
     if (type === 'machine_deselect') {
       selectGen++ // cancel any in-flight bindMachine
@@ -1276,6 +1425,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     }
     const msg = parseFrame<CommanderMsg>(raw, 'device')
     if (!msg) return
+    // A send-only lane sends what notices need and nothing else: no voice, no select, no other frame to a machine.
+    if (sendOnly && !sendLaneFrame(msg)) { refuseOnLane(msg, 'SEND_ONLY_LANE'); return }
     if (msg.type === 'voice_start' || msg.type === 'voice_ask_start') { startVoice(msg); return }
     if (msg.type === 'voice_end') { void finishVoice(); return }
     if (msg.type === 'voice_resume') { void handleVoiceResume(msg); return }

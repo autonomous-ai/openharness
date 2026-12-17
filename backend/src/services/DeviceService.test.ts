@@ -10,19 +10,26 @@ const create = vi.hoisted(() => vi.fn())
 const consumeNewIdQuota = vi.hoisted(() => vi.fn())
 const findUnique = vi.hoisted(() => vi.fn())
 const machineFindMany = vi.hoisted(() => vi.fn())
+const machineFindFirst = vi.hoisted(() => vi.fn())
 const publishDeviceStatus = vi.hoisted(() => vi.fn())
+const clearDeviceRevoked = vi.hoisted(() => vi.fn())
+const deleteRow = vi.hoisted(() => vi.fn())
 
 vi.mock('../lib/prisma.js', () => ({
   prisma: {
-    deviceBinding: { findMany, findFirst, findUnique, count, create, update, updateMany },
-    machine: { findMany: machineFindMany },
+    deviceBinding: { findMany, findFirst, findUnique, count, create, update, updateMany, delete: deleteRow },
+    machine: { findMany: machineFindMany, findFirst: machineFindFirst },
   },
   machineAlive: {},
 }))
-vi.mock('../lib/bus.js', () => ({ getDevicePresence, consumeNewIdQuota, publishDeviceStatus }))
+// The real mark, over the unit runner's Redis that refuses every command (noRedis.test-support.ts): a Redis outage.
+vi.mock('../lib/bus.js', async (importActual) => ({
+  getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked,
+  markDeviceRevoked: (await importActual<typeof import('../lib/bus.js')>()).markDeviceRevoked,
+}))
 
 import { Prisma } from '@prisma/client'
-import { deviceService } from './DeviceService.js'
+import { computerDeviceId, deviceService } from './DeviceService.js'
 
 const device = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: 'row1',
@@ -117,6 +124,57 @@ describe('machinesForUser', () => {
     machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac', name: 'Mac', sessionKind: 'computer' },
       { ...row, machineId: 'mac-team', name: 'Mac · Team', sessionKind: 'team' }, { ...row, machineId: 'older', name: 'Older' }])
     expect((await deviceService.machinesForUser('u1')).map(m => m.machineId)).toEqual(['mac', 'older'])
+  })
+
+  // Where its dials are kept (#5597): the device id the computer's own socket has, built from the row's owner, environment
+  // and computer, so another account's socket on the same computer never counts. A machine with no computer has none.
+  it("names each machine's computer by the device id its socket keeps its dials under", async () => {
+    const row = { userId: 'u1', autonomousEnv: 'prod', authMode: 'remote', billingStatus: 'not_required', createdAt: new Date('2026-01-01') }
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac', computerId: 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA' },
+      { ...row, machineId: 'cloud', authMode: 'managed' }, { ...row, machineId: 'odd', computerId: 'not-a-computer' }])
+    expect((await deviceService.machinesForUser('u1')).map(m => [m.machineId, m.computerDeviceId])).toEqual([
+      ['mac', computerDeviceId('u1', 'prod', 'a'.repeat(32))], ['cloud', null], ['odd', null],
+    ])
+  })
+})
+
+// A send-only lane (#5597, security recheck) has no device row, so nothing else bounds what it reads: never its owner's whole
+// list. Its list is the machines it may send to, at most 16: a dial host's daemon is up, so its machine is among those seen
+// last. A machine it sends to is read alone, by its id.
+describe('what a send-only lane reads', () => {
+  const row = { userId: 'u1', autonomousEnv: 'prod', authMode: 'remote', billingStatus: 'not_required', sessionKind: 'computer', name: 'Mac' }
+
+  it('reads only as many machines as it asks for, those seen last', async () => {
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac' }])
+    expect((await deviceService.machinesForUser('u1', 'prod', 16)).map(m => m.machineId)).toEqual(['mac'])
+    expect(machineFindMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { lastSeenAt: 'desc' }, take: 16 }))
+  })
+
+  it('reads the one machine a frame is for by its id, its owner and its environment', async () => {
+    machineFindFirst.mockResolvedValue({ ...row, machineId: 'mac' })
+    expect(await deviceService.machineForUser('u1', 'mac', 'prod')).toMatchObject({ machineId: 'mac', name: 'Mac', remote: true })
+    expect(machineFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { machineId: 'mac', userId: 'u1', autonomousEnv: 'prod' } }))
+  })
+
+  // A machine's API key is its data-plane credential: a list read on every lane's connect and list change never loads it.
+  it("never loads a machine's API key", async () => {
+    machineFindMany.mockResolvedValue([{ ...row, machineId: 'mac' }])
+    machineFindFirst.mockResolvedValue({ ...row, machineId: 'mac' })
+    await deviceService.machinesForUser('u1', 'prod', 16)
+    await deviceService.machineForUser('u1', 'mac', 'prod')
+    for (const [{ select }] of [...machineFindMany.mock.calls, ...machineFindFirst.mock.calls]) {
+      expect(select).toEqual(expect.any(Object))
+      expect(select).not.toHaveProperty('apiKey')
+    }
+  })
+
+  it('finds no machine the list would leave out', async () => {
+    machineFindFirst.mockResolvedValueOnce(null)
+    expect(await deviceService.machineForUser('u1', 'theirs', 'prod')).toBeNull()
+    machineFindFirst.mockResolvedValueOnce({ ...row, machineId: 'mac-team', sessionKind: 'team' })
+    expect(await deviceService.machineForUser('u1', 'mac-team', 'prod')).toBeNull()
+    machineFindFirst.mockResolvedValueOnce({ ...row, machineId: 'unpaid', authMode: 'managed', billingStatus: 'pending' })
+    expect(await deviceService.machineForUser('u1', 'unpaid', 'prod')).toBeNull()
   })
 })
 
@@ -249,6 +307,16 @@ describe('resolveOrCreateForComputer', () => {
     expect(row.deviceId).toMatch(/^cmp-[0-9a-f]{24}$/)
   })
 
+  // A revoke deletes the row and marks the computer, which refuses its send-only lane (#5597): pairing again ends that.
+  it('a computer that pairs again is no longer revoked; a reconnect clears nothing', async () => {
+    const row = await resolve()
+    expect(clearDeviceRevoked).toHaveBeenCalledWith(computerDeviceId('u1', 'prod', 'a'.repeat(32)))
+    expect(row.deviceId).toBe(computerDeviceId('u1', 'prod', 'a'.repeat(32)))
+    clearDeviceRevoked.mockClear()
+    await resolve()
+    expect(clearDeviceRevoked).not.toHaveBeenCalled()
+  })
+
   it('refuses a new device past the per-account ceiling with 409, before spending quota', async () => {
     count.mockResolvedValue(20)
     await expect(resolve()).rejects.toMatchObject({ statusCode: 409, code: 'TOO_MANY_DEVICES' })
@@ -291,5 +359,17 @@ describe('resolveOrCreateForComputer', () => {
     update.mockResolvedValue(device())
     await resolve()
     expect(update.mock.calls[0]![0].where).toMatchObject({ userId: 'u1' })
+  })
+})
+
+describe('revoke', () => {
+  // #5597, security recheck: a revoke that cannot mark its computer would leave its send-only lane let in, with the row
+  // that pairing again needs gone. It fails, and keeps the row, so the owner's retry marks it.
+  it('keeps the device and fails when its computer cannot be marked revoked', async () => {
+    findFirst.mockResolvedValue(device())
+    deleteRow.mockResolvedValue({})
+    machineFindMany.mockResolvedValue([])
+    await expect(deviceService.revoke('dev-1', 'u1')).rejects.toThrow("Stream isn't writeable")
+    expect(deleteRow).not.toHaveBeenCalled()
   })
 })

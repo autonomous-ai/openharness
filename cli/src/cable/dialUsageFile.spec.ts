@@ -31,6 +31,7 @@ interface Saved {
   series: number
   connectedBefore: boolean
   usedBefore: boolean
+  attachedBefore: boolean
   days: Record<string, Record<string, unknown>>
 }
 
@@ -78,9 +79,9 @@ afterAll(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true })
 })
 
-// A file this build wrote: a day earlier, with both marks spent.
+// A file this build wrote: a day earlier, with its three marks spent.
 const GOOD = {
-  version: DIAL_USAGE_FILE_VERSION, series: NOW - DAY, connectedBefore: true, usedBefore: true,
+  version: DIAL_USAGE_FILE_VERSION, series: NOW - DAY, connectedBefore: true, usedBefore: true, attachedBefore: true,
   days: { [TODAY]: { dial_open_ok: 2 } },
 }
 const goodWith = (over: Record<string, unknown>) => JSON.stringify({ ...GOOD, ...over })
@@ -99,6 +100,7 @@ const WHOLE: Array<[string, string, string]> = [
   ['shape', 'a series that is a string', goodWith({ series: String(NOW) })],
   ['shape', 'a mark that is a number', goodWith({ connectedBefore: 1 })],
   ['shape', 'no usedBefore', goodWith({ usedBefore: undefined })],
+  ['shape', 'an attachedBefore that is a string', goodWith({ attachedBefore: 'yes' })],
   ['shape', 'no days', goodWith({ days: undefined })],
   ['shape', 'days that are a list', goodWith({ days: [] })],
 ]
@@ -166,24 +168,34 @@ describe("the devices' dial-usage.json", () => {
     usage.add('dial_connected_installation_days')
     expect(usage.firstEver('connected')).toBe(false)
     expect(usage.firstEver('used')).toBe(false)
+    expect(usage.firstEver('attached')).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
     flush()
     expect(existsSync(file)).toBe(false)
     signedIn = true
     expect(usage.firstEver('connected')).toBe(true)
     expect(usage.firstEver('used')).toBe(true)
+    expect(usage.firstEver('attached')).toBe(true)
   })
 
   it('unreached says what firstEver would, and spends nothing', () => {
     let signedIn = false
     const { usage } = open(aFile(), { signedIn: () => signedIn })
     expect(usage.unreached('connected')).toBe(false)
+    expect(usage.unreached('attached')).toBe(false)
     signedIn = true
     expect(usage.unreached('connected')).toBe(true)
     expect(usage.unreached('connected')).toBe(true)
+    expect(usage.unreached('attached')).toBe(true)
+    expect(usage.unreached('attached')).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
     expect(usage.firstEver('connected')).toBe(true)
     expect(usage.unreached('connected')).toBe(false)
+    expect(usage.unreached('used')).toBe(true)
+    expect(usage.unreached('attached')).toBe(true)
+    expect(usage.firstEver('attached')).toBe(true)
+    expect(usage.unreached('attached')).toBe(false)
+    // Each mark is its own: the first plug-in spends no first use.
     expect(usage.unreached('used')).toBe(true)
   })
 
@@ -194,15 +206,19 @@ describe("the devices' dial-usage.json", () => {
     expect(first.usage.firstEver('connected')).toBe(false)
     expect(first.usage.firstEver('used')).toBe(true)
     expect(first.usage.firstEver('used')).toBe(false)
+    expect(first.usage.firstEver('attached')).toBe(true)
+    expect(first.usage.firstEver('attached')).toBe(false)
     first.usage.close()
     const next = open(file)
     expect(next.usage.firstEver('connected')).toBe(false)
     expect(next.usage.firstEver('used')).toBe(false)
+    expect(next.usage.firstEver('attached')).toBe(false)
     // The marks outlive the days they were spent on.
     vi.setSystemTime(NOW + (DIAL_USAGE_DAYS + 5) * DAY)
     const later = open(file)
     expect(later.usage.firstEver('connected')).toBe(false)
     expect(later.usage.firstEver('used')).toBe(false)
+    expect(later.usage.firstEver('attached')).toBe(false)
   })
 
   it('keeps 35 UTC days and the newest under the cap', () => {
@@ -246,7 +262,7 @@ describe("the devices' dial-usage.json", () => {
     first.usage.close()
     const written = saved(file)
     expect(written).toEqual({
-      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: true, usedBefore: false,
+      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: true, usedBefore: false, attachedBefore: false,
       days: { [TODAY]: { dial_connected_installation_days: 1, dial_voice_delivered: 2 } },
     })
 
@@ -272,16 +288,49 @@ describe("the devices' dial-usage.json", () => {
     const before = open(had, { hadDial: () => true })
     expect(before.usage.firstEver('connected')).toBe(false)
     expect(before.usage.firstEver('used')).toBe(false)
+    expect(before.usage.firstEver('attached')).toBe(false)
     before.usage.add('dial_connected_installation_days')
     before.usage.close()
     expect(saved(had)).toEqual({
-      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: true, usedBefore: true,
+      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: true, usedBefore: true, attachedBefore: true,
       days: { [TODAY]: { dial_connected_installation_days: 1 } },
     })
 
     const fresh = open(aFile(), { hadDial: () => false })
     expect(fresh.usage.firstEver('connected')).toBe(true)
     expect(fresh.usage.firstEver('used')).toBe(true)
+    expect(fresh.usage.firstEver('attached')).toBe(true)
+  })
+
+  it('a file from before this release reads attachedBefore as its connectedBefore or hadDial (#5604)', () => {
+    const before = (connectedBefore: boolean, had: boolean) => {
+      const file = aFile()
+      writeFileSync(file, goodWith({ connectedBefore, attachedBefore: undefined }))
+      const hadDial = vi.fn(() => had)
+      return { file, hadDial, ...open(file, { hadDial }) }
+    }
+    // A dial connected before this release: never new, and the file is kept, days and all.
+    const connected = before(true, false)
+    expect(connected.usage.firstEver('attached')).toBe(false)
+    connected.usage.add('dial_voice_delivered')
+    connected.usage.close()
+    expect(connected.hadDial).not.toHaveBeenCalled()
+    expect(connected.logs).toEqual([])
+    expect(saved(connected.file)).toEqual({ ...GOOD, days: { [TODAY]: { dial_open_ok: 2, dial_voice_delivered: 1 } } })
+
+    // A dial set up, its first agent never measured: never new.
+    const setUp = before(false, true)
+    expect(setUp.usage.firstEver('attached')).toBe(false)
+    setUp.usage.add('dial_voice_delivered')
+    setUp.usage.close()
+    expect(saved(setUp.file)).toEqual({
+      ...GOOD, connectedBefore: false, days: { [TODAY]: { dial_open_ok: 2, dial_voice_delivered: 1 } },
+    })
+
+    // Neither: new once, at its first plug-in after the upgrade.
+    const never = before(false, false)
+    expect(never.usage.firstEver('attached')).toBe(true)
+    expect(never.usage.firstEver('attached')).toBe(false)
   })
 
   it.each(WHOLE)('drops another shape whole with one word: %s (%s)', (word, _what, text) => {
@@ -293,7 +342,7 @@ describe("the devices' dial-usage.json", () => {
     usage.close()
     // A new series, its marks from hadDial, its counts from nothing.
     expect(saved(file)).toEqual({
-      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: false, usedBefore: false,
+      version: DIAL_USAGE_FILE_VERSION, series: NOW, connectedBefore: false, usedBefore: false, attachedBefore: false,
       days: { [TODAY]: { dial_open_ok: 1 } },
     })
   })
@@ -342,7 +391,7 @@ describe("the devices' dial-usage.json", () => {
     usage.close()
     expect(logs).toEqual([])
     expect(saved(file)).toStrictEqual({
-      version: DIAL_USAGE_FILE_VERSION, series: NOW - DAY, connectedBefore: true, usedBefore: false,
+      version: DIAL_USAGE_FILE_VERSION, series: NOW - DAY, connectedBefore: true, usedBefore: false, attachedBefore: true,
       days: {
         [TODAY]: { dial_open_ok: 4, dial_voice_delivered: DIAL_USAGE_MAX_COUNT, dial_used_installation_days: 1 },
         [oldest]: { dial_open_ok: 1 },
@@ -491,7 +540,7 @@ describe("the devices' dial-usage.json", () => {
     for (const metric of DIAL_FILE_METRICS) usage.add(metric)
     usage.close()
     const written = saved(file)
-    expect(Object.keys(written)).toEqual(['version', 'series', 'connectedBefore', 'usedBefore', 'days'])
+    expect(Object.keys(written)).toEqual(['version', 'series', 'connectedBefore', 'usedBefore', 'attachedBefore', 'days'])
     for (const counts of Object.values(written.days)) {
       for (const [metric, n] of Object.entries(counts)) {
         expect(DIAL_FILE_METRICS).toContain(metric)

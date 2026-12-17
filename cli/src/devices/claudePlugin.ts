@@ -21,6 +21,9 @@ declare const __CLAUDE_PLUGIN__: string | undefined
 
 export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
+/** The newest Claude Code whose waiting screens were read (docs/engines.md, "Verifying a new Claude Code or Codex
+ *  version"), this exact version, as `engines/waitingScreens/claude.spec.ts` checks. Raised after checking a newer one. */
+export const NEWEST_VERIFIED_CLAUDE = '2.1.351'
 
 /** [timedOut] alone: a call that was not made, as its step's time was up. */
 export type ClaudeAnswer = EngineAnswer
