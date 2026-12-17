@@ -570,7 +570,7 @@ describe('dailyDialReview', () => {
 
   it('states the funnel\'s limit, after the day line (#5604)', () => {
     const { limits } = dailyDialReview([], [], now)
-    expect(limits[limits.findIndex(l => l.startsWith('day is the last complete UTC day')) + 1]).toBe('Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A new dial counts on the day its first agent reached the dial (or an hour after its attach with one running), which can be a later day than its first plug-in. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.')
+    expect(limits[limits.findIndex(l => l.startsWith('day is the last complete UTC day')) + 1]).toBe('Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A new dial counts on the day its dial is first plugged in, and a computer that connected a dial before that release never counts as new. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.')
   })
 
   it('reads every dial and voice name, the team\'s too', () => {
