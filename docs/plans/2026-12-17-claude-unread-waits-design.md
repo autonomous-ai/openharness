@@ -29,7 +29,12 @@ lister a second Claude Code source: the binary's own lines for the waits it rais
 - Codex. #5623 covers it.
 - Any screen #5638 already reads. #5638's other Found items (the AskUserQuestion-quoting case, OSC 8 links, the
   60×20 wraps, the golden re-record, the fake engine's `!elicit`) stay out.
-- Answering or dismissing these waits from the dial. As in #5479 and #5622, the person answers in the terminal.
+- Answering a dialog kind from the dial. As in #5479 and #5622, a screen read as a dialog (the billing notice, as
+  `credits`) is answered in the terminal. A screen read as a question is answerable from the dial, as the permission
+  rows the dial answers today are (Leader01, 2026-12-17, on the final review). Some of those answers act on the
+  machine: teammate setup's `Install it2 now` (a package install), computer use's `Allow for this session`, the cloud
+  launch's `Yes, run hooks for cloud sessions`, auto mode's `Looks good — save it` and `Remove them all` (settings),
+  and the default offer's Yes (the default permission mode).
 
 ## Anti-goals
 
