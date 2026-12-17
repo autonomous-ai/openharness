@@ -63,7 +63,7 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
    * core's view lands: answered before, a sync named its cards' computer '', and the host could hold none of them. Waited
    * for NOTICE_SELF_WAIT_MS at most, then NOT_READY, which the host reads as a failed ask.
    */
-  const whenSelf = <T>(answer: () => T): T | Promise<T | typeof NOT_READY> => {
+  const whenSelf = <T>(answer: () => T | Promise<T>): T | Promise<T | typeof NOT_READY> => {
     if (deps.self()) return answer()
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_SELF_WAIT_MS) })
