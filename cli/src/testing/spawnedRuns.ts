@@ -70,14 +70,15 @@ export function processTree(table: readonly ProcessRow[], roots: Iterable<number
 }
 
 /** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
- *  the read itself failed: ps could not start, ran out of time or was killed. */
+ *  the read itself failed: ps could not start, ran out of time or was killed, or refused it, saying why. */
 function psRead(pids: readonly number[], columns: string): { lines: string[]; failed: boolean } {
   if (pids.length === 0) return { lines: [], failed: false }
-  // It exits 1 once none of them runs: what it printed is read whatever its status. C's dates, so every read prints a
-  // start alike and Date reads it.
+  // It exits 1 once none of them runs, saying nothing: what it printed is read whatever its status. C's dates, so every
+  // read prints a start alike and Date reads it.
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 })
-  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null }
+  const refused = listed.status !== 0 && String(listed.stderr ?? '').trim() !== ''
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null || refused }
 }
 
 const psLines = (pids: readonly number[], columns: string): string[] => psRead(pids, columns).lines
@@ -154,18 +155,23 @@ const described = (pids: readonly number[]): string[] => {
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
 
+/** A zombie's state, or Linux's for one its parent is reaping: X, x on older kernels (lib/processEvidence.ts). macOS's
+ *  first letter is never an X. */
+const ENDED_STATE = /^[ZXx]/
+
 /** Those of [pids] still running: alive by kill -0, then printed by one `ps` read, for the pids kill -0 keeps, with a
- *  state other than a zombie's. A zombie has exited, yet answers kill -0 until its parent reaps it, and in a container
- *  with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs vitest) nobody ever does (#5584). A pid
- *  ps does not print has ended, whatever kill -0 said: it was reaped between the two, and counted as running it failed a
- *  teardown that had already seen it end (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
+ *  state other than a zombie's or a dead one's. A zombie has exited, yet answers kill -0 until its parent reaps it, and in
+ *  a container with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs vitest) nobody ever does
+ *  (#5584). A pid ps does not print, or shows dead, has ended, whatever kill -0 said: it was reaped between the two, and
+ *  counted as running it failed a teardown that had already seen it end (#5629). Only when the read itself failed does a
+ *  pid keep kill -0's answer. */
 export function running(pids: readonly number[]): number[] {
   const live = pids.filter(alive)
   const read = psRead(live, 'pid=,stat=')
   const states = fieldsOf(read.lines)
   return live.filter((pid) => {
     const state = states.get(pid)
-    return state === undefined ? read.failed : !state.startsWith('Z')
+    return state === undefined ? read.failed : !ENDED_STATE.test(state)
   })
 }
 

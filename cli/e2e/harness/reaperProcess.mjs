@@ -105,13 +105,15 @@ function processTree(table, roots) {
 }
 
 /** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
- *  the read itself failed: ps could not start, ran out of time or was killed. It exits 1 once none of them runs, and what
- *  it printed is read whatever its status; C's dates, so each read prints a start alike. */
+ *  the read itself failed: ps could not start, ran out of time or was killed, or refused it, saying why. It exits 1 once
+ *  none of them runs, saying nothing, and what it printed is read whatever its status; C's dates, so each read prints a
+ *  start alike. */
 function psRead(pids, columns) {
   if (!pids.length) return { lines: [], failed: false }
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 5_000 })
-  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null }
+  const refused = listed.status !== 0 && String(listed.stderr ?? '').trim() !== ''
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null || refused }
 }
 
 const psLines = (pids, columns) => psRead(pids, columns).lines
@@ -448,17 +450,18 @@ function panePids(socket) {
   } catch { return [] }
 }
 
-/** Those of [pids] still running: existing by kill -0, then printed by one `ps` read with a state other than a zombie's
- *  (src/testing/spawnedRuns.ts running). A zombie has exited, yet exists until its parent reaps it, and in a container with
- *  no init, whose pid 1 is the npx that runs vitest, nobody does (#5584). A pid ps does not print has ended, whatever
- *  kill -0 said: it was reaped between the two (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
+/** Those of [pids] still running: existing by kill -0, then printed by one `ps` read with a state other than a zombie's or
+ *  a dead one's, X or x as Linux shows one its parent is reaping (src/testing/spawnedRuns.ts running). A zombie has
+ *  exited, yet exists until its parent reaps it, and in a container with no init, whose pid 1 is the npx that runs vitest,
+ *  nobody does (#5584). A pid ps does not print, or shows dead, has ended, whatever kill -0 said: it was reaped between the
+ *  two (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
 function running(pids) {
   const live = pids.filter(exists)
   const read = psRead(live, 'pid=,stat=')
   const states = fieldsOf(read.lines)
   return live.filter((pid) => {
     const state = states.get(pid)
-    return state === undefined ? read.failed : !state.startsWith('Z')
+    return state === undefined ? read.failed : !/^[ZXx]/.test(state)
   })
 }
 
