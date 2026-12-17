@@ -221,7 +221,6 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: { read: 'renderer', captures: sizes('fullscreen-offer', '2.1.351', SHAPES) },
   },
-  // Waits #5622 found in the 2.1.351 binary's strings but does not read; #5640 reads them.
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {
     id: 'teammate-setup',
@@ -235,12 +234,14 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:00091cac'],
     outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('session-goal-proposal')] },
   },
-  // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog.
+  // Each computer-use action's allow or deny. 2.1.243 is the first listed bullet that names its dialog. The binary's
+  // `Claude wants to use these apps` (need:d422aa8f) is not mapped: it sits among the tier text the model is told, not
+  // the dialog's strings, so it stays a baseline source.
   {
     id: 'computer-use-approval',
     since: '2.1.243',
     sources: ['2.1.243:c5b8f8e9', '2.1.335:5d7d227e', '2.1.345:5e954ec7', 'need:66e479fa', 'need:86fc7742'],
-    outcome: { open: '#5640' },
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('computer-use-approval')] },
   },
   // A teammate in a pane of its own, held until its lead allows a sandboxed host.
   {
@@ -254,11 +255,13 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
         'rings as an open question with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
     },
   },
+  // Asked in the local pane at `claude --cloud`'s launch, before the cloud session starts; the hooks question is the one
+  // whose strings sit together in full.
   {
     id: 'cloud-launch-question',
     since: '2.1.351',
     sources: ['need:23ea736e'],
-    outcome: { open: '#5640' },
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5640, captures: [fromSource('cloud-launch-question')] },
   },
   // The setup scan's proposal, ready or with flagged rules: one screen.
   {

@@ -218,8 +218,8 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
     })
 
   // The questions #5640 reads (2.1.351) below the screen's last rule: the teammate setup, auto mode's setup review and its
-  // default offer, each by its rows over its footer, the screen's last line; and the session goal proposal, titled by its
-  // own title over its row. Each is quoted here whole, with the rule over it, in each place that is not the live screen.
+  // default offer, computer use's approval and the cloud launch question, each by its rows over its footer, the screen's
+  // last line; and the session goal proposal, titled by its own title over its row. Each is quoted here whole, with the rule over it, in each place that is not the live screen.
   const SETUP = [RULE, '  Set up iTerm2 split panes', '', '  To use native iTerm2 split panes for teammates, you need the it2 CLI tool.',
     '', '  ❯ Install it2 now   Uses pip to install the it2 CLI tool', '    Use tmux instead  Opens teammate panes in tmux',
     "    Cancel            Don't open teammates for now", '', '  ↑/↓ to navigate · enter to select · esc to cancel']
@@ -235,8 +235,17 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
   const OFFER = [RULE, '  Make auto mode your default permission mode?', '',
     '  Auto mode lets Claude handle permission prompts automatically.', '', '  ❯ Yes, set auto mode as my default permission mode',
     '    No, keep manual mode', '', '  enter to confirm · esc to decline']
+  // Computer use's approval and the cloud session's launch question (#5640, from source): unnumbered rows over
+  // `enter to confirm · esc to cancel`.
+  const COMPUTER = [RULE, '  Claude wants these permissions', '', '  Safari', '', '  Also requested:', '    Read your clipboard', '',
+    '  This approval lasts up to 24 hours.', '', '  ❯ Allow for this session', '    Deny, and tell Claude what to do differently', '',
+    '  enter to confirm · esc to cancel']
+  const CLOUD = [RULE, "  Run this machine's hooks for cloud sessions?", '', '  Hooks from this machine:', '    ./notify.sh', '',
+    '  Not now: no hooks run until you say yes.', '', '  ❯ Yes, run hooks for cloud sessions',
+    "    No, don't run hooks for cloud sessions", '    Not now', '', '  enter to confirm · esc to cancel']
   const QUESTIONS = Object.entries({ 'teammate setup': SETUP, 'session goal proposal': GOAL, 'auto mode setup review': REVIEW,
-    'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER })
+    'auto mode setup review of flagged rules': FLAGGED, 'auto mode default offer': OFFER, 'computer use approval': COMPUTER,
+    'cloud launch question': CLOUD })
   const nothingAsked = (capture: string) => {
     readsNothing(capture)
     expect(screen.inspect(capture).question).toBeNull()

@@ -528,23 +528,133 @@ describe('the offer to make auto mode the default', () => {
 
   // Drawn at the launch, before any turn: the watch an attach opens reads it and rings it once, its title and rows offered.
   it('rings once from the watch an attach opens', async () => {
-    vi.useFakeTimers()
-    try {
-      const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
-      const onQuestion = vi.fn()
-      const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => own('auto-mode-default-offer-2.1.351-100x30.txt'),
-        hasDevice: () => true, onQuestion, readPane: (_session, capture) => {
-          const reading = screen.inspect(capture)
-          return { question: reading.question, dialog: reading.dialog }
-        } })
-      watcher.linger('s1', 'attach')
-      await vi.advanceTimersByTimeAsync(10_000)
-      expect(onQuestion).toHaveBeenCalledOnce()
-      expect(onQuestion.mock.calls[0][2]).toEqual([expect.objectContaining({ q: TITLE, options: [YES, 'No, keep current mode'], multi: false })])
-      watcher.stopAll()
-    } finally {
-      vi.useRealTimers()
-    }
+    expect(await ringsOnAttach(own('auto-mode-default-offer-2.1.351-100x30.txt')))
+      .toEqual([[expect.objectContaining({ q: TITLE, options: [YES, 'No, keep current mode'], multi: false })]])
+  })
+})
+
+/** What the watch an attach opens rings for [capture], drawn at the launch before any turn: each announcement's questions. */
+const ringsOnAttach = async (capture: string) => {
+  vi.useFakeTimers()
+  try {
+    const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+    const onQuestion = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => capture,
+      hasDevice: () => true, onQuestion, readPane: (_session, pane) => {
+        const reading = screen.inspect(pane)
+        return { question: reading.question, dialog: reading.dialog }
+      } })
+    watcher.linger('s1', 'attach')
+    await vi.advanceTimersByTimeAsync(10_000)
+    watcher.stopAll()
+    return onQuestion.mock.calls.map(call => call[2])
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+/** [capture] with every line down to its title, [title], gone, as a body taller than the pane pushes it out. */
+const titleOut = (capture: string, title: string) => {
+  const lines = capture.split('\n')
+  const below = lines.slice(lines.findLastIndex(line => stripVTControlCharacters(line).trim() === title) + 1).join('\n')
+  expect(stripVTControlCharacters(below)).not.toContain(title)
+  return below
+}
+
+/**
+ * Claude Code 2.1.351's approval for a computer-use action (#5640), from source (computer-use-approval-2.1.351-from-source
+ * .txt, __fixtures__/README.md): the `request_access` tool call's permission, drawn in the pane during the turn. Its
+ * rows are Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there;
+ * its body names the person's apps and the grants asked for, never read. The question is the dialog's own title, fixed,
+ * so a request for more apps than the pane holds still rings. Before, the `❯` row read as a draft, every message was held
+ * as a hidden prompt and nothing rang. Its neighbour `Take over the screen?` may wait behind the same line; no fixture
+ * shows it, and nothing reads it.
+ */
+describe('computer use\'s approval', () => {
+  const NAME = 'computer-use-approval-2.1.351-from-source.txt'
+  const TITLE = 'Claude wants these permissions'
+  const ROWS = walked('Allow for this session', 'Deny, and tell Claude what to do differently')
+
+  it('reads the from-source approval as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its apps or grants into the reading', () => {
+    const capture = own(NAME).replace('<app>', 'Safari').replace('<app>', 'Xcode')
+    expect(stripVTControlCharacters(capture)).toContain('Xcode')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/Safari|Xcode|clipboard|Also requested|24 hours/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  // Allow is Enter on the first row, where the dialog opens its cursor; Deny is Down, then Enter, never a bare Enter.
+  it.each([[0, ['Enter']], [1, ['Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+  })
+
+  it('reads no question with the cursor on Deny', () => {
+    const moved = cursorOn(own(NAME), 'Allow for this session', 'Deny, and tell Claude what to do differently')
+    expect(stripVTControlCharacters(moved)).toContain('  ❯ Deny, and tell Claude what to do differently')
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's question before a cloud session starts (#5640), from source (cloud-launch-question-2.1.351-from
+ * -source.txt, __fixtures__/README.md): `claude --cloud` asks it in the local pane, and the cloud session waits for its
+ * answer. The fixture is the hooks question, whose body lists the person's hook commands, never read. Its rows are
+ * Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there; the
+ * question is its own title, fixed. The other launch questions (the MCP servers, plugins, settings, a folder) share its
+ * shape with rows of their own: no fixture shows them, and nothing reads them.
+ */
+describe('the cloud session\'s launch question', () => {
+  const NAME = 'cloud-launch-question-2.1.351-from-source.txt'
+  const TITLE = 'Run this machine\'s hooks for cloud sessions?'
+  const ROWS = walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')
+
+  it('reads the from-source question as an open question, its rows walked to, that holds every message', () => {
+    expect(asking(own(NAME))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads it with its title out of the pane as the same question', () => {
+    expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+  })
+
+  it('reads none of its body or the person\'s hooks into the reading', () => {
+    const capture = own(NAME).replace('<hook>', './scripts/notify-team.sh')
+    expect(stripVTControlCharacters(capture)).toContain('notify-team')
+    expect(JSON.stringify(screen.inspect(capture))).not.toMatch(/notify-team|Hooks from|Hooks in your|until you say yes/)
+  })
+
+  it('reads it as a reading the worker\'s protocol carries to the core', () => {
+    expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
+  })
+
+  it.each([[0, ['Enter']], [1, ['Down', 'Enter']], [2, ['Down', 'Down', 'Enter']]] as const)(
+    'answers row %i through the protocol with %j', async (index, keys) => {
+      const view = screen.inspect(own(NAME)).question
+      expect(view?.kind).toBe('question')
+      expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+    })
+
+  it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads no question with the cursor on %s', (label) => {
+    const moved = cursorOn(own(NAME), 'Yes, run hooks for cloud sessions', label)
+    expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
+    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+  })
+
+  // Asked at the launch, before the cloud session's first turn: the watch an attach opens rings it once.
+  it('rings once from the watch an attach opens', async () => {
+    expect(await ringsOnAttach(own(NAME)))
+      .toEqual([[expect.objectContaining({ q: TITLE, options: ROWS.map(row => row.label), multi: false })]])
   })
 })
 
