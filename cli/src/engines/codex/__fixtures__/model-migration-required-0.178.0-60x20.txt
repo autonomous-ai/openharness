@@ -1,0 +1,20 @@
+[48;2;51;51;51m                                                            
+  GPT-5.4 is no longer available                            
+                                                            
+  Codex now uses GPT-6 Sol in place of GPT-5.4. Switch to   
+  GPT-6 Sol to continue.                                    
+  [1m[38;2;245;245;245menter/esc[0;2m[48;2;51;51;51m continue · [0;1m[38;2;245;245;245m[48;2;51;51;51m⌃c[0;2m[48;2;51;51;51m quit[0m[48;2;51;51;51m                              
+                                                            
+[49m 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 

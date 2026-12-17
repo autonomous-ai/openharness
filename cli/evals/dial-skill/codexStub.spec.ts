@@ -87,6 +87,16 @@ describe('the stub answers as the Responses API', () => {
     expect(await item(ask(stub))).toMatchObject({ type: 'message', content: [{ text: 'done.' }] })
   })
 
+  it("sends the headers it is told with each answer of the model's, and none it is not told", async () => {
+    const headers = { 'x-codex-primary-used-percent': '95' }
+    const told = await ask(await stubOf({ headers }))
+    expect(told.headers.get('x-codex-primary-used-percent')).toBe('95')
+    expect(told.headers.get('content-type')).toBe('text/event-stream')
+    const status = await ask(await stubOf({ headers, script: [{ status: 429, body: {} }] }))
+    expect(status.headers.get('x-codex-primary-used-percent')).toBe('95')
+    expect((await ask(await stubOf())).headers.has('x-codex-primary-used-percent')).toBe(false)
+  })
+
   it('a script that is a function gets the request and its number', async () => {
     const stub = await stubOf({ script: (body, n) => ({ text: `${n} ${String(body.model)}` }) })
     expect(await item(ask(stub))).toMatchObject({ content: [{ text: '1 asked' }] })
@@ -216,6 +226,13 @@ describe('the stub as a server answers what Codex asks by itself', () => {
     expect(models).toHaveLength(1)
     // It finds a model by the start of its name, and one that is listed puts the whole built-in list out.
     expect(models.filter((m) => 'gpt-6.2-sol'.startsWith(m.slug) || m.visibility === 'list')).toEqual([])
+  })
+
+  it('answers the models it is told', async () => {
+    const models = [{ slug: 'gpt-6-luna', visibility: 'list' }]
+    const answer = await get(await server({ models }), '/v1/models')
+    expect(await answer.json()).toEqual({ models })
+    expect(String(answer.headers.get('etag'))).toMatch(/^"\w+"$/)
   })
 
   it("the accounts: the login's own, and the origin is this stub's", async () => {

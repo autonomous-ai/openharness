@@ -263,8 +263,8 @@ describe('the teammate setup in the lead\'s pane', () => {
 /**
  * A teammate held until its lead allows a host outside the sandbox (#5640): not a wait in the teammate's pane. Real
  * captures of both panes at one moment (__fixtures__/README.md). The teammate's box sits over its ready composer while
- * its turn goes on; the approval is the lead's, whose pane reads as an open question with the screen's own title and
- * rows, and rings.
+ * its turn goes on; the approval is the lead's, whose pane reads as an approval with the screen's own title and rows,
+ * declined by `No, and tell Claude what to do differently` (#5623), and rings.
  */
 describe('a teammate\'s network host', () => {
   it('reads every network host capture here', () => {
@@ -278,13 +278,40 @@ describe('a teammate\'s network host', () => {
       .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
   })
 
-  it('reads the lead\'s pane as an open question that holds every message', () => {
+  it('reads the lead\'s pane as an approval that holds every message', () => {
     const read = screen.inspect(own('teammate-network-host-lead-2.1.351-100x30.txt'))
     const view = read.question?.kind === 'question' ? read.question : null
     expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
       rows: view?.rows.map(row => row.label) })
-      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'Do you want to allow this connection?',
+      .toEqual({ dialog: null, messageHold: 'permission_open', teamHold: 'team_waiting_user', question: 'Do you want to allow this connection?',
         rows: ['Yes', 'Yes, and don\'t ask again for example.invalid', 'No, and tell Claude what to do differently'] })
+  })
+
+  // One request, one ring (#5623): the daemon's watch reads each pane on its own, both turns open, and only the lead's
+  // pane asks, once, as an approval. Read as a question too, the teammate's pane would ring the person a second time.
+  it('rings once for both panes, from the lead\'s, as an approval', async () => {
+    vi.useFakeTimers()
+    try {
+      const panes: Record<string, string> = { teammate: own('teammate-network-host-2.1.351-100x30.txt'),
+        lead: own('teammate-network-host-lead-2.1.351-100x30.txt') }
+      const session = (id: string) =>
+        ({ agentId: id, sessionId: id, engine: 'claude', active: true }) as RegisteredSession
+      const onQuestion = vi.fn()
+      const onDialog = vi.fn()
+      const watcher = new QuestionWatcher({ getSession: session, capture: async target => panes[target] ?? null,
+        hasDevice: () => true, onQuestion, onDialog, readPane: (_session, pane) => {
+          const reading = screen.inspect(pane)
+          return { question: reading.question, dialog: reading.dialog }
+        } })
+      for (const id of Object.keys(panes)) watcher.start(id)
+      await vi.advanceTimersByTimeAsync(10_000)
+      watcher.stopAll()
+      expect({ dialogs: onDialog.mock.calls.length, rings: onQuestion.mock.calls.map(([id, , [asked], detail]) =>
+        [id, asked.q, detail?.permission]) })
+        .toEqual({ dialogs: 0, rings: [['lead', 'Do you want to allow this connection?', true]] })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

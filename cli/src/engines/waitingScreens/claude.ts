@@ -260,7 +260,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       notAWait:
         'the teammate\'s composer stays ready under its `Waiting for team lead approval` box, its turn going on ' +
         '(teammate-network-host-2.1.351-100x30.txt); the approval is answered in the lead\'s pane, which already ' +
-        'rings as an open question with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
+        'rings as an approval with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
     },
   },
   // Asked in the local pane at `claude --cloud`'s launch, before the cloud session starts; the hooks question is the one

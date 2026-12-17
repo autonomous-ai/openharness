@@ -20,6 +20,10 @@ export const DIALOG_LINES: KnownLines<PersonDialog> = {
   credits: 'Use usage credits?',
   auto_mode: 'Stay in auto mode?',
   renderer: 'Try fullscreen?',
+  // Codex's own screens that wait on the person (#5623).
+  daemon: "Fix Codex's server?",
+  sandbox: 'Set up the sandbox?',
+  verify: "Verify it's you?",
 }
 
 /** [kind]'s fixed line. */

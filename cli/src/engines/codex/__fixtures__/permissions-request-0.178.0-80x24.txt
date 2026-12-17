@@ -1,0 +1,45 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                      
+                                                                                
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                      
+                                                                                
+[39m[49m  [38;2;246;226;183mGPT-6.3-Astra default[38;2;156;156;156m · [38;2;171;223;167m<tmp>…
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+
+
+[39m  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+
+[0m  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+[1;2m[38;2;245;245;245m[48;2;60;60;60m› [0m[38;2;245;245;245m[48;2;60;60;60mFetch the release notes.
+
+[39m[49m 
+[48;2;51;51;51m                                                                                
+  [1mWould you like to grant these permissions?[0m[48;2;51;51;51m                                    
+                                                                                
+  Environment: [1mlocal[0m[48;2;51;51;51m                                                            
+                                                                                
+  Reason: [3mFetch the release notes[0m[48;2;51;51;51m                                               
+                                                                                
+  Permission rule: [38;2;99;168;248mnetwork[39m                                                      
+                                                                                
+                                                                                
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, grant these permissions for this turn ([38;2;59;59;59my[38;2;0;0;46m)                             
+[0m[48;2;51;51;51m  2. Yes, grant for this turn with strict auto review ([1m[38;2;245;245;245mr[0m[48;2;51;51;51m)                       
+  3. Yes, grant these permissions for this session ([1m[38;2;245;245;245ma[0m[48;2;51;51;51m)                          
+  4. No, continue without permissions ([1m[38;2;245;245;245md[0m[48;2;51;51;51m)                                       
+                                                                                
+[49m  [2mPress [0;1m[38;2;245;245;245menter[0;2m to confirm or [0;1m[38;2;245;245;245mesc[0;2m to cancel                                       

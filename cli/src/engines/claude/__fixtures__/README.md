@@ -37,7 +37,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
 | Auto-mode blocked action | **not a wait** | — | none |
 | Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there | — | `teammate-setup-2.1.351-*` |
-| A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a question | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
+| A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a permission | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
 | Session goal proposal (`Claude proposes a goal`, `Claude proposes replacing the goal`) | question, its text the screen's title as its row names it, also with the title out of the pane, never a line of its body | — | `session-goal-proposal-2.1.351-from-source.txt`; the replace form has none |
 | Auto mode setup review (`Review proposed auto-mode setup`, then `Review rules that skip checks`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there; its text the step's own title, also with the title out of the pane, never a line of its body | — | `auto-mode-setup-review-2.1.351-*`, `auto-mode-setup-review-flagged-2.1.351-*` |
 | Auto mode default offer (`Make auto mode your default permission mode?`) | question, walked to as the setup review is; its No row offered as `No, keep current mode` | — | `auto-mode-default-offer-2.1.351-*`, `auto-mode-default-offer-paste-2.1.351-100x30.txt` |
@@ -60,11 +60,12 @@ has stopped, over a ready prompt, the same notice as the sandbox host's; the sto
 **Not a wait.** A teammate's network host: a teammate in a pane of its own asks to reach a host outside the sandbox.
 Its pane draws `Waiting for team lead approval` over its ready composer, and its turn goes on
 (`teammate-network-host-2.1.351-100x30.txt`). The approval is the lead's: the lead's pane draws `Network request outside
-of sandbox · from the worker agent` and reads as an open question, `Do you want to allow this connection?` with its own
-rows, so it rings (`teammate-network-host-lead-2.1.351-100x30.txt`). Noted, not items: the lead's prompt reads as a
-question, not a permission; its row 2 carries the host (`Yes, and don't ask again for example.invalid`); the lead's pane
-reads `draft: true` with the dialog drawn (not looked into); the teammate's pane reads `idle: true` while its `Running…`
-is drawn; and after the teammate's command gave up, both panes kept the request drawn.
+of sandbox · from the worker agent` and reads as an approval, `Do you want to allow this connection?` with its own
+rows, declined by `No, and tell Claude what to do differently` (#5623), so it rings
+(`teammate-network-host-lead-2.1.351-100x30.txt`). Noted, not items: its row 2 carries the host (`Yes, and don't ask
+again for example.invalid`); the lead's pane reads `draft: true` with the dialog drawn (not looked into); the
+teammate's pane reads `idle: true` while its `Running…` is drawn; and after the teammate's command gave up, both panes
+kept the request drawn.
 
 **Teammate setup.** Drawn in the lead's pane when it opens a teammate in iTerm2 without the `it2` CLI, the Agent call
 waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
