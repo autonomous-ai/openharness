@@ -19,7 +19,8 @@ import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 
 const WRITE_ATTEMPTS = 5
-// A seed of the fullest desk (24 tabs of 64 panes) is ~1.43 MB, over Fastify's default 1 MiB.
+// A seed of the fullest desk the schema takes (24 tabs of 128 panes, the longest ids) is ~2.0 MB, over Fastify's
+// default 1 MiB; a realistic one is ~0.95 MB (desk.test.ts measures both).
 const OPS_BODY_LIMIT = 2 * 1024 * 1024
 
 // Once a request, from the attempt that answered it: counts only, never whose desk, tab or pane.

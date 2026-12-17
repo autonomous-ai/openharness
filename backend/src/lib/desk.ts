@@ -10,14 +10,18 @@
 import { z } from 'zod'
 
 export const DESK_MAX_TABS = 24      // the window's own ceiling (localWsServer.ts, appSwarmsFrom)
-export const DESK_MAX_PANES = 20     // the apps' own desk cap (`deskMaxPanes`, Desktop and mobile): pane.add, layout entries
 /**
- * The apps' own ceiling (`AppNotifier.maxPanes`, Desktop and mobile). Read leniently, write strictly: a stored or seeded
- * tab of up to this many panes is kept whole, and only pane.add is held to DESK_MAX_PANES, so a rollback, or a lower cap
- * later, never loses a tab or a pane for the count alone. A stored tab this backend cannot parse (more panes than this,
- * a pane or a field it does not know) is still dropped whole (parseTabs).
+ * The apps' one cap (`deskMaxPanes`, Desktop and phone), one number for reads and writes: pane.add, a stored or seeded
+ * tab, a preset's key and an arrangement's tiles in the schema. A stored tab of more is a shape no app writes and is
+ * dropped whole, as any shape this backend cannot parse (parseTabs).
  */
-export const DESK_READ_MAX_PANES = 64
+export const DESK_MAX_PANES = 128
+/**
+ * The most tiles an arrangement (`sizes`) the desk keeps may have. Past 20 tiles a tab is Main left or List and is never
+ * sized by hand (Desktop `deskMaxArrangedTiles`); and 16 arrangements of 128 tiles a tab would put a full seed over the
+ * 2 MiB body bound (routes/desk.ts).
+ */
+export const DESK_MAX_ARRANGED_TILES = 20
 export const DESK_NAME_MAX = 80
 
 const id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)
@@ -26,14 +30,14 @@ const agentId = z.string().min(1).max(160)
 const name = z.string().trim().min(1).max(DESK_NAME_MAX)
 
 export const deskPaneSchema = z.object({ machineId, agentId }).strict()
-// A preset's key is the pane count it is for, 2 to the apps' ceiling, written as JSON writes a number ('10', never '010').
-const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_READ_MAX_PANES)
+// A preset's key is the pane count it is for, 2 to the apps' cap, written as JSON writes a number ('10', never '010').
+const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_MAX_PANES)
 /**
  * How the tab's tiles are laid out — the same on every computer since 2026-09-22 (owner: "máy kia không
  * có layout"). `presets` is pane-count → the named shape chosen; `sizes` is the window's arrangement
  * keys → tiles as fractions of the canvas (`[left, top, right, bottom]`, 0..1), which is why they travel:
  * a window of any size draws them. Focus, zoom and pins stay each window's own.
- * Its shape takes any tab an app can hold; what the desk keeps of it is held to the cap (layoutKept).
+ * Its shape takes any tab an app can hold; what the desk keeps of it is held to DESK_MAX_ARRANGED_TILES (layoutKept).
  */
 const tile = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)])
 /** A window keeps 64 arrangements of its own (Desktop, `savePaneSizes`); the desk keeps 16 of them (layoutKept). */
@@ -42,7 +46,7 @@ const DESK_LAYOUT_SIZES_MAX = 64
 const atMostSizes = z.unknown().refine((v) => typeof v !== 'object' || v === null || Object.keys(v).length <= DESK_LAYOUT_SIZES_MAX)
 export const deskLayoutSchema = z.object({
   presets: z.record(presetKey, z.string().min(1).max(32)).optional(),
-  sizes: atMostSizes.pipe(z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_READ_MAX_PANES))).optional(),
+  sizes: atMostSizes.pipe(z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_MAX_PANES))).optional(),
   // The terminal client's (hn) exact arrangement, as tmux writes a layout (`acfd,120x31,0,0{…}`):
   // other terminals lay the tab out so; the desktop and phone keep to presets and sizes.
   tmux: z.string().min(1).max(4096).optional(),
@@ -52,7 +56,7 @@ export const deskTabSchema = z.object({
   id,
   name,
   nameIsCustom: z.boolean().optional(),
-  panes: z.array(deskPaneSchema).max(DESK_READ_MAX_PANES),
+  panes: z.array(deskPaneSchema).max(DESK_MAX_PANES),
   layout: deskLayoutSchema.optional(),
 }).strict()
 // A tab as stored: a layout that does not parse (a key of a later backend's) is dropped, never the tab and its panes.
@@ -85,7 +89,7 @@ export const deskOpsBodySchema = z.object({
 
 /**
  * `tabs` as stored (Json), validated tab by tab and kept as tabKept keeps them: every read path (this route,
- * agentMessages) serves a tab of up to DESK_READ_MAX_PANES whole. A tab that does not parse is dropped rather than served.
+ * agentMessages) serves a tab of up to DESK_MAX_PANES whole. A tab that does not parse is dropped rather than served.
  */
 export function parseTabs(raw: unknown): DeskTab[] {
   if (!Array.isArray(raw)) return []
@@ -104,21 +108,19 @@ export function parseTabs(raw: unknown): DeskTab[] {
 /** At most 16 arrangements per tab — a window keeps 64 of its own, but the desk carries what matters. */
 const DESK_MAX_SIZES = 16
 /**
- * What the desk keeps of a layout: its entries for up to DESK_MAX_PANES panes, then the last 16 arrangements. An entry
- * over the cap (a preset for more panes, an arrangement of more tiles: harnesses beside viewers) is dropped, never
- * refused: a 400 would hold every later desk write of that window behind its batch.
+ * What the desk keeps of a layout: every preset (the schema holds their keys to DESK_MAX_PANES), its arrangements of up
+ * to DESK_MAX_ARRANGED_TILES tiles, then the last 16 of those. An arrangement of more tiles is dropped, never refused:
+ * a 400 would hold every later desk write of that window behind its batch.
  */
 function layoutKept(layout: DeskLayout, dropped?: DeskDropped): DeskLayout {
   const out: DeskLayout = {}
-  const allPresets = Object.entries(layout.presets ?? {})
-  const presets = allPresets.filter(([count]) => Number(count) <= DESK_MAX_PANES)
-  if (presets.length) out.presets = Object.fromEntries(presets)
+  if (layout.presets && Object.keys(layout.presets).length) out.presets = layout.presets
   if (layout.tmux) out.tmux = layout.tmux
   const allSizes = Object.entries(layout.sizes ?? {})
-  const underCap = allSizes.filter(([, tiles]) => tiles.length <= DESK_MAX_PANES)
-  const sizes = underCap.slice(-DESK_MAX_SIZES)
+  const arranged = allSizes.filter(([, tiles]) => tiles.length <= DESK_MAX_ARRANGED_TILES)
+  const sizes = arranged.slice(-DESK_MAX_SIZES)
   if (sizes.length) out.sizes = Object.fromEntries(sizes)
-  if (dropped) dropped.layoutEntries += allPresets.length - presets.length + allSizes.length - underCap.length
+  if (dropped) dropped.layoutEntries += allSizes.length - arranged.length
   return out
 }
 
@@ -136,7 +138,7 @@ function tabKept({ layout, ...tab }: DeskTab, dropped?: DeskDropped): DeskTab {
 }
 
 /**
- * What a batch of writes dropped over the cap — a pane.add on a full tab, a layout entry for more panes — for the one
+ * What a batch of writes dropped over the cap — a pane.add on a full tab, an arrangement of more tiles — for the one
  * log line its route writes (routes/desk.ts). Reads are not counted: what they drop was written by another backend.
  */
 export interface DeskDropped { panes: number; layoutEntries: number }
