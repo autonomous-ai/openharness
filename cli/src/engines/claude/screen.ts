@@ -32,10 +32,6 @@ export function questionPane(capture: string): PaneView {
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
 interface WalkedChoice {
-  /** Words of its own, looked for in the capture first, as the reader runs at every look: its second row, drawn in one
-   *  run while the cursor is on the first, the only time it is read, or one word, which a theme colouring word by word
-   *  keeps whole (`Deny,`, `cloud`). */
-  gate: string
   /** Its own title, fixed: a screen taller than its pane has its title out of it. */
   title: string
   rows: ReadonlyArray<{ label: string; drawn: RegExp }>
@@ -50,30 +46,30 @@ const walkedRow = (label: string, drawn = label.replace(/[.*+?^${}()|[\]\\]/g, '
 const WALKED_CHOICES: readonly WalkedChoice[] = [
   // The iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI
   // (teammate-setup-2.1.351-*), each row over a description of its own.
-  { gate: 'Use tmux instead', title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
+  { title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
     rows: [walkedRow('Install it2 now'), walkedRow('Use tmux instead'), walkedRow('Cancel')] },
   // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved or not.
-  { gate: 'Discard and exit', title: 'Review proposed auto-mode setup', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+  { title: 'Review proposed auto-mode setup', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [walkedRow('Looks good — save it'), walkedRow('Discard and exit')] },
   // Its second step, when the proposal removes allow rules (auto-mode-setup-review-flagged-2.1.351-*). `Pick which to
   // remove` opens a pick of the rules no capture shows, which nothing reads.
-  { gate: 'Pick which to remove', title: 'Review rules that skip checks', footer: /^\s*enter to confirm · esc to skip\s*$/,
+  { title: 'Review rules that skip checks', footer: /^\s*enter to confirm · esc to skip\s*$/,
     rows: [walkedRow('Remove them all'), walkedRow('Pick which to remove'), walkedRow('Leave them')] },
   // The offer to make auto mode the default, at the launch (auto-mode-default-offer-*2.1.351-*); once a paste is dropped
   // its footer starts `Not answered yet`. Its No row names the current mode, one of Claude Code's own: read by its start
   // and offered without it.
-  { gate: 'No, keep ', title: 'Make auto mode your default permission mode?',
+  { title: 'Make auto mode your default permission mode?',
     footer: /^\s*(?:enter to confirm|Not answered yet · ↑\/↓ to choose) · esc to decline\s*$/,
     rows: [walkedRow('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
   // Computer use's approval of a `request_access` call, drawn in the pane during the turn (computer-use-approval-2.1.351-
   // from-source.txt): the title (88131673) and Deny (88131239) from the dialog's own strings, Allow (87903589) a shared
   // string, assumed. Its body names the person's apps, never read.
-  { gate: 'Deny,', title: 'Claude wants these permissions', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+  { title: 'Claude wants these permissions', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [walkedRow('Allow for this session'), walkedRow('Deny, and tell Claude what to do differently')] },
   // The hooks question `claude --cloud` asks in the local pane before its cloud session starts (cloud-launch-question-
   // 2.1.351-from-source.txt): the title (88307876) and rows (88308527, 88307785; `Not now` shared). Its body lists the
   // person's hook commands, never read. The other launch questions share its shape with rows of their own: none is read.
-  { gate: 'cloud', title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
+  { title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [walkedRow('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
 ]
 
@@ -93,14 +89,29 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
  * and whole: so its words in a draft, the scrollback or over Windows' `>` box are no question.
  */
 function walkedChoice(capture: string): FoundDialog | null {
+  // The gate, as the reader runs at every look: the capture's last line, the only one stripped of its colour, against
+  // each screen's footer, which walkedRows requires there too. So the gate never misses a screen the reader would read,
+  // and needs no word of a row, which a theme colouring word by word splits (#5640).
+  const last = lastLine(capture)
   let lines: string[] | undefined
   for (const choice of WALKED_CHOICES) {
-    if (!capture.includes(choice.gate)) continue
+    if (!choice.footer.test(last)) continue
     lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
     const found = walkedRows(lines, choice)
     if (found) return found
   }
   return null
+}
+
+/** The capture's last line with any text, stripped of its colour, read back from the end: the screen's footer, if any. */
+function lastLine(capture: string): string {
+  for (let end = capture.length; end > 0;) {
+    const start = capture.lastIndexOf('\n', end - 1) + 1
+    const line = stripAnsi(capture.slice(start, end)).replace(/\u00a0/g, ' ')
+    if (line.trim()) return line
+    end = start - 1
+  }
+  return ''
 }
 
 function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
