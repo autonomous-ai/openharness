@@ -4,7 +4,7 @@ import type { TurnState } from '../../lib/normalize.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createSessionNormalizers } from '../transcripts/normalizers.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
-import { createTurnHooks, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, type TurnHookDeps } from './turnHooks.js'
+import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, type TurnHookDeps } from './turnHooks.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { live as codexLive } from '../../engines/codex/live.js'
 import type { HookTurnContext } from '../../engines/facets/hooks.js'
@@ -557,16 +557,22 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(run.deps.announceTurnAborted).not.toHaveBeenCalled()
   })
 
-  // Its hooks run, but a Stop can still be lost: R6 ends that turn as it ends every later one.
-  stopRule('a first turn whose Stop never comes: its end goes on at the first beat 2 minutes after it was read', () => {
+  // An engine that sends no Stop (its hooks half installed, or a release without one) ends its turns from the transcript
+  // as before (e2e/hookStatus.e2e.ts): with only its prompt hooks heard, an end waits FIRST_STOP_MS for its Stop, not the
+  // 2 minutes (R6) of a session whose Stops come, and so does each later turn's.
+  stopRule('turns whose Stop never comes, only prompt hooks heard: each end goes on at the first beat FIRST_STOP_MS after it was read', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const run = firstTurn()
-    vi.advanceTimersByTime(HOOK_SILENCE_MS - 1); run.hooks.beat('s1')
+    vi.advanceTimersByTime(FIRST_STOP_MS - 1); run.hooks.beat('s1')
     expect(run.hooks.held('s1')).toBe(true)
     vi.advanceTimersByTime(1); run.hooks.beat('s1')
     expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', END]])
     expect(run.hooks.held('s1')).toBe(false)
-    expect(log.mock.calls.map(call => String(call[0]))).toEqual(['[turn] s1 ended by its transcript · no Stop in 2 min'])
+    run.hooks.onPromptHook('s1', 3_000)
+    run.hooks.transcript('s1', [...START, ...END], { turn: turnOf('t2', 3_100) })
+    vi.advanceTimersByTime(FIRST_STOP_MS); run.hooks.beat('s1')
+    expect(vi.mocked(run.deps.emit).mock.calls.slice(2)).toEqual([['s1', START], ['s1', END]])
+    expect(log.mock.calls.map(call => String(call[0]))).toEqual(Array(2).fill('[turn] s1 ended by its transcript · no Stop in 5 s'))
   })
 
   stopRule('a normal turn: its end is read and held, the turn reads open, and its Stop delivers it once', async () => {
