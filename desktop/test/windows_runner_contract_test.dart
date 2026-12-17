@@ -217,7 +217,7 @@ void main() {
       }
       final window = runner('flutter_window.cpp');
       expect(window, contains('std::make_unique<HarnessSessionLock>('));
-      expect(window, contains('session_lock->HandleMessage(message, wparam)'));
+      expect(window, contains('session_lock_->HandleMessage(message, wparam)'));
     },
   );
 }

@@ -1,26 +1,265 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../core/session_lock.dart';
+import '../core/sleep_aware.dart';
+import '../logging/app_log.dart';
+import '../state/dial_status.dart';
+import '../ws/daemon_pipe_record.dart';
+import '../ws/local_daemon_transport.dart';
+import '../ws/trusted_pipe.dart';
 import '../ws/windows_pipe.dart';
 
-/// How long one post may take.
+/// How long one post may take: the bound the CLI's own clients give the
+/// devices (`tellDevices`, CLI `devices/listenerClient.ts`), and the listener's
+/// own deadline. Counted in awake time: a lid closed at the lock does not spend
+/// it.
 const devicesLockBound = Duration(seconds: 2);
 
-/// Tells this computer's devices that it locked or unlocked.
+/// In the daemon's data folder: the devices' socket, and on Windows their
+/// pipe's record and token (CLI `devices/listenerPath.ts`,
+/// `devices/listenerPipe.ts`).
+const _devicesSocket = 'devices.sock';
+const _devicesRecord = 'devices.json';
+const _devicesToken = 'devices-token';
+
+/// Any address does: every request goes to the socket or the pipe.
+final _listener = Uri.parse('http://devices.invalid/');
+
+/// ENOENT, and ECONNREFUSED as this system numbers it: nothing listens there.
+final _nothingListens = {2, Platform.isLinux ? 111 : 61};
+
+/// Tells this computer's devices that it locked or unlocked (#5553), so a
+/// Harness Pro's glass goes dark at the lock and lights at the unlock: one
+/// `POST /` of `{"type":"lock"}` or `{"type":"unlock"}` to their own listener
+/// (CLI `services/devicesListener.ts` `lockHandler`, `unlockHandler`), which
+/// answers 204, its answer read to the end.
+///
+/// One log line a post, in fixed words with no path or id: `devices lock ·`
+/// then `posted`, `no listener`, `unproven` (not this account's devices),
+/// `refused <status>` (404: a CLI older than the lock) or `failed`. Nothing is
+/// retried: a devices process that starts listening later is told the state
+/// then ([DevicesLockReporter]).
 class DevicesLockPoster {
+  /// Over the socket at [path], found again for each post. Nothing is sent to
+  /// a socket that is not what the CLI makes, as its own clients check before
+  /// a byte goes (`socketIsPrivate`, CLI `lib/localTransport.ts`).
   DevicesLockPoster.socket(
     String? Function() path, {
     Duration bound = devicesLockBound,
-  });
+  }) : _send = ((body) => _overSocket(path(), body, bound));
 
+  /// Over the pipe `devices.json` in [dataDir] names, read again for each
+  /// post, each request proving `devices-token` and each answer taken only
+  /// when it proves it back ([TrustedPipe]). [dial] and [isWindows] are for
+  /// tests: a Unix socket stands in for the pipe there.
   DevicesLockPoster.pipe(
     String? Function() dataDir, {
     PipeDialer? dial,
     bool? isWindows,
     Duration bound = devicesLockBound,
-  });
+  }) : _send = _overPipe(
+         TrustedPipe(
+           lookup: () {
+             final folder = dataDir();
+             return folder == null
+                 ? null
+                 : readPipeRecord(
+                     dataDir: folder,
+                     record: _devicesRecord,
+                     token: _devicesToken,
+                     isWindows: isWindows,
+                   );
+           },
+           dial: dial,
+           timeout: bound,
+         ),
+       );
 
+  /// This computer's devices: their pipe on Windows, else their socket in the
+  /// daemon's data folder by the CLI's path rule ([defaultSocketPath]).
+  /// [environment] is for tests.
   factory DevicesLockPoster.forThisComputer({
     Map<String, String>? environment,
-  }) => DevicesLockPoster.socket(() => null);
+  }) => Platform.isWindows
+      ? DevicesLockPoster.pipe(
+          () => defaultDaemonDataDir(environment: environment),
+        )
+      : DevicesLockPoster.socket(
+          () => defaultSocketPath(_devicesSocket, environment: environment),
+        );
 
-  /// What became of it.
-  Future<String> post(bool locked) async => 'failed';
+  final Future<String> Function(List<int> body) _send;
+
+  /// Posts [locked] and says what became of it, in its log line's words.
+  /// Never throws.
+  Future<String> post(bool locked) async {
+    final word = locked ? 'lock' : 'unlock';
+    String outcome;
+    try {
+      outcome = await _send(utf8.encode('{"type":"$word"}'));
+    } catch (_) {
+      outcome = 'failed';
+    }
+    appLog.info('devices', 'devices $word · $outcome');
+    return outcome;
+  }
+}
+
+Future<String> _overSocket(String? path, List<int> body, Duration bound) async {
+  // No path: the data folder and the home are both too long for a socket, so
+  // the devices have none to listen on either.
+  if (path == null) return 'no listener';
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return 'no listener';
+  if (type != FileSystemEntityType.unixDomainSock || !_private(path)) {
+    return 'unproven';
+  }
+  final client = unixHttpClient(path);
+  try {
+    return await awakeTimeout(
+      _exchange(client, body),
+      bound,
+      onTimeout: () => 'failed',
+    );
+  } on SocketException catch (error) {
+    return _nothingListens.contains(error.osError?.errorCode)
+        ? 'no listener'
+        : 'failed';
+  } finally {
+    // Also ends an exchange the bound gave up on.
+    client.close(force: true);
+  }
+}
+
+Future<String> _exchange(HttpClient client, List<int> body) async {
+  final request = await client.postUrl(_listener);
+  request.contentLength = body.length;
+  request.add(body);
+  final answer = await request.close();
+  // Read to its end: an answer left unread holds its connection, and the
+  // listener takes only 16.
+  await answer.drain<void>();
+  return _outcome(answer.statusCode);
+}
+
+String _outcome(int status) =>
+    status >= 200 && status < 300 ? 'posted' : 'refused $status';
+
+/// Whether the socket at [path] is what the devices make, as the CLI's
+/// clients check (`socketIsPrivate`): in a real folder that no group or other
+/// may write to, where no other account can put a socket in its place, and
+/// with no group or other permission itself. dart:io shows no owner, but with
+/// none of those only its owner (or root) may connect to it, and the kernel
+/// checks that at the connect itself, before a byte goes.
+bool _private(String path) {
+  final folder = File(path).parent.path;
+  if (FileSystemEntity.typeSync(folder, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return false;
+  }
+  // 0o022 and 0o077.
+  return FileStat.statSync(folder).mode & 0x12 == 0 &&
+      FileStat.statSync(path).mode & 0x3f == 0;
+}
+
+Future<String> Function(List<int> body) _overPipe(TrustedPipe pipe) =>
+    (body) async {
+      try {
+        // No status probe first: the listener answers only `POST /`, and a
+        // lock or unlock is nothing a squatter may not hear. Its answer must
+        // still prove the token.
+        final answer = await pipe.request(
+          'POST',
+          '/',
+          body: body,
+          proveFirst: false,
+        );
+        return _outcome(answer.status);
+      } on PipeRecordMissing {
+        return 'no listener';
+      } on PipeAbsent {
+        return 'no listener';
+      } on PipeUnproven {
+        return 'unproven';
+      } on PipeFailure {
+        return 'failed';
+      }
+    };
+
+/// Keeps this computer's devices told whether it is locked (#5553): each lock
+/// and unlock as it comes, the state at start, and the state again whenever a
+/// devices process newly listens ([DialStatus.listening] turning on), since
+/// one that started after the last post has heard nothing. That is also why a
+/// post that found no listener is never retried.
+///
+/// One post at a time: two on their own connections could cross and leave the
+/// devices with the older word. A change meanwhile waits for its end, and only
+/// the latest state is posted then.
+class DevicesLockReporter {
+  DevicesLockReporter({
+    required this._source,
+    required this._poster,
+    required this._dial,
+  });
+
+  final SessionLock _source;
+  final DevicesLockPoster _poster;
+  final DialState _dial;
+  StreamSubscription<bool>? _changes;
+
+  /// The state as last heard; null until the runner has said.
+  bool? _locked;
+  bool _listening = false;
+  bool _posting = false;
+  bool _again = false;
+  bool _stopped = false;
+
+  void start() {
+    _listening = _dial.status.listening;
+    _dial.addListener(_dialChanged);
+    _changes = _source.changes.listen(_changed);
+    unawaited(
+      _source.locked().then((locked) {
+        // A change heard meanwhile is newer than this answer.
+        if (locked != null && _locked == null) _changed(locked);
+      }),
+    );
+  }
+
+  void dispose() {
+    _stopped = true;
+    _dial.removeListener(_dialChanged);
+    unawaited(_changes?.cancel());
+  }
+
+  void _changed(bool locked) {
+    if (_stopped) return;
+    _locked = locked;
+    _post();
+  }
+
+  void _dialChanged() {
+    final listening = _dial.status.listening;
+    final opened = listening && !_listening;
+    _listening = listening;
+    if (opened && _locked != null) _post();
+  }
+
+  void _post() {
+    if (_posting) {
+      _again = true;
+      return;
+    }
+    _posting = true;
+    unawaited(
+      _poster.post(_locked!).whenComplete(() {
+        _posting = false;
+        if (!_again || _stopped) return;
+        _again = false;
+        _post();
+      }),
+    );
+  }
 }

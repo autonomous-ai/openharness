@@ -381,6 +381,7 @@ class DialStatus {
         ? json['problem'] as String
         : null,
     eye: HarnessEye.fromJson(json['eye']),
+    listening: json['notify'] is String,
   );
 }
 
@@ -433,9 +434,15 @@ class DialState extends ChangeNotifier {
   }
 
   /// A lost host connection cannot leave USB controls writable. Retain the
-  /// last readings until the daemon greets this window again.
+  /// last readings until the daemon greets this window again. Nor does it
+  /// leave the devices' listener open: the devices process that answers the
+  /// next connection may be a new one, which has not heard the lock.
   void disconnect() {
-    if (!status.attached && !devices.any((d) => d.attached)) return;
+    if (!status.attached &&
+        !status.listening &&
+        !devices.any((d) => d.attached)) {
+      return;
+    }
     apply(
       DialStatus(
         attached: false,

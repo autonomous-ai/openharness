@@ -62,6 +62,12 @@ class TrustedPipe {
 
   /// One HTTP/1.1 request over its own pipe connection. Throws a [PipeFailure]
   /// when there is no proven pipe; any status the daemon answers is returned.
+  ///
+  /// A body goes only once this connection has proven itself, by a status
+  /// probe on it first. [proveFirst] false sends it straight away, for a body
+  /// a squatter may hear to a listener that answers no probe: the devices'
+  /// lock and unlock (`devices/devices_lock.dart`). The answer must prove the
+  /// token either way.
   Future<PipeHttpResponse> request(
     String method,
     String path, {
@@ -72,7 +78,7 @@ class TrustedPipe {
   }) => _attempt(timeout ?? this.timeout, (record, pipe) async {
     final reader = _HttpReader(pipe.input);
     try {
-      if (body.isNotEmpty) {
+      if (body.isNotEmpty && proveFirst) {
         // The recorded name can be held by another process after the daemon
         // exits. Prove this very connection before sending a sign-in code or
         // any other request body; a separate probe would leave a rebind race.
