@@ -595,6 +595,17 @@ export class ObservedSource implements HostSource {
     })
   }
 
+  /** Every listed agent's process and its latest hook's caller, an ended one's too, as a process whose session ended may
+   *  start the next: the dialog look reads none of them, so a listed agent costs no read of its screen (#5624). */
+  listedPids(): ReadonlySet<number> {
+    const pids = new Set<number>()
+    for (const e of this.entries.values()) {
+      pids.add(e.pid)
+      if (e.caller !== undefined) pids.add(e.caller)
+    }
+    return pids
+  }
+
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
