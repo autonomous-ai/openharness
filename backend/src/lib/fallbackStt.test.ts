@@ -12,7 +12,7 @@ const ENDPOINT = 'https://openrouter.test/api/v1/audio/transcriptions'
 
 interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string } }
 let calls: Call[]
-/** Answers the call at this index (0 first); the default answers `{ text: 'piece <index>' }`. */
+/** Answers the call at this index (0 first); the default answers `{ text: 'words <index>' }`. */
 let answer: (index: number, signal: AbortSignal) => Promise<Response>
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -26,7 +26,7 @@ beforeEach(() => {
   env.JEV_OPENROUTER_API_KEY = KEY
   calls = []
   stubFetch.mockClear()
-  answer = async (index) => json({ text: `piece ${index}` })
+  answer = async (index) => json({ text: `words ${index}` })
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -74,7 +74,7 @@ function made(seconds: number, ...parts: Array<[number, number, number]>): Buffe
 /** How many samples each call sent. */
 const sentSamples = () => calls.map((call) => readWav(call.body.input_audio.data).pcm.length / 2)
 
-/** What a piece's WAV says about itself, read byte by byte. */
+/** What a sent WAV says about itself, read byte by byte. */
 function readWav(base64: string): { rate: number; channels: number; bits: number; format: number; pcm: Buffer } {
   const file = Buffer.from(base64, 'base64')
   expect(file.toString('ascii', 0, 4)).toBe('RIFF')
@@ -115,11 +115,11 @@ describe('sttFallback', () => {
 describe('the fallback client', () => {
   it('posts the clip as a 16-bit mono WAV with the model, the language and the bearer key', async () => {
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
-    // Another chunk before the samples and a 24 kHz rate: the piece is rebuilt with a 44-byte header at the clip's rate.
+    // Another chunk before the samples and a 24 kHz rate: the speech is sent with a 44-byte header at the clip's rate.
     const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
     const clip = spoken(2, 24_000, fllr)
     const result = await fallback()(clip, 'vi')
-    expect(result).toStrictEqual({ transcript: 'piece 0', outcome: 'text', ms: expect.any(Number) })
+    expect(result).toStrictEqual({ transcript: 'words 0', outcome: 'text', ms: expect.any(Number) })
     expect(calls).toHaveLength(1)
     const [{ url, init, body }] = calls
     expect(url).toBe(ENDPOINT)
@@ -129,14 +129,14 @@ describe('the fallback client', () => {
     expect(body.model).toBe('openai/gpt-4o-transcribe')
     expect(body.language).toBe('vi')
     expect(body.input_audio.format).toBe('wav')
-    const piece = readWav(body.input_audio.data)
-    expect(piece).toMatchObject({ format: 1, channels: 1, rate: 24_000, bits: 16 })
-    expect(piece.pcm).toEqual(clip.subarray(clip.length - 2 * 24_000 * 2))
+    const sent = readWav(body.input_audio.data)
+    expect(sent).toMatchObject({ format: 1, channels: 1, rate: 24_000, bits: 16 })
+    expect(sent.pcm).toEqual(clip.subarray(clip.length - 2 * 24_000 * 2))
   })
 
   it('sends a whole minute of unbroken speech in one call, uncut', async () => {
     const clip = spoken(60)
-    expect((await fallback()(clip, 'en')).transcript).toBe('piece 0')
+    expect((await fallback()(clip, 'en')).transcript).toBe('words 0')
     expect(calls).toHaveLength(1)
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
   })
@@ -164,7 +164,7 @@ describe('the fallback client', () => {
 
   it('a quiet speaker over a quieter room is still heard: the threshold is relative, with a floor', async () => {
     const clip = made(9, [0, 9, 150], [2, 7, 500])
-    expect((await fallback()(clip, 'vi')).transcript).toBe('piece 0')
+    expect((await fallback()(clip, 'vi')).transcript).toBe('words 0')
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(1.8 * 32_000, 7.2 * 32_000))
   })
 
