@@ -53,6 +53,8 @@ function desk(opts: {
   const gone: Array<[string, GoneCard, NoticeEnd]> = []
   /** Each card found under another agent's id: that agent, the card's id and its kind. */
   const moved: string[][] = []
+  /** Each time cards left the dial to wait for their agent: their ids. */
+  const aways: string[][] = []
   const notices = new Notices({
     connected: () => state.connected,
     resolve: (ask) => {
@@ -86,8 +88,9 @@ function desk(opts: {
       gone.push([agentId, card, end])
     },
     moved: (agentId, card) => { moved.push([agentId, card.id, card.kind]) },
+    away: (ids) => { aways.push([...ids]) },
   })
-  return { notices, state, calls, counted, logs, ends, gone, moved, asks: () => calls.filter((c) => c[0] === 'ask') }
+  return { notices, state, calls, counted, logs, ends, gone, moved, aways, asks: () => calls.filter((c) => c[0] === 'ask') }
 }
 
 const VPN = 'Connect the VPN so I can run the staging tests'
@@ -2703,5 +2706,116 @@ describe('the limits gate the sound, and the same text is the open card', () => 
     expect(rig.notices.sounds('a2', 'x')).toBe(true)
     rig.state.at = MIN - 1
     expect(rig.notices.sounds('a2', 'x')).toBe(false)
+  })
+})
+
+// No dial here, and the account has one elsewhere: the card is made as notify makes it, and counted only once a dial
+// there took it, or withdrawn as if never made (docs/plans/2026-12-17-notify-across-machines-design.md).
+describe('a notice offered to dials elsewhere', () => {
+  const MIN = 61_000
+  const card = (q: string) => [{ key: 'notice', q, options: ['In Orca'] }]
+
+  it('counts an offered card only when a dial elsewhere took it', () => {
+    const { notices, state, counted } = desk({ connected: false })
+    const offer = notices.offer(notice(W(1)))
+    expect(offer.pending).toBe(true)
+    expect(offer.outcome).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' } })
+    expect(state.resolved).toBe(1)
+    expect(counted).toEqual([])
+    expect(notices.stored().map(({ line }) => line)).toEqual([W(1)])
+    expect(offer.take()).toEqual(offer.outcome)
+    expect(counted).toEqual([['claude', 'shown', 'waiting']])
+    // Once: a second answer counts nothing more, and withdraws nothing.
+    expect(offer.take()).toEqual(offer.outcome)
+    expect(offer.withdraw('no dial')).toEqual(offer.outcome)
+    expect(counted).toHaveLength(1)
+    expect(notices.stored().map(({ line }) => line)).toEqual([W(1)])
+  })
+
+  it('withdraws a card no dial took: nothing stored, counted as said, its minute free', () => {
+    const { notices, state, calls, counted, ends } = desk()
+    notices.notify(notice(W(1)))
+    state.at = MIN
+    counted.length = 0
+    calls.length = 0
+    const offer = notices.offer(notice(W(2)))
+    const closes = notices.closes()
+    const changes = state.changes
+    expect(offer.withdraw('no dial')).toEqual({ result: 'no dial' })
+    expect(notices.stored().map(({ id }) => id)).toEqual([qid(1)])
+    expect(state.changes).toBeGreaterThan(changes)
+    expect(notices.closes()).toEqual(closes)
+    expect(ends).toEqual([])
+    expect(counted).toEqual([['claude', 'no dial', 'waiting']])
+    // Its question closes, and the card before it is back on the dial, held: it rang as it came.
+    expect(calls).toEqual([['close', 'a1', qid(1)], ['ask', 'a1', qid(2), card(`${W(2)} (1/2)`)], ['close', 'a1', qid(2)],
+      ['hold', 'a1', qid(1), card(W(1))]])
+    expect(notices.list(by('a1')).map(({ id }) => id)).toEqual([cid(1)])
+    // Its line and its minute are free: the same need sounds now.
+    expect(notices.notify(notice(W(2))).card).toEqual({ id: cid(3), kind: 'waiting' })
+    expect(notices.offer(notice(VPN, 'a2')).withdraw('limited')).toEqual({ result: 'limited' })
+    expect(counted.slice(1)).toEqual([['claude', 'shown', 'waiting'], ['claude', 'limited', 'plain']])
+  })
+
+  it('answers the same need with its open card at once, offering nothing', () => {
+    const { notices, state, calls, counted } = desk()
+    notices.notify(notice(W(1)))
+    state.at = MIN
+    calls.length = 0
+    counted.length = 0
+    const offer = notices.offer(notice(W(1)))
+    expect(offer.pending).toBe(false)
+    expect(offer.outcome).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' }, same: true })
+    expect(offer.withdraw('no dial')).toEqual(offer.outcome)
+    expect(offer.take()).toEqual(offer.outcome)
+    expect(notices.list(by('a1')).map(({ id }) => id)).toEqual([cid(1)])
+    expect([calls, counted]).toEqual([[], []])
+  })
+
+  it('counts a limited or not needed offer at once, offering nothing', () => {
+    const { notices, state, counted } = desk()
+    for (let n = 1; n <= NOTICE_OPEN_MAX; n++) notices.notify(notice(W(n)))
+    counted.length = 0
+    const limited = notices.offer(notice(W(11)))
+    expect([limited.outcome, limited.pending]).toEqual([{ result: 'limited' }, false])
+    state.clarifying.add('a2')
+    const quiet = notices.offer(notice(VPN, 'a2'))
+    expect([quiet.outcome, quiet.pending]).toEqual([{ result: 'not needed' }, false])
+    expect(counted).toEqual([['claude', 'limited', 'waiting'], ['claude', 'not needed', 'plain']])
+    limited.take()
+    quiet.withdraw('no dial')
+    expect(counted).toHaveLength(2)
+  })
+
+  it('lists the open cards, held ones too, not those waiting for their agent', () => {
+    const { notices, state } = desk()
+    notices.notify(notice(W(1), 'a'))
+    state.held.add('b')
+    notices.notify(notice(W(2), 'b'))
+    notices.notify(notice(W(3), 'c'))
+    notices.ended('c')
+    expect(notices.open().map(({ id, agentId, line }) => [id, agentId, line])).toEqual([[cid(1), 'a', W(1)], [cid(2), 'b', W(2)]])
+    expect(notices.needCards().map(({ id }) => id)).toEqual([cid(1)])
+  })
+
+  it('says which cards leave the dial to wait for their agent', () => {
+    const { notices, state, aways, ends } = desk()
+    notices.notify(notice(W(1), 'a'))
+    state.at = MIN
+    notices.notify(notice(VPN, 'a'))
+    state.at = 2 * MIN
+    notices.notify(notice(P(3), 'a'))
+    notices.notify(notice(W(4), 'b'))
+    notices.notify(notice(P(5), 'c'))
+    notices.ended('a')
+    // A proceeding card goes by closed, as today, and is not away.
+    expect(aways).toEqual([[cid(1), cid(2)]])
+    expect(ends).toEqual([['a', cid(3), 'proceeding', 'gone']])
+    // Told once: the second leaving moves none off the dial, and an agent with no card waiting tells nothing.
+    notices.ended('a')
+    notices.ended('c')
+    notices.ended('none')
+    notices.ended('b')
+    expect(aways).toEqual([[cid(1), cid(2)], [cid(4)]])
   })
 })
