@@ -35,9 +35,8 @@ const STACKED_ROW = /^\s*([❯›>]\s*)?(\S(?:\S| (?=\S))*) {2,}\S/
  * #5640): `Install it2 now`, `Use tmux instead`, `Cancel`. Its rows are Claude Code's own words, stacked and numbered by
  * nothing, so they are walked to with Down from the first, where the screen opens its cursor. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
- * Each row is numbered by its place from 1 (questionControl.ts walks one Down fewer): the worker's protocols carry no
- * row 0, and refused the reading and an answer to the first row. Read only with the cursor on the first row, where the
- * walk starts: moved, an answer would land on another row, `Install it2 now` among them.
+ * Each row is numbered by its index from 0, as every row walked to is. Read only with the cursor on the first row, where
+ * the walk starts: moved, an answer would land on another row, `Install it2 now` among them.
  * Read only below the prompt box and the screen's last rule, as takeover() reads, so its words in a draft, the
  * scrollback or over Windows' `>` box are no question; and only whole: the title first, the footer last, and every line
  * of the block over the footer a row.
@@ -60,7 +59,7 @@ function teammateSetup(capture: string): FoundDialog | null {
     found.unshift(row)
   }
   if (found.length < 2 || !found[0][1] || found.slice(1).some(row => row[1])) return null
-  const rows = found.map((row, index) => ({ number: String(index + 1), label: row[2], checked: false, walk: 'down' as const }))
+  const rows = found.map((row, index) => ({ number: String(index), label: row[2], checked: false, walk: 'down' as const }))
   return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
 }
 
