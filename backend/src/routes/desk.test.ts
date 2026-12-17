@@ -303,8 +303,9 @@ describe('desk routes', () => {
     expect((await post([])).statusCode).toBe(400)
   })
 
-  it('reads and seeds a tab of 128 panes whole; drops a stored tab of 129 and refuses a seed of one (400)', async () => {
-    // One number reads and writes: a stored tab of 129 is a shape no app writes, dropped as any shape it cannot read.
+  it('reads and seeds a tab of 128 panes whole; serves no stored tab of 129 and refuses a seed of one (400)', async () => {
+    // One number reads and writes: a stored tab of 129 is a shape this backend cannot read, so it is not served (and
+    // is kept as stored through every write: the next test).
     mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [tab('big', panesOf(128)), tab('over', panesOf(129))] })
     const read = await app.inject({ method: 'GET', url: '/api/desk', headers: auth })
     expect(read.json().data).toEqual({ revision: 1, tabs: [tab('big', panesOf(128))] })
@@ -320,6 +321,64 @@ describe('desk routes', () => {
     expect((await post([{ op: 'seed', tabs: [tab('s', panesOf(129))] }])).statusCode).toBe(400)
     expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
     expect(mocks.prisma.desk.create).not.toHaveBeenCalled()
+  })
+
+  it('keeps a stored tab it cannot read through every write, in place, and never reuses its id', async () => {
+    // A later backend's tabs (129 and 130 panes, a field this one does not know): not served, never lost by a write.
+    const over = tab('over', panesOf(129))
+    const wider = tab('wider', panesOf(130))
+    const later = { ...tab('later', panesOf(2)), color: 'red' }
+    const stored = [tab('a'), over, tab('b'), wider, later, tab('c')]
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: stored })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const read = await app.inject({ method: 'GET', url: '/api/desk', headers: auth })
+    expect(read.json().data).toEqual({ revision: 1, tabs: [tab('a'), tab('b'), tab('c')] })
+
+    const renamed = await post([{ op: 'tab.rename', id: 'b', name: 'Team' }])
+    const afterRename = [tab('a'), over, { ...tab('b'), name: 'Team' }, wider, later, tab('c')]
+    expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revision: 1 }, data: { revision: 2, tabs: afterRename } })
+    expect(renamed.json().data).toEqual({ revision: 2, tabs: [tab('a'), { ...tab('b'), name: 'Team' }, tab('c')] })
+
+    // An op naming one of them changes nothing: no second tab of its id, no rename, pane or layout on it, no close.
+    mocks.prisma.desk.updateMany.mockClear()
+    for (const op of [
+      { op: 'tab.create', id: 'over', name: 'Again' },
+      { op: 'seed', tabs: [tab('wider', panesOf(2)), tab('later')] },
+      { op: 'tab.rename', id: 'over', name: 'Mine' },
+      { op: 'tab.move', id: 'wider', index: 0 },
+      { op: 'pane.add', tabId: 'later', machineId: 'm2', agentId: 'x' },
+      { op: 'pane.remove', tabId: 'over', machineId: 'm1', agentId: 'a0' },
+      { op: 'pane.move', tabId: 'over', machineId: 'm1', agentId: 'a0', index: 3 },
+      { op: 'tab.layout', id: 'over', layout: { presets: { '2': 'rows' } } },
+      { op: 'tab.close', id: 'wider' },
+    ]) {
+      const res = await post([op])
+      expect(res.statusCode, op.op).toBe(200)
+      expect(res.json().data, op.op).toEqual({ revision: 1, tabs: [tab('a'), tab('b'), tab('c')] })
+    }
+    expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
+    expect(mocks.prisma.desk.create).not.toHaveBeenCalled()
+  })
+
+  it('places a created or moved tab among the tabs an app sees, and counts a stored tab it cannot read toward DESK_MAX_TABS', async () => {
+    const over = tab('over', panesOf(129))
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [over, tab('a'), tab('b')] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const written = () => mocks.prisma.desk.updateMany.mock.calls.at(-1)?.[0].data.tabs.map((t: DeskTab) => t.id)
+    // The app sees [a, b]: index 1 is between them, index 0 before a.
+    await post([{ op: 'tab.create', id: 'n', name: 'New', index: 1 }])
+    expect(written()).toEqual(['over', 'a', 'n', 'b'])
+    await post([{ op: 'tab.move', id: 'b', index: 0 }])
+    expect(written()).toEqual(['over', 'b', 'a'])
+    await post([{ op: 'tab.move', id: 'a', index: 5 }])
+    expect(written()).toEqual(['over', 'b', 'a'])
+
+    mocks.prisma.desk.updateMany.mockClear()
+    const full = [over, ...Array.from({ length: DESK_MAX_TABS - 1 }, (_, t) => tab(`t${t}`))]
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: full })
+    expect((await post([{ op: 'tab.create', id: 'one-more', name: 'x' }])).json().data.tabs).toHaveLength(DESK_MAX_TABS - 1)
+    expect((await post([{ op: 'seed', tabs: [tab('one-more')] }])).json().data.tabs).toHaveLength(DESK_MAX_TABS - 1)
+    expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
   })
 
   it('takes a tab.layout with an arrangement over DESK_MAX_ARRANGED_TILES by dropping it, and the rest of its batch', async () => {
