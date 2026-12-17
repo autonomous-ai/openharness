@@ -378,7 +378,8 @@ export class FleetRouter implements FleetRouting {
       const timer = setTimeout(() => resolve(false), PLACE_WAIT_MS)
       // A wait on a core that does not answer never keeps the devices' process from exiting.
       timer.unref?.()
-      void refresh().then(() => this.isLocalAgent(agentId), () => false)
+      // A read that throws after the ask is refused too: left unhandled, it would end the devices' process.
+      void refresh().then(() => this.isLocalAgent(agentId)).catch(() => false)
         .then((placed) => { clearTimeout(timer); resolve(placed) })
     })
   }
