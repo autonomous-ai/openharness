@@ -110,6 +110,12 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
   // no string names its rows, so their number, words and order are unknown (Leader01's ruling): one fixed row, `Choose`.
   { title: 'Run ultraplan in the cloud?', shownBy: 'Run ultraplan in the cloud?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: ['Choose'] },
+  // Computer use's on/off choice in a pane too small for it (computer-use-toggle-too-small-2.1.351-from-source.txt,
+  // #5648): the notice (linux-x64 103556053) read by its first sentence. That form is unseen and which rows it draws is
+  // unknown, so none is read (Leader01's ruling): the full form's three, each answered on the computer, so nothing is
+  // sent over rows the person cannot see. Read before the full form, whose rows it may draw under the notice.
+  { title: 'Turn on computer use?', shownBy: 'This terminal is too small to show the whole question.',
+    footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
@@ -119,7 +125,8 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
  * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first, ultraplan's cloud choice
- * (#5648), read by its title alone (SHOWN_CHOICES), so its line wins over rows drawn under it. The shared parser reads
+ * (#5648), read by its title alone, and computer use's notice at a short pane, by its first sentence (SHOWN_CHOICES), so
+ * each line wins over rows drawn under it. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
