@@ -255,17 +255,23 @@ class ApiClient {
     }
   }
 
-  /// Each row as another account's machine, whatever it says; a row with no machine, or with no
-  /// grant left once malformed ones and those past [_sharesKept] go, is not kept.
+  /// Each row as another account's machine, whatever it says; a row that does not read as one (no
+  /// machine, or a field of the wrong type), or with no grant left once malformed ones and those
+  /// past [_sharesKept] go, is not kept.
   List<Machine> _sharedRows(Map<String, dynamic> body) {
     var room = _sharesKept;
     final kept = <Machine>[];
     for (final row in body['machines'] as List? ?? const []) {
-      if (row is! Map || row['machineId'] is! String) continue;
-      final machine = Machine.fromJson({
-        ...Map<String, dynamic>.from(row),
-        'shared': true,
-      });
+      final Machine machine;
+      try {
+        machine = Machine.fromJson({
+          ...Map<String, dynamic>.from(row as Map),
+          'shared': true,
+        });
+      } catch (_) {
+        // That row alone: one account's bad row costs no other its shares.
+        continue;
+      }
       final shares = machine.shares.take(room).toList();
       if (shares.isEmpty) continue;
       room -= shares.length;
