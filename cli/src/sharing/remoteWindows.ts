@@ -29,6 +29,9 @@ const ID_MAX = 128
 /** What only this computer says of a window. The owner's frames pass the relay as they are, so one the owner names so
  *  could tell the phone a read share types, or end a window that is open; the relay would still keep it read only. */
 const OWN_TYPES: ReadonlySet<string> = new Set([SHARED_WINDOW_OPEN, SHARED_WINDOW_OPEN_RESULT, SHARED_WINDOW_CLOSED])
+/** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
+ *  (mobile shared_window.dart `_ownerAway`), as it does for any close it cannot read. */
+const LINK_GONE: RemoteWindowCode = 'SHARE_UNAVAILABLE'
 
 export type RemoteWindowCode = 'NOT_ALLOWED' | 'BUSY' | 'SHARING_ENDED' | 'ACCESS_REMOVED' | 'OWNER_OFFLINE' | 'SHARE_UNAVAILABLE'
 /** Fixed words, each a line of the gateway's log: never a share, a machine or a connection. */
@@ -44,9 +47,11 @@ export interface RemoteWindowsDeps {
   measure(word: RemoteWindowMeasure): void
 }
 
-/** A connection's window: `session` once its open is answered, `readOnly` as the relay said it first, and `ended` the
- *  code of a close heard before its acquire came back. */
-interface RemoteWindow { session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null }
+/** A connection's window: the open's `requestId`, `session` once that is answered, `readOnly` as the relay said it
+ *  first, and `ended` the code of a close heard before its acquire came back. */
+interface RemoteWindow {
+  requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
+}
 
 const payloadOf = (frame: Record<string, unknown>): Record<string, unknown> =>
   typeof frame.payload === 'object' && frame.payload !== null ? frame.payload as Record<string, unknown> : {}
@@ -56,10 +61,15 @@ const idOf = (value: unknown): string | null =>
 const shareCode = (value: unknown): RemoteWindowCode => knownCode(SHARE_CODES, value, 'SHARE_UNAVAILABLE') as RemoteWindowCode
 
 export class RemoteShareWindows {
-  /** Every connection that asked for a window, until it leaves: what it sends reaches its window or nothing. */
+  /** Every connection that asked for a window, until its session goes (`drop`): what it sends reaches its window or
+   *  nothing. The gateway asks only under a session and drops each one's at its end, so these are at most its E2EE
+   *  sessions (64, manager.ts `MAX_SESSIONS`). */
   private readonly held = new Set<string>()
   /** Each connection's window, opening or open: one a connection, `REMOTE_WINDOWS_MAX` in all. */
   private readonly windows = new Map<string, RemoteWindow>()
+  /** The connections whose window the link took, to be told once it is back: the request id of an open it never
+   *  answered, or null for a window that was open. Held ones alone. */
+  private readonly linkTook = new Map<string, string | null>()
 
   constructor(private readonly deps: RemoteWindowsDeps) {}
 
@@ -81,15 +91,30 @@ export class RemoteShareWindows {
     // Forgotten before it is let go, so nothing its relay says on the way out reaches anyone.
     this.held.delete(connId)
     this.windows.delete(connId)
+    this.linkTook.delete(connId)
     window?.session?.detach()
   }
 
-  /** The link went: every remote connection with it. */
+  /** The link went: every window with it, as the app missed what the owner said meanwhile. Not their connections: a
+   *  phone's E2EE session and backend id outlive the link, so each stays held, and hears why once the link is back. */
   close(): void {
-    const windows = [...this.windows.values()]
+    const windows = [...this.windows]
     this.windows.clear()
-    this.held.clear()
-    for (const window of windows) window.session?.detach()
+    for (const [connId, window] of windows) {
+      this.linkTook.set(connId, window.session ? null : window.requestId)
+      this.deps.measure(window.session ? `remote_window_closed ${LINK_GONE}` : `remote_window_refused ${LINK_GONE}`)
+      window.session?.detach()
+    }
+  }
+
+  /** The link is back: each connection whose window it took is told, sealed, that it ended, or its open's refusal. */
+  linkUp(): void {
+    const took = [...this.linkTook]
+    this.linkTook.clear()
+    for (const [connId, requestId] of took) {
+      if (requestId) this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, error: LINK_GONE })
+      else this.deps.toClient(connId, SHARED_WINDOW_CLOSED, { code: LINK_GONE })
+    }
   }
 
   private async open(connId: string, payload: Record<string, unknown>, asker: RemoteAsker): Promise<void> {
@@ -103,7 +128,7 @@ export class RemoteShareWindows {
     // or a machine shared with this account. And only over the relay, which the gateway's session reads its asker from.
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
-    const window: RemoteWindow = { session: null, readOnly: null, ended: null }
+    const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {

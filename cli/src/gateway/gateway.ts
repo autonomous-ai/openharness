@@ -203,7 +203,11 @@ export class RelayGateway implements GatewayPort {
       events: {
         down: (frame, connId) => this.enqueueDown(frame, connId, 'relay'),
         binary: (connId, clientFrame) => this.enqueueTerminalBinary(connId, clientFrame, 'relay'),
-        up: () => this.onLinkUp?.(),
+        up: () => {
+          // As the socket opens, before any frame on it: each app whose share window the link took hears that it ended.
+          this.remoteWindows?.linkUp()
+          this.onLinkUp?.()
+        },
         gone: () => this.linkGone(),
         status: (connected) => this.core.status(connected),
         revoked: () => this.core.revoked(),
