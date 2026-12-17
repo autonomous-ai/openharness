@@ -155,6 +155,7 @@
     "e2e/settingsBom.e2e.ts": 9500,
     "e2e/sharedMachines.e2e.ts": 4200,
     "e2e/sharedTabs.e2e.ts": 394400,
+    "e2e/sharedWindowPhone.e2e.ts": 210000,
     "e2e/shell.e2e.ts": 25400,
     "e2e/shells.e2e.ts": 19200,
     "e2e/signedIn.e2e.ts": 7100,
