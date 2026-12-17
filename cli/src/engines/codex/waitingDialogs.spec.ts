@@ -7,10 +7,10 @@ import { paneModal, screen } from './screen.js'
 
 /**
  * Codex 0.178.0's own screens that wait on the person (#5623): captures at 100x30, 80x24 and 60x20, and the Windows
- * sandbox prompts built from source (__fixtures__/README.md). Each names its kind and holds every message, and is no
- * question: its rows are the person's, never offered as a Reply, nor an approval the dial would Allow. A narrow pane
- * wraps a title and a short one cuts it, so each is read from any two of its own lines; and only the kind's code leaves
- * the reader, never a word of the screen.
+ * sandbox prompts and the failed reconnect built from source (__fixtures__/README.md). Each names its kind and holds
+ * every message, and is no question: its rows are the person's, never offered as a Reply, nor an approval the dial
+ * would Allow. A narrow pane wraps a title and a short one cuts it, so each is read from any two of its own lines; and
+ * only the kind's code leaves the reader, never a word of the screen.
  */
 type Row = [file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]
 const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
@@ -27,6 +27,8 @@ const SCREENS: Row[] = [
   ...sizes('model-migration-required', 'model', 'model_prompt_open', /\bis no longer available\b/),
   // After a turn, in the composer's place.
   ...sizes('rate-limit-nudge', 'model', 'model_prompt_open', /^\s*Approaching rate limits/),
+  // Mid-session, once a person's own codex lost its background server and could not reconnect: from source.
+  ['reconnect-0.178.0-from-source.txt', 'daemon', 'daemon_open', /^\s*Couldn't reconnect to the app server/],
   // Windows only: from source.
   ['windows-sandbox-0.178.0-from-source.txt', 'sandbox', 'sandbox_open', /^\s*Set up the Codex agent sandbox\b/],
   ['windows-sandbox-fallback-0.178.0-from-source.txt', 'sandbox', 'sandbox_open',
@@ -66,6 +68,8 @@ const QUOTES: Array<[screen: string, dialog: PersonDialog, lines: [string, strin
   ['rate-limit nudge', 'model', ['Approaching rate limits', '2. Keep current model']],
   ['daemon mismatch', 'daemon',
     ['Background server has incompatible feature settings', '1. Run without daemon this time']],
+  ['failed reconnect', 'daemon',
+    ['Couldn\'t reconnect to the app server', 'Check that the server is running. Copy unsent work before exiting.']],
   ['Windows sandbox', 'sandbox',
     ['Set up the Codex agent sandbox to protect your files and control network access.',
       '1. Set up default sandbox (requires Administrator permissions)']],

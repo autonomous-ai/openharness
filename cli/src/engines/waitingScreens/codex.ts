@@ -184,7 +184,7 @@ export const CODEX_SCREENS: readonly Screen[] = [
     sources: ['loop:external_agent_config_migration/mod.rs', 'loop:external_agent_config_migration/source.rs'],
     outcome: { notAWait: 'its only sender is `/import`, which the person types' },
   },
-  // New in 0.178.0's sources, none a wait on the person.
+  // New in 0.178.0's sources: none a wait on the person but the failed reconnect.
   {
     id: 'agents-overview-loading',
     since: '0.178.0',
@@ -214,8 +214,11 @@ export const CODEX_SCREENS: readonly Screen[] = [
     since: '0.178.0',
     sources: ['select:chatwidget/reconnect.rs'],
     outcome: {
-      notAWait:
-        '"Couldn\'t reconnect to the app server", for daemon or remote targets only; Harness launches with --no-daemon',
+      read: 'daemon',
+      // Mid-session, once a person's own codex in a pane lost its background server; Harness's own launch has
+      // --no-daemon.
+      fromSource: 'codex-rs/tui/src/chatwidget/reconnect.rs',
+      captures: [fromSource('reconnect')],
     },
   },
   {
