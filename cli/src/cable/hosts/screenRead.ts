@@ -36,7 +36,8 @@ export function cutScreen(text: string, bounds: ScreenBounds): string {
 }
 
 /** An engine process the look found on a terminal: its pid, its tty as `ps` names it (`ttys004`, `pts/2`), the process
- *  just below the terminal's maker in its parent chain, and the maker with up to three of its parents. */
+ *  just below the terminal's maker in its parent chain, and the maker with those of its next three parents that run the
+ *  maker's own program (dialogLook.ts MAKERS): a kitty's parent kitty, never another program's socket. */
 export interface DialogFound { pid: number; tty: string; window: number; makers: readonly number[] }
 
 /** Why a found process's pane is not read; each a fixed cause the look logs. */
