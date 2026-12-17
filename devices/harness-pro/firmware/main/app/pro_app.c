@@ -1024,7 +1024,11 @@ bool pro_app_sleep(pro_sleep_t why)
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
         // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
         // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
-        pod_ui_rest_end(&s_pod);
+        // Stale at once: the wake draws the screen under it, never the clock's last frame until its next tick.
+        if (pod_ui_resting(&s_pod)) {
+            pod_ui_rest_end(&s_pod);
+            change();
+        }
     }
     pro_app_unlock();
     if (dark && s_renderer) xTaskNotifyGive(s_renderer);
