@@ -633,6 +633,22 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       watcher.stopAll()
     })
 
+    // Every launch read that ends says so, once (review n4).
+    it('a launch read replaced by a new launch, or dropped past the records kept, says it ended', async () => {
+      const t = launching('codex')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.watcher.readLaunch({ ...t.row, registeredAt: 2 })
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · replaced · reads=2'])
+      for (let i = 2; i <= LAUNCHES_MAX; i++) {
+        t.watcher.readLaunch({ ...t.row, agentId: `a${i}`, primaryRuntimeKey: `tmux:%${i}` } as RegisteredSession)
+      }
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · replaced · reads=2'])
+      t.watcher.readLaunch({ ...t.row, agentId: 'a999', primaryRuntimeKey: 'tmux:%999' } as RegisteredSession)
+      expect(t.ended()).toEqual(['[question] a1 launch read ended · replaced · reads=2', '[question] a1 launch read ended · evicted · reads=0'])
+      t.watcher.stopAll()
+    })
+
     it('with no client from its launch, no read is spent; the client that comes gets one window', async () => {
       const t = launching('codex')
       t.state.device = false
