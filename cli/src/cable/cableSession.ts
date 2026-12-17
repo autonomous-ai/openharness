@@ -5024,9 +5024,12 @@ export class CableSession {
     await this.send({ t: 'toast', text: toastText(line) })
   }
 
-  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). */
+  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). An agent the host
+   *  cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is refused by Harness,
+   *  never "Not sent:  did not answer." with no name (#5598 review). */
   private notAnswered(agentId: string): Promise<void> {
-    return this.toast({ kind: 'no_answer', name: this.whoIs(agentId).name })
+    const name = this.whoIs(agentId).name || this.lastRing.find((a) => a.id === agentId)?.name
+    return this.toast(name ? { kind: 'no_answer', name } : { kind: 'refused', app: 'harness' })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest
