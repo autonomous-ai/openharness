@@ -247,7 +247,7 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
   // Computer use's on/off choice (#5648, from source): unnumbered rows over the same footer.
   const TOGGLE = [RULE, '  Turn on computer use?', '', '  Claude takes screenshots as it works, even if your device is locked.', '',
     '  ❯ Turn on', '    Turn off computer use in all projects', '    Not now', '', '  enter to confirm · esc to cancel']
-  // Its notice at a short pane (#5648, from source): read by the notice's first sentence over the same footer.
+  // Its notice at a short pane (#5648, from source): read by the whole notice over the same footer.
   const TOO_SMALL = [RULE, '  Turn on computer use?', '', '  This terminal is too small to show the whole question.',
     '  Make it larger or the font smaller to turn computer use', '  on.', '', '  ❯ Turn off computer use in all projects',
     '    Not now', '', '  enter to confirm · esc to cancel']

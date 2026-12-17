@@ -44,7 +44,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Auto mode billing notice (`Auto mode switched to its built-in safety check for this session`) | `credits` | `Use usage credits?` | `auto-mode-billing-notice-2.1.351-from-source.txt` |
 | Computer use approval (`Claude wants these permissions`) | question, walked to as the setup review is; its text the dialog's own title, never its apps | — | `computer-use-approval-2.1.351-from-source.txt` |
 | Cloud launch question (`Run this machine's hooks for cloud sessions?`) | question, walked to as the setup review is; its text the question's own title, never the person's hooks | — | `cloud-launch-question-2.1.351-from-source.txt`; the other launch questions have none |
-| Computer use on/off choice (`Turn on computer use?`) | question, walked to as the setup review is; `Turn on` and `Turn off computer use in all projects` answered on the computer; at a short pane its notice, read by its first sentence: every row answered on the computer | — | `computer-use-toggle-2.1.351-from-source.txt`, `computer-use-toggle-too-small-2.1.351-from-source.txt` |
+| Computer use on/off choice (`Turn on computer use?`) | question, walked to as the setup review is; `Turn on` and `Turn off computer use in all projects` answered on the computer; at a short pane its notice, read whole: every row answered on the computer | — | `computer-use-toggle-2.1.351-from-source.txt`, `computer-use-toggle-too-small-2.1.351-from-source.txt` |
 | Ultraplan cloud choice (`Run ultraplan in the cloud?`) | question, read by its title alone: its rows are unknown and never read, offered as one row `Choose`, answered on the computer; with its title out of the pane, nothing | — | `ultraplan-cloud-choice-2.1.351-from-source.txt` |
 | Remote Control send choice (`Remote Control is off, so this session can’t be sent`) | question, walked to as the setup review is; `Turn on Remote Control and send` answered on the computer; read the same without its body line | — | `remote-control-send-choice-2.1.351-from-source.txt`; its next steps have none |
 
@@ -123,11 +123,12 @@ it off for every project on the machine: both answered on the computer, and only
 then Enter (#5648). Its body says what computer use may do (control the allowed apps, take screenshots); the dial
 offers the rows without it. No fake reaches it, so its fixture is from source. A pane too short for the whole question
 may draw `This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer
-use on.` in its place, perhaps without `Turn on`. That form is unseen, so it is read by the notice's first sentence over
-its footer (#5648), under the title or at the top of a pane that cuts it, and read on across the lines a narrow pane
-wraps it onto: its rows are never read, and the dial is offered all three, each answered on the computer, so nothing
-is sent over rows the person cannot see. The notice wins over rows drawn under it; lower in another screen, as a goal
-the model proposes, it is that screen's body, and that screen reads as itself.
+use on.` in its place, perhaps without `Turn on`. That form is unseen, so it is read by the whole notice, one fixed
+string, over its footer (#5648): under the title, or at the top of a pane that cuts the title with nothing under it but
+its rows, and read on across the lines a narrow pane wraps it onto. Its rows are never read, and the dial is offered
+all three, each answered on the computer, so nothing is sent over rows the person cannot see. The notice wins over rows
+drawn under it; lower in another screen, as a goal the model proposes, or first in one cut at its top, it is that
+screen's body, and that screen reads as itself.
 
 **Ultraplan cloud choice.** Drawn in the session's pane as a prompt runs `/ultraplan`, before any cloud session starts.
 At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows it, and no string names its rows: their

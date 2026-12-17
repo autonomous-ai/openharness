@@ -300,7 +300,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
   // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it. At
-  // a short pane, its notice (103556053), read by its first sentence.
+  // a short pane, its notice (103556053), read whole.
   {
     id: 'computer-use-toggle',
     since: '2.1.351',

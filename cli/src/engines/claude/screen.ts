@@ -98,7 +98,7 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
  *  is read, and its reading offers fixed rows, each answered on the computer. It rings, and the dial sends nothing. */
 interface ShownChoice {
   title: string
-  /** The line that tells it apart, matched at the start of the screen's text, or of the text under [title]. */
+  /** The line that tells it apart, matched at the start of the text under the screen's rule, or under [title] there. */
   shownBy: string
   footer: RegExp
   rows: readonly string[]
@@ -111,10 +111,11 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
   { title: 'Run ultraplan in the cloud?', shownBy: 'Run ultraplan in the cloud?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: ['Choose'] },
   // Computer use's on/off choice in a pane too small for it (computer-use-toggle-too-small-2.1.351-from-source.txt,
-  // #5648): the notice (linux-x64 103556053) read by its first sentence. That form is unseen and which rows it draws is
-  // unknown, so none is read (Leader01's ruling): the full form's three, each answered on the computer, so nothing is
+  // #5648): the notice (linux-x64 103556053), one fixed string, read whole. That form is unseen and which rows it draws
+  // is unknown, so none is read (Leader01's ruling): the full form's three, each answered on the computer, so nothing is
   // sent over rows the person cannot see. Read before the full form, whose rows it may draw under the notice.
-  { title: 'Turn on computer use?', shownBy: 'This terminal is too small to show the whole question.',
+  { title: 'Turn on computer use?',
+    shownBy: 'This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.',
     footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
@@ -125,8 +126,8 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
  * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first,
- * ultraplan's cloud choice (#5648), read by its title alone, and computer use's notice at a short pane, by its first
- * sentence (SHOWN_CHOICES), so each line wins over rows drawn under it. The shared parser reads numbered rows only:
+ * ultraplan's cloud choice (#5648), read by its title alone, and computer use's notice at a short pane, read whole
+ * (SHOWN_CHOICES), so each line wins over rows drawn under it. The shared parser reads numbered rows only:
  * before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
@@ -168,17 +169,25 @@ function lastLine(capture: string): string {
 }
 
 /** [choice] read by its own line under the screen's last rule, with its footer the last line: no row, cursor or count is
- *  read, so nothing is sent from it. The line counts only at the top of the screen, or under the choice's own title: as
- *  it is read before every other question, lower down it was another screen's body, as the condition of a goal the model
- *  proposes, read under this title with no row the dial could send (#5648). It is read on across the lines under it, as
- *  a pane under about 58 columns wraps the notice's first sentence, and the notice is drawn where the terminal is small. */
+ *  read, so nothing is sent from it. The line counts only directly under the rule, or under the choice's own title there:
+ *  as it is read before every other question, lower down it was another screen's body, as the condition of a goal the
+ *  model proposes, read under this title with no row the dial could send (#5648). With no rule, a pane too short for the
+ *  screen has cut its top, and its first line left may be any line of another screen's body: there the line is read only
+ *  whole, over nothing but the choice's own rows. It is read on across the lines under it, as a pane under about 58
+ *  columns wraps the notice, and the notice is drawn where the terminal is small. */
 function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
   const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
   const footer = lines.findLastIndex(line => line.trim())
   if (footer < from || !choice.footer.test(lines[footer])) return null
   const text = lines.slice(from, footer).map(line => line.trim()).filter(Boolean)
-  const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
-  if (!top.join(' ').startsWith(choice.shownBy)) return null
+  if (from === 0) {
+    const drawnRow = (line: string) => choice.rows.includes(line.replace(/^[❯›>]\s*/, ''))
+    while (text.length && drawnRow(text[text.length - 1])) text.pop()
+    if (text.join(' ') !== choice.shownBy) return null
+  } else {
+    const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
+    if (!top.join(' ').startsWith(choice.shownBy)) return null
+  }
   const rows = choice.rows.map((label, index) =>
     ({ number: String(index), label, checked: false, walk: 'down' as const, onComputer: true as const }))
   return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }

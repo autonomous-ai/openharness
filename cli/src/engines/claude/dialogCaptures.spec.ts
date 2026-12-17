@@ -897,10 +897,11 @@ describe('ultraplan\'s cloud choice', () => {
 
 /**
  * Computer use's on/off choice in a pane too small for it (#5648), from source (computer-use-toggle-too-small-2.1.351-
- * from-source.txt, __fixtures__/README.md): Claude Code draws `This terminal is too small to show the whole question.`
- * (linux-x64 103556053). That form is unseen, and which rows it draws, if any, is unknown, so it is read by the notice's
- * first sentence over its footer, as Leader01 ruled: its rows are never read, and the reading offers the full form's
- * three, each answered on the computer. So it rings, and the dial sends nothing over rows the person cannot see.
+ * from-source.txt, __fixtures__/README.md): Claude Code draws `This terminal is too small to show the whole question. Make
+ * it larger…` (linux-x64 103556053, one fixed string). That form is unseen, and which rows it draws, if any, is unknown,
+ * so it is read by the whole notice over its footer, as Leader01 ruled: its rows are never read, and the reading offers
+ * the full form's three, each answered on the computer. So it rings, and the dial sends nothing over rows the person
+ * cannot see.
  */
 describe('computer use\'s on/off choice too small for its pane', () => {
   const NAME = 'computer-use-toggle-too-small-2.1.351-from-source.txt'
@@ -945,9 +946,13 @@ describe('computer use\'s on/off choice too small for its pane', () => {
     expect(asking(narrow)).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
-  // The notice counts only under its title or at the top of the screen: a pane that cuts the title leaves it at the top.
+  // The notice counts only under its title or at the top of the screen: a pane that cuts the title leaves it at the top,
+  // whole over its own rows, all three drawn too.
   it('reads it with its title out of the pane as the same question', () => {
     expect(asking(titleOut(own(NAME), TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
+    const three = rowsAs(line => stripVTControlCharacters(line).includes('❯')
+      ? ['  ❯ Turn on', '    Turn off computer use in all projects'] : [line])
+    expect(asking(titleOut(three, TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
   it('reads none of the notice into the reading', () => {
