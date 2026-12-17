@@ -594,7 +594,7 @@ describe('a turn, delivered and said so', () => {
     // One line a refusal, by its kind: never the words, nor more of an id than its first 8.
     expect(log.mock.calls.map(([line]) => line)).toEqual(['ghost', 'r9'].flatMap((id) => {
       const why = id === 'r9' ? 'no lane' : 'no machine'
-      return ['turn', 'stop', 'answer', 'answer'].map((what) => `cable: refused a ${what} for ${id} — ${why}`)
+      return ['a turn', 'a Stop', 'an answer', 'an answer'].map((what) => `cable: refused ${what} for ${id} — ${why}`)
     }))
     // This computer's own agent, before any list has named it, still goes to its door.
     expect(router.isLocalAgent('a1')).toBe(true)

@@ -219,7 +219,8 @@ describe('two machines in one fleet', () => {
     await until('the dial\'s routing to fail at the port', () => a.daemon.log().includes(failed) || null)
     const toast = await dial.next((m) => m.t === 'toast', 30_000, 'the refusal toast', toldAt)
     expect(toast.text).toMatch(/^Not sent: .+ did not answer\.$/)
-    expect(a.daemon.log()).toContain(`cable: refused a turn for ${agentId.slice(0, 8)} — no machine`)
+    const refusal = `cable: refused a turn for ${agentId.slice(0, 8)} — no machine`
+    await until('A to log the refusal', () => a.daemon.log().includes(refusal) || null, 10_000)
     // And the dial still serves this computer: its words to its own agent go by the pane delivery, which never asks
     // the fleet's sendTurn, and its turn runs.
     const onlyA = await boundAgent(a.daemon, onA, 'on-a')
@@ -275,14 +276,18 @@ describe('two machines in one fleet', () => {
     const again = await LocalClient.connect(b.daemon, { machineId: b.machineId })
     const asksAgain = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agentId
     const reasked = payloadOf(await again.waitFor(asksAgain, 45_000, 'B asking its question again')).requestId
+    // Asked again under the same id, named from the dialog (lib/questionController.ts questionRequestId): A's inbox
+    // keeps the refused question's entry and its token, so only the inbox letting go of the refusal lets it land.
+    expect(reasked).toBe(open.id)
     let presses = 0
-    await until('the dial on A to answer B\'s question again', async () => {
+    const answered = await until('the dial on A to answer B\'s question again', async () => {
       const n = ++presses
       const state = await read(`read-back-${n}`, 15_000)
       if (!state.ok || state.id !== reasked) return null
       const receipt = await press(`send-back-${n}`, state, 15_000)
-      return receipt.ok ? receipt : null
+      return receipt.ok ? state : null
     }, 120_000, 1_000)
+    expect(answered.token).toBe(open.token)
     const landed = async () => (await b.daemon.capture(pane)).includes('you chose Coffee') || null
     await until('the answer to land on B', landed, 45_000, 500)
     again.close()

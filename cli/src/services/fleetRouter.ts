@@ -153,7 +153,8 @@ export class FleetRouter implements FleetRouting {
   /** machineId → name, from the last wheel read, for describe(). */
   private machineNames = new Map<string, string>()
 
-  /** `fleet` undefined = no lane to any other machine exists; every agent is this computer's. */
+  /** `fleet` undefined = no lane to any other machine exists. An agent is still this computer's only when listed on
+   *  it or held by its sessions; any other is refused (#5598). */
   constructor(private readonly local: FleetLocal, readonly fleet?: MachineFleet) {}
 
   /** This computer's id, or the placeholder when it has none yet. */
@@ -362,11 +363,11 @@ export class FleetRouter implements FleetRouting {
 
   /** The lane to another machine's agent, or undefined when it has no known machine or this router no lane: a refusal,
    *  logged by its kind when [what] names one. Asked only of an agent that is not this computer's. */
-  private laneTo(agentId: string, what?: 'turn' | 'stop' | 'answer'): Lane | undefined {
+  private laneTo(agentId: string, what?: keyof typeof REFUSED): Lane | undefined {
     const machineId = this.machineOf(agentId)
     if (machineId && this.fleet) return { machineId, fleet: this.fleet }
     const why = machineId ? 'no lane' : 'no machine'
-    if (what) this.local.log(`cable: refused a ${what} for ${agentId.slice(0, 8)} — ${why}`)
+    if (what) this.local.log(`cable: refused ${REFUSED[what]} for ${agentId.slice(0, 8)} — ${why}`)
     return undefined
   }
 
