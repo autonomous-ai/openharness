@@ -78,6 +78,13 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
   // Yes runs those hooks for every cloud session started here, a lasting setting answered on the computer.
   { title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [onComputer('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
+  // Computer use's on/off choice, drawn in the pane as computer use is enabled from `/mcp` or a mod asks for it
+  // (computer-use-toggle-2.1.351-from-source.txt, #5648): the title (linux-x64 103556300), `Turn off computer use in all
+  // projects` (103565851), `Turn on` and `Not now` shared, in the wait line's order (103549266). Its body says what
+  // computer use may do, never read. Turn on writes the person's settings and Turn off reaches every project on the
+  // machine: both answered on the computer, Not now from the dial.
+  { title: 'Turn on computer use?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Turn on'), onComputer('Turn off computer use in all projects'), walkedRow('Not now')] },
 ]
 
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
@@ -85,8 +92,8 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
- * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval and the
- * cloud session's launch question. The shared parser reads
+ * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
+ * cloud session's launch question and computer use's on/off choice (#5648). The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.

@@ -796,6 +796,13 @@ describe('a walked screen coloured word by word', () => {
       walked('Turn on', 'Turn off computer use in all projects', 'Not now')],
   ]
 
+  // Every walked choice keeps a row the dial may send, its decline; only a screen read by a line of its own has every row
+  // answered on the computer, as Leader01 ruled (#5648).
+  const EVERY_ROW_ON_COMPUTER = new Set<string>([])
+  it.each(WALKED)('%s offers a row the dial may send, unless read by a line of its own', (name, _second, _title, rows) => {
+    expect(rows.some(row => !row.onComputer)).toBe(!EVERY_ROW_ON_COMPUTER.has(name))
+  })
+
   it.each(WALKED)('reads %s as the same open question, its second row and footer coloured', (name, second, title, rows) => {
     const capture = coloured(own(name), second)
     // The second row's first two words never come through whole: each is a run of its own.
