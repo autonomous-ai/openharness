@@ -123,12 +123,23 @@ String? readDaemonCredential({Map<String, String>? environment}) {
 }
 
 /// An [HttpClient] whose every connection goes to the socket at [path],
-/// whatever host the URL names.
+/// whatever host the URL names. No proxy: one from `http_proxy` would turn the
+/// request line into an absolute URL, which the daemon refuses (#5605).
 HttpClient unixHttpClient(String path) => HttpClient()
+  ..findProxy = ((_) => 'DIRECT')
   ..connectionFactory = (uri, proxyHost, proxyPort) => Socket.startConnect(
     InternetAddress(path, type: InternetAddressType.unix),
     0,
   );
+
+/// An [HttpClient] for the daemon's loopback port. Dart takes `http_proxy`
+/// for loopback too, which would send the request and its local credential to
+/// the proxy (#5605); any other host keeps the environment's proxy.
+HttpClient loopbackHttpClient() => HttpClient()
+  ..findProxy = (uri) =>
+      const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host)
+      ? 'DIRECT'
+      : HttpClient.findProxyFromEnvironment(uri);
 
 /// Which way the app currently reaches the daemon. One instance is shared by
 /// discovery, REST and the local WebSocket so they agree.
@@ -274,7 +285,9 @@ class LocalDaemonHttpAdapter implements HttpClientAdapter {
   /// the same client sends anywhere else (a loopback override for another
   /// local service) goes where its URL says.
   final Uri daemonBase;
-  final IOHttpClientAdapter _tcp = IOHttpClientAdapter();
+  final IOHttpClientAdapter _tcp = IOHttpClientAdapter(
+    createHttpClient: loopbackHttpClient,
+  );
   IOHttpClientAdapter? _unix;
   String? _unixPath;
 

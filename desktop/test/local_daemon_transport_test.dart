@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -84,6 +85,43 @@ class _Daemon {
   );
 
   Future<void> close() => server.close(force: true);
+}
+
+/// A proxy in the environment, as `http_proxy` sets one, for every address. Dart applies it to
+/// loopback too (#5605).
+class _ProxyEverything extends HttpOverrides {
+  _ProxyEverything([this.proxy = 'PROXY 127.0.0.1:9']);
+
+  final String proxy;
+
+  @override
+  String findProxyFromEnvironment(Uri url, Map<String, String>? environment) =>
+      proxy;
+}
+
+/// [body] with [_ProxyEverything] in force.
+Future<T> _underProxy<T>(Future<T> Function() body, [String? proxy]) =>
+    HttpOverrides.runWithHttpOverrides(
+      body,
+      proxy == null ? _ProxyEverything() : _ProxyEverything(proxy),
+    );
+
+/// A raw listener that answers each request with an empty 200 and hands over its request line.
+Future<(ServerSocket, Future<String>)> _rawListener(
+  InternetAddress address,
+) async {
+  final server = await ServerSocket.bind(address, 0);
+  final line = Completer<String>();
+  server.listen((socket) {
+    var heard = '';
+    socket.listen((data) {
+      heard += latin1.decode(data);
+      if (!heard.contains('\r\n\r\n') || line.isCompleted) return;
+      line.complete(heard.substring(0, heard.indexOf('\r\n')));
+      socket.write('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n');
+    });
+  });
+  return (server, line.future);
 }
 
 void main() {
@@ -702,6 +740,96 @@ void main() {
 
       expect(tcp.selects, 0);
       expect(transport.socketPath, isNull);
+    });
+  });
+
+  group('a proxy in the environment (#5605)', () {
+    test('the socket gets the plain request line', () async {
+      final (server, line) = await _rawListener(
+        InternetAddress(socketPath, type: InternetAddressType.unix),
+      );
+      addTearDown(server.close);
+      final client = unixHttpClient(socketPath);
+      addTearDown(() => client.close(force: true));
+
+      await _underProxy(() async {
+        final request = await client.getUrl(
+          Uri.parse('http://127.0.0.1:18473/api/status'),
+        );
+        await (await request.close()).drain<void>();
+      });
+      expect(await line, 'GET /api/status HTTP/1.1');
+    });
+
+    test('REST over the port goes to the daemon, not the proxy', () async {
+      final tcp = await start(_Daemon.tcp());
+      final daemonBase = Uri.parse('http://127.0.0.1:${tcp.server.port}');
+      final dio = Dio()
+        ..httpClientAdapter = LocalDaemonHttpAdapter(
+          LocalDaemonTransport(),
+          daemonBase: daemonBase,
+        );
+      addTearDown(() => dio.close(force: true));
+
+      final response = await _underProxy(
+        () => dio.get<Map<String, dynamic>>('$daemonBase/api/auth/me'),
+      );
+      expect(response.data?['data'], {'via': 'tcp'});
+      expect(tcp.hits, ['/api/auth/me']);
+    });
+
+    test('discovery asks the port, not the proxy', () async {
+      final tcp = await start(_Daemon.tcp());
+      final endpoint = await _underProxy(
+        () => LocalCliDiscovery(
+          config: configFor(tcp),
+          identity: LocalMachineIdentity(computerIdFile: identityFile),
+          transport: LocalDaemonTransport(),
+        ).discover(),
+      );
+
+      expect(endpoint, isNotNull);
+      expect(tcp.hits, ['/api/status']);
+    });
+
+    test('the local WebSocket dials the port, not the proxy', () async {
+      final tcp = await start(_Daemon.tcp());
+      final conn = WsConn(
+        wsBaseUrl: 'wss://unused.example',
+        autonomousEnv: 'prod',
+        machineId: 'm1',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+        transportKind: WsTransportKind.localPlaintext,
+        localWsUri: Uri.parse('ws://127.0.0.1:${tcp.server.port}/api/local-ws'),
+        localTransport: LocalDaemonTransport(),
+      );
+      addTearDown(conn.close);
+      await _underProxy(() async {
+        await conn.connect();
+        for (var i = 0; i < 100 && tcp.selects == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+
+      expect(tcp.selects, 1);
+      expect(tcp.hits, ['/api/local-ws']);
+    }, skip: _portCredentialSkip);
+    test('another host still goes through the proxy', () async {
+      final (proxy, line) = await _rawListener(InternetAddress.loopbackIPv4);
+      addTearDown(proxy.close);
+      final client = loopbackHttpClient();
+      addTearDown(() => client.close(force: true));
+
+      await _underProxy(() async {
+        final request = await client.getUrl(
+          Uri.parse('http://example.invalid/api/status'),
+        );
+        await (await request.close()).drain<void>();
+      }, 'PROXY 127.0.0.1:${proxy.port}');
+      expect(await line, 'GET http://example.invalid/api/status HTTP/1.1');
     });
   });
 }
