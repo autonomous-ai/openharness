@@ -1,0 +1,30 @@
+
+
+? Which database should I use?
+
+  • Postgres
+  • SQLite
+  • MySQL
+
+? Ship it today?
+
+  • Yes
+  • No
+
+• [2mWorking[0m [2m(1s • [0;1mesc[0;2m to interrupt)
+
+• [0mMessages to be submitted after next tool call[2m (press [0;1mesc[0;2m to interrupt and send immediately)
+  ↳ > Which database should I use?
+
+[0m    [2mSQLite
+
+• [0mQueued follow-up inputs
+
+  Ship it today?
+
+  [1;7m› 1. Yes                                                                                        
+[0m    2. No
+    3. Other
+
+  [1menter[0m submit   [1mctrl+][0m skip   [1mshift+→[0m main prompt
+

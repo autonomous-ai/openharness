@@ -79,6 +79,10 @@ export const DIAL_WAIT_CLEARED = ['process', 'transcript'] as const
  *  (docs/plans/2026-12-16-turn-without-end-design.md). */
 export const DIAL_STOPPED_WHERE = ['pane', 'outside'] as const
 export type DialStoppedWhere = typeof DIAL_STOPPED_WHERE[number]
+/** The questions an agent asks the person in its pane that ring a dial row of their own, counted by kind alone: `queued`
+ *  a question an agent queued while it works (#5520, docs/plans/2026-12-16-codex-queued-question-design.md). A list, so
+ *  a later kind is one entry. */
+export const DIAL_NEEDS_QUESTION_KINDS = ['queued'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
@@ -94,6 +98,7 @@ export type DialRingWaitSource = typeof DIAL_RING_WAIT_SOURCES[number]
 export type DialRingFailedSource = typeof DIAL_RING_FAILED_SOURCES[number]
 export type DialRingFailedKind = typeof DIAL_RING_FAILED_KINDS[number]
 export type DialWaitCleared = typeof DIAL_WAIT_CLEARED[number]
+export type DialNeedsQuestionKind = typeof DIAL_NEEDS_QUESTION_KINDS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -172,6 +177,9 @@ export const DIAL_DEVICE_METRICS = [
   // Each stop mid-turn with no end a dial was told of, by its engine and place
   // (docs/plans/2026-12-16-turn-without-end-design.md).
   ...DIAL_SKILL_ENGINES.flatMap(e => DIAL_STOPPED_WHERE.map(w => `dial_stopped_${e}_${w}` as const)),
+  // Each Needs you row for a queued question that rang a dial, by its kind alone
+  // (docs/plans/2026-12-16-codex-queued-question-design.md, "The measure").
+  ...DIAL_NEEDS_QUESTION_KINDS.map(k => `dial_needs_question_${k}` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

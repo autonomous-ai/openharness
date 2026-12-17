@@ -22,6 +22,7 @@ interface Block {
   QUESTION_BOUNDS: unknown
   maskSecrets: (text: string) => { text: string; count: number }
   askedQuestions: (toolInput: unknown) => Asked[] | null
+  queuedQuestions: (toolInput: unknown) => Asked[] | null
 }
 
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -36,7 +37,8 @@ function blockText(): string {
 }
 
 /** The block run alone, with no global but Buffer: it uses nothing else of the hook. */
-const hook = (): Block => runInNewContext(`${blockText()};({ QUESTION_BOUNDS, maskSecrets, askedQuestions })`, { Buffer }) as Block
+const hook = (): Block =>
+  runInNewContext(`${blockText()};({ QUESTION_BOUNDS, maskSecrets, askedQuestions, queuedQuestions })`, { Buffer }) as Block
 
 /** Code as esbuild prints it: no comments, no types, one layout. */
 const code = (text: string) => transformSync(text, { loader: 'ts' }).code
@@ -229,5 +231,55 @@ describe('the hook\'s AskUserQuestion block', () => {
       { questions: [{ question: 'Which?', options: ['Yes'] }] }, { questions: [{ question: 'Which?', options: [{ label: 7 }] }] },
       { questions: [{ question: 'Which?', options: [{ description: 'Yes' }] }] },
     ]) expect(askedQuestions(input), JSON.stringify(input)).toBeNull()
+  })
+})
+
+/** A Codex call queued while it works, its input as its PostToolUse hook gives it: titles and options' labels (#5520). */
+const queuedInput = (questions: Array<{ title: unknown; options: unknown }>) => ({ questions })
+
+describe('the hook\'s questions of a Codex call queued while it works (#5520)', () => {
+  const recorded = JSON.parse(source('./engines/codex/__fixtures__/async-question-hook-post-two-in-one-call-0.175.0.json')) as {
+    tool_input: { questions: Array<{ title: string; options: string[] }> }
+  }
+
+  it('gives the recorded call\'s titles and options as AskUserQuestion\'s are shaped', () => {
+    const { queuedQuestions, askedQuestions } = hook()
+    const asked = recorded.tool_input.questions
+    expect(queuedQuestions(recorded.tool_input)).toEqual([
+      { question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] },
+      { question: 'Ship it today?', options: ['Yes', 'No'] },
+    ])
+    expect(queuedQuestions(recorded.tool_input))
+      .toEqual(askedQuestions(toolInput(asked.map(({ title, options }) => ({ question: title, labels: options })))))
+  })
+
+  it('masks a title and its options as the screen\'s mask shapes a whole call', () => {
+    const questions = [
+      { question: `Deploy with ${KEY}?`, labels: [`Use ${KEY}`, `Use ${OTHER_KEY}`, 'No'] },
+      { question: 'Ship it today?', labels: ['Yes', 'No'] },
+    ]
+    expect(hook().queuedQuestions(queuedInput(questions.map(({ question, labels }) => ({ title: question, options: labels })))))
+      .toEqual(questions.map(({ question, labels }, i) => screenMasked(question, labels, i + 1)))
+  })
+
+  it('is null past a bound, for a control character, and for any other input', () => {
+    const { queuedQuestions } = hook()
+    const ship = { title: 'Ship it today?', options: ['Yes', 'No'] }
+    for (const input of [
+      undefined, null, {}, queuedInput([]), { questions: 'Ship it today?' }, { questions: [null] },
+      queuedInput([ship, ship, ship, ship, ship]),
+      queuedInput([{ title: `${'😀'.repeat(1000)}a`, options: ['Yes'] }]),
+      queuedInput([{ title: 'Ship it today?', options: ['Yes', 7] }]),
+      queuedInput([{ title: 'Ship it today?', options: [{ label: 'Yes' }] }]),
+      queuedInput([{ title: 'Ship it today?', options: [`${'😀'.repeat(100)}a`] }]),
+      queuedInput([{ title: 'Ship it today?', options: Array.from({ length: 9 }, (_, i) => `Option ${i + 1}`) }]),
+      queuedInput([{ title: 'Ship it today?', options: [] }]),
+      queuedInput([{ title: 'Ship it today?', options: 'Yes' }]),
+      queuedInput([{ title: 7, options: ['Yes'] }]),
+      queuedInput([{ title: 'Ship it\u001b[31m today?', options: ['Yes'] }]),
+      queuedInput([{ title: 'Ship it today?', options: ['Yes\u009b31m'] }]),
+      // AskUserQuestion's own shape is not a queued call's.
+      toolInput([{ question: 'Ship it today?', labels: ['Yes', 'No'] }]),
+    ]) expect(queuedQuestions(input), JSON.stringify(input)).toBeNull()
   })
 })

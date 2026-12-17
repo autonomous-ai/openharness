@@ -52,7 +52,9 @@ export type FleetEvent =
       tier?: Tier
       /** A summary of a failed turn: a card with no tier (a cloud harness's) is decided here, where it rings. */
       failed?: boolean }
-  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown }
+  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown
+      /** Its agent queued it while it works (#5520): the dial rings that agent's next one in place. */
+      queued?: true }
   | { machineId: string; kind: 'questionClosed'; agentId: string; requestId: string }
   | { machineId: string; kind: 'state'; state: FleetMachine['state'] }
 

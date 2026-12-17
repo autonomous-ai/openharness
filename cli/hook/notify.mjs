@@ -2274,7 +2274,7 @@ const ENGINE_NAMES = {
 // its own (Buffer its one global) and holds to the daemon's code.
 
 // How much /api/hook/question takes: src/hookServer.ts HOOK_QUESTION_BOUNDS, which that spec keeps this equal to.
-const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 }
+const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 }
 
 // A copy of src/lib/secretMask.ts, every constant and regex as there: its comments give each rule's reason.
 const MASK = '[secret]'
@@ -2407,7 +2407,36 @@ function askedQuestions(toolInput) {
   }
   return shaped
 }
+
+/**
+ * The questions of a Codex call that asks without stopping its turn (`request_user_input_async`, [toolInput] as its
+ * PostToolUse hook gives it: `{ questions: [{ title, options }] }`, each option a label) as askedQuestions shapes
+ * Claude Code's, with the same fold, mask and bounds (#5520). Null for any other input. A title the mask changed in a
+ * call of two or more gains its `(i)` place there, which Codex's pane never draws: the daemon's check of the title on
+ * screen refuses that question, so nothing is typed for it and the person answers it on the computer.
+ */
+function queuedQuestions(toolInput) {
+  const asked = toolInput?.questions
+  if (!Array.isArray(asked) || !asked.every((entry) => typeof entry?.title === 'string' && Array.isArray(entry.options)
+    && entry.options.every((option) => typeof option === 'string'))) return null
+  return askedQuestions({ questions: asked.map(({ title, options }) => ({ question: title, options: options.map((label) => ({ label })) })) })
+}
 // ---- end of AskUserQuestion's questions ----
+
+/** Whether [value] is a Codex call's id the question route takes: Codex's own are short runs of printable ASCII, so
+ *  anything else, a space or line break included, is not sent rather than refused there (src/hookServer.ts). */
+function codexCallId(value) {
+  return typeof value === 'string' && value.length <= QUESTION_BOUNDS.callId && /^[\x21-\x7e]+$/.test(value)
+}
+
+/** Whether Codex queued a `request_user_input_async` call: its tool response, JSON text, says `accepted: true`. */
+function codexAccepted(response) {
+  try {
+    return typeof response === 'string' && JSON.parse(response)?.accepted === true
+  } catch {
+    return false
+  }
+}
 
 function validRegistryString(value, max = 4096) {
   return typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
@@ -2924,9 +2953,9 @@ async function main() {
 
   // What Claude Code and Codex tell the daemon of a pane's turn beyond its registration: a wait on the person, a
   // subagent of Claude Code's, and Codex's own turn end and interrupt. The wait carries the event and the tool's name
-  // only, never a tool's input or what is asked; Claude Code's AskUserQuestion questions go on their own to
-  // /api/hook/question, masked and bounded (askedQuestions). Every answer, none included, leaves the hook silent on
-  // stdout with exit 0, which both engines read as no decision (main()'s finally).
+  // only, never a tool's input or what is asked; Claude Code's AskUserQuestion questions, and those Codex queues while it
+  // works, go on their own to /api/hook/question, masked and bounded (askedQuestions). Every answer, none included,
+  // leaves the hook silent on stdout with exit 0, which both engines read as no decision (main()'s finally).
   if (engine === 'claude' || engine === 'codex') {
     const sessionId = input.session_id
     if (event === 'PreToolUse' || event === 'PermissionRequest' || event === 'Elicitation') {
@@ -2940,6 +2969,19 @@ async function main() {
         const taken = waited === true || waited === 'late'
         const questions = taken && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
         const body = questions && { sessionId, questions, ...mutationFields }
+        // Past the route's own limit nothing is sent, never fewer questions.
+        if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
+      }
+      return
+    }
+    // A Codex question queued under its working line, which waits on the person while Codex works on (#5520). From
+    // PostToolUse, never PreToolUse: Codex runs PreToolUse before it checks the call's input, and only a call it
+    // accepted queues anything. The call's id keeps its questions apart from another call's, since no wait came first.
+    if (engine === 'codex' && event === 'PostToolUse') {
+      if (input.tool_name === 'request_user_input_async' && codexAccepted(input.tool_response)
+        && codexCallId(input.tool_use_id)) {
+        const questions = queuedQuestions(input.tool_input)
+        const body = questions && { sessionId, callId: input.tool_use_id, questions, ...mutationFields }
         // Past the route's own limit nothing is sent, never fewer questions.
         if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
       }

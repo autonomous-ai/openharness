@@ -1,0 +1,30 @@
+ 
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.175.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;5;255m[48;5;238m                                                                                                    
+[1;2m› [0m[38;5;255m[48;5;238mstart                                                                                             
+                                                                                                    
+[39m[49m                                                           
+[38;5;75m? Which database should I use?[39m                                
+                                                               
+  [38;5;116m• [39mPostgres                                                    
+  [38;5;116m• [39mSQLite                                                      
+  [38;5;116m• [39mMySQL                                                        
+                                                                  
+                                                                  
+                                                                   
+                                                                  
+                                                                  
+[2m◦[0m [2mWorking[0m [2m(9s • [0;1mesc[0;2m to interrupt)[0m                                
+                                                              
+[2m• [0mMessages to be submitted after next tool call[2m (press [0;1mesc[0;2m to interrupt and send immediately)
+  ↳ > Which database should I use?[0m                         
+                                                         
+    [2mSQLite[0m                                                                                        
+             
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m my draft text                                                                                     
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;223mGPT-6.2-Sol default[39m · [38;5;151m<tmp>/work[39m · [38;5;224mstart[39m                                      
+  [1mtab[0m to queue message                                                                             

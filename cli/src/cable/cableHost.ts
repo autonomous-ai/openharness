@@ -2176,8 +2176,8 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog } | null {
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2185,7 +2185,8 @@ export function cableQuestionFor(
   // A dialog the engine waits on (#5479): a code, which only the known ones pass. Another is no question with none to
   // ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions }
+  // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 
