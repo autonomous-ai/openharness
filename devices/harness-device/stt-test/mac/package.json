@@ -1,0 +1,10 @@
+{
+  "name": "stt-test-mac",
+  "private": true,
+  "type": "module",
+  "description": "Speech-to-text test on this Mac (#5617): test tool only, never released",
+  "dependencies": {
+    "@grpc/grpc-js": "^1.13.0",
+    "@grpc/proto-loader": "^0.7.13"
+  }
+}

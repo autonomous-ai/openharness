@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Speech test</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; background: #111; color: #eee; max-width: 720px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; }
+  .services { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+  .services button { background: #222; color: #eee; border: 1px solid #444; border-radius: 20px; padding: 8px 14px; font-size: 15px; cursor: pointer; }
+  .services button.on { border-color: #3ddc84; color: #3ddc84; background: #13281b; }
+  #rec { width: 100%; padding: 18px; font-size: 18px; border-radius: 12px; border: 0; background: #3ddc84; color: #000; cursor: pointer; }
+  #rec.recording { background: #e5484d; color: #fff; }
+  #status { color: #999; margin: 14px 0 6px; min-height: 20px; }
+  #text { font-size: 22px; line-height: 1.4; white-space: pre-wrap; }
+  .history { margin-top: 28px; border-top: 1px solid #333; padding-top: 10px; color: #bbb; font-size: 14px; }
+  .history div { margin: 8px 0; }
+</style>
+</head>
+<body>
+<h1>Speech test</h1>
+<div class="services" id="services"></div>
+<button id="rec">Hold to talk</button>
+<div id="status"></div>
+<div id="text"></div>
+<div class="history" id="history"></div>
+<script>
+const SERVICES = [
+  ['deepgram-vi', 'Deepgram · vi'], ['deepgram-en', 'Deepgram · en'],
+  ['parakeet-en', 'Parakeet · en'], ['parakeet-vi', 'Parakeet · vi'],
+  ['whisper', 'Whisper · gpt-4o-transcribe'],
+]
+let picked = localStorage.getItem('service') || 'deepgram-vi'
+const box = document.getElementById('services')
+for (const [id, name] of SERVICES) {
+  const b = document.createElement('button'); b.textContent = name; b.dataset.id = id
+  b.onclick = () => { picked = id; localStorage.setItem('service', id); draw() }
+  box.appendChild(b)
+}
+function draw() { for (const b of box.children) b.classList.toggle('on', b.dataset.id === picked) }
+draw()
+
+const rec = document.getElementById('rec'), status = document.getElementById('status'), text = document.getElementById('text')
+let ctx, node, source, stream, chunks = [], recording = false, started = 0
+
+async function start() {
+  if (recording) return
+  recording = true; chunks = []
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+  ctx = new AudioContext({ sampleRate: 16000 })
+  source = ctx.createMediaStreamSource(stream)
+  node = ctx.createScriptProcessor(4096, 1, 1)
+  node.onaudioprocess = (e) => { if (recording) chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))) }
+  source.connect(node); node.connect(ctx.destination)
+  started = Date.now()
+  rec.classList.add('recording'); rec.textContent = 'Recording… release to send'
+  status.textContent = ''; text.textContent = ''
+}
+
+function wav(samples, rate) {
+  const n = samples.reduce((a, c) => a + c.length, 0), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf)
+  const s = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)) }
+  s(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt '); v.setUint32(16, 16, true)
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true)
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, n * 2, true)
+  let o = 44
+  for (const c of samples) for (let i = 0; i < c.length; i++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, c[i])) * 0x7fff, true)
+  return new Blob([buf], { type: 'audio/wav' })
+}
+
+async function stop() {
+  if (!recording) return
+  recording = false
+  const seconds = ((Date.now() - started) / 1000).toFixed(1)
+  rec.classList.remove('recording'); rec.textContent = 'Hold to talk'
+  source.disconnect(); node.disconnect(); stream.getTracks().forEach((t) => t.stop())
+  const rate = ctx.sampleRate; await ctx.close()
+  if (!chunks.length) { status.textContent = 'Nothing recorded'; return }
+  const name = SERVICES.find(([id]) => id === picked)[1]
+  status.textContent = `${name}: sending ${seconds} s…`
+  let out
+  try {
+    const r = await fetch('/transcribe?service=' + picked, { method: 'POST', body: wav(chunks, rate) })
+    out = await r.json()
+  } catch { out = { error: 'The local server is not running' } }
+  const ms = out.ms !== undefined ? `${out.ms} ms` : ''
+  status.textContent = `${name} · ${seconds} s of speech${ms ? ' · ' + ms : ''}`
+  text.textContent = out.error ? out.error : out.text
+  const h = document.createElement('div')
+  h.textContent = `${name}${ms ? ' · ' + ms : ''}: ${out.error ? '[' + out.error + ']' : out.text}`
+  document.getElementById('history').prepend(h)
+}
+
+rec.addEventListener('mousedown', start)
+rec.addEventListener('mouseup', stop)
+rec.addEventListener('mouseleave', () => recording && stop())
+document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); start() } })
+document.addEventListener('keyup', (e) => { if (e.code === 'Space') { e.preventDefault(); stop() } })
+</script>
+</body>
+</html>
