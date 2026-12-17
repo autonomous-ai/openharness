@@ -23,6 +23,7 @@ import { line, RAN } from '../cable/hosts/__fixtures__/approvedCommandLines.js'
 import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
 import type { CodexRunEnd } from '../cable/hosts/codexQueue.js'
+import type { Served } from '../cable/hosts/codexServed.js'
 import type { ClaudeAppSession } from '../cable/hosts/claudeAppStore.js'
 import type { CodexAppRead, CodexAppThread } from '../cable/hosts/codexAppThreads.js'
 import { CMUX_APP_BINARY, type CmuxClient, type CmuxInputState, type CmuxSession } from '../cable/hosts/cmuxCli.js'
@@ -303,7 +304,8 @@ const readers = vi.hoisted(() => ({
   // Windows' process table, as the PTY host gives it: none unless a spec gives one.
   listProcesses: vi.fn(async () => [] as Array<RunningProcess & { startMarker?: string }>),
   // Each Codex daemon lookup the devices made, with what it was given: its answer is never a server.
-  servedLookup: vi.fn((_platform: NodeJS.Platform, _nesting?: unknown) => async (asks: readonly unknown[]) => asks.map(() => undefined)),
+  servedLookup: vi.fn((_platform: NodeJS.Platform, _nesting?: unknown) =>
+    async (asks: readonly unknown[]): Promise<ReadonlyArray<Served | undefined>> => asks.map(() => undefined)),
 }))
 /** How long after its last stop, or a change of its state, an agent counts as at rest for a Clarify. */
 const SETTLES_MS = 2_000
@@ -17348,7 +17350,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       // daemon, and the lookup the TUI on the terminal.
       it('a Codex its daemon runs, in tmux, gets 0 reads: while its client is asked, and once it is known', async () => {
         const [DAEMON, TUI, CLAUDE] = [900, 4646, 4545]
-        const lookups: Array<(answers: ReadonlyArray<{ client?: { app: string; tty?: string; pid?: number } } | undefined>) => void> = []
+        const lookups: Array<(answers: ReadonlyArray<Served | undefined>) => void> = []
         readers.servedLookup.mockImplementationOnce(() => () => new Promise((resolve) => { lookups.push(resolve) }))
         const { add, asked, reads } = fakeReads(CLAUDE)
         add(TUI, 'tmux', 'codex')

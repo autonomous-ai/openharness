@@ -1975,6 +1975,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       for (const { processIdentity } of core.agents.live()) if (processIdentity) pids.add(processIdentity.pid)
       return pids
     },
+    codexClientUnknown: () => observed.codexClientUnknown(),
     // herdr's agents with no session herdr lists itself: one another source holds by its pane is that source's.
     herdr: (): HerdrCandidate[] => registry.entries().flatMap(({ agent, source }) =>
       source === herdr && agent.sessionId === undefined && (agent.engine === 'claude' || agent.engine === 'codex')

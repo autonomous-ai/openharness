@@ -103,6 +103,7 @@ function rig(w: World = world(), over: Partial<DialogLookDeps> = {}) {
       return w.rows && Promise.resolve(w.rows)
     },
     listed: () => w.listed,
+    codexClientUnknown: () => false,
     herdr: () => w.herdr,
     herdrRead: async (pane) => {
       calls.herdrReads.push(pane)

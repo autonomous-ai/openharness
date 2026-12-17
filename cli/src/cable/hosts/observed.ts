@@ -595,15 +595,30 @@ export class ObservedSource implements HostSource {
     })
   }
 
-  /** Every listed agent's process and its latest hook's caller, an ended one's too, as a process whose session ended may
-   *  start the next: the dialog look reads none of them, so a listed agent costs no read of its screen (#5624). */
+  /** Every listed agent's process, its latest hook's caller, and the client it is seen through, an ended one's too, as a
+   *  process whose session ended may start the next: the dialog look reads none of them, so a listed agent costs no read
+   *  of its screen (#5624). A session Codex's daemon runs names the daemon alone, so its client TUI, on the terminal, is
+   *  its: the one TUI, the TUIs all in one app, or one in tmux or herdr and the multiplexer's client it is seen through,
+   *  as the tick judges its place by them. */
   listedPids(): ReadonlySet<number> {
     const pids = new Set<number>()
     for (const e of this.entries.values()) {
       pids.add(e.pid)
       if (e.caller !== undefined) pids.add(e.caller)
+      if (e.outer?.pid !== undefined) pids.add(e.outer.pid)
+      for (const client of e.servedClients ?? []) pids.add(client.pid)
     }
     return pids
+  }
+
+  /** A session Codex's daemon runs, or may (its lookup under way, or the machine not read), whose client TUI is not
+   *  known: its lookup runs, failed, or names none (two in two apps, more than it reads). Any Codex on a terminal may
+   *  be that listed agent, so the dialog look reads none while one is (#5624). */
+  codexClientUnknown(): boolean {
+    for (const e of this.entries.values()) {
+      if (this.servedBy(e) && e.outer?.pid === undefined && !e.servedClients?.length) return true
+    }
+    return false
   }
 
   onChange(listener: () => void): () => void {

@@ -31,6 +31,9 @@ export interface DialogLookDeps {
   processes(): Promise<readonly RunningProcess[]> | null
   /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>
+  /** A listed session Codex's daemon runs has no client TUI known (ObservedSource.codexClientUnknown): any outside Codex
+   *  may be that one, so none is walked or read, and none is made a record, until it is known. */
+  codexClientUnknown(): boolean
   herdr(): readonly HerdrCandidate[]
   /** A herdr pane's visible screen, cut to its bounds; null when it was not read. */
   herdrRead(pane: string): Promise<string | null>
@@ -211,9 +214,12 @@ export class DialogLook implements HostSource {
     const names: ProcessName[] = rows.map((row) => ({ pid: row.pid, ppid: row.ppid, executable: commandOf(row) }))
     const table = new Map(names.map((row) => [row.pid, row]))
     this.parents = new Map(rows.map(({ pid, ppid }) => [pid, { pid, ppid }]))
-    this.update(rows, look.start)
+    // A listed Codex session whose client is not known may be any outside Codex: none is read this look.
+    const codex = !this.deps.codexClientUnknown()
+    this.update(rows, look.start, codex)
+    // A herdr agent at work is not read either: herdr says it is at no dialog.
     const due = [...this.records.values()]
-      .filter((r) => !(r.of === 'herdr' && r.working) && r.dueAt <= look.start)
+      .filter((r) => (r.of === 'herdr' ? !r.working : codex || r.engine !== 'codex') && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
     await this.findTerminals(due, names, table, look)
     const panes = await this.listPanes(due, look)
@@ -233,8 +239,9 @@ export class DialogLook implements HostSource {
   }
 
   /** Records of processes gone, now listed or no longer herdr's to give, dropped with their rows; one made for each
-   *  candidate new, due at once, while fewer than RECORDS_MAX are kept, and none for a process never read. */
-  private update(rows: readonly RunningProcess[], start: number): void {
+   *  candidate new, due at once, while fewer than RECORDS_MAX are kept, and none for a process never read, nor for a
+   *  Codex but when [codex]. */
+  private update(rows: readonly RunningProcess[], start: number, codex: boolean): void {
     const live = new Set(rows.map((row) => `${row.pid}:${row.generation}`))
     for (const key of this.never) if (!live.has(key)) this.never.delete(key)
     const candidates = new Map(dialogCandidates(rows, this.deps.listed()).map((c) => [processAgentId(c), c]))
@@ -252,6 +259,7 @@ export class DialogLook implements HostSource {
     const fresh = () => ({ dueAt: start, quiet: 0, misses: 0, shown: 0, said: new Set<string>() })
     for (const [agentId, c] of candidates) {
       if (this.records.has(agentId) || this.never.has(`${c.pid}:${c.generation}`)) continue
+      if (!codex && c.engine === 'codex') continue
       add({ of: 'process', agentId, engine: c.engine, pid: c.pid, generation: c.generation, ...fresh() })
     }
     for (const agent of herdr.values()) {
