@@ -11,6 +11,7 @@ import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart' show ConnectionStatus;
 import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
+import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
@@ -620,6 +621,35 @@ void main() {
     }
     await shutDown(tester);
   });
+
+  testWidgets(
+    "New Harness over another account's agent starts on your own computer",
+    (tester) async {
+      await launch(tester);
+      await openShared(tester, 'Fix login');
+      await ownerAnswers(tester);
+      expect(shown(tester), 'om/x');
+
+      await openFind(tester);
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(TerminalSearchOverlay),
+              matching: find.textContaining('New Harness', findRichText: true),
+            )
+            .first,
+      );
+      await frames(tester);
+
+      // The owner's computer is never this account's to start a harness on: the command's own pick.
+      expect(
+        tester.widget<NewAgentPage>(find.byType(NewAgentPage)).machineId,
+        'm',
+      );
+      expect(tester.takeException(), isNull);
+      await shutDown(tester);
+    },
+  );
 
   testWidgets("dimmed while the owner's computer is offline", (tester) async {
     await launch(tester);
