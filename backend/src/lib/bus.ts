@@ -570,7 +570,10 @@ export async function resumeVoiceUpload(deviceId: string): Promise<{ meta: Parke
     if (!metaStr) return null
     const pcm = await pub.getBuffer(voiceUploadPcmKey(deviceId))
     if (!pcm) return null
-    return { meta: JSON.parse(metaStr) as ParkedVoiceMeta, pcm }
+    // The device socket reads its fields with no catch around it: a stored value that is not an object is nothing parked.
+    const meta: unknown = JSON.parse(metaStr)
+    if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return null
+    return { meta: meta as ParkedVoiceMeta, pcm }
   } catch (err) { logger.error('[bus] resumeVoiceUpload failed', err, { deviceId }); return null }
 }
 export async function evictVoiceUpload(deviceId: string): Promise<void> {
