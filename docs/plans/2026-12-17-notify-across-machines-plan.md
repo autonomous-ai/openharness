@@ -227,7 +227,7 @@ So `lane=send` is read at upgrade (`deviceWs.ts:330-335`).
     cannot parse, or Redis being down, reads as no entry.
 - Produces (`DeviceService.ts`): `computerDeviceId(userId: string, env: 'prod' | 'stag', computerId: string): string`.
   This is the `cmp-…` id computed on line 100, exported and used there too.
-- Produces (`deviceWs.ts`): `helloDials(payload: Record<string, unknown>): number`.
+- Produces (`deviceWs.ts`): nothing exported; `helloDials` is internal to the file.
   - An integer from 0 to 16 counts as given.
   - Anything else, or no field, counts as 1: an older CLI's open socket is a dial (spec §1).
 - Only a `harness-cli` hello writes the key; other chips write none. The key is:
