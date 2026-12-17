@@ -70,6 +70,9 @@ describe('the production build', () => {
       `const { loadRivaAsr } = await import(${JSON.stringify(client)}); console.log(loadRivaAsr().service.Recognize.path)`],
       { cwd: out, encoding: 'utf8' })
     expect(path.trim()).toBe('/nvidia.riva.asr.RivaSpeechRecognition/Recognize')
+    // The fallback's client loads in the built file too: a throw at its import would fail the voice routes' start.
+    const parakeet = pathToFileURL(join(out, 'lib', 'parakeet.js')).href
+    execFileSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(parakeet)})`], { cwd: out, stdio: 'pipe' })
     for (const file of ['riva/proto/riva_asr.proto', 'riva/proto/riva_audio.proto', 'riva/proto/riva_common.proto', 'LICENSE']) {
       expect(readFileSync(join(out, 'lib/riva', file))).toEqual(readFileSync(join(src, 'lib/riva', file)))
     }
