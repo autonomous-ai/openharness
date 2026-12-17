@@ -253,10 +253,18 @@ export class QuestionInbox {
       answers[q.key] = selections[q.key].join(', ')
     }
     // Install the receipt before invoking any asynchronous terminal work.
-    entry.submitted = Promise.resolve().then(() => this.entries.get(agentId) === entry
+    const submitted: Promise<AnswerReceipt> = Promise.resolve().then(() => this.entries.get(agentId) === entry
       ? send({ agentId, requestId: entry.id, questions: entry.original, answers, selections, ...(freeTextKeys.length ? { freeTextKeys } : {}) })
       : { ok: false as const, error: 'This question changed. Open it again.' })
       .catch(() => ({ ok: false as const, error: 'Could not confirm the answer. Check the terminal.' }))
-    return entry.submitted
+      .then((receipt: AnswerReceipt): AnswerReceipt => {
+        if (receipt.ok || !receipt.unsent) return receipt
+        // Refused before anything was sent (its machine could not be reached): no answer, so none is kept, and the
+        // dial answers the same question again once the machine is back (#5598). The dial is told the words alone.
+        if (entry.submitted === submitted) entry.submitted = undefined
+        return { ok: false, error: receipt.error }
+      })
+    entry.submitted = submitted
+    return submitted
   }
 }
