@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { screenFor } from '../engines/screens.js'
@@ -10,6 +11,10 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 const POLL_MS = 1_500
 const MINUTE = 60_000
 const NONE = ''
+const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+/** A question that keeps its id by its words, and an approval, whose id is its whole body's. */
+const QUESTION = fixture('question-single.txt')
+const APPROVAL = fixture('permission-claude.txt')
 
 // A pane Harness opened, before its conversation binds (#5650): read from its launch on the watcher's own path, and a
 // screen the engine's own reader names rings as a dialog in a turn does.
@@ -268,6 +273,142 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(t.calls).toEqual([['rekey', 'a1', 's1']])
       expect(t.ended()).toEqual(['[question] a1 launch read ended · bound · reads=7'])
       expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
+  // Each part of the hand-over, one test each: removed alone, its test fails (review I2).
+  describe('the hand-over, part by part', () => {
+    const D = dialogRequestId('a1', 'trust')
+    const ids = (calls: Array<[string, string, string?]>, what: string) => calls.filter(([kind]) => kind === what).map(([, id]) => id)
+
+    it('a dialog moved at the bind and still drawn when the first turn ends, with no client, stays open: one ring, no close', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      await t.advance(POLL_MS * 2)
+      t.state.device = false
+      t.watcher.start('s1')
+      t.watcher.linger('s1', 'turn')
+      await t.advance(POLL_MS)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1']])
+      t.watcher.stopAll()
+    })
+
+    it('a miss read before the bind counts with one after it: the dialog closes on the second', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.state.screen = NONE
+      await t.advance(POLL_MS)
+      t.bind()
+      await t.advance(POLL_MS)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
+      t.watcher.stopAll()
+    })
+
+    it('a dialog in its slow reads at the bind is read again under the session when a device joins', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(15_000)
+      t.bind('s1', false)
+      await t.advance(POLL_MS)
+      t.watcher.reset()
+      await t.advance(POLL_MS * 2)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['dialog', D, 's1|trust']])
+      t.watcher.stopAll()
+    })
+
+    it('an approval answered before the bind and still drawn as the first turn ends closes then, and is not asked again', async () => {
+      const t = launching('claude')
+      t.state.screen = APPROVAL
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      const [asked] = ids(t.calls, 'question')
+      t.watcher.noteAnswered('a1', asked)
+      t.bind('s1', false)
+      t.watcher.start('s1')
+      t.watcher.linger('s1', 'turn')
+      await t.advance(15_000)
+      expect(t.calls).toEqual([['question', asked], ['rekey', 'a1', 's1'], ['gone', asked, 's1']])
+      t.watcher.stopAll()
+    })
+
+    it('a question asked before the bind keeps its id by its words when a device joins after it', async () => {
+      const t = launching('claude')
+      t.state.screen = QUESTION
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      t.watcher.reset()
+      await t.advance(POLL_MS * 2)
+      const asked = ids(t.calls, 'question')
+      expect(asked).toHaveLength(2)
+      expect(new Set(asked).size).toBe(1)
+      t.watcher.stopAll()
+    })
+
+    it('a launch key left unread for want of a client is not read beside the session once the bind\'s attach took it over', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.state.device = false
+      await t.advance(11 * MINUTE)
+      t.state.device = true
+      t.bind()
+      t.watcher.clientCame()
+      await t.advance(15_000)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1']])
+      t.watcher.stopAll()
+    })
+
+    it('the moved dialog closed, the same kind drawn again under the session takes the session\'s id', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      t.state.screen = NONE
+      await t.advance(POLL_MS * 2)
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      await t.advance(POLL_MS)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1'],
+        ['dialog', dialogRequestId('s1', 'trust'), 's1|trust']])
+      t.watcher.stopAll()
+    })
+
+    it('the moved dialog closed by a stop, the same kind drawn again under the session takes the session\'s id', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      t.watcher.stop('s1')
+      t.watcher.linger('s1', 'attach')
+      await t.advance(POLL_MS)
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1'],
+        ['dialog', dialogRequestId('s1', 'trust'), 's1|trust']])
+      t.watcher.stopAll()
+    })
+
+    it('a read in flight under the launch key as the conversation binds rings nothing', async () => {
+      const t = launching('claude')
+      let land: (screen: string) => void = () => {}
+      const capture = t.deps.capture
+      t.deps.capture = vi.fn(() => new Promise<string | null>((resolve) => { land = resolve }))
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS)
+      expect(t.deps.capture).toHaveBeenCalledOnce()
+      t.deps.capture = capture
+      t.bind()
+      land(CLAUDE_TRUST_PROMPT)
+      await t.advance(POLL_MS * 2)
+      expect(t.calls).toEqual([['rekey', 'a1', 's1']])
+      t.watcher.stopAll()
     })
   })
 
