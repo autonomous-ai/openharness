@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's mark (logo B), the adaptive icon's foreground and its monochrome layer (themed icons): written by
-     docs/branding/tim/build_icons.py from the master's geometry. -->
+<!-- Tim's launcher icon's foreground: the navy tile and the T where the frame puts them, written by
+     docs/branding/tim/build_icons.py from the master, docs/branding/tim/tim-framed.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#5FCB9F"
-        android:pathData="M49.5,0H51.75V49.5H108V51.75H51.75V108H49.5Z"/>
+    <path android:fillColor="#FF14223C"
+        android:pathData="M35.9423,26.64H72.0577A9.3023,9.3023 0 0 1 81.36,35.9423V72.0577A9.3023,9.3023 0 0 1 72.0577,81.36H35.9423A9.3023,9.3023 0 0 1 26.64,72.0577V35.9423A9.3023,9.3023 0 0 1 35.9423,26.64Z"/>
+    <path android:fillColor="#FF5FCB9F"
+        android:pathData="M50.5526,26.64H52.1395V50.5526H81.36V52.1395H52.1395V81.36H50.5526Z"/>
 </vector>
