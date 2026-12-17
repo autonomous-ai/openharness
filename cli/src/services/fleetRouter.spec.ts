@@ -688,6 +688,23 @@ describe('a turn, delivered and said so', () => {
     expect(local.answerReviewed).not.toHaveBeenCalled()
   })
 
+  // #5598 review: a read of this computer's sessions that threw after the core was asked again left the wait with no
+  // handler: an unhandled rejection, which ends the devices' process, and the turn waited out the 2 s. Refused at once.
+  it('refuses an agent at once when this computer\'s sessions cannot be read after asking the core again', async () => {
+    let asked = false
+    const local = localOf({ refresh: vi.fn(async () => { asked = true }) })
+    local.sessions = () => { if (asked) throw new Error('the view broke'); return [] }
+    const router = new FleetRouter(local)
+    vi.useFakeTimers()
+    try {
+      let result: unknown
+      void Promise.resolve(router.sendTurn('fresh', 'hi')).then((sent) => { result = sent })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(result).toEqual({ ok: false, machine: '', reason: TURN_NO_ROUTE })
+    } finally { vi.useRealTimers() }
+    expect(local.sendTurn).not.toHaveBeenCalled()
+  })
+
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
     vi.mocked(transcriptActivityAt).mockImplementation(async (path) => (path === '/t' ? 500 : null))
     const at = (agentId: string, over: object) => ({ ...session(agentId, 1, 'claude'), ...over }) as unknown as RegisteredSession
