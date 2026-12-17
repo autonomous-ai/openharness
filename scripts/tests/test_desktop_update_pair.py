@@ -1,15 +1,12 @@
-"""desktop/scripts/update-pair/pair.py: the versions, the bridge's Windows zip and the manifest the update pair serves."""
+"""desktop/scripts/update-pair/: the versions and the manifest pair.py serves, and the Tim-to-Tim shape of each OS's run."""
 import contextlib
 import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("update_pair", ROOT / "desktop/scripts/update-pair/pair.py")
@@ -19,8 +16,18 @@ spec.loader.exec_module(pair)
 
 class VersionTests(unittest.TestCase):
     def test_a_release_tag_gives_its_version_and_the_next_patch(self):
-        self.assertEqual(pair.versions("v1.4.74_desktop"), ("1.4.74", "1.4.75"))
+        self.assertEqual(pair.versions("v1.4.77_desktop"), ("1.4.77", "1.4.78"))
+        self.assertEqual(pair.versions("v1.5.0_desktop"), ("1.5.0", "1.5.1"))
         self.assertEqual(pair.versions("v2.0.9_desktop"), ("2.0.9", "2.0.10"))
+
+    # The pair is Tim to Tim: a release before the bridge, 1.4.77, is Harness, which installs and updates otherwise.
+    def test_a_release_before_the_bridge_is_refused(self):
+        for tag in ("v1.4.76_desktop", "v1.4.9_desktop", "v1.3.99_desktop", "v0.9.100_desktop"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(pair.Refused, r"older than v1\.4\.77_desktop"):
+                pair.versions(tag)
+        workflow = (ROOT / ".github/workflows/desktop-update-pair.yml").read_text()
+        self.assertIn("v1.4.77_desktop or newer", workflow)
+        self.assertIn("v1.4.77_desktop", (UPDATE_PAIR / "README.md").read_text())
 
     def test_anything_but_a_desktop_release_tag_is_refused(self):
         for tag in ("1.4.74", "v1.4.74", "v1.4.74_cli", "v1.4_desktop", "v01.4.74_desktop", "v1.4.74_desktop\n",
@@ -29,83 +36,84 @@ class VersionTests(unittest.TestCase):
                 pair.versions(tag)
 
 
-TOOL = ROOT / "desktop/scripts/harness_shaped_zip.py"
+UPDATE_PAIR = ROOT / "desktop/scripts/update-pair"
 
 
-class HarnessZipTests(unittest.TestCase):
-    """desktop/scripts/harness_shaped_zip.py: the one Tim→Harness Windows zip rename the release
-    (upload-desktop-windows.sh --bridge) and the update pair (windows.ps1) both run."""
+def script(name):
+    """A script of the update pair, its comment lines left out, so a comment's words are never taken for its code."""
+    return "".join(line for line in (UPDATE_PAIR / name).read_text().splitlines(keepends=True)
+                   if not line.lstrip().startswith("#"))
 
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.dir = Path(self.temp.name)
-        spec = importlib.util.spec_from_file_location("harness_shaped_zip", TOOL)
-        self.tool = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.tool)
 
-    def tim_zip(self, names, when=(2026, 12, 15, 9, 30, 2)):
-        path = self.dir / "Tim-windows-x64.zip"
-        with zipfile.ZipFile(path, "w") as archive:
-            for name in names:
-                info = zipfile.ZipInfo(name, date_time=when)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info, f"bytes of {name}" * 50)
-            archive.writestr(zipfile.ZipInfo("app/1.4.75/data/", date_time=when), b"")
-        return path
+class ShapeTests(unittest.TestCase):
+    """The pair is Tim to Tim: N-1 is the newest release (a Tim build since the bridge, 1.4.77), installed as Tim, and
+    N is this branch's Tim, served on the tim-* keys. Nothing of the bridge's Harness-to-Tim move is left."""
 
-    def derive(self, source, name="Harness-windows-x64.zip"):
-        result = subprocess.run([sys.executable, "-I", str(TOOL), str(source), str(self.dir / name)],
-                                capture_output=True, text=True, timeout=60)
-        return result, self.dir / name
+    def test_nothing_of_the_bridge_is_left(self):
+        self.assertFalse((ROOT / "desktop/scripts/harness_shaped_zip.py").exists())
+        for name in ("macos.sh", "linux.sh", "lib.sh", "windows.ps1", "pair.py", "drive_old_updater.dart"):
+            text = (UPDATE_PAIR / name).read_text()
+            # Xcode still names the build Harness.app; nothing installs or looks for one.
+            for word in ("--bridge", "harness_shaped_zip", "desktop-macos", "desktop-linux-x64", "desktop-linux-arm64",
+                         '"desktop-linux-"', "desktop-windows",
+                         "/Applications/Harness", "APPS/Harness", "Harness.AppImage", "Harness.exe", "Harness.lnk",
+                         "Programs\\Harness", "install move", "MOVE_WAIT", "MoveWait"):
+                with self.subTest(script=name, word=word):
+                    self.assertNotIn(word, text)
 
-    def test_only_the_launcher_and_icon_at_the_root_are_renamed(self):
-        source = self.tim_zip(["Tim.exe", "Tim.ico", "current", "app/1.4.75/harness-desktop.exe",
-                               "app/1.4.75/data/Tim.ico"])
-        result, target = self.derive(source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(target) as archive, zipfile.ZipFile(source) as tim:
-            self.assertEqual([info.filename for info in archive.infolist()],
-                             ["Harness.exe", "Harness.ico", "current", "app/1.4.75/harness-desktop.exe",
-                              "app/1.4.75/data/Tim.ico", "app/1.4.75/data/"])
-            self.assertEqual(archive.read("Harness.exe"), tim.read("Tim.exe"))
-            self.assertEqual(archive.read("app/1.4.75/data/Tim.ico"), tim.read("app/1.4.75/data/Tim.ico"))
-            self.assertIsNone(archive.testzip())
-            # Each entry's compressed bytes are the source's, copied: no zlib on any runner makes them again.
-            for derived, original in zip(archive.infolist(), tim.infolist()):
-                self.assertEqual((derived.compress_type, derived.compress_size, derived.CRC),
-                                 (original.compress_type, original.compress_size, original.CRC))
-                self.assertEqual(derived.date_time, (1980, 1, 1, 0, 0, 0))
-        checked = subprocess.run([sys.executable, "-I", str(ROOT / "desktop/scripts/check-windows-zip.py"), str(target),
-                                  "1.4.75", "Harness"], capture_output=True, text=True, timeout=60)
-        self.assertIn(checked.stderr, ("", "error: {} has no app/1.4.75/harness_pipe_io.dll\n".format(target)))
+    def test_macos_installs_tim_app_in_the_dock_and_updates_it_in_place(self):
+        text = script("macos.sh")
+        self.assertIn('TIM="$APPS/Tim.app"', text)
+        self.assertIn('ditto "$built" "$out/n1/Tim.app"', text)
+        # N as a release zips it: Tim.app at the top.
+        self.assertIn("ditto -c -k --sequesterRsrc --keepParent Tim.app", text)
+        self.assertIn('"$out/dock" add "$TIM"', text)
+        self.assertIn('drive "$old" "$TIM" "$pid"', text)
+        self.assertIn('! -e "$TIM.prev"', text)
+        self.assertIn('waits "$UPDATE_WAIT" updated', text)
+        self.assertIn('dock_leads_to "$TIM"', text)
+        self.assertIn("check_settings", text)
 
-    def test_two_derivations_of_one_zip_are_the_same_bytes_whenever_they_run(self):
-        # A rerun of the release derives the zip again; put_once refuses other bytes at a versioned path.
-        source = self.tim_zip(["Tim.exe", "Tim.ico", "current", "app/1.4.75/harness-desktop.exe"])
-        first, a = self.derive(source, "a.zip")
-        second, b = self.derive(source, "b.zip")
-        self.assertEqual((first.returncode, second.returncode), (0, 0))
-        self.assertEqual(a.read_bytes(), b.read_bytes())
+    def test_windows_installs_tim_exe_into_programs_tim_and_keeps_every_entry_tims(self):
+        text = script("windows.ps1")
+        self.assertIn("$timRoot = Join-Path $programs 'Tim'", text)
+        self.assertIn("(Join-Path $extracted 'Tim.exe') -ArgumentList '--install'", text)
+        self.assertIn("$env:UPDATE_PAIR_INSTALL = $timRoot", text)
+        self.assertIn("Wait-Until $UpdateWait { Updated $newVersion }", text)
+        for name in ("'Tim.exe', 'Tim.ico', 'current'", "(Pointer 'previous') -ne $oldVersion",
+                     "Expect-Link (Join-Path $startMenu 'Tim.lnk')", "Expect-Link $desktopLink $timLauncher",
+                     "Expect-Link $pinnedLink $timLauncher", "Notepad.lnk was changed", "DisplayName = 'Tim'",
+                     "harness:// opens", "check-state"):
+            with self.subTest(check=name):
+                self.assertIn(name, text)
+        self.assertIn("check-windows-zip.py') $zip $newVersion", text)
 
-    def test_a_zip_without_tims_names_or_already_harness_shaped_is_refused(self):
-        for names in (["Harness.exe", "Harness.ico", "current"], ["Tim.exe", "current"],
-                      ["Tim.exe", "Tim.ico", "Harness.exe", "current"]):
-            with self.subTest(names=names):
-                result, target = self.derive(self.tim_zip(names))
-                self.assertEqual(result.returncode, 1)
-                self.assertTrue(result.stderr.startswith("harness_shaped_zip: "), result.stderr)
-                self.assertFalse(target.exists())
+    def test_linux_installs_tim_appimage_as_the_website_does_and_updates_it_in_place(self):
+        text = script("linux.sh")
+        self.assertIn('TIM="$OPT/Tim.AppImage"', text)
+        self.assertIn('ENTRY="$HOME/.local/share/applications/harness.desktop"', text)
+        for line in ("Name=Tim", "Exec=$TIM %u", "MimeType=x-scheme-handler/harness;", "StartupWMClass=com.autonomous.harness"):
+            with self.subTest(line=line):
+                self.assertIn(f"\n{line}\n", text)
+        self.assertIn('cp "$old/desktop/build/linux-release/Tim-linux-$arch.AppImage" "$out/n1/Tim.AppImage"', text)
+        self.assertIn('bash "$desktop/scripts/sign-desktop-linux.sh" "$new_version" "$work/release" >', text)
+        self.assertIn('drive "$old" "$TIM" "$pid"', text)
+        self.assertIn('! -e "$TIM.prev"', text)
+        self.assertIn('["tim-linux-" + sys.argv[2]]', text)
 
-    def test_the_release_and_the_update_pair_run_this_one_tool_isolated(self):
-        upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
-        self.assertIn('python3 -I "$REPO/desktop/scripts/harness_shaped_zip.py"', upload)
-        self.assertNotIn("Harness.exe", upload.split("harness_shaped_zip.py", 1)[1].split("\n", 1)[0])
-        windows = (ROOT / "desktop/scripts/update-pair/windows.ps1").read_text()
-        self.assertIn("& python -I (Join-Path $desktop 'scripts\\harness_shaped_zip.py') $tim $bridge", windows)
-        self.assertFalse(hasattr(pair, "harness_zip"))
-        # Every Python the Windows upload runs is isolated, its heredocs too.
-        self.assertNotRegex(upload, r"python3 (?!-I )")
+    def test_every_wait_has_its_deadline(self):
+        lib = script("lib.sh")
+        self.assertIn("APP_WAIT=90\nUPDATE_WAIT=240\n", lib)
+        self.assertIn("((SECONDS < deadline)) || return 1", lib)
+        self.assertIn("$UpdateWait = 240", script("windows.ps1"))
+
+    def test_the_workflow_says_tim_to_tim(self):
+        workflow = (ROOT / ".github/workflows/desktop-update-pair.yml").read_text()
+        self.assertIn("run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}\n", workflow)
+        self.assertIn("installed Tim", workflow)
+        self.assertIn("tim-* keys", workflow)
+        self.assertNotIn("bridge", workflow.lower())
+        self.assertNotIn("desktop-* keys", workflow)
 
 
 class ManifestTests(unittest.TestCase):
@@ -113,36 +121,40 @@ class ManifestTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        self.file = self.dir / "Harness-linux-x64.AppImage"
+        self.file = self.dir / "Tim-linux-x64.AppImage"
         self.file.write_bytes(b"an AppImage")
         self.serve = self.dir / "serve"
 
     def written(self):
         return json.loads((self.serve / "metadata.json").read_text())
 
-    def test_each_os_is_offered_on_the_old_keys_alone(self):
-        cases = {("macos", "arm64"): ["desktop-macos", "desktop-macos-arm64"], ("macos", "x64"): ["desktop-macos"],
-                 ("windows", "x64"): ["desktop-windows-x64"], ("windows", "arm64"): ["desktop-windows-arm64"]}
+    def test_each_os_is_offered_on_tims_keys_alone_as_tims_updater_reads_them(self):
+        cases = {("macos", "arm64"): ["tim-macos", "tim-macos-arm64"], ("macos", "x64"): ["tim-macos"],
+                 ("linux", "x64"): ["tim-linux-x64"], ("linux", "arm64"): ["tim-linux-arm64"],
+                 ("windows", "x64"): ["tim-windows-x64"], ("windows", "arm64"): ["tim-windows-arm64", "tim-windows-x64"]}
+        signature = self.dir / "sig"
+        signature.write_text("dW50cnVzdGVk\n")
         for (os_name, arch), keys in cases.items():
             with self.subTest(os=os_name, arch=arch):
-                pair.manifest(os_name, arch, "1.4.75", self.file, self.serve, "http://127.0.0.1:8899")
+                pair.manifest(os_name, arch, "1.4.78", self.file, self.serve, "http://127.0.0.1:8899",
+                              *([signature] if os_name == "linux" else []))
                 document = self.written()
                 self.assertEqual(sorted(document), keys)
-                self.assertFalse([key for key in document if key.startswith("tim-")])
+                self.assertFalse([key for key in document if key.startswith("desktop-")])
 
     def test_the_entry_names_the_served_copy_with_its_hash_and_size(self):
-        pair.manifest("windows", "x64", "1.4.75", self.file, self.serve, "http://127.0.0.1:8899")
-        served = self.serve / "1.4.75" / self.file.name
+        pair.manifest("windows", "x64", "1.4.78", self.file, self.serve, "http://127.0.0.1:8899")
+        served = self.serve / "1.4.78" / self.file.name
         self.assertEqual(served.read_bytes(), b"an AppImage")
-        self.assertEqual(self.written()["desktop-windows-x64"], {
-            "version": "1.4.75", "url": "http://127.0.0.1:8899/1.4.75/Harness-linux-x64.AppImage",
+        self.assertEqual(self.written()["tim-windows-x64"], {
+            "version": "1.4.78", "url": "http://127.0.0.1:8899/1.4.78/Tim-linux-x64.AppImage",
             "sha256": hashlib.sha256(b"an AppImage").hexdigest(), "size": len(b"an AppImage")})
 
     def test_linux_carries_its_signature_and_needs_one(self):
-        signature = self.dir / "Harness-linux-x64.AppImage.sig"
+        signature = self.dir / "Tim-linux-x64.AppImage.sig"
         signature.write_text("dW50cnVzdGVk\n")
         pair.manifest("linux", "x64", "1.4.75", self.file, self.serve, "http://127.0.0.1:8899", signature)
-        self.assertEqual(self.written()["desktop-linux-x64"]["signature"], "dW50cnVzdGVk")
+        self.assertEqual(self.written()["tim-linux-x64"]["signature"], "dW50cnVzdGVk")
         with self.assertRaises(pair.Refused):
             pair.manifest("linux", "x64", "1.4.75", self.file, self.serve, "http://127.0.0.1:8899")
         with self.assertRaises(pair.Refused):
@@ -221,7 +233,7 @@ class CommandLineTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_versions_prints_lines_a_workflow_appends_to_its_outputs(self):
-        self.assertEqual(self.run_main("versions", "v1.4.74_desktop"), (0, "old=1.4.74\nnew=1.4.75\n", ""))
+        self.assertEqual(self.run_main("versions", "v1.4.77_desktop"), (0, "old=1.4.77\nnew=1.4.78\n", ""))
 
     def test_a_refusal_is_one_line_and_exit_1_and_a_wrong_call_is_usage_and_exit_2(self):
         code, out, err = self.run_main("versions", "main")

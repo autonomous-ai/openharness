@@ -510,7 +510,11 @@ class WsConn {
     if (!transport.portAllowed) {
       throw StateError('The local daemon socket is unavailable');
     }
-    return IOWebSocketChannel.connect(uri, headers: transport.tcpHeaders());
+    return IOWebSocketChannel.connect(
+      uri,
+      headers: transport.tcpHeaders(),
+      customClient: loopbackHttpClient(),
+    );
   }
 
   Future<void> connect() async {

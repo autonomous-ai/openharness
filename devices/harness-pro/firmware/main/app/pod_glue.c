@@ -1251,11 +1251,16 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
-void pod_ui_rest_begin(pod_ui_t *u)
+// A Needs you that waits is always shown, never the clock (Diego, 2026-12-17, #5553): the clock comes up, and the take
+// that replaces it with a waiting card (pod_ui_needs_take, at every frame and tick) runs at once. Nobody asked for that
+// card, so it comes as a row that takes the screen does: once the last touch is 2 s old, and with its first 0.7 s
+// taking no touch, as a tap aimed at the clock or the screen under it would land on its buttons.
+void pod_ui_rest_begin(pod_ui_t *u, uint32_t now_ms)
 {
     if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
     u->rest = true;
     u->dirty = true;
+    (void)pod_ui_needs_take(u, now_ms);
 }
 
 void pod_ui_rest_end(pod_ui_t *u)
@@ -1266,7 +1271,7 @@ void pod_ui_rest_end(pod_ui_t *u)
 }
 
 // A Needs you card that waits is what the person finds, as the band's tap opens it: never hidden behind the clock
-// (Diego, 2026-12-16, #5553). None: the screen under the clock.
+// (Diego, 2026-12-16, #5553). The person asked for it, so it takes a touch at once. None: the screen under the clock.
 void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
 {
     if (!u->rest) return;
@@ -1277,9 +1282,13 @@ void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
 
 bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }
 
+// With the clock up, a row that waits on the person may take the screen too (ht_needs_due).
 static ht_needs_guard_t needs_guard(const pod_ui_t *u, uint32_t now_ms)
 {
-    return pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    ht_needs_guard_t guard =
+        pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    guard.rest = u->rest;
+    return guard;
 }
 
 // The page under the finger went: the rest of the contact is for nobody, and its lift is no tap.
@@ -1330,6 +1339,7 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     pod_card_res_t r;
     const bool took = pod_card_take(&u->model, &u->nav.card, &guard, now_ms, &r);
     card_apply(u, &r);
+    if (took) pod_ui_rest_end(u);   // the card in the clock's place
     return took;
 }
 

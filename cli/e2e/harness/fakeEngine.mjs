@@ -67,8 +67,11 @@
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
-// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), `!elicit` (Claude Code) has an MCP tool's server ask for input in its
-// own dialog, `!account` (Claude Code) asks which Claude account the session goes on with (see `ACCOUNT`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
+// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), `!elicit`
+// (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
+// account the session goes on with (see `ACCOUNT`), `!queued` (Codex) queues a question under its working line as
+// 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
+// in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
 // until the test writes `<name>.release` (see the directive), `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
@@ -143,11 +146,12 @@ const HOOK_EVENTS = {
   claude: new Set(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd', 'PostToolUse', 'Notification',
     'PreToolUse', 'PermissionRequest', 'Elicitation', 'SubagentStart', 'SubagentStop']),
   // Stop: before a finished turn's task_complete. Interrupt: before a stopped turn's turn_aborted. PermissionRequest
-  // and PreToolUse (request_user_input): before their dialog. Codex waits for each.
+  // and PreToolUse (request_user_input): before their dialog. Codex waits for each. PostToolUse: after each tool of
+  // `!work`, and after the call that queues `!queued`'s questions (#5520), whose PreToolUse runs too.
   codex: new Set(['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'Interrupt', 'PermissionRequest', 'PreToolUse']),
 }
 /** The field of an event's input a block's matcher is tested against, for the events whose matcher means something. */
-const MATCHED_FIELD = { SessionStart: 'source', PreToolUse: 'tool_name', Notification: 'notification_type' }
+const MATCHED_FIELD = { SessionStart: 'source', PreToolUse: 'tool_name', PostToolUse: 'tool_name', Notification: 'notification_type' }
 
 /** A Claude Code settings or `.claude.json` file's text without a leading BOM, which Claude Code reads past (Windows PowerShell 5 writes
  *  one). Codex does not: its hooks.json is read as it is. */
@@ -161,9 +165,9 @@ const within = (root, path) => {
 
 /**
  * Whether a hook block's matcher takes this value (`MATCHED_FIELD`): SessionStart's source (Codex's block carries
- * `startup|resume|clear|compact`), PreToolUse's tool name (`AskUserQuestion`, `request_user_input`: a list of names
- * matches exactly in both CLIs) and Notification's type. Stop and StopFailure ignore one (lib/hooks.ts). No matcher,
- * an empty one or `*` takes everything.
+ * `startup|resume|clear|compact`), PreToolUse's and PostToolUse's tool name (`AskUserQuestion`, `request_user_input`,
+ * `request_user_input_async`: a list of names matches exactly in both CLIs) and Notification's type. Stop and
+ * StopFailure ignore one (lib/hooks.ts). No matcher, an empty one or `*` takes everything.
  */
 const matcherTakes = (matcher, value) => {
   if (matcher === undefined || matcher === null || matcher === '' || matcher === '*') return true
@@ -175,6 +179,11 @@ const CODEX_NATIVE = 'HARNESS_FAKE_CODEX_NATIVE'
 /** The shade Codex 0.162 draws its composer in on a dark pane (lib/composerScreen.spec.ts). */
 const CODEX_SHADE = '\x1b[48;2;51;51;51m'
 const heldHookUrl = new URL('./heldHook.mjs', import.meta.url).href
+/** Shift+Left and Shift+Right as a terminal sends them: the keys of a question Codex queued while it works (#5520). */
+const QUEUED_LEFT = '\x1b[1;2D'
+const QUEUED_RIGHT = '\x1b[1;2C'
+/** Input as keys: a bracketed paste whole, an escape sequence, a lone Esc, or one character. */
+const KEY_TOKENS = /\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1b|[\s\S]/g
 
 /** The latest name a Claude Code transcript gives its conversation (a `custom-title` record); undefined when it gives
  *  none or is not there yet. */
@@ -987,6 +996,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let dialog = null
   // Codex's `/model` picker while it is open, in the composer's place (see `openModelPicker`).
   let picker = null
+  // `!queued` (Codex, #5520): the questions a call queued while the turn goes on, in the order asked (`questions`), those
+  // still waiting (`waiting`, their places in `questions`), those answered in the order answered, and the view the hint's
+  // key opened, at its place in `waiting`, or null. Drawn above the composer, the open view in its place (`queuedLines`).
+  // `queuedTurn` is the turn `!queued` runs in.
+  let queuedAsk = null
+  let queuedTurn = null
   const columns = () => Math.max(20, process.stdout.columns || 80)
   // Cut to the pane's width, as Codex fits its status line to one row. It names the model and effort the
   // thread runs on, which `/model` changes.
@@ -1107,15 +1122,54 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const popup = suggestions(text)
       return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
+    // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
+    const block = queuedAsk ? queuedLines() : []
+    if (queuedAsk?.view) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
     const popup = suggestions(text)
     const footer = bottom?.footer ?? statusLine()
     // Codex 0.162 shades its composer, from the row above `›` to the one under the draft, in a shade of the terminal's own
     // background; a pane that answers no background query (`unshadedComposer`: one no window shows) gets none.
-    if (config.unshadedComposer || bottom?.dim) return [...(popup ? popupRows(popup) : ['']), input, ...rest, '', footer]
+    if (config.unshadedComposer || bottom?.dim) return [...block, ...(popup ? popupRows(popup) : ['']), input, ...rest, '', footer]
     const shaded = (row) => `${CODEX_SHADE}${row.replace(/\x1b\[0m/g, `\x1b[0m${CODEX_SHADE}`)}\x1b[K`
-    return [...(popup ? popupRows(popup) : ['']), shaded(''), shaded(input), ...rest.map(shaded), shaded(''), `\x1b[0m${footer}`]
+    return [...block, ...(popup ? popupRows(popup) : ['']), shaded(''), shaded(input), ...rest.map(shaded), shaded(''), `\x1b[0m${footer}`]
+  }
+  /**
+   * `!queued`'s rows as Codex 0.175.0 draws them (engines/codex/__fixtures__/async-question-*-0.175.0-*.txt): its working
+   * line, the answers waiting under `Messages to be submitted after next tool call`, then under `Queued follow-up inputs`
+   * either the queued line and its hint, or the view the hint's key opened: `k of n` while two or more wait, the title,
+   * the question's own options and the `Other` Codex adds, and its footer. Codex spells the keys `⇧←` on macOS and
+   * `shift+←` elsewhere. The spinner and the seconds animate in the real one; only the words count.
+   */
+  const queuedLines = () => {
+    const { questions, waiting, answered, view } = queuedAsk
+    const mac = process.platform === 'darwin'
+    const left = mac ? '⇧←' : 'shift+←', right = mac ? '⇧→' : 'shift+→', skip = mac ? '⌃]' : 'ctrl+]'
+    const lines = ['\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m', '']
+    if (answered.length) {
+      // Wrapped two columns in where the pane is narrower than the header, as the 80-column capture shows it.
+      const [head, ...wrap] = wrapWords('Messages to be submitted after next tool call (press esc to interrupt and send immediately)', columns() - 2)
+      lines.push(`\x1b[2m•\x1b[0m ${head}`, ...wrap.map((part) => `  ${part}`))
+      for (const { title, answer } of answered) lines.push(`  ↳ > ${title}`, '', `    \x1b[2m${answer}\x1b[0m`)
+      lines.push('')
+    }
+    if (!waiting.length) return lines
+    lines.push('\x1b[2m•\x1b[0m Queued follow-up inputs')
+    if (!view) {
+      const n = waiting.length
+      lines.push(`\x1b[2m  ? \x1b[0;1m\x1b[38;5;75m${n} question${n === 1 ? '' : 's'}\x1b[0m`, `    \x1b[1m${left}\x1b[0;2m to answer\x1b[0m`)
+      return lines
+    }
+    const { title, options } = questions[waiting[view.at]]
+    const k = view.at + 1, n = waiting.length
+    // On `1 of 2` the right key is the main prompt and the left the next question; past the first, the right key is the
+    // previous question and there is no main prompt (async-question-opened-2-of-2-0.175.0-100x30.txt).
+    const keys = [['enter', 'submit'], [skip, 'skip'], [right, k === 1 ? 'main prompt' : 'prev question'], ...(k < n ? [[left, 'next question']] : [])]
+    lines.push('', '', ...(n > 1 ? [`  \x1b[2m${k} of ${n}\x1b[0m`] : []), `  \x1b[38;5;75m${title}\x1b[39m`, '',
+      ...[...options, 'Other'].map((label, i) => (i === 0 ? `  \x1b[1;7m› 1. ${label}\x1b[0m` : `    ${i + 1}. ${label}`)), '',
+      `  ${keys.map(([key, what]) => `\x1b[1m${key}\x1b[0m ${what}`).join('   ')}`, '')
+    return lines
   }
   /** Clears the composer and what is drawn under it, leaving the cursor where it began. */
   const eraseComposer = () => {
@@ -1199,6 +1253,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     open = null
     sayStatus('idle')
+    // Its queued questions go with the turn, unanswered (async-question-interrupted-0.175.0-100x30.txt).
+    queuedAsk = null
     say('(interrupted)\r\n')
     interruptSlow?.()
   }
@@ -1222,6 +1278,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // What a person pasted as notes on the option Codex then submitted, for the answer to say.
   let notes = ''
   const QUESTION = 'Which drink would you like?'
+  // `!queued` (Codex): the questions and options of the stub the 0.175.0 captures were taken on, in its call's shape
+  // (engines/codex/__fixtures__/async-question-hook-post-two-in-one-call-0.175.0.json); `!queued` asks the first.
+  const QUEUED = [{ title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] }, { title: 'Ship it today?', options: ['Yes', 'No'] }]
   const CHOICES = [['Tea', 'Lighter, steeped leaves.'], ['Coffee', 'Stronger, roasted beans.']]
   // `!askcut` (Claude Code): a question of four, drawn as Claude Code's fullscreen renderer draws a dialog taller than
   // its pane (engines/claude/__fixtures__/question-4opt-2.1.337-60x20.txt): its tab bar, question and rows 1-2 are gone
@@ -1254,7 +1313,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // one answer, exactly, rather than whenever its own poll happens to notice the first.
   const questionKeys = join(config.root, `question-keys-${engine}`)
   const keyName = (key) => key.startsWith('\x1b[200~') ? `paste:${key.slice(6).replace(/\x1b\[201~$/, '')}`
-    : ({ '\r': 'Enter', '\n': 'Enter', '\t': 'Tab', '\x1b': 'Escape', '\x1b[A': 'Up', '\x1b[B': 'Down' })[key] ?? key
+    : ({ '\r': 'Enter', '\n': 'Enter', '\t': 'Tab', '\x1b': 'Escape', '\x1b[A': 'Up', '\x1b[B': 'Down',
+      [QUEUED_LEFT]: 'S-Left', [QUEUED_RIGHT]: 'S-Right', '\x1d': 'C-]' })[key] ?? key
   const noteDialogKey = (key) => {
     appendFileSync(questionKeys, `${keyName(key)}\n`)
     const armed = `${questionKeys}.signal`
@@ -1329,6 +1389,44 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const eraseDialog = () => {
     if (dialog?.drawn) process.stdout.write(`\x1b[${dialog.drawn}A\r\x1b[0J`)
     if (dialog) dialog.drawn = 0
+  }
+  /**
+   * `!queued`'s keys, as Codex 0.175.0 takes them while the turn goes on (#5520); true when the key was the queued
+   * block's. Behind the queued line only its hint's key, Shift+Left, opens the view; every other key is the composer's,
+   * where Esc interrupts the turn. In the view every key is its own but Ctrl-C, which still interrupts it: Esc only closes
+   * the view (opened-esc-closes-view-two-in-one-call-0.175.0-80x24 in the spike), an option's digit (or Enter, for the
+   * highlighted first) answers its question and Ctrl+] skips it, and the view then moves to the next one waiting, or
+   * closes after the last; the digit of the `Other` row does nothing here. Shift+Left is the next question and
+   * Shift+Right the previous, or the main prompt from the first, which closes the view.
+   */
+  const queuedKeys = (part) => {
+    const ask = queuedAsk
+    if (!ask?.waiting.length) return false
+    if (!ask.view) {
+      if (part !== QUEUED_LEFT) return false
+      ask.view = { at: 0 }
+      draw()
+      return true
+    }
+    if (part === '\x03') return false
+    for (const key of part.startsWith('\x1b') ? [part] : [...part]) {
+      if (!ask.view) break
+      const { at } = ask.view
+      const { title, options } = ask.questions[ask.waiting[at]]
+      const settle = (answer) => {
+        ask.waiting.splice(at, 1)
+        if (answer !== null) ask.answered.push({ title, answer })
+        ask.view = ask.waiting.length ? { at: Math.min(at, ask.waiting.length - 1) } : null
+      }
+      if (key === '\x1b') ask.view = null
+      else if (key === QUEUED_LEFT) { if (at < ask.waiting.length - 1) ask.view.at++ }
+      else if (key === QUEUED_RIGHT) { if (at > 0) ask.view.at--; else ask.view = null }
+      else if (key === '\x1d') settle(null)
+      else if (key === '\r' || key === '\n') settle(options[0])
+      else if (/^[1-9]$/.test(key) && Number(key) <= options.length) settle(options[Number(key) - 1])
+    }
+    draw()
+    return true
   }
   // Keys and pastes as the real CLIs take them while a dialog is up. A bracketed paste is one event, never
   // keys, in both (Claude Code's Ink input parser; Codex's crossterm): neither engine's permission prompt
@@ -2119,6 +2217,43 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await finish(`you chose ${choice || 'nothing'}`)
       return
     }
+    if (engine === 'codex' && directive?.[1] === 'queued') {
+      // A question queued while the turn goes on, as Codex 0.175.0 queues one (#5520, the captures and hook stdin in
+      // engines/codex/__fixtures__/async-question-*): the call's PreToolUse, the call and its `{"accepted":true}` in the
+      // rollout, its PostToolUse with that response, each hook waited for, then the history cell of its questions and the
+      // block under the working line, while the turn works on until the test writes `queued.release` (a minute at most),
+      // answered with that file's text when it holds any. Thought about first, as `!ask` is: a block already on the pane
+      // as the turn began reads to the daemon as the previous turn's.
+      queuedTurn = open
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      if (!open) return
+      const mine = open
+      const questions = QUEUED.slice(0, directive[2] === 'two' ? 2 : 1)
+      const id = `call_${turn}_qq`
+      const tool = { tool_name: 'request_user_input_async', tool_input: { questions } }
+      await runHooks('PreToolUse', { turn_id: mine, ...tool, tool_use_id: id })
+      const response = JSON.stringify({ accepted: true })
+      codex('response_item', { type: 'function_call', name: 'request_user_input_async', call_id: id, arguments: JSON.stringify({ questions }) })
+      codex('response_item', { type: 'function_call_output', call_id: id, output: response })
+      await runHooks('PostToolUse', { turn_id: mine, ...tool, tool_response: response, tool_use_id: id })
+      if (open !== mine) return
+      say(questions.map(({ title, options }) => `\x1b[38;5;75m? ${title}\x1b[39m\r\n${options.map((option) => `  \x1b[38;5;116m•\x1b[39m ${option}\r\n`).join('')}`).join(''))
+      queuedAsk = { questions, waiting: questions.map((_, i) => i), answered: [], view: null }
+      draw()
+      // Ends with an interrupt too, which drops the block.
+      const release = join(config.root, 'queued.release')
+      for (const end = Date.now() + 60_000; open === mine && !existsSync(release) && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20))
+      if (open !== mine) return
+      // The answers go to the model with the turn (async-question-released-0.175.0-100x30.txt); the questions still
+      // waiting go unanswered.
+      const { answered } = queuedAsk
+      queuedAsk = null
+      say(answered.map(({ title, answer }) => `↪ Re: ${title}\r\n  ${answer}\r\n`).join(''))
+      let text = ''
+      try { text = readFileSync(release, 'utf8') } catch { /* not written within the minute */ }
+      await finish(text || 'done.')
+      return
+    }
     if (engine === 'codex' && directive?.[1] === 'askasync') {
       // Codex 0.160's question that does not stop the turn (shape measured on real rollouts): the call, its
       // `{"accepted":true}` at once, and later the person's answer as a user message wrapped in
@@ -2414,6 +2549,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // own, line mode), as it is for the real CLIs.
   process.on('SIGCONT', () => draw())
   process.stdin.on('data', (input) => {
+    // `!queued`'s turn notes every key it takes, whatever it reaches, so a test sees all that was typed (#5520).
+    if (queuedTurn && queuedTurn === open) for (const key of input.match(KEY_TOKENS) ?? []) noteDialogKey(key)
     // The key, not the byte: a Ctrl+Z inside a paste is pasted text.
     if (input.includes('\x1a') && !pasting && !input.includes('\x1b[200~')) { suspend(); return }
     if (dialog) { dialogKeys(input); return }
@@ -2517,6 +2654,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (pasting) { pasted += part === '\r' ? '\n' : part; continue }
+      if (engine === 'codex' && open && queuedKeys(part)) continue
       if (part === '\x1b' && open && !suggestions(buffer)) {
         // Observed on real Claude Code 2.1.307: Esc interrupts the response,
         // then runs a queued follow-up; it does not restore it as an unsent draft. Codex's Esc interrupts too.

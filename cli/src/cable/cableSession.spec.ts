@@ -9744,6 +9744,18 @@ describe("a held question that takes another's place", () => {
     expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?')])
   })
 
+  // A question an agent queued while it works, whose next takes its place in the same turn (#5520): the first's frame
+  // goes, as its own close never comes, and the next is read when its row is opened.
+  it.each([...OLD, ['a dial that says needs', NEEDS] as [string, Record<string, unknown>]])('closes the queued question its next replaces on %s', async (_, hello) => {
+    const { session, port } = await greeted(hello)
+    await session.question('a1', 'qu_1', pane)
+    expect(ofType(port, 'question')).toMatchObject([{ id: 'qu_1' }])
+    clear(port)
+    await session.hold('a1', 'qu_2', [{ key: 'ship', q: 'Ship it today?', options: ['Yes', 'No'] }], true)
+    expect(frames(port)).toEqual([closing('qu_1')])
+    await opens(port, 'qu_2')
+  })
+
   describe('closes nothing', () => {
     it.each([...OLD, ['a dial that says needs', NEEDS] as [string, Record<string, unknown>]])('of the same id, on %s', async (_, hello) => {
       const { session, port } = await reading(hello)

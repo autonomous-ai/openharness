@@ -335,11 +335,39 @@ static const pod_hit_t *hit_of(pod_action_t a)
     return NULL;
 }
 static bool hit_is(const pod_hit_t *h, int x, int y, int w, int hh) { return h && h->x == x && h->y == y && h->w == w && h->h == hh; }
-// ✕ is its own action (#5179), drawn for the page's row: never the Max's set-aside.
+// Dismiss (#5603, the ✕ before it) is its own action (#5179), drawn for the page's row: never the Max's set-aside. Its
+// hit is the pill's, 156 x 56 at x 540, y 24.
 static bool x_is(const char *id, int index)
 {
     const pod_hit_t *x = hit_of(POD_A_NEED_IGNORE);
-    return hit_is(x, 612, 24, 84, 56) && !strcmp(x->id, id) && x->arg == index && !hit_of(POD_A_NEED_ASIDE);
+    return hit_is(x, 540, 24, 156, 56) && !strcmp(x->id, id) && x->arg == index && !hit_of(POD_A_NEED_ASIDE);
+}
+// The Dismiss pill (#5603): Clarify's colours, a 2 px #47413C rim over #2C2826, "Dismiss" in SemiBold 26 ink centred in
+// it, and no cross left.
+static bool dismiss_drawn(void)
+{
+    const ht_run_t *t = text_run("Dismiss");
+    if (!rect_at(K_RECT_AA, 540, 24, 156, 56, 0x47413C) || !rect_at(K_RECT_AA, 542, 26, 152, 52, 0x2C2826)) return false;
+    if (!t || t->pro_font != &ph_sb_26 || t->fg != ht_rgb(0xEFE7DE) || abs(t->x + t->w / 2 - 618) > 2) return false;
+    if (t->x < 540 + 12 || t->x + t->w > 696 - 12 || abs(t->y + t->pro_height / 2 - 52) > 3) return false;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == POD_TRI && S.runs[i].y < 100) return false;
+    return true;
+}
+// The logo and the name centred as one in the room left of k/N, or of Dismiss with one page, 16 px short of it, from
+// x 40 (#5603).
+static bool name_in_room(void)
+{
+    const ht_run_t *logo = logo_run(), *name = NULL;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80) name = &S.runs[i];
+    const ht_run_t *kn = NULL;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_26 && S.runs[i].y < 80 && strchr(S.runs[i].text, '/'))
+            kn = &S.runs[i];
+    if (!logo || !name || name->x != logo->x + 44 + 12) return false;
+    const int right = (kn ? kn->x : 540) - 16;
+    return logo->x >= 40 && name->x + name->w <= right && abs(logo->x + (44 + 12 + name->w) / 2 - (40 + right) / 2) <= 2;
 }
 static bool no_x(void) { return !hit_of(POD_A_NEED_IGNORE) && !hit_of(POD_A_NEED_ASIDE); }
 // A text run in `font` and `rgb`, centred on x 360 and, by its middle, in the band y0..y1.
@@ -349,13 +377,14 @@ static bool centred(const ht_run_t *r, const ht_pro_font_t *font, unsigned rgb, 
     const int mid = r->y + r->pro_height / 2;
     return abs(r->x + r->w / 2 - 360) <= 2 && mid > y0 && mid < y1;
 }
-// k/N on the name's row beside ✕ (#5498): SemiBold 26, muted, ending 16 px before ✕ (x 612), in the row's y 24..80.
+// k/N on the name's row beside Dismiss (#5498, #5603): SemiBold 26, muted, ending 16 px before it (x 540), in the row's
+// y 24..80.
 static bool kn_beside_x(const char *kn)
 {
     const ht_run_t *r = text_run(kn);
     if (!r || r->pro_font != &ph_sb_26 || r->fg != ht_rgb(0x8F8790)) return false;
     const int mid = r->y + r->pro_height / 2;
-    return r->x + ht_pro_width(&ph_sb_26, kn) == 612 - 16 && mid > 24 && mid < 80;
+    return r->x + ht_pro_width(&ph_sb_26, kn) == 540 - 16 && mid > 24 && mid < 80;
 }
 static bool no_buttons(void)
 {
@@ -378,7 +407,7 @@ static void page_two_buttons(void)
     rows(2, 2, 0);
     draw_page();
     CHECK(S.background == ht_rgb(PH_AGENT_BG));
-    // the hits, in this order: the letter and the name row, Reply, Clarify, then ✕ (scanned last to first: ✕ wins)
+    // the hits, in this order: the letter and the name row, Reply, Clarify, then Dismiss (scanned last to first: it wins)
     CHECK(F.hit_count == 5);
     CHECK(F.hits[0].action == POD_A_NEED_OPEN && F.hits[1].action == POD_A_NEED_OPEN);
     CHECK(F.hits[2].action == POD_A_NEED_REPLY && F.hits[3].action == POD_A_NEED_CLARIFY && F.hits[4].action == POD_A_NEED_IGNORE);
@@ -386,7 +415,7 @@ static void page_two_buttons(void)
     CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
     CHECK(x_is("n1", 0));
     CHECK(hit_is(&F.hits[0], 40, 100, 640, 1 * 46 + 56) || hit_is(&F.hits[1], 40, 100, 640, 1 * 46 + 56));   // the letter, one line
-    CHECK(hit_is(&F.hits[0], 130, 24, 460, 56) || hit_is(&F.hits[1], 130, 24, 460, 56));                     // the name row
+    CHECK(hit_is(&F.hits[0], 40, 24, 484, 56) || hit_is(&F.hits[1], 40, 24, 484, 56));   // the name row, to 16 px of Dismiss
     // the buttons: Reply's 3 px green rim over #1D3320, Clarify's 2 px #47413C rim over #2C2826
     CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, 0x3EE05B) && rect_at(K_RECT_AA, 63, 607, 284, 78, 0x1D3320));
     CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, 0x47413C) && rect_at(K_RECT_AA, 372, 606, 286, 80, 0x2C2826));
@@ -394,22 +423,15 @@ static void page_two_buttons(void)
     CHECK(reply && reply->pro_font == &ph_sb_32 && reply->fg == ht_rgb(0x3EE05B) && abs(reply->x + reply->w / 2 - 205) <= 2);
     CHECK(clar && clar->pro_font == &ph_sb_32 && clar->fg == ht_rgb(0xEFE7DE) && abs(clar->x + clar->w / 2 - 515) <= 2);
     CHECK(reply->y + reply->pro_height / 2 > 604 && reply->y + reply->pro_height / 2 < 688);
-    // ✕: a raised pill with a 2 px rim and a cross of two strokes in ink, inside the pill
-    CHECK(rect_at(K_RECT_AA, 612, 24, 84, 56, 0x47413C) && rect_at(K_RECT_AA, 614, 26, 80, 52, 0x2C2826));
-    int strokes = 0;
-    for (int i = 0; i < S.count; i++)
-        if (S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xEFE7DE)) {
-            const ht_rect_t b = ht_run_bounds(&S.runs[i]);
-            CHECK(b.x >= 640 && b.x + b.w <= 668 && b.y >= 38 && b.y + b.h <= 66);
-            strokes++;
-        }
-    CHECK(strokes == 4);
-    // k/N on the name row, beside ✕ (#5498)
+    // Dismiss in the ✕'s place (#5603): a raised pill with Clarify's colours and the word, no cross
+    CHECK(dismiss_drawn());
+    // k/N on the name row, beside Dismiss (#5498)
     CHECK(kn_beside_x("1/2"));
-    // the name row: the 44 px engine logo, 12 px, the name in ph_sb_32; centred as one on x 360, in y 24..80 (Q2)
+    // the name row: the 44 px engine logo, 12 px, the name in ph_sb_32; centred as one in the room left of k/N, in
+    // y 24..80 (Q2, #5603)
     const ht_run_t *logo = logo_run(), *name = text_run("billing-migrate");
     CHECK(logo && logo->y == 30 && name && name->pro_font == &ph_sb_32 && name->fg == ht_rgb(PH_ROOM_INK));
-    CHECK(name->x == logo->x + 44 + 12 && abs(logo->x + (44 + 12 + name->w) / 2 - 360) <= 2);
+    CHECK(name_in_room());
     CHECK(name->y + name->pro_height / 2 > 24 && name->y + name->pro_height / 2 < 80);
     // the letter from y 100 holds the row's line
     CHECK(paper() && paper()->y == 100 && paper()->fg == ht_rgb(PH_LETTER) && text_run("Map XBT to BTC tonight?"));
@@ -421,11 +443,12 @@ static void page_two_buttons(void)
     draw_page();
     for (int i = 0; i < S.count; i++)
         if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80) {
-            CHECK(S.runs[i].w <= 460 - 44 - 12 && S.runs[i].x >= 130);
-            // and short of k/N beside ✕, with its 16 px (#5498)
+            CHECK(S.runs[i].x >= 40 + 44 + 12 && strstr(S.runs[i].text, "\xe2\x80\xa6"));
+            // and short of k/N beside Dismiss, with its 16 px (#5498), filling that room
             const ht_run_t *kn = text_run("1/2");
-            CHECK(kn && S.runs[i].x + S.runs[i].w <= kn->x - 16);
+            CHECK(kn && S.runs[i].x + S.runs[i].w <= kn->x - 16 && S.runs[i].x + S.runs[i].w > kn->x - 16 - 40);
         }
+    CHECK(name_in_room() && dismiss_drawn());
     R[0].name[0] = 0;
     rows(2, 2, 0);
     draw_page();
@@ -542,6 +565,51 @@ static void page_one_row(void)
     draw_page();
     for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || !strchr(S.runs[i].text, '/'));
     CHECK(hit_of(POD_A_NEED_REPLY) && hit_of(POD_A_NEED_CLARIFY));
+    // No k/N: the name centres in the room left of Dismiss, and a long one is cut to it (#5603).
+    CHECK(dismiss_drawn() && x_is("n1", 0) && name_in_room());
+    snprintf(R[0].name, sizeof R[0].name, "%s", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+    rows(1, 1, 0);
+    draw_page();
+    CHECK(name_in_room() && dismiss_drawn());
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80)
+            CHECK(strstr(S.runs[i].text, "\xe2\x80\xa6") && S.runs[i].x + S.runs[i].w > 540 - 16 - 40);
+}
+
+// Dismiss and the widest k/N the Pro can draw (k at most HT_NEEDS_MAX, N at most 999: wider than "10/10") beside the
+// longest name, of the widest glyph: all within the 720 px glass and its 24 px margins, none over another (#5603).
+// The Pets faces are Inter whatever PRO_FONT says; run.sh runs this under both.
+static void dismiss_row_fits(void)
+{
+    char widest[16] = "", kn[16];
+    int widest_w = 0, at_k = 1, at_n = 1;
+    for (int k = 1; k <= HT_NEEDS_MAX; k++)
+        for (int t = k; t <= 999; t++) {
+            snprintf(kn, sizeof kn, "%d/%d", k, t);
+            const int w = ht_pro_width(&ph_sb_26, kn);
+            if (w > widest_w) { widest_w = w; at_k = k; at_n = t; snprintf(widest, sizeof widest, "%s", kn); }
+        }
+    CHECK(widest_w >= ht_pro_width(&ph_sb_26, "10/10"));
+    char glyph[8] = "W";
+    for (const char *const *g = (const char *const[]){"W", "M", "\xe1\xbb\xa8", "@", NULL}; *g; g++)
+        if (ht_pro_width(&ph_sb_32, *g) > ht_pro_width(&ph_sb_32, glyph)) snprintf(glyph, sizeof glyph, "%s", *g);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        char id[8];
+        snprintf(id, sizeof id, "w%d", i);
+        R[i] = row_of(id, id, "", "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "A question");
+        while (strlen(R[i].name) + strlen(glyph) < sizeof R[i].name) strcat(R[i].name, glyph);   // 39 B, the most
+    }
+    for (int pages = 0; pages < 2; pages++) {
+        if (pages) rows(HT_NEEDS_MAX, at_n, at_k - 1);
+        else rows(1, 1, 0);
+        draw_page();
+        CHECK(dismiss_drawn() && name_in_room());
+        const ht_run_t *k = pages ? text_run(widest) : NULL, *logo = logo_run(), *d = text_run("Dismiss");
+        CHECK(!pages || (k && kn_beside_x(widest) && k->x >= 40 + 44 + 12));
+        CHECK(logo->x >= 24 && d->x + d->w <= 696 && 540 + 156 <= 720 - 24);
+        if (pages) printf("dismiss row: widest k/N \"%s\" %d px (\"10/10\" %d), name room %d px, Dismiss %d px of 156\n",
+                          widest, widest_w, ht_pro_width(&ph_sb_26, "10/10"), k->x - 16 - 40, d->w);
+    }
 }
 
 static void page_total(void)
@@ -694,7 +762,7 @@ static void page_menu(void)
         CHECK(centred(text_run(MENU_LABELS[i]), &ph_sb_26, PH_INK, 270 + 92 * i, 350 + 92 * i));
     }
     CHECK(centred(text_run("Send"), &ph_sb_32, ph_mix(0x3EE05B, PH_AGENT_BG, 40), 604, 688) && !hit_of(POD_A_NEED_SEND));
-    CHECK(no_buttons() && !text_run("Tap to open") && x_is("u1", 0));
+    CHECK(no_buttons() && !text_run("Tap to open") && x_is("u1", 0) && dismiss_drawn() && name_in_room());
     const pod_hit_t *letter = NULL;   // the letter's open, above the choices
     for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_NEED_OPEN && F.hits[i].y == 100) letter = &F.hits[i];
     CHECK(letter && letter->x == 40 && letter->w == 640 && letter->y + letter->h <= 270);
@@ -704,7 +772,7 @@ static void page_menu(void)
     CHECK(text_run(MENU_LABELS[1])->fg == ht_rgb(0x3EE05B) && text_run(MENU_LABELS[0])->fg == ht_rgb(PH_INK));
     CHECK(hit_is(hit_of(POD_A_NEED_SEND), 215, 604, 290, 84) && text_run("Send")->fg == ht_rgb(0x3EE05B));
     CHECK(!strcmp(hit_of(POD_A_NEED_SEND)->id, "u1"));
-    // On its way: Sending, every choice dimmed, no hit but the letter's and ✕.
+    // On its way: Sending, every choice dimmed, no hit but the letter's, the name's and Dismiss.
     CHECK(ht_needs_send(&M.needs, "u1", HT_NEED_PICK, "", 2000));
     draw_page();
     CHECK(text_run("Sending") && !text_run("Send") && !hit_of(POD_A_NEED_SEND));
@@ -838,10 +906,10 @@ static void page_reply_scene(void)
     N.card.reply_sending = false;
     draw_page();
     CHECK(hit_of(POD_A_TALK) && no_x() && text_run("billing-migrate"));
-    // the scene over with no row left: ✕ for no row
+    // the scene over with no row left: Dismiss for no row
     N.card.replying = false;
     draw_page();
-    CHECK(x_is("", 0) && F.hit_count == 1);
+    CHECK(x_is("", 0) && F.hit_count == 1 && dismiss_drawn());
 }
 
 static void card_over_stack(void)
@@ -926,6 +994,7 @@ int main(void)
     page_tap_to_open();
     page_proceeding();
     page_one_row();
+    dismiss_row_fits();
     page_total();
     page_line();
     page_line_cut_at_space();

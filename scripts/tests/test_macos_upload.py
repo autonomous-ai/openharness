@@ -64,7 +64,7 @@ elif tool == "ditto":
 elif tool == "hdiutil":
     stage = Path(args[args.index('-srcfolder') + 1])
     if notarize:
-        assert (stage / (os.environ.get('APP_NAME', 'Tim') + '.app') / 'ticket').exists()
+        assert (stage / 'Tim.app' / 'ticket').exists()
     assert '-quiet' not in args, 'hdiutil -quiet closes its own error output'
     image = Path(args[-1])
     calls = root / 'hdiutil-calls'
@@ -229,17 +229,12 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertFalse((self.app / "ticket").exists())
         self.assertTrue((self.output / "Tim-macos-1.2.3.zip").exists())
 
-    # The bridge's own part (build-macos-variants.py --bridge), which publish-desktop-manifest.py --bridge publishes.
-    PART = "fixture/.ci/7-1/harness-macos-apple-silicon.json"
-
-    def test_the_bridge_packages_harness_shape_on_the_old_keys(self):
-        result = self.upload(APP_NAME="Harness", OTA_KEY="desktop-macos-arm64", DMG_KEY="desktop-macos-arm64-dmg",
-                             METADATA_PATH=self.PART)
+    def test_the_package_is_tims_whatever_the_environment_says(self):
+        # The bridge's APP_NAME=Harness shape is gone: nothing packages Harness.app again.
+        result = self.upload(APP_NAME="Harness")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / "zipped").read_text(), "Harness.app")
-        self.assertTrue((self.output / "Harness-macos-1.2.3.dmg").exists())
-        self.assertEqual(set(json.loads((self.root / "uploads/harness-macos-apple-silicon.json").read_text())),
-                         {"desktop-macos-arm64", "desktop-macos-arm64-dmg"})
+        self.assertEqual((self.root / "zipped").read_text(), "Tim.app")
+        self.assertFalse(list(self.output.glob("Harness*")))
 
     def live(self, keys, name="metadata.json"):
         uploads = self.root / "uploads"
@@ -248,44 +243,16 @@ class MacOSUploadTests(unittest.TestCase):
         (uploads / name).write_text(json.dumps(manifest))
         return manifest
 
-    # Before the bridge, a Harness-shaped package on the live desktop-macos keys would move every Mac onto a build no
-    # update pair vouched for, and strand it on tim-macos: only publish-desktop-manifest.py --bridge writes those keys.
-    def test_harness_shape_goes_only_into_the_bridges_own_part(self):
-        old = dict(APP_NAME="Harness", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg")
-        before = self.live(["desktop-macos", "desktop-linux-x64"])
-        for path in ("fixture/metadata.json", "harness/desktop/metadata.json", "fixture/harness-macos-intel.json.bak"):
-            with self.subTest(path=path):
-                result = self.upload(METADATA_PATH=path, **old)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Harness.app goes only into the bridge's own part", result.stderr)
-                self.assertIn("nothing was packaged", result.stderr)
-                self.assertEqual(json.loads((self.root / "uploads/metadata.json").read_text()), before)
-        # Its part's path, holding other keys than its own: refused at the manifest, before anything uploads.
-        part = self.live(["desktop-macos", "desktop-linux-x64"], "harness-macos-intel.json")
-        result = self.upload(METADATA_PATH="fixture/.ci/7-1/harness-macos-intel.json", **old)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("only publish-desktop-manifest.py --bridge writes the desktop-* keys", result.stderr)
-        self.assertIn("nothing was uploaded", result.stderr)
-        self.assertEqual(json.loads((self.root / "uploads/harness-macos-intel.json").read_text()), part)
-
-    # publish-desktop-manifest.py's shape rule, on the path that writes a manifest itself (make upload-desktop): Tim's
-    # keys appear first in the bridge, beside the old ones, and the old ones never move after it.
+    # publish-desktop-manifest.py's rule, on the path that writes a manifest itself (make upload-desktop): Tim's keys
+    # go only where the bridge put the first ones.
     def test_tims_keys_are_refused_on_a_manifest_the_bridge_has_not_reached_and_nothing_uploads(self):
         before = self.live(["desktop-macos", "desktop-linux-x64"])
         result = self.upload()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the first tim-* keys come from the bridge release", result.stderr)
+        self.assertIn("the bridge release has not reached it", result.stderr)
         self.assertIn("nothing was uploaded", result.stderr)
         self.assertEqual(sorted(path.name for path in (self.root / "uploads").iterdir()), ["metadata.json"])
         self.assertEqual(json.loads((self.root / "uploads/metadata.json").read_text()), before)
-
-    def test_the_old_keys_are_refused_once_tims_are_live(self):
-        before = self.live(["tim-macos"], "harness-macos-intel.json")
-        result = self.upload(APP_NAME="Harness", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg",
-                             METADATA_PATH="fixture/.ci/7-1/harness-macos-intel.json")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("after the bridge they stay frozen", result.stderr)
-        self.assertEqual(json.loads((self.root / "uploads/harness-macos-intel.json").read_text()), before)
 
     def test_tims_keys_go_on_a_manifest_after_the_bridge(self):
         self.live(["desktop-macos", "tim-macos"])
@@ -295,13 +262,14 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertEqual(manifest["tim-macos"]["version"], "1.2.3")
         self.assertEqual(manifest["desktop-macos"], {"version": "1.2.2"})
 
-    def test_a_shape_on_the_other_shapes_keys_is_refused_before_packaging(self):
-        # An old install takes whatever its key names and can only use Harness.app; Tim's updater only Tim.app.
-        for env in (dict(APP_NAME="Tim", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg"),
-                    dict(APP_NAME="Harness"),
-                    dict(APP_NAME="Tim", DMG_KEY="desktop-macos-dmg"),
-                    dict(APP_NAME="Harness", OTA_KEY="desktop-macos", DMG_KEY="tim-macos-dmg"),
-                    dict(APP_NAME="Other", OTA_KEY="other-macos", DMG_KEY="other-macos-dmg")):
+    def test_the_old_keys_are_refused_before_packaging(self):
+        # The desktop-* keys stay frozen at the bridge release; Tim.app goes only on Tim's keys.
+        for env in (dict(OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg"),
+                    dict(OTA_KEY="desktop-macos-arm64", DMG_KEY="desktop-macos-arm64-dmg"),
+                    dict(DMG_KEY="desktop-macos-dmg"),
+                    dict(OTA_KEY="desktop-macos", DMG_KEY="tim-macos-dmg"),
+                    dict(OTA_KEY="tim-macos", DMG_KEY="tim-macos-arm64-dmg"),
+                    dict(OTA_KEY="other-macos", DMG_KEY="other-macos-dmg")):
             with self.subTest(env=env):
                 result = self.upload(**env)
                 self.assertNotEqual(result.returncode, 0)
@@ -417,12 +385,12 @@ class MacOSUploadTests(unittest.TestCase):
                          {"tim-linux-x64", "tim-macos", "tim-macos-dmg"})
 
     # The shape rule holds on the manifest as read at the write, a race's re-read too: an old key landing meanwhile
-    # makes it a manifest from before the bridge, which no tim-* key may reach but the bridge's own publish.
+    # makes it a manifest from before the bridge, which no tim-* key may reach.
     def test_a_race_that_makes_the_manifest_one_from_before_the_bridge_stops_the_write(self):
         result = self.upload("manifest-race-old")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("reading it again, try 2 of 3", result.stdout)
-        self.assertIn("the first tim-* keys come from the bridge release", result.stderr)
+        self.assertIn("the bridge release has not reached it", result.stderr)
         self.assertEqual(json.loads((self.root / "uploads/metadata.json").read_text()),
                          {"desktop-linux-x64": {"version": "1.2.3"}})
 

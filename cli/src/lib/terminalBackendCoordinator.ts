@@ -56,6 +56,7 @@ function runtimeGeneration(session: Pick<RegisteredSession, 'engine' | 'processI
 
 const LEGACY_KEYS: Record<string, TerminalLogicalKey> = {
   Enter: 'enter', Escape: 'escape', Tab: 'tab', BTab: 'backtab', Up: 'up', Down: 'down', Left: 'left', Right: 'right',
+  'S-Left': 'shift-left', 'S-Right': 'shift-right',
   Home: 'home', End: 'end', BSpace: 'backspace', DC: 'delete', PPage: 'pageup', NPage: 'pagedown',
   'C-c': 'ctrl-c', 'C-d': 'ctrl-d', 'C-u': 'ctrl-u', 'C-w': 'ctrl-w', Space: 'space',
   '0': '0', '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9',

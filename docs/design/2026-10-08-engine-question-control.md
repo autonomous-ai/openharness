@@ -14,6 +14,9 @@ It passes one approved `QuestionStep` to a control port bound before that first 
 - Toggle the rows needed for a multiple-choice answer, then advance.
 - Open the observed text row and enter the approved text.
 - Submit a review reached by this answer, after checking completeness.
+- Press one key, Shift+Left or Shift+Right, that opens or leaves the view of a question queued while the turn goes on
+  (#5520). The key is the one the pane's own hint or footer draws, read by the engine's screen reader as a logical key
+  name; no other shifted key is a step.
 
 The native facets own key selection, text entry and repaint timing. The worker receives neither
 the pending answer map nor a terminal locator. Codex's digit-then-Enter question behavior and
@@ -27,11 +30,14 @@ and worker connection. `core/engines/controlTransport.ts` shares the previously 
 binding, deadline, capacity and reconnect rules. It does not contain native navigation.
 
 Question grants allow only finite key operations and the exact text approved for that step.
+The keys are bound to the step: a press grant allows one write, the press's own key, and nothing else, so its worker
+presses no Enter or digit with it. Shift+Left and Shift+Right are refused under every other step's grant, so a select,
+toggle, text or review step never opens or leaves a queued question's view.
 No capture, registry or general core-query capability is granted. Requests and replies have strict
 private v1 envelopes and a 1 MiB ceiling; text is limited to 32 KiB and excludes terminal control
 characters other than newline. Existing reviewed voice answers retain their stricter 1,200-byte rule.
-Each engine admits sixteen concurrent steps (one per agent's dialog), each with a 30-second deadline, at most 128 writes and
-one outstanding host request. A host query has a five-second deadline. Worker deadlines recycle
+Each engine admits sixteen concurrent steps (one per agent's dialog), each with a 30-second deadline, at most 128 writes
+(one for a press) and one outstanding host request. A host query has a five-second deadline. Worker deadlines recycle
 that worker, never core.
 
 Disconnect, replacement, completion, timeout, rebinding, overlapping host calls or a failed terminal

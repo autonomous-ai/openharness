@@ -4,21 +4,18 @@
 # to write to the bucket and no signing key. sign-desktop-linux.sh signs what it writes; upload-desktop-linux.sh
 # publishes it.
 #
-# Usage: bash desktop/scripts/package-desktop-linux.sh <X.Y.Z> [--bridge]
+# Usage: bash desktop/scripts/package-desktop-linux.sh <X.Y.Z>
 # Writes desktop/build/linux-release/Tim-linux-<x64|arm64>.AppImage and its .sha256 (sha256sum form), nothing else.
-# --bridge: the bridge release (RELEASE.md, "Tim: the bridge release") also writes Harness-linux-<arch>.AppImage, a copy of
-# the same bytes under the name every install from before Tim checks its signature for, with its own .sha256.
 # Prereqs: a Linux host (flutter build linux cannot cross-compile), flutter on PATH, and APPIMAGETOOL pointing at an
 # executable appimagetool-<x86_64|aarch64>.AppImage (release-desktop.yml fetches a pinned one).
 set -euo pipefail
 set +x
 
 VERSION="${1:-}"
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != --bridge ]; }; then
-  echo "usage: $0 <X.Y.Z> [--bridge]" >&2
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -ne 1 ]; then
+  echo "usage: $0 <X.Y.Z>" >&2
   exit 2
 fi
-BRIDGE="${2:-}"
 [ "$(uname -s)" = "Linux" ] || { echo "error: this must run on Linux: flutter build linux cannot cross-compile" >&2; exit 1; }
 case "$(uname -m)" in
   aarch64|arm64) RELEASE_ARCH=arm64; APPIMAGE_ARCH=aarch64 ;;
@@ -82,9 +79,3 @@ ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT
 chmod +x "$OUT_DIR/$NAME"
 ( cd "$OUT_DIR" && sha256sum "$NAME" > "$NAME.sha256" )
 echo ">> linux-$RELEASE_ARCH $VERSION packaged: $(cat "$OUT_DIR/$NAME.sha256")"
-if [ -n "$BRIDGE" ]; then
-  BRIDGE_NAME="Harness-linux-$RELEASE_ARCH.AppImage"
-  cp -p "$OUT_DIR/$NAME" "$OUT_DIR/$BRIDGE_NAME"
-  ( cd "$OUT_DIR" && sha256sum "$BRIDGE_NAME" > "$BRIDGE_NAME.sha256" )
-  echo ">> linux-$RELEASE_ARCH $VERSION packaged for the old keys: $(cat "$OUT_DIR/$BRIDGE_NAME.sha256")"
-fi

@@ -28,11 +28,12 @@ export function createScreens(deps: ScreenDeps) {
   }
   return {
     read,
-    /** The question watcher's read: a question, and the dialog the person waits on (#5479), from one reading. */
+    /** The question watcher's read: a question, the dialog the person waits on (#5479) and a question queued while
+     *  the turn goes on (#5520), from one reading. */
     async question(session: RegisteredSession, capture: string): Promise<PaneAsk> {
       const screen = await read(session, capture)
       if (!screen) throw new EngineReadError('ENGINE_UNAVAILABLE')
-      return { question: screen.question, dialog: screen.dialog }
+      return { question: screen.question, dialog: screen.dialog, ...(screen.queued && { queued: screen.queued }) }
     },
   }
 }

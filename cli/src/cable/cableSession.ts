@@ -4813,13 +4813,14 @@ export class CableSession {
     await this.giveQuestion(agentId, id, open.questions[0].q)
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
-   *  restarted rang before it (cable/notices.ts). */
-  async hold(agentId: string, id: string, questions: unknown): Promise<void> {
+   *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).
+   *  [replaces]: it takes the place of the agent's open pane question, which no close will name. */
+  async hold(agentId: string, id: string, questions: unknown, replaces = false): Promise<void> {
     const open = this.questionInbox.read(agentId)
     // A quiet prompt of Clarify's turn (Diego, 2026-12-01) takes the place of a card with no frame of its own, and that
-    // card's close is dropped from here on: an older round dial kept its screen up. Never a pane question's: a card held
-    // over a stale one closes nothing.
-    const closed = open.ok && open.id !== id && open.id.startsWith(SHOWN_ONLY_PREFIX) && this.shows(agentId, open.id)
+    // card's close is dropped from here on: an older round dial kept its screen up. A pane question's only when the next
+    // replaces it, as every dial kept the first's frame and words: a card held over a stale one closes nothing.
+    const closed = open.ok && open.id !== id && (replaces || open.id.startsWith(SHOWN_ONLY_PREFIX)) && this.shows(agentId, open.id)
     this.questionInbox.set(agentId, id, questions, true)
     if (closed) await this.sendClose(agentId, open.id)
   }

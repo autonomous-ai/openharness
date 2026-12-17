@@ -4001,6 +4001,20 @@ describe('cableQuestionFor a dialog (#5479)', () => {
   })
 })
 
+// A question Codex queued while it works (#5520): the core flags it, and only a flag of true is carried.
+describe('cableQuestionFor a queued question (#5520)', () => {
+  const frame = (payload: Record<string, unknown>) =>
+    ({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'qu_1', questions: [], ...payload } })
+
+  it('carries queued: true beside its questions', () => {
+    expect(cableQuestionFor(frame({ queued: true }))).toEqual({ agentId: 'a1', requestId: 'qu_1', questions: [], queued: true })
+  })
+
+  it.each([['yes'], [1], [false], [undefined]])('leaves it out for %s', (queued) => {
+    expect(cableQuestionFor(frame({ queued }))).not.toHaveProperty('queued')
+  })
+})
+
 describe('reviewed device answer receipts', () => {
   const answer = { agentId: 'review-local', requestId: 'question-1',
     questions: [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false }],

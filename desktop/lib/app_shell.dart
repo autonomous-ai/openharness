@@ -1,4 +1,3 @@
-import 'core/app_version.dart';
 import 'core/build_identity.dart';
 
 import 'dart:async';
@@ -33,6 +32,7 @@ import 'ws/terminal_transport_plugin.dart';
 import 'shared/theme/app_theme.dart' as grid;
 import 'shared/theme/appearance_prefs_store.dart';
 import 'terminal/terminal_font_store.dart';
+import 'widgets/about_tim_dialog.dart';
 import 'widgets/bootstrapping_screen.dart';
 import 'widgets/layout_palette.dart';
 import 'widgets/environment_preflight_screen.dart';
@@ -457,17 +457,9 @@ class _RootShellState extends ConsumerState<RootShell>
         if (ref.read(appStateProvider).setupTourShowing) return;
         await _menuDialog(() => showWelcomeTour(context));
       case 'showAbout':
-        // macOS shows AppKit's standard About panel; the Linux bar's row lands
-        // here, with the version the Linux release stamps beside the binary.
-        final version = await runningAppVersion();
-        if (!mounted) return;
-        await _menuDialog(
-          () async => showAboutDialog(
-            context: context,
-            applicationName: desktopAppName,
-            applicationVersion: version,
-          ),
-        );
+        // Every platform's About Tim lands here: macOS's app menu over the
+        // channel, the in-window menu directly.
+        await _menuDialog(() => showAboutTim(context));
       case 'increaseTerminalFontSize':
         await terminalFontStore.increaseSize();
       case 'decreaseTerminalFontSize':

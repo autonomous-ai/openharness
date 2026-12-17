@@ -99,22 +99,29 @@ class DeskTabFilter {
   const DeskTabFilter({
     required this.id,
     required this.name,
-    required this.keys,
+    required this.places,
   });
 
   final String id;
   final String name;
 
-  /// [DeskPaneRef.key] of every agent on the tab, reachable or not.
-  final Set<String> keys;
+  /// Every agent on the tab, reachable or not: its [DeskPaneRef.key] to its
+  /// place in [DeskTab.panes]. The place is the desktop's order, which Find
+  /// lists a tab in.
+  final Map<String, int> places;
 
   /// Whether the tab names no agent at all, as against naming agents this
   /// phone cannot reach right now.
-  bool get isEmpty => keys.isEmpty;
+  bool get isEmpty => places.isEmpty;
 
-  bool holds(AgentEntry entry) => keys.contains(
-    DeskPaneRef(machineId: entry.machineId, agentId: entry.agent.id).key,
-  );
+  bool holds(AgentEntry entry) => placeOf(entry) != null;
+
+  /// [entry]'s place on the tab, or null when the tab does not hold it.
+  int? placeOf(AgentEntry entry) =>
+      places[DeskPaneRef(
+        machineId: entry.machineId,
+        agentId: entry.agent.id,
+      ).key];
 }
 
 /// The desk's tabs, in the desk's order, each named as the tab strip names it ([deskTabNames]).
@@ -133,7 +140,8 @@ List<DeskTabFilter> deskTabFilters(AppNotifier notifier) {
       DeskTabFilter(
         id: tab.id,
         name: names[tab.id] ?? Swarm.defaultName,
-        keys: {for (final pane in tab.panes) pane.key},
+        // The desk keeps each pane once (`DeskTab.fromJson`), so each key has one place.
+        places: {for (final (i, pane) in tab.panes.indexed) pane.key: i},
       ),
   ];
 }
@@ -277,8 +285,8 @@ DeskGroup untabbedGroup(AgentEntry entry) =>
 /// the strip lights the tab it belongs to.
 ///
 /// ⚠️ **The same agent can be on two tabs**, and then the tiebreak has to be
-/// something that does not move on its own: the tab this phone was already in
-/// ([AppNotifier.activeDeskTabId], which a tap on the strip sets before it opens
+/// something that does not move on its own: the tab picked
+/// ([AppNotifier.activeDeskTabId], which a chip in Find sets before it opens
 /// anything). Without it, an agent on two tabs would light whichever one the
 /// desk happens to list first, and a tap on the other would appear to do nothing.
 ///
