@@ -32,7 +32,7 @@ const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at ha
 type Frame = Record<string, unknown>
 
 /** The fake backend's device socket: what the lane sent, and a way to send it frames. */
-async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, nth: number) => number } = {}) {
+async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, nth: number) => number; refuse?: (nth: number) => number | null } = {}) {
   const received: Frame[] = []
   const tokens: string[] = []
   const urls: string[] = []
@@ -44,6 +44,9 @@ async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, 
       const token = String(info.req.headers['sec-websocket-protocol'] ?? '')
       tokens.push(token)
       urls.push(info.req.url ?? '')
+      // The backend refusing the nth upgrade with a status of its own (a 429 at its lane cap).
+      const status = opts.refuse?.(urls.length)
+      if (status) { done(false, status); return }
       done(token !== opts.refuseToken, 401)
     },
   })
@@ -113,8 +116,8 @@ afterEach(async () => {
   for (const server of servers.splice(0)) await server.close()
 })
 
-async function lane(over: { refuseToken?: string; late?: (frame: Frame, nth: number) => number; auth?: { accessToken(options?: { force?: boolean; failedToken?: string }): Promise<string> }; welcome?: boolean; now?: () => number; linked?: Set<string>; handshakeMs?: number; renewEveryMs?: number; dials?: () => number } = {}) {
-  const server = await fakeDeviceWs({ refuseToken: over.refuseToken, late: over.late })
+async function lane(over: { refuseToken?: string; refuse?: (nth: number) => number | null; late?: (frame: Frame, nth: number) => number; auth?: { accessToken(options?: { force?: boolean; failedToken?: string }): Promise<string> }; welcome?: boolean; now?: () => number; linked?: Set<string>; handshakeMs?: number; renewEveryMs?: number; dials?: () => number } = {}) {
+  const server = await fakeDeviceWs({ refuseToken: over.refuseToken, late: over.late, refuse: over.refuse })
   servers.push(server)
   const seal = fakeSeal()
   const lines: string[] = []
@@ -446,6 +449,73 @@ describe('the lane for the account\'s dials', () => {
     } finally { vi.useRealTimers() }
   })
 
+  // The backend sends every socket its owner's machine list as it opens (backend deviceWs.ts watchMachines), a send-only
+  // one too, which may not ask for it: it refuses a lane's `machines_watch` (SEND_ONLY_LANE).
+  it('hears the machine list on a send-only socket without asking for it', async () => {
+    const { server, link, heard } = await lane()
+    await link.holdForSend(true)
+    server.send({ type: 'machines_status', payload: { full: true, statuses: [{ machineId: LINKED, online: true, dial: true }] } })
+    await until('the list', () => heard.some((frame) => frame.type === 'machines_status'))
+    expect(heard.find((frame) => frame.type === 'machines_status')!.payload).toEqual({ full: true, statuses: [{ machineId: LINKED, online: true, dial: true }] })
+    expect(server.received.map((frame) => frame.type)).toEqual(['device_hello'])
+  })
+
+  // The backend's cap on a user's live lanes answers the upgrade 429: busy, not signed out. Waited out on the lane's own
+  // backoff, never with a token refresh, and never given up.
+  it('waits and dials again on its backoff when the backend has too many lanes, never as signed out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const { server, link, auth } = await lane({ refuse: (nth) => (nth <= 3 ? 429 : null) })
+      await expect(link.holdForSend(true)).rejects.toThrow('429')
+      for (const [nth, wait] of [[1, 1_000], [2, 2_000], [3, 4_000]] as const) {
+        await settles(`refusal ${nth} to set the next try`, () => link.status() === 'idle' && vi.getTimerCount() === 1)
+        // Its next try dials at once when its timer fires (status 'connecting'): not a moment before the backoff.
+        await vi.advanceTimersByTimeAsync(wait - 1)
+        expect(link.status()).toBe('idle')
+        await vi.advanceTimersByTimeAsync(1)
+        expect(link.status()).toBe('connecting')
+        await settles(`try ${nth + 1}`, () => server.urls.length === nth + 1)
+      }
+      await settles('the lane', () => hellos(server).length === 1)
+      expect(link.status()).toBe('ready')
+      expect(server.urls.map((url) => laneOf(url))).toEqual(['send', 'send', 'send', 'send'])
+      expect(auth.accessToken).toHaveBeenCalledTimes(4)
+      expect(auth.accessToken).not.toHaveBeenCalledWith(expect.objectContaining({ force: true }))
+    } finally { vi.useRealTimers() }
+  })
+
+  // A lane closed as soon as it opened (a refusal right after open, a subscribe that failed) is no working lane: its
+  // backoff goes on. One that stayed up starts it again.
+  it('backs off a socket that closes as it opens, and starts again after one that stayed up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      let now = 1_000_000
+      const { server, link } = await lane({ now: () => now })
+      await link.holdForSend(true)
+      const dropped = async (what: string): Promise<void> => {
+        server.closeCurrent(1012)
+        await settles(what, () => link.status() === 'idle' && vi.getTimerCount() === 1)
+      }
+      await dropped('the first drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await settles('the second socket', () => hellos(server).length === 2)
+      await dropped('the second socket closing as it opened')
+      // Its next try dials at once when its timer fires (status 'connecting'): not a moment before the backoff.
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(link.status()).toBe('idle')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(link.status()).toBe('connecting')
+      await settles('the third socket', () => hellos(server).length === 3)
+      now += 10_000
+      await dropped('the third socket after ten seconds up')
+      await vi.advanceTimersByTimeAsync(999)
+      expect(link.status()).toBe('idle')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(link.status()).toBe('connecting')
+      await settles('the fourth socket', () => hellos(server).length === 4)
+    } finally { vi.useRealTimers() }
+  })
+
   it('takes no answer in the clear as a sealed-only request\'s', async () => {
     const { server, seal, link, lines } = await lane()
     await link.online()
@@ -600,6 +670,24 @@ describe('a linked machine\'s daemon restarts', () => {
     server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'message' } } })
     await until('the second drop', () => seal.drop.mock.calls.length === 2)
     expect(undelivered).toHaveLength(4)
+  })
+
+  // The backend lets a lane's machine go past its sixteen (#5597), and the far machine then knows no session for what
+  // comes next. A request it refused is never answered: it fails at once by name, the limit holding back only the drop.
+  it('a request it refused within the renewal limit fails at once by name, not at its timeout', async () => {
+    const now = 1_000_000
+    const { server, seal, link } = await lane({ now: () => now })
+    await link.online()
+    await link.establish(LINKED)
+    server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'notice_post' } } })
+    await until('the first drop', () => seal.drop.mock.calls.length === 1)
+    let outcome = ''
+    void link.rpc('notice_post', { kind: 'post' }, LINKED, { sealedOnly: true }).then(() => { outcome = 'answered' }, (error: Error) => { outcome = error.message })
+    await until('the request', () => server.forMachines().some((frame) => frame.type === 'notice_post'))
+    server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'notice_post', n: await sealedCounter(seal, LINKED, 'notice_post') } } })
+    await until('the refusal', () => outcome !== '', 2_000)
+    expect(outcome).toBe('E2EE_SESSION_GONE')
+    expect(seal.drop).toHaveBeenCalledOnce()
   })
 
   it('a turn that could not be sealed at all is reported not delivered too', async () => {
