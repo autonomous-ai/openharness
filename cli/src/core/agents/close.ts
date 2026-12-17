@@ -40,6 +40,13 @@ export interface ClosingDeps {
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
 }
 
+/** Whether its pane shows, now, a screen its engine draws before any conversation: the one test for the close and the
+ *  delete of an unused chat, read from the reading's flag so no dialog kind is named in the core (#5640). */
+export async function showsBeforeConversation(readScreen: ScreenReader, captureTerminal: ClosingDeps['captureTerminal'],
+  s: RegisteredSession): Promise<boolean> {
+  return (await readScreen(s, await captureTerminal(s.agentId, 80)))?.beforeConversation === true
+}
+
 /** How long a close waits for an engine worker that restarted under its read, before reading once more. */
 export const CLOSE_READ_RECONNECT_MS = 10_000
 
@@ -97,8 +104,8 @@ export function createAgentClosing({
       return { activity, dialog: activity === 'needs_input' ? reading?.dialog ?? null : null }
     },
     idleCurrent: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
-    // The question the engine asks before any conversation, as its pane shows it now (lib/closeAgentService.ts).
-    atStartupQuestion: async s => (await readScreen(s, await captureTerminal(s.agentId, 80)))?.messageHold === 'trust_open',
+    // A screen the engine draws before any conversation, as its pane shows it now (lib/closeAgentService.ts).
+    atStartupQuestion: s => showsBeforeConversation(readScreen, captureTerminal, s),
     checkpoint: async (s, phase) => {
       const captured = phase === 'before' ? await terminals.captureRetained(s, { historyLines: 2000 }) : null
       await sessionCheckpoints.save(s, { screen: captured?.state === 'succeeded' ? captured.value : null })

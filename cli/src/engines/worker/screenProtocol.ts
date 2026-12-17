@@ -78,7 +78,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'queued']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'queued']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -90,6 +90,9 @@ export function screenReading(value: unknown): value is ScreenReading {
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).
     && (value.dialog === null || DIALOGS.includes(value.dialog as string))
     && !(value.dialog !== null && (!value.pane.dialog || value.messageHold === null || value.question))
+    // Drawn before any conversation only as a dialog is, so no question sits beside it: the core closes or deletes an
+    // unused chat on this flag alone (#5640).
+    && (value.beforeConversation === undefined || (value.beforeConversation === true && value.dialog !== null))
     && queuedReading(value.queued)
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)

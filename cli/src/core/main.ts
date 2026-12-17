@@ -196,7 +196,7 @@ import { createAgentRestarter } from './agents/restart.js'
 import { createHostMove, moveWaitingArgv } from './agents/hostMove.js'
 import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './agents/lifecycle.js'
 import { createAgentLife } from './agentLife.js'
-import { createAgentClosing, createCloseRequests } from './agents/close.js'
+import { createAgentClosing, createCloseRequests, showsBeforeConversation } from './agents/close.js'
 import { answerConversationQuery, conversationReads } from './conversationQueries.js'
 import { createLaunchRequests } from './agents/launches.js'
 import { createAgentList } from './agents/list.js'
@@ -3009,7 +3009,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     markDeleted,
     clearDeleted,
     stopNative: (session, current, confirmUnused) => nativeControls.stop(session, current, confirmUnused),
-    atFolderTrust: async (session) => (await screens.read(session, await captureTerminal(session.agentId, 80)))?.messageHold === 'trust_open',
+    atFolderTrust: (session) => showsBeforeConversation(screens.read, captureTerminal, session),
     atEmptyComposer: async (session) => {
       const reading = await screens.read(session, await captureTerminal(session.agentId, 80))
       return !!reading && !reading.busy && !reading.question && reading.messageHold === null && reading.teamHold === null

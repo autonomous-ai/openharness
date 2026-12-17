@@ -141,8 +141,7 @@ export interface CloseAgentServiceDeps {
   /** The record the conversation [request] names was kept as, when it is closed already: no longer live, and kept as
    *  stopped. Null when it is not. */
   closedAlready?(request: AgentCloseRequest): RegisteredSession | null
-  /** Whether its pane shows a question the engine asks before any conversation: the folder's trust, or an MCP server the
-   *  folder brings (`trust_open`). */
+  /** Whether its pane shows a screen its engine draws before any conversation (the reading's `beforeConversation`). */
   atStartupQuestion?(s: RegisteredSession): Promise<boolean>
   /** How many background commands its engine still runs; `null` when Harness cannot know. */
   backgroundCommands?(s: RegisteredSession): Promise<number | null>

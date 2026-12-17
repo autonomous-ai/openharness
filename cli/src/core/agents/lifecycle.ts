@@ -35,7 +35,7 @@ export interface LifecycleDeps {
   agentReconciler: StopAgentServiceDeps['agentReconciler']
   forgetSession: StopAgentServiceDeps['forgetSession']
   stopNative: StopAgentServiceDeps['stopNative']
-  /** Whether a fresh read of the agent's pane shows its engine waiting at the folder-trust question (main.ts reads the screen). */
+  /** Whether a fresh read of the agent's pane shows a screen its engine draws before any conversation (main.ts reads the screen). */
   atFolderTrust?: (session: RegisteredSession) => Promise<boolean>
   /** The same, for an idle pane with an empty composer (a restored agent that never started a conversation). */
   atEmptyComposer?: (session: RegisteredSession) => Promise<boolean>

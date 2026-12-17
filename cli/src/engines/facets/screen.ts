@@ -108,6 +108,9 @@ export interface ScreenReading {
   teamHold: string | null
   /** The dialog on screen that waits on the person; null under a question, which is answered as one. */
   dialog: PersonDialog | null
+  /** Present, and `true`, only beside a dialog of a kind the engine draws before it takes a first prompt (#5640): the
+   *  core closes or deletes an unused chat held there by this flag alone, and names no kind. Absent otherwise. */
+  beforeConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
 }
