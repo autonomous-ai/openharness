@@ -12,6 +12,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Screen | Read as | Line | Fixtures |
 |---|---|---|---|
 | Tool permission, edit approval, plan approval | permission | — | inline in the reader's specs |
+| Remote hook confirmation (`A hook run for this remote session requires confirmation`) | permission: the notice of a permission ask in a session that runs elsewhere, whose pane draws the ordinary permission prompt | — | none (linux-x64 103550211, 103550270, 109221281) |
 | AskUserQuestion | question | — | `question-*` |
 | Folder trust | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt` |
 | `.mcp.json` servers, one and several | `trust` | `Trust this folder?` | `mcp-approve-one-2.1.351-*`, `mcp-approve-several-2.1.351-*` |
@@ -22,7 +23,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Bypass-permissions warning | `bypass` | `Allow bypass mode?` | `bypass-warning-2.1.351-*` |
 | API key | `api_key` | `Use this API key?` | `apikey-approve-2.1.351-*`, the key written as `x`s |
 | Managed settings | `org_settings` | `Approve org settings?` | `org-settings-2.1.351-from-source.txt` |
-| Held message from another session | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
+| Held message from another session, also its wait line `A message from another session needs your approval` | `held_message` | `Deliver a held message?` | `cross-session-held-2.1.351-*` |
 | MCP elicitation, form and URL | `mcp_input` | `Answer an MCP server` | `mcp-elicitation-form-2.1.351-*`, `mcp-elicitation-url-2.1.351-*` |
 | Costly resume (`Continue this conversation?`) | `resume` | `Resume this conversation?` | `resume-2.1.351-from-source.txt` |
 | Usage credits (`<model> now runs on usage credits. Switch models?`) | `credits` | `Use usage credits?` | `credits-2.1.351-from-source.txt` |

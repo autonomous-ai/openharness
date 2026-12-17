@@ -24,7 +24,10 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
   {
     id: 'tool-permission',
     since: '2.1.232',
-    sources: [],
+    // 2.1.351's `A hook run for this remote session requires confirmation` (#5648) is only the notice of a permission ask
+    // a remote session sends its client, which draws this prompt; no title, rows or footer of its own (linux-x64
+    // 103550211, 103550270, 109221281).
+    sources: ['need:51e8d999'],
     outcome: {
       read: 'permission',
       // 2.1.232 by the banner each shows.
@@ -201,7 +204,9 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
   {
     id: 'cross-session-message-held',
     since: '2.1.224',
-    sources: [],
+    // The binary's wait line for this screen (#5648), read as `held_message`: it rings with its kind's fixed line and
+    // carries no sender name or text.
+    sources: ['need:dbcbac90'],
     outcome: { read: 'held_message', captures: sizes('cross-session-held', '2.1.351', SHAPES) },
   },
   // A teammate's prompt in its lead's pane.
@@ -320,8 +325,4 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:1bb8fc0e'],
     outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('remote-control-send-choice')] },
   },
-  // The waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
-  // open, the baseline's own state, not grandfathered.
-  { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },
-  { id: 'remote-hook-confirmation', since: '2.1.351', sources: ['need:51e8d999'], outcome: { open: '#5648' } },
 ]
