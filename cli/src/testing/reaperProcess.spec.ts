@@ -131,6 +131,19 @@ setInterval(() => {}, 1 << 30)`], { stdio: ['ignore', 'pipe', 'ignore'], detache
     expect(said).not.toContain('outlived SIGKILL')
   })
 
+  // A process reaped between a check's kill -0 and its ps read was counted as running, and its wait ran out (#5629).
+  it('counts a process it killed that ps no longer prints as ended', async () => {
+    const { line, child } = await neverReaped('noted')
+    const bin = mkdtempSync(join(tmpdir(), 'fake-ps-'))
+    folders.push(bin)
+    // The real ps but for the reaper's state read, which prints nothing: as ps does of a process reaped since kill -0.
+    const ps = spawnSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).stdout.trim()
+    writeExecutable(join(bin, 'ps'), `#!/bin/sh\ncase "$*" in *stat=*) exit 1 ;; esac\nexec '${ps}' "$@"\n`)
+    const said = await reaped([line, { own: child, started: startTimes([child]).get(child) }], { ...process.env, PATH: `${bin}:${process.env.PATH}` })
+    expect(said).toContain('[e2e reaper] the test worker ended with 1 processes it started, or theirs, still running: SIGKILL')
+    expect(said).not.toContain('outlived SIGKILL')
+  })
+
   /** A stand-in for `codex app-server --managed-daemon`, as it starts: detached by a launcher that writes its pid file at
    *  [file] and exits. Its pid, once it runs its own command line. */
   const standIn = async (file: string): Promise<number> => {
