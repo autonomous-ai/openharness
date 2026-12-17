@@ -434,6 +434,9 @@ interface Entry {
   /** That prompt was asked while an earlier one still waited (parallel subagents): the person may answer either first,
    *  so a process cannot be told for this one (clearByProcess). */
   askedOverOpen?: true
+  /** The line of the first question Codex queued in this wait's turn (#5621): an ask over it takes the row, and once the
+   *  3 s check ends that ask, this is the row again, as Codex holds the question until its turn ends. */
+  queued?: string
   /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
   cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
@@ -2353,8 +2356,9 @@ export class ObservedSource implements HostSource {
     const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
-    // The first question queued keeps its row, as in a pane (#5583): one queued after it in the turn changes nothing.
-    if (e.tool === QUEUED_ASK && entry.askedTool === QUEUED_ASK) return
+    // The first question queued keeps its place, as in a pane (#5583): one queued after it in the turn changes nothing,
+    // while an ask over the first holds the row too.
+    if (e.tool === QUEUED_ASK && entry.queued !== undefined) return
     const now = this.deps.now()
     entry.heard++
     entry.prompts++
@@ -2371,6 +2375,7 @@ export class ObservedSource implements HostSource {
     entry.askedOverOpen = entry.asked !== undefined || undefined
     entry.asked = e.summary || e.tool || ''
     entry.askedTool = e.tool
+    if (e.tool === QUEUED_ASK) entry.queued = entry.asked
     // A new wait: how an earlier one ended is not this one's.
     entry.cleared = undefined
     // Counts only: never the prompt, the tool or the session.
@@ -2397,6 +2402,7 @@ export class ObservedSource implements HostSource {
     entry.askedTool = undefined
     entry.askedOverOpen = undefined
     entry.askedQuiet = undefined
+    entry.queued = undefined
     // Fixed words: never the prompt, its command or its process.
     this.deps.log(byProcess ? '[observed] waiting prompt · cleared · by process' : '[observed] waiting prompt · cleared')
   }
@@ -2986,9 +2992,17 @@ export class ObservedSource implements HostSource {
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
       const now = this.deps.now()
-      // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
-      if (e.asked !== undefined) e.cleared = 'transcript'
-      this.setState(e, 'working', now)
+      if (e.queued !== undefined) {
+        // An ask over a queued question was answered, and Codex holds that question until its turn ends: it is the row
+        // again, as a pane's queued row comes back once the dialog over it closes (#5583). The wait goes on: no clear.
+        e.asked = e.queued
+        e.askedTool = QUEUED_ASK
+        e.askedOverOpen = undefined
+      } else {
+        // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
+        if (e.asked !== undefined) e.cleared = 'transcript'
+        this.setState(e, 'working', now)
+      }
       e.agent.lastActivityAt = now
       this.emit()
     }
