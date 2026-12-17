@@ -50,7 +50,7 @@ function cuts(pcm: Buffer, rate: number): number[] {
   // The search stops 1 s before the clip ends: a last piece of a frame or two may be refused, or heard as words that
   // were never said. A piece's window still has 4 s at least, as only a clip longer than 30 s from `start` is cut.
   const lastCut = samples - rate
-  const frame = Math.max(1, Math.round(rate / FRAMES_PER_SECOND))
+  const frame = Math.floor(rate / FRAMES_PER_SECOND) // whole samples, as the daemon frames; 160 at 8 kHz, the least
   const at: number[] = []
   for (let start = 0; samples - start > pieceSamples; ) {
     let cut = start + pieceSamples
