@@ -239,8 +239,6 @@ const envSchema = z.object({
   //   'gemini'   → needs GEMINI_API_KEY (model via GEMINI_STT_MODEL)
   VOICE_PROVIDER: z.enum(['deepgram', 'gemini']).default('deepgram'),
   DEEPGRAM_API_KEY: z.string().optional(),
-  // The voice route's Parakeet fallback (lib/parakeet.ts, #5574). Unset or empty means off.
-  NVIDIA_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_STT_MODEL: z.string().default('gemini-2.0-flash'),
 
@@ -262,6 +260,7 @@ const envSchema = z.object({
   // Harness's own OpenRouter key, spent on ⌘B's Jev decisions for people with no key of their own
   // (routes/jevRoute.ts). Optional here, but the route fails CLOSED without it. Give it its own key with
   // a credit limit on OpenRouter: that limit is the budget, the route's per-account caps only spread it.
+  // It also pays the voice route's STT fallback (lib/fallbackStt.ts, #5574), which is off without it.
   JEV_OPENROUTER_API_KEY: z.string().optional(),
   // Decisions a day across every account, on top of each account's own cap: at an average ⌘B (~$0.00017),
   // the default is about $34 a day. A decision at the route's size bounds costs several times that, so the

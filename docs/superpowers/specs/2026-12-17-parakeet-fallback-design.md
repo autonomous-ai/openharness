@@ -1,5 +1,8 @@
 # Parakeet as the fallback on an empty Deepgram answer (#5574)
 
+> Replaced (12-17, Diego, #5574 7801633787): the fallback is gpt-4o-transcribe through OpenRouter, sent the clip exactly as
+> uploaded; see #5574 7802429220, 7802670479 and 7803520073.
+
 ## Why
 
 Diego's Vietnamese voice turns on the Pro sometimes end with "Didn't catch that". The audio reaches Deepgram whole, and
