@@ -5,7 +5,7 @@ import { NOTICE_NAME_MAX, NOTICE_REPLY_MAX_BYTES, type NoticeAnswer, type Notice
 import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import type { SendOutcome } from '../cable/cableSession.js'
-import { answerNotice, deviceNoticeRequests, laneAsks, postCard, type DeviceNoticesDeps } from './devicesNotices.js'
+import { answerNotice, deviceNoticeRequests, laneAsks, NOTICE_SELF_WAIT_MS, postCard, type DeviceNoticesDeps } from './devicesNotices.js'
 import { FLEET_UNAVAILABLE, type LaneAnswer } from './fleet.js'
 
 const SELF = 'machine-self'
@@ -32,6 +32,7 @@ function setup(over: Partial<DeviceNoticesDeps> = {}) {
     synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [] }, gone: [ID] })),
     closed: vi.fn(() => 1),
     answered: vi.fn(async () => ({ outcome: 'sent' as const })),
+    viewed: vi.fn(async () => {}),
     now: () => at,
     log: (line) => { logs.push(line) },
     ...over,
@@ -74,6 +75,42 @@ describe('deviceNoticeRequests', () => {
       .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [ID] })
     expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID] })
     expect(deps.posted).not.toHaveBeenCalled()
+  })
+
+  // A devices process woken by a sync knows this computer's machine id only once the core's view lands: a sync answered
+  // before it named its cards' computer '', and its host could hold none of them.
+  it('waits for this computer\'s machine id before it answers a request that came before it', async () => {
+    let self = ''
+    let land!: () => void
+    const viewed = vi.fn(() => new Promise<void>((resolve) => { land = () => { self = SELF; resolve() } }))
+    const synced = vi.fn(() => ({ post: { kind: 'post' as const, machineId: self, restored: true, cards: [] }, gone: [] }))
+    const { requests } = setup({ self: () => self, viewed, synced })
+    const answered = requests.notice_post({ kind: 'sync', machineId: B, held: [] }, own, never)
+    expect(synced).not.toHaveBeenCalled()
+    land()
+    expect(await answered).toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [] })
+    expect(viewed).toHaveBeenCalledTimes(1)
+    // Known, nothing is waited for or read again.
+    expect(await requests.notice_close({ machineId: B, ids: [ID] }, own, never)).toEqual({ closed: 1 })
+    expect(viewed).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers NOT_READY, never with no machine id, when it is still not known after its wait', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { deps, requests, logs } = setup({ self: () => '', viewed: () => new Promise<void>(() => {}) })
+      let answer: unknown
+      void Promise.resolve(requests.notice_post({ kind: 'sync', machineId: B, held: [] }, own, never)).then((said) => { answer = said })
+      await vi.advanceTimersByTimeAsync(NOTICE_SELF_WAIT_MS - 1)
+      expect(answer).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(answer).toEqual({ error: 'NOT_READY' })
+      const later = [requests.notice_answer({ id: ID, reply: 'Yes' }, own, never), requests.notice_close({ machineId: B, ids: [ID] }, own, never)]
+      await vi.advanceTimersByTimeAsync(NOTICE_SELF_WAIT_MS)
+      expect(await Promise.all(later)).toEqual([{ error: 'NOT_READY' }, { error: 'NOT_READY' }])
+      for (const dep of [deps.posted, deps.synced, deps.closed, deps.answered]) expect(dep).not.toHaveBeenCalled()
+      expect(logs).toEqual(['[device] notice · not ready'])
+    } finally { vi.useRealTimers() }
   })
 
   it('closes the cards its home names', async () => {
