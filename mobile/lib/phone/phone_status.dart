@@ -31,6 +31,9 @@ PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
   // fail. The password is worth asking for once there is something to give it to, which is what the
   // desktop's "Offline · Link required" already says.
   if (machine.nodeOnline == false) return PhoneMachineStatus.offline;
+  // Another account's machine (#5592): this phone holds no socket or link to it, so its owner's
+  // computer being up, as the shares read says, is all there is to know.
+  if (machine.machine.shared) return PhoneMachineStatus.ready;
   // Its key not in the account's log yet ([MachineState.awaitingKey]): late, not locked. It comes
   // in by itself once the key lands; only a wait that runs out asks for its password.
   if (machine.needsLink) {

@@ -289,6 +289,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
     invalidateIsolated: (machineId) => relayPool.invalidateIsolated(machineId),
     acquireShare: shareWindows(shareRelay),
   }
+  // The same windows for one of the account's own remote apps, the phone's (#5592): one Share relay, one list of shares.
+  gateway.serveShareWindows(windowRelay.acquireShare)
   /** This machine as its trust group knows it — see groupSyncer.ts's SELF_STAMP for the stamp. */
   const groupSelf = (): GroupMember => {
     const machineId = account.machineId
