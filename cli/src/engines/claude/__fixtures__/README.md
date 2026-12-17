@@ -190,3 +190,12 @@ The stale reset has no fixture: its `Your usage limit has reset` (81987872) is o
 Layout: a 100 × 30 pane, its strings drawn as their captured siblings draw a dialog (a rule over the dialog, two
 spaces in, `❯` on the first row, `enter to confirm · esc to cancel` under it), with a person's values written
 `<account>`, `<model>`, `<setting>` and `N`. The layout is assumed, not seen.
+
+## From source (#5640)
+
+Built from the strings of the same `@anthropic-ai/claude-code-darwin-arm64@2.1.351` package's `claude` binary, read as
+bytes, never run. Each string's place is its byte offset in that binary:
+
+| File | Strings (byte offset) |
+|---|---|
+| binary-runs-2.1.351.txt | Not a screen: slices of the binary's printable runs that `waitingScreens/claudeWaitLines.spec.ts` reads, one a line as `<offset> <text>`, about 120 bytes either side of each wait line it pins, the two prose runs it reads as none (79989476, 81942708) and a run where each glued line's last word stands alone. Its wait lines: `Teammate setup needs your input` (81943670), `choose: install the iTerm2 integration or use tmux` (81943596), `Claude proposed a session goal` (81942779), `Claude wants to use your computer` (81947484), `choose: allow or deny the computer-use action` (81947517), `Waiting for leader to approve network access to` (81995864), `Your cloud session needs an answer before it can start` (81947283), `Auto mode setup is ready for review` (81947196), `Auto mode setup flagged some permission rules for review` (81942350), `choose: make auto mode the default permission mode` (81944281), `Auto mode has a classifier billing notice to acknowledge` (81947428), `A message from another session needs your approval` (81944201), `A hook run for this remote session requires confirmation` (81943473), `choose: run ultraplan in the cloud` (81942494), `choose: turn computer use on, turn it off, or not now` (81942528), `choose: turn on Remote Control and send, or not now` (81184502). The hook's slice drops its run's last byte, a space |
