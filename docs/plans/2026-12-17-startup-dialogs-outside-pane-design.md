@@ -70,13 +70,24 @@ Anti-goals (a failure even if it works):
 
 ### Who is read (candidates)
 
-`OpenSessions` keeps the process list its last fresh answer read (outside the core; no new `ps`). After each open-scan
-look, a process from it is a candidate only when all hold:
+The devices keep the process list the open scan's last look read while a dial is attached, through a view of their
+own they give the scan's `OpenSessions` (`devices.ts` `openScan`), and drop it as the last dial goes (outside the core;
+no new `ps` listing; `OpenSessions` keeps none). After each open-scan look, a process from it is a candidate only when
+all hold:
 - `engineProcessMatch` says it is Claude Code or Codex, and it is not a Codex server (`app-server`, `mcp-server`, ...);
 - it runs on a terminal (its tty, read with `readTtyName`) that tmux, kitty or WezTerm made (`readPtyMaker`), or herdr
-  lists it as one of its agents with no session;
-- it is not Harness's own (not under a Harness pane, not in Harness's data folder, as the scan already excludes);
-- no listed entry of the open scan holds its pid: **no hook yet**.
+  lists it as one of its agents with no session, and does not say it is working;
+- it is not Harness's own (not under a Harness pane, not in Harness's data folder, as the scan already excludes, nor a
+  Harness agent's process the core knows);
+- no listed process is it, one of its parents, or one below it (Codex's daemon its first TUI started, a hook's shell:
+  `dialogCandidates.ts` `listedHold`): **no hook yet**. The listed processes are each entry of the open scan and the
+  hooks, its latest hook's caller, and the client it is seen through: a session Codex 0.167+'s daemon runs names the
+  daemon alone, so its client TUI, or the multiplexer client one in tmux or herdr is seen through, is its
+  (`ObservedSource.listedPids`).
+
+While a listed session Codex's daemon runs has no client known (its lookup under way, failed, or naming none), no
+outside Codex is walked, read or made a record, as any may be that session's: a named limit, which Claude Code does not
+share.
 
 A listed agent, hooked or found by the scan, is never read: **zero reads** for a working or idle agent. One whose hook
 told of a wait already rings Needs you (`showWaits`), so it is not read either (a question for the leader, below).
@@ -97,7 +108,7 @@ told of a wait already rings Needs you (`showWaits`), so it is not read either (
 |---|---|---|
 | tmux | its tty in `list-panes -a -F '#{pane_id}|#{pane_tty}'` on the person's server (`tmuxAt`) | `capture-pane -p -e -J -t <pane>` |
 | WezTerm | its tty in `cli list --format json` (`tty_name`) | `cli get-text --pane-id <n> --escapes` |
-| kitty | the window whose `foreground_processes` holds the pid, in `@ ls` over the kitty process's listening socket (found as herdr's is, `procSockets`: socket paths only) | `@ get-text --match id:<n> --ansi` |
+| kitty | the window `pid:<the window's own process>` matches, on the listening path socket of the kitty that made the terminal or of a kitty parent of it (its own sockets alone: socket paths only; never `@ ls`, which holds every window's environment) | `@ get-text --match pid:<n> --ansi` |
 | herdr | herdr's own pane id for an agent its list holds with no session | `pane.read {pane_id, source:'visible'}` |
 | Zellij | none with no hook (above) | none |
 
@@ -121,7 +132,11 @@ rung, one log line per host and cause a process.
 ### Design (docs/feature-design-rules.md)
 
 1. **Growth.** Nothing stored on disk. In memory: one record a candidate process (pid, start, engine, host, pane id,
-   back-off step, dialog kind, misses), at most 64 held, the oldest dropped first; a record leaves when its process
+   back-off step, dialog kind, misses), at most 64 held; at 64 no new one is kept until one goes, logged
+   `[dialogs] full` once (the oldest dropped first would churn the 64, each read again at every look). A process never
+   read (no terminal a host made, or a pane Harness made) is kept apart by `<pid>:<start>` alone, at most 256, the
+   oldest forgotten first, while it runs and through a dial's going, so it takes no place among the 64 and is not
+   walked again. The scan's process list is kept while a dial is attached alone. A record leaves when its process
    leaves the process table, when its first hook lists it, or when a dial detaches (all dropped). Lifecycle: created at
    a look that finds it; updated at each read; dialog shown → row; dialog gone (2 misses) → row closed, record kept on
    back-off; process exits → record and row dropped; hooked → dropped; dial detaches or devices restart → all dropped,
@@ -129,9 +144,11 @@ rung, one log line per host and cause a process.
 2. **Concurrency.** One writer: the devices process's look, one at a time (it rides `scanOpen`'s own single flight). The
    rows' writer is `needs` as today; the inside-pane path and this one never share an agent id (a pane agent is
    Harness's own and never a candidate).
-3. **Read cost.** Per look: no new `ps` (the scan's own list), at most 16 `ps -o tty=` of one pid, at most one host
-   listing per host in use (tmux `list-panes`, WezTerm `cli list`, kitty `lsof` + `@ ls`), at most 8 screen reads of
-   ≤64 KB each. Sent to the dial: the row's fixed line
+3. **Read cost.** Per look: no new `ps` listing (the scan's own list), at most 16 `ps -o tty=` of one pid, at most
+   one host listing per host in use (tmux `list-panes`, WezTerm `cli list`; kitty runs no `@ ls`: it reads the
+   listening sockets of the kittys asked, `lsof` of each on macOS and one `ss` a call on Linux, each under the 2 s
+   screen bound, at most 4 kittys a call (`KITTYS_ASKED_MAX`), a socket refused skipped until a new socket appears at
+   its path), at most 8 screen reads of ≤64 KB each. Sent to the dial: the row's fixed line
    only. A test asserts the bytes cut and the read count for idle (back-off), working (0) and dialog (each look).
 4. **Scale.** At 10x (80 outside agents), still at most 8 reads a look; the back-off keeps idle ones near 2 an hour.
    Warning metric: the look's duration and reads per look, measured in the e2e and kept under 20 s and 8.

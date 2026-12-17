@@ -8,8 +8,8 @@
 startup dialog with no hook yet, rings Needs you with the dialog's fixed line; the row leaves when the dialog does.
 
 **Architecture:** A component of the devices service, `cable/hosts/dialogLook.ts`, runs after each open-scan look
-(at a dial's attach, then every 60 s while one is attached). It takes the process list the scan's `OpenSessions`
-answer already read, keeps the Claude Code and Codex processes that no listed agent holds, finds each one's pane
+(at a dial's attach, then every 60 s while one is attached). It takes the process list the scan's last look already
+read, keeps the Claude Code and Codex processes that no listed agent holds, finds each one's pane
 through the host that made its terminal, reads that pane's visible screen through a new `readScreen` verb on the host
 adapter, and matches it with the engine's own screen reader. A dialog makes a `dialog` row in `cable/needs.ts`; the
 look is also a `HostSource` that keeps that process unlisted, so a tap on the row opens its pane through the #5545
@@ -29,12 +29,21 @@ three decisions of 2026-12-17 (every `PersonDialog` kind rings, kitty with remot
 - **Nothing in the core.** No edit under `cli/src/core/` nor to any file `cli/src/architecture.coreFiles.txt` lists
   (`lib/processTable.ts` among them: imported, never edited). The look runs in the devices service's process only.
 - **Who is read:** a Claude Code or Codex process (`engineProcessMatch`, `lib/processTable.ts`; never a name alone),
-  not a Codex server (`servesOthers` with Codex's `owners.open.servers`), with a start (`generation`), that no entry of
-  the observed source holds (hooked or found by the scan, working or idle, a hook's wait included), on a terminal tmux,
-  WezTerm or kitty made (`readMadeBy`), or a herdr agent herdr lists with no session that no other source folds and
-  herdr does not say is `working`. **A listed agent costs 0 reads.** Zellij: never. Windows: never (`scanLearnsApps`).
-- **No new `ps`:** the candidates come from the list the scan's `OpenSessions` answer read (`lastProcesses()`); no list
-  that look, no candidate.
+  not a Codex server (`servesOthers` with Codex's `owners.open.servers`), with a start (`generation`), that no listed
+  agent holds, on a terminal tmux, WezTerm or kitty made (`readMadeBy`), or a herdr agent herdr lists with no session
+  that no other source folds and herdr does not say is `working` (one herdr says works keeps its record and is not
+  read). A listed process holds itself, its parents and every process below it (`dialogCandidates.ts` `listedHold`):
+  the listed processes are each entry of the observed source (hooked or found by the scan, working or idle, a hook's
+  wait included), its latest hook's caller and the client it is seen through (a session Codex's daemon runs: its
+  client TUI, or the multiplexer client one in tmux or herdr is seen through, `ObservedSource.listedPids`), and each
+  Harness agent's process the core knows (`core.agents.live()`). While a listed session Codex's daemon runs has no
+  client known (its lookup under way, failed, or naming none: `ObservedSource.codexClientUnknown`), no outside Codex is
+  walked, read or made a record, as any may be that session's. **A listed agent costs 0 reads.** Zellij: never.
+  Windows: never (`scanLearnsApps`).
+- **No new `ps` listing:** the candidates come from the list the open scan's last look read while a dial is attached,
+  which the devices keep through a view of their own they give the scan's `OpenSessions` (`devices.ts` `openScan`), and
+  drop as the last dial goes; `OpenSessions` keeps none. No list that look, no candidate. Each tty read is one
+  `ps -o tty=` of one pid.
 - **Bounds:** the visible screen only; the last 60 rows that show (trailing blank rows dropped) and at most 64 KB
   (65,536 bytes), cut before matching; one command under 2,000 ms a read; at most 16 tty reads and 8 screen reads a
   look, one after another; a look's reads stop once 20,000 ms have passed since it began.
@@ -48,11 +57,15 @@ three decisions of 2026-12-17 (every `PersonDialog` kind rings, kitty with remot
 - **Privacy:** the screen text never leaves the function that read it: not in a log line, an error, a record, a row, a
   count or a test snapshot of a real screen. Fixtures are recorded from throwaway homes and disposable containers.
   Log lines: `[dialogs] <host> · <cause>` (fixed causes: `no pane`, `not read`, `no socket`, `harness`, `no line`)
-  once a process and cause; `[dialogs] <kind> · <rang|quiet|same>` at a ring; `[dialogs] closed · <read|exit|listed|dial>`;
-  `[dialogs] look · <n> found · <n> read · <ms> ms` once a look that read anything. Never a pid, a path, a tty, a pane
-  id, an agent id or a line of the screen.
-- **In memory only:** at most 64 records, the oldest dropped first with its row; all dropped when the last dial goes
-  or the devices stop.
+  once a process and cause; `[dialogs] <kind> · <rang|quiet|same>` at a ring;
+  `[dialogs] closed · <read|exit|listed|dial|working>`; `[dialogs] full` once as the records reach 64, again only after
+  they went below; `[dialogs] look · <n> found · <n> read · <ms> ms` once a look that read anything. Never a pid, a
+  path, a tty, a pane id, an agent id or a line of the screen.
+- **In memory only:** at most 64 records; at 64 no new one is kept until one goes (a record held keeps its back-off,
+  so the 64 are never churned and read again at each look). The processes never read (no terminal a host made, or a
+  pane Harness made) are kept apart by `<pid>:<start>`, at most 256, the oldest forgotten first, each while it runs and
+  through a dial's going, so none is walked again. Every record is dropped when the last dial goes or the devices
+  stop.
 - **kitty with remote control off** (its default) has no socket: nothing is read there, one log line a process. It is
   a named limit the PR states, beside Zellij (left out) and Windows (no reads).
 - **Tests:** a red test first per task, at the layer the behavior lives in. Fake clocks, no fixed sleeps. Throwaway
@@ -80,7 +93,11 @@ three decisions of 2026-12-17 (every `PersonDialog` kind rings, kitty with remot
    greeting (which waits for the attach's scan) never waits up to 20 s of reads. One look at a time (its own single
    flight).
 6. **A dialog found at the attach's look** comes quiet, a row with no ring, as a pane's dialog does within
-   `PANE_SETTLE_MS` of a dial's coming (`needs.pane`): it was there before the dial.
+   `PANE_SETTLE_MS` of a dial's coming (`needs.pane`): it was there before the dial. The timing, accepted: quiet is
+   judged when the ring is asked, so a dialog read within 5 s of the first dial's coming is quiet, and one read later
+   rings, though it was there before the dial too: in the attach's look behind slow reads (up to 2 s each, 8 a look),
+   or at a later look when the attach's look left it for its bounds (16 ttys, 8 screens, 20 s). `needs.pane` is not
+   changed for it; `devices.spec.ts` pins both sides ("a dialog there before the dial came").
 7. **Clearing on a hook:** besides each look, the observed and herdr sources' change (`onChange`, push) rechecks the
    records, so a hook that lists the process closes its row at once.
 8. **Harness's own:** a tmux pane Harness made (its tag, or a `harness-` session) is `harness`: never read. Harness's
@@ -311,6 +328,11 @@ beside each other share a file.
 
 ### Task 6: The scan's process list, kept for the look
 
+> Changed after review (2026-12-17): `OpenSessions` keeps no list. It held every answer's whole list, command lines
+> and all, past the last dial and in ⌘P's own instance. The devices give the scan's `OpenSessions` a `view` of their
+> own that tells them each list a look reads, keep the latest one read while a dial is attached, and drop it as the
+> last dial goes (`devices.ts` `openScan`); `lastProcesses` and its tests are gone.
+
 **Files:**
 - Modify: `cli/src/lib/sessionSearch/external.ts` (`OpenSessions`; not a core file: checked against
   `architecture.coreFiles.txt`)
@@ -411,8 +433,8 @@ beside each other share a file.
      (`exit`), dropped.
   2. `dialogCandidates(rows, listed())`; groups now listed: row closed (`listed`), dropped. herdr: candidates not
      `working`, by herdr's agent id; a record whose agent herdr no longer lists, or now names, is dropped (`listed`).
-  3. Due records (new ones due at once; past `RECORDS_MAX` the oldest goes, with its row), those with a dialog first,
-     then by due time.
+  3. Due records (new ones due at once; at `RECORDS_MAX` no new one is kept until one goes, changed after review),
+     those with a dialog first, then by due time.
   4. A due process record with no terminal yet: `readMadeBy([pid], rows as { pid, ppid, executable: commandOf(row) },
      tty, ['tmux', 'wezterm', 'kitty'])` through a `tty` that refuses past `LOOK_TTYS_MAX` reads this look; found →
      tty, host, maker, `window` (the chain's process just below the maker) and `makers` kept; not found after a tty
@@ -442,7 +464,8 @@ beside each other share a file.
   - `a hook or the scan listing it closes its row at recheck, and it is never read again`.
   - `a look reads at most 8 screens and 16 ttys; the rest wait for the next look` — 20 candidates.
   - `a look reads nothing once 20 s have passed since it began` — reads that advance the clock 3 s each.
-  - `at most 64 records, the oldest dropped first with its row`.
+  - `past 64 kept, no more is kept until one goes` (changed after review: the oldest dropped first churned the 64,
+    each read again at every look).
   - `a kind the screen readers add later rings outside a pane with no change here` (PO, 2026-12-17) — a stub
     `inspect` returning `'later_kind' as PersonDialog` and a stub `lineOf` giving `'Later line'` → `ring(…, 'Later
     line', 'later_kind')`.
@@ -473,7 +496,8 @@ beside each other share a file.
 - Produces:
   - `DevicesDeps.dialogs?: Partial<Pick<DialogLookDeps, 'processes' | 'tty' | 'hosts' | 'herdrRead'>>` — the
     specs' fakes; the real ones by default.
-  - One `OpenSessions` built in `startDevices` and given to `observedSource`, whose `lastProcesses` the look reads.
+  - One `OpenSessions` built in `startDevices` and given to `observedSource`, with the devices' own `view`, whose
+    last list read while a dial is attached the look reads (changed after review; Task 6).
   - The look built only when the observed source exists and `scanLearnsApps(platform)`; its hosts from the tmux,
     WezTerm and kitty adapters (`dialogPanes`, `readScreen` with `SCREEN_BOUNDS`, and the focus of the noted copy
     in `adapters`, so a tap is the dial's own move); `herdr()` from `registry.entries()` (the herdr source's agents
@@ -487,7 +511,8 @@ beside each other share a file.
     kind, `needsChanged()`. The pane branch keeps its own `questionsOpen`, `questionRang` and `noteCard`.
   - `place`: `(rowEntries.get(agentId)?.agent ?? dialogs?.kept(agentId))` named by `agentPlaceName`, else
     `hostDisplayName(host)` as today.
-  - `rowTapped`: a row whose agent the look keeps counts nothing more than `used`.
+  - `rowTapped`: a row whose agent the look keeps counts nothing more than `used` (a pane row's question is answered
+    only while one is open, which an outside dialog row never has).
 
 - [ ] **Step 1: Write the failing tests** (`DevicesDeps.dialogs` fakes that count each call). **First:**
   - `a listed agent outside a pane gets 0 reads: one hooked and working, one hooked and idle, one found by the scan and
