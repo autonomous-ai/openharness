@@ -535,6 +535,44 @@ describe('dailyDialReview', () => {
     expect(dailyDialReview([], [], now).limits).toContain("Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.")
   })
 
+  it('shows the funnel after the returns, active again on N+L against active on day N, the team apart (#5604)', () => {
+    const rows = [row(2, 'dial_active_installation_days', 6), row(1, 'dial_active_installation_days', 7),
+      row(1, 'dial_funnel_connected_installation_days', 9), row(1, 'dial_active_d1_returning_installations', 5),
+      row(1, 'staff:dial_funnel_connected_installation_days', 2)]
+    const review = dailyDialReview(rows, [], now)
+    const funnel = review.outsideTeam.find(s => s.name.startsWith('Funnel'))!
+    expect(funnel.name).toBe('Funnel (day, d7 and d28 are return days N+L; day N is L days earlier)')
+    expect(funnel.rows.map(r => [r.name, r.computers.day])).toEqual([['Connected (computer-days)', 9],
+      ['Active: used the dial or a notice shown (computer-days)', 7], ['Active on day N (N+1 complete)', 6], ['Again on N+1', 5]])
+    expect(rowOf(review.team, 'Funnel', 'Connected (computer-days)')?.computers).toEqual({ day: '<5', d7: '<5', d28: '<5' })
+    const names = dailyDialReview([...rows, row(2, 'dial_used_installation_days', 6)], [], now).outsideTeam.map(s => s.name)
+    expect(names[names.findIndex(n => n.startsWith('Return')) + 1]).toBe(funnel.name)
+  })
+
+  it('rates N+28 active and new-dial returns against day N 29 days back, reading only those bases that far (#5604)', () => {
+    const review = dailyDialReview([row(29, 'dial_active_installation_days', 6), row(1, 'dial_active_d28_returning_installations', 5),
+      row(29, 'dial_new_installations', 5), row(1, 'dial_new_d28_returning_installations', 5),
+      row(40, 'dial_new_active_installations', 7)], [], now)
+    expect(rowOf(review.outsideTeam, 'Funnel', 'Active on day N (N+28 complete)')?.computers.day).toBe(6)
+    expect(rowOf(review.outsideTeam, 'Funnel', 'Again on N+28')?.computers).toEqual({ day: 5, d7: 5, d28: 5 })
+    expect(rowOf(review.outsideTeam, 'Funnel', 'New dials on day N (N+28 complete)')?.computers.day).toBe(5)
+    expect(rowOf(review.outsideTeam, 'Funnel', 'New dials active again on N+28')?.computers.day).toBe(5)
+    expect(rowOf(review.outsideTeam, 'Funnel', 'New dials active that day (distinct computers)')).toBeUndefined()
+  })
+
+  it('shows new dials as distinct computers, hidden by their own sums (#5604)', () => {
+    const review = dailyDialReview([row(1, 'dial_new_installations', 3), row(3, 'dial_new_installations', 4),
+      row(1, 'dial_new_active_installations', 2), row(3, 'dial_new_active_installations', 3)], [], now)
+    expect(rowOf(review.outsideTeam, 'Funnel', 'New dials (distinct computers)')?.computers).toEqual({ day: '<5', d7: 7, d28: 7 })
+    expect(rowOf(review.outsideTeam, 'Funnel', 'New dials active that day (distinct computers)')?.computers)
+      .toEqual({ day: '<5', d7: 5, d28: 5 })
+  })
+
+  it('states the funnel\'s limit, after the day line (#5604)', () => {
+    const { limits } = dailyDialReview([], [], now)
+    expect(limits[limits.findIndex(l => l.startsWith('day is the last complete UTC day')) + 1]).toBe('Funnel: only computers on a CLI that counts active (from 2026-12-18); before it, the Used and Return rows are the used-only numbers (voice, open, a press). Active is a day the dial was used or a notice was shown on it. A first connection near midnight can count on the next day. A return is active on exactly day N+L, not within L days, as the used returns are, so D7 is not "within a week"; D7 and D28 fill in as the days pass.')
+  })
+
   it('reads every dial and voice name, the team\'s too', () => {
     for (const name of [...DIAL_USAGE_METRICS, ...VOICE_USAGE_METRICS, 'health_cli_collector_days']) {
       expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining([name, `staff:${name}`, `testing:${name}`]))
