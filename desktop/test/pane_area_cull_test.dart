@@ -110,6 +110,18 @@ bool _painted(TerminalPane pane) => _frame(pane).evaluate().isNotEmpty;
 Rect _rect(WidgetTester tester, TerminalPane pane) =>
     tester.getRect(_frame(pane, skipOffstage: false));
 
+/// The State of the layer the pane is drawn in, painted or not; null when it
+/// is not mounted.
+State? _layer(TerminalPane pane) {
+  State? layer;
+  pane.cellKey.currentContext?.visitAncestorElements((element) {
+    if ('${element.widget.runtimeType}' != '_PaneLayer') return true;
+    layer = (element as StatefulElement).state;
+    return false;
+  });
+  return layer;
+}
+
 Rect _area(WidgetTester tester) => tester.getRect(find.byType(PaneGrid));
 
 ScrollController _scroll(WidgetTester tester) => tester
@@ -417,6 +429,45 @@ void main() {
       await _close(tester, tab.app);
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a tab switched away and back keeps every terminal mounted', (
+    tester,
+  ) async {
+    final tab = _Tab(64);
+    try {
+      await _mount(tester, tab.app);
+      // Past the resize coalescing window, so every size it took is sent.
+      await tester.pump(const Duration(milliseconds: 100));
+      final first = tab.app.activeSwarmId;
+      final layers = {for (final pane in tab.panes) pane.id: _layer(pane)};
+      expect(layers.values, everyElement(isNotNull));
+      final resizes = {
+        for (final pane in tab.panes) pane.id: tab.resizes(pane),
+      };
+
+      tab.app.newSwarm(name: 'Other');
+      await tester.pump();
+      expect({
+        for (final pane in tab.panes)
+          if (!identical(_layer(pane), layers[pane.id])) pane.id,
+      }, isEmpty);
+
+      tab.app.selectSwarm(first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect({
+        for (final pane in tab.panes)
+          if (!identical(_layer(pane), layers[pane.id])) pane.id,
+      }, isEmpty);
+      for (final pane in tab.panes) {
+        expect(pane.session!.closedHere, isFalse);
+        expect(tab.sent[pane.id], isNot(contains('terminal_close')));
+        expect(tab.resizes(pane), resizes[pane.id], reason: 'pane ${pane.id}');
+      }
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
 
   testWidgets('a scroll leaves the keyboard in the focused pane', (
     tester,
