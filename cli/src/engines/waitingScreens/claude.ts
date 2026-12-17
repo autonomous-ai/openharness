@@ -1,4 +1,5 @@
-// Claude Code's waiting screens (#5625): each screen Harness names, the CHANGELOG sources it maps, and its outcome.
+// Claude Code's waiting screens (#5625): each screen Harness names, the CHANGELOG and binary sources it maps (#5640),
+// and its outcome.
 // Only the check's spec (claude.spec.ts) imports it. A new screen's entry comes with its capture and reader, or its
 // reason, as docs/engines.md says ("Verifying a new Claude Code or Codex version"). Capture paths are under cli/src;
 // each capture's version is stated from its file name, its README or the banner it shows.
