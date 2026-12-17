@@ -8,9 +8,10 @@ import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, queuedText } 
 
 /**
  * A question Codex queues under its working line while the turn goes on (`request_user_input_async`, #5520), as its
- * pane draws it on 0.174.0 and 0.175.0, on macOS and Windows (__fixtures__/async-question-*). Only the block between the last working line
- * and the composer is read, and every line of it must be one the captures show: anything else reads as no block, so
- * a Codex that draws it another way gets no row and nothing typed.
+ * pane draws it from 0.174.0 to 0.178.0 on macOS, and on 0.174.0 and 0.175.0 on Windows, the versions captured or
+ * checked (__fixtures__/async-question-*). Only the block between the last working line and the composer is read, and
+ * every line of it must be one the captures show: anything else reads as no block, so a Codex that draws it another
+ * way gets no row and nothing typed.
  */
 
 /** The composer under the block: `›` at the left edge, never the opened view's own row `  › 1. …`. */

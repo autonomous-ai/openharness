@@ -92,6 +92,22 @@ void main() {
     }
   });
 
+  // A countdown in other words or units is not one the captures show, so the
+  // line reads as none rather than as a guess.
+  for (final countdown in ['· 9 s', '· 1m 9s']) {
+    test('a countdown of `$countdown` reads no queue', () {
+      final lines = _lines(
+        File(
+          '$_fixtures/async-question-queued-countdown-9s-0.175.0-100x30.txt',
+        ),
+      );
+      final at = lines.indexWhere((l) => l.contains('? 1 question · 9s'));
+      expect(at, isNot(-1));
+      lines[at] = lines[at].replaceFirst('· 9s', countdown);
+      expect(parseQueuedQuestions(lines), isNull);
+    });
+  }
+
   for (final capture in captures) {
     final expected = _expected(_state(capture));
     if (expected == null) continue;
