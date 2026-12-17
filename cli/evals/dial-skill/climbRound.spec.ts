@@ -847,15 +847,19 @@ describe('the round driver', () => {
       }
     }
     const { clock } = clockAt(SATURDAY)
-    const r = runner(w, clock)
+    // Every candidate's probe finds its listing wrong, so round 1 screens none: its val start supersedes nothing, and only
+    // the harness check reruns the best. Round 2's first pass is refused.
+    const listing = { cases: 0, exit: 2, probeFailure: 'dial absent, expected full' }
+    const r = runner(w, clock, { steps: [{}, listing, listing, listing, listing], step: (p) => (numberOf(p.variant) > 4 ? { exit: 2, cases: 0 } : undefined) })
 
-    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
-    // Round 2 runs it again too: round 1's rows count in no other round.
-    expect(r.calls.filter((c) => c.variant === 'baseline' && c.split === 'val').map((c) => c.cases)).toEqual([VAL, VAL])
+    expect(out.why).toBe(REFUSED)
+    expect(climbOf(w).rounds[0].candidates.map((c) => c.screened)).toEqual(Array(4).fill(false))
+    expect(r.calls.filter((c) => c.variant === 'baseline' && c.split === 'val').map((c) => c.cases)).toEqual([VAL])
     const { results, errors } = rowsOf(w.val, 'baseline')
     expect(results.map((row) => row.meta!.harness_sha)).toEqual(Array(2 * VAL_REPS).fill('sha-1'))
-    expect(errors.map((row) => row.failure_class)).toEqual(Array(2 * 2 * VAL_REPS).fill('superseded'))
+    expect(errors.map((row) => row.failure_class)).toEqual(Array(2 * VAL_REPS).fill('superseded'))
     expect(existsSync(join(w.val, 'baseline', 'SKILL.md'))).toBe(true)
   })
 
