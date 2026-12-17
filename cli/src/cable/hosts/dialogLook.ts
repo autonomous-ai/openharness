@@ -10,6 +10,7 @@ import { basename } from 'node:path'
 import type { PersonDialog } from '../../engines/facets/screen.js'
 import { screenFor } from '../../engines/screens.js'
 import { commandOf } from '../../lib/processTable.js'
+import { BACK_OFF_MIN } from '../../lib/questionController.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { dialogLine, isPersonDialog } from '../dialogLines.js'
 import type { Pane } from './adapter.js'
@@ -61,8 +62,9 @@ export const RECORDS_MAX = 64
 /** Processes never read (Harness's own pane, a terminal no host the look reads made), kept by pid and start alone,
  *  outside RECORDS_MAX, so none is walked again while it runs: past it the oldest is forgotten, and walked again. */
 export const NEVER_MAX = 256
-/** Minutes from each read with no dialog to the next, the last repeated: 6 reads the first hour, 2 an hour after. */
-export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
+/** Minutes from each read with no dialog to the next: the question watcher's, which reads a Harness pane before its bind
+ *  on the same steps (#5650). */
+export { BACK_OFF_MIN }
 
 const MINUTE_MS = 60_000
 /** Reads in a row with no dialog that close a row: a screen caught mid-redraw closes none. */

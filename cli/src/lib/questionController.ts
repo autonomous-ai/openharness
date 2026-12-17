@@ -873,6 +873,9 @@ const SLOW_READS = Math.ceil(KEPT_READ_MS / SLOW_READ_MS)
 // next client that joins starts it again (reset).
 const NO_CLIENT_MS = 10 * 60_000
 const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
+/** Minutes from each read with no dialog to the next, the last repeated: 6 reads the first hour, 2 an hour after. The one
+ *  definition, which the devices' dialog look outside a pane (#5644, cable/hosts/dialogLook.ts) reads too. */
+export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
