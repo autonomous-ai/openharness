@@ -13,7 +13,7 @@ const card = (id: string) =>
 
 interface Ask {
   machineId: string; payload: Record<string, unknown>; timeoutMs: number
-  answer(payload: Record<string, unknown>): void; fail(error: Error): void
+  answer(payload: Record<string, unknown>): void; fail(error: unknown): void
 }
 
 /** A dial host whose linked machines are [machines]; each ask waits until the test answers it. */
@@ -127,10 +127,10 @@ describe('NoticeSyncs', () => {
   })
 
   it('ignores an answer it cannot read, and an older CLI\'s, logging the kind once', async () => {
-    const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']
+    const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
     const h = host(names.map((n) => machine(`machine-${n}`)))
     h.syncs.attached()
-    const [b, c, d, e, f, g, i, j] = h.asks
+    const [b, c, d, e, f, g, i, j, k] = h.asks
     b.answer({ post: { kind: 'post', machineId: C, restored: true, cards: [] }, gone: [] }) // another machine's cards
     c.answer({ post: { kind: 'post', machineId: C, restored: false, cards: [] }, gone: [] }) // cards that would ring
     d.fail(new Error('UNSUPPORTED')) // an older CLI's core
@@ -139,6 +139,7 @@ describe('NoticeSyncs', () => {
     g.fail(new Error('notice_post timed out'))
     i.fail(new Error('words another computer wrote, /Users/someone'))
     j.answer({})
+    k.fail('UNSUPPORTED') // not an Error: no code to trust
     await settled()
     expect(h.apply).not.toHaveBeenCalled()
     expect(h.log.mock.calls).toEqual([
@@ -148,7 +149,7 @@ describe('NoticeSyncs', () => {
       ['[device] notice · sync · error'],
     ])
     // Nothing is tried again.
-    expect(h.asks).toHaveLength(8)
+    expect(h.asks).toHaveLength(9)
   })
 
   it('waits 25 s for an answer from a computer whose devices start', async () => {
