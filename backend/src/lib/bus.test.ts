@@ -379,21 +379,34 @@ describe('device dials', () => {
     expect(pub.mget).not.toHaveBeenCalled()
   })
 
-  it('never throws when Redis refuses a write or a clear', async () => {
+  it('never throws when Redis refuses a write, a refresh or a clear', async () => {
     pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
     pub.eval.mockRejectedValue(new Error('ECONNREFUSED'))
     await expect(bus.setDeviceDials('a', 't1', 1)).resolves.toBeUndefined()
+    await expect(bus.refreshDeviceDials('a', 't1', 1)).resolves.toBeUndefined()
     await expect(bus.clearDeviceDials('a', 't1')).resolves.toBeUndefined()
   })
 })
 
-// Against a real Redis, so the compare-and-delete script is what is tested: REDIS_TEST_URL (CI's Redis service), skipped
-// without one, which CI's redis-tests-ran step refuses. The bus's own commands reach it through this file's fake connection.
+// A revoke marks its computer (#5597, security review): a send-only lane has no device row for the revoke to delete.
+describe('revoked computers', () => {
+  beforeEach(() => { pub.set.mockReset(); pub.exists.mockReset() })
+
+  it('reads a computer as not revoked when Redis cannot say, as a lane then carries nothing anyway, and never throws', async () => {
+    pub.exists.mockRejectedValue(new Error('ECONNREFUSED'))
+    pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
+    await expect(bus.isDeviceRevoked('a')).resolves.toBe(false)
+    await expect(bus.markDeviceRevoked('a')).resolves.toBeUndefined()
+  })
+})
+
+// Against a real Redis, so the scripts are what is tested: REDIS_TEST_URL (CI's Redis service), skipped without one,
+// which CI's redis-tests-ran step refuses. The bus's own commands reach it through this file's fake connection.
 const redisUrl = process.env.REDIS_TEST_URL
-describe.skipIf(!redisUrl)('device dials over a real Redis', () => {
+describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
   const run = randomUUID()
   const [d1, d2] = [`${run}-d1`, `${run}-d2`]
-  const commands = ['get', 'set', 'mget', 'eval'] as const
+  const commands = ['get', 'set', 'mget', 'eval', 'exists'] as const
   let redis: Redis
   beforeAll(async () => {
     const { Redis: RealRedis } = await vi.importActual<typeof import('ioredis')>('ioredis')
@@ -435,5 +448,36 @@ describe.skipIf(!redisUrl)('device dials over a real Redis', () => {
     expect(await redis.get(`device:${d1}:dials`)).toBe('2:t2')
     await bus.clearDeviceDials(d1, 't2')
     expect(await redis.get(`device:${d1}:dials`)).toBeNull()
+  })
+
+  // A fast reconnect: the old socket's last 15 s tick lands after the new socket's hello, then the old socket closes.
+  it('refreshes a socket\'s dials only while they are its own or gone, so an old socket never undoes its successor\'s', async () => {
+    const key = `device:${d1}:dials`
+    await bus.setDeviceDials(d1, 't1', 2)
+    await bus.setDeviceDials(d1, 't2', 1)
+
+    await bus.refreshDeviceDials(d1, 't1', 2)
+    await bus.clearDeviceDials(d1, 't1')
+    expect(await redis.get(key)).toBe('1:t2')
+
+    // Its own: refreshed to the full 45 s.
+    await redis.expire(key, 5)
+    await bus.refreshDeviceDials(d1, 't2', 1)
+    expect(await redis.pttl(key)).toBeGreaterThan(44_000)
+    // Gone (expired under it): written back.
+    await redis.del(key)
+    await bus.refreshDeviceDials(d1, 't2', 1)
+    expect(await redis.get(key)).toBe('1:t2')
+    expect(await redis.pttl(key)).toBeGreaterThan(44_000)
+  })
+
+  it('marks a revoked computer for a day, and reads it', async () => {
+    await bus.markDeviceRevoked(d1)
+
+    expect(await bus.isDeviceRevoked(d1)).toBe(true)
+    expect(await bus.isDeviceRevoked(d2)).toBe(false)
+    const ttl = await redis.ttl(`device:${d1}:revoked`)
+    expect(ttl).toBeGreaterThan(86_390)
+    expect(ttl).toBeLessThanOrEqual(86_400)
   })
 })

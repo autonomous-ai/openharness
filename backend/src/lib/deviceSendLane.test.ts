@@ -4,21 +4,28 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // The send-only lane (#5597, spec 2026-12-17-notify-across-machines-design.md §1). A computer with no dial opens
 // `/api/device-ws?…&lane=send` only to send the account's notices to the machines that have one. It is no device: no
-// row (so no ceiling), no presence, dials or device day, no app state seeded and no machine restored. It is a commander
-// on every machine of its owner that no node counts and that hears only what is addressed to it, and it still hears the
-// machine list with its dial flag. The real hub and registry, so what it is attached to and what it hears are real.
+// row (so no ceiling), no presence, dials or device day, no app state seeded and no machine restored. It sends only the
+// e2e handshake and sealed notices, each to a machine of its owner, on which it is then a commander that no node counts
+// and that hears only what is addressed to it, and it still hears the machine list with its dial flag. A revoke of its
+// computer ends it. The real hub and registry, so what it is attached to and what it hears are real.
 const m = vi.hoisted(() => {
   // Before hub.ts is imported: its liveness sweep is a module-level interval.
   vi.useFakeTimers()
   const row = (machineId: string) => ({ machineId, name: machineId, authMode: 'remote', remote: true, computerDeviceId: `cmp-${machineId}` })
   // u1 owns m1 and m2; u2 owns m3.
-  const machines: Record<string, unknown[]> = { u1: [row('m1'), row('m2')], u2: [row('m3')] }
+  // u3 owns one machine more than a lane holds at once.
+  const machines: Record<string, unknown[]> = {
+    u1: [row('m1'), row('m2')], u2: [row('m3')], u3: Array.from({ length: 17 }, (_, i) => row(`n${i + 1}`)),
+  }
   return {
     auth: vi.fn(async () => ({ sub: 'u1', email: 'u1@example.com', role: 'user', autonomousEnv: 'prod' })),
     upgrade: vi.fn(),
     resolve: vi.fn(async (): Promise<{ userId: string; deviceId: string }> => ({ userId: 'u1', deviceId: 'dial-1' })),
     machinesForUser: vi.fn(async (userId: string) => machines[userId] ?? []),
     listChanged: null as null | ((msg: { reason?: string }) => void),
+    // Each device id's control channel listener, and the device ids a revoke marked.
+    control: new Map<string, (msg: { action: string; by?: string }) => void>(),
+    revoked: new Set<string>(),
   }
 })
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
@@ -28,6 +35,7 @@ vi.mock('../services/index.js', () => ({
     resolveOrCreateForComputer: m.resolve, machinesForUser: m.machinesForUser,
     setActiveMachine: vi.fn(async () => {}), recordHello: vi.fn(async () => {}),
   },
+  computerDeviceId: (userId: string, autonomousEnv: string, computerId: string) => `cmp-${userId}-${autonomousEnv}-${computerId}`,
 }))
 vi.mock('./prisma.js', () => ({
   prisma: {
@@ -43,9 +51,14 @@ vi.mock('./bus.js', () => ({
   getAgentPresence: vi.fn(async () => null), getAgentPresenceMany: vi.fn(async () => new Map([['m1', true]])),
   getMachineAppStateMany: vi.fn(async () => new Map([['m1', { engine: 'cursor', state: 'open' }]])),
   subscribeStatus: vi.fn(async () => () => {}), setDevicePresence: vi.fn(async () => {}), clearDevicePresence: vi.fn(async () => 'cleared'),
-  setDeviceDials: vi.fn(async () => {}), clearDeviceDials: vi.fn(async () => {}),
+  setDeviceDials: vi.fn(async () => {}), refreshDeviceDials: vi.fn(async () => {}), clearDeviceDials: vi.fn(async () => {}),
   readDeviceDials: vi.fn(async () => new Map([['cmp-m1', 1], ['cmp-m2', 0]])),
-  publishDeviceStatus: vi.fn(async () => {}), subscribeDeviceControl: vi.fn(async () => () => {}), publishDeviceControl: vi.fn(async () => {}),
+  publishDeviceStatus: vi.fn(async () => {}), publishDeviceControl: vi.fn(async () => {}),
+  subscribeDeviceControl: vi.fn(async (deviceId: string, listener: (msg: { action: string; by?: string }) => void) => {
+    m.control.set(deviceId, listener)
+    return () => { if (m.control.get(deviceId) === listener) m.control.delete(deviceId) }
+  }),
+  isDeviceRevoked: vi.fn(async (deviceId: string) => m.revoked.has(deviceId)),
   subscribeDeviceMachineListChanged: vi.fn(async (_userId: string, listener: (msg: { reason?: string }) => void) => { m.listChanged = listener; return () => {} }),
   setDeviceLastMachine: vi.fn(async () => {}), getDeviceLastMachine: vi.fn(async () => 'm1'),
   parkVoiceUpload: vi.fn(async () => {}), resumeVoiceUpload: vi.fn(async () => null), evictVoiceUpload: vi.fn(async () => {}),
@@ -68,6 +81,7 @@ import { AppError } from '../errors/index.js'
 import { env } from '../config/env.js'
 import { ensureMachineReady } from './machineLifecycle.js'
 import { prisma } from './prisma.js'
+import { voiceInflightBytes } from './voiceBudget.js'
 
 class Socket extends EventEmitter {
   readyState = 1; bufferedAmount = 0
@@ -87,19 +101,28 @@ class Socket extends EventEmitter {
 }
 const flush = async () => { for (let i = 0; i < 400; i++) await Promise.resolve() }
 const raw = () => ({ write: vi.fn(), destroy: vi.fn(), destroyed: false, on: vi.fn(), once: vi.fn() })
-const request = (query: string) =>
-  ({ url: `/api/device-ws?computer=${'a'.repeat(32)}${query}`, headers: { 'sec-websocket-protocol': 'access-token' } }) as never
+// Two computers of one user, and the device id a revoke of each names (the mock's computerDeviceId).
+const [A, B] = ['a'.repeat(32), 'b'.repeat(32)]
+const deviceOf = (computer: string, userId = 'u1') => `cmp-${userId}-prod-${computer}`
+const request = (query: string, computer = A) =>
+  ({ url: `/api/device-ws?computer=${computer}${query}`, headers: { 'sec-websocket-protocol': 'access-token' } }) as never
+// What the CLI's gateway makes of a notice (relayClient.ts wrapOutgoing): its payload, opaque to the backend.
+const SEALED = { __e2e: { v: 1, k: 'p', n: 0, ct: 'c2VhbGVk' } }
+/** The frames published down to [machineId], as the machine receives them. */
+const downTo = (machineId: string) => vi.mocked(bus.publishDown).mock.calls
+  .filter(([id, msg]) => id === machineId && (msg.frame as { type?: string }).type !== '__client_disconnected')
+  .map(([, msg]) => msg.frame)
 
 // The hello a CLI really sends: its spec pins the CLI's frame to this same file. Its lane says it holds no dial.
 const CLI_HELLO = JSON.parse(readFileSync(new URL('../../../tests/fixtures/cli-device-hello.json', import.meta.url), 'utf8'))
 
 const opened: Socket[] = []
 /** One device socket at [query], open and past its connect-time machine list, that said the CLI's hello. */
-async function open(query: string, hello: Record<string, unknown> = { ...CLI_HELLO.payload, dials: 0 }) {
+async function open(query: string, hello: Record<string, unknown> = { ...CLI_HELLO.payload, dials: 0 }, computer = A) {
   const device = new Socket()
   opened.push(device)
   m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
-  handleDeviceUpgrade(request(query), raw() as never, Buffer.alloc(0))
+  handleDeviceUpgrade(request(query, computer), raw() as never, Buffer.alloc(0))
   await flush()
   device.frame({ type: 'device_hello', payload: hello })
   await flush()
@@ -113,6 +136,7 @@ beforeEach(() => {
   // An upgrade a test refused never takes its socket, so none is left queued for the next test.
   m.upgrade.mockReset()
   m.resolve.mockResolvedValue({ userId: 'u1', deviceId: 'dial-1' })
+  m.revoked.clear()
 })
 afterEach(async () => {
   for (const device of opened.splice(0)) device.close()
@@ -149,22 +173,147 @@ it('counts against no device ceiling', async () => {
   expect(device.fullLists()).toHaveLength(1)
 })
 
-it('is attached to every machine of its owner and no other', async () => {
+it('holds a machine of its owner only once it sends it something, and never another\'s', async () => {
   const device = await open('&lane=send')
-  expect(connOn('m1', device)).toMatchObject({ kind: 'commander', sendOnly: true })
-  expect(connOn('m2', device)).toMatchObject({ kind: 'commander', sendOnly: true })
-  expect(registry.clientsFor('m3')).toEqual([])
+  expect(connOn('m1', device)).toBeUndefined()
+  expect(connOn('m2', device)).toBeUndefined()
+  device.send.mockClear()
   // Its down frames route as a commander's: to the machine they are tagged with, only when it is the owner's.
-  device.frame({ type: 'notice_post', machineId: 'm3', payload: { requestId: 'r3' } })
-  device.frame({ type: 'notice_post', machineId: 'm1', payload: { requestId: 'r1' } })
+  device.frame({ type: 'notice_post', machineId: 'm3', payload: SEALED })
+  device.frame({ type: 'notice_post', machineId: 'm1', payload: SEALED })
   await flush()
-  const down = vi.mocked(bus.publishDown).mock.calls.filter(([, msg]) => (msg.frame as { type?: string }).type === 'notice_post')
-  expect(down).toEqual([['m1', { connId: connOn('m1', device)!.connId, frame: { type: 'notice_post', machineId: 'm1', payload: { requestId: 'r1' } } }]])
+  expect(registry.clientsFor('m3')).toEqual([])
+  expect(device.sent()).toEqual([{ type: 'error', message: 'NOT_YOUR_MACHINE' }])
+  expect(connOn('m1', device)).toMatchObject({ kind: 'commander', sendOnly: true })
+  expect(connOn('m2', device)).toBeUndefined()
+  expect(vi.mocked(bus.publishDown).mock.calls.filter(([, msg]) => (msg.frame as { type?: string }).type === 'notice_post'))
+    .toEqual([['m1', { connId: connOn('m1', device)!.connId, frame: { type: 'notice_post', machineId: 'm1', payload: SEALED } }]])
+})
+
+it('takes a frame sent before its machine list is read, once it is', async () => {
+  let list!: (rows: unknown[]) => void
+  m.machinesForUser.mockImplementationOnce(() => new Promise((resolve) => { list = resolve }))
+  const device = new Socket()
+  opened.push(device)
+  m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
+  handleDeviceUpgrade(request('&lane=send'), raw() as never, Buffer.alloc(0))
+  await flush()
+  // The CLI starts its handshake as the socket opens.
+  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } })
+  await flush()
+  expect(downTo('m1')).toEqual([])
+  list([{ machineId: 'm1', name: 'm1', authMode: 'remote', remote: true, computerDeviceId: 'cmp-m1' }])
+  await flush()
+  expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } }])
+})
+
+it('holds at most 16 machines, letting go of the one it used longest ago', async () => {
+  m.auth.mockResolvedValueOnce({ sub: 'u3', email: 'u3@example.com', role: 'user', autonomousEnv: 'prod' })
+  const device = await open('&lane=send')
+  for (let i = 1; i <= 16; i++) device.frame({ type: 'e2e_hello', machineId: `n${i}`, payload: {} })
+  // n1 again: n2 is now the one used longest ago.
+  device.frame({ type: 'notice_close', machineId: 'n1', payload: SEALED })
+  device.frame({ type: 'e2e_hello', machineId: 'n17', payload: {} })
+  await flush()
+  const held = Array.from({ length: 17 }, (_, i) => `n${i + 1}`).filter((id) => connOn(id, device))
+  expect(held).toEqual(['n1', ...Array.from({ length: 14 }, (_, i) => `n${i + 3}`), 'n17'])
+  // Let go as any commander is: the machine hears it left.
+  expect(vi.mocked(bus.publishDown).mock.calls.filter(([id]) => id === 'n2').map(([, msg]) => msg.frame))
+    .toEqual([{ type: 'e2e_hello', machineId: 'n2', payload: {} }, { type: '__client_disconnected', payload: {} }])
+  expect(downTo('n17')).toEqual([{ type: 'e2e_hello', machineId: 'n17', payload: {} }])
+})
+
+it('sends a machine the e2e handshake and the sealed notices', async () => {
+  const device = await open('&lane=send')
+  const frames = [
+    { type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } },
+    ...['notice_post', 'notice_answer', 'notice_close'].map((type) => ({ type, machineId: 'm1', payload: SEALED })),
+  ]
+  device.send.mockClear()
+  for (const frame of frames) device.frame(frame)
+  await flush()
+  expect(downTo('m1')).toEqual(frames)
+  expect(device.sent()).toEqual([])
+})
+
+it('refuses every other frame, and starts no voice', async () => {
+  const device = await open('&lane=send')
+  device.send.mockClear()
+  // A voice start, and the audio after it: nothing is held for it.
+  device.frame({ type: 'voice_start', sr: 16000, uploadId: 'u-1' })
+  device.emit('message', Buffer.alloc(3200), true)
+  await flush()
+  expect(voiceInflightBytes()).toBe(0)
+  device.frame({ type: 'voice_resume', uploadId: 'u-1' })
+  device.frame({ type: 'voice_end' })
+  // An ordinary commander's frames: a turn, an RPC, a watch, a select, a notice in the clear.
+  device.frame({ type: 'message', machineId: 'm1', payload: { content: 'hi', agentId: 'a1' } })
+  device.frame({ type: 'agents_list', machineId: 'm1', payload: { requestId: 'r1' } })
+  device.frame({ type: 'machines_watch' })
+  device.frame({ type: 'machine_select', payload: { machineId: 'm1' } })
+  device.frame({ type: 'notice_post', machineId: 'm1', payload: { requestId: 'r2', text: 'in the clear' } })
+  await flush()
+  expect(device.sent()).toEqual([
+    { type: 'error', message: 'SEND_ONLY_LANE' },
+    { type: 'error', message: 'SEND_ONLY_LANE' },
+    { type: 'error', message: 'SEND_ONLY_LANE' },
+    { type: 'error', message: 'SEND_ONLY_LANE' },
+    { type: 'agents_list_result', payload: { requestId: 'r1', error: 'SEND_ONLY_LANE' } },
+    { type: 'error', message: 'SEND_ONLY_LANE' },
+    { type: 'machine_select_error', payload: { machineId: 'm1', error: 'SEND_ONLY_LANE' } },
+    { type: 'notice_post_result', payload: { requestId: 'r2', error: 'SEND_ONLY_LANE' } },
+  ])
+  expect(downTo('m1')).toEqual([])
+  expect(device.fullLists()).toEqual([])
+  expect(prisma.machine.findUnique).not.toHaveBeenCalled()
+  expect(ensureMachineReady).not.toHaveBeenCalled()
+})
+
+it('is closed by a revoke of its computer, never of another computer, and never says it superseded one', async () => {
+  const lane = await open('&lane=send')
+  const other = await open('&lane=send', undefined, B)
+  expect(m.control.has(deviceOf(A))).toBe(true)
+  m.control.get(deviceOf(A))!({ action: 'revoked' })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(lane.sent()).toContainEqual({ type: 'device_revoked' })
+  expect(lane.readyState).toBe(3)
+  expect(other.sent()).not.toContainEqual({ type: 'device_revoked' })
+  expect(other.readyState).toBe(1)
+  // Its computer's own device socket connecting is no reason to close it, and it closes no socket of that computer.
+  m.control.get(deviceOf(B))!({ action: 'superseded', by: 'another-socket' })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(other.readyState).toBe(1)
+  expect(bus.publishDeviceControl).not.toHaveBeenCalled()
+})
+
+it('is refused to a computer whose device was revoked, never to another computer or to its device socket', async () => {
+  m.revoked.add(deviceOf(A))
+  const refused = raw()
+  handleDeviceUpgrade(request('&lane=send'), refused as never, Buffer.alloc(0))
+  await flush()
+  expect(String(refused.write.mock.calls[0]?.[0])).toMatch(/^HTTP\/1\.1 403 /)
+  expect(m.upgrade).not.toHaveBeenCalled()
+  expect((await open('&lane=send', undefined, B)).fullLists()).toHaveLength(1)
+  // A device row deleted is forgotten, never refused: its daemon pairs again on its next connect, as before.
+  await open('')
+  expect(m.resolve).toHaveBeenCalledWith('u1', 'prod', A, 'computer')
+  expect(m.upgrade).toHaveBeenCalledTimes(2)
+})
+
+it('is closed by a revoke that lands while it subscribes to its computer', async () => {
+  // Not revoked at the upgrade; revoked by the time its subscription is up, so its publish reached nobody here.
+  vi.mocked(bus.isDeviceRevoked).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const lane = await open('&lane=send')
+  await vi.advanceTimersByTimeAsync(250)
+  expect(lane.sent()).toContainEqual({ type: 'device_revoked' })
+  expect(lane.readyState).toBe(3)
 })
 
 it('is not a commander any node counts', async () => {
   const before = registry.clientCounts('m1')
   const device = await open('&lane=send')
+  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: {} })
+  await flush()
   await vi.advanceTimersByTimeAsync(0)
   expect(connOn('m1', device)).toBeDefined()
   expect(registry.clientCounts('m1')).toEqual(before)
@@ -174,6 +323,8 @@ it('is not a commander any node counts', async () => {
 
 it('hears only what is addressed to it', async () => {
   const device = await open('&lane=send')
+  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: {} })
+  await flush()
   // A dial's ordinary commander on the same machine, for contrast.
   const dial = new Socket()
   const dialClient = attachHubClient(dial as never, 'm1', 'commander')
@@ -191,14 +342,12 @@ it('hears only what is addressed to it', async () => {
 
 it('still hears the machine list, with its dial flag', async () => {
   const device = await open('&lane=send')
-  device.frame({ type: 'machines_watch' })
-  await flush()
   m.listChanged!({ reason: 'renamed' })
   await vi.advanceTimersByTimeAsync(250)
   await flush()
   const dials = device.fullLists().map((rows) => Object.fromEntries(rows.map((r) => [r.machineId, r.dial])))
-  // At connect, on machines_watch and on machines_changed.
-  expect(dials).toEqual([{ m1: true, m2: false }, { m1: true, m2: false }, { m1: true, m2: false }])
+  // At connect and on machines_changed.
+  expect(dials).toEqual([{ m1: true, m2: false }, { m1: true, m2: false }])
 })
 
 it('seeds no app state and restores no machine', async () => {
@@ -230,18 +379,18 @@ it('is refused past the device limit of live lanes for one user, never another u
     expect(m.upgrade).toHaveBeenCalledTimes(2)
     // Another user's lane opens.
     m.auth.mockResolvedValueOnce({ sub: 'u2', email: 'u2@example.com', role: 'user', autonomousEnv: 'prod' })
-    expect(connOn('m3', await open('&lane=send'))).toBeDefined()
+    expect((await open('&lane=send')).fullLists()).toHaveLength(1)
     // A closed lane frees its place.
     first.close()
     await flush()
-    expect(connOn('m1', await open('&lane=send'))).toBeDefined()
+    expect((await open('&lane=send')).fullLists()).toHaveLength(1)
     expect(m.upgrade).toHaveBeenCalledTimes(4)
   } finally {
     env.HARNESS_DEVICE_LIMIT = limit
   }
 })
 
-it('refuses a machine select: it holds every machine from the start, and a select could wake one', async () => {
+it('refuses a machine select: it selects no machine, and a select could wake one', async () => {
   const device = await open('&lane=send')
   device.send.mockClear()
   device.frame({ type: 'machine_select', payload: { machineId: 'm1' } })

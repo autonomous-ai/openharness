@@ -12,6 +12,7 @@ const m = vi.hoisted(() => {
     upgrade: vi.fn(),
     sendDown: vi.fn(),
     setDials: vi.fn(async (_deviceId: string, _token: string, _dials: number) => {}),
+    refreshDials: vi.fn(async (_deviceId: string, _token: string, _dials: number) => {}),
     clearDials: vi.fn(async (_deviceId: string, _token: string) => {}),
   }
 })
@@ -31,7 +32,7 @@ vi.mock('./machineLifecycle.js', () => ({ ensureMachineReady: vi.fn(async () => 
 vi.mock('./bus.js', () => ({
   getAgentPresence: vi.fn(async () => null), getAgentPresenceMany: vi.fn(async () => new Map()), getMachineAppStateMany: vi.fn(async () => new Map()),
   subscribeStatus: vi.fn(async () => () => {}), setDevicePresence: vi.fn(async () => {}), clearDevicePresence: vi.fn(async () => 'cleared'),
-  setDeviceDials: m.setDials, clearDeviceDials: m.clearDials,
+  setDeviceDials: m.setDials, refreshDeviceDials: m.refreshDials, clearDeviceDials: m.clearDials,
   publishDeviceStatus: vi.fn(async () => {}), subscribeDeviceControl: vi.fn(async () => () => {}), publishDeviceControl: vi.fn(async () => {}),
   subscribeDeviceMachineListChanged: vi.fn(async () => () => {}), setDeviceLastMachine: vi.fn(async () => {}), getDeviceLastMachine: vi.fn(async () => null),
   parkVoiceUpload: vi.fn(async () => {}), resumeVoiceUpload: vi.fn(async () => null), evictVoiceUpload: vi.fn(async () => {}),
@@ -87,7 +88,9 @@ it('a device attached to a machine pings the backend alone, and the ping still k
 })
 
 // The dials a CLI's hello says (#5597) live as long as its presence: written with it, refreshed on its 15 s tick, and
-// cleared when the socket closes, by its own close or by the ping deadline.
+// cleared when the socket closes, by its own close or by the ping deadline. The hello's write takes the key; the tick's
+// only refreshes what is this socket's or gone (bus.refreshDeviceDials), so a superseded socket's last tick never
+// overwrites its successor's count, which its close would then delete.
 it('refreshes the dials with the presence, and clears them on close and on a ping timeout', async () => {
   const presence = vi.mocked(setDevicePresence)
   const open = async () => {
@@ -103,13 +106,15 @@ it('refreshes the dials with the presence, and clears them on close and on a pin
   }
 
   const closed = await open()
+  expect(m.setDials.mock.calls).toEqual([['dial-1', closed.token, 2]])
   m.setDials.mockClear(); presence.mockClear()
   for (let i = 0; i < 2; i++) {
     closed.device.frame({ type: 'ping' })
     await vi.advanceTimersByTimeAsync(15_000)
   }
   expect(presence.mock.calls).toEqual([['dial-1', closed.token], ['dial-1', closed.token]])
-  expect(m.setDials.mock.calls).toEqual([['dial-1', closed.token, 2], ['dial-1', closed.token, 2]])
+  expect(m.refreshDials.mock.calls).toEqual([['dial-1', closed.token, 2], ['dial-1', closed.token, 2]])
+  expect(m.setDials).not.toHaveBeenCalled()
   closed.device.close()
   await flush()
   expect(m.clearDials.mock.calls).toEqual([['dial-1', closed.token]])
