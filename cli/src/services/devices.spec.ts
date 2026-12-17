@@ -31592,6 +31592,12 @@ describe('the cards between computers of one account', () => {
     expect(calls('question')).toHaveLength(1)
     expect(calls('hold')).toEqual([[row.agentId, `shown:${row.id}`, asQuestion('Waiting · Deploy now?')]])
     expect(remoteRows()).toMatchObject([{ id: row.id, text: 'Waiting · Deploy now?', newAt: 0 }])
+    // A dial plugged in again is told it again, as a dial keeps its questions in its RAM, with no ring.
+    seen.host.watching!(false)
+    seen.cable.calls.length = 0
+    seen.host.watching!(true)
+    await eventually(() => expect(calls('hold')).toEqual([[row.agentId, `shown:${row.id}`, asQuestion('Waiting · Deploy now?')]]))
+    expect(calls('question')).toEqual([])
   })
 
   it('shows a restored or repeated card with no ring', async () => {
@@ -31624,6 +31630,11 @@ describe('the cards between computers of one account', () => {
     const [row] = remoteRows()
     expect(row).toMatchObject({ agentId: AGENT, newAt: expect.any(Number) })
     expect(calls('question')).toEqual([[AGENT, `shown:${row.id}`, asQuestion('Waiting · Deploy?')]])
+    // Its next question takes the card's place again; past the sixty-four agents' questions kept, the oldest's no more.
+    seen.fleet!.events!({ machineId: B, kind: 'question', agentId: AGENT, requestId: 'q2', questions: [] })
+    expect(remoteRows()).toEqual([])
+    for (let n = 0; n < 64; n++) seen.fleet!.events!({ machineId: B, kind: 'question', agentId: `far-${n}`, requestId: 'q', questions: [] })
+    expect(remoteRows()).toMatchObject([{ agentId: AGENT }])
   })
 
   it('sends a Reply back and shows how it went', async () => {
@@ -31652,6 +31663,39 @@ describe('the cards between computers of one account', () => {
     expect(remoteRows().map(({ text }) => text)).toEqual(['Waiting · Refused?', 'Waiting · Late?'])
   })
 
+  it('says a Reply that cannot go, and never words of the other computer a dial cannot draw', async () => {
+    const { requests, core } = await linked()
+    let land!: (value: unknown) => void
+    const told: unknown[] = [{ outcome: 'maybe' }, { outcome: 'not sent', message: 'x'.repeat(240) }, { outcome: 'not sent', message: 7 }]
+    lane((type) => type === 'notice_post' ? synced() : told.length > 0 ? { ok: true, answer: told.shift() }
+      : new Promise((resolve) => { land = resolve }))
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT, name: 'api', pane: false } })])
+    const [{ id, agentId }] = remoteRows()
+    // Named with no engine its computer gave; none for an agent it holds no card of.
+    const host = seen.dial as unknown as DaemonCableHost
+    expect(host.describe(agentId)).toEqual({ name: 'api', engine: '', machine: 'Studio' })
+    expect(host.describe('n00000000')).toBeUndefined()
+    // Another agent's row: nothing to answer.
+    expect(seen.host.replyPin!(id, AGENT2)).toEqual({ ok: false, why: 'gone' })
+    const pinned = seen.host.replyPin!(id, agentId)
+    if (!pinned.ok) throw new Error(pinned.why)
+    // An answer it cannot read, and words too long or not words, are said in its own.
+    for (let n = 0; n < 3; n++) expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Not sent. Try again.' })
+    // One answer a card at a time.
+    const first = seen.host.sendReply!(pinned.pin, 'Go')
+    expect(seen.host.replyPin!(id, agentId)).toEqual({ ok: false, why: 'sending' })
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Still sending.' })
+    land({ ok: true, answer: { outcome: 'sent' } })
+    expect(await first).toEqual({ ok: true })
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+    // A computer gone from this one's list since is named as none.
+    await post(requests, [farCard({ id: '0a1b2c3e' })], true)
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: listed.body.data.machines.slice(0, 1) } } })
+    await seen.fleet!.deps.machines.refresh()
+    expect(host.describe(remoteRows()[0].agentId)).toMatchObject({ machine: 'that computer' })
+  })
+
   it('sends a ✕ back and drops the row', async () => {
     const { requests } = await linked()
     const asked = lane((type) => type === 'notice_post' ? synced() : { ok: true, answer: { outcome: 'closed' } })
@@ -31665,6 +31709,11 @@ describe('the cards between computers of one account', () => {
     // Once: a second press clears nothing, and sends nothing.
     expect(seen.host.needsIgnore!(row.id, 'card')).toBe(false)
     expect(asked.filter(([, type]) => type === 'notice_answer')).toHaveLength(1)
+    // One its computer never heard is said in the log, by fixed words.
+    seen.fleet!.answers.laneAsk = (async () => ({ ok: false, error: 'TIMEOUT' })) as never
+    await post(requests, [farCard({ id: '0a1b2c3e' })], true)
+    expect(seen.host.needsIgnore!(remoteRows()[0].id, 'card')).toBe(true)
+    await eventually(() => expect(logs).toContain('[device] notice · close · failed'))
   })
 
   it('closes a lost machine\'s cards after 60 s with no ring, and shows them again with no second ring when it comes online', async () => {
@@ -31702,10 +31751,17 @@ describe('the cards between computers of one account', () => {
     const { requests, port } = await linked({ now: () => Date.now() })
     lane(() => synced())
     seen.host.watching!(true)
-    await post(requests, [farCard()])
-    await vi.advanceTimersByTimeAsync(2_000)
-    // Its computer closed it at 2 s, the person never on it here: a remote ring that cleared.
-    expect(await requests.notice_close({ machineId: B, ids: [ID] }, from(B), never)).toEqual({ closed: 1 })
-    expect(await ringsCounted(port)).toEqual({ dial_ring_wait_remote: 1, dial_ring_wait_remote_cleared_5s: 1, dial_ring_installation_days: 1 })
+    const AGENT3 = '1d5e6f7a-8b9c-4d2e-9f3a-2c1b0a9e8d7c'
+    await post(requests, [farCard(), farCard({ id: '0a1b2c3e', agent: { id: AGENT2, name: 'web', pane: true } }),
+      farCard({ id: '0a1b2c3f', agent: { id: AGENT3, name: 'docs', pane: true } })])
+    await vi.advanceTimersByTimeAsync(1_000)
+    port.desk([AGENT2], true)
+    const tapped = remoteRows().find(({ agentId }) => agentId === AGENT3)!
+    seen.host.tapped!(AGENT3, tapped.id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // Its computer closed them at 2 s: the one the person never was on here is a remote ring that cleared; the one whose
+    // tile is on the window in front, and the one tapped, are not.
+    expect(await requests.notice_close({ machineId: B, ids: [ID, '0a1b2c3e', '0a1b2c3f'] }, from(B), never)).toEqual({ closed: 3 })
+    expect(await ringsCounted(port)).toEqual({ dial_ring_wait_remote: 3, dial_ring_wait_remote_cleared_5s: 1, dial_ring_installation_days: 1 })
   })
 })
