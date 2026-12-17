@@ -683,7 +683,7 @@ describe('a turn, delivered and said so', () => {
     expect(await router.answerReviewed({ agentId: 'ghost', requestId: 'q', questions: [], answers: {}, selections: {} },
       handing)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
     expect(handing).not.toHaveBeenCalled()
-    expect(refresh).toHaveBeenCalledTimes(7)
+    expect(refresh).toHaveBeenCalledTimes(11)
     for (const door of [local.recent, local.recentAsks, local.listModels]) expect(door).toHaveBeenCalledTimes(1)
     expect(local.answerReviewed).not.toHaveBeenCalled()
   })

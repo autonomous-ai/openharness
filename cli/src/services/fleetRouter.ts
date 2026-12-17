@@ -367,7 +367,7 @@ export class FleetRouter implements FleetRouting {
     return this.local.sessions().some((s) => s.agentId === agentId)
   }
 
-  /** isLocalAgent for what reaches an agent, the core asked once more for one no list placed and its copy here does not
+  /** isLocalAgent for what reaches an agent, the core asked again for one no list placed and its copy here does not
    *  hold: the devices read that copy at the dial's tick, so an agent created a moment ago was refused (#5598, Linux
    *  e2e). Still fail closed: one the core does not hold, or a core that cannot be asked, is not this computer's. */
   private placeLocal(agentId: string): boolean | Promise<boolean> {
@@ -375,12 +375,16 @@ export class FleetRouter implements FleetRouting {
     const refresh = this.local.refresh
     if (local || !agentId || this.machineOf(agentId) || !refresh) return local
     return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), PLACE_WAIT_MS)
+      let done = false
+      const settle = (placed: boolean) => { done = true; clearTimeout(timer); resolve(placed) }
+      const timer = setTimeout(() => settle(false), PLACE_WAIT_MS)
       // A wait on a core that does not answer never keeps the devices' process from exiting.
       timer.unref?.()
+      const held = () => refresh().then(() => this.isLocalAgent(agentId))
+      // Asked twice at most: the first ask can join one already on its way, whose view predates an agent created a
+      // moment ago (devicesProcess.ts refresh); the second starts after the first answered, so after this ask.
       // A read that throws after the ask is refused too: left unhandled, it would end the devices' process.
-      void refresh().then(() => this.isLocalAgent(agentId)).catch(() => false)
-        .then((placed) => { clearTimeout(timer); resolve(placed) })
+      void held().then((placed) => placed || done ? placed : held()).catch(() => false).then(settle)
     })
   }
 
