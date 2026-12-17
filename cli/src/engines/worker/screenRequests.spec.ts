@@ -95,6 +95,24 @@ describe('read-only engine screen workers', () => {
       expect(assembleScreen('claude', '', pane, null, k), k).toMatchObject({ dialog: k, messageHold: `${k}_open` })
     }
   })
+  it('names a dialog drawn before any conversation from its kind alone (#5640)', () => {
+    const pane = { idle: false, plan: false, dialog: true, draft: false }
+    for (const k of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer'] as const) {
+      expect(assembleScreen('claude', '', pane, null, k).beforeConversation, k).toBe(true)
+    }
+    for (const k of ['account', 'sign_in', 'update', 'model', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode'] as const) {
+      expect(assembleScreen('claude', '', pane, null, k).beforeConversation, k).toBeUndefined()
+    }
+    const question = { kind: 'question' as const, question: 'Deploy?', rows: [{ number: '1', label: 'Yes', checked: false }], multi: false, typeRow: null }
+    expect(assembleScreen('claude', '', pane, question, 'bypass').beforeConversation).toBeUndefined()
+  })
+  it('accepts beforeConversation only as true, beside a dialog (#5640)', () => {
+    const bypass = screenFor('claude').inspect(readFileSync(new URL('../claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8'))
+    expect(bypass).toMatchObject({ dialog: 'bypass', beforeConversation: true })
+    expect(screenReading(bypass)).toBe(true)
+    for (const value of [{ ...bypass, beforeConversation: false }, { ...bypass, beforeConversation: 'yes' },
+      { ...answer, beforeConversation: true }]) expect(screenReading(value)).toBe(false)
+  })
 })
 
 describe('a queued question in a screen reading (#5520)', () => {

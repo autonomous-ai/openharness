@@ -1,5 +1,5 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -14,6 +14,8 @@ import { StoppedAgentStore } from './stoppedAgents.js'
 import { captureResumeIdentity } from './captureResumeIdentity.js'
 import { checkPidRuntime, terminateDeletedAgent } from './deleteAgentFallback.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { showsBeforeConversation } from '../core/agents/close.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
 
 // A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
 // to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
@@ -104,6 +106,26 @@ it('does not take a bound conversation for an unused chat, whatever the screen s
   await service.request({ agentId: row.agentId, sessionId: 'bound', createdAt: row.registeredAt, mode: 'delete', reviewId: String(review.reviewId) })
   expect(atFolderTrust).not.toHaveBeenCalled()
   expect(stop).toHaveBeenCalledWith(row.agentId, { current: expect.any(Function) })
+})
+
+// Claude Code 2.1.351 started with --dangerously-skip-permissions in a home that never accepted it: its warning is drawn
+// before any conversation, and Delete read only the folder's trust (#5640).
+const bypass = readFileSync(new URL('../engines/claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8')
+
+it('deletes at once an unused Claude Code chat held at its bypass warning, read from its pane (#5640)', async () => {
+  Object.assign(row, { engine: 'claude' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => bypass, s))
+  expect(await deleteIt(purge())).toMatchObject({ deleted: true })
+  expect(kill).toHaveBeenCalledTimes(1)
+  expect(registry.byAgent(row.agentId)).toBeUndefined()
+})
+
+it('does not delete at once a chat with a turn held at the same warning (#5640)', async () => {
+  Object.assign(row, { engine: 'claude', boundAt: 7 })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => bypass, s))
+  expect(await deleteIt(purge())).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+  expect(kill).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeDefined()
 })
 
 /**
