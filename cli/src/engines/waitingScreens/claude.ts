@@ -57,8 +57,10 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: { read: 'question', captures: sizes('usage-limit-menu', '2.1.346', ['100x30', '80x24', '60x20']) },
   },
+  // The dangerous `rm` prompt that blocks the command by itself after 2 minutes (#5599), not auto mode's blocked-action
+  // prompt, which #5622 reads.
   {
-    id: 'auto-mode-block',
+    id: 'dangerous-rm-prompt',
     since: '2.1.347',
     sources: [],
     outcome: {
