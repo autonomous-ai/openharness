@@ -292,4 +292,11 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:5be4ad3a'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
+  // The five waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
+  // open, the baseline's own state, not grandfathered.
+  { id: 'computer-use-toggle', since: '2.1.351', sources: ['need:f9c91ac0'], outcome: { open: '#5648' } },
+  { id: 'ultraplan-cloud-choice', since: '2.1.351', sources: ['need:4b74f6bf'], outcome: { open: '#5648' } },
+  { id: 'remote-control-send-choice', since: '2.1.351', sources: ['need:1bb8fc0e'], outcome: { open: '#5648' } },
+  { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },
+  { id: 'remote-hook-confirmation', since: '2.1.351', sources: ['need:51e8d999'], outcome: { open: '#5648' } },
 ]
