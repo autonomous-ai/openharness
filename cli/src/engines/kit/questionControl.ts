@@ -1,4 +1,5 @@
 import type { EngineQuestionControl, QuestionControlHost, QuestionStep } from '../facets/questionControl.js'
+import { keysOnComputer } from './questionPane.js'
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 /** Numbered TUI navigation shared by Claude Code and Codex. Core supplies only an approved step. */
@@ -15,6 +16,9 @@ export function numberedQuestionControl(
   }
   return {
     async apply(step, host) {
+      // A row answered on the computer is keyed by no client (#5640). The core's drive and the worker's protocol refuse
+      // such a step first; the control refuses it too, so no way to it keys one.
+      if (keysOnComputer(step)) return false
       if (step.kind === 'review') return host.key(step.key)
       if (step.kind === 'press') {
         if (!await host.key(step.key)) return false

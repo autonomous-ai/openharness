@@ -34,7 +34,7 @@ export function questionPane(capture: string): PaneView {
 interface WalkedChoice {
   /** Its own title, fixed: a screen taller than its pane has its title out of it. */
   title: string
-  rows: ReadonlyArray<{ label: string; drawn: RegExp }>
+  rows: ReadonlyArray<{ label: string; drawn: RegExp; onComputer?: true }>
   footer: RegExp
 }
 
@@ -42,35 +42,42 @@ interface WalkedChoice {
  *  `>` where the terminal draws no `❯`) or its indent, the row, and any description two spaces or more after it. */
 const walkedRow = (label: string, drawn = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) =>
   ({ label, drawn: new RegExp(`^\\s*(?:([❯›>])\\s*)?${drawn}(?: {2,}\\S.*)?\\s*$`) })
+/** A row answered on the computer (facets/screen.ts `onComputer`): one that installs software or changes a lasting
+ *  setting. A dial answers only a one-session allow or a decline (the PO's rule on #5647, #5640). */
+const onComputer = (label: string) => ({ ...walkedRow(label), onComputer: true as const })
 
 const WALKED_CHOICES: readonly WalkedChoice[] = [
   // The iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI
-  // (teammate-setup-2.1.351-*), each row over a description of its own.
+  // (teammate-setup-2.1.351-*), each row over a description of its own. `Install it2 now` installs a package, and `Use
+  // tmux instead` sets the teammate mode for later sessions too: both answered on the computer.
   { title: 'Set up iTerm2 split panes', footer: /^\s*↑\/↓ to navigate · enter to select\b/,
-    rows: [walkedRow('Install it2 now'), walkedRow('Use tmux instead'), walkedRow('Cancel')] },
-  // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved or not.
+    rows: [onComputer('Install it2 now'), onComputer('Use tmux instead'), walkedRow('Cancel')] },
+  // Auto mode's setup review, its first step (auto-mode-setup-review-2.1.351-*): the scan's proposal, saved into the
+  // person's settings on the computer, or not.
   { title: 'Review proposed auto-mode setup', footer: /^\s*enter to confirm · esc to cancel\s*$/,
-    rows: [walkedRow('Looks good — save it'), walkedRow('Discard and exit')] },
+    rows: [onComputer('Looks good — save it'), walkedRow('Discard and exit')] },
   // Its second step, when the proposal removes allow rules (auto-mode-setup-review-flagged-2.1.351-*). `Pick which to
-  // remove` opens a pick of the rules no capture shows, which nothing reads.
+  // remove` opens a pick of the rules no capture shows, which nothing reads. Both change the person's settings, on the
+  // computer.
   { title: 'Review rules that skip checks', footer: /^\s*enter to confirm · esc to skip\s*$/,
-    rows: [walkedRow('Remove them all'), walkedRow('Pick which to remove'), walkedRow('Leave them')] },
+    rows: [onComputer('Remove them all'), onComputer('Pick which to remove'), walkedRow('Leave them')] },
   // The offer to make auto mode the default, at the launch (auto-mode-default-offer-*2.1.351-*); once a paste is dropped
   // its footer starts `Not answered yet`. Its No row names the current mode, one of Claude Code's own: read by its start
-  // and offered without it.
+  // and offered without it. Yes writes the default, on the computer.
   { title: 'Make auto mode your default permission mode?',
     footer: /^\s*(?:enter to confirm|Not answered yet · ↑\/↓ to choose) · esc to decline\s*$/,
-    rows: [walkedRow('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
+    rows: [onComputer('Yes, set auto mode as my default permission mode'), walkedRow('No, keep current mode', 'No, keep \\S.*')] },
   // Computer use's approval of a `request_access` call, drawn in the pane during the turn (computer-use-approval-2.1.351-
   // from-source.txt): the title (88131673) and Deny (88131239) from the dialog's own strings, Allow (87903589) a shared
-  // string, assumed. Its body names the person's apps, never read.
+  // string, assumed. Its body names the person's apps, never read. Allow is for this session alone: the dial answers both.
   { title: 'Claude wants these permissions', footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [walkedRow('Allow for this session'), walkedRow('Deny, and tell Claude what to do differently')] },
   // The hooks question `claude --cloud` asks in the local pane before its cloud session starts (cloud-launch-question-
   // 2.1.351-from-source.txt): the title (88307876) and rows (88308527, 88307785; `Not now` shared). Its body lists the
   // person's hook commands, never read. The other launch questions share its shape with rows of their own: none is read.
+  // Yes runs those hooks for every cloud session started here, a lasting setting answered on the computer.
   { title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
-    rows: [walkedRow('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
+    rows: [onComputer('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
 ]
 
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
@@ -124,7 +131,8 @@ function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
   if (first < from || lines[first - 1]?.trim()) return null
   const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
   if (drawn.some((row, index) => !row || !row[1] !== (index > 0))) return null
-  const rows = choice.rows.map(({ label }, index) => ({ number: String(index), label, checked: false, walk: 'down' as const }))
+  const rows = choice.rows.map(({ label, onComputer }, index) =>
+    ({ number: String(index), label, checked: false, walk: 'down' as const, ...onComputer && { onComputer } }))
   return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
 }
 

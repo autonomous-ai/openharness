@@ -28,12 +28,13 @@ export function screenCapture(value: unknown): value is string {
 }
 
 // A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
-// (2.1.351, #5640): row 0 only with a walk.
+// (2.1.351, #5640): row 0 only with a walk. A row answered on the computer is marked `onComputer: true` alone (#5640).
 function questionRow(value: unknown): value is QuestionRow {
-  return record(value) && fields(value, ['number', 'label', 'checked', 'walk'])
+  return record(value) && fields(value, ['number', 'label', 'checked', 'walk', 'onComputer'])
     && typeof value.number === 'string' && (/^[1-9]\d?$/.test(value.number) || (value.number === '0' && value.walk !== undefined))
     && text(value.label) && typeof value.checked === 'boolean'
     && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
+    && (value.onComputer === undefined || value.onComputer === true)
 }
 
 function questionView(value: unknown): value is PaneView {

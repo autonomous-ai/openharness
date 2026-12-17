@@ -21,7 +21,8 @@ export const questionControlEnvelope = (payload: Record<string, unknown>, names:
 const digit = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d?$/.test(value)
 const text = (value: unknown): value is string => typeof value === 'string' && Buffer.byteLength(value) <= 32768 && !/[\x00-\x09\x0b-\x1f\x7f]/.test(value)
 // A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
-// (2.1.351, #5640): row 0 only with a walk. A key is never `0` (questionControlAction), so no step types it.
+// (2.1.351, #5640): row 0 only with a walk. A key is never `0` (questionControlAction), so no step types it. A row
+// answered on the computer (`onComputer`) is no field a step may carry, so no step that names one crosses (#5640).
 const row = (value: unknown): value is QuestionRow => record(value) && fields(value, ['number', 'label', 'checked', 'walk'])
   && (digit(value.number) || (value.number === '0' && value.walk !== undefined))
   && typeof value.label === 'string' && value.label.length <= 262144 && typeof value.checked === 'boolean'

@@ -6,7 +6,7 @@ import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, P
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
-import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
+import { CHAT_ROW, isApprovalDialog, keysOnComputer, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
 import { errorKind, sid } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
@@ -55,11 +55,22 @@ const WALKS: Partial<Record<AgentEngine, NonNullable<QuestionRow['walk']>>> = { 
 
 /** The keys that answer `row` of a dialog `engine` drew; exported for the golden that pins them (engines/otherScreens.golden.spec.ts). */
 export function rowKeys(engine: AgentEngine, row: QuestionRow): string[] {
+  // A row answered on the computer has no key here (#5640).
+  if (row.onComputer) return []
   // Amp's rows are stacked and Kilo's sit side by side (engines/{amp,kilo}/askQuestion.ts). For any other engine
   // the ROW says how it is reached: opencode numbers its ask dialog but not its permission prompt, so a
   // per-engine rule would break one of the two.
   const walk = WALKS[engine] ?? row.walk
   return walk === 'right' || walk === 'down' ? walkKeys(walk, row) : [row.number]
+}
+
+/**
+ * A row as every client is offered it, and as a reviewed answer names it: a row answered on the computer (#5640) says
+ * so after its label, so a dial, a window and the phone show it without knowing the mark, and an answer to it is refused
+ * by the mark, whatever words it carries.
+ */
+function offeredLabel(row: QuestionRow): string {
+  return row.onComputer ? `${row.label} (answer on the computer)` : row.label
 }
 
 export function matchRow(rows: QuestionRow[], answer: string): QuestionRow | null {
@@ -297,8 +308,8 @@ const KEYS_FAILED = failed('The answer could not be typed into the agent\'s term
 const STUCK = failed('The question did not take the answer.')
 // Nothing was typed: the engine's worker had no room for the step, or was not there to take it.
 const BUSY: QuestionAnswerResult = { ok: false, error: 'ANSWER_BUSY', detail: 'The agent could not take the answer just now. Nothing was typed. Try again.' }
-// An answer to a queued question the drive would not type, or stopped typing (#5520): the person answers it in the agent's
-// terminal, where its row stays.
+// An answer to a queued question the drive would not type, or stopped typing (#5520), or to a row answered on the computer
+// (#5640): the person answers it in the agent's terminal, where its row stays.
 const ON_COMPUTER: QuestionAnswerResult = failed('Answer it on the computer.')
 
 /** What became of an answer to a queued question (#5520): the one word its log line says, never the question's. */
@@ -483,6 +494,8 @@ export class AskQuestionController {
     const apply = (step: QuestionStep) => this.applyStep(terminalTarget, engine, step, wait, native)
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
       outcome === 'refused' ? BUSY : outcome === 'failed' ? KEYS_FAILED : null
+    // A step that would key a row answered on the computer is refused whole, before any key (#5640).
+    const enter = async (step: QuestionStep) => keysOnComputer(step) ? ON_COMPUTER : notEntered(await apply(step))
     let submitUncertain = false
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
@@ -571,7 +584,7 @@ export class AskQuestionController {
       // hasn't been shown yet. Leave it open: the watcher pushes that one and the device answers it next.
       const expected = reviewed?.expectedQuestions?.find(q => q.q === view.question)
       if (reviewed && (!expected || expected.multi !== view.multi ||
-          JSON.stringify(expected.options) !== JSON.stringify(view.rows.map(row => row.label)))) {
+          JSON.stringify(expected.options) !== JSON.stringify(view.rows.map(offeredLabel)))) {
         // A request id proves the initial dialog; every reviewed screen must also match its full choices.
         return answered > 0 && reviewedComplete() ? { ok: true } : STALE_CHANGED
       }
@@ -593,7 +606,7 @@ export class AskQuestionController {
         if (!expected?.canText || view.permission || view.multi || !view.typeRow ||
             !picked.value.trim() || Buffer.byteLength(picked.value, 'utf8') > 1200 ||
             /[\x00-\x09\x0b-\x1f\x7f]/.test(picked.value)) return failed('The text answer cannot be entered into this question.')
-        const typed = notEntered(await apply({ kind: 'text', row: view.typeRow, text: picked.value }))
+        const typed = await enter({ kind: 'text', row: view.typeRow, text: picked.value })
         if (typed) return typed
         continue
       }
@@ -603,26 +616,26 @@ export class AskQuestionController {
         // the dial's `answer`, the device `question.answer` API), read by the labels on screen because a label may
         // hold a comma; only an answer they cannot spell is cut on every comma and matched loosely, piece by piece.
         const labels = reviewed?.selectedLabels?.[picked.key] ?? []
-        if (reviewed && (!labels.length || labels.some(label => !view.rows.some(row => row.label === label)))) return failed('That answer matches no option.')
+        if (reviewed && (!labels.length || labels.some(label => !view.rows.some(row => offeredLabel(row) === label)))) return failed('That answer matches no option.')
         // Core chooses the exact approved set; the engine owns toggling and advancing its UI.
-        const rows = reviewed ? view.rows.filter(row => row.checked !== labels.includes(row.label))
+        const rows = reviewed ? view.rows.filter(row => row.checked !== labels.includes(offeredLabel(row)))
           : (partitionLabels(view.rows, picked.value) ?? picked.value.split(',').map(label => matchRow(view.rows, label.trim())))
             .filter((row): row is QuestionRow => !!row && !row.checked)
         const freeText = !reviewed && !rows.length && view.typeRow ? { row: view.typeRow, text: picked.value } : undefined
-        const toggled = notEntered(await apply({ kind: 'multiple', rows, ...(freeText ? { freeText } : {}) }))
+        const toggled = await enter({ kind: 'multiple', rows, ...(freeText ? { freeText } : {}) })
         if (toggled) return toggled
         continue
       }
 
-      const row = reviewed ? view.rows.find(row => row.label === picked.value) ?? null : matchRow(view.rows, picked.value)
+      const row = reviewed ? view.rows.find(row => offeredLabel(row) === picked.value) ?? null : matchRow(view.rows, picked.value)
       if (row) {
-        const selected = notEntered(await apply({ kind: 'select', row, enterSubmits: view.enterSubmits }))
+        const selected = await enter({ kind: 'select', row, enterSubmits: view.enterSubmits })
         if (selected) return selected
         continue
       }
       if (reviewed) return failed('That answer matches no option.')
       if (!view.typeRow) { console.warn(`[question] ${terminalTarget.slice(0, 8)} no option matched an answer of ${picked.value.length} chars and no free-text row`); return failed('That answer matches no option.') }
-      const typed = notEntered(await apply({ kind: 'text', row: view.typeRow, text: picked.value }))
+      const typed = await enter({ kind: 'text', row: view.typeRow, text: picked.value })
       if (typed) return typed
     }
     return STUCK
@@ -1730,7 +1743,7 @@ export class QuestionWatcher {
     this.deps.onQuestion(sessionId, requestId, [{
       key: view.question,
       q: view.question,
-      options: view.rows.map((r) => r.label),
+      options: view.rows.map(offeredLabel),
       multi: view.multi,
       ...(view.typeRow && !view.multi && !view.permission ? { canText: true } : {}),
     }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question })
