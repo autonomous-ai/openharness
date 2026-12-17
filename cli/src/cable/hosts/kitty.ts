@@ -197,7 +197,7 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
   // Per window, the words being typed: two sends at once would mix in its prompt. Busy queues nothing.
   const sending = new Set<string>()
   let toldOff = false
-  // The sockets whose focus read was refused or timed out, oldest first, each with its socket's identity then (null for
+  // The sockets whose focus read or screen read was refused or timed out, oldest first, each with its socket's identity then (null for
   // an abstract one). kitty 0.32.2 in password mode refused at once without asking the person
   // (RECORDED_KITTY.focusedMatch.password); a socket is still asked once a kitty start, so a refusing kitty is not asked
   // twice a second, and a prompt an unrecorded kitty version may show comes at most once a kitty start: until a new
@@ -226,10 +226,17 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     onPath: (name) => resolveBinaryOnPath(name, process.env), sockets: procSockets,
   })
 
-  const refuse = (listenOn: string, path: string | undefined) => {
+  const refuse = (listenOn: string, path: string | undefined, what: 'focus' | 'read') => {
     if (refused.size === FOCUS_CALLS_MAX) refused.delete(refused.keys().next().value!)
     refused.set(listenOn, path === undefined ? null : deps.socketId(path))
-    deps.log('[device] kitty · focus refused')
+    deps.log(`[device] kitty · ${what} refused`)
+  }
+  /** Whether a socket at [path] is refused still: a new socket there is a new kitty, asked again. */
+  const refusing = (listenOn: string, path: string): boolean => {
+    if (!refused.has(listenOn)) return false
+    if (deps.socketId(path) === refused.get(listenOn)) return true
+    refused.delete(listenOn)
+    return false
   }
   // `get-colors`, as its output is kitty's colour table, discarded: `ls` holds the windows' environment (#4227). Only
   // its exit code and, on exit 1, whether kitty found no such window are read. `state:focused` is each kitty's focused
@@ -245,7 +252,7 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     const { code, stderr } = await deps.run(file, ['@', '--to', socket.listenOn, 'get-colors', '--match', expr], left)
     if (code === 0) return 'match'
     if (code === 1 && stderr?.startsWith(NO_MATCH)) return 'none'
-    refuse(socket.listenOn, socket.path)
+    refuse(socket.listenOn, socket.path, 'focus')
     return 'failed'
   }
   /** The first of [ids] asked alone that is the socket's kitty's focused window, in order; null when none is. */
@@ -302,13 +309,17 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
       return !!at && ours(deps, at.path) && await remote(deps, at.listenOn, ['focus-window', '--match', at.match])
     },
     // Only a window found by its own process is read: a window a hook named is a listed agent's, which is never read
-    // (#5624). `get-text`'s default extent is the screen, and `--ansi` keeps the colours the screen readers read.
+    // (#5624). `get-text`'s default extent is the screen, and `--ansi` keeps the colours the screen readers read. A
+    // refused or timed-out read marks its socket as a focus read does, so the look's back-off asks a kitty in password
+    // mode once a kitty start; no window for the pid is kitty's answer, not a refusal.
     async readScreen(pane, bounds) {
       const at = byProcess(pane)
-      const file = at && ours(deps, at.path) ? await kittenOf(deps) : undefined
+      const file = at && !refusing(at.listenOn, at.path) && ours(deps, at.path) ? await kittenOf(deps) : undefined
       if (!at || file === undefined) return null
-      const { code, stdout } = await deps.run(file, ['@', '--to', at.listenOn, 'get-text', '--match', at.match, '--ansi'], bounds.timeoutMs)
-      return code === 0 ? cutScreen(stdout, bounds) : null
+      const { code, stdout, stderr } = await deps.run(file, ['@', '--to', at.listenOn, 'get-text', '--match', at.match, '--ansi'], bounds.timeoutMs)
+      if (code === 0) return cutScreen(stdout, bounds)
+      if (code !== 1 || !stderr?.startsWith(NO_MATCH)) refuse(at.listenOn, at.path, 'read')
+      return null
     },
     async dialogPanes(found) {
       // The windows of one kitty share its socket. A maker's paths come from its sockets, not a hook: each is held to the
