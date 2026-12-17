@@ -152,8 +152,6 @@ describe('the engines\' own screens that take the composer\'s place', () => {
       CLAUDE_HISTORY_SEARCH: 'search_open',
       CLAUDE_HISTORY_SEARCH_NO_MATCH: 'search_open',
       CLAUDE_TRUST_PROMPT: 'trust_open',
-      // A question about trusting what the folder brings: held, and the person answers it.
-      CLAUDE_MCP_SERVER_PROMPT: 'trust_open',
       CLAUDE_SIGN_IN: 'sign_in_open',
       CLAUDE_ACCOUNT_PROMPT: 'account_open',
     }
