@@ -77,6 +77,7 @@ void main() {
   ];
 
   const away = 'Waiting for the owner to reconnect.';
+  const studio = <String, dynamic>{'kind': 'desktop', 'name': 'Studio'};
   const paused = 'Typing is paused. Tap here to take control.';
   const ignored = 'Keys are ignored — tap here to take control.';
 
@@ -368,6 +369,59 @@ void main() {
     await ready(tester);
     expect(session().acceptsInput, isTrue);
     expect(find.text('Taking control…'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('write, watching with the key bar up: a key on it is ignored, '
+      'and the line says so', (tester) async {
+    await openShared(tester);
+    final conn = windows.single;
+    // A tap on the terminal it controls asks for the keyboard; a hardware keyboard's never rises,
+    // and the key bar stays for `esc`.
+    await tapTerminal(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('esc'), findsOneWidget);
+
+    // Studio takes the terminal: this phone watches it.
+    unawaited(
+      conn.event('terminal_closed', {
+        'streamId': session().streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': studio,
+      }),
+    );
+    await tester.pump();
+    await ready(tester, watching: true, heldBy: studio);
+    expect(find.text('Studio took control of this terminal'), findsOneWidget);
+    expect(find.text(paused), findsOneWidget);
+
+    final sent = conn.bytes.length;
+    await tester.tap(find.text('esc'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(conn.bytes, hasLength(sent));
+    expect(find.text(ignored), findsOneWidget);
+    await leave(tester);
+  });
+
+  testWidgets('write, watching: keys ignored, then the holder lets go: the '
+      'line starts over', (tester) async {
+    await openShared(tester, watching: true, heldBy: studio);
+    final conn = windows.single;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(find.text(ignored), findsOneWidget);
+
+    unawaited(
+      conn.event('terminal_free', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': session().streamId,
+      }),
+    );
+    await tester.pump();
+
+    expect(find.text('Nobody controls this terminal'), findsOneWidget);
+    expect(find.text(paused), findsOneWidget);
+    expect(find.text(ignored), findsNothing);
     await leave(tester);
   });
 
