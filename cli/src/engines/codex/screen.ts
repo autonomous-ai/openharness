@@ -46,7 +46,7 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
   if (bottom.some((line) => CODEX_SEARCH_FOOTER.test(line))) return 'search'
   // An approval or a question, by its own footer: the command or question over it is the agent's, and an `echo` of a
   // waiting screen's lines read as that screen, its rows dropped (#5623). Of the screens below only user verification
-  // draws that footer.
+  // draws that footer, and it is read by its rows.
   const asked = bottom.some((line) => CODEX_ASKED_FOOTER.test(line))
   // Below the last composer row: Codex draws each of these in its composer's place, or under the composer it draws
   // while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's words above it are the
@@ -68,15 +68,19 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   const last = below.slice(-4)
   const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
     && own.some(line => last.some(text => line.test(text)))
-  // Under an approval's footer only verification's own rows name it: an MCP approval draws `Cancel this request`
-  // too, and the server's message or a reply above it may hold Verify's words. The waiting view has no footer.
-  if (asked) return USER_VERIFICATION_ROWS.every(line => last.some(text => line.test(text))) ? 'verify' : null
-  if (anyTwo(USER_VERIFICATION_LINES)) return 'verify'
+  // Two rows that two other views share one each (an MCP approval's `Cancel this request`, the usage-reset popup's
+  // `Try again`), or that a message or reply over a view may hold loose, name a screen only as its own list: the
+  // first directly over the second, and under them no more than the footer, which wraps at 40 columns.
+  const rows = ([first, second]: RegExp[]) => below.some((text, at) =>
+    at >= below.length - 4 && first.test(text) && second.test(below[at + 1] ?? ''))
+  if (rows(USER_VERIFICATION_ROWS)) return 'verify'
+  if (asked) return null
+  if (anyTwo(USER_VERIFICATION_WAITING)) return 'verify'
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
-  if (anyTwo(DAEMON_LINES) || anyTwo(RECONNECT_LINES)) return 'daemon'
+  if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   return null
 }
@@ -160,14 +164,13 @@ const SIGN_IN_LINES = [
   /^\s*Use an API key or another provider\s*$/,
 ]
 /** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
- *  plugin's: its two rows, their keys as the keymap names them; and once Verify starts the computer's Touch ID check,
- *  the view that waits on it, with no rows. */
-const USER_VERIFICATION_ROWS = [row('Verify and approve(?: \\(\\S+\\))?'), row('Cancel this request(?: \\(\\S+\\))?')]
-const USER_VERIFICATION_LINES = [
-  ...USER_VERIFICATION_ROWS,
-  /^\s*Waiting for verification…\s*$/,
-  /^\s*Press \S+ to cancel this request\s*$/,
+ *  plugin's: its two rows, numbered, their keys as the keymap names them; and once Verify starts the computer's Touch
+ *  ID check, the view that waits on it, with no rows. */
+const USER_VERIFICATION_ROWS = [
+  /^\s*(?:›\s*)?1\.\s*Verify and approve(?: \(\S+\))?\s*$/,
+  /^\s*(?:›\s*)?2\.\s*Cancel this request(?: \(\S+\))?\s*$/,
 ]
+const USER_VERIFICATION_WAITING = [/^\s*Waiting for verification…\s*$/, /^\s*Press \S+ to cancel this request\s*$/]
 /** The background server's mismatch (daemon_recovery.rs, rust-v0.178.0), which draws no footer: its two titles, its
  *  body, and its rows, the restart row unnumbered and `(disabled)` when Codex does not manage the server or a restart
  *  cannot mend it. */
@@ -178,16 +181,11 @@ const DAEMON_LINES = [
   row('Run without daemon this time'),
   row('Restart with these settings(?: \\((?:recommended|disabled)\\))?'),
 ]
-/** The failed reconnect to the background server, mid-session (chatwidget/reconnect.rs, rust-v0.178.0): its title,
- *  its subtitle by its own part, and its two rows, numbered and with no description. `Try again` alone is other
- *  pickers' too, `Exit` with a description is the quit confirm's (app/input.rs), and a reply may start `Check that the
- *  server is running.` */
-const RECONNECT_LINES = [
-  /^\s*Couldn't reconnect to the app server\s*$/,
-  /\bCopy unsent work before exiting\./,
-  /^\s*(?:›\s*)?1\.\s*Try again\s*$/,
-  /^\s*(?:›\s*)?2\.\s*Exit\s*$/,
-]
+/** The failed reconnect to the background server, mid-session (chatwidget/reconnect.rs, rust-v0.178.0), by its two
+ *  rows, numbered and with no description, as a pane that cuts its title and subtitle still draws them. `Try again`
+ *  alone is the usage-reset popup's too (chatwidget/usage.rs), `Exit` with a description is the quit confirm's
+ *  (app/input.rs). */
+const RECONNECT_ROWS = [/^\s*(?:›\s*)?1\.\s*Try again\s*$/, /^\s*(?:›\s*)?2\.\s*Exit\s*$/]
 /** Codex's page on its Windows sandbox, which both sandbox prompts link: alone on its line, or after `Learn more`. */
 const SANDBOX_LINK = /^\s*(?:Learn more )?<https:\/\/developers\.openai\.com\/codex\/windows>\s*$/
 /** The Windows sandbox's setup (chatwidget/windows_sandbox_prompts.rs, rust-v0.178.0): its title, or its organization's
