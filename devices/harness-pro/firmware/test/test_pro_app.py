@@ -3501,6 +3501,16 @@ static void new_row_replaces_the_clock(void) {
     }
 }
 
+// The glass going dark ends the clock (#5553) and marks the scene stale: the wake that lights it again draws the screen
+// under the clock at once, never the clock's last frame until its next tick.
+static void dark_ends_the_clock_with_a_fresh_frame(void) {
+    notif_setup();
+    rest_on();
+    (void)pro_app_test_take_dirty();
+    CHECK(pro_app_sleep(PRO_SLEEP_BUTTON));
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_resting(&U) && pro_app_test_take_dirty());
+}
+
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
 // for POD_LOCKED_AWAKE_MS it goes dark again, counted as locked; a touch meanwhile starts the minute again. Unlocked, or
 // once the session ended, it never goes dark on its own.
@@ -4537,6 +4547,7 @@ int main(int argc, char **argv) {
         {"unlock_lights_onto_the_waiting_card", unlock_lights_onto_the_waiting_card},
         {"rest_due_with_nothing_waiting_shows_the_clock", rest_due_with_nothing_waiting_shows_the_clock},
         {"row_that_comes_to_wait_replaces_the_clock", row_that_comes_to_wait_replaces_the_clock}, {"new_row_replaces_the_clock", new_row_replaces_the_clock},
+        {"dark_ends_the_clock_with_a_fresh_frame", dark_ends_the_clock_with_a_fresh_frame},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"lock_waits_for_the_recording", lock_waits_for_the_recording},
