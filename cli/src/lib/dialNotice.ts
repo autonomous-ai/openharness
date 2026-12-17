@@ -173,4 +173,10 @@ export class NoticeLimits {
     this.counted.push({ agent, line, at })
     return true
   }
+
+  /** The newest sound counted for [agent]'s [line] is forgotten: its card was withdrawn, unheard. */
+  untake(agent: string, line: string): void {
+    const i = this.counted.findLastIndex((c) => c.agent === agent && c.line === line)
+    if (i >= 0) this.counted.splice(i, 1)
+  }
 }
