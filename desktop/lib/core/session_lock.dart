@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../logging/app_log.dart';
+
 /// Whether this computer's session is locked, and each lock and unlock: the
 /// person stepping away and coming back (#5553).
 abstract interface class SessionLock {
@@ -21,6 +23,9 @@ class ChannelSessionLock implements SessionLock {
   ]);
 
   final MethodChannel _channel;
+
+  /// Whether `session lock · not heard` was logged: once is enough.
+  bool _notHeardSaid = false;
 
   /// The runner's calls are heard only while someone listens.
   late final _changes = StreamController<bool>.broadcast(
@@ -43,7 +48,13 @@ class ChannelSessionLock implements SessionLock {
       return await _channel.invokeMethod<bool>('state');
     } on MissingPluginException {
       return null;
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      // The Windows runner, while the session refuses its registration
+      // (`session_lock.cpp`): no lock or unlock would be heard.
+      if (error.code == 'not_heard' && !_notHeardSaid) {
+        _notHeardSaid = true;
+        appLog.warn('devices', 'session lock · not heard');
+      }
       return null;
     }
   }
