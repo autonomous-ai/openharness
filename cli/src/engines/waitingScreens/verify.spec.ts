@@ -76,6 +76,13 @@ it('a capture older than since', () => {
   ])
 })
 
+it('a capture whose name states another version', () => {
+  const file = 'engines/codex/__fixtures__/codex-0.172.0-approval-100x30.txt'
+  expect(atBaseline([approval({ outcome: { read: 'permission', captures: [{ file, version: '0.174.0' }] } })])).toEqual([
+    `screen approval: capture ${file} is from 0.174.0, but its name says 0.172.0`,
+  ])
+})
+
 it('a capture that does not read as its kind', () => {
   const captures = [{ file: 'misread.txt', version: BASELINE }]
   expect(atBaseline([approval({ outcome: { read: 'permission', captures } })])).toEqual([
