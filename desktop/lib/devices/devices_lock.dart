@@ -206,10 +206,12 @@ Future<String> Function(List<int> body) _overPipe(TrustedPipe pipe) =>
     };
 
 /// A post that failed, in fixed words that carry nothing of the error's
-/// message: no answer in time, or the system's error number where there is
-/// one.
+/// message: no answer in time, a pipe that stayed busy or was closed, or the
+/// system's error number where there is one.
 String _failed(Object error) => switch (error) {
   PipeTimedOut() => 'failed · timeout',
+  PipeBusy() => 'failed · busy',
+  PipeBroken() => 'failed · broken',
   PipeOpenFailed(:final code) ||
   PipeIoFailed(:final code) => 'failed · error $code',
   SocketException(:final osError?) => 'failed · error ${osError.errorCode}',
