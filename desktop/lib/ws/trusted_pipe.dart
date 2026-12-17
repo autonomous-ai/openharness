@@ -190,7 +190,7 @@ class TrustedPipe {
             final pipe = opened = await _dial(record.pipePath);
             if (late) {
               await pipe.close();
-              throw const PipeProtocolError(_tooLate);
+              throw const PipeTimedOut();
             }
             return exchange(record, pipe);
           }().timeout(
@@ -199,7 +199,7 @@ class TrustedPipe {
               late = true;
               final pipe = opened;
               if (pipe != null) unawaited(pipe.close());
-              throw const PipeProtocolError(_tooLate);
+              throw const PipeTimedOut();
             },
           );
       _unavailable = false;
@@ -216,9 +216,6 @@ class TrustedPipe {
       );
     }
   }
-
-  static const _tooLate =
-      'The Harness daemon did not answer on its private pipe in time.';
 
   String _auth(DaemonPipeRecord record) =>
       pipeAuthHeaderValue(record.token, record.pipeId, _randomBytes(16));

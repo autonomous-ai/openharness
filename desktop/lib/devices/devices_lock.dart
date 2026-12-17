@@ -44,8 +44,10 @@ const _notOurs = 13;
 ///
 /// One log line a post, in fixed words with no path or id: `devices lock ·`
 /// then `posted`, `no listener`, `unproven` (not this account's devices),
-/// `refused <status>` (404: a CLI older than the lock) or `failed`. The poster
-/// never retries; [DevicesLockReporter] decides what is tried again.
+/// `refused <status>` (404: a CLI older than the lock), or `failed ·` then
+/// `timeout`, `error <errno>` or `error` (no errno), as the CLI's `askDevices`
+/// names its own. The poster never retries; [DevicesLockReporter] decides what
+/// is tried again.
 class DevicesLockPoster {
   /// Over the socket at [path], found again for each post. Nothing is sent to
   /// a socket that is not what the CLI makes, as its own clients check before
@@ -104,8 +106,8 @@ class DevicesLockPoster {
     String outcome;
     try {
       outcome = await _send(utf8.encode('{"type":"$word"}'));
-    } catch (_) {
-      outcome = 'failed';
+    } catch (error) {
+      outcome = _failed(error);
     }
     appLog.info('devices', 'devices $word · $outcome');
     return outcome;
@@ -126,12 +128,13 @@ Future<String> _overSocket(String? path, List<int> body, Duration bound) async {
     return await awakeTimeout(
       _exchange(client, body),
       bound,
-      onTimeout: () => 'failed',
+      onTimeout: () => 'failed · timeout',
     );
   } on SocketException catch (error) {
     final code = error.osError?.errorCode;
     if (_nothingListens.contains(code)) return 'no listener';
-    return code == _notOurs ? 'unproven' : 'failed';
+    if (code == _notOurs) return 'unproven';
+    rethrow;
   } finally {
     // Also ends an exchange the bound gave up on.
     client.close(force: true);
@@ -189,10 +192,19 @@ Future<String> Function(List<int> body) _overPipe(TrustedPipe pipe) =>
         return 'no listener';
       } on PipeUnproven {
         return 'unproven';
-      } on PipeFailure {
-        return 'failed';
       }
     };
+
+/// A post that failed, in fixed words that carry nothing of the error's
+/// message: no answer in time, or the system's error number where there is
+/// one.
+String _failed(Object error) => switch (error) {
+  PipeTimedOut() => 'failed · timeout',
+  PipeOpenFailed(:final code) ||
+  PipeIoFailed(:final code) => 'failed · error $code',
+  SocketException(:final osError?) => 'failed · error ${osError.errorCode}',
+  _ => 'failed · error',
+};
 
 /// Keeps this computer's devices told whether it is locked (#5553): each lock
 /// and unlock as it comes, the state at start, and the state again whenever a
