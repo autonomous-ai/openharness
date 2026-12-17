@@ -1241,7 +1241,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
   // ── Send-only lane (#5597) ──────────────────────────────────────────────────────────────────────────
   // Refused in the error style of the frame refused. Logged once a socket: the device hears each refusal itself.
   let laneRefusalLogged = false
-  const refuseOnLane = (msg: CommanderMsg, error: 'SEND_ONLY_LANE' | 'NOT_YOUR_MACHINE'): void => {
+  const refuseOnLane = (msg: CommanderMsg, error: 'SEND_ONLY_LANE' | 'NOT_YOUR_MACHINE' | 'UNAVAILABLE'): void => {
     const p = payloadOf(msg)
     if (msg.type === 'machine_select') sendDeviceNow({ type: 'machine_select_error', payload: { machineId: p.machineId, error } })
     else if (typeof p.requestId === 'string' && typeof msg.type === 'string') sendDeviceNow({ type: `${msg.type}_result`, payload: { requestId: p.requestId, error } })
@@ -1265,7 +1265,10 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       held.sendDown(msg as Frame)
       return
     }
-    const machine = machineId ? await deviceService.machineForUser(userId, machineId, opts.autonomousEnv) : null
+    // A read that fails is answered at once, so the CLI does not wait out its timeout; the inbox logs the cause.
+    const machine = machineId
+      ? await deviceService.machineForUser(userId, machineId, opts.autonomousEnv).catch((err: unknown) => { refuseOnLane(msg, 'UNAVAILABLE'); throw err })
+      : null
     if (!machine || closed) { refuseOnLane(msg, 'NOT_YOUR_MACHINE'); return }
     if (commanderClients.size >= SEND_LANE_MACHINES) detachCommander(commanderClients.keys().next().value!)
     attachCommander(machineId, machine.remote).sendDown(msg as Frame)
