@@ -9,9 +9,11 @@
  * another account's terminal, and grows nothing for it.
  */
 import type { WindowRelay, WindowRelaySession, WindowRelaySink } from '../core/api.js'
+import { E2E_VERSION } from '../lib/e2ee/core.js'
 import { knownCode } from '../lib/knownLine.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
-import { decodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, TERMINAL_BINARY_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES, TerminalBinaryKind,
+  type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
@@ -33,12 +35,18 @@ const ID_MAX = 128
  *  (`shared_window_*`). So any other type goes nowhere. */
 const heard = (type: unknown): type is string =>
   typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
-/** The link's per-minute budgets a window's frames are counted in: its JSON frames, and each kind of its bytes. */
+/** The link's per-minute budgets a window's frames are counted in, as adapterWs.ts picks them: output and keyframes,
+ *  each one budget for its JSON frames and its bytes alike; syncs, bytes only (the link relays no JSON one); and every
+ *  other JSON frame, each type a budget of its own there, counted here together. */
 type Paced = 'json' | 'output' | 'keyframe' | 'sync'
 /** The bytes a terminal sends down (terminalStreamManager.ts), each kind in its budget. The link reads each one's kind
  *  too: a browser's would close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
 const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalBinaryKind.output, 'output'],
   [TerminalBinaryKind.keyframe, 'keyframe'], [TerminalBinaryKind.sync, 'sync']])
+/** The JSON frames the link counts in the budget of a terminal's bytes (adapterWs.ts: a `terminal_*` frame by its type,
+ *  a binary one by its kind's name): counted apart, a window passed on twice its share of each (#5592 security
+ *  recheck). */
+const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe']])
 /** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
 const UPLOAD_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile])
 const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
@@ -46,25 +54,43 @@ const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
  * What the owner sends a window leaves by this computer's own backend link, which counts a terminal's frames in
  * per-minute budgets of the whole computer's, one a kind (backend terminalRelay.ts `limits`, adapterWs.ts): an owner
  * flooding `terminal_error` or keyframes spent them, and this computer's own remote terminals went dark (#5592 security
- * review). A window passes on 1/32 of each, so the 16 a computer carries (`REMOTE_WINDOWS_MAX`) leave it at least half of
- * every budget, however their owners flood; the rest is dropped until the minute turns.
+ * review). A window may spend 1/32 of each in any minute the link counts, so the 16 a computer carries
+ * (`REMOTE_WINDOWS_MAX`) leave it at least half of every budget, however their owners flood. The link's minute starts
+ * at the first frame it counts, not at a window's, so one of its minutes can hold the end of a window's minute and the
+ * start of the next: a window passes on 1/64 of each a minute of its own, and drops the rest until that minute turns.
  */
-const LINK_SHARE = 32
+const LINK_SHARE = 64
 /** The link's budgets are a minute's, and so are a window's. */
 const MINUTE_MS = 60_000
 const MiB = 1024 * 1024
+/** The AEAD tag sealing adds to every frame (e2ee core.ts `aeadSeal`, ChaCha20-Poly1305). */
+const SEAL_TAG_BYTES = 16
+/** What sealing adds to a terminal's bytes on the link (e2ee terminalSeal.ts): the sealed frame's header and its tag in
+ *  place of the local frame's header. The link counts the sealed frame (adapterWs.ts `hop.clientFrame.length`). */
+const SEALED_BINARY_GROWTH = TERMINAL_BINARY_HEADER_BYTES + SEAL_TAG_BYTES - TERMINAL_LOCAL_HEADER_BYTES
+/** A JSON frame the gateway sealed (e2ee manager.ts `wrapTarget`), with no type and nothing sealed in it, at the
+ *  highest counter a session reaches. */
+const SEALED_FRAME_BYTES = Buffer.byteLength(JSON.stringify({ type: '', payload: { __e2e: { v: E2E_VERSION, k: 'p',
+  n: Number.MAX_SAFE_INTEGER, ct: '' } } }))
+/** A JSON frame's bytes on the link as adapterWs.ts counts them (terminalRelay.ts `terminalFrameBytes`), once sealed:
+ *  its payload's JSON in UTF-8 and a tag, in base64 (core.ts `wrapPayload`), and its type. Exact but for the counter's
+ *  digits, taken at their largest, so never fewer. */
+const sealedJsonBytes = (type: string, payload: Record<string, unknown>): number =>
+  SEALED_FRAME_BYTES - 2 + Buffer.byteLength(JSON.stringify(type))
+    + 4 * Math.ceil((Buffer.byteLength(JSON.stringify(payload)) + SEAL_TAG_BYTES) / 3)
 /** A window's part of one of the link's budgets, in frames and bytes. */
 const share = (frames: number, bytes: number) => ({ frames: Math.floor(frames / LINK_SHARE), bytes: Math.floor(bytes / LINK_SHARE) })
 const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
-  // Every JSON frame together, against the link's 600 frames and 64 MiB of each terminal type: 18 a minute. A window's
-  // terminal says a few: an open's ready, a close, an error, a paste's answer. An upload's progress passes on its own.
+  // Every other JSON frame together, against the link's 600 frames and 64 MiB of each terminal type: 9 and 1 MiB a
+  // minute. A window's terminal says a few: an open's ready, a close, an error, a paste's answer. An upload's progress
+  // passes on its own.
   json: share(600, 64 * MiB),
-  // The link's 64 busy streams of 7,500 flushes and 8 MiB a minute (one each 8 ms, ~1 KiB): two of them, 15,000 and 16 MiB.
+  // The link's 64 busy streams of 7,500 flushes and 8 MiB a minute (one each 8 ms, ~1 KiB): one of them.
   output: share(480_000, 512 * MiB),
-  // The link's 600 and 64 MiB: 18 and 2 MiB. A window draws one on an open, a resize, a resync and the print after a
+  // The link's 600 and 64 MiB: 9 and 1 MiB. A window draws one on an open, a resize, a resync and the print after a
   // resize, each at most 480 KiB plain (terminalTypes.ts `KEYFRAME_MAX_BYTES`) and deflated (guestStreams.ts).
   keyframe: share(600, 64 * MiB),
-  // The link's 1,200 and 8 MiB: 37 a minute, where a stream marks one each 5 s (terminalStreamManager.ts).
+  // The link's 1,200 and 8 MiB: 18 a minute, where a stream marks one each 5 s (terminalStreamManager.ts).
   sync: share(1_200, 8 * MiB),
 }
 /** Why a window the link took ended: not the share's end, so the phone's window asks this computer again
@@ -190,17 +216,18 @@ export class RemoteShareWindows {
           if (sent.type === 'connected') window.readOnly ??= payloadOf(sent).readOnly !== false
           return false
         }
-        if (!heard(sent.type)) return false
+        const type = sent.type
+        if (!heard(type)) return false
         const payload = payloadOf(sent)
-        if (sent.type === UPLOAD_PROGRESS && window.uploads > 0) window.uploads--
-        else if (!this.passes(window, 'json', () => Buffer.byteLength(JSON.stringify(payload)))) return false
-        this.deps.toClient(connId, sent.type, payload)
+        if (type === UPLOAD_PROGRESS && window.uploads > 0) window.uploads--
+        else if (!this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload))) return false
+        this.deps.toClient(connId, type, payload)
         return true
       },
       sendBinary: (bytes) => {
         const clear = current() && window.session ? decodeTerminalLocal(bytes) : null
         const paced = clear ? OUTPUT_KINDS.get(clear.kind) : undefined
-        if (!clear || !paced || !this.passes(window, paced, bytes.length)) return false
+        if (!clear || !paced || !this.passes(window, paced, bytes.length + SEALED_BINARY_GROWTH)) return false
         this.deps.binaryToClient(connId, clear)
         return true
       },
@@ -232,13 +259,15 @@ export class RemoteShareWindows {
   }
 
   /** Whether `window` may pass on one more frame of `paced` this minute, counted if so. A JSON frame's size is measured
-   *  only once it is under the count, so a flood past it costs a comparison a frame. The first drop of a minute is said. */
+   *  only while the budget has room, and one frame refused spends it until the minute turns, so a flood past it, in
+   *  frames or in bytes, costs a comparison a frame. The first drop of a minute is said. */
   private passes(window: RemoteWindow, paced: Paced, size: number | (() => number)): boolean {
     const now = Date.now()
     if (now - window.minuteAt >= MINUTE_MS) { window.minuteAt = now; window.used = unused(); window.capped = false }
     const used = window.used[paced], limit = PER_MINUTE[paced]
     const bytes = used.frames >= limit.frames ? Infinity : typeof size === 'number' ? size : size()
     if (used.bytes + bytes <= limit.bytes) { used.frames++; used.bytes += bytes; return true }
+    used.frames = limit.frames
     if (!window.capped) { window.capped = true; this.deps.measure(`remote_window_capped ${paced}`) }
     return false
   }

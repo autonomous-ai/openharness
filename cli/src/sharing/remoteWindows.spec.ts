@@ -536,7 +536,7 @@ describe("a window's share of this computer's backend link", () => {
   it("an upload's progress passes once for each chunk the app sent, whatever the owner spent", async () => {
     const { sink, session } = await opened('c1')
     told.length = 0
-    expect(passed(600, () => sink.sendFrame(error()))).toBe(18)
+    expect(passed(600, () => sink.sendFrame(error()))).toBe(9)
     // A 20 MiB file, the most the owner's daemon takes, is 80 chunks of 256 KiB, each acknowledged by one progress; the
     // phone sends the next ones only as they come (mobile terminal_binary.dart `terminalUploadWindowBytes`), so a
     // progress dropped would stop its upload.
