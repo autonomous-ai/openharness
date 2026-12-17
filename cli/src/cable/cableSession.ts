@@ -2595,7 +2595,8 @@ export class CableSession {
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
           this.voiceSegments = new VoiceSegments({ rate, lang, timer: realTimer,
-            transcribe: (pcm, signal) => this.host.transcribe(pcm, rate, lang, signal) })
+            transcribe: (pcm, signal) => this.host.transcribe(pcm, rate, lang, signal)
+              .then(transcript => ({ transcript, fallback: false })) })
         }
         return
       }
