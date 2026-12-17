@@ -47,14 +47,18 @@ it('a zombie pane counts as ended', async () => {
   await expect(panesEnded([zombie])).resolves.toBeUndefined()
 })
 
-// A parent that, [rounds] times, forks a child that exits at once, waits until it has exited without reaping it (a
-// zombie), prints its pid, and reaps it 0-10 ms after a line on its stdin: as init reaps an orphaned pane at kill-server.
+// A parent that, [rounds] times, forks a child that exits at once, waits for its SIGCHLD, which comes once it has exited
+// and is not reaped (a zombie), prints its pid, and reaps it 0-10 ms after a line on its stdin: as init reaps an orphaned
+// pane at kill-server. Not os.waitid: macOS's own python3 (3.9) has none. A handler, so the blocked SIGCHLD stays pending
+// for sigwait: macOS drops one whose action is the default, and sigwait then never returns.
 const REAPS_ON_GO = `
-import os, random, sys, time
+import os, random, signal, sys, time
+signal.signal(signal.SIGCHLD, lambda *_: None)
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD])
 for _ in range(int(sys.argv[1])):
     pid = os.fork()
     if pid == 0: os._exit(0)
-    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    signal.sigwait([signal.SIGCHLD])
     print(pid, flush=True)
     sys.stdin.readline()
     time.sleep(random.uniform(0, 0.01))
@@ -69,7 +73,10 @@ it('a pane reaped while it is checked counts as ended', async () => {
   const lines = createInterface({ input: parent.stdout! })[Symbol.asyncIterator]()
   let thrown = 0
   for (let i = 0; i < rounds; i++) {
-    const pid = Number((await lines.next()).value)
+    const { value } = await lines.next()
+    // A parent that failed prints no pid: every round would then pass on none.
+    const pid = Number(value)
+    expect(Number.isSafeInteger(pid) && pid > 1, `round ${i}: ${value}`).toBe(true)
     parent.stdin!.write('go\n')
     await panesEnded([pid]).catch(() => { thrown++ })
   }
