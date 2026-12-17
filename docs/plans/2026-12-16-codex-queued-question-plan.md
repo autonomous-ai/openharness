@@ -418,7 +418,9 @@ The reading rules. The regexes are the builder's (spec, Left to the builder), wi
 - Read the capture with escapes stripped and NBSP as a space.
 - The block sits under the last working line (`Working (… esc to interrupt)`) and over the composer. A block anywhere
   else is none, as is a layout no capture shows: fail closed, `undefined`.
-- **Queued line:** under `• Queued follow-up inputs`, `? N question(s)`, then `<key> to answer`. `⇧←`, `shift+←` and
+- **Queued line:** under `• Queued follow-up inputs`, `? N question(s)`, then `<key> to answer`. For the last 20 s of
+  the 30 s timer Codex starts for a queued question, the line ends in a countdown, `· 20s` down to `· 1s`; it is the
+  same line, and its end changes nothing (the question still waits). `⇧←`, `shift+←` and
   `shift + ←` read as `'S-Left'`; any other key (the remapped capture's `⌥↑`) reads as null.
   `<key> edit last queued message` sets `message: true` and is never a question's line.
 - **Opened view:** under `• Queued follow-up inputs`: an optional `k of N`, the title (its wrapped lines joined with one

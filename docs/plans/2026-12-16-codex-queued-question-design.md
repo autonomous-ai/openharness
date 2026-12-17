@@ -40,7 +40,9 @@ Codex 0.175.0 in a throwaway `CODEX_HOME`, with a fake key and a local stub of t
 - **Queued.** `Queued follow-up inputs`, then `? N question(s)`, then `<key> to answer`. The key is ⇧← by default. It is
   a binding Codex lets the person remap, and the hint draws the bound key: remapped to ⌥↑ it reads `⌥↑ to answer`
   (`remapped-queued-0.175.0-100x30.txt`). Codex refuses an ambiguous keymap at start. Two questions from one call and
-  two from two calls look the same: `? 2 questions`.
+  two from two calls look the same: `? 2 questions`. About 10 s after it queues one, Codex counts down on the line for
+  20 s (`? 1 question · 20s` to `· 1s`), then draws it plain again: the question still waits, and nothing is sent or
+  dropped. Opening the view stops the count (0.175.0, 0.177.4 and 0.178.0, `countdown-*` captures).
 - **Opened.** The key opens the question's own view. It shows the title and the numbered options, plus an `N. Other`
   that Codex always adds. With several questions it shows `k of N`, oldest first. The footer reads
   `enter submit   ⌃] skip   ⇧→ main prompt`. The opened view takes the composer's place.
