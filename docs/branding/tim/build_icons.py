@@ -3,24 +3,24 @@
 
     python3 docs/branding/tim/build_icons.py [--check]   # needs Pillow; run from anywhere
 
-The master is tim-framed.svg beside this script, a 1024 square (#5611): a light grey squircle (the frame, its gradient
-and a faint white top edge), the navy tile inset 12% with a slight inner shadow, and the green T inside the tile (logo
-B: the T turned 90 degrees counter-clockwise, one shape). This script reads its shapes, colours and two inner shadows
-from the SVG and draws every output from them with Pillow; --check writes nothing and fails on any difference.
+The master is tim-framed.svg beside this script, a 1024 square (#5611): a grey squircle (the frame, its gradient and a
+faint white top edge), the flat navy tile inset 16%, and the green T inside the tile (logo B: the T turned 90 degrees
+counter-clockwise, one shape). This script reads its shapes, colours and the frame's inner shadow from the SVG and
+draws every output from them with Pillow; --check writes nothing and fails on any difference.
 
 The rule for every size, 16 px to 1024 px: the frame is placed in a box of whole pixels (the canvas, or on the macOS
 icon grid 824 in 1024, its edges at round(100n/1024)); a straight edge at u in the master (the tile's sides, the T's
 first edges) falls on whole pixel a + round(u F/1024), for the frame box from a and F px wide; the T is
 max(1, round(t F/1024)) px thick from its first edge, the same for the bar and the arm, so it stays one sharp shape.
-The frame's and the tile's corners and the two inner shadows scale with F and are antialiased (drawn at 4 or 8 times
-the size and averaged down, which keeps the whole-pixel edges sharp).
+The frame's and the tile's corners and the frame's inner shadow scale with F and are antialiased (drawn at 4 or 8
+times the size and averaged down, which keeps the whole-pixel edges sharp).
 
 The outputs:
 - macOS 15 and earlier: AppIcon.appiconset's PNGs, the framed art on the macOS icon grid; Contents.json is unchanged
   (each 2x slot takes the next size up). app_icon.svg is the master with a note.
 - macOS 26 and later: AppIcon.icon, an Icon Composer document. Its background is the frame's gradient in light and dark;
-  its one group holds the T over the navy tile (the tile a PNG, its inner shadow drawn in), with no glass, specular,
-  translucency or shadow, so the system draws the framed look and adds no plate of its own.
+  its one group holds the T over the navy tile (a PNG), with no glass, specular, translucency or shadow, so the system
+  draws the framed look and adds no plate of its own.
 - Windows' .ico (16, 24, 32, 48, 64 and 256) and Linux's 512 PNG: the framed squircle filling a transparent canvas.
 - iOS: every AppIcon slot a full-bleed square of the frame with the tile and the T, flattened with no alpha (App Store
   Connect refuses one; iOS rounds it).
@@ -99,7 +99,7 @@ def colour(hex_: str) -> tuple:
 
 @functools.lru_cache(maxsize=None)
 def master() -> SimpleNamespace:
-    """The master's shapes, colours and inner shadows, in its 1024 units."""
+    """The master's shapes, colours and the frame's inner shadow, in its 1024 units."""
     root = ET.parse(MASTER).getroot()
     by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
 
@@ -120,7 +120,7 @@ def master() -> SimpleNamespace:
         raise SystemExit(f"{MASTER.name}: the T is not one bar and one arm of one thickness")
     return SimpleNamespace(
         frame=outline(by_id["frame"].get("d")), top=stops[0], bottom=stops[-1], edge=shadow("frame-edge"),
-        tile=(x, y, x + w, y + h), radius=float(tile.get("rx")), navy=colour(tile.get("fill")), shadow=shadow("tile-shadow"),
+        tile=(x, y, x + w, y + h), radius=float(tile.get("rx")), navy=colour(tile.get("fill")),
         bar=xs[0], thick=xs[1] - xs[0], arm=ys[1], right=xs[2], t_top=ys[0], t_bottom=ys[3],
         green=colour(by_id["t"].get("fill")))
 
@@ -184,7 +184,6 @@ def draw(size: int, margin: int = 0, square: bool = False, frame: bool = True, t
     tile = Image.new("L", (big, big), 0)
     ImageDraw.Draw(tile).rounded_rectangle((x0, y0, x1 - 1, y1 - 1), radius=round(m.radius * k), fill=255)
     canvas.alpha_composite(fill(tile, m.navy))
-    canvas.alpha_composite(inner_shadow(tile, m.shadow, k))
     if t:
         thick = max(1, round(m.thick * f / 1024)) * s
         bar, arm = edge(m.bar), edge(m.arm)
@@ -275,7 +274,7 @@ def icon_composer() -> dict:
 def android() -> dict:
     """The adaptive icon's layers: a 108 dp canvas whose middle 72 dp the launcher shows through its own mask. The frame
     fills those 72 dp, so the background is its gradient there; the foreground is the tile and the T where the frame
-    puts them. Vectors have no blur, so the tile's inner shadow is not drawn here."""
+    puts them."""
     m = master()
 
     def dp(u: float) -> float:

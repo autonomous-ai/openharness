@@ -132,8 +132,8 @@ void main() {
     );
     // The frame's grey gradient behind the navy tile (#5611); the themed icon is the T alone.
     final background = _read('$res/drawable/ic_launcher_background.xml');
-    expect(background, contains('android:startColor="#FFF6F6F7"'));
-    expect(background, contains('android:endColor="#FFD3D4D8"'));
+    expect(background, contains('android:startColor="#FFDCDCDC"'));
+    expect(background, contains('android:endColor="#FFBDBDBD"'));
     expect(
       _read('$res/drawable/ic_launcher_foreground.xml'),
       contains('#FF14223C'),

@@ -6,15 +6,17 @@ macOS 26 and later put Tim's classic icon on a light grey plate. The boss liked 
 
 ## The art: one master, `docs/branding/tim/tim-framed.svg` (1024 square)
 
-- **Frame:** a light grey squircle filling the icon, a gradient from #F6F6F7 (top) to #D3D4D8 (bottom), with a faint white top edge.
-- **Tile:** navy #14223C, inset 12% of the icon on each side. Its corner radius is 17% of the tile's size, and it has a slight inner shadow.
+The numbers are measured from the plate render the boss saw (the leader's call, #5611 issuecomment-7798175110).
+
+- **Frame:** a grey squircle filling the icon, a gradient from #DCDCDC (top) to #BDBDBD (bottom), with a faint white top edge.
+- **Tile:** flat navy #14223C, inset 16% of the icon on each side, so it is 68% of the frame. Its corner radius is 11% of the tile's size (7.5% of the icon).
 - **T:** green #5FCB9F inside the tile. The vertical bar sits at 43.7% of the tile's width and is 2.9% of the tile thick. The horizontal arm runs from the bar to the tile's right edge, at 43.7% of the tile's height.
 
 ## The outputs (`build_icons.py` writes them; `--check` verifies them)
 
 - **macOS:**
   - The classic `AppIcon.appiconset`, for macOS 15 and earlier: the framed art on the macOS icon grid.
-  - `AppIcon.icon`, for macOS 26 and later: the frame gradient as the background, then the tile (with its inner shadow) and the T as two layers.
+  - `AppIcon.icon`, for macOS 26 and later: the frame gradient as the background, then the tile and the T as two layers.
 - **Windows** `.ico` and **Linux** PNG: the framed squircle on a transparent canvas.
 - **iOS:** a full-bleed square, flattened with no alpha. The frame fills it, and iOS's own mask rounds it.
 - **Android:**
