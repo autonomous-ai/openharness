@@ -1419,16 +1419,42 @@ const LEAD_MARKS_RE = /^(?:[❯›>▶►▸➤\u2800-\u28ff✻✽✶✳✢✺�
 const ROW_STATE_RE = /^(\d+[.)]\s+|)(?:\[[^\]\n]?\]|\([^)\n]?\)|[☐☑☒✔✓○◯●◉◎])\s*/u
 // Box drawing: frames and rules redraw to the pane's width.
 const BOX_RE = /[\u2500-\u257f]+/g
+// Claude Code's safety prompt, unanswered, counts down to its automatic block in a notice of its own: `⚠ Claude Code
+// will automatically block this request in 1:55, to avoid holding up an unattended session`. The clock ticks every
+// second and wraps with the pane (at 60 columns it starts the next line), and was not dropped by the timer rules
+// above: one dialog was announced as 80 questions in 2 minutes (#5599). The notice is a `⚠` line and the lines its
+// sentence wraps onto, which start lowercase or with the clock, never a capital (the question line), a row number
+// or a mark; it goes whole when it holds a countdown.
+const COUNTDOWN_RE = /\bin\s+\d+(?::\d\d){1,2}\b|\b\d+:\d\d:\d\d\b/
+const NOTICE_GOES_ON_RE = /^\s*(?:\p{Ll}|\d+(?![\d.)]))/u
+// A quoted paragraph (Claude Code's `│ reason`): a bar leads it and none closes it, as a frame's would. Its lines
+// are joined, so a pane that wraps it elsewhere gives the same words; a command's own lines stay apart, as a line
+// break in a command is meaning.
+const QUOTE_RE = /^\s*│(?!.*│\s*$)/
+
+/** How many lines a countdown notice takes from `at`, or 0 when none starts there. */
+function countdownNotice(lines: string[], at: number): number {
+  if (!lines[at].trimStart().startsWith('⚠')) return 0
+  let end = at + 1
+  while (end < lines.length && NOTICE_GOES_ON_RE.test(lines[end])) end++
+  return COUNTDOWN_RE.test(lines.slice(at, end).join(' ')) ? end - at : 0
+}
 
 /**
  * The dialog as a person reads it, with nothing that changes while it waits: status lines (a live timer,
- * bare or in parentheses, a token counter, `esc to interrupt`) and Codex's cursor readout dropped; cursor marks, spinner frames
+ * bare or in parentheses, a token counter, `esc to interrupt`), a countdown notice and Codex's cursor readout dropped;
+ * a quoted paragraph's wrapped lines joined; cursor marks, spinner frames
  * and checkbox/radio state stripped; frames and whitespace collapsed. Every word of the prompt stays —
  * two commands that differ anywhere are still two signatures.
  */
 function dialogSignature(dialog: string): string {
   const out: string[] = []
-  for (const raw of dialog.replace(/\u00a0/g, ' ').split('\n')) {
+  const lines = dialog.replace(/\u00a0/g, ' ').split('\n')
+  let quoted = false
+  for (let i = 0; i < lines.length; i++) {
+    const notice = countdownNotice(lines, i)
+    if (notice) { i += notice - 1; continue }
+    const raw = lines[i]
     let line = raw.replace(BOX_RE, ' ').trim()
     if (CURSOR_READOUT_RE.test(line)) continue
     line = line.replace(LEAD_MARKS_RE, '')
@@ -1440,7 +1466,10 @@ function dialogSignature(dialog: string): string {
     if (!row && (TIMER_GROUP_RE.test(line) || STATUS_BITS_RE.test(line) || BARE_TIMER_LINE_RE.test(line))) continue
     if (!row) line = line.replace(TRAILING_TIMER_RE, '')
     line = line.replace(TIMER_GROUPS_RE, ' ').replace(ROW_STATE_RE, '$1').replace(/\s+/g, ' ').trim()
-    if (line) out.push(line)
+    if (!line) continue
+    if (quoted && QUOTE_RE.test(raw)) out[out.length - 1] += ` ${line}`
+    else out.push(line)
+    quoted = QUOTE_RE.test(raw)
   }
   return out.join('\n')
 }
