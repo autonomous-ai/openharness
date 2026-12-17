@@ -908,11 +908,10 @@ export class DaemonCableHost implements CableHost {
     return this.outsideEntry(agentId) !== undefined
   }
 
-  /** Whether sendTurn answers that agent as another app's, with its source's reason or 'it runs outside Harness': the
-   *  machine list's copy or one heard on this computer, whatever the dial's tab. Not isOutside, which a tap and a swipe
-   *  ask of the machine list's copy alone. */
+  /** Whether sendTurn answers that agent as another app's: one another app's source holds, listed or not, whatever the
+   *  dial's tab. Not isOutside, which a tap and a swipe ask of the machine list's copy alone. */
   runsOutside(agentId: string): boolean {
-    return this.outsideEntry(agentId) !== undefined || this.outside(agentId) !== undefined
+    return this.outside(agentId) !== undefined
   }
 
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
