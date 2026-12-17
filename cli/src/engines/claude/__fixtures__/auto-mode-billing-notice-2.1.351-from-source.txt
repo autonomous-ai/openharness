@@ -1,0 +1,29 @@
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mAuto mode switched to its built-in safety check for this session[0m
+
+  You can keep working. The built-in check reviews actions before they run. It sends extra
+  requests to Claude, which are paid for like the rest of your work.
+
+  We're changing auto mode to no longer charge for classifier requests in Claude Code. However,
+  this session isn't eligible because your requests go through <host>, which isn't compatible with
+  this update.
+
+  To fix it and access the new version of auto mode, ask your gateway to implement:
+  https://code.claude.com/docs/en/llm-gateway-protocol#feature-pass-through
+
+  By continuing, you agree to turn on usage credits per our Help Center:
+  https://code.claude.com/docs/en/auto-mode-classifier-billing
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mcontinue[39m [38;5;248min[39m [38;5;248mauto[39m [38;5;248mmode[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel[39m
+
+
+
+
+
+
+
+
+
+
+
+
