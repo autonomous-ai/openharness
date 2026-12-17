@@ -18,6 +18,7 @@
  */
 import type { IncomingMessage } from 'http'
 import { frameKind, markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import type { Duplex } from 'stream'
 import { WebSocket, type RawData } from 'ws'
 import { createWss, WS_LIMITS } from './wsServer.js'
@@ -691,8 +692,8 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
       client.sendTerminalDown(parsed.bytes)
       return
     }
-    let frame: Frame
-    try { frame = JSON.parse(raw.toString()) as Frame } catch { return }
+    const frame = parseFrame<Frame>(raw, 'web')
+    if (!frame) return
     markCpuKind(frameKind('web-ws', frame.type, WEB_FRAME_TYPES))
     inbox.enqueue(frame)
   })
@@ -770,8 +771,8 @@ function attachWebClient(ws: WebSocket, machineId: string, declared: ReturnType<
       }
       return
     }
-    let frame: Frame
-    try { frame = JSON.parse(raw.toString()) as Frame } catch { return }
+    const frame = parseFrame<Frame>(raw, 'web')
+    if (!frame) return
     const type = frame.type as string | undefined
     markCpuKind(frameKind('web-ws', type, WEB_FRAME_TYPES))
     // The same backend-only refusal as the per-user path: a key holder is a client, not the backend.

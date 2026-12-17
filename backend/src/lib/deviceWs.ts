@@ -44,6 +44,7 @@ import { AppError } from '../errors/index.js'
 import type { Machine } from '@prisma/client'
 import { isBackendOnlyDownType } from './backendOnlyFrames.js'
 import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import { HARNESS_CLI_CHIP, sanitizeClientVersion } from './clientVersion.js'
 import {
   VoiceQuotaExceededError,
@@ -1273,8 +1274,8 @@ function relay(device: WebSocket, opts: RelayOpts): void {
       }
       return // audio is NOT forwarded upstream; non-voice binary is dropped
     }
-    let msg: CommanderMsg
-    try { msg = JSON.parse(raw.toString()) } catch { return }
+    const msg = parseFrame<CommanderMsg>(raw, 'device')
+    if (!msg) return
     if (msg.type === 'voice_start' || msg.type === 'voice_ask_start') { startVoice(msg); return }
     if (msg.type === 'voice_end') { void finishVoice(); return }
     if (msg.type === 'voice_resume') { void handleVoiceResume(msg); return }

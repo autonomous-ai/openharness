@@ -39,6 +39,7 @@ vi.mock('ioredis', () => {
     on = vi.fn()
     eval = vi.fn(async () => 0)
     get = vi.fn(async (_key: string): Promise<string | null> => null)
+    getBuffer = vi.fn(async (_key: string): Promise<Buffer | null> => null)
     set = vi.fn(async (..._args: unknown[]): Promise<string | null> => 'OK')
     exists = vi.fn(async (_key: string): Promise<number> => 0)
     pipelines: FakePipeline[] = []
@@ -70,7 +71,7 @@ const bus = await import('./bus.js')
 type MockFn = ReturnType<typeof vi.fn>
 const pub = state.instances[0] as unknown as {
   publish: MockFn; subscribe: MockFn; opts: unknown
-  eval: MockFn; get: MockFn; set: MockFn; exists: MockFn
+  eval: MockFn; get: MockFn; getBuffer: MockFn; set: MockFn; exists: MockFn
   multiCalls: Array<{ cmd: string; args: unknown[] }>; multiResult: unknown
   pipelines: Array<{ calls: Array<{ cmd: string; args: unknown[] }> }>
 }
@@ -242,6 +243,25 @@ describe('setAgentClientCountsBatch HEXPIRE fallback', () => {
     const created = pipelinesOf().slice(before)
     const expireCalls = created.flatMap((p) => p.calls).filter((c) => c.cmd === 'expire')
     expect(expireCalls).toHaveLength(0)
+  })
+})
+
+describe('resumeVoiceUpload', () => {
+  beforeEach(() => { pub.get.mockReset(); pub.get.mockResolvedValue(null); pub.getBuffer.mockReset(); pub.getBuffer.mockResolvedValue(null) })
+  const meta = { uploadId: 'up-1', mode: 'turn', route: false, goal: false, loop: false, autonomy: 'auto', agentId: null,
+    sessionId: null, requestId: null, sr: 16000, lang: 'en', size: 2, machineId: 'mac' }
+
+  it('hands back the parked meta and audio', async () => {
+    pub.get.mockResolvedValueOnce(JSON.stringify(meta)); pub.getBuffer.mockResolvedValueOnce(Buffer.from([1, 2]))
+    expect(await bus.resumeVoiceUpload('dial-1')).toEqual({ meta, pcm: Buffer.from([1, 2]) })
+  })
+
+  // A resume reads the meta's fields (deviceWs.ts handleVoiceResume).
+  it('finds nothing parked when the stored meta is not a JSON object', async () => {
+    for (const stored of ['null', '1', '"x"', '[]']) {
+      pub.get.mockResolvedValueOnce(stored); pub.getBuffer.mockResolvedValueOnce(Buffer.from([1, 2]))
+      expect(await bus.resumeVoiceUpload('dial-1')).toBeNull()
+    }
   })
 })
 
