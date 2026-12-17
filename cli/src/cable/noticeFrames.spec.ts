@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest'
+import type { Asker } from '../core/api.js'
+import {
+  noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, parseNoticePostAnswer, parseNoticeSyncAnswer,
+} from './noticeFrames.js'
+
+const B = 'machine-b'
+const SELF = 'machine-self'
+const AGENT = '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c'
+const ID = '0a1b2c3d'
+/** [n] distinct card ids. */
+const ids = (n: number): string[] => Array.from({ length: n }, (_, k) => k.toString(16).padStart(8, '0'))
+// U+1EA1 is three bytes the round dial draws; U+1F642 is four it does not, cleaned to one `?`.
+const VI = 'ạ'
+const EMOJI = '🙂'
+
+const MALFORMED = { refused: 'malformed' }
+const MISMATCH = { refused: 'mismatch' }
+
+describe('noticeSender', () => {
+  const own: Asker = { local: false, owner: true, accountOwner: true, machine: { machineId: B, label: 'B' } }
+  const on = (machineId: string): Asker => ({ ...own, machine: { machineId, label: null } })
+  // This computer is in its own list but never pinned, so a check of the pin before `self` would answer `unpinned`.
+  const check = {
+    self: SELF,
+    listed: (machineId: string) => [B, 'machine-c', SELF].includes(machineId),
+    linked: (machineId: string) => machineId === B,
+  }
+
+  it.each<{ name: string; asker: Asker; want: unknown }>([
+    { name: 'accepts a linked machine of the account', asker: own, want: { machineId: B } },
+    { name: 'refuses a process on this computer', asker: { ...own, local: true }, want: { refused: 'local' } },
+    { name: 'refuses a guest', asker: { local: false, owner: false, accountOwner: false, guest: 'acct-2', machine: { machineId: B, label: null } },
+      want: { refused: 'guest' } },
+    { name: 'refuses a device of the account', asker: { local: false, owner: false, accountOwner: false }, want: { refused: 'not_owner' } },
+    { name: 'refuses a device even over a linked machine\'s link', asker: { ...own, owner: false, accountOwner: false }, want: { refused: 'not_owner' } },
+    { name: 'refuses a verified share, owner but not of the account', asker: { local: false, owner: true, machine: { machineId: B, label: null } },
+      want: { refused: 'not_owner' } },
+    { name: 'refuses the account with no machine', asker: { local: false, owner: true, accountOwner: true }, want: { refused: 'no_machine' } },
+    { name: 'refuses a machine with an empty id', asker: on(''), want: { refused: 'no_machine' } },
+    { name: 'refuses this computer', asker: on(SELF), want: { refused: 'self' } },
+    { name: 'refuses a machine not in the list', asker: on('machine-x'), want: { refused: 'unlisted' } },
+    { name: 'refuses a listed machine with no pin', asker: on('machine-c'), want: { refused: 'unpinned' } },
+  ])('$name', ({ asker, want }) => {
+    expect(noticeSender(asker, check)).toEqual(want)
+  })
+})
+
+describe('parseNoticePost', () => {
+  const agent = { id: AGENT, name: 'api', engine: 'claude', pane: true }
+  const card = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ id: ID, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent, ...over })
+  const post = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ kind: 'post', machineId: B, restored: false, cards: [card()], ...over })
+  const withAgent = (over: Record<string, unknown>) => post({ cards: [card({ agent: { ...agent, ...over } })] })
+  const parsedCard = (over: Record<string, unknown> = {}) =>
+    ({ id: ID, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: true }, ...over })
+  const parsed = (cards: unknown[] = [parsedCard()], restored = false) => ({ kind: 'post', machineId: B, restored, cards })
+
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads a post', payload: post(), want: parsed() },
+    { name: 'reads a restored post', payload: post({ restored: true }), want: parsed(undefined, true) },
+    { name: 'reads each kind of card', payload: post({ cards: [card({ id: '00000001', kind: 'proceeding' }), card({ id: '00000002', kind: 'plain' })] }),
+      want: parsed([parsedCard({ id: '00000001', kind: 'proceeding' }), parsedCard({ id: '00000002', kind: 'plain' })]) },
+    { name: 'reads a card with its whole text', payload: post({ cards: [card({ full: 'Waiting · Merge it? It is green.' })] }),
+      want: parsed([parsedCard({ full: 'Waiting · Merge it? It is green.' })]) },
+    { name: 'reads a Codex agent outside a pane, and one with no engine',
+      payload: post({ cards: [card({ id: '00000001', agent: { ...agent, engine: 'codex', pane: false } }), card({ id: '00000002', agent: { id: AGENT, name: 'api', pane: false } })] }),
+      want: parsed([parsedCard({ id: '00000001', agent: { id: AGENT, name: 'api', engine: 'codex', pane: false } }),
+        parsedCard({ id: '00000002', agent: { id: AGENT, name: 'api', pane: false } })]) },
+    { name: 'ignores extra fields', payload: post({ extra: 1, cards: [card({ extra: 2, agent: { ...agent, extra: 3 } })] }), want: parsed() },
+
+    { name: 'refuses an unknown kind', payload: post({ kind: 'reset' }), want: MALFORMED },
+    { name: 'refuses a frame with no kind', payload: post({ kind: undefined }), want: MALFORMED },
+    { name: 'refuses another machine\'s post', payload: post({ machineId: 'machine-c' }), want: MISMATCH },
+    { name: 'refuses a post that names no machine', payload: post({ machineId: undefined }), want: MISMATCH },
+    { name: 'refuses a post that does not say whether it is restored', payload: post({ restored: undefined }), want: MALFORMED },
+    { name: 'refuses a restored that is not a boolean', payload: post({ restored: 'no' }), want: MALFORMED },
+
+    { name: 'refuses a post with no cards', payload: post({ cards: [] }), want: MALFORMED },
+    { name: 'refuses cards that are not a list', payload: post({ cards: card() }), want: MALFORMED },
+    { name: 'refuses a post past forty cards', payload: post({ cards: ids(41).map((id) => card({ id })) }), want: MALFORMED },
+    { name: 'refuses a card that is not an object', payload: post({ cards: ['card'] }), want: MALFORMED },
+    { name: 'refuses one id twice', payload: post({ cards: [card(), card()] }), want: MALFORMED },
+    { name: 'refuses an id in capitals', payload: post({ cards: [card({ id: '0A1B2C3D' })] }), want: MALFORMED },
+    { name: 'refuses an id of seven', payload: post({ cards: [card({ id: '0a1b2c3' })] }), want: MALFORMED },
+    { name: 'refuses an id of nine', payload: post({ cards: [card({ id: '0a1b2c3d4' })] }), want: MALFORMED },
+    { name: 'refuses an id that is a number', payload: post({ cards: [card({ id: 12345678 })] }), want: MALFORMED },
+    { name: 'refuses an unknown card kind', payload: post({ cards: [card({ kind: 'urgent' })] }), want: MALFORMED },
+    { name: 'refuses a card with no kind', payload: post({ cards: [card({ kind: undefined })] }), want: MALFORMED },
+    { name: 'refuses a sound that is not a boolean', payload: post({ cards: [card({ sound: 'yes' })] }), want: MALFORMED },
+
+    { name: 'reads a line of 239 bytes', payload: post({ cards: [card({ line: `${VI.repeat(79)}ab` })] }),
+      want: parsed([parsedCard({ line: `${VI.repeat(79)}ab` })]) },
+    { name: 'refuses a line of 240 bytes, never cut', payload: post({ cards: [card({ line: VI.repeat(80) })] }), want: MALFORMED },
+    { name: 'measures a line once cleaned for the dial', payload: post({ cards: [card({ line: `${'a'.repeat(236)}${EMOJI}` })] }),
+      want: parsed([parsedCard({ line: `${'a'.repeat(236)}?` })]) },
+    { name: 'refuses a line past its bytes once cleaned', payload: post({ cards: [card({ line: `${'a'.repeat(239)}${EMOJI}` })] }), want: MALFORMED },
+    { name: 'refuses an empty line', payload: post({ cards: [card({ line: '' })] }), want: MALFORMED },
+    { name: 'refuses a line that is not text', payload: post({ cards: [card({ line: 42 })] }), want: MALFORMED },
+
+    { name: 'reads a whole text of 956 bytes', payload: post({ cards: [card({ full: `${VI.repeat(318)}ab` })] }),
+      want: parsed([parsedCard({ full: `${VI.repeat(318)}ab` })]) },
+    { name: 'refuses a whole text of 957 bytes', payload: post({ cards: [card({ full: VI.repeat(319) })] }), want: MALFORMED },
+    { name: 'cleans the whole text for the dial', payload: post({ cards: [card({ full: `Look ${EMOJI}` })] }),
+      want: parsed([parsedCard({ full: 'Look ?' })]) },
+    { name: 'refuses an empty whole text', payload: post({ cards: [card({ full: '' })] }), want: MALFORMED },
+    { name: 'refuses a whole text that is not text', payload: post({ cards: [card({ full: ['a'] })] }), want: MALFORMED },
+
+    { name: 'refuses a card with no agent', payload: post({ cards: [card({ agent: undefined })] }), want: MALFORMED },
+    { name: 'refuses an agent that is not an object', payload: post({ cards: [card({ agent: 'api' })] }), want: MALFORMED },
+    { name: 'refuses an agent id that is not a UUID', payload: withAgent({ id: 'agent-1' }), want: MALFORMED },
+    { name: 'refuses an agent id in capitals', payload: withAgent({ id: AGENT.toUpperCase() }), want: MALFORMED },
+    { name: 'refuses an agent id with more after it', payload: withAgent({ id: `${AGENT}0` }), want: MALFORMED },
+    { name: 'reads a name of 64 letters', payload: withAgent({ name: VI.repeat(64) }),
+      want: parsed([parsedCard({ agent: { id: AGENT, name: VI.repeat(64), engine: 'claude', pane: true } })]) },
+    { name: 'refuses a name of 65 letters', payload: withAgent({ name: VI.repeat(65) }), want: MALFORMED },
+    { name: 'counts a name\'s letters once cleaned for the dial', payload: withAgent({ name: `${'x'.repeat(63)}${EMOJI}` }),
+      want: parsed([parsedCard({ agent: { id: AGENT, name: `${'x'.repeat(63)}?`, engine: 'claude', pane: true } })]) },
+    { name: 'refuses a name that is not text', payload: withAgent({ name: 7 }), want: MALFORMED },
+    { name: 'refuses an unknown engine', payload: withAgent({ engine: 'gemini' }), want: MALFORMED },
+    { name: 'refuses a null engine', payload: withAgent({ engine: null }), want: MALFORMED },
+    { name: 'refuses a pane that is not a boolean', payload: withAgent({ pane: 1 }), want: MALFORMED },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticePost(payload, B)).toEqual(want)
+  })
+
+  it('reads forty cards', () => {
+    const forty = parseNoticePost(post({ cards: ids(40).map((id) => card({ id })) }), B)
+    expect('cards' in forty && forty.cards.map(({ id }) => id)).toEqual(ids(40))
+  })
+
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads a sync that holds nothing', payload: { kind: 'sync', machineId: B, held: [] }, want: { kind: 'sync', machineId: B, held: [] } },
+    { name: 'reads a sync that holds forty', payload: { kind: 'sync', machineId: B, held: ids(40) }, want: { kind: 'sync', machineId: B, held: ids(40) } },
+    { name: 'ignores a sync\'s extra fields', payload: { kind: 'sync', machineId: B, held: [ID], cards: [] }, want: { kind: 'sync', machineId: B, held: [ID] } },
+    { name: 'refuses a sync past forty', payload: { kind: 'sync', machineId: B, held: ids(41) }, want: MALFORMED },
+    { name: 'refuses a sync with no held', payload: { kind: 'sync', machineId: B }, want: MALFORMED },
+    { name: 'refuses a held that is not a list', payload: { kind: 'sync', machineId: B, held: ID }, want: MALFORMED },
+    { name: 'refuses a held id that is not one', payload: { kind: 'sync', machineId: B, held: ['0a1b2c3g'] }, want: MALFORMED },
+    { name: 'refuses a held id twice', payload: { kind: 'sync', machineId: B, held: [ID, ID] }, want: MALFORMED },
+    { name: 'refuses another machine\'s sync', payload: { kind: 'sync', machineId: 'machine-c', held: [] }, want: MISMATCH },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticePost(payload, B)).toEqual(want)
+  })
+})
+
+describe('parseNoticePostAnswer', () => {
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads a take', payload: { taken: [ID], limited: [], dial: true }, want: { taken: [ID], limited: [], dial: true } },
+    { name: 'reads a host with no dial', payload: { taken: [], limited: [], dial: false }, want: { taken: [], limited: [], dial: false } },
+    { name: 'reads a limit', payload: { taken: [], limited: [ID], dial: true }, want: { taken: [], limited: [ID], dial: true } },
+    { name: 'reads forty of each', payload: { taken: ids(40), limited: ids(40), dial: true }, want: { taken: ids(40), limited: ids(40), dial: true } },
+    { name: 'ignores extra fields', payload: { ok: true, taken: [ID], limited: [], dial: true }, want: { taken: [ID], limited: [], dial: true } },
+    { name: 'refuses a refusal', payload: { error: 'NOT_ALLOWED' }, want: null },
+    { name: 'refuses an older CLI\'s answer', payload: { error: 'UNSUPPORTED' }, want: null },
+    { name: 'refuses a taken that is not a list', payload: { taken: ID, limited: [], dial: true }, want: null },
+    { name: 'refuses a taken past forty', payload: { taken: ids(41), limited: [], dial: true }, want: null },
+    { name: 'refuses a taken id that is not one', payload: { taken: ['card'], limited: [], dial: true }, want: null },
+    { name: 'refuses a limited past forty', payload: { taken: [], limited: ids(41), dial: true }, want: null },
+    { name: 'refuses an answer with no limited', payload: { taken: [ID], dial: true }, want: null },
+    { name: 'refuses an answer with no dial', payload: { taken: [ID], limited: [] }, want: null },
+    { name: 'refuses a dial that is not a boolean', payload: { taken: [ID], limited: [], dial: 'true' }, want: null },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticePostAnswer(payload)).toEqual(want)
+  })
+})
+
+describe('parseNoticeSyncAnswer', () => {
+  const card = { id: ID, kind: 'plain', line: 'Look at the build', sound: false, agent: { id: AGENT, name: 'api', pane: false } }
+  const restored = (over: Record<string, unknown> = {}) => ({ kind: 'post', machineId: B, restored: true, cards: [card], ...over })
+
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads the open cards and the gone ids', payload: { ok: true, post: restored(), gone: ['00000001'] },
+      want: { post: { kind: 'post', machineId: B, restored: true, cards: [card] }, gone: ['00000001'] } },
+    { name: 'reads an answer with nothing open and nothing gone', payload: { ok: true, post: restored({ cards: [] }), gone: [] },
+      want: { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] } },
+    { name: 'reads forty gone', payload: { ok: true, post: restored({ cards: [] }), gone: ids(40) },
+      want: { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: ids(40) } },
+    { name: 'refuses a refusal', payload: { error: 'NOT_ALLOWED' }, want: null },
+    { name: 'refuses an older CLI\'s answer', payload: { error: 'UNSUPPORTED' }, want: null },
+    { name: 'refuses a post that is not restored', payload: { ok: true, post: restored({ restored: false }), gone: [] }, want: null },
+    { name: 'refuses a post that names another machine', payload: { ok: true, post: restored({ machineId: 'machine-c' }), gone: [] }, want: null },
+    { name: 'refuses a post of another kind', payload: { ok: true, post: restored({ kind: 'sync' }), gone: [] }, want: null },
+    { name: 'refuses a post that is not an object', payload: { ok: true, post: 'post', gone: [] }, want: null },
+    { name: 'refuses a post past forty cards', payload: { ok: true, post: restored({ cards: ids(41).map((id) => ({ ...card, id })) }), gone: [] }, want: null },
+    { name: 'refuses a post with a card past its bounds', payload: { ok: true, post: restored({ cards: [{ ...card, line: VI.repeat(80) }] }), gone: [] }, want: null },
+    { name: 'refuses gone past forty', payload: { ok: true, post: restored(), gone: ids(41) }, want: null },
+    { name: 'refuses an answer with no gone', payload: { ok: true, post: restored() }, want: null },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticeSyncAnswer(payload, B)).toEqual(want)
+  })
+
+  it('reads forty restored cards', () => {
+    const answer = parseNoticeSyncAnswer({ ok: true, post: restored({ cards: ids(40).map((id) => ({ ...card, id })) }), gone: [] }, B)
+    expect(answer?.post.cards.map(({ id }) => id)).toEqual(ids(40))
+  })
+})
+
+describe('parseNoticeAnswer', () => {
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads a reply', payload: { id: ID, reply: 'Yes, merge it' }, want: { id: ID, reply: 'Yes, merge it' } },
+    { name: 'reads a close', payload: { id: ID, close: true }, want: { id: ID, close: true } },
+    { name: 'reads a reply of 16,384 bytes', payload: { id: ID, reply: `${VI.repeat(5461)}a` }, want: { id: ID, reply: `${VI.repeat(5461)}a` } },
+    { name: 'ignores extra fields', payload: { id: ID, close: true, extra: 1 }, want: { id: ID, close: true } },
+    { name: 'refuses a reply past 16,384 bytes', payload: { id: ID, reply: VI.repeat(5462) }, want: null },
+    { name: 'refuses an empty reply', payload: { id: ID, reply: '' }, want: null },
+    { name: 'refuses a reply that is not text', payload: { id: ID, reply: ['yes'] }, want: null },
+    { name: 'refuses a close that is not true', payload: { id: ID, close: false }, want: null },
+    { name: 'refuses a reply and a close at once', payload: { id: ID, reply: 'yes', close: true }, want: null },
+    { name: 'refuses neither', payload: { id: ID }, want: null },
+    { name: 'refuses no id', payload: { reply: 'yes' }, want: null },
+    { name: 'refuses an id that is not one', payload: { id: 'card-1', close: true }, want: null },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticeAnswer(payload)).toEqual(want)
+  })
+})
+
+describe('parseNoticeClose', () => {
+  it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
+    { name: 'reads a close', payload: { machineId: B, ids: [ID] }, want: { machineId: B, ids: [ID] } },
+    { name: 'reads forty', payload: { machineId: B, ids: ids(40) }, want: { machineId: B, ids: ids(40) } },
+    { name: 'ignores extra fields', payload: { machineId: B, ids: [ID], extra: 1 }, want: { machineId: B, ids: [ID] } },
+    { name: 'refuses another machine\'s close', payload: { machineId: 'machine-c', ids: [ID] }, want: MISMATCH },
+    { name: 'refuses a close that names no machine', payload: { ids: [ID] }, want: MISMATCH },
+    { name: 'refuses a close of none', payload: { machineId: B, ids: [] }, want: MALFORMED },
+    { name: 'refuses a close past forty', payload: { machineId: B, ids: ids(41) }, want: MALFORMED },
+    { name: 'refuses ids that are not a list', payload: { machineId: B, ids: ID }, want: MALFORMED },
+    { name: 'refuses an id that is not one', payload: { machineId: B, ids: ['0a1b2c3'] }, want: MALFORMED },
+    { name: 'refuses one id twice', payload: { machineId: B, ids: [ID, ID] }, want: MALFORMED },
+  ])('$name', ({ payload, want }) => {
+    expect(parseNoticeClose(payload, B)).toEqual(want)
+  })
+})
