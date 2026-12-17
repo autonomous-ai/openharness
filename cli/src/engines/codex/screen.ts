@@ -28,7 +28,8 @@ export const screen: EngineScreen = {
     const modal = paneModal(capture)
     // A screen that waits on the person is never a question to offer a dial, a window or the phone: the nudge's
     // `Switch to …` / `Keep current model` and the daemon mismatch's `Run without daemon` … `Cancel` are the person's
-    // rows, which a Reply or an Allow would pick (#5623).
+    // rows, which a Reply or an Allow would pick, and user verification's `Verify and approve` starts a Touch ID check
+    // only the computer can give (#5623).
     return {
       ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
@@ -44,15 +45,16 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
   if (CODEX_PAGER_HEADER.test(lines.find((line) => line.trim()) ?? '')) return 'transcript'
   if (bottom.some((line) => CODEX_SEARCH_FOOTER.test(line))) return 'search'
   // An approval or a question, by its own footer: the command or question over it is the agent's, and an `echo` of a
-  // waiting screen's lines read as that screen, its rows dropped (#5623). None of the screens below draws that footer.
-  if (bottom.some((line) => CODEX_ASKED_FOOTER.test(line))) return null
+  // waiting screen's lines read as that screen, its rows dropped (#5623). Of the screens below only user verification
+  // draws that footer.
+  const asked = bottom.some((line) => CODEX_ASKED_FOOTER.test(line))
   // Below the last composer row: Codex draws each of these in its composer's place, or under the composer it draws
   // while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's words above it are the
   // conversation's.
   const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
   // Its blank rows dropped once: a pane under a short screen is mostly blank rows, each tried against every line
   // of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the update prompt 256 → 110 µs).
-  const kind = waitingScreen(lines.slice(composer + 1).filter(line => line.trim()))
+  const kind = waitingScreen(lines.slice(composer + 1).filter(line => line.trim()), asked)
   // A live composer under them is a draft quoting them, its further rows two columns in under its `›`.
   return kind && composerState(capture) === 'absent' ? kind : null
 }
@@ -62,10 +64,12 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
  *  One of them is among the last four lines, its rows or footer: with no live composer the last `›` row is the
  *  person's message in the history, so the agent's reply under it, quoting a screen, comes before the view Codex
  *  draws at the bottom. */
-function waitingScreen(below: string[]): PaneTakeover | null {
+function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   const last = below.slice(-4)
   const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
     && own.some(line => last.some(text => line.test(text)))
+  if (anyTwo(USER_VERIFICATION_LINES)) return 'verify'
+  if (asked) return null
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
@@ -152,6 +156,15 @@ const SIGN_IN_LINES = [
   /^\s*Usage included with Plus, Pro\b/,
   /^\s*Sign in from another device with a one-time code\s*$/,
   /^\s*Use an API key or another provider\s*$/,
+]
+/** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
+ *  plugin's: its two rows, their keys as the keymap names them; and once Verify starts the computer's Touch ID check,
+ *  the view that waits on it, with no rows. */
+const USER_VERIFICATION_LINES = [
+  row('Verify and approve(?: \\(\\S+\\))?'),
+  row('Cancel this request(?: \\(\\S+\\))?'),
+  /^\s*Waiting for verification…\s*$/,
+  /^\s*Press \S+ to cancel this request\s*$/,
 ]
 /** The background server's mismatch (daemon_recovery.rs, rust-v0.178.0), which draws no footer: its two titles, its
  *  body, and its rows, the restart row unnumbered and `(disabled)` when Codex does not manage the server or a restart

@@ -65,7 +65,7 @@ Which reading a screen gets:
 - **A. Answerable stays answerable; a dialog kind only for what the dial can't answer; reuse a kind when its line reads
   true (chosen by the leader).** An approval with "Yes…/No…" rows stays a `permission`; a screen Harness already
   reads as a question stays one. A screen the person must answer in the terminal is a dialog, reusing `update`,
-  `model` or `sign_in` when the line is true for it. Two new kinds.
+  `model` or `sign_in` when the line is true for it. Three new kinds.
 - **B. One new dialog kind per screen.** Every Codex screen its own kind: the dial would stop answering approvals it
   answers today, and several lines would say the same thing.
 - **C. One generic Codex dialog.** Smallest, but the dial never says what waits.
@@ -93,7 +93,7 @@ screens and the screens already read, not every Codex source. *(Builder's call.)
 | Permissions request (`chatwidget/tool_requests.rs`, into the overlay) | `permission` | capture, `features.request_permissions_tool=true` | mid-turn |
 | MCP tool approval (`bottom_pane/mcp_server_elicitation.rs`) | `question`, as today (its `enter to submit` footer wins over the permission parser) | capture, fake MCP server | mid-turn |
 | MCP elicitation form (same) | `question` | capture, fake MCP server | mid-turn |
-| User verification (`bottom_pane/user_verification.rs`) | `question` | from source (plugin-service account) | mid-turn |
+| User verification (`bottom_pane/user_verification.rs`): its Verify starts a Touch ID check on the computer, then the view waits with no rows, so the dial cannot answer it | `verify` (new), answered on the computer | from source (plugin-service account) | mid-turn |
 | request_user_input (`bottom_pane/request_user_input/`) | `question` | capture, Plan mode or `features.default_mode_request_user_input=true` | mid-turn |
 | Queued question, hooks review, trust | as today | existing | as today |
 | Update prompt (`update_prompt.rs`) | `update` | capture, `version.json` + `CODEX_MANAGED_BY_NPM=1` | launch (gap) |
@@ -115,10 +115,11 @@ screens and the screens already read, not every Codex source. *(Builder's call.)
 
 ### The new dialog kinds
 
-Two new `PersonDialog` kinds, each with a line that says what the person will do (checked against
+Three new `PersonDialog` kinds, each with a line that says what the person will do (checked against
 `docs/naming-system.md` by the reviewer):
-- `daemon`: `Fix Codex's server?`
+- `daemon`: `Fix Codex's server?`, true for each of its server screens, a restart offered or not
 - `sandbox`: `Set up the sandbox?`
+- `verify`: `Verify it's you?`, answered on the computer, where its Touch ID check runs
 
 Each is added where #5479's and #5638's kinds are: `PaneTakeover`, `PersonDialog`, `MessageHold`
 (`engines/facets/screen.ts`); `HOLDS`, `PERSON_DIALOGS` (`engines/kit/screen.ts`); the worker's `HOLDS`, `DIALOGS`
@@ -173,7 +174,8 @@ dialog row. These are the lists #5638 also extends: whichever of the two merges 
 
 ### Measures
 
-`dial_needs_dialog_daemon` and `dial_needs_dialog_sandbox`, counted when a dial row rings, as today. No content, no
+`dial_needs_dialog_daemon`, `dial_needs_dialog_sandbox` and `dial_needs_dialog_verify` (17 kinds in all), counted
+when a dial row rings, as today. No content, no
 identifiers.
 
 ## Evidence

@@ -5,8 +5,9 @@
 The Codex screens Harness reads, this item's and those it read before; not every Codex source (the gate's
 `screen-sources-<version>.json` lists those). The reader is `../screen.ts` with the kit's parsers, and the specs are
 `../waitingDialogs.spec.ts` and `../waitingQuestions.spec.ts`. A **dialog** rings as its kind's fixed line and is
-answered in the terminal. A **permission** or **question** rings with its own rows, answered from the dial. An approval
-reads as a permission by its decline row, so a cut title still reads.
+answered in the terminal, user verification on the computer, where its Touch ID check runs. A **permission** or
+**question** rings with its own rows, answered from the dial. An approval reads as a permission by its decline row, so
+a cut title still reads.
 
 | Screen (`codex-rs/tui/src/`) | Read as | Line | Fixtures | Rings |
 |---|---|---|---|---|
@@ -17,7 +18,6 @@ reads as a permission by its decline row, so a cut title still reads.
 | Permissions request (`chatwidget/tool_requests.rs`) | permission | its rows | `permissions-request-*` | mid-turn |
 | MCP tool approval (`bottom_pane/mcp_server_elicitation.rs`) | question | its rows | `mcp-tool-approval-*` | mid-turn |
 | MCP elicitation form (same) | question | its rows | `mcp-elicitation-*` | mid-turn |
-| User verification (`bottom_pane/user_verification.rs`) | question | its rows | `user-verification-*` | mid-turn |
 | request_user_input (`bottom_pane/request_user_input/`) | question | its rows | `request-user-input-*` | mid-turn |
 | Queued question (`bottom_pane/async_questions/input.rs`) | queued question | its rows | `async-question-*` | mid-turn |
 | Hooks review (`startup_hooks_review.rs`) | question | its rows | `codex-0163-hooks-review.txt` | fresh launch (gap) |
@@ -31,6 +31,7 @@ reads as a permission by its decline row, so a cut title still reads.
 | Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
 | Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Fix Codex's server?` | `daemon-mismatch-*` | launch (gap) |
 | Failed reconnect (`chatwidget/reconnect.rs`) | `daemon` | `Fix Codex's server?` | `reconnect-*` | mid-session |
+| User verification (`bottom_pane/user_verification.rs`) | `verify` | `Verify it's you?` | `user-verification-*` | mid-turn |
 | Windows sandbox, setup and fallback | `sandbox` | `Set up the sandbox?` | `windows-sandbox-*` | launch (gap) |
 
 - Sign-in is drawn on 0.178.0 with the heading `Choose how you want to use Codex.`; the paid-plan heading is not.
@@ -38,6 +39,8 @@ reads as a permission by its decline row, so a cut title still reads.
 - User verification needs a plugin service and a signed device; the workspace-owner nudge a real business workspace.
   Both are from source, as are the two Windows sandbox prompts (`chatwidget/windows_sandbox_prompts.rs`).
 - The workspace-owner nudge (`Yes (y)` / `No (default) (n)`) is a real yes/no wait, so it reads as a permission.
+- User verification's Verify starts a Touch ID check on the computer, and the view then waits with no rows: a dial's
+  answer would leave the agent on a check nobody sees, so it is a dialog, not a question.
 - Harness launches with `--no-daemon`, so it never draws the daemon mismatch or the failed reconnect; a person's own
   `codex` in a pane can. The failed reconnect is from source: reaching it needs a background server that stops
   mid-session.
