@@ -20,7 +20,7 @@ describe('the dialog lines (#5479)', () => {
       credits: 'Use usage credits?',
       auto_mode: 'Stay in auto mode?',
       renderer: 'Try fullscreen?',
-      daemon: "Restart Codex's server?",
+      daemon: "Fix Codex's server?",
       sandbox: 'Set up the sandbox?',
     })
     expect(dialogLine('account')).toBe('Choose a Claude account')

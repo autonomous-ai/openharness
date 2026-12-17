@@ -147,14 +147,14 @@ void main() {
       expect(dialog.multi, isFalse);
       // A reconnect's re-announce keeps the clock and the kind.
       expect(dialog.withSince(DateTime(2027)).dialog, 'account');
-      // Codex's server restart prompt: a line holding an apostrophe (#5623).
+      // Codex's server screens: a line holding an apostrophe (#5623).
       expect(
         shape({
           'requestId': 'd_1',
           'questions': <dynamic>[],
           'dialog': 'daemon',
         })!.line,
-        "Restart Codex's server?",
+        "Fix Codex's server?",
       );
       // A question is not a dialog.
       expect(shape(asked()['payload'] as Map<String, dynamic>)!.dialog, isNull);
