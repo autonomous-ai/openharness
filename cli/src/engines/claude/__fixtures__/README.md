@@ -35,7 +35,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
 | Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
 | Auto-mode blocked action | **not a wait** | — | none |
-| Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first | — | `teammate-setup-2.1.351-*` |
+| Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there | — | `teammate-setup-2.1.351-*` |
 | A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a question | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
 
 **Not a wait.** The sandbox network host: on 2.1.351 the host is refused. A notice is left
@@ -58,8 +58,9 @@ is drawn; and after the teammate's command gave up, both panes kept the request 
 
 **Teammate setup.** Drawn in the lead's pane when it opens a teammate in iTerm2 without the `it2` CLI, the Agent call
 waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
-machine: an answer from the dial installs software. The dial's answer walks from the first row, where the screen opens
-its cursor: a cursor the person moved first would take the answer to another row (Found, not done).
+machine: an answer from the dial installs software. The dial's answer walks Down from the first row, where the screen
+opens its cursor, so the screen is read only with the cursor there: with the cursor moved it reads as before, held as a
+hidden prompt, and nothing rings until it is back on the first row.
 
 ## Question dialogs (#4872)
 

@@ -24,17 +24,20 @@ export function questionPane(capture: string): PaneView {
   return maskPaneView(view, capture, questionTab(capture, found.at))
 }
 
-/** The teammate setup's title (2.1.351, #5640; teammate-setup-2.1.351-*), its select footer, and one of its rows: a label,
- *  after the cursor's `❯` or none, then two spaces or more and the row's description. */
+/** The teammate setup's title (2.1.351, #5640; teammate-setup-2.1.351-*), its select footer, and one of its rows: the
+ *  cursor's `❯` or none, a label, then two spaces or more and the row's description. */
 const TEAMMATE_SETUP_TITLE = /^\s*Set up iTerm2 split panes\s*$/
 const SELECT_FOOTER = /^\s*↑\/↓ to navigate · enter to select\b/
-const STACKED_ROW = /^\s*(?:[❯›>]\s*)?(\S(?:\S| (?=\S))*) {2,}\S/
+const STACKED_ROW = /^\s*([❯›>]\s*)?(\S(?:\S| (?=\S))*) {2,}\S/
 
 /**
  * Claude Code's iTerm2-or-tmux choice in the lead's pane, as a teammate opens in iTerm2 without the `it2` CLI (2.1.351,
  * #5640): `Install it2 now`, `Use tmux instead`, `Cancel`. Its rows are Claude Code's own words, stacked and numbered by
  * nothing, so they are walked to with Down from the first, where the screen opens its cursor. The shared parser reads
  * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ * Each row is numbered by its place from 1 (questionControl.ts walks one Down fewer): the worker's protocols carry no
+ * row 0, and refused the reading and an answer to the first row. Read only with the cursor on the first row, where the
+ * walk starts: moved, an answer would land on another row, `Install it2 now` among them.
  * Read only below the prompt box and the screen's last rule, as takeover() reads, so its words in a draft, the
  * scrollback or over Windows' `>` box are no question; and only whole: the title first, the footer last, and every line
  * of the block over the footer a row.
@@ -50,14 +53,14 @@ function teammateSetup(capture: string): FoundDialog | null {
   if (title < 0 || footer <= title || !TEAMMATE_SETUP_TITLE.test(lines[title]) || !SELECT_FOOTER.test(lines[footer])) return null
   let last = footer - 1
   while (last > title && !lines[last].trim()) last--
-  const labels: string[] = []
+  const found: RegExpExecArray[] = []
   for (let i = last; i > title && lines[i].trim(); i--) {
     const row = STACKED_ROW.exec(lines[i])
     if (!row) return null
-    labels.unshift(row[1])
+    found.unshift(row)
   }
-  if (labels.length < 2) return null
-  const rows = labels.map((label, index) => ({ number: String(index), label, checked: false, walk: 'down' as const }))
+  if (found.length < 2 || !found[0][1] || found.slice(1).some(row => row[1])) return null
+  const rows = found.map((row, index) => ({ number: String(index + 1), label: row[2], checked: false, walk: 'down' as const }))
   return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
 }
 

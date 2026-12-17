@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { composerState } from './composer.js'
 import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
+import type { QuestionRow } from '../facets/screen.js'
 import { questionControlStep } from '../worker/questionControlProtocol.js'
 import { screenReading } from '../worker/screenProtocol.js'
 
@@ -199,7 +200,7 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
  */
 describe('the teammate setup in the lead\'s pane', () => {
   const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
-  const ROWS = [
+  const ROWS: QuestionRow[] = [
     { number: '1', label: 'Install it2 now', checked: false, walk: 'down' },
     { number: '2', label: 'Use tmux instead', checked: false, walk: 'down' },
     { number: '3', label: 'Cancel', checked: false, walk: 'down' },
