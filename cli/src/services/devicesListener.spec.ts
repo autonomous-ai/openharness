@@ -18,8 +18,9 @@ import {
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
   TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlockHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
-  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
+  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
+import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
 import { composeNotice, NOTICE_FULL, type NoticeAsk, type NoticeCard, type NoticeResult } from '../lib/dialNotice.js'
 import { noticeCaller } from '../devices/notice.js'
@@ -557,6 +558,32 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       later.state.answer!({ n: 2 })
       expect(await answer).toMatchObject({ status: 200, body: '{"n":2}' })
       expect(later.state.gone!.aborted).toBe(false)
+    })
+
+    // #5597: a notice offered to the account's dials elsewhere is answered once one took it, NOTICE_TAKE_MS at most: cut
+    // at the 2 s every connection has, `notify` read ECONNRESET.
+    it('a notice has its take\'s time to answer, and its connection is back to the 2 s once it answered', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let answer!: (reply: NoticeReply) => void
+      let entered!: () => void
+      const called = new Promise<void>((resolve) => { entered = resolve })
+      const { path } = await open({ notice: noticeHandler(() => new Promise<NoticeReply>((resolve) => { answer = resolve; entered() })) })
+      const { socket, read } = bare(path, post(JSON.stringify({ type: 'notice', text: 'Connect the VPN' })))
+      let got = ''
+      const answered = new Promise<string>((resolve) => socket.on('data', (chunk: string) => {
+        got += chunk
+        if (got.endsWith('}')) resolve(got)
+      }))
+      await called
+      await vi.advanceTimersByTimeAsync(NOTICE_TAKE_MS)
+      answer({ result: 'shown', id: '3f9a1c2e' })
+      expect(await Promise.race([answered, read])).toMatch(/^HTTP\/1\.1 200 [\s\S]*\r\n\r\n\{"result":"shown","id":"3f9a1c2e"\}$/)
+      let closed = false
+      void read.then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await read
     })
 
     it('gone aborts when the sender\'s connection closes before the answer', async () => {

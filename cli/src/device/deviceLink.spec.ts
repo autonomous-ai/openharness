@@ -626,6 +626,24 @@ describe('the lane for the account\'s dials', () => {
     expect(server.received).toEqual([])
   })
 
+  // A send-only lane is held and its sessions started at once, as the account's dial hosts are read (services/devices.ts
+  // followHosts): the hello went before the socket was open, and was lost.
+  it('a session started while the lane opens says its hello once the socket is, and comes up', async () => {
+    const { server, link } = await lane({ handshakeMs: 1_000 })
+    const opening = link.holdForSend(true)
+    const established = link.establish(LINKED).then(() => 'up', (error: Error) => error.message)
+    await opening
+    expect(await established).toBe('up')
+    expect(server.received.map((frame) => frame.type)).toEqual(['device_hello', 'e2e_hello'])
+  })
+
+  it('a session whose lane does not open within the hello\'s time fails by name, having said nothing', async () => {
+    const { link, seal } = await lane({ handshakeMs: 200, auth: { accessToken: () => new Promise<string>(() => {}) } })
+    void link.holdForSend(true)
+    expect(await link.establish(LINKED).catch((error: Error) => error)).toEqual(new Error(NOT_CONNECTED))
+    expect(seal.hello).not.toHaveBeenCalled()
+  })
+
   it('a request with no lane open and none opening fails by name at once', async () => {
     const { link } = await lane()
     expect(await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true }).catch((error: Error) => error)).toEqual(new Error(NOT_CONNECTED))
