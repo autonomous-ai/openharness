@@ -64,30 +64,33 @@ function teammateSetup(capture: string): FoundDialog | null {
   return { view: { kind: 'question', question: lines[title].trim(), rows, multi: false, typeRow: null }, at: footer }
 }
 
-/** The session goal proposal's two titles, the new goal's and the replacing one's, and its one row in each (2.1.351,
- *  #5640; from source: 88141181, 88141350, 88141620, 88141229). */
-const GOAL_TITLE = /^\s*Claude proposes (?:a goal|replacing the goal)\s*$/
-const GOAL_ROW = /^(?:Set this goal|Replace the goal)$/
+/** The session goal proposal's one row, in the new form and the replace form, and the title each draws over its body
+ *  (2.1.351, #5640; from source: 88141620 under 88141181, 88141229 under 88141350). */
+const GOAL_TITLES: Record<string, string> = {
+  'Set this goal': 'Claude proposes a goal',
+  'Replace the goal': 'Claude proposes replacing the goal',
+}
 
 /**
  * Claude Code's session goal proposal (2.1.351, #5640; session-goal-proposal-2.1.351-from-source.txt), the model's
  * SetGoal tool asking the person: one numbered row under a body of the model's condition, and in the replace form the
- * person's earlier goal after `Current goal:`. The shared parser reads its row, but takes the line over it, a line of
- * the body, as its question, which could be either of those: so the question is the screen's own title, found between
- * the screen's last rule and the row, and the body is never carried. With the title out of the pane it is open, and too
- * little to announce. Read only with its footer the screen's last line, as the live screen draws it: a draft that typed
- * it whole with its rule, or the conversation over the transcript view quoting it, read as an open question.
+ * person's earlier goal after `Current goal:`. The shared parser reads its row, but took the line over it, a line of
+ * the body, as its question, which could be either of those. So the question is the screen's title, named by the row,
+ * which reads no line of the body and holds when a long condition pushes the title out of the pane: read as cut there,
+ * it was held and rang nothing, as only a hook's question announces a cut view and SetGoal sends none. The body is
+ * never carried. Read only with its footer the screen's last line, as the live screen draws it: a draft that typed it
+ * whole with its rule, or the conversation over the transcript view quoting it, read as an open question before, and
+ * as nothing now.
  */
 function goalProposal(capture: string, found: FoundDialog): FoundDialog | null {
   const view = found.view
   // The one row first: a question of any other rows costs nothing more at each look.
-  if (view?.kind !== 'question' || view.permission || view.typeRow || view.rows.length !== 1 || !GOAL_ROW.test(view.rows[0].label)) return found
+  if (view?.kind !== 'question' || view.permission || view.typeRow || view.rows.length !== 1
+    || !Object.hasOwn(GOAL_TITLES, view.rows[0].label)) return found
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   if (lines.slice(found.at + 1).some(line => line.trim())) return null
-  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
-  const title = lines.findLastIndex((line, index) => index >= from && index < found.at && GOAL_TITLE.test(line))
   const { dialog: _body, ...asked } = view
-  return { ...found, view: title < 0 ? { ...asked, question: '', partial: true } : { ...asked, question: lines[title].trim() } }
+  return { ...found, view: { ...asked, question: GOAL_TITLES[view.rows[0].label] } }
 }
 
 function startsAtRowOne(capture: string): boolean {
