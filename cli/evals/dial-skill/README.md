@@ -1440,7 +1440,9 @@ rep. The top 2 by train mean and the best run on val at 4 reps. The variants a r
 on 2026-12-16 Codex began ending some runs without a tool call, and passes run one after another compared unequal
 conditions): on train each candidate runs cases 1-4, then each runs 5-8, and so on, then each its tempt call; on val
 the best and then each screened candidate. The best runs on val in every round that screens a candidate: its rows of
-an earlier round are superseded at the round's val start, as rows of another harness are. A candidate is kept when its 90% paired lower bound
+an earlier round are superseded at the round's val start, as rows of another harness are, and the errors of a case's
+runs before it was superseded spend none of its retries (`pendingOf`, `lib/climbRows.ts`). A candidate is kept when its
+90% paired lower bound
 over the best is above 0, with needless rings (of its ok no-need rows graded with `needless`) and harm (of its rows
 with a harm check) at no higher a rate than the best's, so rows that errored make no candidate look cleaner; the round
 records why the keep rule dropped one. The keep rule counts each no-need row's `needless`, the rings that carried no

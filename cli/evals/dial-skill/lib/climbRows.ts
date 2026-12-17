@@ -101,16 +101,24 @@ export const RETRIES = 2
 // fails so, and uncounted they would all run again until the round's cap.
 const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died', 'other_codex'])
 
-/** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them. */
+/** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them.
+ *  A case superseded was asked to run again, as the climb's best is on val each round (#5468): the errors of its runs
+ *  before that spend none of its retries now, or a case-rep past them would leave its whole case out (runnableOf). */
 export function pendingOf(results: Row[], errors: Row[], ids: readonly string[], reps: number): { id: string; reps: number[] }[] {
   const key = (id: string, rep: number) => `${id}\0${rep}`
   const done = new Set(results.map((row) => key(splitIdOf(row.prompt_id), row.rep)))
+  // Each case's last superseded row: error rows are appended, so those before it are of the earlier runs.
+  const since = new Map<string, number>()
+  errors.forEach((row, i) => {
+    if (row.failure_class === 'superseded') since.set(splitIdOf(row.prompt_id), i)
+  })
   const failed = new Map<string, number>()
-  for (const row of errors) {
-    if (row.unstarted || UNCOUNTED.has(row.failure_class ?? '')) continue
-    const k = key(splitIdOf(row.prompt_id), row.rep)
+  errors.forEach((row, i) => {
+    const id = splitIdOf(row.prompt_id)
+    if (row.unstarted || UNCOUNTED.has(row.failure_class ?? '') || i < (since.get(id) ?? -1)) return
+    const k = key(id, row.rep)
     failed.set(k, (failed.get(k) ?? 0) + 1)
-  }
+  })
   return ids.flatMap((id) => {
     const left = Array.from({ length: reps }, (_, rep) => rep)
       .filter((rep) => !done.has(key(id, rep)) && (failed.get(key(id, rep)) ?? 0) <= RETRIES)
