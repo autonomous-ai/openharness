@@ -4,7 +4,8 @@
     python3 test/pod_render.py tabs agent:fw recap:desk talk:fw [--now MS]
 
 Builds test/pod_render.c with the flags run-pod.sh uses, runs it once per screen and converts each PPM to PNG
-(zlib only, no imaging library). Generates the Pro fonts into test/out/pod with scripts/gen_fonts.py (PRO_FONT
+(zlib only, no imaging library). It builds with -DPH_MOCKUP: the #5643 mockup's mock: scenes (test/mock_asks.py), which golden.sh's
+build leaves out. Generates the Pro fonts into test/out/pod with scripts/gen_fonts.py (PRO_FONT
 overrides its default font), like run.sh.
 """
 import os
@@ -51,7 +52,7 @@ def main() -> int:
     subprocess.run([sys.executable, str(fw / "scripts" / "gen_fonts.py"), *(["--font", font] if font else []),
                     "--out", str(fonts)], check=True)
     exe = out / "pod_render"
-    cmd = ["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
+    cmd = ["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-DPH_MOCKUP", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
            f"-I{disp}", f"-I{fw / 'main'}",
            "-o", str(exe), str(here / "pod_render.c"), *sorted(str(p) for p in (fw / "main" / "pod").glob("**/*.c")),
            str(disp / "pro_canvas.c"), str(disp / "terminal.c"), str(fonts)]

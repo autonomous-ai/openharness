@@ -93,17 +93,19 @@ enum { BAND_CY = PH_BAND_H / 2, CHEV_GAP = 8, CHEV_W = 16, CHEV_H = 10 };
 // The mockup's chevron, the path M2 2 l6 6 6-6 in a 16 x 10 box stroked 3 px with round caps and join, as one outline in sixteenths
 // of a px (17 ~ 1.5 / sqrt 2 px, 34 ~ 1.5 * sqrt 2): the caps cut at 45 degrees, the join's bottom 1.5 px under the corner. The
 // outline is star-shaped from that bottom point, so it fans from there; the fan's own edges are inner (no seam between triangles).
-static void chevron(ht_scene_t *s, int x, int y, uint16_t ink)
+// up: the same outline mirrored in its 10 px box (pod_tri takes either winding).
+void ph_chevron(ht_scene_t *s, int x, int y, uint16_t ink, bool up)
 {
     static const int16_t P[][2] = {
         {111, 145}, {15, 49}, {15, 15}, {49, 15}, {128, 94}, {207, 15}, {241, 15}, {241, 49}, {145, 145},
     };
     enum { HUB_X = 128, HUB_Y = 152, N = sizeof P / sizeof P[0] };
-    const int ox = x * 16, oy = y * 16;
+    const int ox = x * 16, oy = y * 16, flip = up ? -1 : 1, base = up ? oy + CHEV_H * 16 : oy;
     for (int i = 0; i + 1 < N; i++) {
         // Edge 0 (hub -> P[i]) and edge 2 (P[i+1] -> hub) are inside the outline, but for its first and last.
         const unsigned inner = (i ? 1u : 0u) | (i + 2 < N ? 4u : 0u);
-        pod_tri_inner(s, ox + HUB_X, oy + HUB_Y, ox + P[i][0], oy + P[i][1], ox + P[i + 1][0], oy + P[i + 1][1], ink, inner);
+        pod_tri_inner(s, ox + HUB_X, base + flip * HUB_Y, ox + P[i][0], base + flip * P[i][1], ox + P[i + 1][0], base + flip * P[i + 1][1], ink,
+                      inner);
     }
 }
 
@@ -120,6 +122,6 @@ void ph_band(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     snprintf(t, sizeof t, "Needs you \xc2\xb7 %d", n);
     const int tw = ht_pro_width(&ph_sb_22, t), x = (POD_W - (tw + CHEV_GAP + CHEV_W)) / 2;
     text(s, x, BAND_CY, tw + 2, &ph_sb_22, PH_LETTER_INK, t);
-    chevron(s, x + tw + CHEV_GAP, BAND_CY - CHEV_H / 2, C(PH_LETTER_INK));
+    ph_chevron(s, x + tw + CHEV_GAP, BAND_CY - CHEV_H / 2, C(PH_LETTER_INK), false);
     pod_hit_add_id(f, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H, POD_A_NEED_BAND, n, m->needs.row[first].id);
 }

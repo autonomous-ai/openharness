@@ -19,6 +19,9 @@ enum { PET_SIDE = 260,   // the 1x square: at 2x it is 520, wide enough for ever
        ALT_SIDE = 280,   // ... but Claude's builder (WORK_ALT): its sweat drop flies off left while the hammer is out right, 273 px
                          // across, so 546 at 2x; a 560 square keeps it at exactly 2x (pixel art has no zoom between 1x and 2x)
        STATUS_CY = 636, BUBBLE_TOP = 96, TAIL = 22, GAP = 30 };
+#ifdef PH_MOCKUP
+ph_mock_t ph_mock;   // mockup #5643 only (ph.h)
+#endif
 
 // The pet, 2x, its feet on `foot`, centred on cx. An engine with no pet: its 72 px logo or the ">_" outline. Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms)
@@ -87,7 +90,7 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     ph_room_chrome(f, nav, m, a);
 
     if (st == POD_WORKING) {
-        const int cx = 380, foot = 566;
+        const int cx = 380, foot = 566 - PH_MOCK_LIFT;
         int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
         char verb[POD_VERB_BYTES + 4], line[POD_VERB_BYTES + 24], t[12];
         capitalise(verb, sizeof verb, a->verb[0] ? a->verb : "Working");
@@ -95,7 +98,8 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         snprintf(line, sizeof line, "%s" ELL " %s", verb, t);
         thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
         int w = ht_pro_width(&ph_sb_34, line);
-        ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
+        ph_text(s, (POD_W - w) / 2, STATUS_CY - PH_MOCK_LIFT, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
+        PH_MOCK_ANCHOR(POD_W / 2, STATUS_CY - PH_MOCK_LIFT);
         return;
     }
     if (st == POD_ASKING) {
@@ -105,8 +109,9 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         speech(s, PH_SPEECH, pod_model_asks(m, a), 3, NULL, 40, 640, cx, top, &h);   // POD_ASKING: never NULL
         return;
     }
-    const int cx = 360, foot = 566;
+    const int cx = 360, foot = 566 - PH_MOCK_LIFT;
     int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
+    PH_MOCK_ANCHOR(cx, foot);
     const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
     if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
     else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);

@@ -52,6 +52,30 @@ int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // PH_LETTER_INK with a 16 x 10 down chevron 8 px after it (pod_tri), the two centred on x 360 and y 22. One POD_A_NEED_BAND hit over it,
 // arg N, id the first waiting row.
 void ph_band(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *);
+// The band's chevron, a 16 x 10 box at (x, y) in `ink`, pointing down (up: mirrored, pointing up).
+void ph_chevron(ht_scene_t *, int x, int y, uint16_t ink, bool up);
+// The Needs you card's pill (ph_need.c): its rim round its fill and the label in `face`, centred; dimmed (on false) all of it
+// is mixed 40 % over the page's black. Reply's paint (green) and Clarify's (Dismiss and the menu's choices wear it too).
+typedef struct { unsigned rim, fill, ink; int edge; } ph_button_t;
+extern const ph_button_t PH_BTN_REPLY, PH_BTN_CLARIFY;
+void ph_pill(ht_scene_t *, int x, int y, int w, int h, const ph_button_t *, const ht_pro_font_t *face, const char *label, bool on);
+// Mockup #5643 (a scratch branch, never merged): pod_render's mock: scenes, built with -DPH_MOCKUP, raise the room's pet and
+// status line by lift, centre the recap's group over the glass less foot and raise its name by name_dy, clear of the asks
+// they draw; the views leave in ax, ay what the asks go under (the feet, the status line, the recap's name). Without
+// PH_MOCKUP the macros are today's layout.
+#ifdef PH_MOCKUP
+typedef struct { int lift, foot, name_dy, ax, ay; } ph_mock_t;
+extern ph_mock_t ph_mock;
+#define PH_MOCK_LIFT ph_mock.lift
+#define PH_MOCK_FOOT ph_mock.foot
+#define PH_MOCK_NAME_DY ph_mock.name_dy
+#define PH_MOCK_ANCHOR(x, y) (ph_mock.ax = (x), ph_mock.ay = (y))
+#else
+#define PH_MOCK_LIFT 0
+#define PH_MOCK_FOOT 0
+#define PH_MOCK_NAME_DY 0
+#define PH_MOCK_ANCHOR(x, y) ((void)0)
+#endif
 // Whether the agent has recap text (a non-empty line).
 bool ph_has_recap(const pod_agent_t *);
 // Text on one line, vertically centred on cy (the lowercase band), cut with an ellipsis at w px.

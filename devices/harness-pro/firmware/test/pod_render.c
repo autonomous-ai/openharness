@@ -18,6 +18,7 @@
 //   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
 //   scene (rest work ask relax listen send work_alt) in season as the Agent room draws it: the snow and the pet at 2x on black in the
 //   room's square, at the step's time. `pod_render --pet-screens` lists every such screen.
+//   mock:<before|a|b|c>:<room|working|recap>[...]: the #5643 mockup's scenes, only in a -DPH_MOCKUP build (pod_render.py's; see below).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -550,6 +551,140 @@ static void overlay(bool banner, bool toast, uint32_t now)
     if ((banner || toast) && room) ph_toast(&F, &M, bn, T0, now);
 }
 
+#ifdef PH_MOCKUP
+// ---- Mockup #5643 (a scratch branch, never merged): the leader's two asks, Status and Needs me ----------------------------------
+// mock:<before|a|b|c>:<room|working|recap>[:open][:need][:long]. The demo's "site" becomes Diego-lead (Claude): idle with no recap
+// (room), a short turn (working) or done with a recap (recap). The asks are drawn over pod_render's frame with the firmware's own
+// pieces only: the Needs you card's pill (ph_pill) in its Clarify paint, the room's thought paint, Home's Tabs | Apps paint and
+// cell, the band's chevron (ph_chevron), the Pets faces. :need adds the Needs you rows (the band), :long a long name, a two-row
+// activity and a recap past 8 rows; c:<screen>:open is the Ask pill opened.
+//   a  Two pills in the foot (the swipe-up zone, y >= POD_BOTTOM_Y 620): Dismiss's size and paint, 56 tall, ph_sb_26.
+//   b  Two small chips under what the screen ends with (the pet, the status line, the recap's name): Home's status pill
+//      geometry (46 tall, ph_sb_22, 18 px padding) in the thought bubble's paint, the room's own.
+//   c  One Ask pill in the foot (Home's Tabs | Apps pill: 46 tall, its edge and ground, ph_sb_22) with the band's chevron turned up;
+//      open: the pet stays, the bubble's place holds the two asks as the card menu's choices (#5326), the Ask pill holds
+//      its Tabs cell's fill and the chevron turns down.
+static const char *const MOCK_LABEL[2] = {"Status", "Needs me"};
+static const ph_button_t MOCK_THOUGHT = {0x6A625B, 0x2C2826, 0xEFE7DE, 2};   // ph_bubble.c's THOUGHT edge, fill and ink
+static const ph_button_t MOCK_ASK = {PH_BORDER, PH_GROUND, PH_INK, 2};         // ph_overview.c home_pill's edge and ground
+enum { MOCK_LIFT = 28,                                                    // the working room's pet and status line rise this much
+       A_Y = 640, A_H = 56, A_PAD = 36, A_GAP = 16, A_FOOT = 96,          // a: the pills' row; the recap centres above 720 - A_FOOT
+       B_H = 46, B_PAD = 18, B_GAP = 12, B_DROP_ROOM = 24, B_DROP_LINE = 30, B_DROP_NAME = 26, B_NAME_DY = 26,
+       C_Y = 640, C_H = 46, C_PAD = 26, C_CHEV_GAP = 8, C_CHEV_W = 16, C_CHEV_H = 10, C_FOOT = 80,
+       C_CHOICE_X = 40, C_CHOICE_W = 640, C_CHOICE_H = 80, C_CHOICE_STEP = 92, C_CHOICE_Y = 100,
+       STATUS_CY = 636 };                                                 // ph_agent.c's status line
+static const char MOCK_RECAP[] =
+    "Four tasks are open in this tab. #5631 merged this morning, #5625 is in review with Builder07, and the #5643 mockup is "
+    "with Builder14. Nothing waits on you.";
+static const char MOCK_RECAP_LONG[] =
+    "Six tasks are open in this tab. #5631 merged this morning after its second review. #5625 is in review with Builder07, "
+    "who asked for one more test on Windows. The #5643 mockup is with Builder14 and should reach you before lunch. #5640 and "
+    "#5641 wait on the backend deploy, which is green. Nothing waits on you right now, and the release can go tonight.";
+static char s_mock, s_mock_screen;   // the option ('n' for before, 'a', 'b', 'c'; 0 not a mock scene) and the screen ('r', 'w', 'c')
+static bool s_mock_open;
+
+static bool mock_setup(const char *screen)
+{
+    char opt[8], what[12];
+    if (sscanf(screen, "mock:%7[a-z]:%11[a-z]", opt, what) != 2) return false;
+    s_mock = !strcmp(opt, "before") ? 'n' : !strcmp(opt, "a") ? 'a' : !strcmp(opt, "b") ? 'b' : !strcmp(opt, "c") ? 'c' : 0;
+    s_mock_screen = !strcmp(what, "room") ? 'r' : !strcmp(what, "working") ? 'w' : !strcmp(what, "recap") ? 'c' : 0;
+    s_mock_open = strstr(screen, ":open") != NULL;
+    if (!s_mock || !s_mock_screen || (s_mock_open && s_mock != 'c')) return false;
+    const bool lg = strstr(screen, ":long") != NULL;
+    pod_agent_t *a = (pod_agent_t *)pod_model_find(&M, "site");
+    snprintf(a->name, sizeof a->name, "%s", lg ? "Diego-lead-marketing-site-redesign-with-a-long-name" : "Diego-lead");
+    snprintf(a->engine, sizeof a->engine, "claude");
+    if (s_mock_screen != 'r') {
+        pod_model_turn(&M, "site", "activity", lg ? "Reading the review on #5631 and the three comments left on its pull request this morning"
+                                                  : "Reading the review on #5631", 48, T0);
+        snprintf(a->verb, sizeof a->verb, "Read");
+    }
+    if (s_mock_screen == 'c') {
+        pod_model_turn(&M, "site", "done", NULL, 0, T0);
+        pod_model_recap(&M, "site", lg ? MOCK_RECAP_LONG : MOCK_RECAP, false);
+    }
+    if (!open_agent("site")) return false;
+    const pod_view_t want = s_mock_screen == 'c' ? POD_V_RECAP : POD_V_AGENT;
+    if (N.stack[N.depth - 1].view != want) pod_nav_act(&N, &M, POD_A_RECAP, 0, T0);
+    memset(&ph_mock, 0, sizeof ph_mock);
+    if (s_mock != 'n' && s_mock_screen == 'w') ph_mock.lift = MOCK_LIFT;
+    if (s_mock_screen == 'c') {
+        ph_mock.foot = s_mock == 'a' ? A_FOOT : s_mock == 'c' ? C_FOOT : 0;
+        ph_mock.name_dy = s_mock == 'b' ? B_NAME_DY : 0;
+    }
+    return true;
+}
+
+// Pills side by side from x, each its label's width plus pad on either side (equal: the widest label's); returns the row's width.
+static int mock_row(int x, int y, int h, int pad, int gap, bool equal, const ph_button_t *paint, const ht_pro_font_t *face, bool draw)
+{
+    int tw[2], wmax = 0;
+    for (int k = 0; k < 2; k++) {
+        tw[k] = ht_pro_width(face, MOCK_LABEL[k]);
+        if (tw[k] > wmax) wmax = tw[k];
+    }
+    int at = x;
+    for (int k = 0; k < 2; k++) {
+        const int w = (equal ? wmax : tw[k]) + 2 * pad;
+        if (draw) ph_pill(&S, at, y, w, h, paint, face, MOCK_LABEL[k], true);
+        at += w + (k ? 0 : gap);
+    }
+    return at - x;
+}
+
+// c's Ask pill: Tabs | Apps' paint, "Ask" and the band's chevron (up while closed); open, its inside holds the Tabs cell's fill.
+static void mock_ask(bool open)
+{
+    const int tw = ht_pro_width(&ph_sb_22, "Ask"), w = 2 * C_PAD + tw + C_CHEV_GAP + C_CHEV_W, x = (POD_W - w) / 2;
+    ph_pill(&S, x, C_Y, w, C_H, &MOCK_ASK, &ph_sb_22, "", true);
+    if (open) ht_pro_rect_aa(&S, x + 4, C_Y + 4, w - 8, C_H - 8, C_H / 2 - 4, ht_rgb(PH_TRACK));
+    ph_text(&S, x + C_PAD, C_Y + C_H / 2, tw + 2, &ph_sb_22, PH_INK, "Ask");
+    ph_chevron(&S, x + C_PAD + tw + C_CHEV_GAP, C_Y + C_H / 2 - C_CHEV_H / 2, ht_rgb(PH_INK), !open);
+}
+
+// c opened: the room's ground, name and pet in its screen's scene where the closed screen has it (and the working turn's status
+// line, as ph_room words it); the two asks where the bubble was; the Ask pill open.
+static void mock_open(uint32_t now)
+{
+    const pod_agent_t *a = pod_model_find(&M, "site");
+    ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
+    F.hit_count = 0;
+    ph_room_chrome(&F, &N, &M, a);
+    const pod_scene_t scene = s_mock_screen == 'w' ? ph_work_scene(a) : s_mock_screen == 'c' ? POD_SCENE_RELAX : POD_SCENE_REST;
+    ph_room_pet(&S, &M, a, scene, 360, 566 - ph_mock.lift, now, 0);
+    if (s_mock_screen == 'w') {
+        char t[12], line[POD_VERB_BYTES + 24];
+        pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now));
+        snprintf(line, sizeof line, "%s\xe2\x80\xa6 %s", a->verb, t);
+        const int w = ht_pro_width(&ph_sb_34, line);
+        ph_text(&S, (POD_W - w) / 2, STATUS_CY - ph_mock.lift, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
+    }
+    const int y0 = C_CHOICE_Y + (ph_band_count(&N, &M, NULL) > 0 ? PH_NAME_CY_BAND - PH_NAME_CY : 0);
+    for (int k = 0; k < 2; k++)
+        ph_pill(&S, C_CHOICE_X, y0 + k * C_CHOICE_STEP, C_CHOICE_W, C_CHOICE_H, &PH_BTN_CLARIFY, &ph_sb_26, MOCK_LABEL[k], true);
+    ph_band(&F, &N, &M);
+    mock_ask(true);
+}
+
+// The option's asks over the frame pod_render drew.
+static void mock_draw(uint32_t now)
+{
+    if (s_mock == 'a') {
+        const int w = mock_row(0, 0, A_H, A_PAD, A_GAP, true, &PH_BTN_CLARIFY, &ph_sb_26, false);
+        mock_row((POD_W - w) / 2, A_Y, A_H, A_PAD, A_GAP, true, &PH_BTN_CLARIFY, &ph_sb_26, true);
+    } else if (s_mock == 'b') {
+        const int w = mock_row(0, 0, B_H, B_PAD, B_GAP, false, &MOCK_THOUGHT, &ph_sb_22, false);
+        if (s_mock_screen == 'c') mock_row(ph_mock.ax, ph_mock.ay + B_DROP_NAME, B_H, B_PAD, B_GAP, false, &MOCK_THOUGHT, &ph_sb_22, true);
+        else mock_row((POD_W - w) / 2, ph_mock.ay + (s_mock_screen == 'w' ? B_DROP_LINE : B_DROP_ROOM), B_H, B_PAD, B_GAP, false,
+                      &MOCK_THOUGHT, &ph_sb_22, true);
+    } else if (s_mock == 'c') {
+        if (s_mock_open) mock_open(now);
+        else mock_ask(false);
+    }
+}
+#endif
+
 
 static bool write_ppm(const char *path, const uint16_t *px)
 {
@@ -697,6 +832,10 @@ int main(int argc, char **argv)
         notice_text = !strcmp(screen + 7, "updated")  ? "Updated to 0.1.3"
                       : !strcmp(screen + 7, "queued") ? "Queued for firmware-pro."   // the daemon's toast (#5364)
                                                       : "Update failed \xc2\xb7 trying again later";
+#ifdef PH_MOCKUP
+    } else if (!strncmp(screen, "mock:", 5)) {
+        if (!mock_setup(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+#endif
     } else {
         fprintf(stderr, "unknown screen: %s\n", screen);
         return 2;
@@ -714,6 +853,9 @@ int main(int argc, char **argv)
         pod_render(&F, &N, &M, now);
     }
     overlay(banner, toast, now);   // the glue draws it after pod_render, and only while the entry is unread (pod_glue.c)
+#ifdef PH_MOCKUP
+    if (s_mock) mock_draw(now);
+#endif
     if (notice) {   // the glue's pill (pod_glue.c pod_ui_render), repeated here: this tool does not link the glue
         const char *text = notice_text;
         const ht_pro_font_t *font = &ht_pro_24;

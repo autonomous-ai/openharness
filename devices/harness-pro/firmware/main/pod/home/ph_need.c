@@ -17,8 +17,7 @@ enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO 
        // A menu's letter: two lines, the quota line's most at the Pro's width (y 100..248, its cover to 266); its three
        // choices under it at the letter's width; its line (no answer) between them and Send.
        MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569 };
-typedef struct { unsigned rim, fill, ink; int edge; } button_t;
-static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
+const ph_button_t PH_BTN_REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, PH_BTN_CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 {
@@ -38,8 +37,8 @@ static void centre(ht_scene_t *s, int cx, int cy, const ht_pro_font_t *f, unsign
 }
 
 // A pill at x, y: its rim round its fill and the label in `face`; dimmed it is all mixed 40 % over the page's black.
-static void pill(ht_scene_t *s, int x, int y, int w, int h, const button_t *b, const ht_pro_font_t *face,
-                 const char *label, bool on)
+void ph_pill(ht_scene_t *s, int x, int y, int w, int h, const ph_button_t *b, const ht_pro_font_t *face,
+             const char *label, bool on)
 {
     const unsigned pct = on ? 100 : DIM_PCT;
     ht_pro_rect_aa(s, x, y, w, h, h / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
@@ -48,10 +47,10 @@ static void pill(ht_scene_t *s, int x, int y, int w, int h, const button_t *b, c
     centre(s, x + w / 2, y + h / 2, face, ph_mix(b->ink, PH_AGENT_BG, pct), label);
 }
 // A button at x: a pill that, dimmed, takes no tap.
-static void button(pod_out_frame_t *f, int x, const button_t *b, const char *label, bool on, pod_action_t action,
+static void button(pod_out_frame_t *f, int x, const ph_button_t *b, const char *label, bool on, pod_action_t action,
                    const ht_needs_t *n)
 {
-    pill(f->scene, x, BTN_Y, BTN_W, BTN_H, b, &ph_sb_32, label, on);
+    ph_pill(f->scene, x, BTN_Y, BTN_W, BTN_H, b, &ph_sb_32, label, on);
     if (on) pod_hit_add_id(f, x, BTN_Y, BTN_W, BTN_H, action, n->index, n->row[n->index].id);
 }
 
@@ -67,11 +66,11 @@ static void menu(pod_out_frame_t *f, const pod_model_t *m, const ht_need_t *row)
         char label[HT_NEED_LABEL + 4];
         ph_fit(label, sizeof label, row->opt[i].label, &ph_sb_26, LINE_W);
         const int y = CHOICE_Y + i * CHOICE_STEP;
-        pill(f->scene, LETTER_X, y, LETTER_W, CHOICE_H, row->pick == i + 1 ? &REPLY : &CLARIFY, &ph_sb_26, label, on);
+        ph_pill(f->scene, LETTER_X, y, LETTER_W, CHOICE_H, row->pick == i + 1 ? &PH_BTN_REPLY : &PH_BTN_CLARIFY, &ph_sb_26, label, on);
         if (on) pod_hit_add_id(f, LETTER_X, y, LETTER_W, CHOICE_H, POD_A_NEED_PICK, i, row->id);
     }
     const bool sending = n->sending_kind == HT_NEED_PICK && !strcmp(n->sending, row->id);
-    button(f, BTN_ALONE, &REPLY, sending ? "Sending" : "Send", on && row->pick, POD_A_NEED_SEND, n);
+    button(f, BTN_ALONE, &PH_BTN_REPLY, sending ? "Sending" : "Send", on && row->pick, POD_A_NEED_SEND, n);
 }
 
 // The page's text and its lines: the whole text once its slot holds it (laid out the first time it is drawn: its
@@ -118,10 +117,10 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         return;
     }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-    if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+    if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &PH_BTN_REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
     if (clarify) {
         const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
-        button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
+        button(f, BTN_RIGHT, &PH_BTN_CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
     }
     if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
         char where[sizeof row->where + 16], label[sizeof where + 4];
@@ -144,7 +143,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
     // Dismiss (#5603): the word, not a ✕, which read as "notifications off"; it sets the card aside, as Clarify's pill.
-    pill(s, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, &CLARIFY, &ph_sb_26, "Dismiss", true);
+    ph_pill(s, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, &PH_BTN_CLARIFY, &ph_sb_26, "Dismiss", true);
     if (row) {
         char name[64];
         const char *who, *engine;

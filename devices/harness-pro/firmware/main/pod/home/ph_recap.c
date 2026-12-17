@@ -160,7 +160,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     // a group of 8 rows (564 px) reaches that high, and it still ends at 662, 58 px above the bottom.
     const int bh = 2 * PAD_Y + vis * PITCH, gh = bh + ROW_GAP + ROW_H,
               top_min = ph_band_count(nav, m, NULL) > 0 ? PH_HEAD_END_BAND + HEAD_GAP : MARGIN_MIN;
-    int by = (720 - gh) / 2;
+    int by = (720 - PH_MOCK_FOOT - gh) / 2;
     if (by < top_min) by = top_min;
     const int bb = by + bh, row_top = bb + ROW_GAP, wtop = by + PAD_Y, wbot = wtop + vis * PITCH;
     const bool scrolls = rows > ROWS_VIS;
@@ -213,5 +213,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
             name[n] = 0;
         }
     }
-    ph_text(s, NAME_X, pet_y + PET_SIDE / 2, max_w + 2, &ph_sb_34, PH_ROOM_INK, name);   // the name centred on the pet
+    const int name_cy = pet_y + PET_SIDE / 2 - PH_MOCK_NAME_DY;
+    ph_text(s, NAME_X, name_cy, max_w + 2, &ph_sb_34, PH_ROOM_INK, name);   // the name centred on the pet
+    PH_MOCK_ANCHOR(NAME_X, name_cy);
 }
