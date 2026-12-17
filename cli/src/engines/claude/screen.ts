@@ -120,6 +120,11 @@ function takeover(capture: string): PaneTakeover | null {
   // Auto mode's safety check out of reach mid-turn, as through a gateway that does not pass it (2.1.351, #5622): it held
   // every message as a hidden prompt.
   if (anyTwo(AUTO_MODE_LINES)) return 'auto_mode'
+  // Three no capture reached, read from source (2.1.351, #5622): managed settings to approve at the launch, a resume that
+  // re-reads a long idle conversation at a cost to the usage limit, and a model that now runs on usage credits.
+  if (anyTwo(ORG_SETTINGS_LINES)) return 'org_settings'
+  if (anyTwo(RESUME_LINES)) return 'resume'
+  if (anyTwo(CREDITS_LINES)) return 'credits'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -170,6 +175,26 @@ const AUTO_MODE_LINES = [
   /^\s*Auto mode can['’]t check actions in this session\b/,
   /^\s*enter to stay in auto mode\b/,
   /^\s*You can stay in auto mode and approve each action\b/,
+]
+/** Managed settings that changed since the person last approved them: from source, 2.1.351, 88099536-88099653. */
+const ORG_SETTINGS_LINES = [
+  /^\s*Managed settings require approval\b/,
+  row('Yes, I trust these settings'),
+  /^\s*Approving applies:/,
+]
+/** Resuming a conversation idle past its prompt cache, with what re-reading it costs: from source, 2.1.351,
+ *  88100719-88100803. */
+const RESUME_LINES = [
+  /^\s*Continue this conversation\?/,
+  /^\s*This conversation has been inactive for\b/,
+  row('Compact, then continue'),
+]
+/** A model that now runs on usage credits, offered to switch: from source, 2.1.351, 87901923-87902019. The trial-ended
+ *  menu's `Add funds to continue with usage credits` is no row of it: that menu is a question. */
+const CREDITS_LINES = [
+  /^\s*\S.* now runs on usage credits\. Switch models\?/,
+  row('Continue with usage credits'),
+  row('Stay on \\S.*'),
 ]
 /** A CLAUDE.md importing files outside the folder. */
 const IMPORTS_LINES = [
