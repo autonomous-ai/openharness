@@ -75,14 +75,14 @@ describe('dialogCandidates', () => {
     expect(candidates(npmCodex, [300])).toEqual([])
     // Claude Code started inside a Codex turn on the same terminal: one candidate, the outer engine, and none once
     // either is listed.
-    const nested = [...PANE, mac(600, 12, '/opt/homebrew/bin/codex', 'codex'), mac(601, 600, '/bin/bash', 'bash -lc claude'),
+    const nested = [...PANE, mac(600, 12, '/opt/homebrew/bin/codex', 'codex'), mac(601, 600, '/bin/bash', '/bin/bash'),
       mac(602, 601, CLAUDE_NATIVE)]
     expect(candidates(nested)).toEqual([{ pid: 600, generation: nested[3].generation, engine: 'codex', group: [600, 602] }])
     expect(candidates(nested, [600])).toEqual([])
     expect(candidates(nested, [602])).toEqual([])
     // Codex's daemon runs the turn of a TUI its hooks list: an engine its turn started is under a listed process.
     const served = [...PANE, mac(700, 12, '/opt/homebrew/bin/codex', 'codex app-server --managed-daemon'),
-      mac(701, 700, '/bin/zsh', 'zsh -c claude'), mac(702, 701, CLAUDE_NATIVE)]
+      mac(701, 700, '/bin/zsh', '/bin/zsh'), mac(702, 701, CLAUDE_NATIVE)]
     expect(candidates(served)).toEqual([{ pid: 702, generation: served[5].generation, engine: 'claude', group: [702] }])
     expect(candidates(served, [700])).toEqual([])
   })
