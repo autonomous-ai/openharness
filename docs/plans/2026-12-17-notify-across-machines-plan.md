@@ -578,7 +578,8 @@ export function parseNoticeClose(payload: Record<string, unknown>, sender: strin
 **Interfaces:**
 ```ts
 export const REMOTE_CARDS_MAX = 40       // for each sending machine
-export const REMOTE_POST_MS = 1_000      // one post a second for each sending machine, restored posts aside
+export const REMOTE_POST_BURST = 5      // a burst of 5 posts for each sending machine (leader, 2026-12-18)
+export const REMOTE_POST_MS = 1_000      // refilled one a second, restored posts aside
 export const REMOTE_LOSS_MS = 60_000
 export const REMOTE_ROW_ID = /^r[0-9a-f]{8}$/
 export interface RemoteCard {
