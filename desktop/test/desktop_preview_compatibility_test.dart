@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
-import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/session_content_search.dart';
 import 'package:harness/state/swarm_navigation.dart';

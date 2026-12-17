@@ -292,9 +292,9 @@ void main() {
       }
       final full = app.activeSwarmId;
       final before = List.of(app.panes);
-      await app.openAgentFromDial('m1', 'a${deskMaxPanes}');
+      await app.openAgentFromDial('m1', 'a$deskMaxPanes');
       expect(app.activeSwarmId, isNot(full));
-      expect(_desk(app), ['a${deskMaxPanes}']);
+      expect(_desk(app), ['a$deskMaxPanes']);
       expect(app.swarms.firstWhere((s) => s.id == full).panes, before);
       expect(app.lastError, isNull);
       app.dispose();
