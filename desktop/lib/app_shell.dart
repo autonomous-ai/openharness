@@ -16,11 +16,13 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'core/crash_log.dart';
 import 'core/desktop_window.dart';
+import 'core/session_lock.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
 import 'core/test_run.dart';
 import 'core/watch_rescan.dart';
 import 'devices/device_app_launcher.dart';
+import 'devices/devices_lock.dart';
 import 'settings/settings_screen.dart';
 import 'settings/settings_section.dart';
 import 'screens/login_screen.dart';
@@ -149,11 +151,16 @@ class HarnessApp extends StatelessWidget {
     this.frame,
     this.deferFirstScreen,
     this.otherCopies,
+    this.sessionLock,
+    this.devicesLock,
   });
 
   /// This Mac's other copies of the app (#5407): while a Harness from before
   /// Tim is open, the window says so and steps back (LegacyAppGate).
   final OtherCopies? otherCopies;
+
+  final SessionLock? sessionLock;
+  final DevicesLockPoster? devicesLock;
 
   /// Whether the first frame draws only the window colour, leaving the app
   /// state and the screen to the next frame (task #3563). Null: on, except in

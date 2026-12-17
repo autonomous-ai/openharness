@@ -187,4 +187,37 @@ void main() {
     }
     expect(runner('CMakeLists.txt'), contains('"windowscodecs.lib"'));
   });
+
+  // #5553: the window tells the devices each lock and unlock
+  // (lib/devices/devices_lock.dart), from the session's own notifications.
+  test(
+    'the session lock tells Dart each lock and unlock, and the state now',
+    () {
+      final cmake = runner('CMakeLists.txt');
+      expect(cmake, contains('"session_lock.cpp"'));
+      expect(cmake, contains('"wtsapi32.lib"'));
+      final lock = runner('session_lock.cpp');
+      for (final text in [
+        '"harness/session_lock"',
+        '"state"',
+        '"locked"',
+        '"unlocked"',
+        'WTSRegisterSessionNotification(',
+        'NOTIFY_FOR_THIS_SESSION',
+        'WTSUnRegisterSessionNotification(',
+        'WM_WTSSESSION_CHANGE',
+        'WTS_SESSION_LOCK',
+        'WTS_SESSION_UNLOCK',
+        'WTSQuerySessionInformationW(',
+        'WTSSessionInfoEx',
+        'WTS_SESSIONSTATE_LOCK',
+        'WTSFreeMemory(',
+      ]) {
+        expect(lock, contains(text), reason: text);
+      }
+      final window = runner('flutter_window.cpp');
+      expect(window, contains('std::make_unique<HarnessSessionLock>('));
+      expect(window, contains('session_lock->HandleMessage(message, wparam)'));
+    },
+  );
 }

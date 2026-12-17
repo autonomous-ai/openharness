@@ -68,6 +68,7 @@ class TrustedPipe {
     Map<String, String> headers = const {},
     List<int> body = const [],
     Duration? timeout,
+    bool proveFirst = true,
   }) => _attempt(timeout ?? this.timeout, (record, pipe) async {
     final reader = _HttpReader(pipe.input);
     try {

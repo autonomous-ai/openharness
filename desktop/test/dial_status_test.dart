@@ -150,4 +150,36 @@ void main() {
     state.apply(DialStatus.none);
     expect(state.devices, isEmpty);
   });
+
+  test(
+    'notify says the devices listen for the lock, and only a mode counts',
+    () {
+      expect(DialStatus.fromJson({'attached': false}).listening, isFalse);
+      expect(
+        DialStatus.fromJson({'attached': false, 'notify': 'you'}).listening,
+        isTrue,
+      );
+      expect(
+        DialStatus.fromJson({'attached': true, 'notify': 'full'}).listening,
+        isTrue,
+      );
+      expect(
+        DialStatus.fromJson({'attached': false, 'notify': true}).listening,
+        isFalse,
+      );
+    },
+  );
+
+  test('a lost connection forgets that the devices listened', () {
+    // The devices process that answers the next connection may be a new one,
+    // which has heard nothing of the lock: its listener opening must read as
+    // new, with or without a dial on the cable.
+    final state = DialState()
+      ..apply(DialStatus.fromJson({'attached': false, 'notify': 'you'}));
+    var heard = 0;
+    state.addListener(() => heard++);
+    state.disconnect();
+    expect(state.status.listening, isFalse);
+    expect(heard, 1);
+  });
 }
