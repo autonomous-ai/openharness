@@ -165,9 +165,9 @@ function makeHost(over: Partial<CableHost> = {}) {
     activeSwarm: () => 't1',
     describe: (id) => { const a = AGENTS.find((x) => x.id === id); return a ? { name: a.name, engine: a.engine ?? '', machine: a.machine ?? '' } : undefined },
     sendTurn: vi.fn(),
-    stopTurn: vi.fn(),
+    stopTurn: vi.fn(() => true),
     scrolled: vi.fn(),
-    answer: vi.fn(),
+    answer: vi.fn(() => true),
     focus: vi.fn(),
     openAgent: vi.fn(),
     forkAgent: async (id) => ({ ok: true as const, agentId: `${id}-fork` }),
@@ -15005,6 +15005,32 @@ describe('what the dial cannot do for an agent', () => {
       await vi.waitFor(() => expect(lines).toContain('cable: turn.send → failed · Error'))
       port.say({ t: 'turn.send', agentId: 'a2', text: 'again' })
       await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(2))
+    } finally { await session.stop() }
+  })
+
+  // #5598: the router refused them (B's agent, with the fleet failing), and the dial was told nothing: words, a Stop or
+  // an answer read as sent. A Harness agent's refusal is its router's, so the toast says its agent did not answer.
+  it('a refused turn.send, turn.stop or answer is told as a toast naming its agent; one taken is not', async () => {
+    const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'office-imac', reason: 'unreachable' }))
+    const stopTurn = vi.fn(() => false)
+    const answer = vi.fn(() => false)
+    const { session, port } = await greeted(caps({ sendTurn, stopTurn, answer }))
+    try {
+      await session.question('a2', 'q1', [{ key: 'k', q: 'Ship?', options: ['yes', 'no'] }])
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(3))
+      expect(toasts(port)).toEqual(Array(3).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+      sendTurn.mockReturnValue({ ok: true }); stopTurn.mockReturnValue(true); answer.mockReturnValue(true)
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
+      await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2))
+      await settle()
+      expect(toasts(port)).toHaveLength(3)
     } finally { await session.stop() }
   })
 
