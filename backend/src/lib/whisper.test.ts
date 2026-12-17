@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWhisper, voicedPieces, WHISPER_TARGET, whisperFallback } from './whisper.js'
+import { createWhisper, voicedAudio, WHISPER_TARGET, whisperFallback } from './whisper.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -134,65 +134,11 @@ describe('the Whisper client', () => {
     expect(piece.pcm).toEqual(clip.subarray(clip.length - 2 * 24_000 * 2))
   })
 
-  it('sends speech of 30 s or less in one call', async () => {
-    const clip = spoken(30)
+  it('sends a whole minute of unbroken speech in one call, uncut', async () => {
+    const clip = spoken(60)
     expect((await whisper()(clip, 'en')).transcript).toBe('piece 0')
     expect(calls).toHaveLength(1)
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip))
-  })
-
-  it('cuts longer unbroken speech at the quietest 20 ms frame in the last 5 s of its first 30 s', async () => {
-    const clip = spoken(40)
-    // A quiet frame at 27 s, its samples all 1: the quietest in [25 s, 30 s]. A silent one at 20 s is quieter, but
-    // before the window, so it is not a cut.
-    for (let i = 27 * 16_000; i < 27 * 16_000 + 320; i++) pcmOf(clip).writeInt16LE(1, i * 2)
-    pcmOf(clip).fill(0, 20 * 32_000, 20 * 32_000 + 640)
-    await whisper()(clip, 'en')
-    expect(calls).toHaveLength(2)
-    const [first, second] = calls.map((call) => readWav(call.body.input_audio.data).pcm)
-    expect(first!.length).toBe(27 * 32_000)
-    expect(Buffer.concat([first!, second!])).toEqual(pcmOf(clip))
-    expect(calls.map((call) => call.body.language)).toEqual(['en', 'en'])
-  })
-
-  it('cuts on a 20 ms grid of whole samples at another rate, as the daemon does: 220 at 11,025 Hz', async () => {
-    const clip = spoken(40, 11_025)
-    // A silent frame at sample 297,000 (26.94 s), on the 220-sample grid and not on a 221-sample one.
-    clip.subarray(44).fill(0, 297_000 * 2, (297_000 + 220) * 2)
-    await whisper()(clip, 'en')
-    expect(sentSamples()).toEqual([297_000, 441_000 - 297_000])
-  })
-
-  it('cuts at the latest of equally quiet frames, and leaves the last piece 1 s at least: 60 s in three', async () => {
-    // The breaths' frames tie: the latest in [25 s, 30 s) wins, at 29.58 s. The second piece's search ends 1 s before
-    // the clip does, at 59 s, so its cut is at the breath before, at 58.58 s.
-    const even = wavFile({ seconds: 60 })
-    level(pcmOf(even), 0, 60, 1_000)
-    breathe(pcmOf(even), 60)
-    await whisper()(even, 'en')
-    expect(sentSamples()).toEqual([473_280, 464_000, 22_720])
-  })
-
-  it('a clip just over 30 s keeps 1 s at least in its last piece', async () => {
-    const even = wavFile({ seconds: 30.05 })
-    level(pcmOf(even), 0, 30.05, 1_000)
-    breathe(pcmOf(even), 30.05)
-    await whisper()(even, 'en')
-    // The search ends at 29.05 s, so the latest breath frame before it is at 28.58 s.
-    expect(sentSamples()).toEqual([457_280, 23_520])
-  })
-
-  it('a clip whose quietest frames are past 29.5 s is cut 1 s before its speech ends at least', async () => {
-    const clip = spoken(30.5)
-    pcmOf(clip).fill(0, Math.round(29.9 * 32_000))
-    await whisper()(clip, 'en')
-    expect(calls).toHaveLength(2)
-    expect(readWav(calls[1]!.body.input_audio.data).pcm.length / 2).toBeGreaterThanOrEqual(16_000)
-  })
-
-  it('cuts speech just over 30 s into two', async () => {
-    await whisper()(spoken(30.02), 'en')
-    expect(calls).toHaveLength(2)
   })
 
   it('sends no silence before the speech or after it but 200 ms', async () => {
@@ -230,13 +176,24 @@ describe('the Whisper client', () => {
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(0.84 * 32_000, 11.24 * 32_000))
   })
 
-  it('a pause is never sent: the speech either side goes up joined, in one call', async () => {
-    const clip = made(13, [5, 8, 0])
+  it('a pause of 0.8 s or more is never sent: the speech around each goes up joined in order, in one call', async () => {
+    const clip = made(20, [5, 8, 0], [12, 16, 0])
     await whisper()(clip, 'vi')
-    const joined = Buffer.concat([pcmOf(clip).subarray(0, 5.2 * 32_000), pcmOf(clip).subarray(7.8 * 32_000)])
-    expect(sentSamples()).toEqual([10.4 * 16_000])
+    const at = (from: number, to = 20) => pcmOf(clip).subarray(from * 32_000, to * 32_000)
+    const joined = Buffer.concat([at(0, 5.2), at(7.8, 12.2), at(15.8)])
+    expect(sentSamples()).toEqual([13.8 * 16_000])
     expect(readWav(calls[0]!.body.input_audio.data).pcm).toEqual(joined)
-    expect(voicedPieces(pcmOf(clip), 16_000)).toEqual([joined])
+    expect(voicedAudio(pcmOf(clip), 16_000)).toEqual(joined)
+  })
+
+  it('a pause just under 0.8 s is kept, as the quiet between words is; one of 0.8 s is not', () => {
+    const kept = spoken(13)
+    level(pcmOf(kept), 5, 5.78, 0)
+    expect(voicedAudio(pcmOf(kept), 16_000)).toEqual(pcmOf(kept))
+    const dropped = spoken(13)
+    level(pcmOf(dropped), 5, 5.8, 0)
+    expect(voicedAudio(pcmOf(dropped), 16_000))
+      .toEqual(Buffer.concat([pcmOf(dropped).subarray(0, 5.2 * 32_000), pcmOf(dropped).subarray(5.6 * 32_000)]))
   })
 
   it('room noise in a pause is not sent', async () => {
@@ -246,49 +203,24 @@ describe('the Whisper client', () => {
       .toEqual(Buffer.concat([pcmOf(clip).subarray(0, 5.2 * 32_000), pcmOf(clip).subarray(7.8 * 32_000)]))
   })
 
-  it('speech spans over 30 s together go up in two pieces, in order', async () => {
-    // Speech to 20 s, a pause to 23 s, speech to 40 s: spans of 20.2 s and 17.2 s.
-    const clip = spoken(40)
-    level(pcmOf(clip), 20, 23, 0)
-    const result = await whisper()(clip, 'vi')
-    expect(sentSamples()).toEqual([20.2 * 16_000, 17.2 * 16_000])
-    expect(readWav(calls[1]!.body.input_audio.data).pcm).toEqual(pcmOf(clip).subarray(22.8 * 32_000))
-    expect(result).toStrictEqual({ transcript: 'piece 0 piece 1', outcome: 'text', ms: expect.any(Number) })
-  })
-
   it('a clip with no speech is empty QUIET, with no call: silence, noise, or room with a tap at each end', async () => {
     const tapped = made(10, [0, 10, 450], [0, 0.04, 32_767], [9.96, 10, 32_767])
     for (const clip of [made(40, [0, 40, 0]), made(40, [0, 40, 150]), tapped]) {
       expect(await whisper()(clip, 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: 0, status: 'QUIET' })
+      expect(voicedAudio(pcmOf(clip), 16_000)).toBeNull()
     }
     expect(stubFetch).not.toHaveBeenCalled()
   })
 
-  it('sends the pieces at once and joins their words in order, blanks dropped, even when a later piece answers first', async () => {
-    const answers: Array<(response: Response) => void> = []
-    answer = () => new Promise((resolve) => { answers.push(resolve) })
-    const pending = whisper()(spoken(70), 'vi')
-    await vi.waitFor(() => expect(answers).toHaveLength(3))
-    answers[2]!(json({ text: ' ba. ' }))
-    answers[1]!(json({ text: '  ' }))
-    answers[0]!(json({ text: 'một, hai' }))
-    expect(await pending).toStrictEqual({ transcript: 'một, hai ba.', outcome: 'text', ms: expect.any(Number) })
-  })
-
-  it('no words in any piece is empty', async () => {
+  it('an answer with no words is empty, with no status', async () => {
     answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
     expect(await whisper()(spoken(40), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
   })
 
-  it('a piece answered with another HTTP status fails the clip with that status, and aborts the others', async () => {
-    const signals: AbortSignal[] = []
-    answer = async (index, signal) => {
-      signals.push(signal)
-      return index === 0 ? json({ error: { message: `Insufficient credits for ${KEY}` } }, 402) : hang(index, signal)
-    }
+  it('an answer with another HTTP status is failed with that status, and none of its words', async () => {
+    answer = async () => json({ error: { message: `Insufficient credits for ${KEY}` } }, 402)
     const result = await whisper()(spoken(40), 'vi')
     expect(result).toStrictEqual({ transcript: '', outcome: 'failed', ms: expect.any(Number), status: '402' })
-    expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
     expect(JSON.stringify(result)).not.toContain(KEY)
   })
 
@@ -306,19 +238,19 @@ describe('the Whisper client', () => {
     }
   })
 
-  it('one deadline for the whole clip, growing with it: past it is timeout, and every call is aborted', async () => {
+  it('the deadline grows with the whole clip: past it is timeout, and the call is aborted', async () => {
     vi.useFakeTimers()
     const signals: AbortSignal[] = []
     answer = (index, signal) => { signals.push(signal); return hang(index, signal) }
     let result: unknown
-    // 1 s plus 100 ms for each of 40 s: 5 s, though each piece alone is at most 30 s.
+    // 1 s plus 100 ms for each of 40 s: 5 s.
     void whisper(1_000, 100)(spoken(40), 'vi').then((r) => { result = r })
     await vi.advanceTimersByTimeAsync(4_999)
     expect(result).toBeUndefined()
-    expect(signals.map((signal) => signal.aborted)).toEqual([false, false])
+    expect(signals.map((signal) => signal.aborted)).toEqual([false])
     await vi.advanceTimersByTimeAsync(1)
     expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
-    expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+    expect(signals.map((signal) => signal.aborted)).toEqual([true])
   })
 
   it('a clip that is not 16-bit mono PCM, or has no whole sample, is failed AUDIO with no call', async () => {
