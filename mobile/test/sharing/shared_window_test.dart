@@ -108,9 +108,8 @@ void main() {
       shared.sendBinary(keys).then((ok) => typed = ok);
       async.flushMicrotasks();
       expect((sent, typed), (true, true));
-      expect(m1.frames, [
-        ('terminal_open', {'agentId': 'x', 'takeover': false}),
-      ]);
+      expect(m1.frames.single.$1, 'terminal_open');
+      expect(m1.frames.single.$2, {'agentId': 'x', 'takeover': false});
       expect(m1.bytes, [keys]);
 
       unawaited(
@@ -118,9 +117,8 @@ void main() {
       );
       unawaited(m1.onBinary(keys));
       async.flushMicrotasks();
-      expect(frames, [
-        ('terminal_ready', {'requestId': 't', 'streamId': 's'}),
-      ]);
+      expect(frames.single.$1, 'terminal_ready');
+      expect(frames.single.$2, {'requestId': 't', 'streamId': 's'});
       expect(output, [keys]);
     });
   });

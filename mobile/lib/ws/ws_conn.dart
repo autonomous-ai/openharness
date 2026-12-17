@@ -124,6 +124,13 @@ class WsConn {
   /// every dial, with the credential; null: nothing is said, as an older app.
   final Future<ClientBuild> Function()? clientBuild;
 
+  /// A connection of its own for one purpose, beside the app's own to the same machine: another
+  /// account's harness carried by this machine (`sharing/shared_window.dart`). The relay sends it only
+  /// what is addressed to it (`relayIsolation`), as a daemon's background relay, so it hears none of
+  /// the machine's broadcasts twice; and refuses an offline machine at once (`offline: 'refuse'`), so
+  /// the window can try another of the account's computers rather than wait on this one.
+  final bool isolated;
+
   Future<Map<String, dynamic>> Function(
     String type,
     Map<String, dynamic> payload,
@@ -270,6 +277,7 @@ class WsConn {
     this.relayCodecs,
     this.transportPlugins,
     this.clientBuild,
+    this.isolated = false,
   });
 
   /// [clientBuild], bounded and never failing: a dial does not wait on its own bookkeeping.
@@ -473,7 +481,10 @@ class WsConn {
       appLog.debug('ws', '→ machine_select $machineId');
       final selected = await _enqueueFrame({
         'type': 'machine_select',
-        'payload': {'machineId': machineId},
+        'payload': {
+          'machineId': machineId,
+          if (isolated) ...{'relayIsolation': true, 'offline': 'refuse'},
+        },
       });
       // ⚠️ **The hello goes right behind the select, not on its ack (owner, 2026-10-01).** The
       // relay takes a socket's frames strictly in order (`backend/src/lib/orderedInbox.ts`), so it
@@ -1026,6 +1037,8 @@ class WsConn {
     'terminal_sync',
     'dial_scroll',
     'dial_focus',
+    // Which share of another account's, on whose machine: never written to this phone's log.
+    'shared_window_open',
     'ping',
     'pong',
     // Every agent's live chat, pushed to every client selecting the machine

@@ -9,6 +9,7 @@ import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/viewer/e2ee_relay_codec.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
+import '../e2ee/machine_session.dart' show machineId;
 import 'fake_relay.dart';
 import 'memory_web_socket.dart';
 
@@ -82,7 +83,7 @@ void main() {
         wsBaseUrl: relay.url,
         connectChannel: relay.connect,
         autonomousEnv: 'test',
-        machineId: 'm',
+        machineId: machineId,
         accessTokenProvider: (_, _) async => 'token',
         onAuthFailure: (_) {},
         onEvent: (_) {},
