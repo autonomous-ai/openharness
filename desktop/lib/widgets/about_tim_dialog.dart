@@ -9,7 +9,6 @@ import '../core/app_version.dart';
 import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_dialog.dart';
-import '../shared/widgets/app_icon_button.dart';
 import '../shortcuts/app_shortcuts.dart';
 
 /// Opens the About box with the running version.
@@ -68,75 +67,92 @@ class AboutTimBox extends StatelessWidget {
     final body = _mono(text);
     // One blank line between groups, as on Vim's screen.
     const blank = SizedBox(height: 20);
-    return Center(
-      child: SingleChildScrollView(
-        child: Container(
-          key: const ValueKey('about-tim'),
-          width: 560,
-          constraints: const BoxConstraints(minHeight: 460),
-          decoration: BoxDecoration(
-            color: ground,
-            borderRadius: BorderRadius.circular(grid.AppCard.radius),
-          ),
-          // Centred both ways, each line on its own, as Vim centres its screen.
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 32,
-                  vertical: 28,
+    // The box is dark in both themes, so what the theme draws in it (its ×,
+    // hovered and pressed, and the ×'s tooltip) takes the dark theme's.
+    return Theme(
+      data: grid.buildAppTheme(
+        brightness: Brightness.dark,
+        highContrast: MediaQuery.highContrastOf(context),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          child: Container(
+            key: const ValueKey('about-tim'),
+            width: 560,
+            constraints: const BoxConstraints(minHeight: 460),
+            decoration: BoxDecoration(
+              color: ground,
+              borderRadius: BorderRadius.circular(grid.AppCard.radius),
+            ),
+            // Centred both ways, each line on its own, as Vim centres its screen.
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 32,
+                    vertical: 28,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Already rounded with transparent corners: no clip.
+                      Image.asset(
+                        'assets/app_icon.png',
+                        width: 72,
+                        height: 72,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'TIM - Tmux IMproved',
+                        style: _mono(title, weight: FontWeight.bold),
+                      ),
+                      blank,
+                      Text('version $version', style: body),
+                      Text('by autonomous.ai', style: body),
+                      Text(
+                        'Tim runs your coding agents side by side',
+                        style: body,
+                      ),
+                      blank,
+                      Text(
+                        'Your agents, your computer, your logins.',
+                        style: body,
+                      ),
+                      blank,
+                      _rows(table, body),
+                      blank,
+                      Text(
+                        '© 2026 autonomous.ai. All rights reserved.',
+                        style: _mono(copyright, size: 11),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Already rounded with transparent corners: no clip.
-                    Image.asset(
-                      'assets/app_icon.png',
-                      width: 72,
-                      height: 72,
-                      filterQuality: FilterQuality.medium,
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  // A dialog's close (`DesktopDialogHeader`), here in the dark
+                  // theme around it.
+                  child: IconButton(
+                    key: const ValueKey('about-tim-close'),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(AppIcons.close, size: 16),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'TIM - Tmux IMproved',
-                      style: _mono(title, weight: FontWeight.bold),
+                    padding: const EdgeInsets.all(8),
+                    visualDensity: VisualDensity.standard,
+                    style: const ButtonStyle(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    blank,
-                    Text('version $version', style: body),
-                    Text('by autonomous.ai', style: body),
-                    Text(
-                      'Tim runs your coding agents side by side',
-                      style: body,
-                    ),
-                    blank,
-                    Text(
-                      'Your agents, your computer, your logins.',
-                      style: body,
-                    ),
-                    blank,
-                    _rows(table, body),
-                    blank,
-                    Text(
-                      '© 2026 autonomous.ai. All rights reserved.',
-                      style: _mono(copyright, size: 11),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: AppIconButton(
-                  key: const ValueKey('about-tim-close'),
-                  icon: AppIcons.close,
-                  size: AppIcons.controlSize,
-                  color: text,
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
