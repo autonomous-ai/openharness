@@ -7,11 +7,13 @@
  * - a permission ask the person reviews waits with "<command> · answer in Ghostty" and asks once; its Stop ends the wait;
  * - one Codex's automatic review takes shows nothing;
  * - a question in Plan mode shows its first question; one in Default mode nothing;
- * - a session no hook listed (one in a Harness pane, whose agent is Harness's) shows nothing.
+ * - a session no hook listed (one in a Harness pane, whose agent is Harness's) shows nothing;
+ * - a question Codex queued (request_user_input_async, its PostToolUse) rings Needs you on a dial that says `needs`, holds
+ *   while its rollout grows as Codex works on, and its Stop closes it (#5621).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { CodexOutside } from './harness/codexOutside.js'
@@ -26,6 +28,10 @@ const CLI_ENTRY = process.env.E2E_BUNDLE_PATH ? [process.env.E2E_BUNDLE_PATH] : 
 const TURN_CONTEXT = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'deviceClaude', '__fixtures__',
   'codex-turn-context.jsonl'), 'utf8').trim().split('\n')[5]!) as { payload: Record<string, unknown> & { collaboration_mode: Record<string, unknown> } }
 const SHOWN = '[observed] waiting prompt · shown'
+/** What a round dial with the Needs you screen says in its greeting (dialNeeds.e2e.ts). */
+const NEEDS_DIAL = { needs: 'v1' }
+type Row = Record<string, unknown>
+const rowsOf = (frame: DialMessage): Row[] => (frame.items ?? []) as Row[]
 
 interface Turn { reviewer: 'user' | 'auto_review'; mode: 'default' | 'plan' }
 
@@ -42,7 +48,7 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
   })
 
   /** A daemon of its own, a dial on the desk shown its first list, and a Codex in Ghostty listed on it, its turn started. */
-  const fresh = async (): Promise<{ d: IsolatedDaemon; dial: FakeDial; codex: CodexOutside }> => {
+  const fresh = async (capabilities?: Record<string, string>): Promise<{ d: IsolatedDaemon; dial: FakeDial; codex: CodexOutside }> => {
     const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false' } })
     daemon = d
     const file = join(d.root, 'dials.json')
@@ -51,7 +57,7 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
     desk = new Desk(file)
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
     await d.start()
-    const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a')
+    const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a', capabilities)
     await dial.next((m) => m.t === 'agents.end', 45_000, 'the first list')
     const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' })
     await codex.hook('SessionStart', { source: 'startup' })
@@ -64,7 +70,7 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
 
   /** A new turn of [turn]'s setting in [codex]'s rollout, then the real `device codex asked` for [event] in it, as the
    *  plugin's hook runs it: under the session's environment and [env], Codex's hook input on stdin. */
-  const asked = async (codex: CodexOutside, turn: Turn, event: 'PermissionRequest' | 'PreToolUse', tool: string,
+  const asked = async (codex: CodexOutside, turn: Turn, event: 'PermissionRequest' | 'PreToolUse' | 'PostToolUse', tool: string,
     toolInput: Record<string, unknown>, env: NodeJS.ProcessEnv = {}): Promise<{ stdout: string; stderr: string; code: number | null }> => {
     const turnId = randomUUID()
     const line = { ...TURN_CONTEXT, payload: { ...TURN_CONTEXT.payload, turn_id: turnId, root_turn_id: turnId,
@@ -72,7 +78,9 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
     appendFileSync(codex.transcriptPath, `${JSON.stringify(line)}\n`)
     const input = { session_id: codex.sessionId, turn_id: turnId, transcript_path: codex.transcriptPath, cwd: codex.cwd,
       hook_event_name: event, model: 'probe-model', permission_mode: 'default', tool_name: tool, tool_input: toolInput,
-      ...(event === 'PreToolUse' ? { tool_use_id: `call_${randomUUID()}` } : {}) }
+      ...(event === 'PermissionRequest' ? {} : { tool_use_id: `call_${randomUUID()}` }),
+      // Codex's answer to a queued question's call, as 0.175.0 gives it (engines/codex/__fixtures__/async-question-hook-post-one-0.175.0.json).
+      ...(event === 'PostToolUse' ? { tool_response: '{"accepted":true}' } : {}) }
     const child = spawn(process.execPath, [...CLI_ENTRY, 'device', 'codex', 'asked'], { cwd: codex.cwd, env: { ...codex.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
     children.push(child)
     let stdout = '', stderr = ''
@@ -160,5 +168,42 @@ describe('the dial shows a Codex session waiting outside Harness', () => {
     expect(shown).not.toContain(unlisted.id)
     expect(shown).not.toContain('rm -rf build')
     expect(shownLogged(d)).toBe(1)
+  })
+
+  it('a question Codex queued rings Needs you, holds while its rollout grows past the settle, and its Stop closes it (#5621)', async () => {
+    const { d, dial, codex } = await fresh(NEEDS_DIAL)
+    const working = new CodexOutside(d, 'queued', children, { TERM_PROGRAM: 'ghostty' })
+    await working.hook('SessionStart', { source: 'startup' })
+    await dial.next((m) => m.t === 'agent' && m.id === working.id, 45_000, 'the second agent listed')
+    const prompted = dial.messages.length
+    await working.hook('UserPromptSubmit', { prompt: 'work on it' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === working.id, 45_000, 'its turn started', prompted)
+    const since = dial.messages.length
+    const ask = { questions: [{ title: 'Which database?', options: ['Postgres', 'SQLite'] }, { title: 'Ship it today?', options: ['Yes'] }] }
+    expect(await asked(working, USER, 'PostToolUse', 'request_user_input_async', ask)).toEqual(quiet)
+    const rang = await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === working.id && r.ring !== undefined), 45_000, 'the queued row rang', since)
+    const row = rowsOf(rang).find((r) => r.agentId === working.id)!
+    expect(row.text).toContain('Which database?')
+    expect(JSON.stringify(dial.messages)).not.toContain('Ship it today?')
+    // The anchor: a permission ask of the first session, which its rollout's growth ends at the devices' 3 s check.
+    expect(await asked(codex, USER, 'PermissionRequest', 'Bash', { command: 'touch /tmp/probe' })).toEqual(quiet)
+    await dial.next((m) => m.t === 'needs' && rowsOf(m).some((r) => r.agentId === codex.id), 45_000, 'the anchor row', since)
+    // Both rollouts written 2 s past their asks, the queued session's first: the check reads the first-listed anchor
+    // first, so the pass that ends the anchor's wait read the queued session's grown rollout too.
+    for (const session of [working, codex]) {
+      appendFileSync(session.transcriptPath, `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count' } })}\n`)
+      const at = new Date(Date.now() + 2_000)
+      utimesSync(session.transcriptPath, at, at)
+    }
+    const grown = dial.messages.length
+    const ended = await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === codex.id), 45_000, 'the anchor row gone', grown)
+    expect(rowsOf(ended).filter((r) => r.agentId === working.id).map((r) => r.id)).toEqual([row.id])
+
+    const stopped = dial.messages.length
+    await working.hook('Stop', { stop_hook_active: false })
+    await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((r) => r.agentId === working.id), 45_000, 'the queued row gone', stopped)
+    const held = dial.messages.slice(grown, stopped).filter((m) => m.t === 'needs')
+    expect(held.every((m) => rowsOf(m).some((r) => r.id === row.id))).toBe(true)
+    expect(dial.messages.filter((m) => m.t === 'needs' && rowsOf(m).some((r) => r.id === row.id && r.ring !== undefined))).toHaveLength(1)
   })
 })

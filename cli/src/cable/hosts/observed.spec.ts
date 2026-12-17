@@ -13110,6 +13110,70 @@ describe('ObservedSource and an ask Codex repeats in a session', () => {
   })
 })
 
+// A question Codex queued outside a pane (request_user_input_async, #5621): Codex goes on working, so its rollout grows
+// while the question waits, and only the turn's own ends close it. The first keeps its row, as in a pane (#5583).
+describe('ObservedSource and a question Codex queued outside a pane', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const ROLLOUT = '/c/r.jsonl'
+  const queued = (summary = 'Which database?'): ObservedAsked =>
+    ({ engine: 'codex', sessionId: 'c1', event: 'asked', tool: 'request_user_input_async', summary })
+  /** c1's turn under way, its question queued 10 s in. */
+  const waiting = () => {
+    const s = setup()
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: ROLLOUT }))
+    s.clock.t += 10_000
+    s.src.ingest(queued())
+    return { ...s, id: observedAgentId('codex', 'c1') }
+  }
+
+  it('waits while its rollout grows past the settle: Codex works on', async () => {
+    const s = waiting()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    s.stamps.set(ROLLOUT, s.clock.t + 2_000)
+    s.clock.t += 3_000
+    await s.src.checkWorking()
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.takeCleared(s.id)).toBeUndefined()
+  })
+
+  it.each(['turn-start', 'turn-stop', 'turn-aborted', 'session-end'] as const)('its turn\'s %s closes it', async (event) => {
+    vi.useFakeTimers()
+    const s = waiting()
+    s.src.ingest(s.ev(event, { engine: 'codex', sessionId: 'c1' }))
+    // A Stop ends the turn once it waits out its grace.
+    await graced()
+    expect(s.src.list()[0].state).not.toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBeUndefined()
+  })
+
+  it('a question queued after it keeps its row: the same line, no ring, no prompt counted', () => {
+    const s = waiting()
+    s.changes.mockClear()
+    s.src.ingest(queued('Ship it today?'))
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.src.promptsAsked(s.id)).toBe(1)
+    expect(s.changes).not.toHaveBeenCalled()
+  })
+
+  it('the same question queued in a later turn rings again: never taken for an ask Codex repeats', () => {
+    const s = waiting()
+    s.src.ingest(s.ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+    s.changes.mockClear()
+    s.src.ingest(queued())
+    expect(s.src.list()[0].state).toBe('needs-you')
+    expect(s.src.waitingOn(s.id)).toBe('Which database?')
+    expect(s.changes).toHaveBeenCalledTimes(1)
+  })
+
+  it('a permission ask while it waits takes the row as today', () => {
+    const s = waiting()
+    s.src.ingest({ engine: 'codex', sessionId: 'c1', event: 'asked', tool: 'Bash', summary: 'npm test' })
+    expect(s.src.waitingOn(s.id)).toBe('npm test')
+    expect(s.src.promptsAsked(s.id)).toBe(2)
+  })
+})
+
 describe('ObservedSource and the Orca sessions its hooks named', () => {
   it('maps each Orca session id a hook named to its session, keeps an ended copy, and skips a session that named none', () => {
     const { src, ev } = setup()
