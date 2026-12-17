@@ -88,6 +88,54 @@ describe('a guest on a shared machine', () => {
   })
 })
 
+describe('a send-only commander', () => {
+  // A computer's send-only lane (#5597) is a commander on each machine of its owner only to send its own requests: it
+  // hears only the answers addressed to it, and no node counts it.
+  beforeEach(async () => {
+    await flush()
+    bus.setAgentClientCount.mockClear()
+    bus.bumpCommanderJoinGeneration.mockClear()
+    bus.publishDown.mockClear()
+  })
+
+  it('is sent no broadcast, only the frames addressed to its own connection, tagged with the machine', () => {
+    const machineId = `hub-send-${Date.now()}`
+    const dialOut: string[] = []
+    const laneOut: string[] = []
+    const dial = attachHubClient(socket(dialOut), machineId, 'commander')
+    const lane = attachHubClient(socket(laneOut), machineId, 'commander', { sendOnly: true })
+    deliverUpLocal(machineId, { webEligible: false, commanderEligible: true, frame: { type: 'commander_event', payload: { kind: 'done' } } })
+    deliverUpLocal(machineId, { webEligible: false, commanderEligible: false, targetConnId: lane.connId, frame: { type: 'notice_post_result', payload: { requestId: 'r1' } } })
+    expect(dialOut.map((s) => JSON.parse(s).type)).toEqual(['commander_event'])
+    expect(laneOut.map((s) => JSON.parse(s))).toEqual([{ type: 'notice_post_result', payload: { requestId: 'r1' }, machineId }])
+    dial.detach(); lane.detach()
+  })
+
+  it('changes no count: its attach and detach write none and replay nothing, and its detach still reaches the node', async () => {
+    const machineId = `hub-send-count-${Date.now()}`
+    const lane = attachHubClient(socket([]), machineId, 'commander', { sendOnly: true })
+    await flush()
+    lane.detach()
+    await flush()
+    expect(bus.setAgentClientCount).not.toHaveBeenCalled()
+    expect(bus.bumpCommanderJoinGeneration).not.toHaveBeenCalled()
+    // The node still drops what it holds for the connection (its sealed session).
+    expect(bus.publishDown).toHaveBeenCalledWith(machineId, { connId: lane.connId, frame: { type: '__client_disconnected', payload: {} } })
+  })
+
+  it('first on a replica, it subscribes to the machine\'s answers but not its terminal; the next client that has a terminal does', () => {
+    const machineId = `hub-send-terminal-${Date.now()}`
+    bus.subscribeUp.mockClear()
+    bus.subscribeTerminalUp.mockClear()
+    const lane = attachHubClient(socket([]), machineId, 'commander', { sendOnly: true })
+    expect(bus.subscribeUp).toHaveBeenCalledWith(machineId, expect.any(Function))
+    expect(bus.subscribeTerminalUp).not.toHaveBeenCalled()
+    const web = attachHubClient(socket([]), machineId, 'web')
+    expect(bus.subscribeTerminalUp).toHaveBeenCalledWith(machineId, expect.any(Function))
+    lane.detach(); web.detach()
+  })
+})
+
 describe('sendClientsControl coalescing', () => {
   beforeEach(async () => {
     await flush() // let any attach/detach flush from the previous describe land first

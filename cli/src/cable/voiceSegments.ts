@@ -5,8 +5,13 @@ import { VoiceLevel } from './voiceLevel.js'
 /** A 60 s segment (1.92 MB at 16 kHz) uploads in about 31 s at 0.5 Mbps: an attempt at four times that is stuck. */
 export const ATTEMPT_TIMEOUT_MS = 120_000
 
+/** A segment's words, and whether the backend has a fallback transcriber to ask when they are none (#5574). */
+export interface Transcription { transcript: string; fallback: boolean }
+/** `fallback` asks the backend's fallback transcriber instead of its first one. */
+export interface TranscribeOptions { fallback?: boolean }
+
 /** Transcribes one segment; `signal` aborts its upload. */
-export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal) => Promise<string>
+export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal, options?: TranscribeOptions) => Promise<Transcription>
 
 /** Injected, so tests reach the timeout with a fake; `AbortSignal.timeout` is not reached by fake timers. */
 export interface SegmentTimer { set(fire: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -57,8 +62,12 @@ export class VoiceSegments {
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
   /** Set by a failure that is not retried, or by abort(): nothing more is sent. */
   private stopped?: { error: unknown }
-  /** A recording sent as one segment and raised, as the dial sent it: what again() sends. */
+  /** A recording sent as one segment, as the dial sent it: what again() sends. */
   private asSent?: Buffer
+  /** That recording went up raised. */
+  private sentRaised = false
+  /** Its answer offered the backend's fallback transcriber. */
+  private offered = false
 
   constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
     // The backend's WAV range; it also bounds the segment count whatever rate the dial states.
@@ -114,15 +123,16 @@ export class VoiceSegments {
   }
 
   /**
-   * Once, after finish() gave no words: the recording sent again as the dial sent it, with no gain, so a raise that hurt
-   * cannot miss twice (#5173). Its words, '' when it has none, fails, is aborted or takes over `ms`, and how it ended, so
-   * the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several segments, one that went up
-   * as it came, a second call, or no time left.
+   * Once, after finish() gave no words, when the recording went up raised (#5173) or its answer offered the backend's
+   * fallback (#5574): the recording sent again, always as the dial sent it, with no gain, so a raise that hurt cannot
+   * miss twice; with a fallback offered, it asks for it. Its words, '' when it has none, fails, is aborted or takes over
+   * `ms`, and how it ended, so the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several
+   * segments, one that went up as it came with no fallback offered, a second call, or no time left.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     const pcm = this.asSent
     this.asSent = undefined
-    if (!pcm || this.stopped || ms <= 0) return undefined
+    if (!pcm || this.stopped || ms <= 0 || !(this.sentRaised || this.offered)) return undefined
     const controller = new AbortController()
     const attempt: Attempt = { controller, timeout: undefined }
     this.attempt = attempt
@@ -131,8 +141,8 @@ export class VoiceSegments {
       let timedOut = false
       controller.signal.addEventListener('abort', () => resolve({ text: '', end: timedOut ? 'timed out' : 'aborted' }), { once: true })
       attempt.timeout = this.timer.set(() => { timedOut = true; this.end(attempt); controller.abort() }, ms)
-      this.transcribe(pcm, controller.signal)
-        .then(text => resolve({ text: typeof text === 'string' ? text.trim() : '', end: 'answered' }),
+      this.transcribe(pcm, controller.signal, this.offered ? { fallback: true } : undefined)
+        .then(answer => resolve({ text: typeof answer?.transcript === 'string' ? answer.transcript.trim() : '', end: 'answered' }),
           () => resolve({ text: '', end: 'failed' }))
         .finally(() => { if (this.attempt === attempt) this.end(attempt) })
     })
@@ -179,9 +189,13 @@ export class VoiceSegments {
     const gain = gainFor(levels)
     this.gain = Math.max(this.gain, gain)
     // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
-    // as sending it all again would not fit in the dial's wait. Nor is one that goes up as it came: sent again, it is
-    // the same request, and has the same answer (#5340).
-    if (this.finishing && this.count.segments === 0 && this.queue.length === 0 && gain !== 1) this.asSent = pcm
+    // as sending it all again would not fit in the dial's wait. One that goes up as it came is kept too, but again()
+    // sends it only to the backend's fallback: to the same transcriber it is the same request, with the same answer
+    // (#5340). raised() returns it unchanged at a gain of 1, so keeping it costs no copy.
+    if (this.finishing && this.count.segments === 0 && this.queue.length === 0) {
+      this.asSent = pcm
+      this.sentRaised = gain !== 1
+    }
     // Raised once, so a retry sends the same bytes.
     this.queue.push({ pcm: raised(pcm, gain), retry: false })
     this.next()
@@ -213,14 +227,16 @@ export class VoiceSegments {
     // is not text: it is the backend's JSON) fails the recording, as it failed the turn when Done posted it whole; left
     // on this promise it would end the devices process, and finish() would never settle.
     this.transcribe(segment.pcm, controller.signal)
-      .then(text => this.answered(attempt, text), error => this.failed(attempt, segment, error))
+      .then(answer => this.answered(attempt, answer), error => this.failed(attempt, segment, error))
       .catch((error: unknown) => { if (!this.stopped) this.stop(error) })
   }
 
-  private answered(attempt: Attempt, text: string): void {
+  private answered(attempt: Attempt, answer: Transcription): void {
     if (attempt !== this.attempt) return
     this.end(attempt)
-    this.texts.push(text)
+    // Not checked to be text here: settle() fails the recording on one that is not.
+    this.texts.push(answer.transcript)
+    this.offered = answer.fallback === true
     this.next()
   }
 

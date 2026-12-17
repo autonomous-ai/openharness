@@ -16,7 +16,7 @@
 // UPDATE_PAIR_EXPECTED       N's version, which the manifest must offer
 // UPDATE_PAIR_ARCH           x64 or arm64
 // UPDATE_PAIR_PID            the running N-1 app's pid
-// UPDATE_PAIR_INSTALL        Harness.app, Harness.AppImage or Programs\Harness
+// UPDATE_PAIR_INSTALL        Tim.app, Tim.AppImage or Programs\Tim
 // UPDATE_PAIR_RUNNING_EXE    Windows: the running harness-desktop.exe
 // UPDATE_PAIR_TAURI_KEY      Linux: this run's public key, in Tauri's form
 // UPDATE_PAIR_ENVIRONMENT    a file of NAME=value entries, each ended by NUL:
@@ -25,12 +25,12 @@
 // N-1's swap starts its helper (macOS, Linux) or its launcher (Windows) as
 // its own defaults do, but with that environment instead of this test's:
 // `flutter test` sets FLUTTER_TEST, and an app that inherits it takes itself
-// for a test (kUnderTest) and would not move.
+// for a test (kUnderTest).
 //
 // The signature checks are N-1's own functions on the installed app: an
 // unsigned app checks the sha256 alone (RELEASE.md, "How a running app
 // self-updates"), and Linux checks the Tauri signature with this run's key
-// in place of Harness's pinned one.
+// in place of the pinned one.
 //
 // Its lines are the run's record, which the driver keeps with the logs.
 // ignore_for_file: avoid_print

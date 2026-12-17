@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import type { EngineQuestionControl } from '../../engines/facets/questionControl.js'
+import type { EngineQuestionControl, QueuedKey } from '../../engines/facets/questionControl.js'
 import { createQuestionControlHost } from '../../engines/worker/questionControlHost.js'
 import { questionControlAction, questionControlEnvelope, questionControlStep, questionStepText,
   QUESTION_CONTROL_APPLY, QUESTION_CONTROL_CAPABILITIES, QUESTION_CONTROL_HOST, QUESTION_CONTROL_IN_FLIGHT,
-  QUESTION_CONTROL_QUERY_MS, QUESTION_CONTROL_VERSION, QUESTION_CONTROL_WAIT_MS, QUESTION_CONTROL_WRITES } from '../../engines/worker/questionControlProtocol.js'
+  QUESTION_CONTROL_QUERY_MS, QUESTION_CONTROL_VERSION, QUESTION_CONTROL_WAIT_MS, QUESTION_CONTROL_WRITES, QUEUED_KEYS } from '../../engines/worker/questionControlProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { QuestionControlFor, QuestionStepFailure } from '../../lib/questionControl.js'
 import { boundedControl, createControlTransport, type ControlTransportDeps } from './controlTransport.js'
@@ -18,6 +18,8 @@ interface Grant {
   service: string
   session: RegisteredSession
   text: string | undefined
+  /** A press step's key: its one write (#5520). */
+  press: QueuedKey | undefined
   allowed(): boolean
   pending: boolean
   writes: number
@@ -42,8 +44,13 @@ export function createQuestionControls(deps: QuestionControlsDeps) {
       if (!questionControlEnvelope(payload, ['query', 'token', 'action']) || typeof payload.token !== 'string' || !questionControlAction(payload.action)) return denied
       const grant = grants.get(payload.token), action = payload.action
       if (!grant || grant.service !== service) return denied
-      if (!grant.allowed() || grant.pending || ++grant.writes > QUESTION_CONTROL_WRITES
-        || (action.kind === 'text' && action.text !== grant.text)) { grants.delete(payload.token); return denied }
+      // A press opens or leaves a queued question's view (#5520): its grant writes that key once and nothing else, and
+      // no other step's grant writes a shifted key, so a worker handed a press presses no Enter or digit, and one handed
+      // any other step opens no view.
+      const shifted = action.kind === 'key' && QUEUED_KEYS.includes(action.key as QueuedKey)
+      if (!grant.allowed() || grant.pending || ++grant.writes > (grant.press ? 1 : QUESTION_CONTROL_WRITES)
+        || (action.kind === 'text' && action.text !== grant.text)
+        || (grant.press ? !shifted || action.key !== grant.press : shifted)) { grants.delete(payload.token); return denied }
       // The approved text goes in once: typed a second time it would be a different answer from the one approved.
       if (action.kind === 'text') grant.text = undefined
       grant.pending = true
@@ -72,7 +79,8 @@ export function createQuestionControls(deps: QuestionControlsDeps) {
         return await run(QUESTION_CONTROL_WAIT_MS, async (allowed, call) => {
           if (!questionControlStep(step)) throw unavailable()
           const value = structuredClone(step)
-          admitted = { service, session, text: questionStepText(value), allowed: () => allowed() && grants.has(token), pending: false, writes: 0, dispatched: 0 }
+          admitted = { service, session, text: questionStepText(value), press: value.kind === 'press' ? value.key : undefined,
+            allowed: () => allowed() && grants.has(token), pending: false, writes: 0, dispatched: 0 }
           grants.set(token, admitted)
           if (isolated) await call(QUESTION_CONTROL_APPLY, { step: value, token })
           else {

@@ -5,10 +5,11 @@
 import {
   DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_OPEN_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
   DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
-  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsDialogKind, type DialNeedsRowKind,
-  type DialNoNudge, type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine,
-  type DialStoppedWhere, type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount,
-  type DialVoiceEnd, type DialVoiceFailure, type DialWaitCleared, type DialWaitingAgent, type DialWaitingTime,
+  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsDialogKind,
+  type DialNeedsQuestionKind, type DialNeedsRowKind, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
+  type DialRecognition, type DialSkillEngine, type DialStoppedWhere, type DialUsageEngine, type DialUsageHost,
+  type DialUsageSink, type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitCleared,
+  type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
@@ -55,7 +56,8 @@ export interface DialUsage {
   turnAborted(agentId: string): void
   hooked(agentId: string, agent: HookedAgent): void
   /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. [quiet]: a notice's card
-   *  the limits made quiet, shown and never rung, so its answer is no ring answered. */
+   *  the limits made quiet, or a queued question's next in place (#5520), shown and never rung, so its answer is no ring
+   *  answered. */
   waitOpened(key: string, agentId: string, notice?: boolean, quiet?: boolean): void
   /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
    *  came back, is answered by a tap on that agent, or by words to it. */
@@ -90,6 +92,9 @@ export interface DialUsage {
   /** An engine of that agent stopped mid-turn with no end, in a pane or outside one: counted once a stop row made. No
    *  state, no dial needed. */
   stopped(engine: DialSkillEngine, where: DialStoppedWhere): void
+  /** A Needs you row for a question of that kind rang a dial (#5520): counted once a row, by the ring. No state, no dial
+   *  needed. */
+  needsQuestion(kind: DialNeedsQuestionKind): void
   /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
    *  notify` in this turn, read before the answer; it counts for an ask alone. */
   stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
@@ -646,6 +651,10 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
 
     stopped(engine, where) {
       add(`dial_stopped_${engine}_${where}`)
+    },
+
+    needsQuestion(kind) {
+      add(`dial_needs_question_${kind}`)
     },
 
     stopHeard(engine, ask, rang) {

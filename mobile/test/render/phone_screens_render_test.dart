@@ -23,23 +23,56 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:xterm/xterm.dart';
 
+import '../desk_fixture.dart';
 import '../voice_fakes.dart';
 
 /// Renders the phone's three screens — Focus, Find, New — at iPhone 14 size in
 /// the real system fonts, to PNGs a reviewer (or an agent without a phone) can
-/// look at.
+/// look at. Find in a tab is drawn at a Pixel 7 size too, still in SF: a real
+/// Android phone draws its own sans face.
 ///
 /// Skipped unless PHONE_RENDER_DIR names a directory to write into:
 ///
 ///     PHONE_RENDER_DIR=/tmp/renders flutter test test/render/phone_screens_render_test.dart
 ///
-/// macOS only: it loads SF Mono and SF Pro from /Library/Fonts.
+/// macOS only: it loads SF Mono and SF Pro from /Library/Fonts, the static
+/// faces with their true weights. A Mac without them installed falls back to the
+/// system's own SF (/System/Library/Fonts/SFNSMono.ttf and SFNS.ttf), which every
+/// Mac has, so the suite still draws text rather than failing on a missing file.
 final _outDir = Platform.environment['PHONE_RENDER_DIR'];
+
+/// A phone's screen in pixels, its pixels per point, and its system bars' insets in points.
+typedef _Phone = ({
+  String name,
+  Size pixels,
+  double ratio,
+  double top,
+  double bottom,
+});
+
+/// iPhone 14: every screen is drawn at this size.
+const _Phone _iPhone = (
+  name: 'iphone',
+  pixels: Size(1170, 2532),
+  ratio: 3.0,
+  top: 47.0,
+  bottom: 34.0,
+);
+
+/// Pixel 7, 411 x 914 dp: an Android phone's size, for the screens a pull request shows on both.
+const _Phone _android = (
+  name: 'android',
+  pixels: Size(1080, 2400),
+  ratio: 2.625,
+  top: 24.0,
+  bottom: 24.0,
+);
 
 /// Claude Code, mid-turn, the way its TUI draws on a phone-width terminal.
 const _claudeOutput = [
@@ -141,6 +174,16 @@ Future<void> _loadFont(
   await loader.load();
 }
 
+/// The static SF faces when installed in /Library/Fonts, for their true weights;
+/// else the system's variable SF, which every Mac has.
+Future<void> _loadSf(
+  String family,
+  List<String> files, {
+  required String system,
+}) => File('/Library/Fonts/${files.first}').existsSync()
+    ? _loadFont(family, files)
+    : _loadFont(family, [system], dir: '/System/Library/Fonts');
+
 Future<void> _loadFonts() async {
   const mono = [
     'SF-Mono-Regular.otf',
@@ -155,10 +198,10 @@ Future<void> _loadFonts() async {
     'SF-Pro-Text-Bold.otf',
   ];
   for (final family in ['.AppleSystemUIFontMonospaced', 'SF Mono']) {
-    await _loadFont(family, mono);
+    await _loadSf(family, mono, system: 'SFNSMono.ttf');
   }
   for (final family in ['.AppleSystemUIFont', 'SF Pro Text']) {
-    await _loadFont(family, sans);
+    await _loadSf(family, sans, system: 'SFNS.ttf');
   }
   // The icons still on screen (the mic's glyph, the key bar), from the package in the pub cache.
   final lucide =
@@ -313,7 +356,10 @@ void main() {
     await tester.runAsync(() async {
       final boundary =
           key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = await boundary.toImage(pixelRatio: 3);
+      // The phone's own pixels: 1170 x 2532 on the iPhone, 1080 x 2400 on the Pixel.
+      final image = await boundary.toImage(
+        pixelRatio: tester.view.devicePixelRatio,
+      );
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       final file = File('$_outDir/$name.png');
       await file.parent.create(recursive: true);
@@ -328,15 +374,17 @@ void main() {
     WidgetTester tester,
     Widget home, {
     Brightness brightness = Brightness.dark,
+    _Phone phone = _iPhone,
   }) async {
     await tester.runAsync(_loadFonts);
-    tester.view.physicalSize = const Size(1170, 2532);
-    tester.view.devicePixelRatio = 3;
-    tester.view.padding = const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
-    tester.view.viewPadding = const FakeViewPadding(
-      top: 47 * 3,
-      bottom: 34 * 3,
+    tester.view.physicalSize = phone.pixels;
+    tester.view.devicePixelRatio = phone.ratio;
+    final bars = FakeViewPadding(
+      top: phone.top * phone.ratio,
+      bottom: phone.bottom * phone.ratio,
     );
+    tester.view.padding = bars;
+    tester.view.viewPadding = bars;
     addTearDown(tester.view.reset);
     final key = GlobalKey();
     await tester.pumpWidget(
@@ -630,6 +678,34 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await shoot(tester, key, '3c-find-commands');
   });
+
+  // Find with a desk tab picked: its chips, the tab lit, and the tab's harnesses in the desk's
+  // order, the asking one in the middle. At an Android size too: the fixture's 42-column terminal
+  // leaves a strip on the right of the 411 dp screen, which Find covers.
+  for (final phone in [_iPhone, _android]) {
+    testWidgets('find, in a tab, ${phone.name}', skip: skip, (tester) async {
+      notifier.api = DeskApi(
+        tabs: [
+          const DeskTab(
+            id: 'work',
+            name: 'Work',
+            nameIsCustom: true,
+            panes: [
+              DeskPaneRef(machineId: 'm', agentId: 'b'),
+              DeskPaneRef(machineId: 'mini', agentId: 'c'),
+              DeskPaneRef(machineId: 'm', agentId: 'a'),
+            ],
+          ),
+        ],
+      );
+      await tester.runAsync(notifier.deskSyncForTest);
+      notifier.handleAppPaused();
+      notifier.selectDeskTab('work');
+      final key = await pumpScreen(tester, focus(), phone: phone);
+      await openFind(tester);
+      await shoot(tester, key, '3d-find-tab-${phone.name}');
+    });
+  }
 
   testWidgets('new, task typed', skip: skip, (tester) async {
     final key = await pumpScreen(

@@ -14,8 +14,8 @@ menu (`About Tim`, `Quit Tim`), About, the setup tour (`Welcome to Tim`,
 `Opening Tim…`), update copy (`Tim 1.4.0 is available`) and the system's
 notification and privacy settings on macOS and Linux. Windows lists the app's
 notifications under its Start Menu shortcut, `Harness`, until the install moves,
-so the Windows hint names Harness. Its icon is the T turned on its side, one green shape on a navy tile
-(`docs/branding/tim/`), at every size the platforms draw. Copy that names the product, the account, the daemon, the CLI or
+so the Windows hint names Harness. Its icon is the T turned on its side, one green shape on a navy tile in a light
+grey frame (`docs/branding/tim/`), at every size the platforms draw. Copy that names the product, the account, the daemon, the CLI or
 one agent session stays Harness: `Sign in to Harness`, `Update Harness on <machine>`,
 `New Harness`, `Harness Store`. The app's files, folders, bundle and ids keep
 the Harness name (`Harness.app`, `Harness.exe`, `Programs\Harness`) until the
@@ -310,7 +310,7 @@ same thing.
 The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
-changes one element changes only its section's images: `browser-setup`,
+changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
 `agent-messages`, `copied-chip`, `share-button`, `notification-inbox` and `connections-card`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
@@ -591,6 +591,27 @@ frame, padding and control states. Content scrolls before actions disappear.
 overflows, including before the first scroll gesture. Text leaves 12 points of
 clearance for the thumb. Short content has no visible scroll furniture; nested
 editors keep their own input and scrolling behavior.
+
+**About box** (`showAboutTim`, `widgets/about_tim_dialog.dart`; gallery
+`about`) — About Tim opens one box on every platform, in the style of Vim's
+boot screen: the macOS app menu sends `showAbout` on the menu channel, the
+in-window menu fires it directly. Centred, in order: the app icon
+(`assets/app_icon.png`, 72 points), `TIM - Tmux IMproved`, `version` and the
+running version (`runningAppVersion`), `by autonomous.ai`, `Tim runs your
+coding agents side by side`, `Your agents, your computer, your logins.`, four
+rows, then `© 2026 autonomous.ai. All rights reserved.` Each row is
+`type <keys> <text>` in a grid whose columns line up: New Harness `for a new
+agent`, New Tab `for a new tab`, the layout `to change the layout`, zoom `to
+zoom a pane, or put it back`. The keys are never typed in: each row reads its
+action's chord from `appShortcuts()`, as this platform maps it, printed by
+`describeShortcut`; an action gone from the table asserts in debug. The box
+is fixed dark whatever the theme, about 560×460, with colours of its own, as
+no token has them: ground #121212, text #d0d0d0, the title #f0f0f0 bold, keys
+#6b8cff, the copyright #9a9a9a; each clears 4.5:1 on the ground. Type is
+`AppFont.mono`, 13 points on 20-point lines, the copyright 11. It closes like
+every app dialog: its × or Escape. The × is a dialog's close as the dark theme
+draws it, at rest, hovered and pressed, so it reads on the box in a light theme
+too.
 
 **Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
 shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a

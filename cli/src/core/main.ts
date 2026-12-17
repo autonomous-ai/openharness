@@ -2321,6 +2321,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // A Claude Code AskUserQuestion's words, masked by its hook, for a dialog cut by its pane (#4874); they end with
     // the session.
     onHookQuestion: ({ sessionId, questions }) => questionWatcher.noteHookQuestions(sessionId, questions),
+    // The questions an agent queued in one call while its turn goes on, masked by its hook (#5520).
+    onQueuedQuestion: ({ sessionId, callId, questions }) => questionWatcher.noteQueuedQuestions(sessionId, callId, questions),
     onSessionEnd: (sessionId, reason) => { questionWatcher.forgetHookQuestions(sessionId); engineHooks.onSessionEnd(sessionId, reason) },
     // What the engines' own hooks say about a turn (core/turns/turnHooks.ts).
     onTurnStart: turnHooks.onTurnStart,

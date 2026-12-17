@@ -135,6 +135,11 @@ class _AgentHomeState extends State<AgentHome>
   /// fresh snapshot.
   ({String machineId, String agentId})? _neighboursFor;
 
+  /// The agent on screen the pick ([AppNotifier.activeDeskTabId]) was last judged for — see build.
+  /// Cleared by every open ([_onAgentRequested]), so the agent already on screen, opened again from
+  /// a notification, is judged again.
+  AgentRef? _pickFollowedFor;
+
   /// How long the loading screen may hold the app before it gives up and shows the empty state.
   ///
   /// ⚠️ **A guard against a spinner that never stops, which the states below can genuinely produce.**
@@ -308,6 +313,8 @@ class _AgentHomeState extends State<AgentHome>
     setState(() {
       _welcome = false;
       _requestedAgent = requested;
+      // An open, even of the agent already on screen: the pick is judged for it again.
+      _pickFollowedFor = null;
       // A choice made by hand supersedes a jump still pending for a machine.
       _awaitingMachine = null;
     });
@@ -334,11 +341,9 @@ class _AgentHomeState extends State<AgentHome>
     final last = await StartupTrace.time('home.readLastAgent', record.read);
     final tabId = await lastTab;
     if (!mounted) return;
-    // The tab the phone was in last run, for [_firstOfLastTab] — unless one was already chosen on
-    // this run while the record was being read.
-    if (tabId != null && widget.notifier.activeDeskTabId == null) {
-      widget.notifier.noteDeskTab(tabId);
-    }
+    // The tab picked last run, for [_firstOfLastTab]. A pick made on this run while the record was
+    // being read is newer, and [AppNotifier.restoreDeskTab] keeps it.
+    if (tabId != null) widget.notifier.restoreDeskTab(tabId);
     // ⚠️ The deadline is NOT ended here. This read takes milliseconds, and ending it here left the
     // waits it exists for — an agent list that never arrives, after the machine is up — with no end
     // at all. It ends when the screen stops waiting ([_endLaunchWait]).
@@ -985,7 +990,7 @@ class _AgentHomeState extends State<AgentHome>
       // which is the phone exactly as it was.
       final groups = deskGroups(widget.notifier, entries);
       // The agent ON SCREEN while the pager is staying up — it may have been swiped to from the one
-      // the pager opened on — and the tab the phone is in is that agent's. The agent held onto may be
+      // the pager opened on — and the group is that agent's. The agent held onto may be
       // in a different tab than the one the target named: a tab closed on another computer moves
       // what is on screen into another tab, or out of them all.
       final showing = _showing;
@@ -1000,9 +1005,16 @@ class _AgentHomeState extends State<AgentHome>
       final group = isUntabbed(widget.notifier, here)
           ? untabbedGroup(onScreen ?? target)
           : activeDeskGroup(widget.notifier, groups, here);
-      // What the phone is in, recorded for the paths that cannot derive it: an
-      // agent created here joins this tab (`PhoneDesk.adopt`).
-      widget.notifier.noteDeskTab(group.id);
+      // The pick follows an agent opened outside it — judged ONCE per agent opened, not on every
+      // build: Home rebuilds on every notify, Find's chip included, and a tab picked over the agent
+      // on screen would be moved straight back. Only once the agent is in its group: one whose
+      // terminal is still being verified is in none, and [group] is then the picked tab's fallback.
+      // Not spent while the desk has not answered ([AppNotifier.noteDeskTab]), so it asks again.
+      if (here != _pickFollowedFor &&
+          group.holds(here) &&
+          widget.notifier.noteDeskTab(group.id)) {
+        _pickFollowedFor = here;
+      }
       // A pager already up for this agent is LEFT ALONE — same key, same snapshot, so it keeps the
       // page it is on, and [_showing] keeps naming whatever it has been swiped to. A pager is built
       // here only when there is none, or when the one there opened on an agent that can no longer be

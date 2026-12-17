@@ -27,10 +27,10 @@ publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
 
 
-def make_parts(directory, version, base_url, signer, bridge=False):
+def make_parts(directory, version, base_url, signer):
     directory.mkdir(parents=True, exist_ok=True)
     entries = {}
-    for name, keys in publisher.parts_for(bridge).items():
+    for name, keys in publisher.PARTS.items():
         part = {}
         for key in sorted(keys):
             payload = f"Publication contract fixture: {version} {key}\n".encode()

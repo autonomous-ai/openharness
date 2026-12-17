@@ -190,10 +190,19 @@ export class Needs {
    *  [text] its card's line (#5326): a row for a dial that picks alone. A menu that comes while its agent's quota row is
    *  open is that stop's need, drawn as Claude Code asks it: on a dial that picks it takes that row's place, new when that
    *  row was, rung or quiet, and names it, so a dial that rang it rings no more (one beep a need, #5494). A dial that does
-   *  not pick keeps that row as it is. That need was told already: 'same'. */
-  pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question', menu?: PaneMenu):
-    'rang' | 'quiet' | 'same' {
-    if (this.panes.get(agentId)?.request === requestId) return 'same'
+   *  not pick keeps that row as it is. That need was told already: 'same'. [follows]: a queued question that follows its
+   *  agent's open queued question in the same turn (#5520). It takes that entry in place ('kept'): the row's id, time and
+   *  ring stay, so a dial's record of the first ring holds and nothing rings again, and a row the person cleared comes
+   *  back, quiet. */
+  pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question',
+    { menu, follows = false }: { menu?: PaneMenu; follows?: boolean } = {}): 'rang' | 'quiet' | 'same' | 'kept' {
+    const held = this.panes.get(agentId)
+    if (held?.request === requestId) return 'same'
+    if (follows && held) {
+      Object.assign(held, { request: requestId, text })
+      delete held.hidden
+      return 'kept'
+    }
     const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)

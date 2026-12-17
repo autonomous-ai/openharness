@@ -105,7 +105,8 @@ typedef struct {
     // Following the host (see pod_ui_focus): the last contact, and a focus whose agent the model does not know yet.
     bool touched;
     uint32_t last_touch_ms;
-    bool rest;                   // the rest screen (#5465, #5553): until a change (pro_app's noticed()) or a touch
+    // The rest screen (#5465, #5553): until a change (pro_app's noticed()), a touch, the dark or a card in its place.
+    bool rest;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
     // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is
@@ -242,16 +243,18 @@ bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint3
 void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, bool ignore, uint32_t now_ms);
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
-// a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
+// a touch under 2 s old, the card itself); with the clock up, any row that waits on the person, in its place (#5553).
+// True: a page took the screen by itself (wake the glass).
 bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
 bool pod_ui_card_up(const pod_ui_t *);
 // The rest screen (ph_view_rest, #5465, #5553): the glass 10 min unchanged, or lit by the computer's unlock. A Needs
-// you card that is up stays as it is: it waits on the person (a row that may take the screen has taken it already; one
-// set aside or waiting in Notices stays there). Not over an update or Talk, which own the glass while they are up.
-// Counts only, no hits, until pod_ui_rest_end, pod_ui_rest_leave or a touch, whose contact it swallows.
-void pod_ui_rest_begin(pod_ui_t *);
+// you card that is up stays as it is: it waits on the person. With none up, the first that waits, set aside or in
+// Notices, comes up in the clock's place (Diego, 2026-12-17) by itself, as pod_ui_needs_take opens a row that takes the
+// screen. Not over an update or Talk, which own the glass while they are up. Counts only, no hits, until
+// pod_ui_rest_end, pod_ui_rest_leave or a touch, whose contact it swallows.
+void pod_ui_rest_begin(pod_ui_t *, uint32_t now_ms);
 void pod_ui_rest_end(pod_ui_t *);   // a change: a row, a card, an alert, a turn starting or ending
 // The person ends it, a tap on it or the button: the first Needs you card that waits shows, else the screen under it.
 void pod_ui_rest_leave(pod_ui_t *, uint32_t now_ms);

@@ -16,7 +16,9 @@ export function numberedQuestionControl(
   return {
     async apply(step, host) {
       if (step.kind === 'review') return host.key(step.key)
-      if (step.kind === 'select') {
+      if (step.kind === 'press') {
+        if (!await host.key(step.key)) return false
+      } else if (step.kind === 'select') {
         for (const key of selection(step)) {
           if (!await host.key(key)) return false
           await wait(250)

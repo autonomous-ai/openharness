@@ -1,0 +1,24 @@
+• Ran sleep 4
+  └ (no output)
+
+• Ran sleep 4
+  └ (no output)
+
+• Ran sleep 4
+  └ (no output)
+
+• Ran sleep 4
+  └ (no output)
+
+• Running sleep 4
+
+• Working (45s • esc to interrupt) · 1 background terminal running · /ps to vie…
+
+• Queued follow-up inputs
+  ? 2 questions
+    ⇧← to answer
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · <tmp>/projects/work · scenario twoI…
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from './registry.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator, terminalLogicalKey } from './terminalBackendCoordinator.js'
+import { TMUX_KEYS } from './terminalKeys.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import { TERMINAL_LEASE_REFUSED, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
 
@@ -70,6 +71,22 @@ describe('TerminalBackendCoordinator', () => {
       : await coordinator.sendLegacyKey(row, 'Enter', allowed)
     expect(result).toMatchObject({ state: 'failed', dispatch: 'not_started' })
     expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'enter', allowed)
+  })
+
+  // A queued Codex question opens with the hint's Shift+arrow and its view's footer closes with one (#5520). Only
+  // those two: no other shifted key is a door the core opens.
+  it('names Shift+Left and Shift+Right for both backends, and no other shifted key (#5520)', async () => {
+    expect(terminalLogicalKey('S-Left')).toBe('shift-left')
+    expect(terminalLogicalKey('S-Right')).toBe('shift-right')
+    expect(terminalLogicalKey('S-Up')).toBeNull()
+    expect(terminalLogicalKey('S-Tab')).toBeNull()
+    expect(TMUX_KEYS['shift-left']).toBe('S-Left')
+    expect(TMUX_KEYS['shift-right']).toBe('S-Right')
+    const native = backend('tmux:default', vi.fn())
+    native.sendKey = vi.fn<TerminalBackend['sendKey']>(async () => ({ state: 'succeeded', dispatch: 'executed' }))
+    const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    expect(await coordinator.sendLegacyKey(session(), 'S-Left')).toMatchObject({ state: 'succeeded' })
+    expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'shift-left', undefined)
   })
 
   // What every object inherits (`toString`, `constructor`, `__proto__`) is no key: found in the table, it was handed on

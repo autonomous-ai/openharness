@@ -373,6 +373,16 @@ mod tests {
     }
 
     #[test]
+    fn shift_arrows_for_a_queued_question() {
+        // A queued Codex question's hint and its view's footer key (#5520); a modifier keeps
+        // the CSI form in application cursor mode, as xterm sends it.
+        for app_cursor in [false, true] {
+            assert_eq!(bytes_for("S-Left", app_cursor).unwrap(), b"\x1b[1;2D");
+            assert_eq!(bytes_for("S-Right", app_cursor).unwrap(), b"\x1b[1;2C");
+        }
+    }
+
+    #[test]
     fn unknown_names_are_none() {
         for name in ["", "Nope", "F13", "F0", "X-a", "C-", "hello"] {
             assert_eq!(bytes_for(name, false), None, "{name}");

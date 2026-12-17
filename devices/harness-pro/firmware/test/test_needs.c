@@ -149,12 +149,12 @@ static void states(void)
     frame("a", 14000);
     frame("A", 15000);
     assert(state("a") == HT_NEED_ASIDE && !ht_needs_due(&n, &quiet, false, 20000));
-    assert(!ht_needs_open(&n, "a", true, 20000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 20000) && state("a") == HT_NEED_OPENED);   // Notices brings it
 
-    // Notices opens any row. By itself only one that is ahead opens.
+    // Notices opens any row. By itself only one that is ahead comes (ht_needs_due; over the rest screen,
+    // due_over_the_rest).
     start("aB");
-    assert(!ht_needs_open(&n, "a", true, 11000) && state("a") == HT_NEED_BEHIND);
+    assert(due_is("b", 11000) && state("a") == HT_NEED_BEHIND);
     assert(!ht_needs_open(&n, "c", false, 11000) && !ht_needs_open(&n, "", false, 11000) &&
            !ht_needs_open(&n, NULL, false, 11000));
     assert(ht_needs_open(&n, "a", false, 11000) && page_is("a") && state("b") == HT_NEED_AHEAD);
@@ -191,6 +191,39 @@ static void due_guards(void)
     // The screen is up: what arrives pushes no page under the finger.
     assert(!ht_needs_due(&n, &quiet, true, 20000));
 }
+// Over the Pro's rest screen (g.rest, Diego 2026-12-17, #5553) any row that waits on the person comes by itself, in
+// Notices or set aside alike, newest first; one that proceeds does not. The same guards hold it.
+static void due_over_the_rest(void)
+{
+    ht_needs_guard_t g = quiet;
+    g.rest = true;
+    start("pab");   // p proceeds; a and b wait in Notices
+    assert(!ht_needs_due(&n, &quiet, false, 20000));
+    const ht_need_t *due = ht_needs_due(&n, &g, false, 20000);
+    assert(due && !strcmp(due->id, "a"));
+    assert(ht_needs_open(&n, "a", false, 20000));   // the person's, then set aside
+    ht_needs_aside(&n);
+    due = ht_needs_due(&n, &g, false, 30000);
+    assert(state("a") == HT_NEED_ASIDE && due && !strcmp(due->id, "a"));   // set aside, it waits still
+    start("pq");
+    assert(!ht_needs_due(&n, &g, false, 20000));   // nothing waits on the person: the clock stays
+    // The screen up, the link, the update, Talk, a finger, a touch under 2 s old.
+    start("a");
+    assert(!ht_needs_due(&n, &g, true, 20000));
+    g.connected = false;
+    assert(!ht_needs_due(&n, &g, false, 20000));
+    bool *each[] = {&g.updating, &g.voice, &g.finger};
+    for (unsigned i = 0; i < sizeof each / sizeof each[0]; i++) {
+        g = quiet;
+        g.rest = true;
+        *each[i] = true;
+        assert(!ht_needs_due(&n, &g, false, 20000));
+    }
+    g = quiet;
+    g.rest = true;
+    g.last_touch = 19000;
+    assert(!ht_needs_due(&n, &g, false, 20999) && ht_needs_due(&n, &g, false, 21000) == &n.row[0]);
+}
 static void dead_time(void)
 {
     static const uint32_t opened[] = {20000, UINT32_MAX - 300, 0};
@@ -209,6 +242,13 @@ static void dead_time(void)
         // Left up for more than half the clock's range, it still takes a touch.
         assert(!ht_needs_dead(&n, at + 0x90000000u, at + 0x90000000u + 60));
     }
+    // Brought by itself in Notices or set aside (the rest screen's, due_over_the_rest): the same 0.7 s.
+    start("ab");
+    assert(ht_needs_open(&n, "a", true, 20000) && state("a") == HT_NEED_OPENED && page_is("a"));
+    assert(ht_needs_dead(&n, 20699, 20699) && !ht_needs_dead(&n, 20700, 20700));
+    ht_needs_aside(&n);
+    assert(ht_needs_open(&n, "a", true, 30000) && state("a") == HT_NEED_OPENED);
+    assert(ht_needs_dead(&n, 30699, 30699) && !ht_needs_dead(&n, 30700, 30700));
     // From Notices the person asked for it.
     start("A");
     assert(ht_needs_open(&n, "a", false, 20000));
@@ -1145,6 +1185,7 @@ int main(void)
     sizes();
     states();
     due_guards();
+    due_over_the_rest();
     dead_time();
     page_by_itself();
     order_and_pages();

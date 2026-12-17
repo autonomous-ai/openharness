@@ -31,8 +31,7 @@ run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidat
 # build, on Skia — also what the website reads), tim-macos-arm64 and tim-macos-arm64-dmg (Apple Silicon, on
 # Impeller), tim-linux-x64 and tim-linux-arm64, and Windows's tim-windows-x64, tim-windows-arm64 (the install-shaped
 # zips the Windows updater and install.ps1 -App take) and tim-windows-installer (Tim-install.exe, which the website
-# serves). The bridge release (DESKTOP_BRIDGE below) also publishes, once, Harness-shaped packages on the old desktop-*
-# keys every install from before Tim reads; after it those stay frozen (RELEASE.md, "Tim: the bridge release").
+# serves). The old desktop-* keys stay frozen at the bridge release, 1.4.77 (RELEASE.md, "Tim: the bridge release").
 # A MINOR bump (1.0.x -> 1.1.1) is a forced update — running apps block until it
 # is installed. See RELEASE.md, "Two macOS builds" for why macOS is published twice.
 #
@@ -96,11 +95,6 @@ env:
   # user — and nothing here runs the tests any more. Complete the relevant validation described in
   # docs/validation-and-release.md before tagging; don't repeat full suites at release time.
   FLUTTER_VERSION: '3.47.2'
-  # The bridge release (RELEASE.md, "Tim: the bridge release"): every tool that builds, signs, uploads, seals or
-  # publishes takes it, so this one release also ships Harness-shaped packages on the old desktop-* keys, the only ones
-  # an install from before Tim reads. The release after the bridge deletes this line and the Harness-shaped code: the
-  # manifest tools refuse a second bridge once tim-* keys are live, and a release without it before they are.
-  DESKTOP_BRIDGE: --bridge
 
 jobs:
   # Resolve and validate before anything expensive starts. A malformed tag fails here in seconds
@@ -136,11 +130,6 @@ jobs:
             echo '::error::prepare_only and test_candidate_reuse are separate runs'
             exit 1
           fi
-          # Every job passes it to its tools unquoted, so it is the flag itself or nothing.
-          if [[ -n "${DESKTOP_BRIDGE:-}" && "$DESKTOP_BRIDGE" != --bridge ]]; then
-            echo '::error::DESKTOP_BRIDGE is --bridge for the bridge release, or absent'
-            exit 1
-          fi
           # A tag push names the ref "vX.Y.Z_desktop"; workflow_dispatch's input.version is already
           # bare. Strip both so $ver is always X.Y.Z — the suffix routes the tag to this workflow
           # and is never part of the published version.
@@ -172,7 +161,7 @@ jobs:
           echo "artifact_base_url=$artifact_base_url" >> "$GITHUB_OUTPUT"
           echo "candidate_prefix=$candidate_prefix" >> "$GITHUB_OUTPUT"
           echo "test_prefix=$test_prefix" >> "$GITHUB_OUTPUT"
-          echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE · bridge=${DESKTOP_BRIDGE:+yes}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE" >> "$GITHUB_STEP_SUMMARY"
 
   # Reject duplicate/older versions and broken credentials before expensive builds.
   preflight:
@@ -214,26 +203,18 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
-      # The bridge also needs a passed desktop-update-pair.yml run of this exact commit: one call to GitHub, with the
-      # workflow's actions: read (desktop/RELEASE.md, "Tim: the bridge release"). Not before a candidate, which writes
-      # only under harness/desktop-candidates/: the pair guards the publication, which can't be undone.
       - name: Reject a version already published or superseded
         env:
           VERSION: ${{ needs.version.outputs.version }}
           METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
-          PREPARE_ONLY: ${{ inputs.prepare_only }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
-          if [[ -n "${DESKTOP_BRIDGE:-}" ]]; then
-            if [[ "$PREPARE_ONLY" == true ]]; then args+=(--candidate); else args+=(--update-pair "$GITHUB_SHA"); fi
-          fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}" ${DESKTOP_BRIDGE:-}
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}"
       - name: Verify GCS write access
         run: |
           set -euo pipefail
@@ -255,7 +236,7 @@ jobs:
           args=()
           [[ "$TEST_REUSE" != true ]] || args+=(--require-candidate)
           python3 -I scripts/desktop-release-candidate.py reuse --version "$VERSION" \
-            --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}" ${DESKTOP_BRIDGE:-}
+            --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('desktop-candidate-reuse.json') != '' }}
         with:
@@ -267,7 +248,7 @@ jobs:
   build-macos:
     needs: [version, preflight]
     if: needs.preflight.outputs.reused != 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60   # two notarization submissions per build (zip, then dmg) — see RELEASE.md
     env:
       MACOS_METADATA_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
@@ -331,7 +312,7 @@ jobs:
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           python3 -I scripts/build-macos-variants.py "$VERSION" \
-            --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX" ${DESKTOP_BRIDGE:-}
+            --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -413,7 +394,7 @@ jobs:
       - name: Build and package linux-${{ matrix.arch }}
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: bash scripts/package-desktop-linux.sh "$VERSION" ${DESKTOP_BRIDGE:-}
+        run: bash scripts/package-desktop-linux.sh "$VERSION"
 
       # The AppImage and its .sha256, which sign-linux and upload-linux check before they use it.
       - uses: actions/upload-artifact@v4
@@ -454,14 +435,12 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash desktop/scripts/sign-desktop-linux.sh "$VERSION" linux-release ${DESKTOP_BRIDGE:-}
+        run: bash desktop/scripts/sign-desktop-linux.sh "$VERSION" linux-release
       # What a Linux Desktop checks before it installs: the key it pins, this file and this version.
       - name: Check the signatures
         run: |
-          set -euo pipefail
-          files=(linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage)
-          [ -z "${DESKTOP_BRIDGE:-}" ] || files+=(linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage)
-          python3 -I scripts/verify-desktop-release.py "$VERSION" --signed "${files[@]}"
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
+            --signed linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-signatures
@@ -497,10 +476,8 @@ jobs:
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
-          set -euo pipefail
-          files=(linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage)
-          [ -z "${DESKTOP_BRIDGE:-}" ] || files+=(linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage)
-          python3 -I scripts/verify-desktop-release.py "$VERSION" --signed "${files[@]}"
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
+            --signed linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
         with:
@@ -508,7 +485,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Upload the Linux AppImages and write their parts
-        run: bash desktop/scripts/upload-desktop-linux.sh "$VERSION" linux-release ${DESKTOP_BRIDGE:-}
+        run: bash desktop/scripts/upload-desktop-linux.sh "$VERSION" linux-release
 
   # Each architecture on its own runner, like Linux (docs/superpowers/specs/2026-10-19-windows-installer-design.md
   # §2.2). sign-windows signs what these build. The x64 job also builds harness-install.exe, one x64
@@ -731,7 +708,6 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /desktop/scripts/check-windows-zip.py
-            /desktop/scripts/harness_shaped_zip.py
             /desktop/scripts/upload-desktop-windows.sh
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
@@ -747,7 +723,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Upload the Windows files and write their parts
-        run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release ${DESKTOP_BRIDGE:-}
+        run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
 
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
   # one that runs after every build has finished.
@@ -797,7 +773,7 @@ jobs:
             args+=(--allow-initialize)
           fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}" ${DESKTOP_BRIDGE:-}
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Same worker and publication lock: no extra runner startup and no chance
@@ -806,7 +782,7 @@ jobs:
         run: |
           python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --manifest-url "https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}" \
-            --receipt desktop-release-verification.json ${DESKTOP_BRIDGE:-}
+            --receipt desktop-release-verification.json
       - uses: actions/upload-artifact@v4
         if: ${{ always() && hashFiles('desktop-release-verification.json') != '' }}
         with:
@@ -898,21 +874,6 @@ jobs:
 
           Already running Tim? It updates itself — no download needed.
           EOF
-          # The bridge: the one release that moves an installed Harness to Tim (RELEASE.md, "Tim: the bridge release").
-          if [ -n "${DESKTOP_BRIDGE:-}" ]; then
-            cat >> RELEASE_NOTES.md <<'EOF'
-
-          ## Harness is now Tim
-
-          The app is now Tim. An installed Harness moves itself the first time this update starts:
-
-          - macOS: Harness.app becomes Tim.app, in the same folder.
-          - Windows: the app moves to `%LOCALAPPDATA%\Programs\Tim` and the Start menu shows Tim. Shortcuts and pins to the old Harness.exe on the Desktop, in the Start menu and on the taskbar follow it. On Windows 11 a pinned Start tile is not a shortcut file, so it may need pinning again, and the taskbar may show the old icon until Explorer restarts.
-          - Linux: the AppImage is renamed Tim (`~/.local/opt/Tim.AppImage` for a website install).
-
-          Your sign-in, settings and agents stay as they are.
-          EOF
-          fi
           echo "::group::RELEASE_NOTES.md"; cat RELEASE_NOTES.md; echo "::endgroup::"
 
       - name: Confirm promotion reaches the release-page stage
@@ -1012,7 +973,7 @@ jobs:
         run: |
           mkdir -p parts
           gcloud storage cp "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/*.json" parts/
-          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts ${DESKTOP_BRIDGE:-}
+          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-release-candidate-${{ github.run_attempt }}

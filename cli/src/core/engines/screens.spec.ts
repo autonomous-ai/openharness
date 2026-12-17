@@ -40,6 +40,16 @@ describe('core screen evidence', () => {
     t.remote.mockResolvedValueOnce(account)
     expect(await t.screen.question(t.row, CLAUDE_ACCOUNT_PROMPT)).toEqual({ question: null, dialog: 'account' })
   })
+  // A question queued while the turn goes on comes to the watcher in the same read, generic to any engine (#5520).
+  it('gives the question watcher a queued question the reading holds, and nothing when it holds none', async () => {
+    const t = setup()
+    const queued = { line: null, message: false, view: null, submitted: ['Ship it today?'], sent: [] }
+    t.remote.mockResolvedValueOnce({ ...t.answer, queued })
+    expect(await t.screen.question(t.row, capture)).toEqual({ question: null, dialog: null, queued })
+    const plain = await t.screen.question(t.row, capture)
+    expect(plain).toEqual({ question: null, dialog: null })
+    expect('queued' in plain).toBe(false)
+  })
   it('refuses missing, oversized or foreign captures before consulting an adapter', async () => {
     const t = setup()
     expect(await t.screen.read(t.row, null)).toBeNull()

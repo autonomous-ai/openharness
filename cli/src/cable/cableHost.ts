@@ -33,6 +33,7 @@ import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
+import type { TranscribeOptions, Transcription } from './voiceSegments.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -1957,15 +1958,17 @@ export class DaemonCableHost implements CableHost {
    * `signal` reaches both posts, so a recording the person cancelled stops uploading instead of spending
    * their voice quota on words nobody will read.
    */
-  async transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal): Promise<string> {
-    if (this.wiring.transcribe) return this.wiring.transcribe(pcm, sampleRate, lang, signal)
+  async transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> {
+    if (this.wiring.transcribe) {
+      return { transcript: await this.wiring.transcribe(pcm, sampleRate, lang, signal), fallback: false }
+    }
     // The text reaches the dial's glass as a toast, so it is addressed to the person holding it, not to
     // a terminal: signing in happens on the computer, and that is the one thing they need to know.
     const accessToken = this.wiring.accessToken
     if (!accessToken || this.wiring.signedIn?.() === false) throw new DeviceLine('signed_out')
     const autonomousEnv = this.wiring.environment?.() ?? ''
 
-    const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}`
+    const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}${options?.fallback ? '&fallback=1' : ''}`
     // The WAV is built ONCE: it is the same bytes on a retry, and re-encoding megabytes to say the same
     // thing twice is time taken out of a person's turn.
     const boundary = `harness-${Math.random().toString(36).slice(2)}`
@@ -2032,7 +2035,7 @@ export class DaemonCableHost implements CableHost {
       throw failure.line
     }
 
-    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string }; error?: { code?: unknown } }
+    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string; fallback?: unknown }; error?: { code?: unknown } }
     if (!json.success) {
       // A 200 that says success:false comes from something in between (a proxy, an older backend): its message is that
       // program's words, so only its code is read, through the known list, and the line is fixed by it (#5352).
@@ -2042,7 +2045,8 @@ export class DaemonCableHost implements CableHost {
         ? new DeviceLine('sign_in')
         : new DeviceLine('stt_failed')
     }
-    return json.data?.transcript ?? ''
+    // Only a true offers a fallback: an older backend sends no field, and a proxy's other value keeps today's rule (#5574).
+    return { transcript: json.data?.transcript ?? '', fallback: json.data?.fallback === true }
   }
 
   /** The control plane, derived from the socket URL the daemon already talks to. */
@@ -2197,8 +2201,8 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog } | null {
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2206,7 +2210,8 @@ export function cableQuestionFor(
   // A dialog the engine waits on (#5479): a code, which only the known ones pass. Another is no question with none to
   // ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions }
+  // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

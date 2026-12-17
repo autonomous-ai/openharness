@@ -797,7 +797,7 @@ describe('process-owned hook server', () => {
     })
 
     it('takes each bound exactly, and refuses one unit more', async () => {
-      expect(HOOK_QUESTION_BOUNDS).toEqual({ questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 })
+      expect(HOOK_QUESTION_BOUNDS).toEqual({ questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 })
       const onHookQuestion = vi.fn()
       const { base, headers } = await start({ onHookQuestion, resolveHookAgent: bound() })
       // In UTF-16 units, as a JavaScript string counts them: an emoji is two.
@@ -915,6 +915,123 @@ describe('process-owned hook server', () => {
       expect((await wait).status).toBe(200)
       expect((await question).status).toBe(200)
       expect(onHookQuestion.mock.calls).toEqual([[{ sessionId: 'real-session', questions: [] }], [{ sessionId: 'real-session', questions: asked.questions }]])
+    })
+  })
+
+  // Codex asks without stopping its turn (request_user_input_async), and its PostToolUse posts the call's questions here
+  // with the call's id (#5520): the same opening as Claude Code's, to the same bounds, and refused without the words.
+  describe('a Codex question queued while it works (#5520)', () => {
+    const codex = { engine: 'codex', sessionId: 'codex-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+    const questions = [{ question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] },
+      { question: 'Ship it today?', options: ['Yes', 'No'] }]
+    const queued = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123, callId: 'c1', questions }
+    const ask = (base: string, headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/api/hook/question`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
+    const boundCodex = () => {
+      vi.spyOn(registry, 'bySession').mockReturnValue(codex)
+      vi.spyOn(registry, 'byAgent').mockReturnValue(codex)
+      return vi.fn(async () => codex)
+    }
+
+    it('takes a call\'s questions with its call id, in order, after its session\'s admission, and hands them on', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      const resolveHookAgent = boundCodex()
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent })
+      const taken = await ask(base, headers, queued)
+      expect(taken.status).toBe(200)
+      expect(await taken.json()).toEqual({ ok: true })
+      expect(resolveHookAgent).toHaveBeenCalledOnce()
+      expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions })
+      // From a Harness pty host pane, named by its hint alone; a call id of the most units it takes.
+      const { tmuxPane: _pane, ...paneless } = queued
+      const callId = 'c'.repeat(128)
+      expect((await ask(base, headers, { ...paneless, callId, runtimeHints: [{ backend: 'ptyhost', instance: 'p1', paneId: '%3' }] })).status).toBe(200)
+      expect(onQueuedQuestion).toHaveBeenLastCalledWith({ sessionId: 'codex-session', callId, questions })
+      expect(onHookQuestion).not.toHaveBeenCalled()
+    })
+
+    it('refuses every other shape, naming the refusal without the words', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      const resolveHookAgent = boundCodex()
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { callId: _callId, ...callless } = queued
+      const [first] = questions
+      const invalid = [
+        // Codex only with its call's id, a line of 1 to 128 units; Claude Code never with one.
+        callless, { ...queued, callId: undefined }, { ...queued, callId: '' }, { ...queued, callId: 7 }, { ...queued, callId: ['c1'] },
+        { ...queued, callId: 'c1\nc2' }, { ...queued, callId: ' c1' }, { ...queued, callId: 'c1\u001b' }, { ...queued, callId: 'c'.repeat(129) },
+        { ...queued, engine: 'claude' }, { ...queued, engine: 'cursor' },
+        // The questions held to Claude Code's bounds and shape.
+        { ...queued, questions: [...questions, ...questions, first] }, { ...queued, questions: [{ question: 'Q', options: ['a'.repeat(201)] }] },
+        { ...queued, questions: [] }, { ...queued, questions: [{ title: first.question, options: first.options }] },
+        { ...queued, questions: [{ ...first, options: first.options.map((label) => ({ label })) }] },
+        // A wait's other fields, and the hook's own.
+        { ...queued, toolName: 'request_user_input_async' }, { ...queued, hookEvent: 'PostToolUse' }, { ...queued, input: {} },
+      ].map((shape) => JSON.stringify(shape))
+      for (const body of invalid) {
+        const refused = await ask(base, headers, body)
+        expect(refused.status).toBe(400)
+        expect(await refused.json()).toEqual({ error: 'invalid hook question' })
+      }
+      // Past the body's limit, as Claude Code's is: a good post padded with JSON's own white space.
+      const text = JSON.stringify(queued)
+      const past = await ask(base, headers, `${text.slice(0, -1)}${' '.repeat(49_153 - Buffer.byteLength(text))}}`)
+      expect(past.status).toBe(400)
+      expect(await past.json()).toEqual({ error: 'bad json' })
+      expect(onQueuedQuestion).not.toHaveBeenCalled()
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect(resolveHookAgent).not.toHaveBeenCalled()
+      expect(said.mock.calls).toEqual([...invalid.map(() => ['[hooks] question refused · invalid']), ['[hooks] question refused · bad json']])
+    })
+
+    it('a Codex post for a session bound to another engine is unbound', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      // real-session is a Claude Code session's.
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent: bound() })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const refused = await ask(base, headers, { ...queued, sessionId: 'real-session' })
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toEqual({ error: 'UNBOUND_HOOK' })
+      expect(onQueuedQuestion).not.toHaveBeenCalled()
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect(said.mock.calls).toEqual([['[hooks] real-ses question refused · unbound']])
+    })
+
+    it('waits behind the session\'s hooks still running, as Claude\'s question post does', async () => {
+      const onQueuedQuestion = vi.fn(), onTurnStop = vi.fn()
+      // Unbound while its prompt is admitted, which waits on its process until the test lets it go.
+      let boundNow: RegisteredSession | undefined
+      vi.spyOn(registry, 'bySession').mockImplementation(() => boundNow)
+      vi.spyOn(registry, 'byAgent').mockReturnValue(codex)
+      let admit!: () => void
+      const admitting = new Promise<void>((resolve) => { admit = resolve })
+      const resolveHookAgent = vi.fn(async ({ onWait }: { onWait?: () => void }) => {
+        if (!onWait) return codex
+        await admitting
+        return null
+      })
+      const { base, headers } = await start({ onQueuedQuestion, onTurnStop, resolveHookAgent })
+      const hook = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123 }
+      const prompt = fetch(`${base}/api/hook/session-start`, { method: 'POST', headers, body: JSON.stringify({ ...hook, hookEvent: 'UserPromptSubmit' }) })
+      try {
+        await vi.waitFor(() => expect(resolveHookAgent).toHaveBeenCalledOnce())
+        // A Stop of the session waits behind that admission, and the question behind the Stop.
+        const stop = await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify(hook) })
+        expect(await stop.json()).toEqual({ pending: true })
+        const held = await ask(base, headers, queued)
+        expect(held.status).toBe(200)
+        expect(await held.json()).toEqual({ pending: true })
+        expect(onQueuedQuestion).not.toHaveBeenCalled()
+        boundNow = codex
+      } finally {
+        // Let go on a failed step too: the server closes only once the prompt is answered.
+        admit()
+        await prompt
+      }
+      await vi.waitFor(() => expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions }))
+      expect(onTurnStop).toHaveBeenCalledOnce()
+      expect(onTurnStop.mock.invocationCallOrder[0]).toBeLessThan(onQueuedQuestion.mock.invocationCallOrder[0]!)
     })
   })
 

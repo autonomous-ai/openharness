@@ -145,6 +145,9 @@ export interface HookServerHandlers {
    *  dialog cut off on screen (lib/questionController.ts `joinHookQuestion`). None at the wait of a newer call, before
    *  its own come. */
   onHookQuestion?: (body: { sessionId: string; questions: HookQuestion[] }) => void
+  /** The questions of a Codex session's call that asks without stopping its turn, as its PostToolUse hook masked and
+   *  bounded them, with the call's id (#5520). */
+  onQueuedQuestion?: (body: { sessionId: string; callId: string; questions: HookQuestion[] }) => void
   /** A subagent of the session started, or stopped, and when its engine ran the hook. */
   onSubagent?: (body: { sessionId: string; started: boolean; firedAt?: number }) => void
   /** For the end-to-end suite only: how long a Stop hook is held before it is acted on, as the hook's own
@@ -279,16 +282,18 @@ function validHookBody(value: unknown): value is BoundHookBody {
 }
 
 /**
- * How much of a Claude Code AskUserQuestion call `/api/hook/question` takes: at most 4 questions of at most 8 options,
- * a question of at most 2,000 UTF-16 units and a label of at most 200, as a JavaScript string counts them. Its body's
- * limit is what those can take (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200) and the fields that say who sent
- * it, far under a hook body's 256 KiB. hook/notify.mjs keeps a copy, which its spec holds equal: past a bound it sends
- * nothing, never a cut text that could pass for a whole one.
+ * How much of a Claude Code AskUserQuestion call, or a Codex call queued while it works, `/api/hook/question` takes: at
+ * most 4 questions of at most 8 options, a question of at most 2,000 UTF-16 units and a label of at most 200, as a
+ * JavaScript string counts them, and a Codex call's id of at most 128. Its body's limit is what those can take
+ * (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200) and the fields that say who sent it, far under a hook body's
+ * 256 KiB. hook/notify.mjs keeps a copy, which its spec holds equal: past a bound it sends nothing, never a cut text that
+ * could pass for a whole one.
  */
-export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 } as const
+export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 } as const
 
-/** A question post's fields: the wait's own that say who sent it, and the questions. No tool input, no prompt. */
-const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'questions'])
+/** A question post's fields: the wait's own that say who sent it, a Codex call's id, and the questions. No tool input,
+ *  no prompt. */
+const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'callId', 'questions'])
 
 /** A control character, C1 too, or half of a surrogate pair: no screen shows one, a terminal acts on U+009B as CSI, and
  *  the dial's JSON parser refuses a whole frame for a lone surrogate. */
@@ -302,15 +307,20 @@ function lineOfText(value: unknown, max: number): value is string {
 }
 
 /**
- * The one shape `/api/hook/question` takes, or null: a Claude Code session, the fields that prove who sent it, held to
- * a wait's rules, and its questions, each exactly `{ question, options }`. It is the core's one opening for what a
- * person is asked, so every field is typed and bounded and anything else is refused.
+ * The one shape `/api/hook/question` takes, or null: a Claude Code session, or a Codex session with the id of the call
+ * that asked (#5520), the fields that prove who sent it, held to a wait's rules, and its questions, each exactly
+ * `{ question, options }`. It is the core's one opening for what a person is asked, so every field is typed and bounded
+ * and anything else is refused.
  */
-function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: HookQuestion[] } | null {
+function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: HookQuestion[]; callId?: string } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   if (Object.keys(value).some((field) => !HOOK_QUESTION_FIELDS.has(field))) return null
-  const { questions, ...body } = value as Record<string, unknown>
-  if (body.engine !== 'claude' || typeof body.sessionId !== 'string' || !body.sessionId || !validHookBody(body)) return null
+  const { questions, callId, ...body } = value as Record<string, unknown>
+  // Claude Code's call has no id here: its words follow its own wait. Codex's queued call has no wait, so its id is
+  // what keeps its questions apart.
+  const caller = body.engine === 'claude' ? callId === undefined
+    : body.engine === 'codex' && lineOfText(callId, HOOK_QUESTION_BOUNDS.callId)
+  if (!caller || typeof body.sessionId !== 'string' || !body.sessionId || !validHookBody(body)) return null
   if (!Array.isArray(questions) || questions.length < 1 || questions.length > HOOK_QUESTION_BOUNDS.questions) return null
   const taken: HookQuestion[] = []
   for (const entry of questions as unknown[]) {
@@ -322,7 +332,7 @@ function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: Hoo
       || !options.every((label) => lineOfText(label, HOOK_QUESTION_BOUNDS.label))) return null
     taken.push({ question, options: options as string[] })
   }
-  return { body, questions: taken }
+  return typeof callId === 'string' ? { body, questions: taken, callId } : { body, questions: taken }
 }
 
 function readBody(req: http.IncomingMessage, maximum = MAX_HOOK_BODY_BYTES): Promise<string> {
@@ -1173,9 +1183,10 @@ export function startHookServer(
         return
       }
 
-      // The words of a Claude Code question cut off on screen (#4874). Not on the wait, which a daemon of an older build
-      // refuses with any input: the hook would lose the wait during an update, where this route's 404 costs it nothing.
-      // Not held behind its session's admission: unbound, it is refused and the dialog stays unannounced, as before.
+      // The words of a Claude Code question cut off on screen (#4874), and of a Codex call queued while it works (#5520).
+      // Not on the wait, which a daemon of an older build refuses with any input: the hook would lose the wait during an
+      // update, where this route's 404 costs it nothing. Not held behind its session's admission: unbound, it is refused
+      // and the question stays unannounced, as before.
       if (req.method === 'POST' && url === '/api/hook/question') {
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         // Each refusal named, never with the words, which are what the person is asked; a line each, as only a caller
@@ -1192,18 +1203,20 @@ export function startHookServer(
         const take = async (): Promise<{ status: number; body: unknown }> => {
           const owner = await verifiedBoundMutation(asked.body, handlers)
           if (!owner) return unbound(asked.body.sessionId, 'question')
-          handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
+          if (asked.callId) handlers.onQueuedQuestion?.({ sessionId: owner.sessionId, callId: asked.callId, questions: asked.questions })
+          else handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
           return { status: 200, body: { ok: true } }
         }
-        // The hook posts this once the daemon has the call's wait, which drops the last call's words when it runs: taken
-        // first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a busy
-        // daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts carry.
+        // A Claude Code post comes once the daemon has the call's wait, which drops the last call's words when it runs:
+        // taken first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a
+        // busy daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts
+        // carry. A Codex call queued while it works has no wait before it.
         const call = req.headers['x-harness-hook-delivery-id']
-        if (typeof call === 'string') await waitsRunning.get(call)
+        if (!asked.callId && typeof call === 'string') await waitsRunning.get(call)
         // Then behind its session's hooks still waiting or running, as a follow-up is: a held wait is answered before it
         // runs. Held as bound, so it never waits for an admission on its own.
         const sessionId = asked.body.sessionId!
-        if (waits.hold(sessionKey('claude', sessionId), { route: 'question', sessionId, bytes, bound: true,
+        if (waits.hold(sessionKey(asked.body.engine!, sessionId), { route: 'question', sessionId, bytes, bound: true,
           run: async () => { await take() } })) { json(200, { pending: true }); return }
         const reply = await take()
         json(reply.status, reply.body)

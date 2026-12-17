@@ -4,10 +4,9 @@
 
 .DESCRIPTION
   The zip contains Tim.exe (the launcher), Tim.ico, current, and the complete
-  app\<version>\ bundle: Tim's shape, the only one Tim's updater takes. The bridge
-  release's Harness-shaped copy for the old keys is made at upload, from the signed
-  zip (upload-desktop-windows.sh --bridge). Only the first-frame .started marker is
-  omitted from the owned staging copy; the source bundle is never changed.
+  app\<version>\ bundle: Tim's shape, the only one Tim's updater takes. Only the
+  first-frame .started marker is omitted from the owned staging copy; the source
+  bundle is never changed.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Version,
