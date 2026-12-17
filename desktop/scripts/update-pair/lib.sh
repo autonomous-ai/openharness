@@ -7,7 +7,7 @@ BASE_URL="http://127.0.0.1:$PORT"
 METADATA_URL="$BASE_URL/metadata.json"
 # Every wait polls for what it waits for and gives up at its own bound; none sleeps for a fixed time.
 APP_WAIT=90
-MOVE_WAIT=240
+UPDATE_WAIT=240
 
 ok() { echo "ok: $*"; }
 note() { echo "note: $*"; }
@@ -52,7 +52,7 @@ serve() {
   python3 -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$out/serve" >"$logs/server.log" 2>&1 &
   server_pid=$!
   waits 30 answers || fail "the manifest server did not answer on $METADATA_URL within 30 s"
-  ok "the manifest at $METADATA_URL offers $new_version on the old keys"
+  ok "the manifest at $METADATA_URL offers $new_version on Tim's keys"
 }
 
 # harness_root data|state: Harness's folder of that kind, as the app finds it (lib/core/harness_home.dart): ~/.harness
@@ -102,20 +102,11 @@ drive() {
 
 gone() { ! kill -0 "$1" 2>/dev/null; }
 
-# The settings after the move: the marker, and every setting N-1 had.
+# The settings after the update: the marker, and every setting N-1 had.
 check_settings() {
   local said
   said="$(pair check-state "$state" "$token" "$out/settings-before" 2>&1)" || fail "${said#pair: }"
   ok "the settings carried over: ${said#pair: }"
-}
-
-# N's own line for the move, in the app's log.
-check_logged() {
-  if grep -hF "install move: $1" "$(harness_root state)"/logs/app-*.log >/dev/null 2>&1; then
-    ok "N logged the move: install move: $1"
-  else
-    fail "N never logged 'install move: $1' (logs/app-*.log)"
-  fi
 }
 
 keep_app_logs() {

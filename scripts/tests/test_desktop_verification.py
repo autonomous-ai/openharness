@@ -19,8 +19,6 @@ spec = importlib.util.spec_from_file_location("verify_desktop", SCRIPT)
 verify = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify)
 LINUX = {"tim-linux-x64": "Tim-linux-x64.AppImage", "tim-linux-arm64": "Tim-linux-arm64.AppImage"}
-# The bridge release's Harness-shaped AppImages, on the keys every install from before Tim reads.
-BRIDGE_LINUX = {"desktop-linux-x64": "Harness-linux-x64.AppImage", "desktop-linux-arm64": "Harness-linux-arm64.AppImage"}
 
 
 class DesktopVerificationTests(unittest.TestCase):
@@ -208,56 +206,33 @@ class DesktopVerificationTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(receipt.read_text())["status"], "failed")
 
-    def bridge_manifest(self, version="1.2.3"):
-        """The bridge's Harness-shaped entries beside Tim's, each Linux one signed for its Harness file name."""
-        for key in verify.BRIDGE_KEYS:
-            self.manifest[key] = dict(self.manifest[key.replace("desktop-", "tim-", 1)], version=version, url=f"{self.base}/{key}")
-            self.manifest[key].pop("signature", None)
-        for key, file_name in BRIDGE_LINUX.items():
-            self.manifest[key]["signature"] = self.signer.sign(self.payload, fixture.desktop_comment(file_name, version))
+    def frozen_old_keys(self, version="1.2.0"):
+        """The desktop-* keys the bridge release left frozen, beside Tim's."""
+        for key in verify.KEYS:
+            old = key.replace("tim-", "desktop-", 1)
+            self.manifest[old] = dict(self.manifest[key], version=version, url=f"{self.base}/{old}")
 
-    def test_a_release_publishes_tims_keys_and_the_bridge_adds_the_old_ones(self):
+    def test_a_release_publishes_tims_nine_keys_and_nothing_of_the_bridge(self):
         self.assertEqual(verify.KEYS, (
             "tim-macos", "tim-macos-dmg", "tim-macos-arm64", "tim-macos-arm64-dmg", "tim-linux-x64", "tim-linux-arm64",
             "tim-windows-x64", "tim-windows-arm64", "tim-windows-installer"))
-        self.assertEqual(verify.BRIDGE_KEYS, (
-            "desktop-macos", "desktop-macos-dmg", "desktop-macos-arm64", "desktop-macos-arm64-dmg", "desktop-linux-x64",
-            "desktop-linux-arm64", "desktop-windows-x64", "desktop-windows-arm64", "desktop-windows-installer"))
-        self.assertEqual(verify.keys_for(False), verify.KEYS)
-        self.assertEqual(verify.keys_for(True), verify.KEYS + verify.BRIDGE_KEYS)
-        self.assertEqual(verify.SIGNED, dict(LINUX, **BRIDGE_LINUX))
+        self.assertEqual(verify.SIGNED, LINUX)
+        for name in ("BRIDGE_KEYS", "keys_for"):
+            self.assertFalse(hasattr(verify, name), name)
 
-    def test_the_bridge_verifies_both_shapes_eighteen_downloads(self):
-        self.bridge_manifest()
-        receipt = self.run_verification(bridge=True)
-        self.assertEqual(receipt["status"], "passed", receipt)
-        self.assertEqual([item["key"] for item in receipt["artifacts"]], list(verify.KEYS + verify.BRIDGE_KEYS))
-
-    def test_the_bridge_fails_when_an_old_key_is_missing_or_not_this_version(self):
-        for change in ("missing", "frozen"):
-            with self.subTest(change=change):
-                self.bridge_manifest("1.2.0" if change == "frozen" else "1.2.3")
-                if change == "missing":
-                    self.manifest.pop("desktop-windows-x64")
-                self.requests.clear()
-                receipt = self.run_verification(bridge=True)
-                self.assertEqual(receipt["status"], "failed")
-                self.assertEqual([path for path, _ in self.requests], ["/metadata.json"])
-
-    def test_after_the_bridge_the_frozen_old_keys_are_not_checked(self):
-        self.bridge_manifest("1.2.0")
+    def test_tims_nine_downloads_are_checked_and_the_frozen_old_keys_are_not(self):
+        self.frozen_old_keys()
         receipt = self.run_verification()
         self.assertEqual(receipt["status"], "passed", receipt)
         self.assertEqual([item["key"] for item in receipt["artifacts"]], list(verify.KEYS))
+        self.assertFalse([path for path, _ in self.requests if path.startswith("/desktop-")])
 
-    def test_a_signature_for_the_other_shapes_file_is_refused(self):
-        self.bridge_manifest()
-        self.manifest["tim-linux-x64"]["signature"] = self.manifest["desktop-linux-x64"]["signature"]
-        receipt = self.run_verification(bridge=True)
-        self.assertEqual([(item["key"], item.get("error")) for item in receipt["artifacts"] if item["status"] != "passed"],
-                         [("tim-linux-x64", "signature refused (comment)")])
+    def test_the_bridge_flag_is_gone(self):
+        with self.assertRaises(SystemExit):
+            verify.main(["1.2.3", "--manifest-url", self.base + "/metadata.json", "--bridge"])
+        self.assertEqual(self.requests, [])
 
-    def test_signed_takes_either_shapes_appimages_and_nothing_else(self):
+    def test_signed_takes_tims_appimages_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as folder:
             for name in ("Tim-linux-x64.AppImage", "Harness-linux-arm64.AppImage"):
                 path = Path(folder) / name
@@ -266,12 +241,12 @@ class DesktopVerificationTests(unittest.TestCase):
             original = verify.pinned_public_key
             verify.pinned_public_key = lambda: self.signer.public_key
             try:
-                self.assertEqual(verify.main(["1.2.3", "--signed", f"{folder}/Tim-linux-x64.AppImage",
-                                              f"{folder}/Harness-linux-arm64.AppImage"]), 0)
+                self.assertEqual(verify.main(["1.2.3", "--signed", f"{folder}/Tim-linux-x64.AppImage"]), 0)
             finally:
                 verify.pinned_public_key = original
-            with self.assertRaises(SystemExit):
-                verify.main(["1.2.3", "--signed", f"{folder}/Tim.AppImage"])
+            for name in ("Harness-linux-arm64.AppImage", "Tim.AppImage"):
+                with self.subTest(name=name), self.assertRaises(SystemExit):
+                    verify.main(["1.2.3", "--signed", f"{folder}/{name}"])
 
     def test_internal_macos_scope_keeps_all_four_and_release_still_requires_nine(self):
         macos = tuple(key for key in verify.KEYS if key.startswith("tim-macos"))

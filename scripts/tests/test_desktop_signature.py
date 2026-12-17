@@ -189,7 +189,7 @@ class SignedCommandTests(unittest.TestCase):
         cls.signer = fixture.FixtureSigner(cls.folder / "signer")
         cls.appimages = []
         for arch in ("x64", "arm64"):
-            appimage = cls.folder / f"Harness-linux-{arch}.AppImage"
+            appimage = cls.folder / f"Tim-linux-{arch}.AppImage"
             appimage.write_bytes(PAYLOAD + arch.encode())
             appimage.with_name(appimage.name + ".sig").write_text(
                 cls.signer.sign(appimage.read_bytes(), fixture.desktop_comment(appimage.name, "1.2.3")))
@@ -206,32 +206,32 @@ class SignedCommandTests(unittest.TestCase):
     def test_an_appimage_signed_by_another_key_than_the_pinned_one_fails(self):
         code, output = self.run_main("--signed", self.appimages[0])
         self.assertEqual(code, 1)
-        self.assertIn("error: Harness-linux-x64.AppImage: signature refused (key)", output)
+        self.assertIn("error: Tim-linux-x64.AppImage: signature refused (key)", output)
 
     def test_appimages_signed_with_the_pinned_key_for_their_own_name_pass(self):
         with mock.patch.object(verify, "pinned_public_key", return_value=self.signer.public_key):
             code, output = self.run_main("--signed", *self.appimages)
         self.assertEqual(code, 0, output)
-        self.assertIn("Harness-linux-x64.AppImage: signature verified", output)
-        self.assertIn("Harness-linux-arm64.AppImage: signature verified", output)
+        self.assertIn("Tim-linux-x64.AppImage: signature verified", output)
+        self.assertIn("Tim-linux-arm64.AppImage: signature verified", output)
 
     def test_an_appimage_with_no_signature_file_fails_and_the_other_is_still_checked(self):
-        unsigned = self.folder / "unsigned" / "Harness-linux-arm64.AppImage"
+        unsigned = self.folder / "unsigned" / "Tim-linux-arm64.AppImage"
         unsigned.parent.mkdir()
         unsigned.write_bytes(PAYLOAD)
         with mock.patch.object(verify, "pinned_public_key", return_value=self.signer.public_key):
             code, output = self.run_main("--signed", str(unsigned), self.appimages[0])
         self.assertEqual(code, 1)
-        self.assertIn("error: Harness-linux-arm64.AppImage: signature refused (missing)", output)
-        self.assertIn("Harness-linux-x64.AppImage: signature verified", output)
+        self.assertIn("error: Tim-linux-arm64.AppImage: signature refused (missing)", output)
+        self.assertIn("Tim-linux-x64.AppImage: signature verified", output)
 
     def test_a_file_that_is_no_linux_appimage_of_the_release_is_refused(self):
         # The expected file: name comes from the release's own list, never from what was handed in.
         output = io.StringIO()
         with contextlib.redirect_stderr(output), self.assertRaises(SystemExit) as caught:
-            verify.main(["1.2.3", "--signed", str(self.folder / "Harness-macos.zip")])
+            verify.main(["1.2.3", "--signed", str(self.folder / "Tim-macos.zip")])
         self.assertEqual(caught.exception.code, 2)
-        self.assertIn("Harness-linux-x64.AppImage", output.getvalue())
+        self.assertIn("Tim-linux-x64.AppImage", output.getvalue())
 
     def test_the_command_takes_signed_files_and_no_key(self):
         output = io.StringIO()
