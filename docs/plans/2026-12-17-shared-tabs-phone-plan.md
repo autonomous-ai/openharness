@@ -61,6 +61,7 @@ component class run by the gateway process; nothing in `cli/src/core/`, no backe
 | Shares read | ≤ 1 per 15 min, at once on a `harness_shares` push; retry 1, 2, 5 min | Task 1 (`ApiClient`) |
 | Share rows kept | ≤ 1,000 grants (the server's `take`) | Task 1 |
 | Shared windows a phone holds | 1 per attached shared pane, ≤ 4 (`sharedWindowsMax`); a shared agent is never warmed | Task 7 |
+| Shares reads on an owner's word (`observer_share_changed`) | ≤ 1 a minute per owner's computer; words past it read once at the minute's end; one log line a held-back minute (`_sharesChangeMinutes`) | the phone, `app_state.dart` |
 | Share windows one daemon carries for remote apps | 1 per connection, ≤ 16 (`REMOTE_WINDOWS_MAX`) | Task 3 |
 | E2EE sessions one daemon holds | 64, every remote app together (`cli/src/lib/e2ee/manager.ts:93`), unchanged | — |
 | Open's answer | 15 s, then the next computer | Task 5 |

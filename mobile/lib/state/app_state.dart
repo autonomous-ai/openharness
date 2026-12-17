@@ -656,6 +656,7 @@ class AppNotifier extends ChangeNotifier {
     _sharedMachines = const [];
     _sharedStates.clear();
     _sharesFailing = false;
+    _forgetSharesChangeMinutes();
     // And every window carrying one: its connection is this account's.
     unawaited(_sharedAgents.closeAll());
     return ++_authRevision;
@@ -11088,14 +11089,65 @@ class AppNotifier extends ChangeNotifier {
   /// The carrying computer read [pane]'s share again on the owner's word, and it lets this account
   /// type now (#5035): the shares are read again, and a window read under a grant that still says
   /// write opens again, as write; the shares may say nothing new (desktop panel `_shareChanged`).
+  ///
+  /// Another account shapes that word, and each read costs the backend the whole shares list and
+  /// may reopen the pane: the first word from an owner's computer in a minute acts at once, and later
+  /// words that minute act once, at its end ([_sharesChangeMinutes]). The end's read is kept so
+  /// that control given back inside a held-back minute still reopens the pane as write, within the
+  /// minute and not at the 15-minute read.
   void _sharedShareChanged(TerminalPane pane, SharedWindow window) {
     if (_disposed || !identical(_sharedAgents.of(pane), window)) return;
+    final minute = _sharesChangeMinutes[pane.machineId];
+    if (minute == null) {
+      _sharesChangeRead(pane.machineId, {pane: window});
+    } else {
+      if (minute.held.isEmpty) {
+        appLog.info(
+          'share',
+          'pane: owner word capped; shares read at minute end',
+        );
+      }
+      minute.held[pane] = window;
+    }
+  }
+
+  /// How often an owner's computer's word ([_sharedShareChanged]) reads the shares, at most.
+  static const _sharesChangeEvery = Duration(minutes: 1);
+
+  /// Each owner's computer whose word read the shares within the last [_sharesChangeEvery], and
+  /// the panes whose word it held back since. In memory only; a key is a shared pane's machine, so
+  /// no more than the shares' 1,000 rows, and goes once its minute ends with nothing held.
+  final Map<String, ({Timer timer, Map<TerminalPane, SharedWindow> held})>
+  _sharesChangeMinutes = {};
+
+  /// The shares read again for [owner]'s word, and each pane in [told] whose window reads under a
+  /// grant that says write opens again; [owner]'s minute starts.
+  void _sharesChangeRead(String owner, Map<TerminalPane, SharedWindow> told) {
+    final held = <TerminalPane, SharedWindow>{};
+    _sharesChangeMinutes[owner] = (
+      timer: Timer(_sharesChangeEvery, () {
+        _sharesChangeMinutes.remove(owner);
+        if (held.isNotEmpty && !_disposed) _sharesChangeRead(owner, held);
+      }),
+      held: held,
+    );
     api.sharesChanged();
     _rereadMachines();
-    final grant = _sharedGrant(pane.machineId, pane.agentId);
-    if (grant != null && grant.canWrite && window.readOnly) {
-      unawaited(_restartSharedPane(pane));
+    for (final MapEntry(key: pane, value: window) in told.entries) {
+      if (!identical(_sharedAgents.of(pane), window)) continue;
+      final grant = _sharedGrant(pane.machineId, pane.agentId);
+      if (grant != null && grant.canWrite && window.readOnly) {
+        unawaited(_restartSharedPane(pane));
+      }
     }
+  }
+
+  /// The owners' minutes end with the account, or the app.
+  void _forgetSharesChangeMinutes() {
+    for (final minute in _sharesChangeMinutes.values) {
+      minute.timer.cancel();
+    }
+    _sharesChangeMinutes.clear();
   }
 
   /// The owner's terminal output for [pane], from its window.
@@ -12550,6 +12602,7 @@ class AppNotifier extends ChangeNotifier {
     _machineCacheSaveTimer?.cancel();
     _machineCacheSaveTimer = null;
     _clearAllTurnActivity();
+    _forgetSharesChangeMinutes();
     unawaited(_sharedAgents.closeAll());
     for (final pane in allPanes) {
       pane.session?.removeListener(notifyListeners);

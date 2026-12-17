@@ -176,6 +176,7 @@ panel:226-229, 382-386).
 | Panes per desk tab | 20 | `desk_sync.dart:24` |
 | Observers per harness | 100 | `owner.ts:235` |
 | Share windows a phone holds | 1 per attached shared pane, at most 4; a shared agent is never warmed | new, the phone |
+| Shares reads on an owner's word (`observer_share_changed`) | 1 a minute per owner's computer, at once; words past it read once at the minute's end, so control given back still reopens the pane as write; one log line a held-back minute, no names or ids | new, the phone (`app_state.dart` `_sharedShareChanged`); the carrying computer reads once a window (`relay.ts:126-127`), windows told at once sharing one read (`relay.ts:339-342`) |
 | Share windows one computer carries for remote apps | 1 per connection, at most 16 | new, `remoteWindows.ts` |
 | End-to-end sessions one computer holds | 64, every remote app together | `manager.ts:93`, unchanged |
 | Relay budget of a window's output | the carrying computer's per-minute terminal budgets on its backend link, shared with the member's own remote terminals there | `backend/src/lib/terminalRelay.ts:70`, unchanged |
