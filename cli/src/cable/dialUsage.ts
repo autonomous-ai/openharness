@@ -219,9 +219,16 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     openToday.clear()
   }
 
+  // The funnel's base beside every connected day: only a CLI that counts active sets it, so its rows share one base.
+  const connected = (): boolean => {
+    const dayFirst = add('dial_connected_installation_days')
+    add('dial_funnel_connected_installation_days')
+    return dayFirst
+  }
+
   const midnight = () => {
     stopMidnight = after(DAY_MS - now() % DAY_MS, () => {
-      add('dial_connected_installation_days')
+      connected()
       midnight()
     })
   }
@@ -260,8 +267,9 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     // A Wi-Fi device's input comes through the same wiring, and is no use of a dial.
     if (attaches === 0) return
     // A sleep can hold the midnight timer past the day's turn: a day the dial was used is a day it was connected.
-    add('dial_connected_installation_days')
+    connected()
     add('dial_used_installation_days')
+    add('dial_active_installation_days')
     if (sink.firstEver('used')) add('dial_first_use_installations')
   }
 
@@ -383,7 +391,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       attaches++
       // The day's first connection is the one that sets the day's flag, which the sink keeps: a restart of the devices
       // is no new first.
-      const dayFirst = add('dial_connected_installation_days')
+      const dayFirst = connected()
       if (attaches === 1) midnight()
       const first = sink.unreached('connected')
       if (!first && !dayFirst) return
@@ -601,6 +609,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${kind}`)
       // From this CLI on, the devices refuse a card only at a full limit: an older CLI's `limited` was also its timing.
       if (result === 'limited') add('dial_notice_limited_full')
+      if (result === 'shown' && attaches > 0) {
+        // A sleep can hold the midnight timer past the day's turn: a day a notice is shown on the dial is a day it was
+        // connected, as in used().
+        connected()
+        add('dial_active_installation_days')
+      }
     },
 
     noticeReminded() {
