@@ -17,8 +17,6 @@ ROOT, FixtureSigner, artifact_upload_script, make_parts = (
     fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
-SHA = "a" * 40
-PAIR_PATH = ".github/workflows/desktop-update-pair.yml"
 GCLOUD = f"#!{sys.executable} -I\n" + r'''import json, os, sys
 from pathlib import Path
 path = Path(os.environ['FAKE_CLOUD_STATE'])
@@ -88,21 +86,8 @@ class DesktopPublicationTests(unittest.TestCase):
         client = bindir / "gcloud"
         client.write_text(GCLOUD)
         client.chmod(0o755)
-        # gh: logs its arguments, answers what the test put in gh-answer.json.
-        (bindir / "gh").write_text(f"#!{sys.executable} -I\n" + r'''import json, os, sys
-from pathlib import Path
-root = Path(os.environ["FAKE_GH_ROOT"])
-with (root / "gh.log").open("a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\n")
-answer = root / "gh-answer.json"
-if not answer.exists():
-    sys.exit("gh: HTTP 403: Resource not accessible by integration")
-sys.stdout.write(answer.read_text())
-''')
-        (bindir / "gh").chmod(0o755)
         self.state_path = self.root / "cloud.json"
-        self.env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", FAKE_CLOUD_STATE=str(self.state_path),
-                        FAKE_GH_ROOT=str(self.root), GITHUB_REPOSITORY="owner/project")
+        self.env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", FAKE_CLOUD_STATE=str(self.state_path))
         self.seed()
 
     def seed(self, version="1.2.1"):
@@ -123,122 +108,52 @@ sys.stdout.write(answer.read_text())
         self.state_path.write_text(json.dumps(dict(objects={URI: dict(generation=7, data=json.dumps(live))})))
 
     def harness_only(self, version="1.2.1"):
-        """A manifest from before Tim: the old keys alone, which every install from before Tim reads."""
-        bridge = make_parts(self.root / "old", version, "https://fixture.invalid/old", self.signer, bridge=True)
-        return {key: entry for key, entry in bridge.items() if key.startswith("desktop-")}
+        """A manifest from before the bridge: the old desktop-* keys alone, Tim's entries under their names."""
+        return {key.replace("tim-", "desktop-", 1): dict(entry, version=version) for key, entry in self.entries.items()}
 
-    def test_parts_are_tims_keys_and_the_bridge_adds_the_old_ones(self):
+    def test_parts_are_tims_six_with_its_nine_keys_and_nothing_of_the_bridge(self):
         publisher = fixture.publisher
+        self.assertEqual(len(publisher.PARTS), 6)
         self.assertEqual(set().union(*publisher.PARTS.values()), set(publisher.verification.KEYS))
-        self.assertEqual(set().union(*publisher.BRIDGE_PARTS.values()), set(publisher.verification.BRIDGE_KEYS))
-        self.assertEqual(publisher.parts_for(False), publisher.PARTS)
-        self.assertEqual(publisher.parts_for(True), dict(publisher.PARTS, **publisher.BRIDGE_PARTS))
-        self.assertFalse(set(publisher.PARTS) & set(publisher.BRIDGE_PARTS))
+        self.assertEqual(len(publisher.verification.KEYS), 9)
+        self.assertTrue(all(key.startswith("tim-") for key in publisher.verification.KEYS))
+        for name in ("BRIDGE_PARTS", "parts_for", "require_update_pair"):
+            self.assertFalse(hasattr(publisher, name), name)
+        for name in ("BRIDGE_KEYS", "keys_for"):
+            self.assertFalse(hasattr(publisher.verification, name), name)
 
-    def test_the_bridge_publishes_both_shapes_in_one_write_over_a_manifest_from_before_tim(self):
-        old = self.harness_only()
-        self.seed_live(dict(old, **{"other-product": {"keep": True}}))
-        entries = make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer, bridge=True)
-        self.answer([self.passed_run()])
-        for flags in (("--check-only", "--bridge", "--update-pair", SHA), ("--bridge",)):
+    # The bridge release (1.4.77) put the first tim-* keys beside the desktop-* ones: a manifest without them is one it
+    # never reached, and nothing writes the desktop-* keys again.
+    def test_a_manifest_with_no_tim_key_is_refused_in_preflight_and_publication(self):
+        for initialize in ((), ("--allow-initialize",)):
+            for flags in ((), ("--check-only",)):
+                with self.subTest(flags=initialize + flags):
+                    self.seed_live(dict(self.harness_only(), **{"other-product": {"keep": True}}))
+                    result, state = self.run_publisher(flags=initialize + flags)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("has no tim-* key", result.stderr)
+                    self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_a_desktop_part_is_refused_before_gcs(self):
+        for name, part in (("harness-linux-x64.json", {"desktop-linux-x64": self.entries["tim-linux-x64"]}),
+                           ("linux-x64.json", dict(json.loads((self.parts / "linux-x64.json").read_text()),
+                                                   **{"desktop-linux-x64": self.entries["tim-linux-x64"]}))):
+            with self.subTest(name=name):
+                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                (self.parts / name).write_text(json.dumps(part))
+                result, state = self.run_publisher()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(state.get("calls", []), [])
+                (self.parts / "harness-linux-x64.json").unlink(missing_ok=True)
+
+    def test_the_bridges_flags_are_gone(self):
+        for flags in (("--bridge",), ("--check-only", "--bridge"), ("--check-only", "--update-pair", "a" * 40),
+                      ("--check-only", "--candidate")):
             with self.subTest(flags=flags):
                 result, state = self.run_publisher(flags=flags)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        live = json.loads(state["objects"][URI]["data"])
-        self.assertEqual({key: live[key] for key in entries}, entries)
-        self.assertEqual(len(entries), 18)
-        self.assertEqual(live["other-product"], {"keep": True})
-        # One write of the manifest; gcs_manifest.py's pinned read is a copy from it, not to it.
-        self.assertEqual(len([call for call in state["calls"] if call[:2] == ["storage", "cp"] and call[-1] == URI]), 1)
-
-    def answer(self, runs):
-        (self.root / "gh-answer.json").write_text(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
-
-    @staticmethod
-    def passed_run(**change):
-        run = dict(id=4242, head_sha=SHA, status="completed", conclusion="success", path=PAIR_PATH,
-                   event="workflow_dispatch", display_title="Desktop update pair from the newest release",
-                   html_url="https://github.com/owner/project/actions/runs/4242")
-        run.update(change)
-        return run
-
-    def gh_calls(self):
-        log = self.root / "gh.log"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-
-    def bridge_preflight(self):
-        self.seed_live(self.harness_only())
-        return self.run_publisher(flags=("--check-only", "--bridge", "--update-pair", SHA))
-
-    # The bridge moves every install from before Tim: it is released only from a commit whose update pair passed
-    # (desktop/RELEASE.md, "Tim: the bridge release"), found with one call to GitHub.
-    def test_the_bridges_preflight_finds_a_passed_update_pair_for_the_exact_commit_in_one_call(self):
-        self.answer([self.passed_run()])
-        result, state = self.bridge_preflight()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("update pair passed for " + SHA + ": run 4242 (Desktop update pair from the newest release), "
-                      "https://github.com/owner/project/actions/runs/4242", result.stdout)
-        self.assertEqual(self.gh_calls(), [[
-            "api", f"repos/owner/project/actions/workflows/desktop-update-pair.yml/runs?head_sha={SHA}&status=success&per_page=10"]])
-        self.assertEqual(state["objects"][URI]["generation"], 7)
-
-    def test_the_bridges_preflight_refuses_without_a_passed_update_pair_saying_why(self):
-        for runs in ([], [self.passed_run(head_sha="b" * 40)], [self.passed_run(conclusion="failure")],
-                     [self.passed_run(status="in_progress", conclusion=None)],
-                     [self.passed_run(path=".github/workflows/other.yml")],
-                     # A pull_request run reports the PR head's SHA but runs the base branch's workflow file: only
-                     # a dispatch runs the pair as the release commit holds it.
-                     [self.passed_run(event="pull_request")], [self.passed_run(event="pull_request_target")],
-                     # A pass from a hand-picked N-1 (old_tag) proves an update from that release, not from the newest
-                     # one the commit contains, which installs now run.
-                     [self.passed_run(display_title="Desktop update pair from v1.4.10_desktop")],
-                     [self.passed_run(display_title="Desktop update pair from the newest release ")],
-                     [self.passed_run(display_title=None)]):
-            with self.subTest(runs=runs):
-                self.answer(runs)
-                result, _ = self.bridge_preflight()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"no successful desktop-update-pair.yml run for {SHA}", result.stderr)
-                self.assertIn("titled 'Desktop update pair from the newest release'", result.stderr)
-        (self.root / "gh-answer.json").unlink()
-        result, _ = self.bridge_preflight()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("could not ask GitHub for the update pair's runs", result.stderr)
-        self.assertIn("HTTP 403", result.stderr)
-
-    # A candidate (--prepare) writes only under harness/desktop-candidates/, never a live key: its bridge preflight
-    # asks GitHub nothing. The update pair guards the step that can't be undone, the bridge's own publication.
-    def test_a_candidates_bridge_preflight_asks_for_no_update_pair(self):
-        self.seed_live(self.harness_only())
-        result, _ = self.run_publisher(flags=("--check-only", "--bridge", "--candidate"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.gh_calls(), [])
-        self.assertIn("a candidate", result.stdout)
-        result, _ = self.run_publisher(flags=("--bridge", "--candidate"))
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("--candidate is only a check", result.stderr)
-
-    def test_the_bridges_preflight_needs_the_commit_and_no_other_release_asks(self):
-        self.seed_live(self.harness_only())
-        result, _ = self.run_publisher(flags=("--check-only", "--bridge"))
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("--bridge --check-only needs --update-pair <the release commit>, or --candidate", result.stderr)
-        for sha in ("a" * 39, "A" * 40, "main"):
-            result, _ = self.run_publisher(flags=("--check-only", "--bridge", "--update-pair", sha))
-            self.assertNotEqual(result.returncode, 0)
-        self.seed()
-        result, _ = self.run_publisher(flags=("--check-only",))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.gh_calls(), [])
-
-    def test_the_first_release_with_tims_keys_must_be_the_bridge(self):
-        self.seed_live(self.harness_only())
-        for flags in ((), ("--check-only",)):
-            with self.subTest(flags=flags):
-                result, state = self.run_publisher(flags=flags)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("must be the bridge", result.stderr)
-                self.assertEqual(state["objects"][URI]["generation"], 7)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unrecognized arguments", result.stderr)
+                self.assertEqual(state.get("calls", []), [])
 
     def test_after_the_bridge_the_old_keys_stay_frozen(self):
         old = self.harness_only("1.2.1")
@@ -248,32 +163,14 @@ sys.stdout.write(answer.read_text())
         live = json.loads(state["objects"][URI]["data"])
         self.assertEqual({key: live[key] for key in old}, old)
         self.assertEqual({key: live[key]["version"] for key in self.entries}, dict.fromkeys(self.entries, "1.2.2"))
-        make_parts(self.parts, "1.2.3", "https://fixture.invalid/1.2.3", self.signer, bridge=True)
-        self.answer([self.passed_run()])
-        for flags in (("--bridge",), ("--check-only", "--bridge", "--update-pair", SHA)):
-            with self.subTest(flags=flags):
-                result, state = self.run_publisher("1.2.3", flags=flags)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("already published", result.stderr)
-                self.assertEqual(state["objects"][URI]["generation"], 8)
-
-    def test_parts_must_be_the_shape_the_release_declares(self):
-        self.seed_live(self.harness_only())
-        result, state = self.run_publisher(flags=("--bridge",))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("missing=", result.stderr)
-        self.seed()
-        make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer, bridge=True)
-        result, state = self.run_publisher()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("extra=", result.stderr)
-        self.assertEqual(state.get("calls", []), [])
 
     def test_complete_manifest_is_written_once_and_preserves_other_keys(self):
         result, state = self.run_publisher()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Published all 9 Desktop 1.2.2 entries", result.stdout)
         live = json.loads(state["objects"][URI]["data"])
         self.assertEqual(live["other-product"], {"keep": True})
+        self.assertEqual(len(self.entries), 9)
         self.assertEqual({key: live[key] for key in self.entries}, self.entries)
         for key, part in (("tim-linux-x64", "linux-x64.json"), ("tim-linux-arm64", "linux-arm64.json")):
             self.assertEqual(live[key]["signature"], json.loads((self.parts / part).read_text())[key]["signature"])

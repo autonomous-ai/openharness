@@ -32,7 +32,6 @@ PREFIX = 'harness/desktop-candidates/123-1-' + 'c' * 32
 VERSION = '1.2.55'
 NOW = datetime.now(timezone.utc)
 LINUX = ('tim-linux-x64', 'tim-linux-arm64')
-BRIDGE_LINUX = ('desktop-linux-x64', 'desktop-linux-arm64')
 
 
 def setUpModule():
@@ -41,8 +40,7 @@ def setUpModule():
     folder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(folder.cleanup)
     SIGNER = fixture.FixtureSigner(folder.name)
-    SIGNATURES = {key: SIGNER.sign(key.encode(), fixture.desktop_comment(candidate.FILES[key], VERSION))
-                  for key in LINUX + BRIDGE_LINUX}
+    SIGNATURES = {key: SIGNER.sign(key.encode(), fixture.desktop_comment(candidate.FILES[key], VERSION)) for key in LINUX}
 
 
 def tree_entry(path, number, kind='tree'):
@@ -68,10 +66,9 @@ TREES = {
 INPUTS = candidate.build_inputs(TREE, lambda sha: TREES[sha])
 
 
-def make_receipt(bridge=False):
+def make_receipt():
     entries = {}
-    for index, key in enumerate(candidate.verification.keys_for(bridge), 1):
-        filename = candidate.FILES[key]
+    for index, (key, filename) in enumerate(candidate.FILES.items(), 1):
         payload = key.encode()
         entries[key] = dict(version=VERSION, size=len(payload), sha256=hashlib.sha256(payload).hexdigest(),
                             generation=str(index), url=f'https://storage.googleapis.com/{BUCKET}/{PREFIX}/{filename}?generation={index}')
@@ -188,8 +185,8 @@ class CandidateIdentityTests(unittest.TestCase):
             lambda r: r.update(prefix=PREFIX.replace('/123-', '/124-')),
             lambda r: r['artifacts'].pop('tim-linux-arm64'),
             lambda r: r['artifacts'].update(extra=r['artifacts']['tim-macos']),
-            # An old key in a release after the bridge: the frozen keys never move again.
-            lambda r: r['artifacts'].update(make_receipt(bridge=True)['artifacts']),
+            # An old key, as a candidate for the bridge release held: the frozen keys never move again.
+            lambda r: r['artifacts'].update({'desktop-macos': dict(r['artifacts']['tim-macos'])}),
             lambda r: r['artifacts']['tim-macos'].update(size=True),
             lambda r: r['artifacts']['tim-macos'].update(sha256='bad'),
             lambda r: r['artifacts']['tim-macos'].update(generation='0'),
@@ -204,27 +201,20 @@ class CandidateIdentityTests(unittest.TestCase):
                 change(receipt)
                 self.read(receipt)
 
-    def test_files_are_tims_packages_and_the_bridges_harness_ones(self):
+    def test_files_are_tims_nine_packages_alone(self):
         self.assertEqual(candidate.FILES, {
             'tim-macos': 'Tim-macos.zip', 'tim-macos-dmg': 'Tim-macos.dmg', 'tim-macos-arm64': 'Tim-macos-arm64.zip',
             'tim-macos-arm64-dmg': 'Tim-macos-arm64.dmg', 'tim-linux-x64': 'Tim-linux-x64.AppImage',
             'tim-linux-arm64': 'Tim-linux-arm64.AppImage', 'tim-windows-x64': 'Tim-windows-x64.zip',
             'tim-windows-arm64': 'Tim-windows-arm64.zip', 'tim-windows-installer': 'Tim-install.exe',
-            'desktop-macos': 'Harness-macos.zip', 'desktop-macos-dmg': 'Harness-macos.dmg',
-            'desktop-macos-arm64': 'Harness-macos-arm64.zip', 'desktop-macos-arm64-dmg': 'Harness-macos-arm64.dmg',
-            'desktop-linux-x64': 'Harness-linux-x64.AppImage', 'desktop-linux-arm64': 'Harness-linux-arm64.AppImage',
-            'desktop-windows-x64': 'Harness-windows-x64.zip', 'desktop-windows-arm64': 'Harness-windows-arm64.zip',
-            'desktop-windows-installer': 'harness-install.exe',
         })
         self.assertEqual({key: name for key, name in candidate.FILES.items() if key in candidate.verification.SIGNED},
                          candidate.verification.SIGNED)
 
-    def test_a_bridge_candidate_is_reused_only_by_the_bridge_release(self):
-        self.assertEqual(set(self.read(make_receipt(bridge=True), bridge=True)['artifacts']),
-                         set(candidate.verification.keys_for(True)))
-        for receipt, bridge in ((make_receipt(bridge=True), False), (make_receipt(), True)):
-            with self.subTest(bridge=bridge), self.assertRaisesRegex(ValueError, 'does not contain exactly'):
-                self.read(receipt, bridge=bridge)
+    def test_the_bridge_flag_is_gone(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET, '--bridge'])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_incomplete_or_forged_input_tree_response_cannot_reuse(self):
         for change in ['truncated', 'missing-root', 'wrong-sha', 'duplicate', 'symlink', 'bad-child-sha']:
@@ -386,19 +376,6 @@ class CandidateIdentityTests(unittest.TestCase):
                 candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET])
             output.assert_not_called()
 
-    def test_the_bridge_flag_reaches_the_lookup_and_the_promotion(self):
-        receipt = make_receipt(bridge=True)
-        identity = {key: receipt[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
-        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), \
-                patch.object(candidate, 'context', return_value=identity), \
-                patch.object(candidate, 'find_candidate', return_value=receipt) as find, \
-                patch.object(candidate, 'check_sources'), patch.object(candidate, 'output'), \
-                patch.object(candidate, 'promote') as promote, contextlib.redirect_stdout(io.StringIO()):
-            candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET, '--bridge',
-                            '--destination', f'harness/desktop/{VERSION}', '--scratch', 'harness/desktop/.ci/456-1'])
-        self.assertIs(find.call_args.kwargs['bridge'], True)
-        promote.assert_called_once_with(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', True)
-
     def test_lookup_failure_falls_back_but_disposable_check_requires_reuse(self):
         receipt = make_receipt()
         identity = {key: receipt[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
@@ -535,12 +512,7 @@ class BuildInputTests(unittest.TestCase):
 
 class CandidatePromotionTests(unittest.TestCase):
     def test_copies_pinned_bytes_and_preserves_canonical_manifest_contract(self):
-        for bridge in (False, True):
-            with self.subTest(bridge=bridge):
-                self.promote_and_check(bridge)
-
-    def promote_and_check(self, bridge):
-        receipt = make_receipt(bridge)
+        receipt = make_receipt()
         objects = {candidate.source_uri(receipt, key): key.encode() for key in receipt['artifacts']}
         # A different current object cannot change which generation is copied.
         objects.update({uri.split('#')[0]: b'changed after verification' for uri in list(objects)})
@@ -563,34 +535,37 @@ class CandidatePromotionTests(unittest.TestCase):
             return hashlib.sha256(objects[uri[:-2]]).hexdigest()
         with patch.object(candidate, 'gcloud', side_effect=gcloud), \
                 patch.object(candidate.put, 'read_sha256', side_effect=read_sha256):
-            candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', bridge)
+            candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
             before, copied = copy.deepcopy(objects), len(calls)
             # A rerun finds every file and part already there with the same bytes: it copies nothing and succeeds.
-            candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', bridge)
+            candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
             self.assertEqual((before, copied), (objects, len(calls)))
             # Different bytes at a release path fail loudly and stay.
             zip_path = f'gs://{BUCKET}/harness/desktop/{VERSION}/{candidate.FILES["tim-macos"]}'
             objects[zip_path] = b'other bytes'
             with self.assertRaisesRegex(RuntimeError, f'{re.escape(zip_path)} already holds different bytes'):
-                candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', bridge)
+                candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
             self.assertEqual(objects[zip_path], b'other bytes')
             objects[zip_path] = before[zip_path]
-            # A receipt of the other shape is not promoted: its parts would not be the release's.
-            with self.assertRaisesRegex(ValueError, 'does not contain exactly'):
-                candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', not bridge)
         released = {name for name in objects if name.startswith(f'gs://{BUCKET}/harness/desktop/{VERSION}/')}
-        self.assertEqual(released, {f'gs://{BUCKET}/harness/desktop/{VERSION}/{candidate.FILES[key]}'
-                                    for key in candidate.verification.keys_for(bridge)})
-        for key in receipt['artifacts']:
-            self.assertEqual(objects[f'gs://{BUCKET}/harness/desktop/{VERSION}/{candidate.FILES[key]}'], key.encode())
+        self.assertEqual(released, {f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}' for filename in candidate.FILES.values()})
+        for key, filename in candidate.FILES.items():
+            self.assertEqual(objects[f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}'], key.encode())
         with tempfile.TemporaryDirectory() as folder:
-            for name in candidate.publisher.parts_for(bridge):
+            for name in candidate.publisher.PARTS:
                 (Path(folder) / name).write_bytes(objects[f'gs://{BUCKET}/harness/desktop/.ci/456-1/{name}'])
-            entries = candidate.publisher.read_parts(Path(folder), VERSION, bridge)
+            entries = candidate.publisher.read_parts(Path(folder), VERSION)
         self.assertTrue(all(entry['url'].startswith(f'https://cdn.autonomous.ai/harness/desktop/{VERSION}/') for entry in entries.values()))
-        linux = LINUX + BRIDGE_LINUX if bridge else LINUX
-        self.assertEqual({key: entries[key].get('signature') for key in linux}, {key: SIGNATURES[key] for key in linux})
+        self.assertEqual({key: entries[key].get('signature') for key in LINUX}, SIGNATURES)
         self.assertFalse(any('metadata.json' in call[3] for call in calls))
+
+    def test_promotion_refuses_a_receipt_holding_an_old_key_before_any_write(self):
+        receipt = make_receipt()
+        receipt['artifacts']['desktop-macos'] = dict(receipt['artifacts']['tim-macos'])
+        with patch.object(candidate, 'gcloud') as gcloud:
+            with self.assertRaisesRegex(ValueError, 'does not contain exactly 9 artifacts'):
+                candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
+            gcloud.assert_not_called()
 
     def test_promotion_refuses_a_receipt_whose_linux_entry_has_no_signature_before_any_write(self):
         receipt = make_receipt()
@@ -612,16 +587,15 @@ class CandidatePromotionTests(unittest.TestCase):
                 candidate.check_sources(receipt)
 
     def test_source_check_uses_every_pinned_generation(self):
-        for bridge in (False, True):
-            receipt = make_receipt(bridge)
-            seen = []
-            def describe(uri):
-                seen.append(uri)
-                key = next(key for key in receipt['artifacts'] if uri == candidate.source_uri(receipt, key))
-                return receipt['artifacts'][key]
-            with self.subTest(bridge=bridge), patch.object(candidate, 'describe', side_effect=describe):
-                candidate.check_sources(receipt)
-                self.assertEqual(set(seen), {candidate.source_uri(receipt, key) for key in candidate.verification.keys_for(bridge)})
+        receipt = make_receipt()
+        seen = []
+        def describe(uri):
+            seen.append(uri)
+            key = next(key for key in candidate.FILES if uri == candidate.source_uri(receipt, key))
+            return receipt['artifacts'][key]
+        with patch.object(candidate, 'describe', side_effect=describe):
+            candidate.check_sources(receipt)
+        self.assertEqual(set(seen), {candidate.source_uri(receipt, key) for key in candidate.FILES})
 
     def test_sealing_rejects_missing_platform_or_wrong_source_url(self):
         receipt = make_receipt()
@@ -638,9 +612,6 @@ class CandidatePromotionTests(unittest.TestCase):
                 (path / 'linux-arm64.json').unlink()
                 with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
-                # The bridge seals both shapes: twelve parts, Harness's six beside Tim's.
-                with self.assertRaisesRegex(ValueError, 'expected 12 platform manifests'):
-                    candidate.seal(VERSION, BUCKET, PREFIX, path, identity, bridge=True)
 
     def test_sealing_checks_linux_signatures_with_the_key_it_is_given(self):
         receipt = make_receipt()
@@ -664,7 +635,7 @@ class CandidatePromotionTests(unittest.TestCase):
                 sealed = candidate.seal(VERSION, BUCKET, PREFIX, path, identity, public_key=SIGNER.public_key)
                 with self.assertRaisesRegex(ValueError, 'failed verification'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
-        self.assertEqual({key: sealed['artifacts'][key]['signature'] for key in LINUX}, {key: SIGNATURES[key] for key in LINUX})
+        self.assertEqual({key: sealed['artifacts'][key]['signature'] for key in LINUX}, SIGNATURES)
 
     def test_cleanup_never_selects_production_recent_unknown_or_unpinned_objects(self):
         def object_at(prefix, name, days=8, generation='17'):
@@ -672,9 +643,6 @@ class CandidatePromotionTests(unittest.TestCase):
         filename = candidate.FILES['tim-macos']
         old = object_at(PREFIX, filename)
         self.assertEqual(candidate.expired_objects([old], NOW), [f'{PREFIX}/{filename}#17'])
-        # A bridge candidate's Harness-shaped files expire with it.
-        bridge = object_at(PREFIX, candidate.FILES['desktop-macos'])
-        self.assertEqual(candidate.expired_objects([old, bridge], NOW), [f'{PREFIX}/{filename}#17', f'{PREFIX}/Harness-macos.zip#17'])
         self.assertEqual(candidate.expired_objects([object_at('harness/desktop/1.2.54', filename)], NOW), [])
         self.assertEqual(candidate.expired_objects([old, object_at(PREFIX, candidate.FILES['tim-linux-x64'], days=1)], NOW), [])
         self.assertEqual(candidate.expired_objects([old, object_at(PREFIX, 'unrecognized.txt')], NOW), [])

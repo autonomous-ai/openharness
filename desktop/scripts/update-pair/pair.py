@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""The shared parts of the update-pair check (README.md): the versions and the manifest. The bridge's Windows zip is
-the release's own tool's, desktop/scripts/harness_shaped_zip.py.
+"""The shared parts of the update-pair check (README.md): the versions and the manifest.
 
   pair.py versions <vX.Y.Z_desktop>                      prints `old=X.Y.Z` and `new=X.Y.(Z+1)`, one a line
   pair.py manifest <os> <arch> <version> <file> <serve folder> <base url> [<signature file>]
@@ -9,11 +8,11 @@ the release's own tool's, desktop/scripts/harness_shaped_zip.py.
   pair.py check-state <state.json> <token> <names file>  the marker and every name in <names file> are still there
 
 `manifest` copies <file> to <serve folder>/<version>/<its name> and writes <serve folder>/metadata.json, which offers it
-on the old desktop-* keys alone: the keys an install from before Tim reads (RELEASE.md, "Tim: the bridge release").
-Linux's entry carries the Tauri signature the old updater checks, so <signature file> is required there.
+on Tim's tim-* keys alone, the ones Tim's updater reads. Linux's entry carries the Tauri signature the updater checks,
+so <signature file> is required there.
 
 The state commands read the app's settings, `desktop-app-v2/state.json` in Harness's data folder (HarnessFileStore:
-`{"version": 1, "values": {...}}`), to show they carry over the update and the move. They print names, never a value.
+`{"version": 1, "values": {...}}`), to show they carry over the update. They print names, never a value.
 Standard library only; run as `python3 -I`.
 """
 import hashlib
@@ -25,15 +24,15 @@ from pathlib import Path
 
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 TAG = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))_desktop")
-# What each old updater reads (desktop_updater.dart before Tim, `_otaKeys`), most preferred first. Apple Silicon reads
-# the arm64 build and the Intel one, as the bridge publishes both; here both name the one build this run made.
+# What Tim's updater reads (desktop_updater.dart, `_otaKeys`), most preferred first. Apple Silicon and Windows on Arm
+# read their own build and the x64 one, as a release publishes both; here both name the one build this run made.
 KEYS = {
-    ("macos", "arm64"): ("desktop-macos-arm64", "desktop-macos"),
-    ("macos", "x64"): ("desktop-macos",),
-    ("linux", "x64"): ("desktop-linux-x64",),
-    ("linux", "arm64"): ("desktop-linux-arm64",),
-    ("windows", "x64"): ("desktop-windows-x64",),
-    ("windows", "arm64"): ("desktop-windows-arm64",),
+    ("macos", "arm64"): ("tim-macos-arm64", "tim-macos"),
+    ("macos", "x64"): ("tim-macos",),
+    ("linux", "x64"): ("tim-linux-x64",),
+    ("linux", "arm64"): ("tim-linux-arm64",),
+    ("windows", "x64"): ("tim-windows-x64",),
+    ("windows", "arm64"): ("tim-windows-arm64", "tim-windows-x64"),
 }
 
 
@@ -60,10 +59,10 @@ def sha256(path):
 
 
 def manifest(os_name, arch, version, file, serve, base_url, signature=None):
-    """Serves [file] as [version] on this OS's old keys; returns the manifest it wrote."""
+    """Serves [file] as [version] on this OS's keys; returns the manifest it wrote."""
     keys = KEYS.get((os_name, arch))
     if keys is None:
-        raise Refused(f"no old keys for {os_name} {arch}")
+        raise Refused(f"no keys for {os_name} {arch}")
     if not VERSION.fullmatch(version):
         raise Refused(f"{version!r} is not X.Y.Z")
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", base_url):

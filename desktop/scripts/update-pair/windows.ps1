@@ -1,18 +1,15 @@
-# The update pair on Windows (README.md): an install from before Tim (Programs\Harness, its Start Menu shortcut, a
-# shortcut on the Desktop and one pinned to the taskbar) updates to the bridge and is Programs\Tim in place.
+# The update pair on Windows (README.md): Tim installed in Programs\Tim (its Start Menu shortcut, a shortcut on the
+# Desktop and one pinned to the taskbar) updates to this branch's Tim in place.
 #
 #   pwsh desktop/scripts/update-pair/windows.ps1 -Step build -Old <N-1 checkout> -Tag <vX.Y.Z_desktop> -Out <out>
 #   pwsh desktop/scripts/update-pair/windows.ps1 -Step run -Old <N-1 checkout> -Out <out>
 #
 # build: N-1 from the release tag's checkout (its launcher from pty, its app, its package-windows.ps1), as that
-# release's version; N from this checkout, the next patch: its launcher from pty (the Windows-only pty/src/desktop the
-# move runs in), its app, its package-windows.ps1, then the bridge's Harness-windows zip (Tim.exe and Tim.ico named
-# Harness by desktop/scripts/harness_shaped_zip.py, the tool upload-desktop-windows.sh --bridge runs), checked by
-# check-windows-zip.py. Unsigned, as a release
-# is while WINDOWS_SIGNING is off. Both ask only 127.0.0.1:8899's manifest (DESKTOP_UPDATE_METADATA_URL), which offers N
-# on the old key.
+# release's version; N from this checkout, the next patch: its launcher from pty, its app, its package-windows.ps1 zip,
+# checked by check-windows-zip.py. Unsigned, as a release is while WINDOWS_SIGNING is off. Both ask only
+# 127.0.0.1:8899's manifest (DESKTOP_UPDATE_METADATA_URL), which offers N on Tim's key.
 # run: installs N-1 with its own launcher's --install from the extracted zip, adds the person's shortcuts and one that
-# is not Harness's, has N-1's own updater install N (drive_old_updater.dart), and checks what the person has then.
+# is not Tim's, has N-1's own updater install N (drive_old_updater.dart), and checks what the person has then.
 # Prints `ok:` lines and stops at the first `FAILED:`. It changes the user's programs, shortcuts and registry, so it runs
 # on a GitHub-hosted runner only.
 param(
@@ -43,7 +40,7 @@ $BaseUrl = "http://127.0.0.1:$Port"
 $MetadataUrl = "$BaseUrl/metadata.json"
 # Every wait polls for what it waits for and gives up at its own bound; none sleeps for a fixed time.
 $AppWait = 90
-$MoveWait = 240
+$UpdateWait = 240
 $arch, $target = switch ($env:PROCESSOR_ARCHITECTURE) {
   'AMD64' { 'x64', 'x86_64-pc-windows-msvc' }
   'ARM64' { 'arm64', 'aarch64-pc-windows-msvc' }
@@ -117,24 +114,20 @@ function Build-Pair {
 
   $n1 = Build-Install $Old $oldVersion 'n1'
   New-Item -ItemType Directory -Force -Path (Join-Path $Out 'n1') | Out-Null
-  Copy-Item -LiteralPath $n1 -Destination (Join-Path $Out "n1\Harness-windows-$arch.zip")
-  Ok "N-1 is $Tag's Harness-windows-$arch zip, $oldVersion"
+  Copy-Item -LiteralPath $n1 -Destination (Join-Path $Out "n1\Tim-windows-$arch.zip")
+  Ok "N-1 is $Tag's Tim-windows-$arch zip, $oldVersion"
 
-  $tim = Build-Install $repo $newVersion 'n'
-  $bridge = Join-Path $Out "Harness-windows-$arch.zip"
-  # The release's own rename (upload-desktop-windows.sh --bridge runs the same tool).
-  $renamed = & python -I (Join-Path $desktop 'scripts\harness_shaped_zip.py') $tim $bridge 2>&1
-  if ($LASTEXITCODE -ne 0) { Fail "the bridge's zip could not be made: $renamed" }
-  Write-Output $renamed
-  $checked = & python -I (Join-Path $desktop 'scripts\check-windows-zip.py') $bridge $newVersion Harness 2>&1
-  if ($LASTEXITCODE -ne 0) { Fail "the bridge's zip is not an install an old updater takes: $checked" }
-  Pair manifest windows $arch $newVersion $bridge (Join-Path $Out 'serve') $BaseUrl | Write-Output
+  $built = Build-Install $repo $newVersion 'n'
+  $zip = Join-Path $Out "Tim-windows-$arch.zip"
+  Copy-Item -LiteralPath $built -Destination $zip
+  $checked = & python -I (Join-Path $desktop 'scripts\check-windows-zip.py') $zip $newVersion 2>&1
+  if ($LASTEXITCODE -ne 0) { Fail "N's zip is not an install Tim's updater takes: $checked" }
+  Pair manifest windows $arch $newVersion $zip (Join-Path $Out 'serve') $BaseUrl | Write-Output
   Set-Content -LiteralPath (Join-Path $Out 'versions') -Value "old=$oldVersion", "new=$newVersion" -Encoding utf8
-  Ok "N is this branch's Harness-windows-$arch zip, $newVersion, as the bridge publishes it on the old key"
+  Ok "N is this branch's Tim-windows-$arch zip, $newVersion, as a release publishes it on Tim's key"
 }
 
 $programs = Join-Path $env:LOCALAPPDATA 'Programs'
-$legacy = Join-Path $programs 'Harness'
 $timRoot = Join-Path $programs 'Tim'
 $startMenu = [Environment]::GetFolderPath('Programs')
 $desktopFolder = [Environment]::GetFolderPath('Desktop')
@@ -171,12 +164,15 @@ function Expect-Link([string]$Path, [string]$Target, [string]$Icon, [string]$Dir
   }
   Ok "$What starts $Target"
 }
-function Moved([string]$NewVersion) {
-  $current = Join-Path $timRoot 'current'
-  if (-not (Test-Path -LiteralPath (Join-Path $timRoot 'Tim.exe')) -or -not (Test-Path -LiteralPath $current)) { return $false }
-  if ("$(Get-Content -LiteralPath $current -Raw)".Trim() -ne $NewVersion) { return $false }
-  if (-not (App-Pid (Join-Path $timRoot "app\$NewVersion\harness-desktop.exe"))) { return $false }
-  return -not (Test-Path -LiteralPath $legacy)
+# A pointer file's version (current, previous), or $null where there is none.
+function Pointer([string]$Name) {
+  $path = Join-Path $timRoot $Name
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  return "$(Get-Content -LiteralPath $path -Raw)".Trim()
+}
+function Updated([string]$NewVersion) {
+  if (-not (Test-Path -LiteralPath (Join-Path $timRoot 'Tim.exe')) -or (Pointer 'current') -ne $NewVersion) { return $false }
+  return [bool](App-Pid (Join-Path $timRoot "app\$NewVersion\harness-desktop.exe"))
 }
 # A registry value, or $null where the key has none (strict mode refuses a missing property).
 function Value-Of([string]$Key, [string]$Name) {
@@ -186,11 +182,9 @@ function Value-Of([string]$Key, [string]$Name) {
   return $null
 }
 function Keep-Logs {
-  foreach ($root in $legacy, $timRoot) {
-    $log = Join-Path $root 'launch.log'
-    if (Test-Path -LiteralPath $log) {
-      Copy-Item -LiteralPath $log -Destination (Join-Path $logs "launch-$(Split-Path -Leaf $root).log")
-    }
+  $log = Join-Path $timRoot 'launch.log'
+  if (Test-Path -LiteralPath $log) {
+    Copy-Item -LiteralPath $log -Destination (Join-Path $logs 'launch.log')
   }
   $appLogs = Join-Path $env:USERPROFILE '.harness\logs'
   if (Test-Path -LiteralPath $appLogs) {
@@ -202,7 +196,7 @@ function Run-Pair {
   $versions = Get-Content -LiteralPath (Join-Path $Out 'versions')
   $oldVersion = ($versions | Where-Object { $_ -like 'old=*' }).Substring(4)
   $newVersion = ($versions | Where-Object { $_ -like 'new=*' }).Substring(4)
-  foreach ($path in $legacy, $timRoot, $uninstallKey) {
+  foreach ($path in $timRoot, $uninstallKey) {
     if (Test-Path -LiteralPath $path) { Fail "$path is already here: this runner is not fresh" }
   }
   $server = $null
@@ -216,33 +210,33 @@ function Run-Pair {
       -RedirectStandardOutput (Join-Path $logs 'server.out.log') -RedirectStandardError (Join-Path $logs 'server.log')
     $answers = Wait-Until 30 { try { Invoke-WebRequest -Uri $MetadataUrl -TimeoutSec 2 | Out-Null; $true } catch { $false } }
     if (-not $answers) { Fail "the manifest server did not answer on $MetadataUrl within 30 s" }
-    Ok "the manifest at $MetadataUrl offers $newVersion on the old key"
+    Ok "the manifest at $MetadataUrl offers $newVersion on Tim's key"
 
-    $extracted = Join-Path $env:USERPROFILE "Downloads\Harness-$oldVersion"
-    Expand-Archive -LiteralPath (Join-Path $Out "n1\Harness-windows-$arch.zip") -DestinationPath $extracted
-    $install = Start-Process -FilePath (Join-Path $extracted 'Harness.exe') -ArgumentList '--install' -PassThru
+    $extracted = Join-Path $env:USERPROFILE "Downloads\Tim-$oldVersion"
+    Expand-Archive -LiteralPath (Join-Path $Out "n1\Tim-windows-$arch.zip") -DestinationPath $extracted
+    $install = Start-Process -FilePath (Join-Path $extracted 'Tim.exe') -ArgumentList '--install' -PassThru
     $null = $install.Handle
-    if (-not $install.WaitForExit(120000)) { Fail 'Harness.exe --install did not finish within 120 s' }
-    if ($install.ExitCode -ne 0) { Fail "Harness.exe --install exited $($install.ExitCode)" }
-    $oldExe = Join-Path $legacy "app\$oldVersion\harness-desktop.exe"
+    if (-not $install.WaitForExit(120000)) { Fail 'Tim.exe --install did not finish within 120 s' }
+    if ($install.ExitCode -ne 0) { Fail "Tim.exe --install exited $($install.ExitCode)" }
+    $oldExe = Join-Path $timRoot "app\$oldVersion\harness-desktop.exe"
     if (-not (Wait-Until $AppWait { App-Pid $oldExe })) { Fail "N-1 did not start from $oldExe within $AppWait s" }
     $appPid = App-Pid $oldExe
-    if (-not (Test-Path -LiteralPath (Join-Path $startMenu 'Harness.lnk'))) { Fail "N-1's install made no Start Menu Harness.lnk" }
-    Ok "N-1 ($oldVersion) is installed in $legacy and runs (pid $appPid)"
+    if (-not (Test-Path -LiteralPath (Join-Path $startMenu 'Tim.lnk'))) { Fail "N-1's install made no Start Menu Tim.lnk" }
+    Ok "N-1 ($oldVersion) is installed in $timRoot and runs (pid $appPid)"
 
     New-Item -ItemType Directory -Force -Path $pinned | Out-Null
-    $oldLauncher = Join-Path $legacy 'Harness.exe'
-    $oldIcon = Join-Path $legacy 'Harness.ico'
-    $desktopLink = Join-Path $desktopFolder 'Harness.lnk'
-    $pinnedLink = Join-Path $pinned 'Harness.lnk'
+    $timLauncher = Join-Path $timRoot 'Tim.exe'
+    $timIcon = Join-Path $timRoot 'Tim.ico'
+    $desktopLink = Join-Path $desktopFolder 'Tim.lnk'
+    $pinnedLink = Join-Path $pinned 'Tim.lnk'
     $otherLink = Join-Path $desktopFolder 'Notepad.lnk'
-    New-Link $desktopLink $oldLauncher $oldIcon $legacy
-    New-Link $pinnedLink $oldLauncher $oldIcon $legacy
+    New-Link $desktopLink $timLauncher $timIcon $timRoot
+    New-Link $pinnedLink $timLauncher $timIcon $timRoot
     New-Link $otherLink (Join-Path $env:WINDIR 'System32\notepad.exe') '' ''
     $otherBefore = (Get-FileHash -LiteralPath $otherLink -Algorithm SHA256).Hash
-    Ok 'the Desktop and the taskbar hold a Harness.lnk, and the Desktop a Notepad.lnk'
+    Ok 'the Desktop and the taskbar hold a Tim.lnk, and the Desktop a Notepad.lnk'
 
-    # --- the update, by N-1's own updater; N then moves itself
+    # --- the update, by N-1's own updater
     Copy-Item -LiteralPath (Join-Path $here 'drive_old_updater.dart') -Destination (Join-Path $Old 'desktop\test\update_pair_drive_test.dart')
     Pair state-keys $state (Join-Path $Out 'settings-before') | Out-Null
     # The environment N-1 was started with, for the launcher its swap starts (drive_old_updater.dart says why). Kept
@@ -258,7 +252,7 @@ function Run-Pair {
     $env:UPDATE_PAIR_EXPECTED = $newVersion
     $env:UPDATE_PAIR_ARCH = $arch
     $env:UPDATE_PAIR_PID = "$appPid"
-    $env:UPDATE_PAIR_INSTALL = $legacy
+    $env:UPDATE_PAIR_INSTALL = $timRoot
     $env:UPDATE_PAIR_RUNNING_EXE = $oldExe
     # Its output goes to files, not through a pipe: the launcher the swap starts outlives the test, and a pipe it
     # inherited would hold this step until it ends (docs/windows-rules.md, "Starting processes").
@@ -279,22 +273,22 @@ function Run-Pair {
     if (-not (Wait-Until 30 { Gone $appPid })) { Fail "N-1 (pid $appPid) did not end" }
     Ok 'N-1 quit, as it does after Update'
 
-    if (-not (Wait-Until $MoveWait { Moved $newVersion })) {
-      Get-ChildItem -LiteralPath $programs -Directory | ForEach-Object { [Console]::Error.WriteLine("  $($_.Name)") }
-      Fail "within $MoveWait s of N-1 quitting, $newVersion did not run from $timRoot with no $legacy left"
+    if (-not (Wait-Until $UpdateWait { Updated $newVersion })) {
+      Get-ChildItem -LiteralPath $timRoot | ForEach-Object { [Console]::Error.WriteLine("  $($_.Name)") }
+      Fail "within $UpdateWait s of N-1 quitting, $newVersion did not run from $timRoot"
     }
-    Ok "Tim $newVersion runs from $timRoot and $legacy is gone"
+    Ok "Tim $newVersion runs from $timRoot"
 
     # --- what the person has now
-    foreach ($name in 'Tim.exe', 'Tim.ico') {
+    foreach ($name in 'Tim.exe', 'Tim.ico', 'current') {
       if (-not (Test-Path -LiteralPath (Join-Path $timRoot $name) -PathType Leaf)) { Fail "$timRoot has no $name" }
     }
-    $timLauncher = Join-Path $timRoot 'Tim.exe'
-    $timIcon = Join-Path $timRoot 'Tim.ico'
-    if (Test-Path -LiteralPath (Join-Path $startMenu 'Harness.lnk')) { Fail "the Start Menu's Harness.lnk is still there" }
+    # The swap's own record of the version it replaced.
+    if ((Pointer 'previous') -ne $oldVersion) { Fail "$timRoot\previous is '$(Pointer 'previous')', not $oldVersion" }
+    Ok "$timRoot has Tim.exe, Tim.ico and current ($newVersion, previous $oldVersion)"
     Expect-Link (Join-Path $startMenu 'Tim.lnk') $timLauncher '' '' "the Start Menu's Tim.lnk"
-    Expect-Link $desktopLink $timLauncher $timIcon $timRoot "the Desktop's Harness.lnk"
-    Expect-Link $pinnedLink $timLauncher $timIcon $timRoot "the taskbar's pinned Harness.lnk"
+    Expect-Link $desktopLink $timLauncher $timIcon $timRoot "the Desktop's Tim.lnk"
+    Expect-Link $pinnedLink $timLauncher $timIcon $timRoot "the taskbar's pinned Tim.lnk"
     if ((Get-FileHash -LiteralPath $otherLink -Algorithm SHA256).Hash -ne $otherBefore) { Fail 'Notepad.lnk was changed' }
     Ok 'Notepad.lnk is as it was'
 
@@ -307,21 +301,12 @@ function Run-Pair {
       if ("$value" -ine $wanted[$name]) { Fail "the uninstall entry's $name is '$value', not '$($wanted[$name])'" }
     }
     $others = @(Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-        Where-Object { $_.PSChildName -ne 'Harness' -and "$(Value-Of $_.PSPath 'InstallLocation')" -ieq $legacy })
-    if ($others.Count) { Fail "another uninstall entry still names $legacy" }
+        Where-Object { $_.PSChildName -ne 'Harness' -and "$(Value-Of $_.PSPath 'InstallLocation')" -ieq $timRoot })
+    if ($others.Count) { Fail "another uninstall entry names $timRoot" }
     Ok "the uninstall entry is Tim's, $newVersion, in $timRoot"
     $command = Value-Of $schemeKey '(default)'
     if ("$command" -ine "`"$timLauncher`" `"%1`"") { Fail "harness:// opens '$command'" }
     Ok "harness:// opens $timLauncher"
-
-    $appLogs = Join-Path $env:USERPROFILE '.harness\logs'
-    if (-not (Select-String -Path (Join-Path $appLogs 'app-*.log') -SimpleMatch 'install move: handing over to its launcher' -Quiet)) {
-      Fail "N never logged 'install move: handing over to its launcher'"
-    }
-    if (-not (Select-String -Path (Join-Path $timRoot 'launch.log') -SimpleMatch "moved from $legacy" -Quiet)) {
-      Fail "the launcher never logged 'moved from $legacy' in $timRoot\launch.log"
-    }
-    Ok "N handed the move to its launcher, which logged it"
 
     $timPid = App-Pid (Join-Path $timRoot "app\$newVersion\harness-desktop.exe")
     Stop-Process -Id $timPid -Force

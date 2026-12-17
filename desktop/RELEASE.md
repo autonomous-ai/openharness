@@ -65,76 +65,28 @@ installers and website read only those:
 | `tim-windows-x64`, `tim-windows-arm64` | `Tim-windows-<arch>.zip` | `Tim.exe`, `Tim.ico`, `current`, `app\<version>\` |
 | `tim-windows-installer` | `Tim-install.exe` | `harness-install.exe`, the same program |
 
-An install from before Tim reads only the old `desktop-*` keys and can install only Harness's shape: on macOS a zip
-whose top level is `Harness.app` (its helper checks `Contents/MacOS/Harness` after the swap), on Windows a zip whose
-root holds only `Harness.exe`, `Harness.ico`, `current` and `app\<version>\`, on Linux an AppImage signed for
-`file:Harness-linux-<arch>.AppImage`. No old updater renames anything, so the move to Tim is made by the new code once
-it runs in the old place (desktop/lib/update/install_move.dart, the Windows launcher's legacy install).
+**The bridge was 1.4.77.** An install from before Tim read only the old `desktop-*` keys and could install only
+Harness's shape, so 1.4.77 went out once in both shapes: Tim's on `tim-*`, and the same signed bytes Harness-shaped on
+the nine `desktop-*` keys. Its own code then moved each install to Tim in place (desktop/lib/update/install_move.dart,
+pty/src/desktop/legacy.rs); its GitHub Release says what moved. The `desktop-*` keys stay frozen at 1.4.77: an install
+that skipped releases still reaches the bridge, moves, and follows `tim-*` from then on. The bridge's release tooling
+(`--bridge`, the Harness-shaped packages, its update-pair gate) was removed after it.
 
-**The bridge** is the one release that reaches those installs. It is built once and published in both shapes: Tim's on
-the `tim-*` keys, and on the nine `desktop-*` keys with today's file names (`Harness-macos.zip`,
-`Harness-linux-<arch>.AppImage`, `Harness-windows-<arch>.zip`, `harness-install.exe`). Every Harness-shaped package
-holds the same signed bytes as Tim's: the macOS bundle is the same build renamed `Harness.app` (a bundle's folder name
-is outside its signature) and packaged, notarized and stapled on its own; the Linux AppImage is a copy signed for its
-own file name; the Windows zip is Tim's signed zip with its launcher and icon renamed at upload by
-`desktop/scripts/harness_shaped_zip.py`, the rename the update pair runs too. That tool copies each entry's compressed
-bytes and fixes every header field, so a rerun derives the same bytes and `gcs_put_once.py` skips them. After the bridge the
-`desktop-*` keys stay frozen at its version: an install that skips releases still reaches the bridge, moves, and
-follows `tim-*` from then on.
+**The rule that stays: nothing writes a `desktop-*` key again.** No flag or input turns it off; publishing on the old
+keys again is its own reviewed item.
 
-**The switch** is one line of `.github/workflows/release-desktop.yml`, `DESKTOP_BRIDGE: --bridge`, which every job
-passes to its tools: `build-macos-variants.py`, `package-desktop-linux.sh`, `sign-desktop-linux.sh`,
-`upload-desktop-linux.sh`, `upload-desktop-windows.sh`, `publish-desktop-manifest.py` (preflight and publish),
-`verify-desktop-release.py` and `desktop-release-candidate.py` (seal and reuse). The workflow is a candidate's build
-input, so a candidate has its release's shape. The manifest tools hold the line against the live manifest:
-
-- `publish-desktop-manifest.py` refuses `--bridge` once any `tim-*` key is live (the old keys are frozen), and refuses a
-  release without it while the live manifest has `desktop-*` keys and no `tim-*` key (installs from before Tim would be
-  left behind). `--check-only` says so in preflight, before anything builds.
-- **The update pair gates the bridge.** Its preflight (`--check-only --bridge --update-pair "$GITHUB_SHA"`) refuses
-  unless `.github/workflows/desktop-update-pair.yml` has a completed, successful, dispatched (`workflow_dispatch`) run
-  for that exact commit titled exactly `Desktop update pair from the newest release`: the run-name of a dispatch with
-  no `old_tag`, whose N-1 is the newest release tag the commit contains, the release installs now run. A pass from a
-  hand-picked older N-1 does not count. One GitHub API call
-  (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`) with the workflow's own token and
-  its `actions: read`. It logs the run it found (its id, title and URL) or why it refused. A
-  candidate (`prepare_only`) is checked with `--candidate` instead and asks for no pair: it writes only under
-  `harness/desktop-candidates/`, never a live key. So run the update pair on main's merge commit the bridge's tag names
-  before tagging it (and on a candidate's branch head before people test the candidate). Releases after the bridge do
-  not ask.
+- `publish-desktop-manifest.py` publishes Tim's six parts, nine keys, and nothing else: a `desktop-*` part or key is
+  refused before the manifest is read. It refuses a live manifest with no `tim-*` key, one the bridge never reached;
+  only `--allow-initialize` starts a new, empty scratch manifest. `--check-only` says so in preflight.
+- `make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same
+  rule (`gcs_manifest.py --desktop-shape`) before it uploads anything and again on the manifest as read at the write:
+  no `desktop-*` key, and no `tim-*` key onto a manifest with `desktop-*` keys and none of Tim's.
 - Every release must be newer than every `desktop-*` and `tim-*` version live, and `make release-desktop` bumps from the
   highest of them.
-- The bridge's parts are twelve (`harness-*.json` beside Tim's six) and its verification checks eighteen downloads.
 
-**After the bridge**, the next release removes the `DESKTOP_BRIDGE` line and the Harness-shaped code (`--bridge` in the
-tools, `BRIDGE_PARTS`, `BRIDGE_KEYS` and the Harness names in `FILES`). The publisher refuses to release until it does.
-
-**No escape hatch for the old keys.** Nothing here writes a `desktop-*` key again once `tim-*` keys are live: not the
-publisher, not `make upload-desktop` (which never writes them to a live manifest at all), and no flag or input turns
-that off. Undoing the bridge, or publishing on the
-old keys after it, is its own reviewed item.
-
-**Order.** The bridge publishes `tim-*` for the first time, so the website's download routes and install script, which
-read only `tim-*`, answer 503 until it is live: release the website after the bridge. `install.ps1 -App` and
-`harness-install.exe` take `tim-*` (Tim's zip, `Tim.exe`) and, on a manifest with none of Tim's keys for the PC, the old
-`desktop-windows-*` (Harness's zip, `Harness.exe`, whose app moves itself once the bridge reaches it), so a CLI release
-before the bridge still installs the app; `upload-install-ps1.sh --app --production` takes either pair whole. The copies
-already published read `desktop-*`, which serve the bridge, and that moves itself.
-
-`make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same shape
-rule (`gcs_manifest.py --desktop-shape`) before it uploads anything and again on the manifest as read at the write: no
-`tim-*` key onto a manifest the bridge has not reached, and the `desktop-*` keys only into the bridge's own part
-(`harness-macos-<variant>.json`, refused anywhere else before packaging, and refused on a document holding any other
-`desktop-*` or `tim-*` key). Only `publish-desktop-manifest.py --bridge`, behind its update pair, writes the old keys onto
-a live manifest: before the bridge, a Harness-shaped package written there by hand would move every Mac onto a build
-nothing vouched for and strand it on `tim-macos`.
-
-The bridge's release notes add what moves: `Harness.app` becomes `Tim.app` in its folder; Windows moves to
-`Programs\Tim`, and shortcuts and pins whose target is exactly the old `Programs\Harness\Harness.exe` on the Desktop,
-in the Start Menu's Programs folder and in the taskbar's and Start's pinned folders follow it
-(pty/src/desktop/legacy.rs). A Windows 11 Start pin is no `.lnk` file, so a pinned Start tile may need pinning again,
-and the taskbar may show the old icon until Explorer restarts. The Linux AppImage is renamed Tim. The GitHub Release
-and its generated notes are titled `Tim <version>`.
+`install.ps1 -App` and `harness-install.exe` still fall back to `desktop-windows-*` on a manifest with none of Tim's
+keys for the PC; the live manifest has both. The update pair (`.github/workflows/desktop-update-pair.yml`, by hand)
+proves on each OS that an installed Tim updates to a branch's Tim in place (desktop/scripts/update-pair/README.md).
 
 ## Managed Node runtime
 
@@ -266,8 +218,8 @@ commit, differing in one Info.plist key, `FLTEnableImpeller` — which renderer 
 | Intel | Skia (`FLTEnableImpeller = false`) | `tim-macos`, `tim-macos-dmg` | `Tim-macos.{zip,dmg}` | Intel Macs, Apple Silicon Macs when it is the newer, and the website download |
 | Apple Silicon | Impeller (the engine default) | `tim-macos-arm64`, `tim-macos-arm64-dmg` | `Tim-macos-arm64.{zip,dmg}` | Apple Silicon Macs |
 
-The bridge release also publishes both builds Harness-shaped on the old `desktop-macos*` keys ("Tim: the bridge
-release"); the history below names those keys as they were before Tim.
+The old `desktop-macos*` keys stay frozen at the bridge release, 1.4.77 ("Tim: the bridge release"); the history below
+names those keys as they were before Tim.
 
 CI calls `scripts/build-macos-variants.py <version> --metadata-prefix <run-prefix>`.
 It compiles one universal app, copies it into separate directories, pins and verifies each
@@ -277,7 +229,7 @@ its rerun starts clean (#5382; 1.4.73's Apple Silicon dmg failed after the Intel
 arm64/x86_64 slices, signatures and hardened runtime are checked before publication. Each variant
 still receives both app and DMG notarization, with the stapled app inside the DMG. Separate scratch
 manifests are combined only after all macOS, Linux and Windows builds succeed, followed by verification of
-all nine public downloads (eighteen for the bridge). `macos-build-timings` records the bounded build and per-variant phases.
+all nine public downloads. `macos-build-timings` records the bounded build and per-variant phases.
 App copies and DMG staging use independent APFS clones when available. The temporary
 notarization ZIP uses faster compression; the downloadable ZIP retains normal compression
 and is rebuilt from the stapled app while DMG notarization runs. Compression failures stop
@@ -354,9 +306,9 @@ bash scripts/publish-macos-variant.sh intel 1.3.0 --build-only   # build + pin t
 auto-bump reads the manifest — the second run would see the first one's upload and bump again.
 `make release-desktop ARGS="--dry-run"` prints the next one. ⚠️ `upload-desktop.sh` run on its own still works,
 and is now wrong: it builds without the renderer pin and writes `tim-macos`, which puts **Impeller**
-back on every Intel Mac. Go through `publish-macos-variant.sh`. It packages Tim's shape, `APP_NAME=Tim` by default: a
-copy of the build renamed `Tim.app` (`OUTPUT_DIR/Tim.app`), which it notarizes and staples, never the build itself; it
-refuses a shape on the other shape's keys (`Tim.app` takes `tim-macos*`, the bridge's `Harness.app` `desktop-macos*`).
+back on every Intel Mac. Go through `publish-macos-variant.sh`. It packages a copy of the build renamed `Tim.app`
+(`OUTPUT_DIR/Tim.app`), which it notarizes and staples, never the build itself, and puts it only on the `tim-macos*`
+keys.
 
 **These create no git tag**, so the repo stops reflecting what is published — one tag, `v1.0.52`, once
 sat nine releases behind a manifest already serving `1.0.61`. Prefer `make release-desktop`; if you do publish
@@ -417,8 +369,7 @@ The two artifacts serve different jobs and must not be merged:
 - **dmg / `tim-macos-dmg`, `tim-macos-arm64-dmg`** — what a person downloads and drags into
   Applications. Nothing in the app ever reads these keys.
 
-Expect **two notarization submissions per build — four per release**, the two builds in parallel on CI; the bridge
-packages each build twice, Tim's and Harness's, so eight, all four packagings side by side.
+Expect **two notarization submissions per build — four per release**, the two builds in parallel on CI.
 They cannot be collapsed: stapling only attaches a ticket to the exact artifact submitted, so the zip's
 ticket does not cover the image. The second pass is usually quick because Apple has already seen that
 app's cdhash.
@@ -438,7 +389,7 @@ gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos-arm64.zip   (Ap
 gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos-arm64.dmg
 ```
 
-The bridge's folder also holds `Harness-macos[-arm64].{zip,dmg}`, on the `desktop-macos*` keys.
+The bridge's folder, `1.4.77/`, also holds `Harness-macos[-arm64].{zip,dmg}`, on the frozen `desktop-macos*` keys.
 
 The manifest is always read straight off the GCS origin (`CDN_ASSET_BASE_URL` in `upload-desktop.sh`/
 `upload-desktop-linux.sh` does not apply to it) — it's polled every ~60s by every running app, and this
@@ -624,9 +575,7 @@ Linux ARM64 and x64 publish to the **same** `metadata.json` as macOS, from three
 job that runs build code holds the bucket write or the signing key:
 
 1. **`build-linux`**, one per architecture, runs `scripts/package-desktop-linux.sh <X.Y.Z>`: `flutter build linux`,
-   the AppDir and a pinned `appimagetool`, writing `Tim-linux-<x64|arm64>.AppImage` and its `.sha256` (the bridge, with
-   `--bridge`, a copy named `Harness-linux-<arch>.AppImage` with its own `.sha256`, which each step after handles
-   beside Tim's and signs for its own name). Build code
+   the AppDir and a pinned `appimagetool`, writing `Tim-linux-<x64|arm64>.AppImage` and its `.sha256`. Build code
    (pub packages, CMake, appimagetool) runs here, so it holds no secret, no GCP and no `id-token`. Flutter cannot
    cross-compile, so each architecture builds on its own host, `ubuntu-22.04` and `ubuntu-22.04-arm`: the oldest Ubuntu
    supported, because the bundle links the build host's GLib and glibc and a 24.04 build will not start on 22.04.
@@ -643,9 +592,9 @@ job that runs build code holds the bucket write or the signing key:
    line of base64, uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish`
    to merge.
 
-The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` (the bridge's old-key copy:
-`file:Harness-linux-<arch>.AppImage`, what installs from before Tim check) and `desktop-version:<X.Y.Z>`,
-tab-separated; the app matches the file and version fields whole, so neither shape's signature passes for the other. It has no `version:` field: Harness Device's
+The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` and `desktop-version:<X.Y.Z>`,
+tab-separated; the app matches the file and version fields whole, so a signature for another file or version does not
+pass. It has no `version:` field: Harness Device's
 updater trusts the same key and reads only `version:`, so a Desktop AppImage must never pass as a Device update. The
 release refuses a Desktop signature that carries one. `upload-linux` checks each signature against the pinned key
 before it uploads; publish and promotion refuse an entry whose signature is missing or malformed; the public download
@@ -771,10 +720,6 @@ its own runner and `upload-windows` publishes from ubuntu. Three files go to `ha
 - `Tim-install.exe` (`tim-windows-installer`), the `harness-install.exe` program, what the website's **Download for
   Windows** serves. It carries no app: it reads the manifest when it runs, picks this PC's zip as `install.ps1 -App`
   does, checks it and runs its `Tim.exe --install` (`installer/`, docs/superpowers/specs/2026-10-19-windows-installer-design.md).
-
-The bridge adds the same three files Harness-shaped on the old keys, made at upload from the signed ones
-(`upload-desktop-windows.sh --bridge`): `Harness-windows-<arch>.zip` with the launcher and icon named `Harness.exe` and
-`Harness.ico`, and `harness-install.exe`.
 
 `sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips and `Tim-install.exe` through Azure Artifact
 Signing, then writes and signs `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder

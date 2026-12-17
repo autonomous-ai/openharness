@@ -25,9 +25,8 @@ usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
                                   release's fail-closed write)
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
-  --desktop-shape                 the Desktop manifest's bridge rule on what was read: no tim-* key onto a manifest with
-                                  desktop-* keys and no tim-* key; desktop-* keys only onto a document holding no other
-                                  desktop-* or tim-* key (the bridge's own part; its live write is the publisher's)
+  --desktop-shape                 the Desktop manifest's rule after the bridge: no desktop-* key is written again, and
+                                  no tim-* key goes onto a manifest with desktop-* keys and no tim-* key
   --check                         read, merge and check as the write would, and write nothing: a release stops before
                                   its uploads when the manifest it would write cannot be read or merged. The one
                                   read of a manifest before a publish (#5434)
@@ -230,22 +229,16 @@ def entry(document, path):
 def check(document, checks):
     """--held, --not-older and --desktop-shape against what was read."""
     if "desktop_shape" in checks:
-        # publish-desktop-manifest.py's require_shape, for a write of named keys (desktop/RELEASE.md, "Tim: the bridge
-        # release"): installs from before Tim read only desktop-*, so the first tim-* keys are the bridge's, which
-        # publishes both through publish-desktop-manifest.py; after it the desktop-* keys stay frozen.
+        # publish-desktop-manifest.py's rule, for a write of named keys (desktop/RELEASE.md, "Tim: the bridge release"):
+        # the desktop-* keys stay frozen at the bridge (1.4.77), the release that moved installs from before Tim.
         names = checks["desktop_shape"]
-        tim_live = any(key.startswith("tim-") for key in document)
-        if any(name.startswith("tim-") for name in names) and not tim_live and \
+        if any(name.startswith("desktop-") for name in names):
+            raise Stop("the desktop-* keys stay frozen at the bridge release and nothing writes them again; nothing was "
+                       "written")
+        if any(name.startswith("tim-") for name in names) and not any(key.startswith("tim-") for key in document) and \
                 any(key.startswith("desktop-") for key in document):
-            raise Stop("installs from before Tim read only the desktop-* keys, so the first tim-* keys come from the "
-                       "bridge release (release-desktop.yml); nothing was written")
-        # The old keys go only onto their own part, fresh or as the same keys again (a rerun): onto a document holding
-        # any other desktop-* or tim-* key, a live manifest, only the bridge's publish-desktop-manifest.py writes them,
-        # behind its update pair; after it they stay frozen.
-        if any(name.startswith("desktop-") for name in names) and (tim_live or any(
-                key.startswith("desktop-") and key not in names for key in document)):
-            raise Stop("only publish-desktop-manifest.py --bridge writes the desktop-* keys onto a Desktop manifest, and "
-                       "after the bridge they stay frozen; nothing was written")
+            raise Stop("this manifest has desktop-* keys and no tim-* key, so the bridge release has not reached it: "
+                       "tim-* keys go only where the bridge put them; nothing was written")
     if "held" in checks:
         path, want = checks["held"]
         held = (entry(document, path) or {}).get("version")

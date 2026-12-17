@@ -59,31 +59,18 @@ OTA_KEY="${OTA_KEY:-tim-macos}"   # must match _otaKey in lib/update/desktop_upd
 # path for a disk image, and it `mv`s the running bundle in place, which a read-only DMG volume cannot
 # host. Keeping the two apart means publishing a DMG can never disturb self-update.
 DMG_KEY="${DMG_KEY:-tim-macos-dmg}"
-# The package's shape: the bundle's name at the top of the zip and in the dmg. Xcode builds Harness.app; Tim's updater
-# unpacks Tim.app, while every install from before Tim unpacks only Harness.app from the old desktop-* keys, which the
-# bridge release publishes once (RELEASE.md, "Tim: the bridge release"). The executable inside stays Contents/MacOS/Harness.
-APP_NAME="${APP_NAME:-Tim}"
+# The bundle's name at the top of the zip and in the dmg: Xcode builds Harness.app, and Tim's updater unpacks Tim.app.
+# The executable inside stays Contents/MacOS/Harness.
+APP_NAME=Tim
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 
-# A shape on the other shape's keys would reach installs that cannot unpack it.
-case "$APP_NAME:$OTA_KEY:$DMG_KEY" in
-  Tim:tim-macos:tim-macos-dmg|Tim:tim-macos-arm64:tim-macos-arm64-dmg) ;;
-  Harness:desktop-macos:desktop-macos-dmg|Harness:desktop-macos-arm64:desktop-macos-arm64-dmg) ;;
+# Tim.app goes only on Tim's keys; the desktop-* keys stay frozen at the bridge release (RELEASE.md).
+case "$OTA_KEY:$DMG_KEY" in
+  tim-macos:tim-macos-dmg|tim-macos-arm64:tim-macos-arm64-dmg) ;;
   *)
-    echo "error: $APP_NAME.app cannot go on $OTA_KEY and $DMG_KEY: Tim.app takes the tim-macos keys, Harness.app the desktop-macos ones; nothing was packaged" >&2
+    echo "error: Tim.app cannot go on $OTA_KEY and $DMG_KEY: it takes the tim-macos keys; nothing was packaged" >&2
     exit 1 ;;
 esac
-# Harness.app only into the bridge's own part (build-macos-variants.py --bridge), which publish-desktop-manifest.py
-# --bridge publishes behind its update pair: on the live manifest before the bridge it would move every Mac onto a
-# build nothing vouched for, and strand it on tim-macos.
-if [ "$APP_NAME" = Harness ]; then
-  case "$METADATA_PATH" in
-    */harness-macos-intel.json|*/harness-macos-apple-silicon.json) ;;
-    *)
-      echo "error: Harness.app goes only into the bridge's own part (harness-macos-<variant>.json), not $METADATA_PATH: only publish-desktop-manifest.py --bridge writes the desktop-* keys; nothing was packaged" >&2
-      exit 1 ;;
-  esac
-fi
 
 next_desktop_version() {
   local current="$1" major minor patch
@@ -259,10 +246,10 @@ with open(dst, "w") as f:
     json.dump(entries, f)
 PY
   # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): one that cannot be read or merged
-  # stops here, before the ZIP and the DMG go up. --desktop-shape: publish-desktop-manifest.py's bridge rule, which a
-  # write straight to the manifest would otherwise pass by (desktop/RELEASE.md, "Tim: the bridge release"): no tim-* key
-  # onto a manifest the bridge has not reached, no desktop-* key once tim-* keys are there. Held here, so a refusal
-  # uploads nothing, and again on the manifest as read at the write, a race's re-read included.
+  # stops here, before the ZIP and the DMG go up. --desktop-shape: publish-desktop-manifest.py's rule, which a write
+  # straight to the manifest would otherwise pass by (desktop/RELEASE.md, "Tim: the bridge release"): no tim-* key onto
+  # a manifest the bridge has not reached. Held here, so a refusal uploads nothing, and again on the manifest as read at
+  # the write, a race's re-read included.
   python3 -I "$MANIFEST_PY" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES" --desktop-shape \
     || { echo "error: $OTA_KEY and $DMG_KEY cannot go on gs://${GCS_BUCKET}/${METADATA_PATH}; nothing was uploaded" >&2; exit 1; }
 
@@ -335,8 +322,8 @@ STAMPED="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/
 
 # --- Step 3: package ---
 mkdir -p "$OUTPUT_DIR"
-# The shape's own copy of the build, renamed: the bundle's folder name is outside its signature, and stapling below
-# changes only this copy, so both shapes of one build can package side by side.
+# A copy of the build, renamed Tim.app: the bundle's folder name is outside its signature, and stapling below changes
+# only this copy, never the build.
 SHAPED="$OUTPUT_DIR/$APP_NAME.app"
 [ "$SHAPED" != "$APP_BUNDLE" ] || { echo "error: APP_BUNDLE must not be $SHAPED, the copy this run makes" >&2; exit 1; }
 rm -rf "$SHAPED"

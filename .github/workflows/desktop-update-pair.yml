@@ -1,13 +1,12 @@
 name: Desktop update pair
-# Which N-1 a run proved, in its record: the bridge's gate logs the run it found.
+# Which N-1 a run proved, in its record.
 run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}
 
-# By hand (Actions -> Desktop update pair -> Run workflow): proves on macOS, Windows and Linux that an installed Harness
-# Desktop from before Tim updates to the bridge release and is Tim in place (#5407; desktop/RELEASE.md, "Tim: the bridge
-# release"). Each job builds two unsigned releases, N-1 from a release tag and N from this branch, serves a manifest
-# that offers N on the old desktop-* keys from 127.0.0.1, installs N-1 as a person has it, has N-1's own updater install
-# N, and checks what the person has then. desktop/scripts/update-pair/README.md has what each job checks and why.
-# It holds no secret and writes nothing anywhere but its runner and its logs artifact.
+# By hand (Actions -> Desktop update pair -> Run workflow): proves on macOS, Windows and Linux that an installed Tim
+# updates to this branch's Tim in place. Each job builds two unsigned releases, N-1 from a release tag and N from this
+# branch, serves a manifest that offers N on Tim's tim-* keys from 127.0.0.1, installs N-1 as a person has it, has
+# N-1's own updater install N, and checks what the person has then. desktop/scripts/update-pair/README.md has what each
+# job checks and why. It holds no secret and writes nothing anywhere but its runner and its logs artifact.
 on:
   workflow_dispatch:
     inputs:
@@ -52,8 +51,7 @@ jobs:
           tag="${OLD_TAG:-$(git tag --merged HEAD --list 'v*_desktop' --sort=-v:refname | sed -n 1p)}"
           python3 -I desktop/scripts/update-pair/pair.py versions "$tag"
           sha="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")" || { echo "::error::no tag $tag"; exit 1; }
-          # N-1 is a release this commit grew from, never an unrelated tag: the bridge's gate counts this run as the
-          # proof that installs from before it move (desktop/RELEASE.md, "Tim: the bridge release").
+          # N-1 is a release this commit grew from, never an unrelated tag: the update people get is from there.
           git merge-base --is-ancestor "$sha" HEAD || { echo "::error::$tag is not a release this commit contains"; exit 1; }
           { echo "tag=$tag"; echo "old_sha=$sha"; } >> "$GITHUB_OUTPUT"
           echo "N-1 is $tag ($sha); N is $GITHUB_SHA"
@@ -181,7 +179,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      # N's launcher is this branch's pty/src/desktop, the Windows-only Rust that moves an install to Programs\Tim.
+      # Each launcher is its checkout's pty/src/desktop, the Windows-only Rust that installs and starts Tim.
       - name: Build N-1 and N
         run: |
           & pwsh -NoProfile -File desktop/scripts/update-pair/windows.ps1 -Step build -Old update-pair-old -Tag $env:TAG -Out "$env:RUNNER_TEMP\update-pair"
