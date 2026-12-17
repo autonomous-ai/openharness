@@ -108,11 +108,24 @@ void main() {
 
     app.setPreset(25, PanePreset.list);
 
+    // Written as every Desktop writes it, 2 to 20: an older one clears that
+    // when a grid card leaves List.
     expect(tab.presets, {
-      for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list,
+      for (var n = 2; n <= deskMaxArrangedTiles; n++) n: PanePreset.list,
     });
     expect(app.presetFor(25), PanePreset.list);
     expect(app.paneListShown, isTrue);
+
+    // A restart finds the tab in List at every count it holds.
+    await _savedPresets(app, store, tab.id);
+    final restarted = createApp(store: store);
+    addTearDown(restarted.dispose);
+    await restarted.restorePaneLayoutForTest();
+    final again = restarted.swarms.singleWhere((s) => s.id == tab.id);
+    expect(again.inList, isTrue);
+    restarted.selectSwarm(tab.id);
+    expect(restarted.presetFor(25), PanePreset.list);
+    expect(restarted.presetFor(deskMaxPanes), PanePreset.list);
 
     // Main left leaves List for every count and writes nothing for 25.
     app.setPreset(25, PanePreset.mainAndGrid);

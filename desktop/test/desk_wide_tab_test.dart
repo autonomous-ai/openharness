@@ -32,10 +32,36 @@ DeskTab _tab(
 
 List<String> _wide(int count) => [for (var i = 0; i < count; i++) 'w$i'];
 
-/// List for every count a tab can hold, as [AppNotifier.setPreset] writes it.
+/// List, as [AppNotifier.setPreset] writes it: for every count 2 to 20, as
+/// every Desktop writes it, and List at every count the tab holds.
 final _listEverywhere = {
-  for (var n = 2; n <= deskMaxPanes; n++) '$n': PanePreset.list.id,
+  for (var n = 2; n <= deskMaxArrangedTiles; n++) '$n': PanePreset.list.id,
 };
+
+/// A window of main's code (`4d63f6f420`), as far as a tab's presets go: its
+/// `_applyDeskLayout` clears its own presets up to 20 only, takes the desk's
+/// for every count up to its own cap of 64, and `Swarm.inList` is List at
+/// every count.
+class _OlderWindow {
+  final presets = <int, String>{};
+
+  bool get inList => presets.containsValue(PanePreset.list.id);
+
+  void apply(DeskLayout? layout) {
+    presets.removeWhere((count, _) => count <= 20);
+    for (final e in layout?.presets.entries ?? <MapEntry<String, String>>[]) {
+      final count = int.tryParse(e.key);
+      if (count != null && count >= 2 && count <= 64) presets[count] = e.value;
+    }
+  }
+}
+
+/// The counts of every preset this window sent for the wide tab.
+Iterable<int> _presetCountsSent(DeskApi api) => [
+  for (final op in _layouts(api))
+    for (final key in ((op['layout'] as Map)['presets'] as Map? ?? {}).keys)
+      int.parse(key as String),
+];
 
 /// A window on a machine that lists every harness the desk names, joined to a
 /// desk of a [count]-harness tab and a tab of two.
@@ -171,7 +197,7 @@ void main() {
       );
 
       test(
-        'List chosen here is stored for every count, 2 to deskMaxPanes',
+        'List chosen here is stored for 2 to 20 and is List at every count',
         () async {
           final (app, api) = await _joined(count);
           app.selectSwarm(_wideId);
@@ -185,6 +211,34 @@ void main() {
             isEmpty,
           );
           expect(_losses(api), isEmpty);
+          expect(app.presetFor(count), PanePreset.list);
+          expect(app.paneListShown, isTrue);
+        },
+      );
+
+      test(
+        'List and then a grid card here leave an older window out of List',
+        () async {
+          final (app, api) = await _joined(count);
+          final older = _OlderWindow()..apply(api.tab(_wideId)!.layout);
+          app.selectSwarm(_wideId);
+
+          app.setPreset(count, PanePreset.list);
+          await _settle(app);
+          older.apply(api.tab(_wideId)!.layout);
+          expect(older.inList, isTrue);
+
+          app.setPreset(count, PanePreset.mainAndGrid);
+          await _settle(app);
+          older.apply(api.tab(_wideId)!.layout);
+          expect(older.inList, isFalse);
+
+          // Every preset this window writes is one a desk from before the cap
+          // of 128 takes, and one an older window clears.
+          expect(
+            _presetCountsSent(api),
+            everyElement(lessThanOrEqualTo(deskMaxArrangedTiles)),
+          );
         },
       );
 
