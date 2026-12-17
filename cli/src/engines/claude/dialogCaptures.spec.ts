@@ -659,6 +659,49 @@ describe('the cloud session\'s launch question', () => {
 })
 
 /**
+ * Every walked screen (#5640) under a theme that colours word by word: its second row and its footer each a run of SGR
+ * per word. The reader finds a walked screen by its footer, the capture's last line read without its colour, so no row
+ * or title has to come through whole in the raw capture for the screen to ring.
+ */
+describe('a walked screen coloured word by word', () => {
+  /** [line] drawn again with each of its words in a colour of its own. */
+  const byWord = (line: string) => stripVTControlCharacters(line).replace(/\S+/g, word => `\u001b[38;5;174m${word}\u001b[39m`)
+  /** [capture] with the row starting [second] and its last line, the footer, each coloured word by word. */
+  const coloured = (capture: string, second: string) => {
+    const lines = capture.split('\n')
+    const footer = lines.findLastIndex(line => stripVTControlCharacters(line).trim())
+    return lines.map((line, index) => index === footer || stripVTControlCharacters(line).trim().startsWith(second)
+      ? byWord(line) : line).join('\n')
+  }
+  const WALKED: Array<[string, string, string, QuestionRow[]]> = [
+    ['teammate-setup-2.1.351-100x30.txt', 'Use tmux instead', 'Set up iTerm2 split panes',
+      walked('Install it2 now', 'Use tmux instead', 'Cancel')],
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 'Discard and exit', 'Review proposed auto-mode setup',
+      walked('Looks good — save it', 'Discard and exit')],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Pick which to remove', 'Review rules that skip checks',
+      walked('Remove them all', 'Pick which to remove', 'Leave them')],
+    ['auto-mode-default-offer-2.1.351-100x30.txt', 'No, keep ', 'Make auto mode your default permission mode?',
+      walked('Yes, set auto mode as my default permission mode', 'No, keep current mode')],
+    ['computer-use-approval-2.1.351-from-source.txt', 'Deny,', 'Claude wants these permissions',
+      walked('Allow for this session', 'Deny, and tell Claude what to do differently')],
+    ['cloud-launch-question-2.1.351-from-source.txt', 'No, don', 'Run this machine\'s hooks for cloud sessions?',
+      walked('Yes, run hooks for cloud sessions', 'No, don\'t run hooks for cloud sessions', 'Not now')],
+  ]
+
+  it.each(WALKED)('reads %s as the same open question with its second row and footer coloured', (name, second, title, rows) => {
+    const capture = coloured(own(name), second)
+    // The second row's first two words never come through whole: each is a run of its own.
+    expect(capture).not.toContain(rows[1].label.split(' ').slice(0, 2).join(' '))
+    expect(asking(capture)).toEqual(walkedQuestion(title, rows))
+  })
+
+  it('rings once from the watch an attach opens', async () => {
+    expect(await ringsOnAttach(coloured(own('auto-mode-default-offer-2.1.351-100x30.txt'), 'No, keep ')))
+      .toEqual([[expect.objectContaining({ q: 'Make auto mode your default permission mode?', multi: false })]])
+  })
+})
+
+/**
  * Claude Code 2.1.351's own screens mid-session that already read right (#5622), real captures
  * (__fixtures__/README.md): auto mode's block of a risky command, which asks before it blocks; the sign-in an MCP
  * server's tool call needs; and the notice that the sandbox kept a command off the network, which waits on no one.
