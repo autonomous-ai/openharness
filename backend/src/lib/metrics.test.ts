@@ -145,6 +145,11 @@ describe('metrics listener', () => {
     expect(metricsAddress({ portBase: 9464, host: '0.0.0.0' }, 0)).toEqual({ port: 9464, host: '0.0.0.0' })
   })
 
+  it('takes a port the system picks for every worker at base 0, as the e2e harness\'s backends side by side do', () => {
+    expect(metricsAddress({ portBase: 0 }, 0)).toEqual({ port: 0, host: '127.0.0.1' })
+    expect(metricsAddress({ portBase: 0 }, 3)).toEqual({ port: 0, host: '127.0.0.1' })
+  })
+
   it('serves the registry at GET /metrics and nothing else', async () => {
     const metrics = createMetrics()
     const server = startMetricsServer(metrics.registry, { port: 0, host: '127.0.0.1' })
