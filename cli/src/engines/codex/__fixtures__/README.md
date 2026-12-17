@@ -19,6 +19,9 @@ the stub's own.
 - `async-question-<state>-<version>-windows-100x30.txt`, `async-question-hook-post-*-<version>-windows.json`: the same
   stub and steps on Windows (arm64) through ConPTY, codex-cli 0.175.0 and 0.174.0 (`codex --no-daemon -c
   tui.fullscreen_transcript=false`), in a throwaway `HOME` and `CODEX_HOME` written `<tmp>` and `<home>`.
+- `async-question-*countdown*-<version>-*.txt`: codex-cli 0.175.0, and 0.178.0 from npm, the same stub and steps
+  (`codex --no-daemon`), the pane captured with its escapes as the queued line counts down, after it, and with the
+  question opened and answered during it; the background-terminal ones while the stub runs `sleep`.
 - `async-question-rollout-two-in-one-call-0.175.0.jsonl`: three lines of the 0.175.0 rollout: the
   `request_user_input_async` call, its `{"accepted":true}` output and the first `<send_user_message_question_reply>`.
 
@@ -28,6 +31,11 @@ What the captures show:
   has no `N of M` line.
 - Codex closes the view itself after the last answer.
 - The spinner and the colours animate.
+- Codex starts a 30 s timer for a question it queues, and for its last 20 s draws a countdown after the queued line:
+  `? 1 question · 20s` down to `· 1s`, `? 2 questions · Ns` alike. When it ends the plain line comes back: the question
+  still waits, nothing is sent to the model and nothing is dropped. Opening the view stops the timer, and the line comes
+  back plain. 0.175.0, 0.177.4 and 0.178.0 drew it the same in these runs, and 0.174.0's source has it too
+  (`bottom_pane/questions.rs`, `async_questions/state.rs`).
 - On Windows the keys are spelled out (`shift+← to answer`, `enter submit   ctrl+] skip   shift+→ main prompt`), no
   rule is drawn round the composer, and the working line can end `· Running hook`.
 - 0.174.0 on Windows sent the first of two answers to the model at once (`↪ Re: …`), with nothing under `Messages to be

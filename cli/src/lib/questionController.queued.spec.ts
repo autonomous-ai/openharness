@@ -165,6 +165,27 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
+  it.each([
+    ['one question', 'queued', [Q1]],
+    ['two questions', 'queued-two-in-one-call', [Q1, Q2]],
+  ] as Array<[string, string, HookQuestion[]]>)('keeps the row through the countdown Codex draws on its queued line: %s', async (_name, start, asked) => {
+    // Codex counts down the last 20 s of a 30 s timer on the line (`? 1 question · 20s` to `· 1s`), then draws it plain
+    // again, the question still waiting. Read as no block, it closed the row 1 s into the countdown (dry run of 2026-12-17).
+    const read = (name: string, size = '0.175.0-100x30'): PaneAsk => {
+      const reading = screen.inspect(readFileSync(new URL(`../engines/codex/__fixtures__/async-question-${name}-${size}.txt`, import.meta.url), 'utf8'))
+      return { question: reading.question, dialog: reading.dialog, queued: reading.queued }
+    }
+    const panes = asked.length === 1
+      ? ['queued', 'queued-countdown-20s', 'queued-countdown-12s', 'queued-countdown-9s', 'queued-countdown-1s', 'queued-countdown-ended'].map((name) => read(name))
+      : [read(start), read('queued-two-in-one-call-countdown'),
+        ...['9s', '1s'].map((tick) => read(`queued-two-in-one-call-background-terminal-countdown-${tick}`, '0.175.0-80x24'))]
+    const t = watching()
+    t.watcher.noteQueuedQuestions('s1', 'c1', asked)
+    await t.show(...panes)
+    expect(panes.every((shown) => shown.queued?.line)).toBe(true)
+    expect(t.calls).toEqual([['question', A]])
+    t.watcher.stopAll()
+  })
   it('a one-tick flicker closes nothing and says it again under its id', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
@@ -656,6 +677,15 @@ describe('the drive types only behind the queued line (#5520)', () => {
     expect(logged).toEqual([`[question] s1 queued answer · submitted · keys S-Left,2 (req=${A})`])
   })
 
+  it('answers while Codex counts down on its queued line (`? 1 question · 12s`)', async () => {
+    const t = driving({ start: 'queued-countdown-12s', held: held(A, Q1),
+      moves: { 'queued-countdown-12s': { 'S-Left': 'opened-during-countdown' }, 'opened-during-countdown': { '2': 'answered-during-countdown' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2'])
+    expect(t.codes()).toEqual(['submitted'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+  })
+
   it('a reviewed answer, as the dial sends it, carries the question as it was announced', async () => {
     const t = driving({ start: 'queued', moves: ONE, held: held(A, Q1) })
     const expectedQuestions = [{ key: Q1.question, q: Q1.question, options: Q1.options, multi: false }]
@@ -803,6 +833,16 @@ describe('the drive types only behind the queued line (#5520)', () => {
     'back-to-queued-line': { 'S-Left': 'opened-second' },
     'opened-second': { '1': 'answered-both-in-order' },
   }
+
+  it('two from one call while Codex counts down on its queued line (`? 2 questions · 14s`)', async () => {
+    const t = driving({ start: 'queued-two-in-one-call-countdown', held: held(A, Q1),
+      moves: { ...TWO, 'queued-two-in-one-call-countdown': { 'S-Left': 'opened-1-of-2-during-countdown' },
+        'opened-1-of-2-during-countdown': { '2': 'answered-first-view-left-on-second' } } })
+    expect(await t.answer('SQLite')).toEqual({ ok: true })
+    expect(t.keys).toEqual(['S-Left', '2', 'S-Right'])
+    expect(t.codes()).toEqual(['submitted'])
+    expect(t.queuedAnswered).toHaveBeenCalledExactlyOnceWith('s1', A)
+  })
 
   it.each([[MAC, true], ['0.174.0-100x30', true], ['0.175.0-windows-100x30', false]])(
     'two from one call (%s): the main-prompt key after the first, back at the queued line, the second from there', async (version, second) => {

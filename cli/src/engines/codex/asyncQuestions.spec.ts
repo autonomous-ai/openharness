@@ -85,6 +85,24 @@ const READINGS: Record<string, QueuedReading | undefined> = {
   'queued-0.175.0-80x24': line(),
   'queued-0.174.0-windows-100x30': line(),
   'queued-0.175.0-windows-100x30': line(),
+  // Codex counts down the last 20 s of a 30 s timer on the queued line (`· 20s` to `· 1s`), then draws it plain again:
+  // the question still waits, and nothing is sent or dropped as it ends (0.175.0 to 0.178.0 in runs, 0.174.0 by its source).
+  'queued-countdown-20s-0.175.0-100x30': line(),
+  'queued-countdown-12s-0.175.0-100x30': line(),
+  'queued-countdown-9s-0.175.0-100x30': line(),
+  'queued-countdown-9s-0.175.0-80x24': line(),
+  'queued-countdown-9s-0.178.0-100x30': line(),
+  'queued-countdown-1s-0.175.0-100x30': line(),
+  'queued-countdown-ended-0.175.0-100x30': line(),
+  'queued-two-in-one-call-countdown-0.175.0-100x30': line(),
+  'queued-two-in-one-call-background-terminal-countdown-9s-0.175.0-80x24': line(),
+  'queued-two-in-one-call-background-terminal-countdown-9s-0.178.0-80x24': line(),
+  'queued-two-in-one-call-background-terminal-countdown-1s-0.175.0-80x24': line(),
+  // Opened during the countdown: the view as ever, and the line back plain, its timer stopped by the opening.
+  'opened-during-countdown-0.175.0-100x30': view(DB),
+  'opened-1-of-2-during-countdown-0.175.0-100x30': view(DB, { k: 1, n: 2 }),
+  'back-to-queued-line-countdown-stopped-0.175.0-100x30': line(),
+  'answered-during-countdown-0.175.0-100x30': submitted(DB),
   'queued-message-0.175.0-100x30': { ...NONE, message: true },
   'queued-message-cleared-0.175.0-100x30': undefined,
   'queued-message-edited-0.175.0-100x30': undefined,
@@ -122,8 +140,10 @@ const COMPOSER_ABSENT = new Set([
   'opened-0.175.0-100x30',
   'opened-0.175.0-80x24',
   'opened-0.175.0-windows-100x30',
+  'opened-during-countdown-0.175.0-100x30',
   'opened-1-of-2-0.174.0-100x30',
   'opened-1-of-2-0.174.0-windows-100x30',
+  'opened-1-of-2-during-countdown-0.175.0-100x30',
   'opened-1-of-2-0.175.0-100x30',
   'opened-1-of-2-0.175.0-80x24',
   'opened-1-of-2-0.175.0-windows-100x30',
@@ -235,6 +255,8 @@ describe('a question queued while Codex works (#5520)', () => {
     ['the submitted header twice', 'answered-0.175.0-100x30', (c: string) => c.replace(/(• Messages to be submitted[^\n]*\n)/, '$1$1')],
     ['the submitted header under the queued one', 'back-to-queued-line-0.175.0-100x30', (c: string) => c
       .replace(/(• Messages to be submitted[^\n]*\n(?:.*\n)*?)(• Queued follow-up inputs\n(?:.*\n)*?)(\n─)/, '$2$1$3')],
+    ['a countdown worded otherwise', 'queued-countdown-9s-0.175.0-100x30', (c: string) => c.replace('? 1 question · 9s', '? 1 question · 9 s')],
+    ['a countdown in minutes', 'queued-countdown-9s-0.175.0-100x30', (c: string) => c.replace('? 1 question · 9s', '? 1 question · 1m 9s')],
     ['the queued line twice', 'queued-0.175.0-100x30', (c: string) => c.replace(/( {2}\? 1 question\n {4}⇧← to answer\n)/, '$1$1')],
   ])('reads nothing with %s', (_name, name, edit) => {
     const capture = edit(bare(name))
