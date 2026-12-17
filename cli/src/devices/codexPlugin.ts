@@ -27,7 +27,7 @@ const MIN = parseVersion(MIN_CODEX)!
  *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table), where any patch of its minor is known, and whose
  *  waiting screens were read (docs/engines.md, "Verifying a new Claude Code or Codex version"), for this exact version
  *  alone (`engines/waitingScreens/codex.spec.ts`). Raised after checking a newer one. */
-export const NEWEST_VERIFIED_CODEX = '0.174.0'
+export const NEWEST_VERIFIED_CODEX = '0.178.0'
 const NEWEST = parseVersion(NEWEST_VERIFIED_CODEX)!
 /** The first version past every patch of NEWEST_VERIFIED_CODEX's minor. */
 const AFTER_NEWEST: [number, number, number] = [NEWEST[0], NEWEST[1] + 1, 0]

@@ -5,8 +5,11 @@ import type { Capture, Screen } from './ledger.js'
 const ENG = 'engines/codex/__fixtures__'
 // codex-rs protocol/src/error.rs strings, "as in Codex 0.172's binary" (the module's doc).
 const quotaRow = (key: string): Capture => ({ file: 'cable/__fixtures__/quotaStops.ts', export: 'QUOTA_CASES', key, version: '0.172.0' })
-// #5623 captures and reads these on its pinned Codex; open is allowed only at or before the baseline.
-const open = (id: string, sources: readonly string[]): Screen => ({ id, since: '0.174.0', sources, outcome: { open: '#5623' } })
+// #5623's captures, one a size: real Codex 0.178.0 panes at 100x30, 80x24 and 60x20.
+const sized = (name: string): Capture[] =>
+  ['100x30', '80x24', '60x20'].map((size) => ({ file: `${ENG}/${name}-0.178.0-${size}.txt`, version: '0.178.0' }))
+// #5623's from-source files: the vendor's own strings laid out as Codex draws them, where no fake account reaches.
+const fromSource = (name: string): Capture => ({ file: `${ENG}/${name}-0.178.0-from-source.txt`, version: '0.178.0' })
 
 export const CODEX_SCREENS: readonly Screen[] = [
   {
@@ -22,8 +25,12 @@ export const CODEX_SCREENS: readonly Screen[] = [
       ],
     },
   },
-  // Its only capture, lib/__fixtures__/question-codex.txt, states no Codex version (Leader01, 2026-12-17).
-  open('request-user-input', ['view:RequestUserInputOverlay']),
+  {
+    id: 'request-user-input',
+    since: '0.174.0',
+    sources: ['view:RequestUserInputOverlay'],
+    outcome: { read: 'question', captures: sized('request-user-input') },
+  },
   {
     id: 'queued-question',
     since: '0.174.0',
@@ -74,16 +81,159 @@ export const CODEX_SCREENS: readonly Screen[] = [
       ].map(quotaRow),
     },
   },
-  open('update-prompt', ['loop:update_prompt.rs']),
-  open('model-migration', ['loop:model_migration.rs']),
-  open('sign-in', ['loop:onboarding/auth.rs']),
-  open('daemon-mismatch', ['loop:daemon_recovery.rs']),
-  open('windows-sandbox-setup', ['select:chatwidget/windows_sandbox_prompts.rs']),
-  open('rate-limit-nudge', ['select:chatwidget/rate_limits.rs']),
-  open('permissions-request', []),
-  open('user-verification', ['view:UserVerificationView']),
-  open('network-terminal-and-patch-approvals', ['view:ApprovalOverlay']),
-  open('mcp-approval-and-elicitation', ['view:McpServerElicitationOverlay']),
-  open('resume-and-fork', ['loop:resume_picker.rs', 'loop:cwd_prompt.rs', 'loop:unarchive_prompt.rs']),
-  open('setup-imports', ['loop:external_agent_config_migration/mod.rs', 'loop:external_agent_config_migration/source.rs']),
+  {
+    id: 'update-prompt',
+    since: '0.174.0',
+    sources: ['loop:update_prompt.rs'],
+    outcome: { read: 'update', captures: sized('update-prompt') },
+  },
+  {
+    id: 'model-migration',
+    since: '0.174.0',
+    sources: ['loop:model_migration.rs'],
+    outcome: { read: 'model', captures: [...sized('model-migration'), ...sized('model-migration-required')] },
+  },
+  {
+    id: 'sign-in',
+    since: '0.174.0',
+    sources: ['loop:onboarding/auth.rs'],
+    outcome: { read: 'sign_in', captures: sized('sign-in') },
+  },
+  {
+    id: 'daemon-mismatch',
+    since: '0.174.0',
+    sources: ['loop:daemon_recovery.rs'],
+    outcome: { read: 'daemon', captures: sized('daemon-mismatch') },
+  },
+  {
+    id: 'windows-sandbox-setup',
+    since: '0.174.0',
+    sources: ['select:chatwidget/windows_sandbox_prompts.rs'],
+    outcome: {
+      read: 'sandbox',
+      // Windows only: no capture pass runs there.
+      fromSource: 'codex-rs/tui/src/chatwidget/windows_sandbox_prompts.rs',
+      captures: [fromSource('windows-sandbox'), fromSource('windows-sandbox-fallback')],
+    },
+  },
+  {
+    id: 'rate-limit-nudge',
+    since: '0.174.0',
+    sources: ['select:chatwidget/rate_limits.rs'],
+    outcome: { read: 'model', captures: sized('rate-limit-nudge') },
+  },
+  {
+    id: 'workspace-owner-nudge',
+    since: '0.174.0',
+    sources: ['select:chatwidget/rate_limits.rs'],
+    outcome: {
+      read: 'permission',
+      // It needs a real business workspace out of credits.
+      fromSource: 'codex-rs/tui/src/chatwidget/rate_limits.rs',
+      captures: [fromSource('workspace-owner-nudge')],
+    },
+  },
+  {
+    id: 'permissions-request',
+    since: '0.174.0',
+    sources: [],
+    outcome: { read: 'permission', captures: sized('permissions-request') },
+  },
+  {
+    id: 'user-verification',
+    since: '0.174.0',
+    sources: ['view:UserVerificationView'],
+    outcome: {
+      read: 'question',
+      // It needs a plugin service and a signed device.
+      fromSource: 'codex-rs/tui/src/bottom_pane/user_verification.rs',
+      captures: [fromSource('user-verification')],
+    },
+  },
+  {
+    id: 'network-terminal-and-patch-approvals',
+    since: '0.174.0',
+    sources: ['view:ApprovalOverlay'],
+    outcome: {
+      read: 'permission',
+      // The network approval alone: proxy policy refused the host before Codex asked.
+      fromSource: 'codex-rs/tui/src/bottom_pane/approval_overlay.rs',
+      captures: [fromSource('approval-network'), ...sized('approval-terminal-input'), ...sized('approval-patch')],
+    },
+  },
+  {
+    id: 'mcp-approval-and-elicitation',
+    since: '0.174.0',
+    sources: ['view:McpServerElicitationOverlay'],
+    outcome: { read: 'question', captures: [...sized('mcp-tool-approval'), ...sized('mcp-elicitation')] },
+  },
+  {
+    id: 'resume-and-fork',
+    since: '0.174.0',
+    sources: ['loop:resume_picker.rs', 'loop:cwd_prompt.rs', 'loop:unarchive_prompt.rs'],
+    outcome: {
+      notAWait:
+        'the picker is person-started (`codex resume` with no id, `/resume`); Harness resumes an agent in its own ' +
+        'folder, so the cwd prompt shows only if it moved; Harness unarchives a thread before it resumes it ' +
+        '(engines/codex/adoption.ts)',
+    },
+  },
+  {
+    id: 'setup-imports',
+    since: '0.174.0',
+    sources: ['loop:external_agent_config_migration/mod.rs', 'loop:external_agent_config_migration/source.rs'],
+    outcome: { notAWait: 'its only sender is `/import`, which the person types' },
+  },
+  // New in 0.178.0's sources, none a wait on the person.
+  {
+    id: 'agents-overview-loading',
+    since: '0.178.0',
+    sources: ['loop:app/agents_overview_loading.rs'],
+    outcome: { notAWait: 'a transient "Loading task…", with no choice' },
+  },
+  {
+    id: 'cloud-switch-wait',
+    since: '0.178.0',
+    sources: ['loop:app/cloud_switch_wait.rs'],
+    outcome: { notAWait: "a Cloud switch's progress; Cloud only" },
+  },
+  {
+    id: 'cloud-skill-download',
+    since: '0.178.0',
+    sources: ['loop:app/event_dispatch.rs'],
+    outcome: { notAWait: "a Cloud skill download's cancel listener, while the turn is in flight" },
+  },
+  {
+    id: 'exit-confirm',
+    since: '0.178.0',
+    sources: ['select:app/reconnect.rs'],
+    outcome: { notAWait: '"Exit Codex?", opened by the person\'s Exit' },
+  },
+  {
+    id: 'app-server-reconnect',
+    since: '0.178.0',
+    sources: ['select:chatwidget/reconnect.rs'],
+    outcome: {
+      notAWait:
+        '"Couldn\'t reconnect to the app server", for daemon or remote targets only; Harness launches with --no-daemon',
+    },
+  },
+  {
+    id: 'cloud-plugins',
+    since: '0.178.0',
+    sources: ['select:chatwidget/cloud_plugins.rs'],
+    outcome: { notAWait: '`/plugins` in Cloud, which the person starts' },
+  },
+  {
+    id: 'persistent-model-picker',
+    since: '0.178.0',
+    sources: ['select:chatwidget/model_popup_state.rs'],
+    outcome: { notAWait: "`/persistent`'s model picker, which the person starts" },
+  },
+  {
+    id: 'dot-reactions',
+    since: '0.178.0',
+    sources: ['select:dot/reactions.rs'],
+    outcome: { notAWait: 'the Dot reaction picker, which the person starts' },
+  },
 ]
