@@ -13,8 +13,10 @@ export const PARAKEET_ADDRESS = 'grpc.nvcf.nvidia.com:443'
 /**
  * A call's deadline grows with its clip, one rule for both calls (#5574). On 12-17 NVIDIA's vi stream took 0.7-1.4 s
  * for a 3.6 s clip, 3.2 s for 18.7 s, 4.0 s for 28 s and 7.2-7.7 s for 55.9 s, which a fixed 5 s timed out twice; the
- * European unary call took 2-3 s for 54 s (one cold first call, on a short clip, 8.9 s). 5 s plus 250 ms a second of
- * audio gives the route's longest clip, 60 s, 20 s.
+ * European unary call took 2-3 s for 54 s. 5 s plus 250 ms a second of audio gives the route's longest clip, 60 s,
+ * 20 s. Every one of those calls ran on a fresh process and TLS connection, a cold channel: of about 20, on short and
+ * long clips, all answered in 0.7-3.2 s plus the growth with the clip, and one en call took 8.9 s, a one-off. A call
+ * past its deadline falls through to Deepgram, so the base stays 5 s rather than lengthening every failing wait.
  */
 export const PARAKEET_DEADLINE_MS = 5_000
 export const PARAKEET_DEADLINE_MS_PER_SECOND = 250

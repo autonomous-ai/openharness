@@ -60,6 +60,9 @@ Decisions so far, on #5574:
 - **Bounds.**
   - One Parakeet call per upload. Its deadline is 5 s plus 250 ms a second of audio, so 20 s for the longest clip,
     60 s: on 12-17 the vi stream took 7.2-7.7 s for a 55.9 s clip and timed out twice at a fixed 5 s.
+  - On a slow uplink the daemon's retry window (`VOICE_RETRY_BY_MS`) can end before a 20 s Parakeet deadline leaves
+    time for the route's Deepgram attempt; the retry then ends "timed out". Accepted: a 5 s deadline simply failed long
+    vi clips.
   - At most one fallback upload per voice turn: the daemon's existing single retry.
   - The route's per-user rate limit and the daily voice quota hold as they do today. The retry is its own upload and is
     charged as the retry is today.

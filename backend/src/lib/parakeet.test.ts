@@ -124,6 +124,11 @@ describe('the Parakeet client', () => {
     expect(streamSeen[0]!.metadata.get('authorization')).toEqual(['Bearer test-nvidia-key'])
   })
 
+  it('streaming: sends the WAV\'s own rate', async () => {
+    expect((await local()(wavFile({ rate: 22_050 }), 'vi')).outcome).toBe('empty')
+    expect(streamSeen[0]!.requests[0]!.streaming_config!.config).toMatchObject({ sample_rate_hertz: 22_050 })
+  })
+
   it('sends en by unary Recognize to the European model, with en, not en-US', async () => {
     answer = (_call, done) => done(null, { results: [{ alternatives: [{ transcript: ' hello there ' }] }] })
     const audio = wavFile({ rate: 22_050 })
