@@ -14,8 +14,10 @@ export const SCREEN_CAPTURE_BYTES = 256 * 1024
 export const SCREEN_REPLY_BYTES = 1024 * 1024
 const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_open', 'transcript_open',
   'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
-  'prompt_hidden', 'screen_unreadable', 'account_open']
-const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model']
+  'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open',
+  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open']
+const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
+  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer']
 const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max

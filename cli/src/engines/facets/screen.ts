@@ -71,12 +71,17 @@ export interface PaneInspection {
 
 export type ComposerState = 'ready' | 'popup' | 'absent'
 export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'update' | 'model' | 'sign_in' | 'account'
-/** A dialog the engine waits on the person to answer in its terminal (#5479): a code, never its words. */
+  | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
+/** A dialog the engine waits on the person to answer in its terminal (#5479, Claude Code's own screens #5622): a code,
+ *  never its words. */
 export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
+  | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
 export type PaneModal = PaneTakeover | 'permission' | 'menu' | null
 export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'rewind_picker_open' | 'transcript_open'
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
+  | 'bypass_open' | 'api_key_open' | 'org_settings_open' | 'held_message_open' | 'mcp_input_open' | 'resume_open' | 'credits_open'
+  | 'auto_mode_open' | 'renderer_open'
 /** A question queued under the working line while the turn goes on (#5520), as an engine's reader sees the pane. */
 export interface QueuedReading {
   /** `? N question(s)` with its own `<key> to answer` hint; key null when Harness cannot name it. */

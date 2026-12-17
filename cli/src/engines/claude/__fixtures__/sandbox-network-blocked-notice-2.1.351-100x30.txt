@@ -1,0 +1,30 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[2m[39m▎[0m [38;5;248mDebug[39m [38;5;248mmode[39m [38;5;248menabled[39m [38;5;248m·[39m [38;5;248mlogging[39m [38;5;248mto
+[2m[39m▎[0m [38;5;248m<home>/debug2.log
+
+[48;5;236m❯ [38;5;231mBASH:curl -sS -m 5 http://example.invalid/[39m                                                        
+
+[38;5;114m[49m⏺[39m [1mBash[0m(curl -sS -m 5 http://example.invalid/)                                                       
+[38;5;248m  ⎿  [39mConnection blocked by network allowlist                                                      
+[38;5;248m  ⎿  [38;5;211mBlocked example.invalid[38;5;248m · Not on the network sandbox's allowlist · 
+[39m     [38;5;248m]8;id=bnnddl;https://code.claude.com/docs/en/sandboxing\https://code.claude.com/docs/en/sandboxing]8;;\
+[39m     [38;5;220mctrl+x y to always allow[38;5;248m · [38;5;220mctrl+x o to allow for this session
+
+[38;5;231m⏺[39m Done.
+
+[38;5;248m✻[39m [38;5;248mSautéed for 0s ·[39m [38;5;248mdone 8:00 AM[39m      
+                                                                                                  
+[38;5;248m∷[39m [3m[38;5;248mSandboxed commands can’t read your SSH credentials by default. To allow one, add its path [0m        
+  [3m[38;5;248m(such as ~/.aws) to sandbox.filesystem.allowRead in your user settings.
+
+[0m[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m                                                                                               
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸[39m [38;5;248mmanual[39m [38;5;248mmode[39m [38;5;248mon[39m [38;5;248m·[39m [38;5;248m?[39m [38;5;248mfor[39m [38;5;248mshortcuts
+
+
+
+

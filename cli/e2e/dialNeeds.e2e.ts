@@ -558,6 +558,62 @@ describe('the Needs you rows of a round dial', () => {
     window.close()
   })
 
+  // A screen Claude Code waits on the person in, its bypass warning (#5622): the row is Harness's own line for its kind,
+  // and none of the screen's words leave the pane.
+  it('a pane\'s dialog is a row in Harness\'s own line, gone once its screen goes (#5622)', async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const open = async () => {
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!bypass' })
+      return { since, pane: await row(dial, (each) => each.agentId === agentId, 'the dialog\'s row', since) }
+    }
+    /** Esc in the pane closes the warning, and its turn goes to its end. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      const ended = window.next((frame) => frame.type === 'turn_ended' && frame.agentId === agentId, SEEN_MS, 'its turn ended')
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+      await ended
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Opened again until it does.
+    const later = await until('a dialog past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({
+      id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'claude', text: 'Allow bypass mode?', kind: 'pane', ring: true, take: true,
+    })
+    expect(await d.capture(tmuxPane)).toContain('Bypass Permissions')
+
+    await close(later)
+    expect(await d.capture(tmuxPane)).toContain('(bypass declined)')
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, pane.id, 'ring', since)).toHaveLength(1)
+    // None of the screen's words went to the dial or into the daemon's log.
+    expect(JSON.stringify(dial.messages)).not.toContain('Bypass Permissions')
+    expect(d.log()).not.toContain('Bypass Permissions')
+    logHolds(d, pane.id)
+    window.close()
+  })
+
   // Four firmwares stand on one desk the day this ships: the rows are told to those that say them alone, and every other
   // dial's frames are today's.
   it('an old round dial and a Pro get today\'s frames and no rows, a needs dial plugged in later gets the row with no ring, and a card answered on one is gone on all', async () => {

@@ -9,6 +9,9 @@ import { liveFor } from './live.js'
 
 afterEach(() => vi.restoreAllMocks())
 
+/** The Notification types that wait for the person (hook/notify.mjs NEEDS_INPUT): auto mode's choice too (#5622). */
+const CLAUDE_WAITS = 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale|agent_needs_input'
+
 it('declares each engine\'s hooks once, for the full engine interface and the hook-only lookup', () => {
   for (const name of ['claude', 'codex'] as const) {
     expect(engineFor(name)!.hooks).toBe(hookContracts[name])
@@ -68,7 +71,7 @@ it('installs Claude hooks into the requested home through its facet', async () =
     expect(Object.keys(settings.hooks)).toEqual(['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification',
       'PreToolUse', 'PermissionRequest', 'Elicitation', 'SubagentStart', 'SubagentStop', 'PostToolUse'])
     // Only the notices that wait for the person run the hook (hook/notify.mjs NEEDS_INPUT), not the idle one after each turn.
-    expect(settings.hooks.Notification[0].matcher).toBe('permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale')
+    expect(settings.hooks.Notification[0].matcher).toBe(CLAUDE_WAITS)
     const command = settings.hooks.Stop[0].hooks[0].command as string
     expect(command).toContain('--port 19473')
     expect(command).toContain(fileURLToPath(new URL('../../hook/notify.mjs', import.meta.url)))
@@ -97,6 +100,37 @@ it('installs Claude Code\'s wait and subagent hooks beside the person\'s own', a
       expect(settings.hooks[event][0].matcher).toBeUndefined()
       expect(settings.hooks[event][0].hooks[0].command).toContain('--port 19473')
     }
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+// The hook's command names a path no update changes, so a block whose matcher an earlier release wrote is current by its
+// command alone: without its matcher read too, auto mode's agent_needs_input would never reach an existing install.
+it('rewrites an installed Notification block an earlier release wrote, once, and keeps the person\'s own (#5622)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'claude-hook-matcher-'))
+  const file = join(home, 'settings.json')
+  const guard = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-guard' }] }
+  const chime = { matcher: 'idle_prompt', hooks: [{ type: 'command', command: 'my-chime' }] }
+  try {
+    await engineHooks.claude.installIn(19473, home)
+    const earlier = JSON.parse(readFileSync(file, 'utf8'))
+    earlier.hooks.Notification[0].matcher = 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale'
+    earlier.hooks.Notification.push(chime)
+    earlier.hooks.PreToolUse.unshift(guard)
+    writeFileSync(file, JSON.stringify(earlier, null, 2) + '\n')
+    const expected = structuredClone(earlier)
+    expected.hooks.Notification[0].matcher = CLAUDE_WAITS
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const said = () => log.mock.calls.map(([line]) => String(line))
+
+    await engineHooks.claude.installIn(19473, home)
+    const rewritten = readFileSync(file, 'utf8')
+    expect(rewritten).toBe(JSON.stringify(expected, null, 2) + '\n')
+    expect(said().some((line) => line.startsWith('[hooks] installed Claude Code'))).toBe(true)
+
+    log.mockClear()
+    await engineHooks.claude.installIn(19473, home)
+    expect(readFileSync(file, 'utf8')).toBe(rewritten)
+    expect(said()).toContain('[hooks] Claude Code session, turn, wait and subagent hooks already installed')
   } finally { rmSync(home, { recursive: true, force: true }) }
 })
 

@@ -149,10 +149,6 @@
    "sha256": "8e2959eeaddaf11c916b71fdaecd0109b8415859ed5d20aaa2d582b8548930f2"
   },
   {
-   "id": "lib/__fixtures__/takeoverScreens.ts#CLAUDE_MCP_SERVER_PROMPT",
-   "sha256": "ed074b0312e4b2ebdef97508791159e44b8ad92fdf5d72752185958de1e35cca"
-  },
-  {
    "id": "lib/__fixtures__/takeoverScreens.ts#CLAUDE_SIGN_IN",
    "sha256": "ae42c5c8b3cacdd12ded224aa93b41fcdeadd246345c89e2ce1d43c606af85f5"
   },
@@ -4416,22 +4412,6 @@
    "commandcode": "2980d78697bbe5db",
    "muse": "2980d78697bbe5db",
    "pi": "2980d78697bbe5db",
-   "openclaw": "d5d8c52354c94cfe",
-   "terminal": "2980d78697bbe5db"
-  },
-  "lib/__fixtures__/takeoverScreens.ts#CLAUDE_MCP_SERVER_PROMPT": {
-   "opencode": "d5d8c52354c94cfe",
-   "cursor": "d5d8c52354c94cfe",
-   "kilo": "2980d78697bbe5db",
-   "devin": "2980d78697bbe5db",
-   "hermes": "2980d78697bbe5db",
-   "amp": "2980d78697bbe5db",
-   "agy": "2980d78697bbe5db",
-   "grok": "d5d8c52354c94cfe",
-   "copilot": "d5d8c52354c94cfe",
-   "commandcode": "2980d78697bbe5db",
-   "muse": "2980d78697bbe5db",
-   "pi": "d5d8c52354c94cfe",
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
   },

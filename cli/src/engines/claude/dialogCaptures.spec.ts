@@ -75,8 +75,10 @@ describe('a Claude Code question dialog, cut or whole', () => {
 describe('the menu after a turn that ended on a usage limit', () => {
   const LIMIT_MENU = ['usage-limit-menu-2.1.346-100x30.txt', 'usage-limit-menu-2.1.346-80x24.txt', 'usage-limit-menu-2.1.346-60x20.txt']
 
+  const LIMIT_MENU_351 = ['usage-limit-menu-2.1.351-100x30.txt', 'usage-limit-menu-2.1.351-80x24.txt', 'usage-limit-menu-2.1.351-60x20.txt']
+
   it('reads every usage-limit capture here', () => {
-    expect([...LIMIT_MENU].sort())
+    expect([...LIMIT_MENU, ...LIMIT_MENU_351].sort())
       .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('usage-limit-')).sort())
   })
 
@@ -96,27 +98,124 @@ describe('the menu after a turn that ended on a usage limit', () => {
     expect(view?.kind === 'question' && view.rows.map(row => row.label))
       .toEqual(['Stop and wait for limit to reset', 'Wait here, then continue at Dec 17 at', 'Upgrade your plan'])
   })
+
+  // The same menu in 2.1.351 (#5622). At 60 columns row 2 reads only to `…at Dec 20 at`: its time is lost to the
+  // OSC 8 link the line carries, which the reader keeps. Found, not done: only what reads right today is pinned.
+  it.each(LIMIT_MENU_351)('reads 2.1.351\'s %s as an open question that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    const time = name.includes('-80x24') ? '3:55pm' : '3:54pm'
+    const wait = name.includes('-60x20') ? expect.stringMatching(/^Wait here, then continue automatically at Dec 20 at/)
+      : `Wait here, then continue automatically at Dec 20 at ${time}`
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
+        rows: ['Stop and wait for limit to reset', wait, 'Upgrade your plan'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's menu when a Pro plan's Claude Code trial has ended (#5622), built from the binary's own strings
+ * (`Your Claude Code trial has ended.` at byte 88419175, its title and its one row beside it; __fixtures__/README.md):
+ * an open question, as the usage-limit menu is, and never the usage-credits dialog. Built title above body, as the
+ * other from-source screens are, the reader takes the body, the line over the row, as its question.
+ */
+describe('the menu after a Claude Code trial has ended', () => {
+  it('reads the from-source menu as an open question that holds every message', () => {
+    const read = screen.inspect(own('trial-ended-2.1.351-from-source.txt'))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question,
+      rows: view?.rows.map(row => row.label) })
+      .toEqual({ dialog: null, messageHold: 'question_open', teamHold: 'team_waiting_user',
+        question: 'Your Claude Code trial has ended.', rows: ['Add funds to continue with usage credits'] })
+  })
 })
 
 /**
  * Claude Code's own dialogs at its launch, that wait on the person (#5479): the folder's trust in a folder it has not
- * seen, and its login method in a home with no sign-in. Real captures of 2.1.347 in a throwaway home (__fixtures__/README.md).
- * Each holds every message and names its kind, and is no question: its rows are the person's, never offered as a Reply.
+ * seen, and its login method in a home with no sign-in. Real captures of 2.1.347 in a throwaway home (__fixtures__/README.md),
+ * and of 2.1.351 (#5622): the trust dialog again, and the approval of one or several MCP servers a project's `.mcp.json`
+ * names, read as trust. Each holds every message and names its kind, and is no question: its rows are the person's,
+ * never offered as a Reply.
  */
 describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
   const LAUNCH_DIALOGS: ReadonlyArray<readonly [string, 'trust' | 'sign_in', 'trust_open' | 'sign_in_open']> = [
     ...['100x30', '80x24', '60x20'].map(size => [`trust-2.1.347-${size}.txt`, 'trust', 'trust_open'] as const),
     ...['100x30', '80x24', '60x20'].map(size => [`sign-in-2.1.347-${size}.txt`, 'sign_in', 'sign_in_open'] as const),
+    ['trust-2.1.351-100x30.txt', 'trust', 'trust_open'],
+    ...['one', 'several'].flatMap(servers => ['100x30', '80x24', '60x20']
+      .map(size => [`mcp-approve-${servers}-2.1.351-${size}.txt`, 'trust', 'trust_open'] as const)),
   ]
 
   it('reads every launch dialog capture here', () => {
     expect(LAUNCH_DIALOGS.map(([name]) => name).sort())
-      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in)-/.test(name)).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name)).sort())
   })
 
   it.each(LAUNCH_DIALOGS)('reads %s as the %s dialog, held, and no question', (name, dialog, messageHold) => {
     const read = screen.inspect(own(name))
     expect({ dialog: read.dialog, messageHold: read.messageHold, teamHold: read.teamHold, question: read.question })
       .toEqual({ dialog, messageHold, teamHold: 'team_waiting_user', question: null })
+  })
+})
+
+/**
+ * A teammate's permission prompt, drawn in its lead's pane (#5622): Claude Code 2.1.351 with agent teams on, the worker
+ * agent asking to run a command. Real captures (__fixtures__/README.md). Its row 2 names a folder and wraps onto a line
+ * of its own, and was read as no prompt at all. The redaction wrote that folder shorter than it was, so where row 2's
+ * wrap falls is the original's: its label is pinned only as far as the folder. In the 60-column capture the folder took
+ * the two lines under row 2, written `<home>/work` on the first (__fixtures__/README.md).
+ */
+describe('a teammate\'s permission prompt in its lead\'s pane', () => {
+  const TEAMMATE = ['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
+
+  it('reads every teammate capture here', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-'))
+    expect([...TEAMMATE].sort()).toEqual(names.sort())
+  })
+
+  it.each(TEAMMATE)('reads %s as a permission prompt that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    const rows = view?.rows ?? []
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, permission: view?.permission,
+      question: view?.question, numbers: rows.map(row => row.number), labels: rows.map(row => row.label) })
+      .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
+        question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
+        labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+  })
+})
+
+/**
+ * Claude Code 2.1.351's own screens mid-session that already read right (#5622), real captures
+ * (__fixtures__/README.md): auto mode's block of a risky command, which asks before it blocks; the sign-in an MCP
+ * server's tool call needs; and the notice that the sandbox kept a command off the network, which waits on no one.
+ */
+describe('Claude Code 2.1.351\'s screens mid-session', () => {
+  const AUTOBLOCK = [...['100x30', '80x24', '60x30', '60x20'].map(size => `autoblock-2.1.351-${size}.txt`), 'autoblock-ticked-2.1.351-100x30.txt']
+
+  it.each(AUTOBLOCK)('reads %s as a permission prompt that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'permission_open', question: 'Approve Bash command: Run the scripted command', rows: ['Yes', 'No'] })
+  })
+
+  // At 60 columns the question wraps and only its last line is read (`│ tool. Sign in now?`): Found, not done. Only
+  // the hold and the rows are pinned there.
+  it.each(['100x30', '80x24', '60x20'].map(size => `mcp-signin-midcall-2.1.351-${size}.txt`))(
+    'reads %s as an open question that holds every message', (name) => {
+      const read = screen.inspect(own(name))
+      const view = read.question?.kind === 'question' ? read.question : null
+      const question = name.includes('-60x20') ? expect.any(String)
+        : 'MCP server "tickets" needs you to sign in to use this tool. Sign in now?'
+      expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+        .toEqual({ messageHold: 'question_open', question, rows: ['Not now', 'Sign in with browser'] })
+    })
+
+  // The spec's not-a-wait: the command already failed and the prompt is ready, so nothing is held and nothing rings.
+  it('reads the sandbox\'s network notice as a ready prompt, waiting on no one', () => {
+    const read = screen.inspect(own('sandbox-network-blocked-notice-2.1.351-100x30.txt'))
+    expect({ dialog: read.dialog, messageHold: read.messageHold, question: read.question, idle: read.pane.idle })
+      .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
   })
 })

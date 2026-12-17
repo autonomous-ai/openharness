@@ -1,8 +1,8 @@
 import { activity } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
-import { claudeBoxBottom, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
+import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
-import { assembleScreen } from '../kit/screen.js'
+import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
@@ -71,9 +71,10 @@ export const paneModal = (capture: string) => readModal('claude', capture, takeo
 export const screen: EngineScreen = {
   inspect: capture => {
     const modal = paneModal(capture)
-    // The account dialog's rows name the person's accounts (#5479): never a question to offer a dial, a window or the
-    // phone, however its rows are drawn. Numbered over a select footer, the shared parser reads one.
-    return assembleScreen('claude', capture, inspectRuntimePane(capture), modal === 'account' ? null : questionPane(capture),
+    // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
+    // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
+    // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
+    return assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
   },
 }
@@ -84,16 +85,29 @@ function takeover(capture: string): PaneTakeover | null {
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
   // titled rule (`/rename`, task #2428) or on Windows under its `>` box, the trust question quoted in the transcript read
   // as the trust dialog open, and read from the `❯` row down, a draft quoting it did (#4820). With no box, a dialog is
-  // drawn in its place: looked for anywhere on the screen.
-  const composer = claudeBoxBottom(lines)
-  const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
-  if (claudeRewindMenuOpen(capture)) return 'rewind'
+  // drawn in its place under a rule of its own, the screen's last: read below it. Read from anywhere on the screen, a reply
+  // quoting a waiting screen's lines read as that screen over the transcript view, the Rewind menu and a live permission
+  // prompt, whose rows it then dropped (#5622).
+  const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
+  const shown = (...patterns: RegExp[]) => patterns.every(pattern => below.some(line => pattern.test(line)))
+  const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
+  // The transcript view and the history search first, by their own footer in the screen's last lines: the conversation
+  // the view shows may quote any dialog's lines.
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
   if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
+  // A permission prompt, by its own footer: the command or diff it shows under its rule is the agent's, and a heredoc
+  // writing a waiting screen's lines read as that screen, its rows dropped (#5622). No waiting screen draws that footer.
+  if (bottom.some((line) => CLAUDE_PERMISSION_FOOTER.test(line))) return null
+  // Two screens mid-session whose bodies are someone else's words (2.1.351, #5622): a message another session sent, and an
+  // MCP server's request. Read before the Rewind menu and every other dialog, so a body quoting any of their lines never
+  // reads as it; before them, the held message read idle and both held every message as a hidden prompt.
+  if (anyTwo(HELD_MESSAGE_LINES)) return 'held_message'
+  if (anyTwo(MCP_INPUT_LINES)) return 'mcp_input'
+  if (claudeRewindMenuOpen(capture)) return 'rewind'
   // Which account a resumed session goes on with (2.1.347, #5479): the person's to answer, with accounts on its rows.
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
-  if (ACCOUNT_LINES.filter(line => shown(line)).length >= 2) return 'account'
+  if (anyTwo(ACCOUNT_LINES)) return 'account'
   // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
   if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
@@ -101,7 +115,23 @@ function takeover(capture: string): PaneTakeover | null {
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
   if (shown(/New MCP servers? found in this project/i, /^\s*(?:❯\s*)?Continue without using this MCP server\s*$/)
     || shown(/new MCP servers found in this project/i, /Select any you wish to enable/i)) return 'trust'
+  // Whether to load files a CLAUDE.md or .claude/rules imports from outside the folder (2.1.351, #5622): a third trust.
+  if (anyTwo(IMPORTS_LINES)) return 'trust'
   if (shown(/^\s*Select login method:\s*$/, /^\s*(?:❯\s*)?1\. Claude account with subscription\b/)) return 'sign_in'
+  // Three screens at the launch that wait on the person (2.1.351, #5622), each by any two of its own lines, as the account
+  // dialog is: the bypass warning held every message as a hidden prompt, the API key's was read as a permission prompt,
+  // which the generic check further on would still read it as, and the fullscreen offer's bullet as a question.
+  if (anyTwo(BYPASS_LINES)) return 'bypass'
+  if (anyTwo(API_KEY_LINES)) return 'api_key'
+  if (anyTwo(RENDERER_LINES)) return 'renderer'
+  // Auto mode's safety check out of reach mid-turn, as through a gateway that does not pass it (2.1.351, #5622): it held
+  // every message as a hidden prompt.
+  if (anyTwo(AUTO_MODE_LINES)) return 'auto_mode'
+  // Three no capture reached, read from source (2.1.351, #5622): managed settings to approve at the launch, a resume that
+  // re-reads a long idle conversation at a cost to the usage limit, and a model that now runs on usage credits.
+  if (anyTwo(ORG_SETTINGS_LINES)) return 'org_settings'
+  if (anyTwo(RESUME_LINES)) return 'resume'
+  if (anyTwo(CREDITS_LINES)) return 'credits'
   return null
 }
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
@@ -110,6 +140,74 @@ const ACCOUNT_LINES = [
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Change login\s*$/,
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Copy to \S/,
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Continue, and don['’]t ask again\b/,
+]
+/** The waiting screens' own lines (2.1.351, #5622), title first: a title or body line by its start, a row whole, with or
+ *  without its `❯` and number. `No, exit` and `Not now` are drawn by other screens too, so they never count. */
+const row = (label: string) => new RegExp(`^\\s*(?:❯\\s*)?(?:\\d+\\.\\s*)?${label}\\s*$`)
+/** `claude --dangerously-skip-permissions` the first time. */
+const BYPASS_LINES = [
+  /^\s*WARNING: Claude Code running in Bypass Permissions mode\b/,
+  /^\s*By proceeding, you accept all responsibility\b/,
+  row('Yes, I accept'),
+]
+/** An `ANTHROPIC_API_KEY` Claude Code has not been told to use or not. */
+const API_KEY_LINES = [
+  /^\s*Detected a custom API key in your environment\b/,
+  /^\s*Do you want to use this API key\?/,
+  row('No \\(recommended\\)'),
+]
+/** The offer of the fullscreen renderer. */
+const RENDERER_LINES = [
+  /^\s*Try the new fullscreen renderer\?/,
+  row('Yes, try it'),
+  /^\s*· Flicker-free output:/,
+]
+/** A message from another of the person's sessions, held because its permission mode differs. */
+const HELD_MESSAGE_LINES = [
+  /^\s*Held message from another session\b/,
+  row('Deliver this message to Claude'),
+  row('Deny — drop it and tell the sender it was declined'),
+  /^\s*ctrl\+x a to always deliver\b/,
+]
+/** An MCP server's form, or a URL it wants opened, by the server's name in either quotes and the footers of each. A bare
+ *  `esc to cancel` never counts: the fake engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
+const MCP_INPUT_LINES = [
+  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL)/,
+  row('Accept {2,}Decline'),
+  /^\s*↑\/↓ to navigate · backspace to unset\b/,
+  /^\s*←\/→ to switch · esc to cancel\b/,
+]
+/** Auto mode unable to reach its safety check. */
+const AUTO_MODE_LINES = [
+  /^\s*Auto mode can['’]t check actions in this session\b/,
+  /^\s*enter to stay in auto mode\b/,
+  /^\s*You can stay in auto mode and approve each action\b/,
+]
+/** Managed settings that changed since the person last approved them: from source, 2.1.351, 88099536-88099653. */
+const ORG_SETTINGS_LINES = [
+  /^\s*Managed settings require approval\b/,
+  row('Yes, I trust these settings'),
+  /^\s*Approving applies:/,
+]
+/** Resuming a conversation idle past its prompt cache, with what re-reading it costs: from source, 2.1.351,
+ *  88100719-88100803. */
+const RESUME_LINES = [
+  /^\s*Continue this conversation\?/,
+  /^\s*This conversation has been inactive for\b/,
+  row('Compact, then continue'),
+]
+/** A model that now runs on usage credits, offered to switch: from source, 2.1.351, 87901923-87902019. The trial-ended
+ *  menu's `Add funds to continue with usage credits` is no row of it: that menu is a question. */
+const CREDITS_LINES = [
+  /^\s*\S.* now runs on usage credits\. Switch models\?/,
+  row('Continue with usage credits'),
+  row('Stay on \\S.*'),
+]
+/** A CLAUDE.md importing files outside the folder. */
+const IMPORTS_LINES = [
+  /^\s*Allow external CLAUDE\.md file imports\?/,
+  row('Yes, allow external imports'),
+  row('No, disable external imports'),
 ]
 
 /**
@@ -122,6 +220,10 @@ const CLAUDE_TRANSCRIPT_FOOTER = /^\s*(?:dialog waiting · )?Showing detailed tr
 /** Claude Code's prompt-history search (ctrl+r), under the prompt: `search prompts: <query>`, or
  *  `no matching prompt: <query>` (2.1.289). */
 const CLAUDE_HISTORY_SEARCH = /^\s*(?:search prompts|no matching prompt): /
+
+/** A permission prompt's footer: `Esc to cancel · Tab to amend · ctrl+e to explain` (2.1.232,
+ *  lib/__fixtures__/permission-claude.txt), `tab to amend · esc to cancel` (2.1.351). */
+const CLAUDE_PERMISSION_FOOTER = /^\s*(?:esc to cancel · )?tab to amend\b/i
 
 const CLAUDE_REWIND_BODY = /^(?:Restore the code\b|Restore and fork\b|Confirm you want to restore\b|Nothing to rewind to\b)/
 

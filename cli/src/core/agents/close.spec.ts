@@ -71,7 +71,8 @@ describe('closing agents no window shows', () => {
 
   it('reads from its pane whether it waits at a question its engine asks before any conversation', async () => {
     const at = (screen: string) => setup({ captureTerminal: vi.fn(async () => screen) }).close.atStartupQuestion!(row({ sessionId: '' }))
-    expect(await at(TAKEOVER.CLAUDE_MCP_SERVER_PROMPT)).toBe(true)
+    // Claude Code 2.1.351 asking about the one server a project's `.mcp.json` names, as captured (#5622).
+    expect(await at(readFileSync(new URL('../../engines/claude/__fixtures__/mcp-approve-one-2.1.351-100x30.txt', import.meta.url), 'utf8'))).toBe(true)
     expect(await at(TAKEOVER.CLAUDE_TRUST_PROMPT)).toBe(true)
     expect(await at('screen')).toBe(false)
   })

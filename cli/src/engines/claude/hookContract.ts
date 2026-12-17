@@ -19,13 +19,16 @@ export const hooks: HookContract = {
     // Notification is how a session outside a pane says it waits for the person, which the hook tells the devices
     // (hook/notify.mjs); for a session in a pane the hook ignores it: it fires only once the person has not typed for
     // 6 s, and never for a dialog answered sooner (facts-claude §1). Its matcher names the types that wait for the
-    // person (notify.mjs NEEDS_INPUT), so the idle notice after every turn starts no hook.
+    // person (notify.mjs NEEDS_INPUT), so the idle notice after every turn starts no hook; auto mode's choice when it
+    // cannot check an action, `agent_needs_input`, is one (#5622). A block of ours is current only with its declared
+    // matcher (`upToDate`): a CLI update leaves the hook's command as it was (kit/notifyHooks.ts HOOK_SCRIPT), so a
+    // block an earlier release wrote would keep its matcher, and a new type would never reach the hook.
     // In a pane, PreToolUse (`AskUserQuestion` only, so no hook runs for any other tool), PermissionRequest and
     // Elicitation say the session waits on the person as the dialog opens. SubagentStart/SubagentStop count a
     // turn's open subagents, so its Stop does not end it while one still works. No PreCompact, PostToolBatch or
     // ElicitationResult: a wait ends on what follows it.
     events: [{ event: 'SessionStart' }, { event: 'SessionEnd' }, { event: 'UserPromptSubmit' }, { event: 'Stop' }, { event: 'StopFailure' },
-      { event: 'Notification', matcher: 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale' },
+      { event: 'Notification', matcher: 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale|agent_needs_input' },
       { event: 'PreToolUse', matcher: 'AskUserQuestion' }, { event: 'PermissionRequest' }, { event: 'Elicitation' },
       { event: 'SubagentStart' }, { event: 'SubagentStop' }],
     timeout: 5,
@@ -56,7 +59,7 @@ export const hooks: HookContract = {
     // Git Bash, or PowerShell when Git Bash is missing, and no one quoting serves both. Claude Code 2.1.300's schema
     // tip says: "For exec form (no shell), set `command` to the executable and `args` to its arguments".
     win32Runner: 'argv',
-    upToDate: { command: 'first-ours', matcher: false },
+    upToDate: { command: 'first-ours', matcher: true },
     messages: {
       current: '[hooks] Claude Code session, turn, wait and subagent hooks already installed',
       installed: '[hooks] installed Claude Code session, turn, wait and subagent hooks → {file}',

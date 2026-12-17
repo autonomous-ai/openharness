@@ -485,6 +485,15 @@ it('takes the dialog rings\' names (#5479)', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-17-claude-waiting-screens-design.md, "Measures": written out from it, not from the contract's lists.
+it('takes the new dialog rings\' names (#5622)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_bypass', 'dial_needs_dialog_api_key',
+    'dial_needs_dialog_org_settings', 'dial_needs_dialog_held_message', 'dial_needs_dialog_mcp_input',
+    'dial_needs_dialog_resume', 'dial_needs_dialog_credits', 'dial_needs_dialog_auto_mode',
+    'dial_needs_dialog_renderer'].map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": written out from it, not from the contract's lists.
 it('takes the queued question ring\'s name (#5520)', async () => {
   const counters = { dial_needs_question_queued: 1 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../screens.js'
 import { CLAUDE_ACCOUNT_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
 import { engineScreenRequests } from './screenRequests.js'
+import { assembleScreen } from '../kit/screen.js'
 import { screenReading, SCREEN_CAPABILITIES, SCREEN_CAPTURE_BYTES, SCREEN_IN_FLIGHT, SCREEN_READ, SCREEN_REPLY_BYTES, SCREEN_WAIT_MS } from './screenProtocol.js'
 
 const who = { owner: true, local: true }
@@ -85,6 +86,14 @@ describe('read-only engine screen workers', () => {
     for (const value of [{ ...account, dialog: 'rewind' }, { ...account, dialog: undefined }, { ...account, pane: { ...account.pane, dialog: false } },
       { ...account, messageHold: null }, { ...account, question, messageHold: 'question_open' }]) expect(screenReading(value)).toBe(false)
     expect(screenReading({ ...account, question, messageHold: 'question_open', dialog: null })).toBe(true)
+  })
+  it('accepts each dialog of #5622 with its hold, and names it from its takeover', () => {
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    const pane = { idle: false, plan: false, dialog: true, draft: false }
+    for (const k of ['bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer'] as const) {
+      expect(screenReading({ ...account, dialog: k, messageHold: `${k}_open` }), k).toBe(true)
+      expect(assembleScreen('claude', '', pane, null, k), k).toMatchObject({ dialog: k, messageHold: `${k}_open` })
+    }
   })
 })
 
