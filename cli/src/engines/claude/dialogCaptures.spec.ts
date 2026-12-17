@@ -120,3 +120,29 @@ describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
       .toEqual({ dialog, messageHold, teamHold: 'team_waiting_user', question: null })
   })
 })
+
+/**
+ * A teammate's permission prompt, drawn in its lead's pane (#5622): Claude Code 2.1.351 with agent teams on, the worker
+ * agent asking to run a command. Real captures (__fixtures__/README.md). Its row 2 names a folder and wraps onto a line
+ * of its own, and was read as no prompt at all. The redaction wrote that folder shorter than it was, so where row 2's
+ * wrap falls is the original's: its label is pinned only as far as the folder.
+ */
+describe('a teammate\'s permission prompt in its lead\'s pane', () => {
+  const TEAMMATE = ['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
+
+  it('reads every teammate capture here', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('teammate-'))
+    expect([...TEAMMATE].sort()).toEqual(names.sort())
+  })
+
+  it.each(TEAMMATE)('reads %s as a permission prompt that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    const rows = view?.rows ?? []
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, permission: view?.permission,
+      question: view?.question, numbers: rows.map(row => row.number), labels: rows.map(row => row.label) })
+      .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
+        question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
+        labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+  })
+})
