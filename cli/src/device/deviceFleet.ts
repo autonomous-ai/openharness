@@ -449,7 +449,9 @@ export class DeviceFleet implements MachineFleet {
       const requestId = payload.requestId
       // A dialog the far engine waits on (#5479) is answered there alone, and that machine's own devices give it a row.
       if (typeof requestId !== 'string' || !Array.isArray(payload.questions) || payload.dialog !== undefined) return
-      this.emit({ machineId: from, kind: 'question', agentId: frame.agentId, requestId, questions: payload.questions })
+      this.emit({ machineId: from, kind: 'question', agentId: frame.agentId, requestId, questions: payload.questions,
+        // Queued while its agent works (#5520): this computer's dials ring that agent's next one in place, as its own.
+        ...(payload.queued === true && { queued: true as const }) })
 
       return
     }

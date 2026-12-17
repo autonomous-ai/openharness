@@ -271,7 +271,7 @@ describe('Codex\'s PowerShell hook on Windows', () => {
     expect([stamp(file), stamp(config)]).toEqual(before)
   })
 
-  it('writes every Codex event the one PowerShell line, PreToolUse with its matcher, Interrupt with timeout 3', async () => {
+  it('writes every Codex event the one PowerShell line, PreToolUse and PostToolUse with their matchers, Interrupt with timeout 3, and no Messages block', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'win-hooks-')); dirs.push(dir)
     const home = join(dir, 'codex')
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -280,7 +280,7 @@ describe('Codex\'s PowerShell hook on Windows', () => {
     const block = (timeout: number, matcher?: string) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] }]
     expect(JSON.parse(readFileSync(join(home, codex.settings.fileName), 'utf8')).hooks).toEqual({
       SessionStart: block(5, 'startup|resume|clear|compact'), UserPromptSubmit: block(5), Stop: block(5),
-      PermissionRequest: block(5), PreToolUse: block(5, 'request_user_input'), Interrupt: block(3),
+      PermissionRequest: block(5), PreToolUse: block(5, 'request_user_input'), PostToolUse: block(5, 'request_user_input_async'), Interrupt: block(3),
     })
   })
 })

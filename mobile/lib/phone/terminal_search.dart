@@ -267,12 +267,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// one (the row only); else on the machine of the harness on screen; else the command's first
   /// ready machine.
   ///
-  /// ⚠️ **Into the tab the chips are narrowed to, not the tab Find was opened over.** A harness
-  /// made here joins the tab the phone is in ([AppNotifier.activeDeskTabId]), and that is the
-  /// tab of the harness on screen — `AgentHome` re-derives it on every build, so selecting the
-  /// picked tab before the form opens would be undone while the form is up. The picked tab
-  /// travels with the request instead (`NewAgentPage.deskTabId`); on All it is null and the tab
-  /// the phone is in still decides.
+  /// ⚠️ **Into the tab the chips are narrowed to, not the tab Find was opened over.** The chip is
+  /// the phone's kept pick ([AppNotifier.activeDeskTabId]), which `AgentHome` no longer re-derives
+  /// while the form is up, and its tab travels with the request (`NewAgentPage.deskTabId`), so the
+  /// harness joins the tab that was lit when it was asked for. On All, the tab of the harness on
+  /// screen goes with the request instead ([AppNotifier.deskTabHolding]), as the phone did before
+  /// the pick, and the pick stays All.
   ///
   /// [newTab] — the `+` after the last tab chip — puts it in a tab of its own instead, the desktop's
   /// New Tab (`NewAgentPage.newDeskTab`); the tab the chips are narrowed to is not read then.
@@ -299,7 +299,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
     if (!ready && first == null) return null;
     return (place, {newTab = false}) {
       // Read before Find goes away with the chips.
-      final deskTabId = newTab ? null : _results.currentState?.deskTabId;
+      final deskTabId = newTab
+          ? null
+          : (_results.currentState?.deskTabId ??
+                (showing == null
+                    ? null
+                    : widget.notifier.deskTabHolding(showing)));
       _close();
       if (place != null) {
         unawaited(

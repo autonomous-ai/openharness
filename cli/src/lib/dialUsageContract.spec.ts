@@ -213,6 +213,16 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": written out from it, not from the contract's lists.
+  it('names the queued question ring: one count, no flag (#5520)', () => {
+    const name = 'dial_needs_question_queued'
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_question_/.test(m))).toEqual([name])
+    expect(new Set<string>(DIAL_USAGE_METRICS).has(name)).toBe(true)
+    expect(new Set<string>(DIAL_FLAG_METRICS).has(name)).toBe(false)
+    expect(name.length).toBeLessThanOrEqual(64)
+    expect(name).toMatch(/^dial_[a-z0-9_]+$/)
+  })
+
   // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
   it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
     const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }

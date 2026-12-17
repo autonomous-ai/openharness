@@ -14,6 +14,8 @@ export const TMUX_KEYS: Record<TerminalLogicalKey, string> = {
   down: 'Down',
   left: 'Left',
   right: 'Right',
+  'shift-left': 'S-Left',
+  'shift-right': 'S-Right',
   home: 'Home',
   end: 'End',
   backspace: 'BSpace',

@@ -1832,6 +1832,16 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": a ring by kind, with no id, agent, words or
+  // engine version.
+  it('counts each queued question ring by its kind alone, with no dial attached (#5520)', () => {
+    const { usage, added } = rig()
+    usage.needsQuestion('queued')
+    usage.needsQuestion('queued')
+    expect(added).toEqual(['dial_needs_question_queued', 'dial_needs_question_queued'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()

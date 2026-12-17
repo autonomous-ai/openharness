@@ -3,7 +3,9 @@
 These cover orchestration and failure isolation. Real signing, renderer pins,
 universal binaries, notarization and downloads are checked by the internal build.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -56,8 +58,10 @@ version,mode=sys.argv[2:]
 app=Path(os.environ["APP_BUNDLE"])
 assert app.name=="Harness.app" and app.joinpath("version").read_text()==version
 variant=app.joinpath("renderer").read_text()
-name=os.environ["APP_NAME"]
-runs=[v+"-"+n for v in ("intel","apple-silicon") for n in os.environ["FIXTURE_SHAPES"].split(",")]
+# upload-desktop.sh packages Tim.app alone: no shape to choose.
+assert "APP_NAME" not in os.environ
+name="Tim"
+runs=[v+"-"+name for v in ("intel","apple-silicon")]
 Path(variant+"-"+name+mode).touch()
 deadline=time.monotonic()+2
 # Every package and every upload of one phase run side by side.
@@ -75,7 +79,7 @@ if mode=="--no-upload":
 assert mode=="--upload-packaged", mode
 # Nothing uploads before every package has packaged.
 assert all(Path(run+"-packaged").exists() for run in runs)
-record={key:os.environ[key] for key in ("APP_BUNDLE","APP_NAME","OUTPUT_DIR","OTA_KEY","DMG_KEY","GCS_PATH","DMG_GCS_PATH","METADATA_PATH")}
+record={key:os.environ[key] for key in ("APP_BUNDLE","OUTPUT_DIR","OTA_KEY","DMG_KEY","GCS_PATH","DMG_GCS_PATH","METADATA_PATH")}
 Path(variant+"-"+name+"-publication.json").write_text(json.dumps(record))
 if os.environ.get("COORDINATOR_FAIL")==variant:sys.exit(7)
 print("published fixture")
@@ -85,7 +89,7 @@ print("published fixture")
         ditto = self.bin / "ditto"
         ditto.write_text(f"#!{sys.executable} -I\nimport shutil,sys\nargs=sys.argv[1:]\nif args[0]=='--clone':args.pop(0)\nshutil.copytree(*args)\n")
         ditto.chmod(0o755)
-        self.environment = mock.patch.dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"], FIXTURE_SHAPES="Tim")
+        self.environment = mock.patch.dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.environment.start()
         self.addCleanup(self.environment.stop)
         self.output = self.desktop / "build/macos-variants"
@@ -146,7 +150,7 @@ print("published fixture")
         result, receipt = self.run_build("--metadata-prefix", "harness/desktop/.ci/123")
         self.assertEqual(result, 0, receipt)
         intel, arm = self.record("intel"), self.record("apple-silicon")
-        for field in set(intel) - {"APP_NAME"}:
+        for field in intel:
             self.assertNotEqual(intel[field], arm[field], field)
         self.assertEqual(intel["GCS_PATH"], "harness/desktop/1.2.3/Tim-macos.zip")
         self.assertEqual(arm["GCS_PATH"], "harness/desktop/1.2.3/Tim-macos-arm64.zip")
@@ -157,27 +161,16 @@ print("published fixture")
         self.assertEqual(intel["APP_BUNDLE"], str(self.output / "intel/Harness.app"))
         self.assertEqual(intel["OUTPUT_DIR"], str(self.output / "intel/tim"))
         self.assertEqual((self.desktop / "compile-count").read_text(), "1")
-        self.assertFalse(list(self.desktop.glob("*-Harness-publication.json")), "a release after the bridge published the old keys")
-
-    def test_the_bridge_also_publishes_harness_shaped_packages_on_the_old_keys(self):
-        with mock.patch.dict(os.environ, FIXTURE_SHAPES="Tim,Harness"):
-            result, receipt = self.run_build("--metadata-prefix", "harness/desktop/.ci/123", "--bridge")
-        self.assertEqual(result, 0, receipt)
-        self.assertEqual((self.desktop / "compile-count").read_text(), "1")
-        records = {(variant, name): self.record(variant, name) for variant in variants.VARIANTS for name in ("Tim", "Harness")}
-        for field in ("OUTPUT_DIR", "OTA_KEY", "GCS_PATH", "METADATA_PATH"):
-            self.assertEqual(len({record[field] for record in records.values()}), 4, field)
-        intel, arm = records["intel", "Harness"], records["apple-silicon", "Harness"]
-        self.assertEqual((intel["APP_NAME"], intel["OTA_KEY"], intel["DMG_KEY"]), ("Harness", "desktop-macos", "desktop-macos-dmg"))
-        self.assertEqual((arm["OTA_KEY"], arm["DMG_KEY"]), ("desktop-macos-arm64", "desktop-macos-arm64-dmg"))
-        self.assertEqual(intel["GCS_PATH"], "harness/desktop/1.2.3/Harness-macos.zip")
-        self.assertEqual(arm["DMG_GCS_PATH"], "harness/desktop/1.2.3/Harness-macos-arm64.dmg")
-        self.assertEqual(intel["METADATA_PATH"], "harness/desktop/.ci/123/harness-macos-intel.json")
-        self.assertEqual(arm["METADATA_PATH"], "harness/desktop/.ci/123/harness-macos-apple-silicon.json")
-        # Both shapes of a renderer package the same pinned build.
-        self.assertEqual(intel["APP_BUNDLE"], records["intel", "Tim"]["APP_BUNDLE"])
         names = {item["name"] for item in receipt["checks"]}
-        self.assertTrue({"package-intel", "package-intel-harness", "publish-apple-silicon-harness"} <= names, names)
+        self.assertEqual({name for name in names if name.startswith(("package-", "publish-"))},
+                         {"package-intel", "package-apple-silicon", "publish-intel", "publish-apple-silicon"})
+
+    def test_the_bridge_flag_is_gone(self):
+        with mock.patch.object(variants, "DESKTOP", self.desktop), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as raised:
+            variants.main(["1.2.3", "--metadata-prefix", "harness/desktop/.ci/123", "--bridge"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse((self.desktop / "compile-count").exists())
 
     def test_internal_build_prefix_and_suffix_stay_off_product_paths(self):
         prefix = "harness/desktop-internal/" + "a" * 32

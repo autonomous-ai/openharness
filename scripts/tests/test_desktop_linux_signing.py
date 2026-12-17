@@ -15,8 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "desktop/scripts/sign-desktop-linux.sh"
 BASH = shutil.which("bash")
 NAMES = ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage")
-# The bridge's Harness-shaped copies, on the old keys: each signed for its own file name, as old installs check.
-BRIDGE_NAMES = ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage")
 # The key file minisign reads, and the secret's value: Tauri keeps the key as base64 of that file's text.
 SECRET_LINE = "RWRTY0IyFixtureSecretKeyLineNotARealKey"
 KEY = f"untrusted comment: rsign encrypted secret key\n{SECRET_LINE}\n"
@@ -128,27 +126,15 @@ class LinuxSigningTests(unittest.TestCase):
             # Tauri's form, as `cargo tauri signer sign` writes it: the .minisig base64-encoded, one line, no newline.
             self.assertEqual((release.folder / f"{name}.sig").read_text(), base64.b64encode(MINISIG).decode())
 
-    def test_the_bridge_signs_harnesss_copies_too_each_comment_naming_its_own_file(self):
-        release = Release(self, NAMES + BRIDGE_NAMES)
-        result = release.sign("1.2.3", "--bridge")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        runs = release.minisign_runs()
-        self.assertEqual([run["argv"][run["argv"].index("-m") + 1] for run in runs],
-                         [str(release.folder / name) for name in NAMES + BRIDGE_NAMES])
-        for name, run in zip(NAMES + BRIDGE_NAMES, runs):
-            fields = run["argv"][run["argv"].index("-t") + 1].split("\t")
-            self.assertEqual(fields[1:], [f"file:{name}", "desktop-version:1.2.3"])
-        self.assertEqual(release.signatures(), sorted(f"{name}.sig" for name in NAMES + BRIDGE_NAMES))
-
-    def test_a_release_after_the_bridge_signs_tims_alone_and_the_bridge_needs_harnesss_copies(self):
-        release = Release(self, NAMES + BRIDGE_NAMES)
+    def test_tims_appimages_alone_are_signed_and_the_bridge_flag_is_gone(self):
+        release = Release(self, NAMES + ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage"))
         result = release.sign()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(release.signatures(), sorted(f"{name}.sig" for name in NAMES))
-        release = Release(self)
-        self.assert_refused(release, release.sign("1.2.3", "--bridge"), "Harness-linux-x64.AppImage", "nothing was signed")
-        release = Release(self)
-        self.assert_refused(release, release.sign("1.2.3", "--other"), "usage:")
+        for flag in ("--bridge", "--other"):
+            with self.subTest(flag=flag):
+                release = Release(self)
+                self.assert_refused(release, release.sign("1.2.3", flag), "usage:")
 
     def test_the_key_and_its_password_reach_minisign_through_a_file_and_stdin_only(self):
         release = Release(self)

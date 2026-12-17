@@ -894,8 +894,13 @@ class QueuedQuestions {
 
 /// `? 1 question` — the count line. Its wording varies with the count and, per
 /// the strings Codex 0.156.1 carries, may say `unanswered`.
+///
+/// ⚠️ **The countdown is still the queue.** Codex times a queued question for
+/// 30 s and draws its last 20 s after the count, `· 20s` down to `· 1s`, then
+/// the plain line again; the question waits all along. Read without it, the
+/// line was missing for those 20 s and the phone dropped its answer control.
 final RegExp _queuedCount = RegExp(
-  r'^\s*\?\s+(\d+)\s+(?:unanswered\s+)?questions?\s*$',
+  r'^\s*\?\s+(\d+)\s+(?:unanswered\s+)?questions?(?:\s+·\s+\d{1,2}s)?\s*$',
   caseSensitive: false,
 );
 

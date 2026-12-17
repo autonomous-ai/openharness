@@ -127,10 +127,10 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         holders = [index for index, step in enumerate(named) if "secrets." in step or "TAURI_SIGNING" in step]
         self.assertEqual(holders, [sign])
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", named[sign])), KEY)
-        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage", "Harness-linux-x64.AppImage",
-                     "Harness-linux-arm64.AppImage"):
+        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(name, named[check])
+        self.assertNotIn("Harness-linux", named[check])
         self.assertIn("verify-desktop-release.py", named[check])
         self.assertIn("name: desktop-linux-signatures\n", named[upload])
         self.assertIn("overwrite: true\n", named[upload])
@@ -156,10 +156,10 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         job = self.job("upload-linux")
         check = self.step(job, "--signed")
         self.assertIn('python3 -I scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
-        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage", "Harness-linux-x64.AppImage",
-                     "Harness-linux-arm64.AppImage"):
+        for name in ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(f"linux-release/{name}", steps(job)[check])
+        self.assertNotIn("Harness-linux", steps(job)[check])
         self.assertLess(self.step(job, "actions/download-artifact@"), check)
         self.assertLess(check, self.step(job, 'upload-desktop-linux.sh "$VERSION"'))
         # The check and the key it trusts, the one the apps pin.
@@ -172,44 +172,23 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotIn(text, job)
 
-    def test_one_switch_marks_the_bridge_and_every_tool_that_builds_signs_uploads_or_publishes_hears_it(self):
+    def test_the_bridge_is_gone_from_the_release(self):
+        # The bridge was 1.4.77 (RELEASE.md, "Tim: the bridge release"): no switch, no flag, no Harness-shaped file.
         text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
-        # This release is the bridge (RELEASE.md, "Tim: the bridge release"); the release after it removes the line.
-        self.assertRegex(code(text.split("\njobs:\n", 1)[0]), r"(?m)^  DESKTOP_BRIDGE: --bridge$")
-        # A value other than --bridge or nothing stops the run before anything builds.
-        version = steps(self.job("version"))[self.step(self.job("version"), "DESKTOP_BRIDGE")]
-        self.assertIn('if [[ -n "${DESKTOP_BRIDGE:-}" && "$DESKTOP_BRIDGE" != --bridge ]]', version)
-        for job, tool in (("preflight", "python3 -I scripts/publish-desktop-manifest.py"),
-                          ("preflight", "desktop-release-candidate.py reuse"),
-                          ("build-macos", "build-macos-variants.py"), ("build-linux", "package-desktop-linux.sh"),
-                          ("sign-linux", "bash desktop/scripts/sign-desktop-linux.sh"),
-                          ("upload-linux", "bash desktop/scripts/upload-desktop-linux.sh"),
-                          ("upload-windows", "bash desktop/scripts/upload-desktop-windows.sh"),
-                          ("publish", "python3 -I scripts/publish-desktop-manifest.py"),
-                          ("publish", "--receipt desktop-release-verification.json"),
-                          ("candidate", "desktop-release-candidate.py seal")):
-            with self.subTest(job=job, tool=tool):
-                step = steps(self.job(job))[self.step(self.job(job), tool)]
-                self.assertIn("${DESKTOP_BRIDGE:-}", step)
-
-    def test_the_bridges_preflight_asks_for_a_passed_update_pair_of_the_release_commit(self):
+        for word in ("DESKTOP_BRIDGE", "--bridge", "--update-pair", "--candidate", "harness_shaped_zip",
+                     "Harness-linux", "Harness-macos", "Harness-windows"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, text)
+        # The preflight asks GitHub nothing: no token on the step that checks the live manifest.
         job = self.job("preflight")
         check = steps(job)[self.step(job, "--check-only")]
-        # The bridge's publication needs the pair; a candidate, which writes no live key, asks for none.
-        self.assertIn('if [[ "$PREPARE_ONLY" == true ]]; then args+=(--candidate); '
-                      'else args+=(--update-pair "$GITHUB_SHA"); fi', check)
-        self.assertIn("PREPARE_ONLY: ${{ inputs.prepare_only }}\n", check)
-        self.assertIn("GH_TOKEN: ${{ github.token }}\n", check)
-        # The token reads runs: the workflow grants actions: read, and the job narrows nothing.
-        text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
-        self.assertRegex(text.split("\njobs:\n", 1)[0], r"(?m)^permissions:\n(?:  .*\n)*  actions: read\b")
-        self.assertNotIn("\n    permissions:", header(job))
+        self.assertNotIn("GH_TOKEN", check)
 
     def test_upload_windows_checks_out_every_script_its_upload_runs(self):
-        # The bridge's rename runs there from a sparse checkout: a file left out fails it with "can't open file".
+        # A file left out of the sparse checkout fails the upload with "can't open file".
         upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
         ran = {f"desktop/scripts/{name}" for name in re.findall(r'"\$REPO/desktop/scripts/([\w.-]+)"', upload)}
-        self.assertIn("desktop/scripts/harness_shaped_zip.py", ran)
+        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py"})
         self.assertLessEqual(ran, checkout(self.job("upload-windows")))
 
     def test_build_windows_names_tims_files_and_signing_keeps_them(self):
@@ -221,20 +200,15 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertNotIn("Harness-windows", sign)
         self.assertNotIn("harness-install.exe", sign)
 
-    def test_the_release_notes_list_tims_files_and_the_bridges_say_what_moves(self):
+    def test_the_release_notes_list_tims_files(self):
         release = steps(self.job("github-release"))[self.step(self.job("github-release"), "| Windows x64 |")]
         for name in ("Tim-macos-arm64.dmg", "Tim-macos.dmg", "Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage",
                      "Tim-install.exe", "Tim-windows-x64.zip", "Tim-windows-arm64.zip"):
             with self.subTest(name=name):
                 self.assertIn(f"[{name}](${{base}}/{name})", release)
         self.assertNotRegex(release, r"\[(Harness-|harness-install)")
-        self.assertIn('if [ -n "${DESKTOP_BRIDGE:-}" ]; then', release)
-        # The move repoints a shortcut or pin to the old Harness.exe (pty/src/desktop/legacy.rs); Windows 11's Start
-        # pins are no shortcut files, and Explorer keeps the old taskbar icon until it restarts.
-        for words in ("Tim.app", "Programs\\Tim", "Tim.AppImage", "follow it", "Windows 11", "until Explorer restarts"):
-            with self.subTest(words=words):
-                self.assertIn(words, release)
-        self.assertNotIn("pin Tim again", release)
+        # The bridge's own notes, what moved from Harness to Tim, went out once with 1.4.77.
+        self.assertNotIn("Harness is now Tim", release)
 
     def test_the_release_and_its_fallback_notes_are_titled_tim(self):
         job = self.job("github-release")
@@ -291,15 +265,6 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(found, {f"release-desktop.yml:{name}" for name in (
             "preflight", "build-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
             "publication-test")} | {"desktop-internal-build.yml:build-macos"})
-
-
-class UpdatePairTitleTests(unittest.TestCase):
-    def test_the_gate_asks_for_the_title_a_dispatch_from_the_newest_release_gets(self):
-        # publish-desktop-manifest.py's gate takes a pair only under this title: no old_tag, so N-1 is the newest release.
-        pair = (ROOT / ".github/workflows/desktop-update-pair.yml").read_text()
-        self.assertIn("run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}\n", pair)
-        publisher = (ROOT / "scripts/publish-desktop-manifest.py").read_text()
-        self.assertIn('UPDATE_PAIR_TITLE = "Desktop update pair from the newest release"', publisher)
 
 
 class ManifestWriteCheckoutTests(unittest.TestCase):

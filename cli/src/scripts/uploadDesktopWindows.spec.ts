@@ -76,7 +76,7 @@ const copies = (root: string) => calls(root).filter(call => call.startsWith('sto
 describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () => {
   it('refuses a bad version, a malformed call, or a destination the version job never makes', () => {
     const w = release()
-    for (const args of [['v1.3.4', w.out], ['1.3.4-rc1', w.out], [VERSION], [VERSION, w.out, 'extra'], [VERSION, w.out, '--bridge', 'extra']]) {
+    for (const args of [['v1.3.4', w.out], ['1.3.4-rc1', w.out], [VERSION], [VERSION, w.out, 'extra'], [VERSION, w.out, '--bridge']]) {
       expect(run(w, args).status, args.join(' ')).toBe(2)
     }
     for (const prefix of ['harness/desktop', 'harness/desktop/1.3.5', 'harness/staging/desktop/1.3.4', 'harness/desktop/1.3.4/../cli', 'harness/desktop-candidates/1-1-short']) {
@@ -116,40 +116,6 @@ with zipfile.ZipFile(src, 'w') as out:
     expect(result.status).toBe(1)
     expect(result.stderr).toMatch(/has an unexpected entry 'Harness\.(exe|ico)'/)
     expect(calls(w.root)).toEqual([])
-  })
-
-  it('the bridge also uploads Harness-shaped copies on the old keys: the same files, the launcher named Harness.exe', () => {
-    const w = release()
-    const result = run(w, [VERSION, w.out, '--bridge'])
-    expect(result.status, result.stderr).toBe(0)
-    const log = copies(w.root)
-    expect(log).toHaveLength(10)
-    const names = ['Tim-windows-x64.zip', 'Tim-windows-arm64.zip', 'Tim-install.exe',
-      'Harness-windows-x64.zip', 'Harness-windows-arm64.zip', 'harness-install.exe']
-    for (const [index, name] of names.entries()) {
-      expect(log[index]).toContain('--if-generation-match=0')
-      expect(log[index]).toContain(`gs://s3-autonomous-upgrade-3/harness/desktop/${VERSION}/${name}`)
-    }
-    expect(readFileSync(join(w.root, 'uploaded-harness-install.exe'))).toEqual(readFileSync(join(w.out, 'Tim-install.exe')))
-    const listing = spawnSync('python3', ['-c', `
-import json, sys, zipfile
-print(json.dumps({i.filename: zipfile.ZipFile(sys.argv[1]).read(i).decode() for i in zipfile.ZipFile(sys.argv[1]).infolist() if not i.is_dir()}))
-`, join(w.root, 'uploaded-Harness-windows-arm64.zip')], { encoding: 'utf8' })
-    expect(JSON.parse(listing.stdout)).toEqual({
-      'Harness.exe': 'launcher', 'Harness.ico': 'icon', current: `${VERSION}\r\n`,
-      [`app/${VERSION}/harness-desktop.exe`]: 'app arm64', [`app/${VERSION}/harness_pipe_io.dll`]: 'pipe arm64',
-    })
-    const part = (name: string) => JSON.parse(readFileSync(join(w.root, `uploaded-${name}`), 'utf8'))
-    expect(Object.keys(part('harness-windows-x64.json')).sort()).toEqual(['desktop-windows-installer', 'desktop-windows-x64'])
-    expect(Object.keys(part('harness-windows-arm64.json'))).toEqual(['desktop-windows-arm64'])
-    expect(part('harness-windows-x64.json')['desktop-windows-x64'].url)
-      .toBe(`https://cdn.autonomous.ai/harness/desktop/${VERSION}/Harness-windows-x64.zip`)
-    expect(part('harness-windows-arm64.json')['desktop-windows-arm64'].sha256).toBe(sha(join(w.root, 'uploaded-Harness-windows-arm64.zip')))
-    expect(Object.keys(part('windows-x64.json')).sort()).toEqual(['tim-windows-installer', 'tim-windows-x64'])
-    // A rerun derives the same bytes, so it skips each file instead of failing on its own earlier upload.
-    const again = run(w, [VERSION, w.out, '--bridge'])
-    expect(again.status, again.stderr).toBe(0)
-    expect(again.stdout.split('>> already uploaded: gs://s3-autonomous-upgrade-3/')).toHaveLength(11)
   })
 
   it('uploads the three files create-only and immutable, then the two parts the publisher expects', () => {

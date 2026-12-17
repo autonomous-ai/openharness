@@ -115,7 +115,10 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
-question keeps its frame. A dial that does not say `needs` gets what it got before.
+question keeps its frame. A question an agent queued while it works that follows its open queued question in the same
+turn (#5520) keeps the row's `id`, with its own line, and does not ring again. Every dial, `needs` or not, gets a
+`question.close` of the first's id, and no `question` frame of the next: it is held, never asked, read when its row is
+opened.
 
 **`agent.open.id`** (dial to daemon, optional, at most 15 B; a longer one is none): the row tapped, as an agent may have
 several. The round dial puts a tapped row's agent on its face (#4764), so with no `reason` the daemon records that agent
@@ -278,8 +281,8 @@ greeting, or a session started again with its port open) the daemon sends that d
 or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome either is counted
 as an unknown frame. Neither beeps.
 
-- `wake`: a dark glass lights, to the Needs you card that is up, else the rest screen; a lit glass stays as it is, with
-  no count.
+- `wake`: a dark glass lights, to the Needs you card that is up, else the first that waits, else the rest screen; a lit
+  glass stays as it is, with no count.
 - `sleep`: a lit glass goes dark, as the button's hold darkens it; a dark one stays dark. An update being written keeps
   the glass lit. So does a voice under way (Talk or a card's Reply opening its recording, recording, or its send
   awaiting the reply): dark with the mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as
@@ -291,8 +294,13 @@ the locked minute, never because nobody touched it.
 - Lit with nothing new for 10 min, it shows the rest screen (the clock). Something new is a new Needs you row, a card
   taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
   the rest screen. An activity line, a step or a verb inside a running turn is not.
-- A Needs you card that is up stays over the clock. A tap on the clock, or the button pressed on it, shows the first
-  Needs you card that waits, else the screen under the clock.
+- A Needs you that waits shows instead of the clock (Diego, 2026-12-17): a card that is up stays up, and with none up
+  the first that waits, in Notices or set aside by the swipe up or the button, comes up where the clock would, as a
+  card taking the screen does: once 2 s have passed since the last touch or press, and taking no touch or press in its
+  first 0.7 s. So does a row that comes to wait on the person under the clock: a new one, ringing or not, one a resync
+  sends again while the clock is still up included, or one the Pro holds there that the daemon gives a button; a dark glass stays dark for it. A
+  tap on the clock, or the button pressed on it, shows the first Needs you card that waits, which takes a touch at
+  once, else the screen under the clock.
 - From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
   button or an alert goes dark again after 1 min with no touch, press, alert or card taking the screen (the locked
   minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart

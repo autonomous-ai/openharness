@@ -1,3 +1,13 @@
+/** The `Messages to be submitted…` header Codex draws under its working line (#5520). It ends `(press esc to interrupt
+ *  and send immediately)` too, so a pane wide enough to draw it on one line would read it as the working line. */
+export const SUBMITTED_HEADER = /^• Messages to be submitted after next tool call\b/
+
+/** Codex's working line, its words in the first group: its spinner and colours animate, so only the words count. Codex
+ *  draws its status after the `)`: `· Running hook(s)` while the hook runs (the Windows captures, where it runs slower),
+ *  `· 1 background terminal running · /ps to view · /stop to close` while a command runs, cut with `…` at the pane's
+ *  edge anywhere, `)…` one column wider than the line (#5520). The queued block (asyncQuestions.ts) reads it too. */
+export const WORKING_LINE = /^\s*[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: ?[·…][^\n]*)?\s*$/i
+
 /** Native live indicator, read only from the current footer. */
 export function activity(screen: string): { label: string; indicator: string } | null {
   const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
@@ -5,7 +15,8 @@ export function activity(screen: string): { label: string; indicator: string } |
   const end = lines.length
   for (let i = end - 1; i >= Math.max(0, end - 16); i--) {
     const line = lines[i].trim()
-    const match = /^[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to interrupt\b[^\n]*\)\s*$/i.exec(line)
+    if (SUBMITTED_HEADER.test(line)) continue
+    const match = WORKING_LINE.exec(line)
     if (match) return { label: match[1].trim().replace(/…/g, '...'), indicator: line }
   }
   return null
