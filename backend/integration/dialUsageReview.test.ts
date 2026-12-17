@@ -65,7 +65,7 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
     { dayUtc: ago(40), metric: 'dial_connected_installation_days', value: 8 }, { dayUtc: ago(60), metric: 'dial_used_installation_days', value: 9 }] })
 
   const entries = await profiled(db, () => review.readDialRows(db, now))
-  // Two reads of the totals: 28 days of every name, then the 28 before them of the used days. The first's list of
+  // Two reads of the totals: 28 days of every name, then the 28 before them of the returns' day N. The first's list of
   // names passes the profiler's 50 KB, which keeps no filter of it.
   const read = entries.filter(e => e.ns.endsWith('.product_usage_totals'))
   expect(read, JSON.stringify(plan(read))).toHaveLength(2)
