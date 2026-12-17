@@ -16,8 +16,18 @@ spec.loader.exec_module(pair)
 
 class VersionTests(unittest.TestCase):
     def test_a_release_tag_gives_its_version_and_the_next_patch(self):
-        self.assertEqual(pair.versions("v1.4.74_desktop"), ("1.4.74", "1.4.75"))
+        self.assertEqual(pair.versions("v1.4.77_desktop"), ("1.4.77", "1.4.78"))
+        self.assertEqual(pair.versions("v1.5.0_desktop"), ("1.5.0", "1.5.1"))
         self.assertEqual(pair.versions("v2.0.9_desktop"), ("2.0.9", "2.0.10"))
+
+    # The pair is Tim to Tim: a release before the bridge, 1.4.77, is Harness, which installs and updates otherwise.
+    def test_a_release_before_the_bridge_is_refused(self):
+        for tag in ("v1.4.76_desktop", "v1.4.9_desktop", "v1.3.99_desktop", "v0.9.100_desktop"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(pair.Refused, r"older than v1\.4\.77_desktop"):
+                pair.versions(tag)
+        workflow = (ROOT / ".github/workflows/desktop-update-pair.yml").read_text()
+        self.assertIn("v1.4.77_desktop or newer", workflow)
+        self.assertIn("v1.4.77_desktop", (UPDATE_PAIR / "README.md").read_text())
 
     def test_anything_but_a_desktop_release_tag_is_refused(self):
         for tag in ("1.4.74", "v1.4.74", "v1.4.74_cli", "v1.4_desktop", "v01.4.74_desktop", "v1.4.74_desktop\n",
@@ -223,7 +233,7 @@ class CommandLineTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_versions_prints_lines_a_workflow_appends_to_its_outputs(self):
-        self.assertEqual(self.run_main("versions", "v1.4.74_desktop"), (0, "old=1.4.74\nnew=1.4.75\n", ""))
+        self.assertEqual(self.run_main("versions", "v1.4.77_desktop"), (0, "old=1.4.77\nnew=1.4.78\n", ""))
 
     def test_a_refusal_is_one_line_and_exit_1_and_a_wrong_call_is_usage_and_exit_2(self):
         code, out, err = self.run_main("versions", "main")

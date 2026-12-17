@@ -146,6 +146,17 @@ class DesktopPublicationTests(unittest.TestCase):
                 self.assertEqual(state.get("calls", []), [])
                 (self.parts / "harness-linux-x64.json").unlink(missing_ok=True)
 
+    # The disposable-bucket check (publication-test) proves the same refusal against real GCS, before any write.
+    def test_the_live_bucket_check_refuses_a_desktop_part(self):
+        text = (ROOT / "scripts/check-desktop-publication-gcs.py").read_text()
+        parts = text.split('(parts / "harness-linux-x64.json").write_text(', 1)
+        self.assertEqual(len(parts), 2, "the live check writes no desktop-* part")
+        written, after = parts[1].split("\n", 1)
+        self.assertIn('"desktop-linux-x64"', written)
+        case = after.split("PASS:", 1)[0]
+        self.assertIn('must_reject(lambda: publisher.publish(uri, "0.0.4", parts))', case)
+        self.assertIn("assert publisher.read_live(uri) == (live, generation)", case)
+
     def test_the_bridges_flags_are_gone(self):
         for flags in (("--bridge",), ("--check-only", "--bridge"), ("--check-only", "--update-pair", "a" * 40),
                       ("--check-only", "--candidate")):

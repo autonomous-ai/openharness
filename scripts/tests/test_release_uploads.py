@@ -714,9 +714,10 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
     # Nothing writes a desktop-* key again: not onto a live manifest, not onto a fresh document, not as a rerun.
     def test_desktop_shape_refuses_every_old_key_anywhere(self):
         old = {"desktop-macos": {"version": "1.5.1"}, "desktop-macos-dmg": {"version": "1.5.1"}}
+        # The last seed already holds these very entries: a rerun is refused too, never "already written".
         for seed in ({}, {"desktop-macos": {"version": "1.5.0"}, "desktop-macos-dmg": {"version": "1.5.0"}},
                      {"desktop-macos": {"version": "1.5.0"}, "tim-macos": {"version": "1.5.0"}},
-                     {"cli": {"version": "0.7.50"}, "tim-linux-x64": {}}):
+                     {"cli": {"version": "0.7.50"}, "tim-linux-x64": {}}, dict(old, **{"tim-macos": {"version": "1.5.1"}})):
             for check in (True, False):
                 with self.subTest(seed=seed, check=check):
                     self.seed(seed)
@@ -729,6 +730,28 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
                             "--desktop-shape")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.stored_json(), {"tim-macos": {"version": "1.5.0"}})
+
+    # The live Desktop manifest refuses the old keys with or without --desktop-shape: no flag turns the rule off.
+    def test_the_live_desktop_manifest_refuses_every_old_key_without_the_flag(self):
+        self.MANIFEST = "harness/desktop/metadata.json"
+        self.URI = f"gs://fixture-bucket/{self.MANIFEST}"
+        live = {"desktop-macos": {"version": "1.4.77"}, "tim-macos": {"version": "1.4.78"}}
+        old = {"desktop-macos": {"version": "1.4.79"}}
+        for change, again in ((("keys", self.value("old.json", old)), False),
+                              (("fields", "desktop-macos", self.value("fields.json", {"version": "1.4.79"})), False),
+                              (("keys", self.value("same.json", {"desktop-macos": live["desktop-macos"]})), True)):
+            for check in (True, False):
+                with self.subTest(change=change[0], again=again, check=check):
+                    self.seed(live)
+                    result = self.write(*change, check=check)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("the desktop-* keys stay frozen at the bridge release", result.stderr)
+                    self.assertEqual(self.stored_json(), live)
+        # Tim's keys still go there without the flag.
+        self.seed(live)
+        result = self.write("keys", self.value("tim.json", self.TIM))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_json(), dict(live, **self.TIM))
 
     def test_desktop_shape_holds_on_a_race_re_read(self):
         result = self.write("keys", self.value("tim.json", self.TIM), "--desktop-shape",

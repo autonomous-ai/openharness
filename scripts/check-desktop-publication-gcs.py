@@ -68,6 +68,14 @@ def main():
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: late older and duplicate releases preserve the current version", flush=True)
 
+            # The desktop-* keys stay frozen at the bridge release: a part naming one is refused before anything is read.
+            make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded", signer)
+            (parts / "harness-linux-x64.json").write_text(json.dumps({"desktop-linux-x64": json.loads((parts / "linux-x64.json").read_text())["tim-linux-x64"]}))
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts))
+            (parts / "harness-linux-x64.json").unlink()
+            assert publisher.read_live(uri) == (live, generation)
+            print("PASS: a desktop-* part is refused and the manifest stays as it was", flush=True)
+
             make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded", signer)
             (parts / "linux-arm64.json").unlink()
             must_reject(lambda: publisher.publish(uri, "0.0.4", parts))

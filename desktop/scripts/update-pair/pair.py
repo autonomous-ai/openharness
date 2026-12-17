@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The shared parts of the update-pair check (README.md): the versions and the manifest.
 
-  pair.py versions <vX.Y.Z_desktop>                      prints `old=X.Y.Z` and `new=X.Y.(Z+1)`, one a line
+  pair.py versions <vX.Y.Z_desktop>                      prints `old=X.Y.Z` and `new=X.Y.(Z+1)`, one a line;
+                                                         v1.4.77_desktop or newer
   pair.py manifest <os> <arch> <version> <file> <serve folder> <base url> [<signature file>]
   pair.py seed-state <state.json> <token>                puts the run's marker among the app's settings
   pair.py state-keys <state.json> <out>                  writes the names of the settings there now, one a line
@@ -24,6 +25,8 @@ from pathlib import Path
 
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 TAG = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))_desktop")
+# The bridge release, the first Tim: a release before it is Harness, which installs and updates otherwise.
+FIRST_TIM = (1, 4, 77)
 # What Tim's updater reads (desktop_updater.dart, `_otaKeys`), most preferred first. Apple Silicon and Windows on Arm
 # read their own build and the x64 one, as a release publishes both; here both name the one build this run made.
 KEYS = {
@@ -47,6 +50,8 @@ def versions(tag):
         raise Refused(f"{tag!r} is not a desktop release tag, vX.Y.Z_desktop")
     old = match.group(1)
     major, minor, patch = (int(part) for part in old.split("."))
+    if (major, minor, patch) < FIRST_TIM:
+        raise Refused(f"{tag} is older than v1.4.77_desktop, the bridge and the first Tim: the pair updates Tim to Tim")
     return old, f"{major}.{minor}.{patch + 1}"
 
 

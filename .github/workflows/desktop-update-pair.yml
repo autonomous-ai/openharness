@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       old_tag:
-        description: 'N-1, a desktop release tag (vX.Y.Z_desktop); empty: the newest one this branch contains'
+        description: 'N-1, a desktop release tag, v1.4.77_desktop or newer (the first Tim); empty: the newest one this branch contains'
         type: string
         required: false
         default: ''

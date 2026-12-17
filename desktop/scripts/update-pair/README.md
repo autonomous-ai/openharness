@@ -5,7 +5,8 @@ updater: N-1 is a released Tim, N is this branch.
 
 Run it by hand: Actions ▸ **Desktop update pair** ▸ Run workflow (`.github/workflows/desktop-update-pair.yml`). It
 holds no secret and changes nothing but its runners. `old_tag` picks N-1 (default: the newest `v*_desktop` tag the
-branch contains); N is the next patch. Each job uploads `update-pair-<os>`: its lines, the build and test logs and the
+branch contains), `v1.4.77_desktop` or newer: the bridge was the first Tim, and the plan job refuses an older tag. N is
+the next patch. Each job uploads `update-pair-<os>`: its lines, the build and test logs and the
 apps' own logs.
 
 ## What each job does

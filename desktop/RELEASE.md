@@ -80,7 +80,8 @@ keys again is its own reviewed item.
   only `--allow-initialize` starts a new, empty scratch manifest. `--check-only` says so in preflight.
 - `make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same
   rule (`gcs_manifest.py --desktop-shape`) before it uploads anything and again on the manifest as read at the write:
-  no `desktop-*` key, and no `tim-*` key onto a manifest with `desktop-*` keys and none of Tim's.
+  no `desktop-*` key, and no `tim-*` key onto a manifest with `desktop-*` keys and none of Tim's. `gcs_manifest.py`
+  refuses a `desktop-*` key for the live `harness/desktop/metadata.json` without the flag too, a rerun included.
 - Every release must be newer than every `desktop-*` and `tim-*` version live, and `make release-desktop` bumps from the
   highest of them.
 
