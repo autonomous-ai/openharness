@@ -45,6 +45,17 @@ describe('readCapture', () => {
     expect(readCapture('claude', row('Not a stop'), 'quota')).toBe('misread')
   })
 
+  it('reads only what the question watcher rings for: a cut dialog is no question, answers sent no queued question', () => {
+    // Cut at the top, its question gone: the watcher announces it only joined to its hook's question, which no capture holds.
+    expect(readCapture('claude', at('engines/claude/__fixtures__/question-2opt-2.1.339-60x12.txt'), 'question')).toBe('misread')
+    expect(readCapture('claude', at('engines/claude/__fixtures__/question-huge-2.1.339-60x12.txt'), 'question')).toBe('misread')
+    expect(readCapture('claude', at('engines/claude/__fixtures__/question-2opt-2.1.339-60x13.txt'), 'question')).toBe('reads')
+    // Submitted answers, or a queued message, with no queued line and no opened view: nothing waits on the person.
+    expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-answered-0.174.0-100x30.txt'), 'queued')).toBe('misread')
+    expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-queued-message-0.175.0-100x30.txt'), 'queued')).toBe('misread')
+    expect(readCapture('codex', at('engines/codex/__fixtures__/async-question-opened-0.174.0-100x30.txt'), 'queued')).toBe('reads')
+  })
+
   it('a pane is never quota and a quota row never a pane\'s kind', () => {
     expect(readCapture('claude', at('engines/claude/__fixtures__/usage-limit-menu-2.1.346-100x30.txt'), 'quota')).toBe('misread')
     expect(readCapture('codex', row('Codex no time'), 'question')).toBe('misread')
