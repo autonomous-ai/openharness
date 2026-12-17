@@ -841,6 +841,8 @@ export interface QuestionWatcherDeps {
   isDriving?: (sessionId: string) => boolean
   /** A hook said this session waits (`awaitDialog`), and two polls in a row since found no dialog: nothing is asked there. */
   onClear?: (sessionId: string) => void
+  /** Its conversation bound (#5650): what was held under the launch read's key [from] is the session's, [to], from now. */
+  onRekey?: (from: string, to: string) => void
 }
 
 const POLL_MS = 1500
@@ -985,6 +987,8 @@ export class QuestionWatcher {
   private readonly launches = new Map<string, LaunchRead>()
   /** The one timeout every launch read's next read waits on: no clock runs between them. */
   private launchTimer: NodeJS.Timeout | undefined
+  /** sessionId → the launch read's key its dialog rang under before the bind (rekey): its id stays that key's while held. */
+  private readonly idKey = new Map<string, string>()
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
 
@@ -1157,14 +1161,16 @@ export class QuestionWatcher {
     this.launchTimer.unref()
   }
 
-  /** Each launch read now due gets one read, on the shared clock. */
+  /** Each launch read now due gets one read, on the shared clock; one whose row bound since hands over instead. */
   private launchesDue(): void {
     this.launchTimer = undefined
     const now = Date.now()
-    for (const launch of this.launches.values()) {
+    for (const [agentId, launch] of this.launches) {
       if (launch.dueAt === null || launch.dueAt > now) continue
       launch.dueAt = null
-      this.openWindow(launch.key, 1)
+      const session = this.deps.getSession(agentId)
+      if (session && session.boundAt !== null) this.bound(session)
+      else this.openWindow(launch.key, 1)
     }
     this.armLaunches()
   }
@@ -1172,9 +1178,45 @@ export class QuestionWatcher {
   /** One line a launch read, when it ends: how and after how many reads, never what the screen said. */
   private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone'): void {
     console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
+    const waiting = launch.dueAt !== null
     launch.dueAt = null
     if (why === 'cap') launch.ended = true
     else this.launches.delete(agentId)
+    if (waiting) this.armLaunches()
+  }
+
+  /**
+   * [session] bound since its launch read began: the read ends, and what it holds under the agent's key moves to the
+   * session's (rekey). Told by the first watch of the session (the attach the bind runs, core/transcripts/attach.ts), a
+   * read of the launch's own key, or its due read, whichever comes first. Whether a launch read ended here.
+   */
+  private bound(session: RegisteredSession): boolean {
+    const launch = this.launches.get(session.agentId)
+    if (!launch || session.boundAt === null) return false
+    // Capped before it bound: nothing of it is read, and a bound row starts none.
+    if (launch.ended) { this.launches.delete(session.agentId); return false }
+    if (launch.key !== session.sessionId) this.rekey(launch.key, session.sessionId)
+    this.endLaunch(session.agentId, launch, 'bound')
+    return true
+  }
+
+  /**
+   * The bind (#5650): what the watcher holds under a launch read's key [from] moves to the session's [to], so a dialog
+   * drawn across the bind keeps the request id it rang under and rings once: the next read finds it as it last was, and
+   * its close goes out under that id. Read no more under [from]. With no handover, a dialog still drawn at the bind (a
+   * Codex screen drawn around its first prompt) took a new id, and the dial and the window rang a second time.
+   */
+  private rekey(from: string, to: string): void {
+    this.unwatch(from)
+    this.unread.delete(from)
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered] as Map<string, unknown>[]) {
+      const value = held.get(from)
+      held.delete(from)
+      if (value !== undefined) held.set(to, value)
+    }
+    if (this.lastId.has(to)) this.idKey.set(to, this.idKey.get(from) ?? from)
+    this.idKey.delete(from)
+    this.deps.onRekey?.(from, to)
   }
 
   /** A window of reads from now, unless a turn's own watch runs: that reads until its turn ends. */
@@ -1290,7 +1332,7 @@ export class QuestionWatcher {
       return
     }
     // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
-    const drawn = dialog !== null ? dialogRequestId(sessionId, dialog) === requestId
+    const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
@@ -1327,6 +1369,8 @@ export class QuestionWatcher {
     // Only the engines that actually paint a question dialog: Claude and Command Code share one shape,
     // devin has its own (parseDevinQuestionPane). Polling any other pane would be pure waste.
     if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
+    // The first watch of a session that bound under a launch read takes over what that read holds, before any read.
+    if (this.bound(session) && sessionId !== session.sessionId) return false
     this.watching.add(sessionId)
     this.unread.delete(sessionId)
     // One clock also starts the reads in one event-loop turn, allowing the tmux
@@ -1482,6 +1526,7 @@ export class QuestionWatcher {
     this.last.clear()
     this.unjoined.clear()
     this.lastId.clear()
+    this.idKey.clear()
     this.lastWords.clear()
     this.misses.clear()
   }
@@ -1528,6 +1573,7 @@ export class QuestionWatcher {
   }
 
   private forget(sessionId: string): void {
+    this.idKey.delete(sessionId)
     this.last.delete(sessionId)
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
@@ -1579,6 +1625,7 @@ export class QuestionWatcher {
     this.misses.delete(sessionId)
     if (requestId) {
       this.lastId.delete(sessionId)
+      this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
@@ -1618,6 +1665,8 @@ export class QuestionWatcher {
     const session = this.deps.getSession(sessionId)
     const terminalTarget = session?.agentId || session?.sessionId
     if (!terminalTarget || session?.active === false || (session?.engine && !pollsQuestions(session.engine))) { this.stop(sessionId); return }
+    // Bound since: a launch read's own key reads nothing more (#5650).
+    if (session!.boundAt !== null && this.launchOf(sessionId, session) && this.bound(session!) && sessionId !== session!.sessionId) return
     // Both of these silently do nothing, which is how a live dialog can sit on the terminal with no trace
     // in the log. Say it once per transition rather than every 1.5s tick.
     const blocked = !this.deps.hasDevice(sessionId) ? 'no device' : this.deps.isDriving?.(sessionId) ? 'driving an answer' : ''
@@ -1770,7 +1819,7 @@ export class QuestionWatcher {
     const fingerprint = `dialog|${dialog}`
     if (this.last.get(sessionId) === fingerprint) return
     this.last.set(sessionId, fingerprint)
-    const requestId = dialogRequestId(sessionId, dialog)
+    const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
     if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)

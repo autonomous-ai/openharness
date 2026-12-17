@@ -131,11 +131,14 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
      - A resume's key is already its session id: nothing moves, and the launch record ends.
    - **Gone:** the row is no longer found (`tick` already stops it), or a due read finds no row. The record is dropped.
 6. **Hand-over** (`rekey(from, to)`, inside the watcher):
-   - It moves that key's held state: `last`, `lastId`, `lastWords`, `misses`, `shown`, `kept`, `answered`, `slow`.
+   - It moves that key's held state: `last`, `lastId`, `lastWords`, `misses`, `shown`, `kept`, `answered`. The old key
+     is unwatched, which drops its `slow`: the attach's window under the session key reads it from there.
+   - While the moved dialog is held, its id stays the launch key's (`idKey`, cleared with `lastId`). The next read under
+     the session key finds the same fingerprint, but a read that misses once (a repaint) or a device that joins
+     (`reset`) clears it, and the id made then from the session key was a new one: it closed the first and rang again.
    - Through a new dep `onRekey(from, to)`, `core/questions.ts` moves its `openQuestions`, `askedRemotely` and `pending`
      entries.
-   - No frame is sent. The next read under the session key finds the same fingerprint (`dialogShown` returns before it
-     makes an id), and the dialog's close goes out under the same request id and agent id.
+   - No frame is sent. The dialog's close goes out under the same request id and agent id.
 7. **Never a hooked wait.** A launch read needs `boundAt === null`, and every hook binds. So a pane whose engine has sent
    any hook, a wait among them, is never launch-read. What happens after the bind is unchanged.
 8. **Measures.** Each launch read ends with one log line: `[question] <sid> launch read ended · bound|cap|gone ·
