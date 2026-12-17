@@ -23,8 +23,8 @@ import { DIAL_PLUGIN_ID } from './dialSkill.js'
 /** The first Codex whose plugin hooks and trust records the spike measured (codex-cli 0.172.0, 2026-11-26). */
 export const MIN_CODEX = '0.172.0'
 const MIN = parseVersion(MIN_CODEX)!
-/** The newest Codex whose hook hash scheme was checked against Codex's source
- *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table), where any patch of its minor is known, and whose
+/** The newest Codex whose hook hash scheme was checked against Codex's source (`trustRecords` in
+ *  ./codexPluginTrust.ts records each file read, up to this version), where any patch of its minor is known, and whose
  *  waiting screens were read (docs/engines.md, "Verifying a new Claude Code or Codex version"), for this exact version
  *  alone (`engines/waitingScreens/codex.spec.ts`). Raised after checking a newer one. */
 export const NEWEST_VERIFIED_CODEX = '0.178.0'

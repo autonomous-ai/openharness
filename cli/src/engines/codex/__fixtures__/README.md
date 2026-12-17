@@ -19,9 +19,9 @@ reads as a permission by its decline row, so a cut title still reads.
 | MCP elicitation form (same) | question | its rows | `mcp-elicitation-*` | mid-turn |
 | User verification (`bottom_pane/user_verification.rs`) | question | its rows | `user-verification-*` | mid-turn |
 | request_user_input (`bottom_pane/request_user_input/`) | question | its rows | `request-user-input-*` | mid-turn |
-| Queued question (`bottom_pane/questions.rs`) | queued question | its rows | `async-question-*` | mid-turn |
-| Hooks review (`startup_hooks_review.rs`) | question | its rows | `codex-0163-hooks-review.txt` | launch (gap) |
-| Trust (`onboarding/trust_directory.rs`) | `trust` | `Trust this folder?` | `codex-016[56]-*` | launch (gap) |
+| Queued question (`bottom_pane/async_questions/input.rs`) | queued question | its rows | `async-question-*` | mid-turn |
+| Hooks review (`startup_hooks_review.rs`) | question | its rows | `codex-0163-hooks-review.txt` | fresh launch (gap) |
+| Trust (`onboarding/trust_directory.rs`) | `trust` | `Trust this folder?` | `codex-016[56]-*` | fresh launch (gap) |
 | Capacity, usage limit (a failed turn) | quota stop | its reset | `cable/__fixtures__/quotaStops.ts` | after a turn |
 | Update prompt (`update_prompt.rs`) | `update` | `Update Codex?` | `update-prompt-*` | launch (gap) |
 | Sign-in (`onboarding/auth.rs`) | `sign_in` | `Sign in` | `sign-in-*` | launch (gap) |
@@ -54,11 +54,14 @@ reads as a permission by its decline row, so a cut title still reads.
 | `app/reconnect.rs` | `Exit Codex?`, opened by the person's Exit |
 | `chatwidget/reconnect.rs` | `Couldn't reconnect to the app server`: daemon or remote only; Harness has `--no-daemon` |
 | `chatwidget/cloud_plugins.rs` | `/plugins` in Cloud: person-started |
-| `chatwidget/model_popup_state.rs` | `/persistent`'s model picker: person-started |
+| `chatwidget/model_popup_state.rs` | `/persistent`'s or a bare `/goal`'s model picker: person-started |
+| `chatwidget/rate_limits.rs`, `You’re no longer close to your usage limit.` | replaces the nudge in place and dismisses itself; the ring closes |
 | `dot/reactions.rs` | the Dot reaction picker: person-started |
 
 **The launch gap (#5479 Q2).** A screen drawn before the conversation binds is not watched: `harness show` and `ps` say
-`needs you · <line>`, the dial does not ring.
+`needs you · <line>`, the dial does not ring. Trust and hooks review are a gap on a fresh launch only: Harness
+pre-trusts only a folder it just made empty (`core/agents/launches.ts`), and on a resume it reads them as it
+re-attaches, so the dial rings.
 
 ## A question queued while Codex works (#5520)
 

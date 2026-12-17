@@ -228,7 +228,7 @@ export const CODEX_SCREENS: readonly Screen[] = [
     id: 'persistent-model-picker',
     since: '0.178.0',
     sources: ['select:chatwidget/model_popup_state.rs'],
-    outcome: { notAWait: "`/persistent`'s model picker, which the person starts" },
+    outcome: { notAWait: "`/persistent`'s or a bare `/goal`'s model picker, which the person starts" },
   },
   {
     id: 'dot-reactions',
