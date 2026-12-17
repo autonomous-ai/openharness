@@ -644,9 +644,30 @@ describe('the lane for the account\'s dials', () => {
     expect(seal.hello).not.toHaveBeenCalled()
   })
 
-  it('a request with no lane open and none opening fails by name at once', async () => {
-    const { link } = await lane()
-    expect(await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true }).catch((error: Error) => error)).toEqual(new Error(NOT_CONNECTED))
+  // A dial's attach syncs the account's other computers before the cable host asks for the lane (cableHost.ts
+  // onDialAttached: `watching`, then openLane): no dial is under way yet as the sync is asked.
+  it('a request asked just before the lane is opened waits for it too, and is answered', async () => {
+    const { server, seal, link } = await lane()
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true })
+    let failed: Error | undefined
+    asked.catch((error: Error) => { failed = error })
+    await link.online()
+    await until('the request or its failure', () => failed !== undefined || seal.seal.mock.calls.some(([, frame]) => frame.type === 'notice_post'))
+    expect(failed).toBeUndefined()
+    const requestId = askedId(seal, LINKED, 'notice_post')
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, ok: true } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { n: 1 } } })
+    expect(await asked).toEqual({ requestId, ok: true })
+  })
+
+  it('a request with no lane opened within its own time fails by name, having sent nothing', async () => {
+    const { server, link, seal } = await lane()
+    const started = Date.now()
+    expect(await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 200 }).catch((error: Error) => error))
+      .toEqual(new Error(NOT_CONNECTED))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.sockets).toEqual([])
   })
 })
 
