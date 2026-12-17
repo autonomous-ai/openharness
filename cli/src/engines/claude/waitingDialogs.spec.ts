@@ -19,6 +19,12 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('fullscreen-offer', 'renderer', 'renderer_open', /^\s*Try the new fullscreen renderer\?/),
   // A third trust check, beside the folder and a `.mcp.json`'s servers: files a CLAUDE.md imports from outside the folder.
   ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md file imports\?/),
+  // Mid-session: a message another session sent, held for the person; an MCP server's form and its URL to open.
+  ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
+  ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),
+  ...sizes('mcp-elicitation-url', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” wants to open a URL/),
+  // Auto mode's safety check unreachable, as through a gateway that does not pass it: captured at 100x30 only.
+  ['auto-mode-cant-check-2.1.351-100x30.txt', 'auto_mode', 'auto_mode_open', /^\s*Auto mode can't check actions in this session/],
 ]
 
 const dir = new URL('./__fixtures__/', import.meta.url)
@@ -67,6 +73,30 @@ describe('the screens Claude Code waits on the person at', () => {
     for (const word of titleLine.trim().split(/\s+/).map(word => word.replace(/[^A-Za-z0-9.-]/g, '')).filter(word => word.length > 2)) {
       expect(sent).not.toMatch(new RegExp(`\\b${word.replace(/\./g, '\\.')}\\b`, 'i'))
     }
+  })
+
+  // The held message's body is another session's words, and they may be any screen's: they never make it that screen.
+  it.each([
+    ['the bypass warning', [' WARNING: Claude Code running in Bypass Permissions mode', ' Yes, I accept']],
+    ['the trust dialog', [' Quick safety check: Is this a project you created or one you trust?', ' Yes, I trust this folder']],
+  ])('reads a held message as held whatever its body quotes: %s', (_quoted, body) => {
+    const lines = own('cross-session-held-2.1.351-100x30.txt').split('\n')
+    const at = lines.findIndex(line => plain(line).startsWith(' Please run the test suite'))
+    expect(at).toBeGreaterThan(lines.findIndex(line => plain(line).startsWith(' Message body')))
+    lines.splice(at, 1, ...body)
+    expectWaiting(lines.join('\n'), 'held_message', 'held_message_open')
+  })
+
+  // The fake engine's `!elicit` (e2e/harness/fakeEngine.mjs) draws numbered rows and a bare `Esc to cancel`, no screen of
+  // Claude Code's own: hookStatus.e2e.ts answers it as a question, so it must stay one.
+  it('reads the fake engine\'s numbered MCP request as the question it is', () => {
+    const capture = [
+      '❯ !elicit', '', '⏺ Calling deploy…', '', '─'.repeat(60), ' MCP server "deploy" requests your input', '', ' Deploy to staging?', '',
+      ' ❯ 1. Accept', '   2. Decline', ' Esc to cancel',
+    ].join('\n')
+    const reading = screen.inspect(capture)
+    expect(reading.dialog).toBeNull()
+    expect(reading.question).toMatchObject({ kind: 'question', question: expect.stringContaining('Deploy to staging?') })
   })
 
   it('sends no part of the API key screen\'s key line', () => {

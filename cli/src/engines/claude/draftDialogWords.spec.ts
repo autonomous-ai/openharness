@@ -147,6 +147,10 @@ const WAIT_LINES: Record<string, string[]> = {
   api_key: ['  Detected a custom API key in your environment', '  Do you want to use this API key?'],
   renderer: ['  Try the new fullscreen renderer?', '  ❯ 1. Yes, try it'],
   external_imports: ['  Allow external CLAUDE.md file imports?', '    Yes, allow external imports'],
+  held_message: ['  Held message from another session', '    Deliver this message to Claude'],
+  mcp_input_form: ['  MCP server “deploy-helper” requests your input', '    Accept    Decline'],
+  mcp_input_url: ['  MCP server “deploy-helper” wants to open a URL', '  ←/→ to switch · esc to cancel'],
+  auto_mode: ["  Auto mode can't check actions in this session", '  enter to stay in auto mode · shift+tab to leave for accept edits mode and stop'],
 }
 
 describe("a waiting screen's words outside its live dialog (#5622)", () => {
