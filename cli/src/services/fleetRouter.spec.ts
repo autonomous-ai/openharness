@@ -849,13 +849,18 @@ describe('an answer reviewed on a device', () => {
     fleet.answerReviewed = vi.fn()
     expect(await router.answerReviewed(remote)).toEqual({ ok: true, pending: true })
     expect(fleet.answerReviewed).toHaveBeenCalledWith('other', remote)
+    // Told as it is handed on, for the dial's counts (#5598 review), and never for a refusal.
+    const handing = vi.fn()
     fleet.reachable = () => ({ ok: false, at: Date.now() })
-    expect(await router.answerReviewed(remote)).toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
+    expect(await router.answerReviewed(remote, handing))
+      .toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
     fleet.reachable = () => ({ ok: true, at: Date.now() })
     const multi = { ...remote, questions: [{ ...remote.questions[0], multi: true }] }
-    expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV, UTF-8'] } }))
+    expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV, UTF-8'] } }, handing))
       .toEqual({ ok: false, error: 'Use the terminal for this multi-select answer.', unsent: true })
-    expect(await router.answerReviewed({ ...multi, selections: {} })).toEqual({ ok: true, pending: true })
+    expect(handing).not.toHaveBeenCalled()
+    expect(await router.answerReviewed({ ...multi, selections: {} }, handing)).toEqual({ ok: true, pending: true })
+    expect(handing).toHaveBeenCalledTimes(1)
     expect(await router.answerReviewed({ ...multi, selections: { scope: ['CSV'] } })).toEqual({ ok: true, pending: true })
     // No fleet at all: a remote agent heard from cannot be answered.
     const alone = new FleetRouter(localOf())

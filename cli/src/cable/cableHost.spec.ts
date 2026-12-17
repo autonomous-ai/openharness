@@ -4220,11 +4220,15 @@ describe('the dial reaches the fleet through the core\'s port', () => {
 
   // With the fleet on, an answer goes through the fleet's router to the core, never through the wiring's own `answer`:
   // the devices hear of it here, for the count of a wait answered on the dial.
-  it('an answer on the dial is told before the fleet\'s router takes it, never for an agent outside Harness', async () => {
+  it('an answer on the dial is told as the fleet\'s router hands it on, never for an agent outside Harness', async () => {
     const told: string[] = []
     const fleet = port({
       answer: vi.fn(() => { told.push('fleet answer'); return true }),
-      answerReviewed: vi.fn(async () => { told.push('fleet reviewed'); return { ok: true as const, pending: true } }),
+      answerReviewed: vi.fn(async (_answer: unknown, handing?: () => void) => {
+        handing?.()
+        told.push('fleet reviewed')
+        return { ok: true as const, pending: true }
+      }),
     })
     const answered = vi.fn((agentId: string, requestId: string) => { told.push(`answered ${agentId} ${requestId}`) })
     const host = new DaemonCableHost(wiring({ fleet: () => fleet, answered }))
@@ -4238,7 +4242,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await reviewed('r1', 'q2')).toEqual({ ok: true, pending: true })
     host.answer('outside-1', 'q3', { k: 'v' })
     await reviewed('outside-1', 'q4')
-    expect(told).toEqual(['answered r1 q1', 'fleet answer', 'answered r1 q2', 'fleet reviewed'])
+    expect(told).toEqual(['fleet answer', 'answered r1 q1', 'answered r1 q2', 'fleet reviewed'])
   })
 
   // #5598 review: a refused send is not an answer, and with the dial answering again it would count one answer twice.
@@ -4254,7 +4258,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await reviewed()).toMatchObject({ ok: false, unsent: true })
     expect(answered).not.toHaveBeenCalled()
     vi.mocked(fleet.answer).mockReturnValue(true)
-    vi.mocked(fleet.answerReviewed).mockResolvedValue({ ok: true, pending: true })
+    vi.mocked(fleet.answerReviewed).mockImplementation(async (_answer, handing) => { handing?.(); return { ok: true, pending: true } })
     expect(host.answer('r1', 'q1', { k: 'v' })).toBe(true)
     expect(await reviewed()).toEqual({ ok: true, pending: true })
     expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])

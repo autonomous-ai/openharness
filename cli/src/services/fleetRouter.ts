@@ -609,8 +609,10 @@ export class FleetRouter implements FleetRouting {
     return this.knows(agentId) && this.isLocalAgent(agentId) && !!this.local.answerReviewed
   }
 
-  /** Each refusal made before the answer is handed on says `unsent`: nothing reached the agent, so it is no answer. */
-  async answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
+  /** Each refusal made before the answer is handed on says `unsent`: nothing reached the agent, so it is no answer.
+   *  [handing] is told just before it is handed on, while its question is still open, as a confirmed answer's close can
+   *  come before its receipt. */
+  async answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt> {
     if (answer.freeTextKeys?.length && !this.canSpeakQuestion(answer.agentId))
       return unsent('Use the terminal to type this answer.')
     if (!this.isLocalAgent(answer.agentId)) {
@@ -622,11 +624,13 @@ export class FleetRouter implements FleetRouting {
       if (answer.questions.some(q => q.multi && answer.selections[q.key]?.some(label => label.includes(',')))) {
         return unsent('Use the terminal for this multi-select answer.')
       }
+      handing?.()
       if (fleet.answerReviewed) fleet.answerReviewed(machineId, answer)
       else fleet.answer(machineId, answer.agentId, answer.requestId, answer.answers)
       return { ok: true, pending: true } // Handoff only; the dialog's close is authoritative.
     }
     if (!this.local.answerReviewed) return unsent('Update Harness to answer this question.')
+    handing?.()
     const ok = await this.local.answerReviewed(answer)
     return ok ? { ok: true } : { ok: false, error: 'Could not confirm the answer. Check the terminal.' }
   }

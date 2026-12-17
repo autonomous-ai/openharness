@@ -1614,18 +1614,19 @@ export class DaemonCableHost implements CableHost {
 
   answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
-    this.answered(answer.agentId, answer.requestId)
-    return this.viaFleet((r) => r.answerReviewed(answer))
+    return this.viaFleet((r) => r.answerReviewed(answer, () => this.answered(answer.agentId, answer.requestId)))
   }
 
   /** False when refused, as `stopTurn`. */
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean {
     if (this.outside(agentId)) return false
-    this.answered(agentId, requestId)
-    return this.viaFleet((r) => r.answer(agentId, requestId, answers))
+    const sent = this.viaFleet((r) => r.answer(agentId, requestId, answers))
+    if (sent) this.answered(agentId, requestId)
+    return sent
   }
 
-  /** An answer on the dial, for the dial's usage counts. A count never changes where the answer goes. */
+  /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the
+   *  dial answering again it would count one answer twice (#5598). A count never changes where the answer goes. */
   private answered(agentId: string, requestId: string): void {
     try { this.wiring.answered?.(agentId, requestId) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
   }

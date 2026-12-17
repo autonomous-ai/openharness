@@ -55,7 +55,8 @@ export interface FleetRouting {
   /** False when refused: the agent's machine is not known, or has no lane. Nothing was sent. */
   stopTurn(agentId: string): boolean
   canSpeakQuestion(agentId: string): boolean
-  answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt>
+  /** [handing]: told just before the answer is handed on, never for a refusal (fleetRouter.ts). */
+  answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt>
   /** False when refused, as `stopTurn`. */
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean
   updateAgent(agentId: string, model?: string, effort?: string): void
@@ -219,7 +220,7 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     spokeTo: (agentId) => router.spokeTo(agentId),
     stopTurn: (agentId) => router.stopTurn(agentId),
     canSpeakQuestion: (agentId) => router.canSpeakQuestion(agentId),
-    answerReviewed: (answer) => router.answerReviewed(answer),
+    answerReviewed: (answer, handing) => router.answerReviewed(answer, handing),
     answer: (agentId, requestId, answers) => router.answer(agentId, requestId, answers),
     updateAgent: (agentId, model, effort) => router.updateAgent(agentId, model, effort),
     recentSummaries: (agentId) => router.recentSummaries(agentId),

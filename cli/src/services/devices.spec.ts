@@ -24949,6 +24949,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     // The fleet's router takes the answer to the core: the devices hear of it from the host alone.
     it('with the fleet on, a question answered on the dial is a dial wait and use', async () => {
       const { port } = start({ core: harnessAgent() })
+      // Counted as the router takes them: an answer it sent, a reviewed one as it is handed on (#5598 review).
+      seen.fleet!.answers = { answer: () => true, answerReviewed: async (_answer: unknown, handing: () => void) => {
+        handing()
+        return { ok: true, pending: true }
+      } }
       seen.host.watching!(true)
       port.card(question('q1'))
       host().answer('h1', 'q1', { q: 'yes' })
