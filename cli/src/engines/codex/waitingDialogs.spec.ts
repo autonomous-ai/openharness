@@ -191,6 +191,52 @@ describe('the screens Codex waits on the person at', () => {
     expectWaiting([...lines.slice(0, at), ...waiting].join('\n'), 'verify', 'verify_open')
   })
 
+  // app/input.rs at rust-v0.178.0: ctrl+c while a task runs asks what happens to it, its rows `Cancel task`, `Run in
+  // background` (dropped with a queued message or a side task) and `Exit`, each with a description, and the footer
+  // `… esc to go back`. A reply above it starting `Check that the server is running.` or numbering `1. Try again` is
+  // the conversation's, never the failed reconnect.
+  const quitConfirm = (background: boolean) => ['  Task is still running', '  Choose what happens to the current task.',
+    '', '› 1. Cancel task        Stop the current task and stay in Codex',
+    ...background ? ['  2. Run in background  Exit Codex and leave the task running',
+      '  3. Exit               Stop the current task and exit Codex']
+      : ['  2. Exit               Stop the current task and exit Codex'],
+    '', '  Press enter to confirm or esc to go back', '']
+  const underReply = (reply: string[], view: string[]) => {
+    const lines = own('reconnect-0.178.0-from-source.txt').split('\n')
+    const done = lines.findIndex(line => /^• Done\./.test(plain(line)))
+    return [...lines.slice(0, done + 1), ...reply, '', ...view].join('\n')
+  }
+  it.each([
+    ['with its background row', ['  Check that the server is running. Then rerun npm test.'], true],
+    ['without its background row', ['  Check that the server is running. Then rerun npm test.'], false],
+    ['with its background row', ['  1. Try again', '  2. Give up'], true],
+    ['without its background row', ['  1. Try again', '  2. Give up'], false],
+  ])('reads the quit confirm %s under the reply %j as it reads alone', (_variant, reply, background) => {
+    const alone = underReply([], quitConfirm(background))
+    const capture = underReply(reply, quitConfirm(background))
+    expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: screen.inspect(alone).messageHold })
+    expect(paneModal(capture)).toBe(paneModal(alone))
+  })
+
+  // bottom_pane/approval_overlay.rs at rust-v0.178.0: an MCP server's form Codex cannot draw is an approval whose last
+  // row is `Cancel this request (esc)`. Verify's words in the server's message leave it the question a dial answers.
+  it.each([['Verify and approve'], ['Waiting for verification…']])(
+    'reads an MCP elicitation approval whose message holds %j as the question', (message) => {
+      const lines = own('user-verification-0.178.0-from-source.txt').split('\n')
+      const at = lines.findIndex(line => /^\s*Production deployment needs your\b/.test(plain(line)))
+      const approval = (body: string[]) => [...lines.slice(0, at), '  Codex cannot display this form from deployments.',
+        '', '  Server: deployments', '', ...body, '', '› 1. Accept without optional fields (y)',
+        '  2. Decline and continue (n)', '  3. Cancel this request (esc)', '',
+        '  Press enter to confirm or esc to cancel', ''].join('\n')
+      const alone = screen.inspect(approval(['  Need more information']))
+      expect(alone).toMatchObject({ dialog: null, question: { kind: 'question' } })
+      const capture = approval(['  Need more information', `  ${message}`])
+      expect(screen.inspect(capture)).toMatchObject({
+        dialog: null, messageHold: alone.messageHold, question: { kind: 'question' },
+      })
+      expect(paneModal(capture)).not.toBe('verify')
+    })
+
   // Each screen is read from its own lines only: a title of one with a line of another is no screen at all.
   it('reads no screen from two lines of two different screens', () => {
     const one = SCREENS.filter(([file]) => /-100x30\.txt$|-from-source\.txt$/.test(file))
