@@ -383,6 +383,40 @@ void main() {
     await leave(tester);
   });
 
+  // Desktop `terminal_panel.dart` `_ControlBanner.title`: `free` (the session's `holderLeft`) says
+  // nobody controls it, before any taker's name.
+  testWidgets('write, watching: the holder lets go: nobody controls it; a tap '
+      'takes', (tester) async {
+    await openShared(
+      tester,
+      watching: true,
+      heldBy: {'kind': 'desktop', 'name': 'Studio'},
+    );
+    final conn = windows.single;
+    expect(find.text('Studio took control of this terminal'), findsOneWidget);
+
+    unawaited(
+      conn.event('terminal_free', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': session().streamId,
+      }),
+    );
+    await tester.pump();
+
+    expect(find.text('Nobody controls this terminal'), findsOneWidget);
+    expect(
+      find.text('Another app took control of this terminal'),
+      findsNothing,
+    );
+    expect(find.text(paused), findsOneWidget);
+
+    final opens = opensOf(conn).length;
+    await tapTerminal(tester);
+    expect(opensOf(conn), hasLength(opens + 1));
+    expect(opensOf(conn).last['takeover'], isTrue);
+    await leave(tester);
+  });
+
   testWidgets('write a computer carries read only: View only, no keys', (
     tester,
   ) async {
