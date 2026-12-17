@@ -955,6 +955,18 @@ describe('computer use\'s on/off choice too small for its pane', () => {
     expect(asking(titleOut(three, TITLE))).toEqual(walkedQuestion(TITLE, ROWS))
   })
 
+  // A pane one row shorter cuts the rule alone: the title is the first line left, the notice under it, and it wins over
+  // all three rows drawn under it there too.
+  it('reads it with only its rule out of the pane as the same question', () => {
+    const ruleOut = (capture: string) => capture.split('\n').filter(line => !/^─+$/.test(stripVTControlCharacters(line).trim())).join('\n')
+    const three = rowsAs(line => stripVTControlCharacters(line).includes('❯')
+      ? ['  ❯ Turn on', '    Turn off computer use in all projects'] : [line])
+    for (const capture of [own(NAME), three]) {
+      expect(stripVTControlCharacters(ruleOut(capture)).trimStart()).toMatch(/^Turn on computer use\?\n\n {2}This terminal/)
+      expect(asking(ruleOut(capture))).toEqual(walkedQuestion(TITLE, ROWS))
+    }
+  })
+
   it('reads none of the notice into the reading', () => {
     const capture = own(NAME)
     expect(stripVTControlCharacters(capture)).toContain('too small to show the whole question')
