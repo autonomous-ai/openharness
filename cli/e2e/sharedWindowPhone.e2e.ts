@@ -98,10 +98,8 @@ const keyframe = (phone: WindowPhone, streamId: string) => until('the stream\'s 
   phone.binaries.some((f) => f.streamId === streamId && f.kind === TerminalBinaryKind.keyframe) || null, 30_000, 100)
 const sharingLines = (log: string, what: RegExp) => log.split('\n').filter((line) => what.test(line))
 
-/** The backend's `route latency` lines so far, each its routes' counts (lib/routeLatency.ts, once a minute). */
-const routeLatency = (): Array<Record<string, { n: number }>> => readFileSync(backend.logPath, 'utf8').split('\n')
-  .filter((line) => line.includes('] route latency {'))
-  .map((line) => (JSON.parse(line.slice(line.indexOf('{'))) as { routes: Record<string, { n: number }> }).routes)
+/** The read of the account's shares list a window costs (gateway/start.ts, the Share relay's list). */
+const SHARES_READ = 'GET /api/harness-shares'
 
 describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the phone, through the member\'s own computer', () => {
   beforeAll(async () => {
@@ -305,10 +303,8 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
       expect(await openWindow(phone, 60_000)).toMatchObject({ readOnly: true })
       held.push(phone)
     }
-    // From the next minute's line on, nothing of the opens: every read counted is the switches'.
-    const before = routeLatency().length
-    await until('a route latency line after the opens', () => routeLatency().length > before || null, 75_000, 500)
-    const first = routeLatency().length
+    // Each window answered on a list read before it: every read counted from here is the switches'.
+    const before = await backend.requests(SHARES_READ)
     for (let i = 0; i < SWITCHES; i++) {
       const told = i === 0 ? held.map((phone) => phone.next((f) => f.type === 'observer_share_changed', 30_000, 'observer_share_changed')) : []
       await O.client.request('harness_share_invite', { agentId, emails: [member.email], permission: i % 2 === 0 ? 'write' : 'read' })
@@ -316,13 +312,15 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
       // says Can control (relay.ts `changed`).
       await Promise.all(told)
     }
-    // Two lines past the last switch: the member's daemon spreads the account's notice over 10 s (backendSocket.ts).
-    await until('two route latency lines after the last switch', () => routeLatency().length >= first + 2 || null, 150_000, 500)
-    const lines = routeLatency().slice(first, first + 2)
-    const reads = lines.reduce((total, routes) => total + (routes['GET /api/harness-shares']?.n ?? 0), 0)
+    // A switch's read is at the owner's word on each window (relay.ts `changed`), which the owner sends before its invite
+    // returns (owner.ts `tellWritable`) and before anything it answers later on that window's connection: an answer on
+    // every window is the barrier, with no clock to wait for. The account's notice only puts the list in doubt
+    // (gateway.ts `sharesChanged`); it reads nothing.
+    await Promise.all(held.map((phone) => answered(phone)))
+    const reads = await backend.requests(SHARES_READ) - before
     expect(reads).toBeLessThanOrEqual(WINDOWS)
     expect(held.every((phone) => !phone.closed)).toBe(true)
-    pass(`6 · ${WINDOWS} windows · ${SWITCHES} switches · GET /api/harness-shares ${reads} over ${lines.length} lines (${lines.map((r) => r['GET /api/harness-shares']?.n ?? 0).join(',')}) · ${since(t)}`)
+    pass(`6 · ${WINDOWS} windows · ${SWITCHES} switches · ${SHARES_READ} ${reads} · ${since(t)}`)
   }, 360_000)
 
   it('7. a window\'s connection reaches the window alone; the log names no one', async () => {
