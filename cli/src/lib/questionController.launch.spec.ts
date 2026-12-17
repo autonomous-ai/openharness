@@ -418,12 +418,14 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       t.watcher.stopAll()
     })
 
-    it('a question asked before the bind keeps its id by its words when a device joins after it', async () => {
+    it('a question asked before the bind keeps its id by its words when its dialog moves after it', async () => {
       const t = launching('claude')
       t.state.screen = QUESTION
       t.watcher.readLaunch(t.row)
       await t.advance(POLL_MS * 2)
       t.bind()
+      // Its words and options the same, the rest of its dialog not: another fingerprint, the same question.
+      t.state.screen = QUESTION.replace('Lighter, steeped leaves.', 'Lighter, steeped green leaves.')
       t.watcher.reset()
       await t.advance(POLL_MS * 2)
       const asked = ids(t.calls, 'question')

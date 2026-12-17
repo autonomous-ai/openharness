@@ -1611,11 +1611,15 @@ export class QuestionWatcher {
   /**
    * The id this session's question was announced under, while it is held (no confirmed miss), when `view` is
    * that question: one that may keep its id (keepsIdByWords), with the words announced. Undefined for anything
-   * else, and always for an approval, whose id is its whole body's (questionRequestId).
+   * else, and for an approval, whose id is its whole body's (questionRequestId), but one rung before its session bound
+   * (#5650): its whole body the same, it keeps the id it rang under, its launch read's key's (idKey).
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     const words = this.lastWords.get(sessionId)
-    return words !== undefined && keepsIdByWords(view) && words === questionWords(view) ? this.lastId.get(sessionId) : undefined
+    if (words !== undefined && keepsIdByWords(view) && words === questionWords(view)) return this.lastId.get(sessionId)
+    const from = this.idKey.get(sessionId)
+    const held = this.lastId.get(sessionId)
+    return from !== undefined && held === questionRequestId(from, view) ? held : undefined
   }
 
   private forget(sessionId: string): void {
