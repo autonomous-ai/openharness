@@ -74,8 +74,7 @@ static void page_return(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card
 {
     ht_needs_t *n = &m->needs;
     res->drop = true;
-    ht_needs_open(n, ht_needs_page(n)->id, false, now_ms);
-    n->by_itself = true;
+    ht_needs_open(n, ht_needs_page(n)->id, true, now_ms);
     c->up = true;
     c->clarify_shut = false;
     texts_sync(m, c, now_ms);

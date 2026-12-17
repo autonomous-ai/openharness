@@ -18,6 +18,11 @@ bool ht_need_proceeds(const ht_need_t *row)
 {
     return row->kind == HT_NEED_CARD && !row->act && !row->where[0];
 }
+// It waits on the person and its page is not on the glass (ht_needs_waiting).
+static bool waits(const ht_need_t *row)
+{
+    return !ht_need_proceeds(row) && row->state != HT_NEED_OPENED;
+}
 // Whether a row's page may come in another's place. After a send any that waits on the person; else only one that was on
 // this screen's glass or may take it: what waits in Notices or was set aside comes from Notices alone (Diego, 2026-11-30:
 // decisions 2, 3 and 8).
@@ -127,14 +132,16 @@ const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bo
 {
     if (showing || !g->connected || g->updating || g->voice || g->finger || now - g->last_touch < HT_NEEDS_QUIET_MS)
         return NULL;
+    // Over the rest screen any row that waits comes, not only one ahead: a waiting Needs you is never left behind the
+    // clock (Diego, 2026-12-17).
     for (int i = 0; i < n->count; i++)
-        if (n->row[i].state == HT_NEED_AHEAD) return &n->row[i];
+        if (n->row[i].state == HT_NEED_AHEAD || (g->rest && waits(&n->row[i]))) return &n->row[i];
     return NULL;
 }
 bool ht_needs_open(ht_needs_t *n, const char *id, bool by_itself, uint32_t now)
 {
     int at = find(n, id);
-    if (at < 0 || (by_itself && n->row[at].state != HT_NEED_AHEAD)) return false;
+    if (at < 0) return false;
     n->index = at;
     n->row[at].state = HT_NEED_OPENED;
     n->opened_ms = now;
@@ -191,7 +198,7 @@ int ht_needs_waiting(const ht_needs_t *n, int *first)
     int count = 0;
     if (first) *first = -1;
     for (int i = 0; i < n->count; i++) {
-        if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED) continue;
+        if (!waits(&n->row[i])) continue;
         if (first && *first < 0) *first = i;
         count++;
     }
