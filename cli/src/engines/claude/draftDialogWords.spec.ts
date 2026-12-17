@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CLAUDE_REWIND_LIST } from '../../lib/__fixtures__/rewindPickers.js'
 import { composerState } from './composer.js'
 import { paneModal, screen } from './screen.js'
 
@@ -185,6 +186,32 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
     expect(composerState(quoted)).toBe('ready')
     readsNothing(quoted)
   })
+
+  // With no box on screen, what is drawn in its place is under a rule of its own, and the conversation above it is not
+  // that screen. A reply quoting a waiting screen's lines read as that screen open over the transcript view (ctrl+o), the
+  // Rewind menu and a live permission prompt: the dial rang its line, and the permission prompt's own rows were dropped.
+  const quotedAbove = (capture: string, lines: string[]) => {
+    const rows = capture.split('\n')
+    rows.splice(rows.findIndex(row => stripVTControlCharacters(row).startsWith('⏺')) + 1, 0, '  The screen said:', ...lines)
+    return rows.join('\n')
+  }
+  /** The transcript view as 2.1.289 draws it (lib/messageHold.spec.ts `CLAUDE_TRANSCRIPT`): its footer under a dim rule. */
+  const TRANSCRIPT = ['❯ fix the login bug', '', '⏺ Fixed: the session cookie was never refreshed.', '', `\u001b[2m${RULE}\u001b[0m`,
+    '  \u001b[2mShowing detailed transcript · ctrl+o to toggle · ctrl+e to show all\u001b[0m'].join('\n')
+
+  it.each(Object.entries(WAIT_LINES))('reads the transcript view, not the %s dialog its conversation quotes', (_kind, lines) => {
+    expect(screen.inspect(quotedAbove(TRANSCRIPT, lines))).toMatchObject({ dialog: null, messageHold: 'transcript_open' })
+  })
+
+  it.each(Object.entries(WAIT_LINES))('reads the Rewind menu, not the %s dialog quoted above it', (_kind, lines) => {
+    expect(screen.inspect(quotedAbove(CLAUDE_REWIND_LIST, lines))).toMatchObject({ dialog: null, messageHold: 'rewind_picker_open' })
+  })
+
+  it.each(Object.entries({ ...WAIT_LINES, trust: TRUST, mcp_servers: MCP }))(
+    'reads the permission prompt, with its rows, not the %s dialog quoted above it', (_kind, lines) => {
+      const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), lines))
+      expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+    })
 })
 
 describe('a dialog Claude Code draws in place of its prompt box', () => {
