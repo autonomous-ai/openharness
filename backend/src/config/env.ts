@@ -239,6 +239,8 @@ const envSchema = z.object({
   //   'gemini'   → needs GEMINI_API_KEY (model via GEMINI_STT_MODEL)
   VOICE_PROVIDER: z.enum(['deepgram', 'gemini']).default('deepgram'),
   DEEPGRAM_API_KEY: z.string().optional(),
+  // The voice route's Parakeet fallback (lib/parakeet.ts, #5574). Unset or empty means off.
+  NVIDIA_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_STT_MODEL: z.string().default('gemini-2.0-flash'),
 

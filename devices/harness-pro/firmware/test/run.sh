@@ -197,8 +197,11 @@ cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_touch_health" "$here/test_
 "$out/test_touch_health"
 # touch_gt911.c (#5471): every open, a reopen after a stuck bus too, redoes the INT strap: the GT911 is at 0x5D.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
-   "$fw/main/display/touch_gt911.c"
+   "$fw/main/display/touch_gt911.c" "$fw/main/display/gt911_config.c"
 "$out/test_touch_open"
+# gt911_config.c (#5613): the hardware team's sensitivity, on the block the module ships with (docs/gt911-config-shipped.txt).
+cc "${cc_flags[@]}" -o "$out/test_gt911_config" "$here/test_gt911_config.c" "$fw/main/display/gt911_config.c"
+"$out/test_gt911_config" "$fw/../docs/gt911-config-shipped.txt"
 # app/pro_touch.c (#5491): the task reads on the GT911's INT, and a lost INT is caught by the safety poll.
 cc "${cc_flags[@]}" -I"$fw/main/app" -I"$fw/main/display" -o "$out/test_pro_touch_wake" "$here/test_pro_touch_wake.c" \
    "$fw/main/app/pro_touch.c" "$fw/main/display/touch_health.c"

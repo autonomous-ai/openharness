@@ -71,6 +71,7 @@ first option is cut. 2.1.339 names its free-text row `Type something else`; earl
 | tall-draft-bypass-2.1.337-60x12.txt | 2.1.337 | 60 × 12 | the visible rows of a draft taller than the pane, classic renderer, bypass mode: its footer wrapped, `◐ medium · /effort` on a row of its own (captured as the question dialogs above, its `❯` row left in the history) | #4872 |
 | renamed-session-2.1.317-120.txt, renamed-session-2.1.317-60.txt | 2.1.317 | 120, 60 columns | a renamed session's prompt box | #2786 |
 | usage-limit-menu-2.1.346-100x30.txt, usage-limit-menu-2.1.346-80x24.txt, usage-limit-menu-2.1.346-60x20.txt | 2.1.346 | 100 × 30, 80 × 24, 60 × 20 | the menu Claude Code draws as a turn ends on a weekly usage limit (`What do you want to do?`, Enter picks), classic renderer | #5324 |
+| autoblock-2.1.347-100x30.txt, autoblock-ticked-2.1.347-100x30.txt, autoblock-2.1.347-60x30.txt | 2.1.347 | 100 × 30, 60 × 30 | Claude Code's own safety prompt on `rm -rf "$X"/*` in bypass mode, never answered: a `│` reason and a `⚠ … will automatically block this request in 2:00, …` notice whose clock ticks each second; the two 100-column captures are two ticks (2:00, 1:57) of one dialog, and at 60 columns the clock starts the notice's second line (1:56). Captured with `-S -60` | #5599 |
 
 The usage-limit captures come from the same binary, `HOME` and private tmux server, signed in with a stub subscription
 token, against a stub that answers every message request `429` with a subscription's unified-limit headers: status

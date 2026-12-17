@@ -11,6 +11,7 @@ vi.mock('./bus.js', () => ({ subscribeTabRelay: m.relay, publishTabRelay: m.publ
 vi.mock('./hub.js', () => ({ trackSocketLiveness: m.live }))
 vi.mock('./wsServer.js', () => ({ WS_LIMITS: { agentMessages: 1 }, createWss: () => ({ handleUpgrade: m.upgrade }) }))
 import { handleAgentMessagesUpgrade } from './agentMessagesWs.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 const user = { sub: 'ken', email: 'ken@example.com', autonomousEnv: 'prod' as const, role: 'user' }
 const SHARE = 'a'.repeat(24)
@@ -155,6 +156,17 @@ describe('blind shared-tab relay WebSocket', () => {
     await flush()
     // Closed as the 21st arrived, before the queue reached any: nothing of a burst over the rate is published.
     expect(ws.close).toHaveBeenCalledWith(1008, 'Invalid shared tab message'); expect(m.publish).not.toHaveBeenCalled()
+  })
+
+  it('closes 1008 on a frame that parses to something other than a plain object, as on one that does not parse', async () => {
+    for (const text of ['null', '1', '"x"', '[]']) {
+      ws = new Socket(); await connect()
+      const before = await droppedFrames('agent-messages')
+      ws.emit('message', Buffer.from(text), false); await flush()
+      expect(ws.close.mock.calls).toEqual([[1008, 'Invalid shared tab message']])
+      expect(await droppedFrames('agent-messages')).toBe(before + 1)
+    }
+    expect(m.publish).not.toHaveBeenCalled()
   })
 
   it('allows 20 frames per second and resets the window', async () => {
