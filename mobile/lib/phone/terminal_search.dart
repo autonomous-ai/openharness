@@ -493,7 +493,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
               final newAgent = _newAgent();
               final hasText = _controller.text.isNotEmpty;
               // `:` — the models of the harness on screen, not harnesses: no New Harness under them.
-              final models = _search.isModelMode && widget.showing != null;
+              // None for another account's harness: its models are the owner's, as on the Desktop.
+              final models =
+                  _search.isModelMode &&
+                  widget.showing != null &&
+                  !widget.notifier.isSharedMachine(widget.showing!.machineId);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
