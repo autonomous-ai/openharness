@@ -446,6 +446,96 @@ void main() {
     await leave(tester);
   });
 
+  // Desktop `shared_terminal_watch.dart`: while the owner's harness is not running the pane asks
+  // for it again every 10 s, politely, its label `Not running` across the asks; it stops once it
+  // runs, in a pocket and once the pane closes.
+  testWidgets('not running: asked for again every 10 s until it runs', (
+    tester,
+  ) async {
+    await openShared(tester);
+    final conn = windows.single;
+    unawaited(
+      conn.event('terminal_closed', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': session().streamId,
+        'reason': 'pane exited',
+      }),
+    );
+    await tester.pump();
+    expect(find.text('Not running'), findsOneWidget);
+    expect(find.textContaining('This view reconnects'), findsOneWidget);
+    final opens = opensOf(conn).length;
+
+    await tester.pump(const Duration(seconds: 9));
+    expect(opensOf(conn), hasLength(opens));
+    await tester.pump(const Duration(seconds: 1));
+    expect(opensOf(conn), hasLength(opens + 1));
+    expect(opensOf(conn).last['takeover'], isFalse);
+    // Asking is no answer: the label does not flash Live.
+    expect(find.text('Not running'), findsOneWidget);
+
+    // Still not running: refused, and asked again 10 s on.
+    unawaited(
+      conn.event('terminal_error', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'requestId': opensOf(conn).last['requestId'],
+        'code': 'AGENT_NOT_FOUND',
+        'message': 'not running',
+      }),
+    );
+    await tester.pump();
+    expect(find.text('Not running'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    expect(opensOf(conn), hasLength(opens + 2));
+
+    // In a pocket: nothing; back in front, at once, then every 10 s.
+    unawaited(
+      conn.event('terminal_error', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'requestId': opensOf(conn).last['requestId'],
+        'code': 'AGENT_NOT_FOUND',
+        'message': 'not running',
+      }),
+    );
+    await tester.pump();
+    rig.app.handleAppPaused();
+    await tester.pump(const Duration(minutes: 1));
+    expect(opensOf(conn), hasLength(opens + 2));
+    rig.app.handleAppResumed();
+    await tester.pump();
+    expect(opensOf(conn), hasLength(opens + 3));
+
+    // The owner starts it again: Live, and nothing more is asked.
+    await ready(tester);
+    expect(find.text('Live'), findsOneWidget);
+    // Past a whole period; short of the session's own resync, which this owner never answers.
+    await tester.pump(const Duration(seconds: 15));
+    expect(opensOf(conn), hasLength(opens + 3));
+    await leave(tester);
+  });
+
+  testWidgets('not running: a closed pane asks nothing more', (tester) async {
+    await openShared(tester);
+    final conn = windows.single;
+    final pane = rig.app.paneOfAgent('om', 'x')!;
+    unawaited(
+      conn.event('terminal_closed', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': session().streamId,
+        'reason': 'pane exited',
+      }),
+    );
+    await tester.pump();
+    final opens = opensOf(conn).length;
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await rig.app.closePane(pane.id);
+    await tester.pump(const Duration(minutes: 1));
+    expect(opensOf(conn), hasLength(opens));
+    expect(conn.closed, isTrue);
+    await leave(tester);
+  });
+
   testWidgets('no computer of the account on: the cover says so', (
     tester,
   ) async {

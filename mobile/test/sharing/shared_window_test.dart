@@ -24,7 +24,7 @@ void main() {
 
   late FakeSharedDial dial;
   late List<String> computers;
-  late int changes, shareChanges;
+  late int changes, shareChanges, terminalAsks;
   late List<(String, Map<String, dynamic>)> frames;
   late List<Uint8List> output;
 
@@ -35,7 +35,7 @@ void main() {
   }) {
     dial = FakeSharedDial();
     computers = [...own];
-    changes = shareChanges = 0;
+    changes = shareChanges = terminalAsks = 0;
     frames = [];
     output = [];
     return SharedWindow(
@@ -47,6 +47,7 @@ void main() {
       onFrame: (type, payload) => frames.add((type, payload)),
       onBinary: (frame) async => output.add(frame),
       onShareChanged: () => shareChanges++,
+      askTerminal: () => terminalAsks++,
     );
   }
 
@@ -522,6 +523,94 @@ void main() {
       shared.resume();
       async.flushMicrotasks();
       expect(dial.dialled, ['m1', 'm1']);
+    });
+  });
+
+  // Desktop `shared_terminal_watch.dart`: a terminal the owner's machine answered is not running is
+  // asked for again every 10 s, the label sticky across the asks; once it runs, never again.
+  group('the owner\'s terminal not running', () {
+    test('is asked for again every 10 s, sticky, until it runs', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        expect(shared.terminalStopped, isFalse);
+
+        shared.terminalStopped = true;
+        async.elapse(const Duration(seconds: 9));
+        expect(terminalAsks, 0);
+        async.elapse(const Duration(seconds: 1));
+        expect(terminalAsks, 1);
+        // Told again by every answer that it still is not: still one clock.
+        shared.terminalStopped = true;
+        shared.terminalStopped = true;
+        expect(async.periodicTimerCount, 1);
+        async.elapse(const Duration(seconds: 10));
+        expect(terminalAsks, 2);
+        expect(shared.terminalStopped, isTrue);
+
+        shared.terminalStopped = false;
+        async.elapse(const Duration(minutes: 5));
+        expect(terminalAsks, 2);
+        expect(async.periodicTimerCount, 0);
+      });
+    });
+
+    test('asks nothing in a pocket; back in front, every 10 s again', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        shared.terminalStopped = true;
+        shared.pause();
+        async.elapse(const Duration(minutes: 5));
+        expect(terminalAsks, 0);
+        expect(async.periodicTimerCount, 0);
+
+        shared.resume();
+        async.elapse(const Duration(seconds: 10));
+        expect(terminalAsks, 1);
+      });
+    });
+
+    test('asks nothing once the window is not live', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        shared.terminalStopped = true;
+        unawaited(
+          dial['m1'].event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+        );
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ownerAway);
+        expect(async.periodicTimerCount, 0);
+        async.elapse(const Duration(seconds: 30));
+        expect(terminalAsks, 0);
+      });
+    });
+
+    test('asks nothing once the share ends', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        shared.terminalStopped = true;
+        unawaited(
+          dial['m1'].event(sharedWindowClosed, {'code': 'SHARING_ENDED'}),
+        );
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ended);
+        async.elapse(const Duration(minutes: 5));
+        expect(terminalAsks, 0);
+        expect(async.periodicTimerCount, 0);
+      });
+    });
+
+    test('asks nothing once the window closes', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        shared.terminalStopped = true;
+        unawaited(shared.close());
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 5));
+        expect(terminalAsks, 0);
+        expect(async.periodicTimerCount, 0);
+        shared.terminalStopped = true;
+        expect(async.periodicTimerCount, 0);
+      });
     });
   });
 
