@@ -37,9 +37,8 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
-import { env } from '../config/env.js'
 import { VOICE_WAV_LANGS, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
-import { parakeetFallback, parakeetModel, transcribeWithParakeet } from '../lib/parakeet.js'
+import { nvidiaKey, parakeetFallback, parakeetModel, transcribeWithParakeet } from '../lib/parakeet.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
@@ -83,7 +82,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
   const perMinute = createRateLimiter('voice-stt', MINUTE_MS, PER_MINUTE)
 
-  if (!env.NVIDIA_API_KEY) logger.info('parakeet fallback off: no NVIDIA_API_KEY')
+  if (!nvidiaKey()) logger.info('parakeet fallback off: no NVIDIA_API_KEY')
 
   app.post(VOICE_STT_PATH, async (req, reply) => {
     const userId = req.user?.sub ?? ''
