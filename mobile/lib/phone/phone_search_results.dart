@@ -251,6 +251,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                     id: each.id,
                     name: each.name,
                     count: all.where((row) => _inTab(each, row)).length,
+                    loading: each.coming,
                   ),
               ],
               selected: tab?.id,
@@ -479,7 +480,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     if (current != null) row(current);
     // At the end and without a heading: each one's own word on the right says `paused`.
     pausedRows.forEach(row);
-    if (ordered.isEmpty) {
+    // A tab still loading is not empty: saying it cannot be reached reads as its owner gone.
+    if (ordered.isEmpty && tab?.coming != true) {
       items.add(
         () => Padding(
           padding: const EdgeInsets.fromLTRB(Tty.origin, 20, Tty.origin, 8),

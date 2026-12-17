@@ -714,6 +714,15 @@ class AppNotifier extends ChangeNotifier {
   /// on the desk is empty because its machine is still on its way, not because its owner is away.
   bool get sharesSettled => _sharesSettledFor == _authRevision;
 
+  /// Whether [pane]'s machine is still on its way, rather than gone or away: not known yet, while
+  /// this sign-in's first machine list or its first shares read has not ended. Another account's
+  /// machine is known only once both are in ([_applySharedMachines]), and nothing of it is kept on
+  /// disk, so after a cold start a shared tab is empty until then (#5592, Decision 3). Either read
+  /// failing ends the wait: the pane then reads as one that cannot be reached (Decision 6).
+  bool deskPaneComing(DeskPaneRef pane) =>
+      stateOf(pane.machineId) == null &&
+      (_machinesFetchedFor != _authRevision || !sharesSettled);
+
   final Set<String> expandedMachines = {};
   String? selectedMachineId;
 
