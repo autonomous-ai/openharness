@@ -386,9 +386,11 @@ void main() {
         expect(tester.getSemantics(_row(row)), isSemantics(isSelected: true));
       }
       await synced();
-      // List is the tab's mode: every count, 20 too.
+      // List is the tab's mode, written for 2 to 20 as every Desktop
+      // writes it.
       expect(api.tab(tab.id)!.layout!.presets, {
-        for (var n = 2; n <= deskMaxPanes; n++) '$n': PanePreset.list.id,
+        for (var n = 2; n <= deskMaxArrangedTiles; n++)
+          '$n': PanePreset.list.id,
       });
 
       // 8. Main left again, its card clicked in the palette.

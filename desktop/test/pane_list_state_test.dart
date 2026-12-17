@@ -15,9 +15,10 @@ import 'support/desk_api.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 
-/// What a tab in List holds in `presets`: `list` for every count the desk keeps.
+/// What a tab in List holds in `presets`: `list` for every count 2 to 20, as
+/// every Desktop writes it; it is List at every count.
 final _listPresets = {
-  for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list,
+  for (var n = 2; n <= deskMaxArrangedTiles; n++) n: PanePreset.list,
 };
 
 /// [count] harnesses `a0`… in the active tab, each with a session.
@@ -411,7 +412,7 @@ void main() {
 
     final layout = api.tab(tab.id)!.layout!;
     expect(layout.presets, {
-      for (var n = 2; n <= deskMaxPanes; n++) '$n': 'list',
+      for (var n = 2; n <= deskMaxArrangedTiles; n++) '$n': 'list',
     });
     expect(
       layout.sizes['4:manual'],
@@ -454,9 +455,15 @@ void main() {
     expect(app.presetFor(deskMaxPanes + 1), PanePreset.list);
     expect(paneListRows(app.panes), hasLength(deskMaxPanes));
     expect(tab.presets, _listPresets);
-    expect(api.tab(tab.id)!.layout!.presets, hasLength(deskMaxPanes - 1));
+    expect(
+      api.tab(tab.id)!.layout!.presets,
+      hasLength(deskMaxArrangedTiles - 1),
+    );
     for (final op in _ops(api).where((op) => op['op'] == 'tab.layout')) {
-      expect((op['layout'] as Map)['presets'], hasLength(deskMaxPanes - 1));
+      expect(
+        (op['layout'] as Map)['presets'],
+        hasLength(deskMaxArrangedTiles - 1),
+      );
     }
   });
 

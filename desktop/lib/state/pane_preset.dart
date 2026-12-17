@@ -76,7 +76,8 @@ enum PanePreset {
   mainOverGrid,
 
   /// List (#5144): a column of the tab's panes and only the selected one
-  /// drawn. Not a grid shape: it is written for every count at once
+  /// drawn. Not a grid shape: it is written for every count 2 to
+  /// [deskMaxArrangedTiles] at once and holds at every count
   /// (`Swarm.inList`), and wherever a grid's geometry is asked of it — the
   /// desk's frozen arrangement, an older Desktop, the solo and zoom paths —
   /// it is the count's default grid.

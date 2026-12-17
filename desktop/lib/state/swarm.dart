@@ -106,8 +106,9 @@ class Swarm {
   PaneArrangement? get manualLayout => paneSizes['${panes.length}:manual'];
 
   /// Whether the tab is in List (#5144). Choosing List writes it for every
-  /// count and a grid card removes it for all of them, so this one rule holds
-  /// while panes arrive and close.
+  /// count 2 to [deskMaxArrangedTiles] and a grid card removes it for all of
+  /// them, so this one rule holds while panes arrive and close, at every
+  /// count.
   bool get inList => presets.containsValue(PanePreset.list);
 
   /// The shape chosen for [count] panes goes back to its default, as a pane

@@ -4021,10 +4021,9 @@ class AppNotifier extends ChangeNotifier {
   /// The chosen shape for a grid of this size, or the shipped one.
   Map<int, PanePreset> get panePresets => activeSwarm.presets;
 
-  /// A tab in List is List at every count, past the [deskMaxPanes] it stores
-  /// `list` for too (a desk tab another window filled while a viewer was
-  /// open here). Past [deskMaxArrangedTiles] tiles nothing else is stored,
-  /// and the default is Main left.
+  /// A tab in List is List at every count, past the 2 to
+  /// [deskMaxArrangedTiles] it stores `list` for. Past [deskMaxArrangedTiles]
+  /// tiles nothing else is stored, and the default is Main left.
   PanePreset? presetFor(int paneCount) =>
       activeSwarm.inList && PanePreset.list.supportsCount(paneCount)
       ? PanePreset.list
@@ -4067,7 +4066,11 @@ class AppNotifier extends ChangeNotifier {
   /// List, chosen from a grid: the panes take the order the grid showed them
   /// in, once, so the rows read as the grid did — and that is the one order,
   /// synced as any reorder. Every other count's shape goes back to its
-  /// default: `list` is written for all of them, in one `tab.layout`.
+  /// default: `list` is written for 2 to [deskMaxArrangedTiles], in one
+  /// `tab.layout`, and [presetFor] makes that List at every count. Never
+  /// past it: an older Desktop clears only presets up to 20 when it reads the
+  /// desk, so `list` for 21 or more would stay its own after a grid card here
+  /// (#5612).
   void _enterList(int paneCount) {
     final tab = activeSwarm;
     final ordered = tab.panesInReadingOrder;
@@ -4077,7 +4080,9 @@ class AppNotifier extends ChangeNotifier {
     _pinWhereTheyAre();
     tab.presets
       ..clear()
-      ..addAll({for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list});
+      ..addAll({
+        for (var n = 2; n <= deskMaxArrangedTiles; n++) n: PanePreset.list,
+      });
     tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
     tab.arranged = null;
     tab.arrangedKey = null;
