@@ -675,6 +675,33 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('the shared bar sits under the names, from the left edge, the '
+      'whole width', (tester) async {
+    await openShared(tester);
+
+    final title = tester.getRect(find.byKey(const ValueKey('terminal-title')));
+    final bar = tester.getRect(
+      find
+          .ancestor(of: find.text('Live'), matching: find.byType(ColoredBox))
+          .first,
+    );
+    // On the title's ground, as the Desktop's bar sits under its header: across the page, and
+    // straight under the names, above the fade into the terminal.
+    expect(bar.left, 0);
+    expect(bar.width, title.width);
+    expect(bar.top, title.bottom);
+    // Its words start where the names do.
+    expect(
+      tester.getTopLeft(find.text('Live')).dx,
+      greaterThan(tester.getTopLeft(find.text('Fix x')).dx),
+    );
+    expect(
+      tester.getTopLeft(find.text('Live')).dx,
+      lessThan(tester.getTopLeft(find.text('Fix x')).dx + 20),
+    );
+    await leave(tester);
+  });
+
   testWidgets('160-character names with a bidi mark show as one plain line', (
     tester,
   ) async {
