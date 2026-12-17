@@ -29,12 +29,14 @@ import 'package:harness_mobile/chat/engine_sign_in.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/logging/typing_trace.dart';
 import 'package:harness_mobile/core/models.dart'
-    show Agent, AgentProject, ConnectionStatus;
+    show Agent, AgentProject, ConnectionStatus, SharedHarness;
 import 'package:harness_mobile/core/runtime_model_name.dart';
+import 'package:harness_mobile/core/shared_text.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
+import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/image_transcode.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
@@ -298,6 +300,9 @@ typedef _PageFacts = ({
   bool? engineSignedIn,
   bool? engineInstalled,
   bool enginesChecking,
+  SharedWindowStatus? sharedStatus,
+  String? sharedEnded,
+  String? sharedPermission,
 });
 
 class _TerminalPageState extends State<TerminalPage>
@@ -842,6 +847,10 @@ class _TerminalPageState extends State<TerminalPage>
       engineSignedIn: machine?.engines[agent?.engine ?? '']?.signedIn,
       engineInstalled: machine?.engines[agent?.engine ?? '']?.installed,
       enginesChecking: machine?.engines.inFlight != null,
+      // Another account's agent: its window, how it ended, and the grant it is shared under (#5592).
+      sharedStatus: pane == null ? null : notifier.sharedWindowStatus(pane),
+      sharedEnded: pane == null ? null : notifier.sharedEndedText(pane),
+      sharedPermission: _sharedGrantOf(machine)?.permission,
     );
   }
 
@@ -873,6 +882,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (accepts != _acceptedInput) {
       _acceptedInput = accepts;
       if (accepts) {
+        _keysIgnored.value = false;
         _raiseForQuestion();
         _raiseForFirstSession();
       }
@@ -889,6 +899,7 @@ class _TerminalPageState extends State<TerminalPage>
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
     chatViewStore.addListener(_onChatView);
+    HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
     final listed = widget.notifier
         .stateOf(widget.machineId)
@@ -1007,6 +1018,8 @@ class _TerminalPageState extends State<TerminalPage>
     _spendFirstSessionLine();
     _barMessageTimer?.cancel();
     _barMessage.dispose();
+    HardwareKeyboard.instance.removeHandler(_onSharedKey);
+    _keysIgnored.dispose();
     _scrollback.dispose();
     _dropFindBack();
     _find?.dispose();
@@ -1202,6 +1215,9 @@ class _TerminalPageState extends State<TerminalPage>
         color: message.error ? tty.red : tty.green,
       );
     }
+    // Another account's agent says only what the Desktop's shared pane says: no voice, no answers,
+    // no onboarding.
+    if (_shared) return _sharedStatusLine(tty);
     if (voiceStatus(widget.voice, tty) case final said?) {
       return _StatusLine(text: said.text, color: said.color);
     }
@@ -1721,7 +1737,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// conversation to show: a shell has none, and an agent whose engine has not named its session yet
   /// has nothing to read.
   bool get _showsChat {
-    if (!chatViewStore.showsChat(widget.machineId, widget.agentId)) {
+    // The Desktop's shared pane has no chat (#5592, Decision 12).
+    if (_shared || !chatViewStore.showsChat(widget.machineId, widget.agentId)) {
       return false;
     }
     final agent = widget.notifier
@@ -1890,6 +1907,8 @@ class _TerminalPageState extends State<TerminalPage>
     TerminalSession? current() =>
         widget.notifier.paneOfAgent(widget.machineId, widget.agentId)?.session;
     if (current() case final session? when session.acceptsInput) return session;
+    // Another account's agent this account may only watch: nothing to take, nothing to wait for.
+    if (_shared && _sharedViewOnly(current())) return null;
     appLog.info(why, 'terminal not ours at send — taking it back');
     await _takeControl();
     for (var waited = 0; waited < 60 && mounted; waited++) {
@@ -1948,6 +1967,165 @@ class _TerminalPageState extends State<TerminalPage>
     final characters = name.characters;
     return characters.length <= 12 ? name : characters.take(12).toString();
   }
+
+  // ── another account's agent (#5592) ──────────────────────────────────────────────────────────
+  //
+  // The page follows the Desktop's shared pane (`desktop/lib/sharing/shared_harness_panel.dart`)
+  // control by control, with its words: watching for a read grant; for write, typing, pasting and
+  // attaching only while it controls, taken by a tap or ⏎ and never by arriving or a scroll. Nothing
+  // that acts on the owner's harness, no mic, no chat, no answer bands.
+
+  /// Whether this page shows another account's agent.
+  bool get _shared => widget.notifier.isSharedMachine(widget.machineId);
+
+  /// The grant this account holds the agent under, while the shares still list it.
+  SharedHarness? _sharedGrantOf(MachineState? machine) {
+    if (machine == null || !machine.machine.shared) return null;
+    for (final grant in machine.machine.shares) {
+      if (grant.agentId == widget.agentId) return grant;
+    }
+    return null;
+  }
+
+  /// Whether this account may only watch: a read grant, a grant gone, or a terminal its carrying
+  /// computer opened read only. A write grant whose terminal is not open yet is not, as the
+  /// Desktop's bar shows no `View only` before its relay answers.
+  bool _sharedViewOnly(TerminalSession? session) =>
+      _sharedGrantOf(widget.notifier.stateOf(widget.machineId))?.canWrite !=
+          true ||
+      (session?.readOnly ?? false);
+
+  /// A key was typed while another app holds the terminal: the line says how to type
+  /// (`Keys are ignored — tap here to take control.`), until this phone takes it.
+  final _keysIgnored = ValueNotifier<bool>(false);
+
+  /// The Desktop's line for a shared terminal whose owner is out of reach.
+  static const _ownerAwayLine = 'Waiting for the owner to reconnect.';
+
+  /// A hardware key on a write grant's terminal another app holds, as the Desktop's pane takes it:
+  /// ⏎ takes the terminal; any other typed key goes nowhere, and the line says so. ⌘ and ⌃ chords
+  /// are the app's. Never a read grant's: its keys go nowhere, and nothing offers to take it.
+  bool _onSharedKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        !mounted ||
+        !widget.isActive ||
+        _searching ||
+        _find != null ||
+        !_shared ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    if (session == null ||
+        _sharedViewOnly(session) ||
+        !(session.watching ||
+            session.status == TerminalSessionStatus.takenOver)) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isMetaPressed || keyboard.isControlPressed) return false;
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      unawaited(_takeControl());
+      return true;
+    }
+    if ((event.character?.isNotEmpty ?? false) ||
+        event.logicalKey == LogicalKeyboardKey.backspace) {
+      _keysIgnored.value = true;
+    }
+    return false;
+  }
+
+  /// The line above the terminal for another account's agent: the owner out of reach, or, on a
+  /// write grant another app holds, the Desktop band's words. Nothing else.
+  Widget? _sharedStatusLine(Tty tty) {
+    final pane = widget.notifier.paneOfAgent(widget.machineId, widget.agentId);
+    final session = pane?.session;
+    // With no screen, the cover in the terminal's place says it ([_sharedCover]).
+    if (pane == null || session == null || !session.hasScreen) return null;
+    switch (widget.notifier.sharedWindowStatus(pane)) {
+      case SharedWindowStatus.connecting || SharedWindowStatus.ownerAway:
+        return _StatusLine(text: _ownerAwayLine, color: tty.yellow);
+      case SharedWindowStatus.live:
+        break;
+      case _:
+        return null;
+    }
+    if (_sharedViewOnly(session) ||
+        !(session.watching ||
+            session.status == TerminalSessionStatus.takenOver)) {
+      return null;
+    }
+    return _StatusLine(
+      text: _takenTitle(session),
+      detail: _keysIgnored.value
+          ? 'Keys are ignored — tap here to take control.'
+          : 'Typing is paused. Tap here to take control.',
+      color: tty.faint,
+    );
+  }
+
+  /// Who holds the terminal, in the Desktop band's words. The holder's name comes from another
+  /// account's daemon: plain, one line, cut as [_guestName] cuts it.
+  String _takenTitle(TerminalSession session) {
+    final holder = session.takenOverBy ?? session.heldBy;
+    if (holder == null) return 'Another app took control of this terminal';
+    final characters = plainSharedText(
+      holder.label((id) => widget.notifier.stateOf(id)?.machine.displayName),
+    ).characters;
+    final name = characters.length <= 24
+        ? characters.toString()
+        : '${characters.take(24)}…';
+    return '$name took control of this terminal';
+  }
+
+  /// `<engine> · <owner>` under the name, as the Desktop's bar: both another account's words.
+  static String? _sharedDetail(Agent? agent, MachineState? machine) {
+    final parts = [
+      agent?.engine,
+      machine?.machine.ownerName,
+    ].whereType<String>().where((part) => part.isNotEmpty);
+    return parts.isEmpty ? null : plainSharedText(parts.join(' · '));
+  }
+
+  /// What stands in the terminal's place while another account's agent has no screen to show.
+  Widget _sharedCover(SharedWindowStatus? status) => switch (status) {
+    // None of the account's computers can carry it (Decision 13): the offline state, and the one
+    // thing that brings it back. It opens by itself on the machine list's push or the way back.
+    SharedWindowStatus.noComputer => const _MachineAway(
+      title: 'One of your computers must be on',
+      line: 'this opens by itself when it’s back',
+    ),
+    SharedWindowStatus.ownerAway => const _MachineAway(title: _ownerAwayLine),
+    // The bar says it ended, and why.
+    SharedWindowStatus.ended => const SizedBox.shrink(),
+    _ => _Attaching(key: _skeletonKey),
+  };
+
+  /// What the bar says of another account's agent, most urgent first (desktop `SharedPaneStatus`).
+  static _SharedState _sharedStateOf(
+    SharedWindowStatus? status,
+    TerminalSession? session,
+  ) {
+    if (status == SharedWindowStatus.ended) return _SharedState.ended;
+    if (status != SharedWindowStatus.live) return _SharedState.reconnecting;
+    if (session != null && _sharedStopped(session)) {
+      return _SharedState.notRunning;
+    }
+    return _SharedState.live;
+  }
+
+  /// The owner's terminal answered that it is not running, as opposed to not having opened yet: a
+  /// stream it closed with a reason, a refused open (desktop `sharedTerminalStopped`). A lost
+  /// connection is not an answer: the bar says Reconnecting for it.
+  static bool _sharedStopped(TerminalSession session) =>
+      switch (session.status) {
+        TerminalSessionStatus.error => !session.lostWithTransport,
+        TerminalSessionStatus.closed => session.errorMessage != null,
+        _ => false,
+      };
 
   /// The guest holding [session]'s terminal ([TerminalSession.heldByGuest]) as the daemon names
   /// them, cut after 24 characters as a person counts them, for the reason [_windowName] gives.
@@ -2716,12 +2894,29 @@ class _TerminalPageState extends State<TerminalPage>
         machine.agentLoadStatus == AgentLoadStatus.loaded;
     // Captured while the agent is still listed, for the sentence above.
     if (agent != null) _cachedAgentName = agent.displayName;
-    final machineAway = machine != null && phoneMachineAway(machine);
+    // Another account's agent (#5592): its window, not its owner's machine, says where it stands —
+    // the phone holds no socket to that machine, and never says to start Harness there.
+    final shared = _shared;
+    final sharedStatus = shared && pane != null
+        ? widget.notifier.sharedWindowStatus(pane)
+        : null;
+    final sharedViewOnly = shared && _sharedViewOnly(session);
+    final machineAway = !shared && machine != null && phoneMachineAway(machine);
     // What stands in for a terminal with nothing to show yet: the skeleton promises a keyframe on
     // its way, which a machine that is away is not sending — see [_MachineAway].
-    final placeholder = machineAway
-        ? _MachineAway(name: machine.machine.displayName)
+    final placeholder = shared
+        ? _sharedCover(sharedStatus)
+        : machineAway
+        ? _MachineAway(
+            title:
+                '${machine.machine.displayName} is ${phoneMachineWord(PhoneMachineStatus.offline)}',
+            line:
+                'turn it on, or run harness start there'
+                ' · this opens by itself when it’s back',
+          )
         : _Attaching(key: _skeletonKey);
+    // None of the account's computers can carry it: the cover says so over a screen too.
+    final sharedCovers = sharedStatus == SharedWindowStatus.noComputer;
     // A screen this terminal already drew, being brought back: its stream reopening, or its socket
     // dialling again after the stream was lost with it. Kept up under [_Reconnecting] rather than
     // covered by the skeleton, which is for a terminal with nothing on it yet. Not while the machine
@@ -2734,10 +2929,14 @@ class _TerminalPageState extends State<TerminalPage>
     // alone, the spinner went in that round trip and came back a beat later, a flicker. Waiting as
     // the pending agent keeps it up; a session lost and NOT waiting — nothing is going to reopen
     // it — shows its screen plainly, as it did, for a tap to reopen.
+    // Another account's agent waits on its window's connection alone: the owner away has its own
+    // line ([_sharedStatusLine]), with the screen left plain under it.
     final waitingToReopen =
         session != null &&
-        (machine?.connectionStatus != ConnectionStatus.connected ||
-            machine?.pendingOfflineAgentId == widget.agentId);
+        (shared
+            ? sharedStatus == SharedWindowStatus.connecting
+            : machine?.connectionStatus != ConnectionStatus.connected ||
+                  machine?.pendingOfflineAgentId == widget.agentId);
     final reconnecting =
         session != null &&
         !agentGone &&
@@ -2771,7 +2970,9 @@ class _TerminalPageState extends State<TerminalPage>
     // already detects the same dialog and publishes `commander_question`, but
     // that frame goes out device-and-loopback only — a phone attached over the
     // relay never receives it. See [QuestionPaneWatcher].
-    _syncQuestionWatcher(agent?.engine, session);
+    // Not another account's: its question is answered by typing, as on the Desktop, with no band,
+    // no ring and no word to the daemon ([_tellDaemon]).
+    _syncQuestionWatcher(shared ? null : agent?.engine, session);
     // While the agent's question is open, a voice take answers it — never a paste and a blind
     // Return into the dialog. See [_answerByVoice].
     session?.voiceDeliver = _deliverVoice;
@@ -3001,7 +3202,10 @@ class _TerminalPageState extends State<TerminalPage>
                                           // A scroll on a terminal held elsewhere takes it,
                                           // as a tap does: no button to find first.
                                           onNotification: (notification) {
+                                            // Not another account's: a scroll there is reading, as on the
+                                            // Desktop, and only a tap or ⏎ takes.
                                             if (blocked &&
+                                                !shared &&
                                                 notification
                                                     is ScrollStartNotification &&
                                                 notification.dragDetails !=
@@ -3087,14 +3291,17 @@ class _TerminalPageState extends State<TerminalPage>
                                                   // keyboard over it — keys dimmed, letters
                                                   // dropped — and nothing on the page offered
                                                   // the reconnect instead. The take reopens it.
-                                                  onInputTap:
-                                                      blocked ||
-                                                          session.status ==
-                                                              TerminalSessionStatus
-                                                                  .closed ||
-                                                          session.status ==
-                                                              TerminalSessionStatus
-                                                                  .error
+                                                  // A read grant's tap is a reader's: it takes
+                                                  // nothing and raises no keyboard.
+                                                  onInputTap: sharedViewOnly
+                                                      ? () {}
+                                                      : blocked ||
+                                                            session.status ==
+                                                                TerminalSessionStatus
+                                                                    .closed ||
+                                                            session.status ==
+                                                                TerminalSessionStatus
+                                                                    .error
                                                       ? () => unawaited(
                                                           _takeControl(),
                                                         )
@@ -3171,12 +3378,12 @@ class _TerminalPageState extends State<TerminalPage>
                                   // ⚠️ **Unless the panel already shows a screen this
                                   // terminal drew** — see `reconnecting` above. Then the
                                   // screen stays and only [_Reconnecting] lies over it.
-                                  if (reconnecting)
+                                  if (reconnecting && !sharedCovers)
                                     const Positioned.fill(
                                       child: _Reconnecting(),
                                     )
                                   else if (session != null &&
-                                      !session.hasScreen)
+                                      (!session.hasScreen || sharedCovers))
                                     Positioned.fill(child: placeholder),
                                   if (chat != null &&
                                       (signIn != null ||
@@ -3342,7 +3549,8 @@ class _TerminalPageState extends State<TerminalPage>
                                 );
                               },
                             )
-                          else if (session != null)
+                          // Nothing to type with on an agent this account may only watch.
+                          else if (session != null && !sharedViewOnly)
                             TerminalInputDock(
                               session: session,
                               keyboardUp: _keyBarUp,
@@ -3400,7 +3608,9 @@ class _TerminalPageState extends State<TerminalPage>
                               sample: SampleMode.maybeOf(context) != null,
                               name:
                                   agent?.displayName ?? _cachedAgentName ?? '',
-                              place: _placeOf(agent, machine),
+                              place: shared
+                                  ? _sharedDetail(agent, machine)
+                                  : _placeOf(agent, machine),
                               branch:
                                   agent?.gitContext?.branchLabel ??
                                   agent?.displayProject?.branch,
@@ -3440,6 +3650,23 @@ class _TerminalPageState extends State<TerminalPage>
                                 );
                               },
                             ),
+                            // Another account's agent: the Desktop bar's state, `View only`, why
+                            // it ended and its Retry.
+                            if (shared)
+                              _SharedBar(
+                                state: _sharedStateOf(sharedStatus, session),
+                                viewOnly: sharedViewOnly,
+                                ended: _facts?.sharedEnded,
+                                onRetry:
+                                    pane != null &&
+                                        sharedStatus ==
+                                            SharedWindowStatus.ended &&
+                                        _facts?.sharedPermission != null
+                                    ? () => unawaited(
+                                        widget.notifier.retrySharedPane(pane),
+                                      )
+                                    : null,
+                              ),
                             // ⚠️ No "take control" band: a tap or a scroll on a terminal held
                             // elsewhere takes it — see `onInputTap` and [_onScrollTakeControl].
                           ],
@@ -3460,6 +3687,7 @@ class _TerminalPageState extends State<TerminalPage>
                             widget.voice,
                             _barMessage,
                             _scrollback,
+                            _keysIgnored,
                             ?session,
                           ]),
                           builder: (context, _) {
@@ -3474,7 +3702,8 @@ class _TerminalPageState extends State<TerminalPage>
                         ),
                       ),
                     // How loud the take is: a glow behind the mic that swells with the voice.
-                    if (!_ownsInput && _find == null && chat == null)
+                    // No mic on another account's agent, as on the Desktop.
+                    if (!_ownsInput && _find == null && chat == null && !shared)
                       ListenableBuilder(
                         listenable: widget.voice,
                         builder: (context, _) =>
@@ -3500,7 +3729,7 @@ class _TerminalPageState extends State<TerminalPage>
                     // way the home screen stays whole under Siri. Laid over the
                     // whole page so its capsule, rising as it talks, still takes
                     // taps.
-                    if (!_ownsInput && _find == null && chat == null)
+                    if (!_ownsInput && _find == null && chat == null && !shared)
                       Positioned(
                         left: 0,
                         right: 0,
@@ -3539,6 +3768,7 @@ class _TerminalPageState extends State<TerminalPage>
                     if (session != null &&
                         widget.isActive &&
                         !_keyBarUp &&
+                        !shared &&
                         SampleMode.maybeOf(context) == null)
                       Positioned.fill(
                         child: FocusHints(
@@ -3640,33 +3870,17 @@ class _TerminalPageState extends State<TerminalPage>
     TerminalSession? session,
   }) {
     final agentName = agent.displayName;
+    final shared = _shared;
     // Change agent is offered only where the machine reported both engines installed and signed in:
     // asked now for the next time the menu opens, at most once a run ([AppNotifier.probeEngines]).
-    if (AppNotifier.changeAgentTarget(agent) != null) {
+    if (!shared && AppNotifier.changeAgentTarget(agent) != null) {
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
-    Route<void>? shown;
-    final closed = showPhoneSheet(
-      context,
-      onShown: (route) => _menu = shown = route,
-      // Where it runs, written as everywhere else: `hn` over `M2:autonomous-harness ⑂ main`.
-      title: [
-        '$agentName · $machineName',
-        if (agent.displayProject?.label case final folder?) ':$folder',
-      ].join(),
-      titleBranch:
-          agent.gitContext?.branchLabel ?? agent.displayProject?.shownBranch,
-      // Three cards: what acts on THIS agent, the screens the app itself has, and — alone at the
-      // end — the one act that cannot be undone. No caption over the first: the name above it
-      // already says which harness its rows act on, which is also why they no longer repeat
-      // "Harness" in their labels.
-      //
-      // Each screen is a door rather than a list of its own — the lists belong on the pages behind
-      // them, where they have room for every row and do not push the rest of this sheet down. The
-      // chevron is what tells a door from an action.
-      sections: [
-        PhoneSheetSection(
-          actions: [
+    // Another account's agent: only Paste, while this phone controls it. Nothing that reads or
+    // changes the owner's harness, as the Desktop's shared pane offers none (#5592).
+    final agentRows = shared
+        ? [if (session != null && session.acceptsInput) _pasteAction(session)]
+        : [
             // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
             if (_showsChat)
               PhoneSheetAction(
@@ -3697,8 +3911,28 @@ class _TerminalPageState extends State<TerminalPage>
                 onTap: _openFind,
               ),
             ..._agentActions(agent),
-          ],
-        ),
+          ];
+    Route<void>? shown;
+    final closed = showPhoneSheet(
+      context,
+      onShown: (route) => _menu = shown = route,
+      // Where it runs, written as everywhere else: `hn` over `M2:autonomous-harness ⑂ main`.
+      title: [
+        '$agentName · $machineName',
+        if (agent.displayProject?.label case final folder?) ':$folder',
+      ].join(),
+      titleBranch:
+          agent.gitContext?.branchLabel ?? agent.displayProject?.shownBranch,
+      // Three cards: what acts on THIS agent, the screens the app itself has, and — alone at the
+      // end — the one act that cannot be undone. No caption over the first: the name above it
+      // already says which harness its rows act on, which is also why they no longer repeat
+      // "Harness" in their labels.
+      //
+      // Each screen is a door rather than a list of its own — the lists belong on the pages behind
+      // them, where they have room for every row and do not push the rest of this sheet down. The
+      // chevron is what tells a door from an action.
+      sections: [
+        if (agentRows.isNotEmpty) PhoneSheetSection(actions: agentRows),
         // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
         // the computers are a row in Settings.
         PhoneSheetSection(
@@ -3732,19 +3966,20 @@ class _TerminalPageState extends State<TerminalPage>
             ),
           ],
         ),
-        PhoneSheetSection(
-          actions: [
-            // Above Stop while it works: stopping once it is done, rather than mid-task — and,
-            // once queued, the way to call it off.
-            if (AppNotifier.canStopAfterTask(agent) &&
-                (agent.closePlanState == 'waiting' || _agentWorking))
-              _stopAfterAction(agent),
-            _stopAction(agent),
-            // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
-            // leaves the list ([confirmPurgeAgent]).
-            _purgeAction(agent),
-          ],
-        ),
+        if (!shared)
+          PhoneSheetSection(
+            actions: [
+              // Above Stop while it works: stopping once it is done, rather than mid-task — and,
+              // once queued, the way to call it off.
+              if (AppNotifier.canStopAfterTask(agent) &&
+                  (agent.closePlanState == 'waiting' || _agentWorking))
+                _stopAfterAction(agent),
+              _stopAction(agent),
+              // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
+              // leaves the list ([confirmPurgeAgent]).
+              _purgeAction(agent),
+            ],
+          ),
       ],
     );
     unawaited(
@@ -4197,11 +4432,22 @@ class _TerminalPageState extends State<TerminalPage>
   /// quietly when the pane cannot be attached at all (its machine went offline meanwhile, the
   /// agent was withdrawn). A person's own gesture, so it takes the terminal from a guest of a
   /// write-shared harness too, as arriving on the page does not (#5035).
-  Future<void> _takeControl() => widget.notifier.selectAgent(
-    widget.machineId,
-    widget.agentId,
-    intent: AttachIntent.takeControl,
-  );
+  Future<void> _takeControl() async {
+    // A read grant has nothing to take: the tap is a reader's, and sends nothing (#5592).
+    if (_shared &&
+        _sharedViewOnly(
+          widget.notifier
+              .paneOfAgent(widget.machineId, widget.agentId)
+              ?.session,
+        )) {
+      return;
+    }
+    await widget.notifier.selectAgent(
+      widget.machineId,
+      widget.agentId,
+      intent: AttachIntent.takeControl,
+    );
+  }
 
   /// The sheet's Interrupt: Esc, on a terminal taken back first when another client holds it.
   ///
@@ -4411,10 +4657,14 @@ class _SwitchingVeil extends StatelessWidget {
 /// Drawn as the chrome is (see `tty.dart`): the terminal's own ground and face, no icon. Opaque, as
 /// it lies over an empty panel, and it lets taps through to that panel, as the skeleton does.
 class _MachineAway extends StatelessWidget {
-  const _MachineAway({required this.name});
+  const _MachineAway({required this.title, this.line});
 
-  /// The machine as the account names it.
-  final String name;
+  /// What is away: the machine as the account names it, or, for another account's agent, what
+  /// would carry it (#5592).
+  final String title;
+
+  /// What brings it back, under [title].
+  final String? line;
 
   @override
   Widget build(BuildContext context) {
@@ -4431,20 +4681,21 @@ class _MachineAway extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '$name is ${phoneMachineWord(PhoneMachineStatus.offline)}',
+                    title,
                     textAlign: TextAlign.center,
                     style: tty.style(
                       size: TtySize.row,
                       weight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'turn it on, or run harness start there'
-                    ' · this opens by itself when it’s back',
-                    textAlign: TextAlign.center,
-                    style: tty.style(size: TtySize.meta, color: tty.faint),
-                  ),
+                  if (line case final line?) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      line,
+                      textAlign: TextAlign.center,
+                      style: tty.style(size: TtySize.meta, color: tty.faint),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -5377,6 +5628,107 @@ class _FirstSessionSuggestion extends StatelessWidget {
   }
 }
 
+/// What the Desktop's bar says of another account's agent (`SharedPaneStatus`), most urgent first.
+enum _SharedState {
+  ended('Sharing ended'),
+  reconnecting('Reconnecting'),
+  notRunning('Not running'),
+  live('Live');
+
+  const _SharedState(this.label);
+  final String label;
+}
+
+/// The Desktop's shared-harness bar, under the title of another account's agent (#5592): its
+/// state, `View only` for a grant that may not type, and one quiet line under it, why it ended or
+/// why its screen is empty. `Retry` while an ended share is still listed. Nothing that closes or
+/// removes it: the tab is the desk's, and the phone never writes the desk.
+class _SharedBar extends StatelessWidget {
+  const _SharedBar({
+    required this.state,
+    required this.viewOnly,
+    this.ended,
+    this.onRetry,
+  });
+
+  final _SharedState state;
+  final bool viewOnly;
+
+  /// `Sharing ended` or `Access removed`, once the share ended.
+  final String? ended;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final tty = Tty.of(context);
+    final meta = tty.style(size: TtySize.meta, color: tty.faint);
+    final notice = switch (state) {
+      // The state already says `Sharing ended`: the line repeats nothing.
+      _SharedState.ended when ended != state.label => ended,
+      _SharedState.notRunning =>
+        'The owner’s harness isn’t running right now. '
+            'This view reconnects when it starts again.',
+      _ => null,
+    };
+    return ColoredBox(
+      color: tty.ground,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Tty.origin, 0, Tty.origin, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Semantics(
+                  liveRegion: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ExcludeSemantics(
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: switch (state) {
+                              _SharedState.live => tty.green,
+                              _SharedState.reconnecting => tty.yellow,
+                              _ => tty.faint,
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(state.label, style: meta),
+                    ],
+                  ),
+                ),
+                if (viewOnly) Text('View only', style: meta),
+                if (onRetry case final retry?)
+                  TtyTextButton(
+                    label: 'Retry',
+                    onPressed: retry,
+                    size: TtySize.meta,
+                  ),
+              ],
+            ),
+            if (notice != null)
+              Text(
+                notice,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: meta,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// The line above the mic, centred over it with an opaque ground.
 /// Its fixed yellow dot uses the same asking colour as Find.
 ///
@@ -5390,11 +5742,15 @@ class _StatusLine extends StatelessWidget {
   const _StatusLine({
     super.key,
     required this.text,
+    this.detail,
     this.color,
     this.dot = false,
   });
 
   final String text;
+
+  /// A second line under [text], as the Desktop's control band puts its detail under its title.
+  final String? detail;
   final Color? color;
   final bool dot;
   static const double below = 6;
@@ -5431,15 +5787,28 @@ class _StatusLine extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               Flexible(
-                child: Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: tty.style(
-                    size: TtySize.meta,
-                    color: color ?? tty.text,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: tty.style(
+                        size: TtySize.meta,
+                        color: color ?? tty.text,
+                      ),
+                    ),
+                    if (detail case final detail?)
+                      Text(
+                        detail,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: tty.style(size: TtySize.meta, color: tty.text),
+                      ),
+                  ],
                 ),
               ),
             ],

@@ -3257,7 +3257,12 @@ class AppNotifier extends ChangeNotifier {
         // The owner's computer up or not, as the backend's presence says: no socket says more.
         ..nodeOnline = machine.status == 'running'
         ..terminalCapabilityAvailable = true
-        ..terminalNoTakeoverAvailable = true;
+        ..terminalNoTakeoverAvailable = true
+        // The carrying computer's relay takes a paste and an upload from a write guest as the
+        // owner's own remote panes send them (#5035): the Desktop's guest pane offers all three.
+        ..terminalPasteRawAvailable = true
+        ..terminalImagePasteAvailable = true
+        ..terminalPasteFileAvailable = true;
     }
     _sharedMachines = List.unmodifiable(shared);
     _syncSharedPanes();
@@ -10996,6 +11001,16 @@ class AppNotifier extends ChangeNotifier {
       _armOpen(terminal, pane.machineId, intent);
       await terminal.reopen();
     }
+  }
+
+  /// A person's `Retry` on [pane], whose share ended while its grant is still listed (desktop panel
+  /// `_retry`): from the start. Nothing for a pane that has not ended, or whose grant is gone.
+  Future<void> retrySharedPane(TerminalPane pane) async {
+    if (sharedWindowStatus(pane) != SharedWindowStatus.ended ||
+        _sharedGrant(pane.machineId, pane.agentId) == null) {
+      return;
+    }
+    await _restartSharedPane(pane);
   }
 
   /// [pane] from the start, on a window for its grant as it stands now (desktop panel `_restart`).

@@ -564,6 +564,27 @@ Deliberate differences from Desktop, and only these:
   attention tone in place of what the agent is doing, below only Waiting for
   you, where Desktop puts it in a pane note.
 
+**Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
+offers what the Desktop's shared pane offers its grant, with its words, and
+nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
+the state (`Live`, `Reconnecting`, `Not running`, `Sharing ended`) with its
+dot; `View only` for a grant that may not type; one quiet line under it
+(`Access removed`, or why the screen is empty); `Retry` while an ended share
+is still listed. A read grant has no key bar and its taps take nothing. A
+write grant types, pastes and sends pictures and files only while it
+controls; while another app holds the terminal, the line above it carries the
+Desktop band's title (`<name> took control of this terminal`, or `Another app
+took control of this terminal`) and `Typing is paused. Tap here to take
+control.`, which a typed key turns to `Keys are ignored — tap here to take
+control.` A tap or ⏎ takes; arriving and a scroll never do. Neither grant has
+the mic, Chat UI, answer bands or any row that acts on the owner's harness.
+The owner out of reach reads `Waiting for the owner to reconnect.`; none of
+the account's computers on reads `One of your computers must be on` over the
+terminal, on the offline state's cover.
+
+A tab chip still loading after a cold start (a shared tab waiting on its first
+shares read) is the loading chip: not dimmed, its count kept.
+
 ## Surface families
 
 **Titlebar dropdowns** — the avatar's menu, the bell's inbox and the other

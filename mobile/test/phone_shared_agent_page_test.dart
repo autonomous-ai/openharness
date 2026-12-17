@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -232,6 +231,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// A tap on the prompt: the page anchors the last line at the foot of the screen, so a short
+  /// screen's first row is its prompt.
   Future<void> tapTerminal(WidgetTester tester) async {
     await tester.tapAt(
       tester.getTopLeft(find.byType(TerminalView)) + const Offset(100, 8),
@@ -314,7 +315,7 @@ void main() {
   });
 
   testWidgets('write, watching: the band\'s words; a key is not sent and the '
-      'line says so; a tap takes, a scroll does not', (tester) async {
+      'line says so; a tap takes', (tester) async {
     await openShared(
       tester,
       watching: true,
@@ -338,16 +339,30 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    // A scroll is reading, not a take.
-    final opens = opensOf(conn).length;
-    await tester.drag(find.byType(TerminalView), const Offset(0, 200));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(opensOf(conn), hasLength(opens));
-
     // A tap takes.
+    final opens = opensOf(conn).length;
     await tapTerminal(tester);
     expect(opensOf(conn), hasLength(opens + 1));
     expect(opensOf(conn).last['takeover'], isTrue);
+    await leave(tester);
+  });
+
+  testWidgets('write, watching: a scroll reads back, and takes nothing', (
+    tester,
+  ) async {
+    await openShared(
+      tester,
+      watching: true,
+      // A history to scroll back through.
+      screen: [for (var i = 0; i < 80; i++) 'line $i'].join('\r\n'),
+    );
+    final conn = windows.single;
+    final opens = opensOf(conn).length;
+
+    await tester.drag(find.byType(TerminalView), const Offset(0, 200));
+    await tester.pump(const Duration(seconds: 2));
+
+    expect(opensOf(conn), hasLength(opens));
     await leave(tester);
   });
 
@@ -429,7 +444,7 @@ void main() {
     expect(find.text('Sharing ended'), findsOneWidget);
     expect(find.text('Access removed'), findsOneWidget);
     expect(find.text('Remove'), findsNothing);
-    expect(find.byType(TerminalInputDock), findsNothing);
+    expect(session().acceptsInput, isFalse);
 
     await tester.tap(find.text('Retry'));
     await tester.pump();
