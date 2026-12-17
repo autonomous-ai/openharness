@@ -105,8 +105,11 @@ describe('the screens Claude Code waits on the person at', () => {
   it('sends no sender name, socket or message text of a held message', () => {
     const files = SCREENS.map(([file]) => file).filter(file => file.startsWith('cross-session-held-2.1.351-'))
     expect(files).toHaveLength(3)
+    // The sender's name is `@sender` in the conversation and `sender2` in the dialog: the reading carries neither.
+    const PRIVATE = /sender|uds:|peer claims|cc-socks|Please run the test suite/
     for (const file of files) {
-      expect(JSON.stringify(screen.inspect(own(file)))).not.toMatch(/sender2|uds:|peer claims|cc-socks|Please run the test suite/)
+      expect(stripVTControlCharacters(own(file))).toMatch(/@sender\b[\s\S]*sender2/)
+      expect(JSON.stringify(screen.inspect(own(file)))).not.toMatch(PRIVATE)
     }
   })
 

@@ -124,10 +124,10 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
- * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first, ultraplan's cloud choice
- * (#5648), read by its title alone, and computer use's notice at a short pane, by its first sentence (SHOWN_CHOICES), so
- * each line wins over rows drawn under it. The shared parser reads
- * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first,
+ * ultraplan's cloud choice (#5648), read by its title alone, and computer use's notice at a short pane, by its first
+ * sentence (SHOWN_CHOICES), so each line wins over rows drawn under it. The shared parser reads numbered rows only:
+ * before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
  * The question is the screen's own title, fixed, so a screen taller than its pane still rings, and no line of its body
