@@ -1,5 +1,65 @@
 # Codex fixtures
 
+## Screens that wait (#5623)
+
+The Codex screens Harness reads, this item's and those it read before; not every Codex source (the gate's
+`screen-sources-<version>.json` lists those). The reader is `../screen.ts` with the kit's parsers, and the specs are
+`../waitingDialogs.spec.ts` and `../waitingQuestions.spec.ts`. A **dialog** rings as its kind's fixed line and is
+answered in the terminal. A **permission** or **question** rings with its own rows, answered from the dial. An approval
+reads as a permission by its decline row, so a cut title still reads.
+
+| Screen (`codex-rs/tui/src/`) | Read as | Line | Fixtures | Rings |
+|---|---|---|---|---|
+| Exec approval (`bottom_pane/approval_overlay.rs`) | permission | its rows | `codex-0.178.0-approval-*` | mid-turn |
+| Network approval (same) | permission | its rows | `approval-network-*` | mid-turn |
+| Terminal-input approval (same) | permission | its rows | `approval-terminal-input-*` | mid-turn |
+| apply_patch approval (same) | permission | its rows | `approval-patch-*` | mid-turn |
+| Permissions request (`chatwidget/tool_requests.rs`) | permission | its rows | `permissions-request-*` | mid-turn |
+| MCP tool approval (`bottom_pane/mcp_server_elicitation.rs`) | question | its rows | `mcp-tool-approval-*` | mid-turn |
+| MCP elicitation form (same) | question | its rows | `mcp-elicitation-*` | mid-turn |
+| User verification (`bottom_pane/user_verification.rs`) | question | its rows | `user-verification-*` | mid-turn |
+| request_user_input (`bottom_pane/request_user_input/`) | question | its rows | `request-user-input-*` | mid-turn |
+| Queued question (`bottom_pane/questions.rs`) | queued question | its rows | `async-question-*` | mid-turn |
+| Hooks review (`startup_hooks_review.rs`) | question | its rows | `codex-0163-hooks-review.txt` | launch (gap) |
+| Trust (`onboarding/trust_directory.rs`) | `trust` | `Trust this folder?` | `codex-016[56]-*` | launch (gap) |
+| Capacity, usage limit (a failed turn) | quota stop | its reset | `cable/__fixtures__/quotaStops.ts` | after a turn |
+| Update prompt (`update_prompt.rs`) | `update` | `Update Codex?` | `update-prompt-*` | launch (gap) |
+| Sign-in (`onboarding/auth.rs`) | `sign_in` | `Sign in` | `sign-in-*` | launch (gap) |
+| Model migration (`model_migration.rs`) | `model` | `Switch model?` | `model-migration-0.178.0-*` | launch (gap) |
+| Model migration, required (same) | `model` | `Switch model?` | `model-migration-required-*` | launch (gap) |
+| Rate-limit nudge (`chatwidget/rate_limits.rs`) | `model` | `Switch model?` | `rate-limit-nudge-*` | after a turn |
+| Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
+| Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Restart Codex's server?` | `daemon-mismatch-*` | launch (gap) |
+| Windows sandbox, setup and fallback | `sandbox` | `Set up the sandbox?` | `windows-sandbox-*` | launch (gap) |
+
+- Sign-in is drawn on 0.178.0 with the heading `Choose how you want to use Codex.`; the paid-plan heading is not.
+- No fake reached the network approval: Codex's own proxy denied the host before any prompt. It is from source.
+- User verification needs a plugin service and a signed device; the workspace-owner nudge a real business workspace.
+  Both are from source, as are the two Windows sandbox prompts (`chatwidget/windows_sandbox_prompts.rs`).
+- The workspace-owner nudge (`Yes (y)` / `No (default) (n)`) is a real yes/no wait, so it reads as a permission.
+- Harness launches with `--no-daemon`, so it never draws the daemon mismatch; a person's own `codex` in a pane can.
+
+**Not a wait.**
+
+| Screen (`codex-rs/tui/src/`) | Why |
+|---|---|
+| Setup imports (`external_agent_config_migration/`) | only `/import` opens it, typed by the person |
+| Resume picker (`resume_picker.rs`) | only `codex resume` with no id, or `/resume`: person-started |
+| cwd prompt (`cwd_prompt.rs`) | Harness resumes an agent in its own folder; it shows only if that folder moved |
+| Unarchive prompt (`unarchive_prompt.rs`) | Harness unarchives a thread before it resumes it (`../adoption.ts`) |
+| `resume_permissions.rs` | draws nothing |
+| `app/agents_overview_loading.rs` | `Loading task…` while it loads; no choice |
+| `app/cloud_switch_wait.rs` | a Cloud switch's progress; Cloud only |
+| `app/event_dispatch.rs` | a Cloud skill download's cancel listener; the turn is in flight |
+| `app/reconnect.rs` | `Exit Codex?`, opened by the person's Exit |
+| `chatwidget/reconnect.rs` | `Couldn't reconnect to the app server`: daemon or remote only; Harness has `--no-daemon` |
+| `chatwidget/cloud_plugins.rs` | `/plugins` in Cloud: person-started |
+| `chatwidget/model_popup_state.rs` | `/persistent`'s model picker: person-started |
+| `dot/reactions.rs` | the Dot reaction picker: person-started |
+
+**The launch gap (#5479 Q2).** A screen drawn before the conversation binds is not watched: `harness show` and `ps` say
+`needs you · <line>`, the dial does not ring.
+
 ## A question queued while Codex works (#5520)
 
 Every `async-question-*` file comes from a real Codex on macOS (arm64), or on Windows for the `-windows` ones, in a
