@@ -9859,23 +9859,53 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(t.src.listedPids()).toEqual(new Set([900, 600, 503]))
   })
 
-  it('its client is unknown while its lookup runs, once it failed, and while it names none: then any outside Codex may be it', async () => {
+  // Bound to the lookup: an answer lists the TUIs it found (codexServed), and one that failed or found none waits for no
+  // hook, which an idle session may never send again.
+  it('its client is unknown only while its first lookup runs: then any outside Codex may be it', async () => {
     const t = served()
     expect(t.src.codexClientUnknown()).toBe(false)
     t.src.ingest(t.codex('session-start'))
     expect(t.src.codexClientUnknown()).toBe(true)
     await t.asks[0].fail()
-    expect(t.src.codexClientUnknown()).toBe(true)
+    expect(t.src.codexClientUnknown()).toBe(false)
     t.src.ingest(t.codex('turn-start'))
+    expect(t.src.codexClientUnknown()).toBe(true)
     await t.asks[1].answer([{}])
-    expect(t.src.codexClientUnknown()).toBe(true)
+    expect(t.src.codexClientUnknown()).toBe(false)
     t.src.ingest(t.codex('turn-start'))
+    expect(t.src.codexClientUnknown()).toBe(false)
     await t.asks[2].answer([{ client: CLIENT }])
     expect(t.src.codexClientUnknown()).toBe(false)
     // A Codex no daemon runs is placed by its hints: its caller is its own TUI.
     t.src.ingest(t.codex('session-start', { sessionId: 'other', callerPid: 700 }))
     expect(t.src.codexClientUnknown()).toBe(true)
     await t.asks[3].answer([undefined])
+    expect(t.src.codexClientUnknown()).toBe(false)
+  })
+
+  // The daemon runs on once its client quit, and Codex has no hook at a session's end: what it held is not left unknown.
+  it('a client that exited leaves its client known, and the TUIs still running that may be it stay held', async () => {
+    const t = served()
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    t.gens.set(500, null)
+    await t.src.tick()
+    expect(t.src.codexClientUnknown()).toBe(false)
+    expect(t.src.listedPids()).toEqual(new Set([900]))
+    // Several in one app, one quit: the other may be its client still.
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[1].answer([{ client: { app: 'terminal-app' }, clients: [{ pid: 501, generation: 'g501' }, { pid: 502, generation: 'g502' }] }])
+    t.gens.set(501, null)
+    await t.src.tick()
+    expect(t.src.listedPids()).toEqual(new Set([900, 502]))
+    expect(t.src.codexClientUnknown()).toBe(false)
+    // In tmux, its client detached: the TUI in the pane runs on.
+    t.src.ingest(t.codex('turn-start'))
+    await t.asks[2].answer([{ client: { app: 'terminal-app', tty: '/dev/ttys007', pid: 600 }, nest: 'tmux',
+      pane: { adapter: 'tmux', id: '%3:503' }, clients: [{ pid: 503 }] }])
+    t.gens.set(600, null)
+    await t.src.tick()
+    expect(t.src.listedPids()).toEqual(new Set([900, 503]))
     expect(t.src.codexClientUnknown()).toBe(false)
   })
 })
