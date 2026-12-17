@@ -103,7 +103,10 @@ void main() {
         opened.complete(frame);
       }
     };
-    return (conn, link, opened.future.timeout(const Duration(seconds: 5)));
+    final open = opened.future.timeout(const Duration(seconds: 5));
+    // A test that opens nothing leaves it unanswered.
+    open.ignore();
+    return (conn, link, open);
   }
 
   test(
@@ -175,7 +178,7 @@ void main() {
     appLog = _Log(lines);
     addTearDown(() => appLog = before);
     final heard = StreamController<String>();
-    addTearDown(heard.close);
+    addTearDown(() => unawaited(heard.close()));
     final (conn, link, _) = await sealed(
       onEvent: (event) => heard.add(event['type'] as String),
     );
@@ -232,6 +235,101 @@ void main() {
       await reply.timeout(const Duration(seconds: 5)),
       containsPair('readOnly', true),
     );
+  });
+
+  test(
+    'a window closed in the clear is not heard: only the computer ends one',
+    () async {
+      final heard = StreamController<Map<String, dynamic>>();
+      addTearDown(() => unawaited(heard.close()));
+      final (_, link, _) = await sealed(onEvent: heard.add);
+      final events = StreamIterator(heard.stream);
+      addTearDown(events.cancel);
+
+      // The relay could have written this one.
+      link.send({
+        'type': 'shared_window_closed',
+        'payload': {'code': 'SHARING_ENDED'},
+      });
+      link.send(
+        link.machine!.target('shared_window_closed', {'code': 'OWNER_OFFLINE'}),
+      );
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      expect(events.current['type'], 'shared_window_closed');
+      expect(events.current['payload'], {'code': 'OWNER_OFFLINE'});
+    },
+  );
+
+  test('with no session to seal it, nothing only a computer says of a window is heard', () async {
+    final heard = StreamController<Map<String, dynamic>>();
+    addTearDown(() => unawaited(heard.close()));
+    final server = Completer<MemoryWebSocket>();
+    final conn = WsConn(
+      wsBaseUrl: 'ws://fixture.invalid',
+      connectChannel: (_, {protocols}) {
+        final (client, end) = MemoryWebSocket.pair();
+        client.accept();
+        server.complete(end);
+        return client;
+      },
+      autonomousEnv: 'test',
+      machineId: 'm',
+      accessTokenProvider: (_, _) async => 'token',
+      onAuthFailure: (_) {},
+      onEvent: heard.add,
+      onStatus: (_) {},
+      isolated: true,
+    );
+    addTearDown(conn.close);
+    unawaited(conn.connect());
+    final end = await server.future.timeout(const Duration(seconds: 5));
+    final sent = StreamIterator(
+      end.stream.map((raw) => jsonDecode(raw as String) as Map),
+    );
+    addTearDown(sent.cancel);
+    expect(await sent.moveNext(), isTrue);
+    expect(sent.current['type'], 'machine_select');
+    end.sink.add(
+      jsonEncode({
+        'type': 'connected',
+        'payload': {'machineId': 'm'},
+      }),
+    );
+    await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+
+    final reply = conn.request(
+      'shared_window_open',
+      payload: {'machineId': 'om', 'shareId': 'g1'},
+      timeout: const Duration(milliseconds: 300),
+    );
+    expect(await sent.moveNext(), isTrue);
+    final requestId = (sent.current['payload'] as Map)['requestId'];
+    end.sink.add(
+      jsonEncode({
+        'type': 'shared_window_open_result',
+        'payload': {'requestId': requestId, 'readOnly': false},
+      }),
+    );
+    end.sink.add(
+      jsonEncode({
+        'type': 'shared_window_closed',
+        'payload': {'code': 'SHARING_ENDED'},
+      }),
+    );
+    end.sink.add(
+      jsonEncode({
+        'type': 'node_status',
+        'payload': {'online': true},
+      }),
+    );
+    await expectLater(reply, throwsA(isA<WsRequestTimeout>()));
+    final events = StreamIterator(heard.stream);
+    addTearDown(events.cancel);
+    expect(await events.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(events.current['type'], 'node_status');
   });
 }
 
