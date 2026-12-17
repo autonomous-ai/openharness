@@ -212,6 +212,21 @@ describe("a waiting screen's words outside its live dialog (#5622)", () => {
       const read = screen.inspect(quotedAbove(permission('permission-claude.txt'), lines))
       expect(read).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
     })
+
+  // A permission prompt shows the agent's command under its own rule: a heredoc writing a waiting screen's lines read as
+  // that screen, and the prompt's rows were dropped. 2.1.232 draws the command indented, 2.1.351 between dashed rules.
+  const commandQuoting = (capture: string, command: RegExp, lines: string[]) => {
+    const rows = capture.split('\n')
+    rows.splice(rows.findLastIndex(row => command.test(stripVTControlCharacters(row))) + 1, 0, ...lines.map(line => ` ${line.trim()}`))
+    return rows.join('\n')
+  }
+  it.each(Object.entries({ ...WAIT_LINES, trust: TRUST, mcp_servers: MCP }))(
+    'reads the permission prompt, with its rows, not the %s dialog its command quotes', (_kind, lines) => {
+      for (const capture of [commandQuoting(permission('permission-claude.txt'), /^ {3}curl -s /, lines),
+        commandQuoting(fixture('teammate-permission-2.1.351-100x30.txt'), /^ touch teammate-file\.txt/, lines)]) {
+        expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question', permission: true } })
+      }
+    })
 })
 
 describe('a dialog Claude Code draws in place of its prompt box', () => {
