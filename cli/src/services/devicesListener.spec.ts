@@ -2791,6 +2791,15 @@ describe('notice', () => {
     expect(noticeHandler(() => ({ result: 'limited' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'limited' })
   })
 
+  // #5597: with no dial here, the card is offered to the account's dials elsewhere, and its answer comes once they did.
+  it('answers the hosts that missed a no dial', async () => {
+    const handler = noticeHandler(async () => ({ result: 'no dial', missed: ['Studio', 'Mini'] }))
+    expect(await handler.handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'no dial', missed: ['Studio', 'Mini'] })
+    // One a dial elsewhere took answers its id, as one here does.
+    expect(await noticeHandler(async () => ({ result: 'shown', id: '3f9a1c2e' })).handle(notice({ text: 'Connect the VPN' }), gone))
+      .toStrictEqual({ result: 'shown', id: '3f9a1c2e' })
+  })
+
   it('notice hands on not needed as it came', () => {
     expect(noticeHandler(() => ({ result: 'not needed' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'not needed' })
   })
