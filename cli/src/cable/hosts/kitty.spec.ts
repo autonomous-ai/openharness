@@ -1218,6 +1218,27 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     }
   })
 
+  // A kitty in password mode refuses every command at once (focusedMatch.password): a refused or timed-out read marks
+  // its socket as the focus poll's does, so neither the look's back-off nor the poll asks that kitty again until a new
+  // socket is at its path. No window for the pid is kitty's answer, not a refusal (the spec above).
+  it('a refused or timed-out read marks its socket: nothing asks it again until a new socket is at its path', async () => {
+    for (const failed of [{ code: focusedMatch.password.code, stderr: focusedMatch.password.stderr }, { code: null }]) {
+      const answer: Record<string, Partial<Answer>> = { 'get-text': failed }
+      const { adapter, calls, ids, logs } = recorder({}, answer)
+      expect(await adapter.readScreen(byPid(IN_KITTY.window), SCREEN_BOUNDS), String(failed.code)).toBeNull()
+      expect(await adapter.readScreen(byPid(IN_KITTY.window), SCREEN_BOUNDS), String(failed.code)).toBeNull()
+      expect(await adapter.focusedWindows([OWN]), String(failed.code)).toEqual(new Map())
+      expect(calls, String(failed.code)).toHaveLength(1)
+      expect(logs, String(failed.code)).toEqual(['[device] kitty · read refused'])
+      // A new kitty there, with remote control on.
+      ids.set('/tmp/kitty', '1:2')
+      delete answer['get-text']
+      expect(await adapter.readScreen(byPid(IN_KITTY.window), SCREEN_BOUNDS), String(failed.code))
+        .toBe(cutScreen(byProcess.getText.stdout, SCREEN_BOUNDS))
+      expect(calls, String(failed.code)).toHaveLength(2)
+    }
+  })
+
   it('a tap on a pid pane focuses that window', async () => {
     const { adapter, calls } = recorder()
     const recorded = pane(`${focusWindowPid.args.at(-1)}@unix:/tmp/kitty`)
