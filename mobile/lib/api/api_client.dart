@@ -144,6 +144,9 @@ class ApiClient {
   List<Machine> _sharedMachines = const [];
   Future<List<Machine>>? _sharesReading;
 
+  /// [_sharesAsked] when [_sharesReading] began: a push after it is not covered by its answer.
+  int _sharesReadingAsked = 0;
+
   /// When the last shares read that answered started; null while none has for this account.
   DateTime? _sharesReadAt;
   int _sharesFailures = 0;
@@ -191,13 +194,25 @@ class ApiClient {
   /// The machines of other accounts holding harnesses shared with this one, each with its grants,
   /// in memory only. Read at most once in [sharesReadInterval] unless [sharesChanged]; a failed
   /// read gives the last answer and waits [sharesRetryDelays], or throws while there is none. A
-  /// refused session always throws. Calls while a read is in flight join it.
+  /// refused session always throws. Calls while a read is in flight join it, unless a push came
+  /// since it began: theirs reads again once it ends.
   Future<List<Machine>> harnessShares() {
-    if (_sharesReading case final reading?) return reading;
+    final behind = _sharesReading;
+    if (behind != null && _sharesReadingAsked == _sharesAsked) return behind;
+    final account = _accountRevision;
     late final Future<List<Machine>> reading;
-    reading = _readShares().whenComplete(() {
-      if (identical(_sharesReading, reading)) _sharesReading = null;
-    });
+    reading =
+        (behind == null
+                ? _readShares()
+                // One read at a time, so an older answer never lands after a newer one.
+                : behind.then<void>((_) {}, onError: (Object _) {}).then((_) {
+                    _requireAccount(account);
+                    return _readShares();
+                  }))
+            .whenComplete(() {
+              if (identical(_sharesReading, reading)) _sharesReading = null;
+            });
+    _sharesReadingAsked = _sharesAsked;
     return _sharesReading = reading;
   }
 
