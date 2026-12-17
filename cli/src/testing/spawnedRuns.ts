@@ -69,23 +69,28 @@ export function processTree(table: readonly ProcessRow[], roots: Iterable<number
   return table.filter((row) => tree.has(row.pid))
 }
 
-/** The lines `ps -p` prints of [columns] for each of [pids] still running: never of a process not asked of. */
-function psLines(pids: readonly number[], columns: string): string[] {
-  if (pids.length === 0) return []
+/** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
+ *  the read itself failed: ps could not start, ran out of time or was killed. */
+function psRead(pids: readonly number[], columns: string): { lines: string[]; failed: boolean } {
+  if (pids.length === 0) return { lines: [], failed: false }
   // It exits 1 once none of them runs: what it printed is read whatever its status. C's dates, so every read prints a
   // start alike and Date reads it.
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 })
-  return String(listed.stdout ?? '').split('\n')
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null }
 }
 
+const psLines = (pids: readonly number[], columns: string): string[] => psRead(pids, columns).lines
+
+/** The field after the pid on each of [lines], by pid. */
+const fieldsOf = (lines: readonly string[]): Map<number, string> => new Map(lines.flatMap((line) => {
+  const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
+  return match ? [[Number(match[1]), match[2]!] as const] : []
+}))
+
 /** [field] of each of [pids] still running, by pid, as `ps -p` prints it. */
-function psOf(pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'stat' | 'tpgid'): Map<number, string> {
-  return new Map(psLines(pids, `pid=,${field}=`).flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
-    return match ? [[Number(match[1]), match[2]!] as const] : []
-  }))
-}
+const psOf = (pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'tpgid'): Map<number, string> =>
+  fieldsOf(psLines(pids, `pid=,${field}=`))
 
 /** The command line of each of [pids], processes of the test's own tree. */
 export const commandLines = (pids: readonly number[]): Map<number, string> => psOf(pids, 'command')
@@ -149,20 +154,27 @@ const described = (pids: readonly number[]): string[] => {
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
 
-/** Those of [pids] still running: alive by kill -0 and not a zombie. A zombie has exited, yet answers kill -0 until its
- *  parent reaps it, and in a container with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs
- *  vitest) nobody ever does (#5584). One `ps` a call, for the pids kill -0 keeps. */
+/** Those of [pids] still running: alive by kill -0, then printed by one `ps` read, for the pids kill -0 keeps, with a
+ *  state other than a zombie's. A zombie has exited, yet answers kill -0 until its parent reaps it, and in a container
+ *  with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs vitest) nobody ever does (#5584). A pid
+ *  ps does not print has ended, whatever kill -0 said: it was reaped between the two, and counted as running it failed a
+ *  teardown that had already seen it end (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
 export function running(pids: readonly number[]): number[] {
   const live = pids.filter(alive)
-  const states = psOf(live, 'stat')
-  return live.filter((pid) => !states.get(pid)?.startsWith('Z'))
+  const read = psRead(live, 'pid=,stat=')
+  const states = fieldsOf(read.lines)
+  return live.filter((pid) => {
+    const state = states.get(pid)
+    return state === undefined ? read.failed : !state.startsWith('Z')
+  })
 }
 
 /**
  * Returns once every one of [pids] has ended, and fails naming those still running after PANES_END_MS. kill-server
  * returns before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a
  * removal of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028). A zombie counts as
- * ended: it has exited, so it writes nothing more (#5584).
+ * ended: it has exited, so it writes nothing more (#5584). So does a pid reaped while it is checked: once ended, a pane
+ * never counts as running again on the check after (#5629).
  */
 export async function panesEnded(pids: readonly number[]): Promise<void> {
   const deadline = Date.now() + PANES_END_MS

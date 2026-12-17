@@ -104,22 +104,26 @@ function processTree(table, roots) {
   return table.filter((row) => tree.has(row.pid))
 }
 
-/** The lines `ps -p` prints of [columns] for each of [pids] still running: never of a process not asked of. It exits 1
- *  once none of them runs, and what it printed is read whatever its status; C's dates, so each read prints a start alike. */
-function psLines(pids, columns) {
-  if (!pids.length) return []
+/** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
+ *  the read itself failed: ps could not start, ran out of time or was killed. It exits 1 once none of them runs, and what
+ *  it printed is read whatever its status; C's dates, so each read prints a start alike. */
+function psRead(pids, columns) {
+  if (!pids.length) return { lines: [], failed: false }
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 5_000 })
-  return String(listed.stdout ?? '').split('\n')
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null }
 }
 
+const psLines = (pids, columns) => psRead(pids, columns).lines
+
+/** The field after the pid on each of [lines], by pid. */
+const fieldsOf = (lines) => new Map(lines.flatMap((line) => {
+  const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
+  return match ? [[Number(match[1]), match[2]]] : []
+}))
+
 /** [field] of each of [pids] still running, by pid, as `ps -p` prints it. */
-function psOf(pids, field) {
-  return new Map(psLines(pids, `pid=,${field}=`).flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
-    return match ? [[Number(match[1]), match[2]]] : []
-  }))
-}
+const psOf = (pids, field) => fieldsOf(psLines(pids, `pid=,${field}=`))
 
 /** Each of [pids] still running, its group, account, start and command line, as one read gives it, so every field is of
  *  the same process (src/testing/spawnedRuns.ts identities). */
@@ -444,12 +448,18 @@ function panePids(socket) {
   } catch { return [] }
 }
 
-/** Those of [pids] still running: existing by kill -0 and not a zombie. A zombie has exited, yet exists until its parent
- *  reaps it, and in a container with no init, whose pid 1 is the npx that runs vitest, nobody does (#5584). */
+/** Those of [pids] still running: existing by kill -0, then printed by one `ps` read with a state other than a zombie's
+ *  (src/testing/spawnedRuns.ts running). A zombie has exited, yet exists until its parent reaps it, and in a container with
+ *  no init, whose pid 1 is the npx that runs vitest, nobody does (#5584). A pid ps does not print has ended, whatever
+ *  kill -0 said: it was reaped between the two (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
 function running(pids) {
   const live = pids.filter(exists)
-  const states = psOf(live, 'stat')
-  return live.filter((pid) => !states.get(pid)?.startsWith('Z'))
+  const read = psRead(live, 'pid=,stat=')
+  const states = fieldsOf(read.lines)
+  return live.filter((pid) => {
+    const state = states.get(pid)
+    return state === undefined ? read.failed : !state.startsWith('Z')
+  })
 }
 
 async function panesEnded(panes, root) {
