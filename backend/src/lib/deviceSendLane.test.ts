@@ -216,6 +216,29 @@ it('takes a frame sent before its machine list is read, once it is', async () =>
   expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } }])
 })
 
+it('takes a frame sent before its machine list is read, when the list changes while the first read is under way', async () => {
+  const reads: Array<(rows: unknown[]) => void> = []
+  const slowRead = () => new Promise<unknown[]>((resolve) => { reads.push(resolve) })
+  m.machinesForUser.mockImplementationOnce(slowRead).mockImplementationOnce(slowRead)
+  const device = new Socket()
+  opened.push(device)
+  m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
+  handleDeviceUpgrade(request('&lane=send'), raw() as never, Buffer.alloc(0))
+  await flush()
+  device.frame({ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } })
+  // The list changes: a second read starts before the first returns, so the first one fills nothing.
+  m.listChanged!({ reason: 'renamed' })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(reads).toHaveLength(2)
+  const rows = [{ machineId: 'm1', name: 'm1', authMode: 'remote', remote: true, computerDeviceId: 'cmp-m1' }]
+  reads[0]!(rows)
+  await flush()
+  reads[1]!(rows)
+  await flush()
+  expect(device.sent()).not.toContainEqual({ type: 'error', message: 'NOT_YOUR_MACHINE' })
+  expect(downTo('m1')).toEqual([{ type: 'e2e_hello', machineId: 'm1', payload: { pub: 'k' } }])
+})
+
 it('holds at most 16 machines, letting go of the one it used longest ago', async () => {
   m.auth.mockResolvedValueOnce({ sub: 'u3', email: 'u3@example.com', role: 'user', autonomousEnv: 'prod' })
   const device = await open('&lane=send')
