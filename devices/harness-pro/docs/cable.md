@@ -295,7 +295,7 @@ the locked minute, never because nobody touched it.
   the first that waits, in Notices or set aside by the swipe up or the button, comes up where the clock would, as a
   card taking the screen does: once 2 s have passed since the last touch or press, and taking no touch or press in its
   first 0.7 s. So does a row that comes to wait on the person under the clock: a new one, ringing or not, one a resync
-  sends again included, or one the Pro holds there that the daemon gives a button; a dark glass stays dark for it. A
+  sends again while the clock is still up included, or one the Pro holds there that the daemon gives a button; a dark glass stays dark for it. A
   tap on the clock, or the button pressed on it, shows the first Needs you card that waits, which takes a touch at
   once, else the screen under the clock.
 - From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
