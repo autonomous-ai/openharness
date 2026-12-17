@@ -677,7 +677,8 @@ static bool needs_new_row(const ht_needs_t *list, const need_id_t *held, int hel
 }
 
 // The rows, their lines cleaned as the round's ui_needs_replace cleans them. A ring is an alert (mute, the update and the
-// beep's coalescing as for any other); a page that takes the screen lights a dark glass.
+// beep's coalescing as for any other); a page that takes the screen lights a dark glass. With the clock up, a row held
+// there that comes to wait on the person (a button given: no new row) takes it too, in the clock's place (#5553).
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
@@ -1021,6 +1022,9 @@ bool pro_app_sleep(pro_sleep_t why)
     if (dark) {
         span_end(false);
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
+        // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
+        // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
+        pod_ui_rest_end(&s_pod);
     }
     pro_app_unlock();
     if (dark && s_renderer) xTaskNotifyGive(s_renderer);

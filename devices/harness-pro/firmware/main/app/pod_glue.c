@@ -1291,9 +1291,13 @@ void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
 
 bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }
 
+// With the clock up, a row that waits on the person may take the screen too (ht_needs_due).
 static ht_needs_guard_t needs_guard(const pod_ui_t *u, uint32_t now_ms)
 {
-    return pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    ht_needs_guard_t guard =
+        pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    guard.rest = u->rest;
+    return guard;
 }
 
 // The page under the finger went: the rest of the contact is for nobody, and its lift is no tap.
@@ -1344,6 +1348,7 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     pod_card_res_t r;
     const bool took = pod_card_take(&u->model, &u->nav.card, &guard, now_ms, &r);
     card_apply(u, &r);
+    if (took) pod_ui_rest_end(u);   // the card in the clock's place
     return took;
 }
 

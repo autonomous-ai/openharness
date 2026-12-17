@@ -292,8 +292,10 @@ the locked minute, never because nobody touched it.
   taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
   the rest screen. An activity line, a step or a verb inside a running turn is not.
 - A Needs you that waits shows instead of the clock (Diego, 2026-12-17): a card that is up stays up, and with none up
-  the first that waits, in Notices or set aside by the swipe up or the button, comes up where the clock would. A tap on
-  the clock, or the button pressed on it, shows the first Needs you card that waits, else the screen under the clock.
+  the first that waits, in Notices or set aside by the swipe up or the button, comes up where the clock would. While
+  the clock is up, a row the Pro holds that comes to wait on the person (the daemon gives it a button) replaces it as a
+  card taking the screen does, once 2 s have passed since the last touch; a dark glass stays dark for it. A tap on the
+  clock, or the button pressed on it, shows the first Needs you card that waits, else the screen under the clock.
 - From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
   button or an alert goes dark again after 1 min with no touch, press, alert or card taking the screen (the locked
   minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart

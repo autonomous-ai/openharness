@@ -59,7 +59,7 @@ typedef struct {
     bool sending_went;   // a pick's frame left (ht_needs_pick_sent): only a list after it answers it
 } ht_needs_t;
 // All but `connected` and `rest` is what the screen waits for. voice: Talk is up. rest: the Pro's rest screen (the
-// clock) is up.
+// clock) is up, which any row that waits on the person replaces (ht_needs_due).
 typedef struct { bool connected, updating, voice, finger, rest; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
 // which must stay under 4,608 B.
@@ -86,8 +86,12 @@ bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total,
 // state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under
 // it, never the agent's screen. False: no row has that id, and nothing changes.
 bool ht_needs_drop(ht_needs_t *, const char *id, uint32_t now);
-// The row to open by itself now, or NULL.
+// The row to open by itself now, or NULL: the first ahead, or with the rest screen up (g->rest) the first that is ahead
+// or waits on the person (ht_needs_waiting), in Notices or set aside alike. The one place that says which row may come
+// by itself.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
+// Any row's page. by_itself: nobody asked for it (ht_needs_due's row, or a page that comes back), so it takes no touch
+// for HT_NEEDS_DEAD_MS (ht_needs_dead); else the person's open, which takes one at once.
 bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);
 // The screen closed, in whatever way: without this the row a gone one hands its page to counts as seen.
 void ht_needs_aside(ht_needs_t *);
