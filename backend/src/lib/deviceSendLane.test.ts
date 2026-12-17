@@ -7,7 +7,8 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 // row (so no ceiling), no presence, dials or device day, no app state seeded and no machine restored. It sends only the
 // e2e handshake and sealed notices, each to a machine of its owner, on which it is then a commander that no node counts
 // and that hears only what is addressed to it, and it still hears the machine list with its dial flag. A revoke of its
-// computer ends it. The real hub and registry, so what it is attached to and what it hears are real.
+// computer ends it, and refuses it until that computer pairs again. The real hub and registry, so what it is attached to
+// and what it hears are real.
 const m = vi.hoisted(() => {
   // Before hub.ts is imported: its liveness sweep is a module-level interval.
   vi.useFakeTimers()
@@ -20,7 +21,8 @@ const m = vi.hoisted(() => {
   return {
     auth: vi.fn(async () => ({ sub: 'u1', email: 'u1@example.com', role: 'user', autonomousEnv: 'prod' })),
     upgrade: vi.fn(),
-    resolve: vi.fn(async (): Promise<{ userId: string; deviceId: string }> => ({ userId: 'u1', deviceId: 'dial-1' })),
+    resolve: vi.fn(async (..._args: [string, 'prod' | 'stag', string, string]): Promise<{ userId: string; deviceId: string }> =>
+      ({ userId: 'u1', deviceId: 'dial-1' })),
     machinesForUser: vi.fn(async (userId: string) => machines[userId] ?? []),
     listChanged: null as null | ((msg: { reason?: string }) => void),
     // Each device id's control channel listener, and the device ids a revoke marked.
@@ -30,17 +32,21 @@ const m = vi.hoisted(() => {
 })
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
 vi.mock('./wsServer.js', async original => ({ ...await original<typeof import('./wsServer.js')>(), createWss: () => ({ handleUpgrade: m.upgrade }) }))
-vi.mock('../services/index.js', () => ({
+vi.mock('../services/index.js', async () => ({
   deviceService: {
     resolveOrCreateForComputer: m.resolve, machinesForUser: m.machinesForUser,
     setActiveMachine: vi.fn(async () => {}), recordHello: vi.fn(async () => {}),
   },
-  computerDeviceId: (userId: string, autonomousEnv: string, computerId: string) => `cmp-${userId}-${autonomousEnv}-${computerId}`,
+  // The real one: a device row made again (DeviceService) must name the id the lane is refused by.
+  computerDeviceId: (await vi.importActual<typeof import('../services/DeviceService.js')>('../services/DeviceService.js')).computerDeviceId,
 }))
 vi.mock('./prisma.js', () => ({
   prisma: {
     machine: { findUnique: vi.fn(async () => ({ machineId: 'm1', userId: 'u1', autonomousEnv: 'prod', billingStatus: 'not_required', authMode: 'remote', deletedAt: null })) },
-    deviceBinding: { update: vi.fn(async () => ({})) },
+    deviceBinding: {
+      update: vi.fn(async () => ({})), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+    },
   },
   machineAlive: {},
 }))
@@ -59,6 +65,8 @@ vi.mock('./bus.js', () => ({
     return () => { if (m.control.get(deviceId) === listener) m.control.delete(deviceId) }
   }),
   isDeviceRevoked: vi.fn(async (deviceId: string) => m.revoked.has(deviceId)),
+  clearDeviceRevoked: vi.fn(async (deviceId: string) => { m.revoked.delete(deviceId) }),
+  consumeNewIdQuota: vi.fn(async () => true),
   subscribeDeviceMachineListChanged: vi.fn(async (_userId: string, listener: (msg: { reason?: string }) => void) => { m.listChanged = listener; return () => {} }),
   setDeviceLastMachine: vi.fn(async () => {}), getDeviceLastMachine: vi.fn(async () => 'm1'),
   parkVoiceUpload: vi.fn(async () => {}), resumeVoiceUpload: vi.fn(async () => null), evictVoiceUpload: vi.fn(async () => {}),
@@ -71,12 +79,13 @@ vi.mock('./bus.js', () => ({
 }))
 vi.mock('./dailyTracking.js', async original => ({ ...await original<typeof import('./dailyTracking.js')>(), touchDeviceOnlineDay: vi.fn(async () => {}) }))
 
+import { Prisma } from '@prisma/client'
 import { handleDeviceUpgrade } from './deviceWs.js'
 import { attachHubClient, deliverUpLocal } from './hub.js'
 import * as registry from './registry.js'
 import * as bus from './bus.js'
 import { touchDeviceOnlineDay } from './dailyTracking.js'
-import { deviceService } from '../services/index.js'
+import { computerDeviceId, deviceService } from '../services/index.js'
 import { AppError } from '../errors/index.js'
 import { env } from '../config/env.js'
 import { ensureMachineReady } from './machineLifecycle.js'
@@ -101,9 +110,9 @@ class Socket extends EventEmitter {
 }
 const flush = async () => { for (let i = 0; i < 400; i++) await Promise.resolve() }
 const raw = () => ({ write: vi.fn(), destroy: vi.fn(), destroyed: false, on: vi.fn(), once: vi.fn() })
-// Two computers of one user, and the device id a revoke of each names (the mock's computerDeviceId).
+// Two computers of one user, and the device id a revoke of each names.
 const [A, B] = ['a'.repeat(32), 'b'.repeat(32)]
-const deviceOf = (computer: string, userId = 'u1') => `cmp-${userId}-prod-${computer}`
+const deviceOf = (computer: string) => computerDeviceId('u1', 'prod', computer)
 const request = (query: string, computer = A) =>
   ({ url: `/api/device-ws?computer=${computer}${query}`, headers: { 'sec-websocket-protocol': 'access-token' } }) as never
 // What the CLI's gateway makes of a notice (relayClient.ts wrapOutgoing): its payload, opaque to the backend.
@@ -298,6 +307,32 @@ it('is refused to a computer whose device was revoked, never to another computer
   await open('')
   expect(m.resolve).toHaveBeenCalledWith('u1', 'prod', A, 'computer')
   expect(m.upgrade).toHaveBeenCalledTimes(2)
+})
+
+it('is refused while its computer stands revoked, and opens once that computer pairs again, never another', async () => {
+  const { deviceService: devices } = await vi.importActual<typeof import('../services/DeviceService.js')>('../services/DeviceService.js')
+  m.resolve.mockImplementation(devices.resolveOrCreateForComputer)
+  // The revoke deleted each computer's row: its device socket's next connect makes it again.
+  const noRow = () => new Prisma.PrismaClientKnownRequestError('No row', { code: 'P2025', clientVersion: 'test' })
+  const laneAnswer = async () => {
+    const answer = raw()
+    handleDeviceUpgrade(request('&lane=send'), answer as never, Buffer.alloc(0))
+    await flush()
+    return String(answer.write.mock.calls[0]?.[0])
+  }
+  m.revoked.add(deviceOf(A))
+  m.revoked.add(deviceOf(B))
+  expect(await laneAnswer()).toMatch(/^HTTP\/1\.1 403 /)
+  // Another computer pairs again.
+  vi.mocked(prisma.deviceBinding.update).mockRejectedValueOnce(noRow())
+  await open('', undefined, B)
+  expect(prisma.deviceBinding.create).toHaveBeenCalledOnce()
+  expect(await laneAnswer()).toMatch(/^HTTP\/1\.1 403 /)
+  // This one pairs again.
+  vi.mocked(prisma.deviceBinding.update).mockRejectedValueOnce(noRow())
+  await open('')
+  expect(prisma.deviceBinding.create).toHaveBeenCalledTimes(2)
+  expect((await open('&lane=send')).fullLists()).toHaveLength(1)
 })
 
 it('is closed by a revoke that lands while it subscribes to its computer', async () => {

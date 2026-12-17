@@ -44,6 +44,7 @@ vi.mock('ioredis', () => {
     mget = vi.fn(async (..._keys: string[]): Promise<Array<string | null>> => [])
     set = vi.fn(async (..._args: unknown[]): Promise<string | null> => 'OK')
     exists = vi.fn(async (_key: string): Promise<number> => 0)
+    del = vi.fn(async (..._keys: string[]): Promise<number> => 0)
     pipelines: FakePipeline[] = []
     pipeline() { const p = new FakePipeline(); this.pipelines.push(p); return p }
     multiCalls: Array<{ cmd: string; args: unknown[] }> = []
@@ -73,7 +74,7 @@ const bus = await import('./bus.js')
 type MockFn = ReturnType<typeof vi.fn>
 const pub = state.instances[0] as unknown as {
   publish: MockFn; subscribe: MockFn; opts: unknown
-  eval: MockFn; get: MockFn; mget: MockFn; set: MockFn; exists: MockFn
+  eval: MockFn; get: MockFn; mget: MockFn; set: MockFn; exists: MockFn; del: MockFn
   multiCalls: Array<{ cmd: string; args: unknown[] }>; multiResult: unknown
   pipelines: Array<{ calls: Array<{ cmd: string; args: unknown[] }> }>
 }
@@ -390,13 +391,15 @@ describe('device dials', () => {
 
 // A revoke marks its computer (#5597, security review): a send-only lane has no device row for the revoke to delete.
 describe('revoked computers', () => {
-  beforeEach(() => { pub.set.mockReset(); pub.exists.mockReset() })
+  beforeEach(() => { pub.set.mockReset(); pub.exists.mockReset(); pub.del.mockReset() })
 
   it('reads a computer as not revoked when Redis cannot say, as a lane then carries nothing anyway, and never throws', async () => {
     pub.exists.mockRejectedValue(new Error('ECONNREFUSED'))
     pub.set.mockRejectedValue(new Error('ECONNREFUSED'))
+    pub.del.mockRejectedValue(new Error('ECONNREFUSED'))
     await expect(bus.isDeviceRevoked('a')).resolves.toBe(false)
     await expect(bus.markDeviceRevoked('a')).resolves.toBeUndefined()
+    await expect(bus.clearDeviceRevoked('a')).resolves.toBeUndefined()
   })
 })
 
@@ -406,7 +409,7 @@ const redisUrl = process.env.REDIS_TEST_URL
 describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
   const run = randomUUID()
   const [d1, d2] = [`${run}-d1`, `${run}-d2`]
-  const commands = ['get', 'set', 'mget', 'eval', 'exists'] as const
+  const commands = ['get', 'set', 'mget', 'eval', 'exists', 'del'] as const
   let redis: Redis
   beforeAll(async () => {
     const { Redis: RealRedis } = await vi.importActual<typeof import('ioredis')>('ioredis')
@@ -471,13 +474,16 @@ describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
     expect(await redis.pttl(key)).toBeGreaterThan(44_000)
   })
 
-  it('marks a revoked computer for a day, and reads it', async () => {
+  it('marks a revoked computer for at most a day, reads it, and clears that computer\'s mark alone', async () => {
     await bus.markDeviceRevoked(d1)
+    await bus.markDeviceRevoked(d2)
 
     expect(await bus.isDeviceRevoked(d1)).toBe(true)
-    expect(await bus.isDeviceRevoked(d2)).toBe(false)
     const ttl = await redis.ttl(`device:${d1}:revoked`)
     expect(ttl).toBeGreaterThan(86_390)
     expect(ttl).toBeLessThanOrEqual(86_400)
+    await bus.clearDeviceRevoked(d1)
+    expect(await bus.isDeviceRevoked(d1)).toBe(false)
+    expect(await bus.isDeviceRevoked(d2)).toBe(true)
   })
 })

@@ -11,6 +11,7 @@ const consumeNewIdQuota = vi.hoisted(() => vi.fn())
 const findUnique = vi.hoisted(() => vi.fn())
 const machineFindMany = vi.hoisted(() => vi.fn())
 const publishDeviceStatus = vi.hoisted(() => vi.fn())
+const clearDeviceRevoked = vi.hoisted(() => vi.fn())
 
 vi.mock('../lib/prisma.js', () => ({
   prisma: {
@@ -19,7 +20,7 @@ vi.mock('../lib/prisma.js', () => ({
   },
   machineAlive: {},
 }))
-vi.mock('../lib/bus.js', () => ({ getDevicePresence, consumeNewIdQuota, publishDeviceStatus }))
+vi.mock('../lib/bus.js', () => ({ getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked }))
 
 import { Prisma } from '@prisma/client'
 import { computerDeviceId, deviceService } from './DeviceService.js'
@@ -258,6 +259,16 @@ describe('resolveOrCreateForComputer', () => {
     expect(consumeNewIdQuota).toHaveBeenCalledWith('device', 'u1')
     expect(create).toHaveBeenCalledOnce()
     expect(row.deviceId).toMatch(/^cmp-[0-9a-f]{24}$/)
+  })
+
+  // A revoke deletes the row and marks the computer, which refuses its send-only lane (#5597): pairing again ends that.
+  it('a computer that pairs again is no longer revoked; a reconnect clears nothing', async () => {
+    const row = await resolve()
+    expect(clearDeviceRevoked).toHaveBeenCalledWith(computerDeviceId('u1', 'prod', 'a'.repeat(32)))
+    expect(row.deviceId).toBe(computerDeviceId('u1', 'prod', 'a'.repeat(32)))
+    clearDeviceRevoked.mockClear()
+    await resolve()
+    expect(clearDeviceRevoked).not.toHaveBeenCalled()
   })
 
   it('refuses a new device past the per-account ceiling with 409, before spending quota', async () => {
