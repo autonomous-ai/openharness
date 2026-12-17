@@ -30,6 +30,9 @@ final _listener = Uri.parse('http://devices.invalid/');
 /// ENOENT, and ECONNREFUSED as this system numbers it: nothing listens there.
 final _nothingListens = {2, Platform.isLinux ? 111 : 61};
 
+/// EACCES: a socket this account may not connect to is another account's.
+const _notOurs = 13;
+
 /// Tells this computer's devices that it locked or unlocked (#5553), so a
 /// Harness Pro's glass goes dark at the lock and lights at the unlock: one
 /// `POST /` of `{"type":"lock"}` or `{"type":"unlock"}` to their own listener
@@ -124,9 +127,9 @@ Future<String> _overSocket(String? path, List<int> body, Duration bound) async {
       onTimeout: () => 'failed',
     );
   } on SocketException catch (error) {
-    return _nothingListens.contains(error.osError?.errorCode)
-        ? 'no listener'
-        : 'failed';
+    final code = error.osError?.errorCode;
+    if (_nothingListens.contains(code)) return 'no listener';
+    return code == _notOurs ? 'unproven' : 'failed';
   } finally {
     // Also ends an exchange the bound gave up on.
     client.close(force: true);
@@ -152,7 +155,8 @@ String _outcome(int status) =>
 /// may write to, where no other account can put a socket in its place, and
 /// with no group or other permission itself. dart:io shows no owner, but with
 /// none of those only its owner (or root) may connect to it, and the kernel
-/// checks that at the connect itself, before a byte goes.
+/// checks that at the connect itself, before a byte goes: another account's
+/// is EACCES.
 bool _private(String path) {
   final folder = File(path).parent.path;
   if (FileSystemEntity.typeSync(folder, followLinks: false) !=
