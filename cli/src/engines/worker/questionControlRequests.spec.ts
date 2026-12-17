@@ -84,6 +84,25 @@ describe('private question-control worker', () => {
       expect(questionControlStep({ ...step, row: value })).toBe(false)
   })
 
+  // A row answered on the computer (#5640) never crosses to the worker: no step that names one passes, whatever its kind.
+  it('takes no step that names a row answered on the computer (#5640)', () => {
+    const computer = { ...row, onComputer: true }
+    for (const value of [{ ...step, row: computer }, { kind: 'text', row: computer, text: 'tea' }, { kind: 'multiple', rows: [row, computer] },
+      { kind: 'multiple', rows: [row], freeText: { row: computer, text: 'tea' } }]) expect(questionControlStep(value)).toBe(false)
+  })
+
+  // The worker's control presses nothing for one either, as the core's step could come from an older core (#5640).
+  it.each([['claude', claude], ['codex', codex]] as const)('%s\'s control presses no key for a row answered on the computer', async (_engine, create) => {
+    const keys: string[] = []
+    const host: QuestionControlHost = { key: async (key) => { keys.push(key); return true }, text: async () => true }
+    const computer = { ...row, onComputer: true as const }
+    for (const value of [{ ...step, row: computer }, { kind: 'text', row: computer, text: 'tea' }, { kind: 'multiple', rows: [row, computer] },
+      { kind: 'multiple', rows: [row], freeText: { row: computer, text: 'tea' } }] as QuestionStep[]) {
+      expect(await create(async () => {}).apply(value, host)).toBe(false)
+    }
+    expect(keys).toEqual([])
+  })
+
   it('bounds the step and effect vocabulary, including total payload bytes', () => {
     for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: 1 }, { ...step, row: { ...row, number: 'C-c' } },
       { ...step, row: { ...row, walk: 'up' } }, { kind: 'text', row, text: 'a\u0000b' }, { kind: 'text', row, text: 'x'.repeat(32769) },

@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { composerState } from './composer.js'
 import { createQuestionControl } from './questionControl.js'
 import { paneModal, screen } from './screen.js'
-import type { QuestionRow } from '../facets/screen.js'
-import { QuestionWatcher, rowKeys } from '../../lib/questionController.js'
+import type { QuestionStep } from '../facets/questionControl.js'
+import type { QuestionRow, ShapedQuestion } from '../facets/screen.js'
+import { AskQuestionController, QuestionWatcher, rowKeys } from '../../lib/questionController.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { questionControlStep } from '../worker/questionControlProtocol.js'
 import { screenReading } from '../worker/screenProtocol.js'
@@ -203,8 +204,8 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
 describe('the teammate setup in the lead\'s pane', () => {
   const SETUP = ['100x30', '80x24', '60x20'].map(size => `teammate-setup-2.1.351-${size}.txt`)
   const ROWS: QuestionRow[] = [
-    { number: '0', label: 'Install it2 now', checked: false, walk: 'down' },
-    { number: '1', label: 'Use tmux instead', checked: false, walk: 'down' },
+    { number: '0', label: 'Install it2 now', checked: false, walk: 'down', onComputer: true },
+    { number: '1', label: 'Use tmux instead', checked: false, walk: 'down', onComputer: true },
     { number: '2', label: 'Cancel', checked: false, walk: 'down' },
   ]
 
@@ -226,9 +227,9 @@ describe('the teammate setup in the lead\'s pane', () => {
     expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
   })
 
-  // Each row as the core hands it to the worker: the step passes the protocol, and the worker walks Down from the first
+  // Cancel as the core hands it to the worker: the step passes the protocol, and the worker walks Down from the first
   // row, where the screen opens its cursor, then presses Enter.
-  it.each([[0, []], [1, ['Down']], [2, ['Down', 'Down']]] as const)(
+  it.each([[2, ['Down', 'Down']]] as const)(
     'answers row %i through the protocol by walking Down to it from the first, then Enter', async (index, downs) => {
       const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
       const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[index] : ROWS[index] }
@@ -240,6 +241,14 @@ describe('the teammate setup in the lead\'s pane', () => {
       // The core's own path, taken with no worker control for the session, sends the same keys.
       expect(rowKeys('claude', step.row)).toEqual([...downs, 'Enter'])
     })
+
+  // `Install it2 now` installs software, and `Use tmux instead` sets the teammate mode for later sessions, not this one:
+  // both are answered on the computer, and no path sends a key for them (#5640).
+  it.each([0, 1])('sends no key for row %i, answered on the computer', async (index) => {
+    const view = screen.inspect(own('teammate-setup-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    await refusedEverywhere(view?.kind === 'question' ? view.rows[index] : ROWS[0])
+  })
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`
   // among them, so the screen reads as it did before, held and asked of no one.
@@ -369,7 +378,8 @@ describe('the session goal proposal', () => {
     expect(screenReading(structuredClone(screen.inspect(GOAL)))).toBe(true)
   })
 
-  // Its one row is numbered: the step passes the protocol, and its number selects and submits it.
+  // Its one row is numbered: the step passes the protocol, and its number selects and submits it. It sets this session's
+  // goal alone, a one-session choice, so the dial answers it (#5640).
   it('answers its row through the protocol with the row\'s number', async () => {
     const view = screen.inspect(GOAL).question
     const step = { kind: 'select' as const, row: view?.kind === 'question' ? view.rows[0] : ROW }
@@ -397,6 +407,19 @@ const keysFor = async (row: QuestionRow) => {
   return keys
 }
 
+/** A row answered only on the computer (#5640): the worker's protocol refuses its step, the worker's control presses no
+ *  key for it and says so, and the core's own path has no key for it. */
+const refusedEverywhere = async (row: QuestionRow) => {
+  expect(row.onComputer).toBe(true)
+  const step = { kind: 'select' as const, row }
+  const keys: string[] = []
+  const host = { key: async (key: string) => { keys.push(key); return true }, text: async () => true }
+  expect(questionControlStep(structuredClone(step))).toBe(false)
+  expect(await createQuestionControl(async () => {}).apply(step, host)).toBe(false)
+  expect(keys).toEqual([])
+  expect(rowKeys('claude', row)).toEqual([])
+}
+
 /** What a reading asks, with the fields a question carries. */
 const asking = (capture: string) => {
   const reading = screen.inspect(capture)
@@ -404,8 +427,12 @@ const asking = (capture: string) => {
   return { dialog: reading.dialog, messageHold: reading.messageHold, teamHold: reading.teamHold, question: view?.question,
     partial: view?.partial, permission: view?.permission, body: view?.dialog, typeRow: view?.typeRow, rows: view?.rows }
 }
-const walked = (...labels: string[]): QuestionRow[] =>
-  labels.map((label, index) => ({ number: String(index), label, checked: false, walk: 'down' }))
+/** The walked rows answered only on the computer (#5640): each installs software or changes a lasting setting. Every
+ *  other walked row is a one-session allow or a decline, answered from the dial. */
+const ON_COMPUTER = new Set(['Install it2 now', 'Use tmux instead', 'Looks good — save it', 'Remove them all',
+  'Pick which to remove', 'Yes, set auto mode as my default permission mode', 'Yes, run hooks for cloud sessions'])
+const walked = (...labels: string[]): QuestionRow[] => labels.map((label, index) =>
+  ({ number: String(index), label, checked: false, walk: 'down', ...ON_COMPUTER.has(label) ? { onComputer: true } : {} }))
 const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: null, messageHold: 'question_open',
   teamHold: 'team_waiting_user', question, partial: undefined, permission: undefined, body: undefined, typeRow: null, rows })
 
@@ -455,13 +482,22 @@ describe('auto mode\'s setup review', () => {
   })
 
   it.each([
-    ['auto-mode-setup-review-2.1.351-100x30.txt', 0, []], ['auto-mode-setup-review-2.1.351-100x30.txt', 1, ['Down']],
-    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 0, []], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 1, ['Down']],
-    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 2, ['Down', 'Down']],
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 1, ['Down']], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 2, ['Down', 'Down']],
   ] as const)('answers %s\'s row %i through the protocol by walking Down to it from the first, then Enter', async (name, index, downs) => {
     const view = screen.inspect(own(name)).question
     expect(view?.kind).toBe('question')
     expect(await keysFor(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])).toEqual([...downs, 'Enter'])
+  })
+
+  // `Looks good — save it` and `Remove them all` write the person's settings, and `Pick which to remove` opens a pick of
+  // them: answered on the computer, and no path sends a key for them (#5640).
+  it.each([
+    ['auto-mode-setup-review-2.1.351-100x30.txt', 0], ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 0],
+    ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 1],
+  ] as const)('sends no key for %s\'s row %i, answered on the computer', async (name, index) => {
+    const view = screen.inspect(own(name)).question
+    expect(view?.kind).toBe('question')
+    await refusedEverywhere(view?.kind === 'question' ? view.rows[index] : PROPOSAL_ROWS[0])
   })
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, so the screen reads
@@ -516,11 +552,18 @@ describe('the offer to make auto mode the default', () => {
     expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
   })
 
-  // Yes is Enter on the first row, where the screen opens its cursor; No is Down, then Enter, never a bare Enter.
-  it.each([[0, ['Enter']], [1, ['Down', 'Enter']]] as const)('answers row %i through the protocol with %j', async (index, keys) => {
+  // No is Down, then Enter, never a bare Enter, which answers Yes on the first row, where the screen opens its cursor.
+  it('answers its No row through the protocol with Down, then Enter', async () => {
     const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
     expect(view?.kind).toBe('question')
-    expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
+    expect(await keysFor(view?.kind === 'question' ? view.rows[1] : ROWS[1])).toEqual(['Down', 'Enter'])
+  })
+
+  // Yes writes the person's default permission mode: answered on the computer, and no path sends a key for it (#5640).
+  it('sends no key for its Yes row, answered on the computer', async () => {
+    const view = screen.inspect(own('auto-mode-default-offer-2.1.351-100x30.txt')).question
+    expect(view?.kind).toBe('question')
+    await refusedEverywhere(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
   it('reads no question with the cursor on its No row', () => {
@@ -532,7 +575,8 @@ describe('the offer to make auto mode the default', () => {
   // Drawn at the launch, before any turn: the watch an attach opens reads it and rings it once, its title and rows offered.
   it('rings once from the watch an attach opens', async () => {
     expect(await ringsOnAttach(own('auto-mode-default-offer-2.1.351-100x30.txt')))
-      .toEqual([[expect.objectContaining({ q: TITLE, options: [YES, 'No, keep current mode'], multi: false })]])
+      .toEqual([[expect.objectContaining({ q: TITLE, options: [`${YES} (answer on the computer)`, 'No, keep current mode'],
+        multi: false })]])
   })
 })
 
@@ -641,12 +685,20 @@ describe('the cloud session\'s launch question', () => {
     expect(screenReading(structuredClone(screen.inspect(own(NAME))))).toBe(true)
   })
 
-  it.each([[0, ['Enter']], [1, ['Down', 'Enter']], [2, ['Down', 'Down', 'Enter']]] as const)(
+  it.each([[1, ['Down', 'Enter']], [2, ['Down', 'Down', 'Enter']]] as const)(
     'answers row %i through the protocol with %j', async (index, keys) => {
       const view = screen.inspect(own(NAME)).question
       expect(view?.kind).toBe('question')
       expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
     })
+
+  // Yes runs the person's hooks for every cloud session started here, a lasting setting: answered on the computer, and
+  // no path sends a key for it (#5640).
+  it('sends no key for its Yes row, answered on the computer', async () => {
+    const view = screen.inspect(own(NAME)).question
+    expect(view?.kind).toBe('question')
+    await refusedEverywhere(view?.kind === 'question' ? view.rows[0] : ROWS[0])
+  })
 
   it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads no question with the cursor on %s', (label) => {
     const moved = cursorOn(own(NAME), 'Yes, run hooks for cloud sessions', label)
@@ -657,7 +709,8 @@ describe('the cloud session\'s launch question', () => {
   // Asked at the launch, before the cloud session's first turn: the watch an attach opens rings it once.
   it('rings once from the watch an attach opens', async () => {
     expect(await ringsOnAttach(own(NAME)))
-      .toEqual([[expect.objectContaining({ q: TITLE, options: ROWS.map(row => row.label), multi: false })]])
+      .toEqual([[expect.objectContaining({ q: TITLE, multi: false,
+        options: ['Yes, run hooks for cloud sessions (answer on the computer)', 'No, don\'t run hooks for cloud sessions', 'Not now'] })]])
   })
 })
 
@@ -737,5 +790,46 @@ describe('Claude Code 2.1.351\'s screens mid-session', () => {
     const read = screen.inspect(own('sandbox-network-blocked-notice-2.1.351-100x30.txt'))
     expect({ dialog: read.dialog, messageHold: read.messageHold, question: read.question, idle: read.pane.idle })
       .toEqual({ dialog: null, messageHold: null, question: null, idle: true })
+  })
+})
+
+/**
+ * Every walked screen's rows as a dial offers and answers them (#5640): the watch an attach opens announces each row, a
+ * row answered on the computer with `(answer on the computer)` after its label, and an answer to it, reviewed as the
+ * Pro and the Max send one or plain as the round dial does, keys nothing and says to answer it on the computer. Each
+ * other row, a one-session allow or a decline, is keyed on the same screen.
+ */
+describe('a walked screen\'s rows as a dial answers them', () => {
+  const SCREENS = ['teammate-setup-2.1.351-100x30.txt', 'auto-mode-setup-review-2.1.351-100x30.txt',
+    'auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'auto-mode-default-offer-2.1.351-100x30.txt',
+    'computer-use-approval-2.1.351-from-source.txt', 'cloud-launch-question-2.1.351-from-source.txt']
+  const session = { agentId: 'agent', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+
+  /** [option] of the question [asked] answered on [capture], reviewed or plain: what came back and the rows stepped. */
+  const answer = async (capture: string, asked: ShapedQuestion, option: string, reviewed: boolean) => {
+    const apply = vi.fn(async (_step: QuestionStep) => true), sendKey = vi.fn(async () => true)
+    let reads = 0
+    const controller = new AskQuestionController({ getSession: () => session, capture: async () => capture,
+      readQuestion: async () => reads++ ? null : screen.inspect(capture).question, sendKey, sendText: vi.fn(async () => true),
+      acquireControl: () => vi.fn(), wait: async () => {}, questionControlFor: () => ({ apply }) })
+    const result = await controller.answer({ agentId: 'agent', answers: { [asked.key]: option },
+      ...reviewed ? { expectedQuestions: [asked] } : {} })
+    expect(sendKey).not.toHaveBeenCalled()
+    return { result, stepped: apply.mock.calls.map(([step]) => step.kind === 'select' ? step.row.label : step.kind) }
+  }
+
+  it.each(SCREENS)('offers %s\'s rows answered on the computer as such, keys none of them and keys every other', async (name) => {
+    const capture = own(name)
+    const view = screen.inspect(capture).question
+    if (view?.kind !== 'question') throw new Error(`${name} reads no question`)
+    const [[asked]] = await ringsOnAttach(capture) as ShapedQuestion[][]
+    expect(asked.options).toEqual(view.rows.map(row => ON_COMPUTER.has(row.label) ? `${row.label} (answer on the computer)` : row.label))
+    for (const reviewed of [true, false]) {
+      for (const [index, row] of view.rows.entries()) {
+        expect(await answer(capture, asked, asked.options[index], reviewed), `${row.label}, reviewed: ${reviewed}`).toEqual(ON_COMPUTER.has(row.label)
+          ? { result: { ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' }, stepped: [] }
+          : { result: { ok: true }, stepped: [row.label] })
+      }
+    }
   })
 })

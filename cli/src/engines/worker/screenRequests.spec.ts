@@ -87,6 +87,14 @@ describe('read-only engine screen workers', () => {
     expect(screenReading(asked([walked('0', 'down'), walked('1', 'down')]))).toBe(true)
     for (const rows of [[walked('0')], [walked('0', 'up')], [walked('00', 'down')]]) expect(screenReading(asked(rows))).toBe(false)
   })
+  // A row answered on the computer (#5640) is marked `onComputer: true`, nothing else.
+  it('accepts a row answered on the computer only as marked true (#5640)', () => {
+    const asked = (rows: unknown[]) => ({ ...answer, messageHold: 'question_open',
+      question: { kind: 'question', question: 'Save the setup?', rows, multi: false, typeRow: null } })
+    const marked = (onComputer: unknown) => ({ number: '0', label: 'Save it', checked: false, walk: 'down', onComputer })
+    expect(screenReading(asked([marked(true)]))).toBe(true)
+    for (const value of [false, 'true', 1, null]) expect(screenReading(asked([marked(value)])), String(value)).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)

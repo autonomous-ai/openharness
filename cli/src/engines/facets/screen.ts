@@ -25,6 +25,12 @@ export interface QuestionRow {
    * would send digits into a dialog that numbers nothing and select nothing at all.
    */
   walk?: 'right' | 'down'
+  /**
+   * Set only on a row whose answer installs software or changes a lasting setting (#5640): offered on every client with
+   * "answer on the computer", and never keyed from one. Only a one-session allow or a decline is answered from a dial;
+   * the person answers this row in the agent's terminal.
+   */
+  onComputer?: true
 }
 
 export interface QuestionView {
