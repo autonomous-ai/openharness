@@ -10,7 +10,7 @@
  */
 
 import { harnessTtys as readHarnessTtys, processAlive, processTtys, processView, scanMemo, type ScanMemo } from './externals/support.js'
-import type { ExternalEngine, ExternalProvider, ExternalSession, OwnerClaim, ProcessView } from './externals/types.js'
+import type { ExternalEngine, ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess } from './externals/types.js'
 import { externalReadFailed } from './evidence.js'
 import { errorKind } from '../log.js'
 
@@ -152,7 +152,7 @@ export interface OpenSessionsOptions {
   log?: (line: string) => void
 }
 
-type OpenAnswer = { at: number; owners: Map<string, SessionOwner>; open: Map<string, OpenIn> }
+type OpenAnswer = { at: number; owners: Map<string, SessionOwner>; open: Map<string, OpenIn>; processes: Promise<readonly RunningProcess[]> | null }
 
 /**
  * Which sessions are open in a running process right now, so Cmd-P does not open one a second time
@@ -173,6 +173,14 @@ export class OpenSessions {
     const now = (this.opts.now ?? Date.now)()
     if (!this.answer || now - this.answer.at > (this.opts.maxAgeMs ?? 5_000)) void this.fresh()
     return this.answer?.open ?? new Map()
+  }
+
+  /**
+   * The process list the last answer read, when a provider listed the processes: the same read, never a
+   * second `ps`, so the devices' dialog look takes its candidates from the scan that already ran (#5624).
+   */
+  lastProcesses(): Promise<readonly RunningProcess[]> | null {
+    return this.answer?.processes ?? null
   }
 
   /** An answer at most `maxAgeMs` old. */
@@ -211,18 +219,25 @@ export class OpenSessions {
   private current(): Promise<OpenAnswer> {
     const now = (this.opts.now ?? Date.now)()
     if (this.answer && now - this.answer.at <= (this.opts.maxAgeMs ?? 5_000)) return Promise.resolve(this.answer)
-    this.asking ??= this.read().then((owners) => {
+    this.asking ??= this.read().then(({ owners, processes }) => {
       const open = new Map([...owners].map(([id, owner]): [string, OpenIn] => [
         id, owner.harness ? 'harness' : !owner.tty ? 'app' : owner.fromArgs || owner.unverified ? 'maybe' : 'terminal',
       ]))
-      this.answer = { at: (this.opts.now ?? Date.now)(), owners, open }
+      this.answer = { at: (this.opts.now ?? Date.now)(), owners, open, processes }
       return this.answer
     }).finally(() => { this.asking = null })
     return this.asking
   }
 
-  private async read(): Promise<Map<string, SessionOwner>> {
-    const view = (this.opts.view ?? (() => processView()))()
+  private async read(): Promise<{ owners: Map<string, SessionOwner>; processes: Promise<readonly RunningProcess[]> | null }> {
+    const seen = (this.opts.view ?? (() => processView()))()
+    let processes: Promise<readonly RunningProcess[]> | null = null
+    const view: ProcessView = { ...seen, list: () => (processes ??= seen.list()) }
+    const owners = await this.ownersFrom(view)
+    return { owners, processes }
+  }
+
+  private async ownersFrom(view: ProcessView): Promise<Map<string, SessionOwner>> {
     const claims: Array<OwnerClaim & { engine: ExternalEngine }> = []
     for (const provider of this.opts.providers) {
       if (!provider.owners) continue
