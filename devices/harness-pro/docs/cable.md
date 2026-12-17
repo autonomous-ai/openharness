@@ -298,8 +298,10 @@ the locked minute, never because nobody touched it.
   minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
   the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
   when it has heard the computer lock since it started.
-- With no Desktop running nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose
-  hello has no `glass` keeps its own idle sleep.
+- The Desktop on macOS and Windows tells the devices each lock and unlock (`desktop/lib/devices/devices_lock.dart`),
+  and the state again when a devices process starts listening; on Linux it tells neither. With no Desktop running, or
+  on Linux, nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose hello has no
+  `glass` keeps its own idle sleep.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
 the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`.
