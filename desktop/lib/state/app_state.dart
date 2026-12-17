@@ -20210,16 +20210,15 @@ class AppNotifier extends ChangeNotifier {
   ];
 
   /// The tab's layout as the desk holds it: the chosen presets and the
-  /// arrangements the window keeps (`paneSizes`), tiles as fractions. The
-  /// desk keeps presets for every count a tab holds ([deskMaxPanes]) and
-  /// arrangements of up to [deskMaxArrangedTiles] tiles. It carries at most 16
-  /// arrangements; the newest are the ones a hand just made, so those are
-  /// what travel.
+  /// arrangements the window keeps (`paneSizes`), tiles as fractions. Both
+  /// are for up to [deskMaxArrangedTiles] panes only, which a desk from
+  /// before the cap of [deskMaxPanes] takes too: past that a tab is Main left,
+  /// never written, or List, written for 2 to [deskMaxArrangedTiles], and
+  /// nothing past it is read ([_applyDeskLayout], [PaneArrangement.fromJson]).
+  /// It carries at most 16 arrangements; the newest are the ones a hand just
+  /// made, so those are what travel.
   static DeskLayout _deskLayoutOf(Swarm swarm) {
-    final sizes = [
-      for (final e in swarm.paneSizes.entries)
-        if (e.value.tiles.length <= deskMaxArrangedTiles) e,
-    ];
+    final sizes = swarm.paneSizes.entries.toList();
     return DeskLayout(
       presets: {for (final e in swarm.presets.entries) '${e.key}': e.value.id},
       sizes: {
@@ -20269,20 +20268,20 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The desk's layout for a tab, made this window's: presets the shape
-  /// supports, arrangements whose tile count matches their key. Replaces
-  /// what the desk holds of it — a layout is one thing, not a merge of two.
+  /// supports for up to [deskMaxArrangedTiles] panes (past that nothing is
+  /// stored, [_deskLayoutOf]), arrangements whose tile count matches their
+  /// key. Replaces what the window holds of it — a layout is one thing, not a
+  /// merge of two.
   static void _applyDeskLayout(Swarm swarm, DeskLayout? layout) {
     swarm.presets.clear();
-    swarm.paneSizes.removeWhere(
-      (_, arrangement) => arrangement.tiles.length <= deskMaxArrangedTiles,
-    );
+    swarm.paneSizes.clear();
     if (layout == null) return;
     for (final e in layout.presets.entries) {
       final count = int.tryParse(e.key);
       final preset = PanePreset.byId(e.value);
       if (count != null &&
           count >= 2 &&
-          count <= deskMaxPanes &&
+          count <= deskMaxArrangedTiles &&
           preset != null &&
           preset.supportsCount(count)) {
         swarm.presets[count] = preset;
@@ -21146,9 +21145,11 @@ class AppNotifier extends ChangeNotifier {
           for (final e in presets.entries) {
             final count = int.tryParse(e.key.toString());
             final preset = PanePreset.byId(e.value?.toString());
+            // An older build kept shapes for counts past 20; nothing past
+            // [deskMaxArrangedTiles] is stored now ([_deskLayoutOf]).
             if (count != null &&
                 count >= 2 &&
-                count <= deskMaxPanes &&
+                count <= deskMaxArrangedTiles &&
                 preset != null &&
                 preset.supportsCount(count)) {
               swarm.presets[count] = preset;
