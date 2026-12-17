@@ -173,13 +173,17 @@ export function createQuestions({
     onClear: waitOver,
     // A pane read from its launch rang under its agent id, and its conversation bound (#5650): what is held of its
     // question is the session's now, so it reads open there and closes once, under the id it rang with. No frame goes:
-    // every client keys it by its agent id and request id, which stay.
+    // every client keys it by its agent id and request id, which stay. The recaps hear it move, so the session's first
+    // turn is not told done while it still waits (lib/agentNotifications.ts).
     onRekey: (from, to) => {
+      const asked = openQuestions.get(from)
       for (const held of [openQuestions, askedRemotely, pending] as Map<string, unknown>[]) {
         const value = held.get(from)
         held.delete(from)
         if (value !== undefined) held.set(to, value)
       }
+      const requestId = (asked?.payload as { requestId?: string } | undefined)?.requestId
+      if (requestId) { heard?.('answered', from, requestId); heard?.('asked', to, requestId) }
     },
   })
   // Answered somewhere else — the app, or the pane by hand. Every client drawing it is told to stop
