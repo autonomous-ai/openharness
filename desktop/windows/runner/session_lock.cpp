@@ -79,6 +79,14 @@ HarnessSessionLock::~HarnessSessionLock() {
 void HarnessSessionLock::Register() {
   registered_ = ::WTSRegisterSessionNotification(
                     window_, NOTIFY_FOR_THIS_SESSION) != FALSE;
+  // Dart asked `state` at start and heard `not_heard`: it would hear nothing
+  // until the next lock or unlock, so it is told the state now, as a change.
+  if (registered_ && retries_ > 0) {
+    const std::optional<bool> locked = SessionLocked();
+    if (locked) {
+      channel_->InvokeMethod(*locked ? "locked" : "unlocked", nullptr);
+    }
+  }
   if (registered_ || retries_ == kRegisterRetries) {
     if (timer_ != 0) {
       ::KillTimer(window_, timer_);
