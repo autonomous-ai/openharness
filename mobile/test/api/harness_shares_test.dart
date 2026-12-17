@@ -102,7 +102,6 @@ void main() {
         ),
       ],
     );
-    expect(m.shares.first.expiresAt, DateTime.utc(2027, 1, 15));
     expect(m.shares.first.ownerPublicKey, '${'A' * 43}=');
   });
 
@@ -141,7 +140,6 @@ void main() {
           {..._grant('g0', 'w')}..remove('id'),
           {..._grant('g1', 'x'), 'id': 7},
           {..._grant('g3', 'v')}..remove('agentId'),
-          {..._grant('g4', 'u'), 'expiresAt': 'soon'},
           {..._grant('g5', 't'), 'name': null},
           'not a grant',
           good,

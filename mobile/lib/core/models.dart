@@ -73,14 +73,12 @@ class SharedHarness {
     required this.agentId,
     required this.name,
     this.engine,
-    required this.expiresAt,
     this.ownerPublicKey,
     this.permission = 'read',
   });
 
   final String id, agentId, name;
   final String? engine;
-  final DateTime expiresAt;
   final String? ownerPublicKey;
 
   /// `'write'` when the owner let this account control the harness, else `'read'` (#5035).
@@ -93,21 +91,13 @@ class SharedHarness {
   static SharedHarness? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final id = raw['id'], agentId = raw['agentId'], name = raw['name'];
-    final expires = raw['expiresAt'];
-    final expiresAt = expires is String ? DateTime.tryParse(expires) : null;
-    if (id is! String ||
-        agentId is! String ||
-        name is! String ||
-        expiresAt == null) {
-      return null;
-    }
+    if (id is! String || agentId is! String || name is! String) return null;
     final engine = raw['engine'], ownerPublicKey = raw['ownerPublicKey'];
     return SharedHarness(
       id: id,
       agentId: agentId,
       name: plainSharedText(name),
       engine: engine is String ? plainSharedText(engine) : null,
-      expiresAt: expiresAt,
       ownerPublicKey: ownerPublicKey is String ? ownerPublicKey : null,
       // Anything but an explicit write is read: an older backend names none.
       permission: raw['permission'] == 'write' ? 'write' : 'read',

@@ -18,7 +18,6 @@ void main() {
         id: id,
         agentId: 'x',
         name: 'Launch',
-        expiresAt: DateTime.utc(2027),
         permission: permission,
       );
 
