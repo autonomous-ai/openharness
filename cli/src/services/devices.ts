@@ -143,7 +143,8 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalProviders } from '../lib/sessionSearch/externals/index.js'
-import { fileStamp, listProcesses, processAlive } from '../lib/sessionSearch/externals/support.js'
+import { fileStamp, listProcesses, processAlive, processView } from '../lib/sessionSearch/externals/support.js'
+import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
 import { storePackageFolder, storePackageLook } from '../lib/windows/storePackage.js'
 import { createTally, createTierDecider, type Tier, type TierDecision, type TierInput } from '../lib/notifyTier.js'
@@ -401,15 +402,18 @@ function orcaHomesCache(now: () => number, log: (line: string) => void): OrcaHom
 }
 
 /** What the open scan reads this computer's sessions with: ⌘P's readers (services/externalSessions.ts) in the daemon's own
- *  homes and Orca's account homes, and one `OpenSessions`, whose last look's process list the dialog look takes its
- *  candidates from, so it runs no `ps` of its own (#5624). */
+ *  homes and Orca's account homes, and one `OpenSessions`. */
 interface OpenScan {
   places: ReturnType<typeof observedPlaces>
   providers: ReturnType<typeof externalProviders>
   open: OpenSessions
 }
 
-function openScan(orcaHomes: Pick<OrcaHomesCache, 'get'>, log: (line: string) => void): OpenScan {
+/** The scan, which tells [listed] each process list one of its looks reads: the dialog look takes its candidates from it,
+ *  so it runs no `ps` listing of its own (#5624). */
+function openScan(
+  orcaHomes: Pick<OrcaHomesCache, 'get'>, log: (line: string) => void, listed: (list: Promise<readonly RunningProcess[]>) => void,
+): OpenScan {
   // Worked out at each read: a home the person moved is adopted while the daemon runs, and Orca's follow its last read.
   const places = observedPlaces({
     claudeRoots: () => claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR),
@@ -417,7 +421,20 @@ function openScan(orcaHomes: Pick<OrcaHomesCache, 'get'>, log: (line: string) =>
     orca: () => orcaHomes.get(),
   })
   const providers = externalProviders(undefined, places)
-  return { places, providers, open: new OpenSessions({ providers, log }) }
+  // Each look's own view, as OpenSessions makes one (its readers and list are its defaults'), whose one list it reads
+  // (support.ts processView) is told.
+  const view = (): ProcessView => {
+    const seen = processView(undefined, processAlive, listProcesses)
+    return {
+      ...seen,
+      list: () => {
+        const list = seen.list()
+        listed(list)
+        return list
+      },
+    }
+  }
+  return { places, providers, open: new OpenSessions({ providers, log, view }) }
 }
 
 /** This computer's agents outside a pane, read with the open scan's readers, and how the dial's voice and tap reach
@@ -1153,7 +1170,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const orca = new Set(orcaCodexHomes().map(({ home }) => home))
     return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
   }
-  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log) : null
+  /** The process list the open scan's last look read while a dial is attached, which the dialog look takes: kept no
+   *  longer than the dial, for it holds every process's command line (#5624). */
+  let scanList: Promise<readonly RunningProcess[]> | null = null
+  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => { if (dialOn) scanList = list }) : null
   const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
@@ -1966,8 +1986,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  attached, behind the observed agents' switch, where the scan learns terminals (macOS and Linux). Its row rings as a
    *  Harness pane's dialog does, and a tap on it opens the pane through the look (`kept`, #5545's route). */
   const dialogs: DialogLook | null = scan && observed && herdr && scanLearnsApps(apps.platform) ? new DialogLook({
-    // The open scan's own list: the look runs no `ps` of its own.
-    processes: deps.dialogs?.processes ?? (() => scan.open.lastProcesses()),
+    // The open scan's own list: the look runs no `ps` listing of its own.
+    processes: deps.dialogs?.processes ?? (() => scanList),
     // Harness's own agents too, whose engines the core knows: tmux would say each pane is Harness's only after a read of
     // its terminal and a listing.
     listed: () => {
@@ -4085,6 +4105,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // going does not reach here: the fleet tells `watching` for the first and the last alone.
     if (!on) part.call('dial', showWaits)
     // The last dial going closes every dialog row, and a look under way rings nothing more (#5624): the stop detaches too.
+    // The scan's process list goes with it.
+    if (!on) scanList = null
     if (!on && dialogs) part.call('dialogs', () => dialogs.clear())
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.

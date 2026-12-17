@@ -27,7 +27,7 @@ export type DialogHostId = 'tmux' | 'wezterm' | 'kitty'
 export interface HerdrCandidate { agentId: string; engine: 'claude' | 'codex'; pane: string; working: boolean }
 
 export interface DialogLookDeps {
-  /** The process list the open scan's last look read (OpenSessions.lastProcesses): with none, no look. */
+  /** The process list the open scan's last look read while a dial is attached (devices.ts openScan): with none, no look. */
   processes(): Promise<readonly RunningProcess[]> | null
   /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>

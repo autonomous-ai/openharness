@@ -334,8 +334,6 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
-    /** No process list: a spec that has the dialog look read gives its own (DevicesDeps.dialogs). */
-    lastProcesses() { return null }
   },
   SessionRows: class {
     constructor(options: Record<string, unknown>) { readers.external = options }

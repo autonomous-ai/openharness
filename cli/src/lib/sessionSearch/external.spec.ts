@@ -241,46 +241,4 @@ describe('OpenSessions', () => {
     expect(await sessions.working('error')).toBeNull()
     expect(await sessions.working('closed')).toBe(false)
   })
-
-  const row = (pid: number) => ({ pid, ppid: 1, executable: 'claude', args: 'claude' })
-  const listing = (rows: ReturnType<typeof row>[]) => {
-    let reads = 0
-    const view: ProcessView = { ...quiet, list: async () => { reads++; return rows } }
-    return { view, reads: () => reads }
-  }
-  const lister: ExternalProvider = { engine: 'pi', scan: async () => [], owners: async (view) => {
-    await view.list()
-    await view.list()
-    return []
-  } }
-
-  it("lastProcesses gives the rows the last answer's view listed, with no second read", async () => {
-    const rows = [row(4), row(5)]
-    const { view, reads } = listing(rows)
-    const { sessions } = open([lister], { view: () => view })
-    await sessions.fresh()
-    expect(await sessions.lastProcesses()).toBe(rows)
-    expect(sessions.lastProcesses()).toBe(sessions.lastProcesses())
-    expect(reads()).toBe(1)
-  })
-
-  it('none before the first answer, and none when no provider listed the processes', async () => {
-    const { sessions } = open([{ engine: 'grok', scan: async () => [], owners: async () => [] }])
-    expect(sessions.lastProcesses()).toBeNull()
-    await sessions.fresh()
-    expect(sessions.lastProcesses()).toBeNull()
-  })
-
-  it("a newer answer's list replaces the older", async () => {
-    const first = listing([row(4)])
-    const second = listing([row(6)])
-    let view = first.view
-    const { sessions, tick } = open([lister], { view: () => view })
-    await sessions.fresh()
-    view = second.view
-    tick(10_000)
-    await sessions.fresh()
-    expect((await sessions.lastProcesses())?.map((process) => process.pid)).toEqual([6])
-    expect([first.reads(), second.reads()]).toEqual([1, 1])
-  })
 })
