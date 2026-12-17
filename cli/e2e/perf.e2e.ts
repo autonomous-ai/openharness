@@ -165,7 +165,8 @@ class PerfWindow {
 
 describe.runIf(process.env.PERF === '1')('core CPU and memory under a working desk', () => {
   it('reports empty, populated-idle and turning windows without losing an agent or stream', async () => {
-    const agents = knob('PERF_AGENTS', 25, 4, 100)
+    // Up to the desk's cap of panes a tab (backend DESK_MAX_PANES).
+    const agents = knob('PERF_AGENTS', 25, 4, 128)
     const active = knob('PERF_ACTIVE', 4, 2, agents)
     const seconds = knob('PERF_SECONDS', 60, 10, 600)
     const warmup = knob('PERF_WARMUP_SECONDS', 20, 0, 120)

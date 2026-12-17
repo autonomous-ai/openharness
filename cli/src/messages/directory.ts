@@ -191,7 +191,7 @@ export class MessageDirectory {
       this.failed = !next
       if (next) {
         // The size that warns first (the spec's Design, 4): the backend's answer against the desk's caps of 24 tabs of
-        // 64 panes, before the shared tabs are merged in. Counts alone.
+        // 128 panes, before the shared tabs are merged in. Counts alone.
         console.log(`[agent-messages] directory · ${next.tabs.reduce((n, t) => n + t.panes.length, 0)} panes · ${next.tabs.length} tabs`)
         this.read = next
         this.readAt = this.now()
