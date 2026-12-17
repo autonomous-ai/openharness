@@ -4404,7 +4404,8 @@ static void rest_not_over_an_update_or_talk(void) {
 // A tap on the clock with a Needs you card waiting shows that card, never the screen under the clock (Diego, 2026-12-16,
 // #5553): the first waiting row, as the band's tap would open it. The tap is the clock's: its lift does nothing on the
 // card. A row that waits on nobody is no card waiting. The rest itself shows a card that waits in the clock's place
-// (rest_shows_the_waiting_card): here the rows come under the clock.
+// (rest_shows_the_waiting_card), and so does the take (rest_gives_way_to_a_row_that_comes_to_wait): here the rows come
+// under the clock, and no take runs.
 static void rest_tap_shows_the_waiting_card(void) {
     needs_fresh();
     pod_ui_rest_begin(&U, 50);
@@ -4435,12 +4436,51 @@ static void rest_tap_shows_the_waiting_card(void) {
     t_(false, 360, 360, 2050);
 }
 
+// A row held under the clock that comes to wait on the person (the daemon gives it a button: no new row) replaces the
+// clock as a row that takes the screen does (Diego, 2026-12-17, #5553): pod_ui_needs_take opens it by itself, its first
+// 0.7 s with no touch, at its frame or, held back, at the quiet's end, the wake's edge. A row that still waits on nobody
+// leaves the clock up.
+static void rest_gives_way_to_a_row_that_comes_to_wait(void) {
+    needs_fresh();
+    act(POD_A_INBOX, 0);   // Notices: its own beat, so the quiet's end is the edge
+    ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_resting(&U) && !pod_ui_needs_take(&U, 1000) && pod_ui_resting(&U));
+    told.act = HT_NEED_VOICE;
+    feed(1, &told, 5000);
+    CHECK(pod_ui_needs_take(&U, 5000) && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c6"));
+    render(5000);
+    const pod_hit_t *reply = find(POD_A_NEED_REPLY);
+    CHECK(reply && !rest_drawn(5000));
+    const int rx = reply->x + reply->w / 2, ry = reply->y + reply->h / 2;
+    CHECK(t_(true, rx, ry, 5699).fx == POD_FX_NONE && t_(false, rx, ry, 5750).fx == POD_FX_NONE);   // came by itself
+    CHECK(pod_ui_card_up(&U) && !pod_ui_replying(&U));
+    CHECK(!pod_ui_card_aside(&U, 5699) && pod_ui_card_aside(&U, 5700) && !pod_ui_card_up(&U));
+    // Held back by a touch under 2 s old: the clock stays, and the card comes at the quiet's end.
+    needs_fresh();
+    act(POD_A_INBOX, 0);
+    told.act = 0;
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    U.touched = true;
+    U.last_touch_ms = 8500;
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);
+    told.act = HT_NEED_VOICE;
+    feed(1, &told, 10000);
+    CHECK(!pod_ui_needs_take(&U, 10000) && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    CHECK(pod_ui_wake_ms(&U, 10000) == 500);
+    CHECK(!pod_ui_needs_take(&U, 10499) && pod_ui_resting(&U));
+    CHECK(pod_ui_needs_take(&U, 10500) && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c6"));
+}
+
 int main(void) {
     rest_begins_and_ends();
     rest_shows_the_waiting_card();
     rest_keeps_the_card_up();
     rest_not_over_an_update_or_talk();
     rest_tap_shows_the_waiting_card();
+    rest_gives_way_to_a_row_that_comes_to_wait();
     xmas_by_the_wall();
     xmas_not_muse();
     xmas_thought_clears_the_hat();

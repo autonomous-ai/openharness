@@ -58,8 +58,9 @@ typedef struct {
     bool by_itself;
     bool sending_went;   // a pick's frame left (ht_needs_pick_sent): only a list after it answers it
 } ht_needs_t;
-// All but `connected` is what the screen waits for. voice: Talk is up.
-typedef struct { bool connected, updating, voice, finger; uint32_t last_touch; } ht_needs_guard_t;
+// All but `connected` and `rest` is what the screen waits for. voice: Talk is up. rest: the Pro's rest screen (the
+// clock) is up.
+typedef struct { bool connected, updating, voice, finger, rest; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
 // which must stay under 4,608 B.
 typedef struct {

@@ -3231,8 +3231,8 @@ static void card_stays_over_the_clock(void) {
 // The button pressed on the clock is the tap on it (#5553, test_ph_glue's rest_tap_shows_the_waiting_card): a Needs you
 // card that waits shows, never hidden behind the clock, and the press does nothing more (the card stays up, its hold
 // keeps the glass lit). None waiting: the screen under the clock. The rest itself shows a card that waits in the clock's
-// place (rest_due_shows_the_waiting_card); one comes to wait under the clock when a row held there, waiting on nobody,
-// is given a button: no new row, so no change.
+// place (rest_due_shows_the_waiting_card), and so does a row held there that comes to wait on the person
+// (row_that_comes_to_wait_replaces_the_clock): one waits under the clock only while a touch under 2 s old holds it back.
 static void rest_on(void) {
     changed_now();
     now += POD_REST_AFTER_MS;
@@ -3244,6 +3244,8 @@ static void button_on_the_clock_shows_the_waiting_card(void) {
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);   // in Notices: it never took the screen
     pro_app_needs(&c1, 1, 1);
     rest_on();
+    U.touched = true;
+    U.last_touch_ms = now;
     c1.act = HT_NEED_VOICE;
     pro_app_needs(&c1, 1, 1);
     CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
@@ -3386,6 +3388,60 @@ static void rest_due_with_nothing_waiting_shows_the_clock(void) {
     rest_on();
     pro_app_field_measures(&m);
     CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U) && m.rests == 1);
+}
+
+// Diego's rule (2026-12-17, #5553): a row held under the clock that comes to wait on the person (the daemon gives it a
+// button: no new row, so no change by itself) replaces the clock as a row that takes the screen does: at its frame or,
+// held back by a touch under 2 s old, at the tick that clears it; by itself (its first 0.7 s take no press), with no
+// beep. The clock up when the computer locked: the dark glass stays dark, and the unlock lights it onto the card.
+static void row_that_comes_to_wait_replaces_the_clock(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);   // waits on nobody: the clock shows over it
+    pro_app_needs(&c1, 1, 1);
+    rest_on();
+    (void)pro_app_test_take_dirty();
+    c1.act = HT_NEED_VOICE;
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
+    CHECK(!pro_app_asleep() && BEEPS == 0 && pro_app_test_take_dirty());
+    const uint32_t came = now;
+    now = came + HT_NEEDS_DEAD_MS - 1;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U));
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
+    // A touch, then the computer locked and unlocked onto the clock within 2 s: held back, the clock stays until the tick
+    // that clears the quiet.
+    needs_setup();
+    c1.act = 0;
+    pro_app_needs(&c1, 1, 1);
+    change_touch();
+    const uint32_t touched = now;
+    pro_app_host_sleep();
+    pro_app_host_wake();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pro_app_asleep());
+    c1.act = HT_NEED_VOICE;
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    now = touched + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    now = touched + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1") && !pro_app_asleep());
+    // Dark with the clock: nothing lights it but the unlock.
+    needs_setup();
+    c1.act = 0;
+    pro_app_needs(&c1, 1, 1);
+    rest_on();
+    pro_app_host_sleep();
+    c1.act = HT_NEED_VOICE;
+    pro_app_needs(&c1, 1, 1);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && !pod_ui_card_up(&U) && BEEPS == 0);
+    pro_app_host_wake();
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
 }
 
 // Lit while the computer stays locked (#5553): a touch, the button or an alert lights the dark glass, and with no touch
@@ -4423,6 +4479,7 @@ int main(int argc, char **argv) {
         {"swipe_aside_then_rest_shows_the_card", swipe_aside_then_rest_shows_the_card},
         {"unlock_lights_onto_the_waiting_card", unlock_lights_onto_the_waiting_card},
         {"rest_due_with_nothing_waiting_shows_the_clock", rest_due_with_nothing_waiting_shows_the_clock},
+        {"row_that_comes_to_wait_replaces_the_clock", row_that_comes_to_wait_replaces_the_clock},
         {"locked_glass_goes_dark_again", locked_glass_goes_dark_again}, {"new_session_forgets_the_lock", new_session_forgets_the_lock},
         {"alert_on_a_lit_glass_restarts_the_locked_minute", alert_on_a_lit_glass_restarts_the_locked_minute},
         {"lock_waits_for_the_recording", lock_waits_for_the_recording},
