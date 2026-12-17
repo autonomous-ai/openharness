@@ -6,6 +6,7 @@
 // Every read is bounded in count and time, and each process backs off while it shows none
 // (docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md). The screen is the person's: it never leaves
 // readKind, in a log line, an error, a record, a row or a count.
+import { basename } from 'node:path'
 import type { PersonDialog } from '../../engines/facets/screen.js'
 import { screenFor } from '../../engines/screens.js'
 import { commandOf } from '../../lib/processTable.js'
@@ -63,7 +64,9 @@ export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
 const MINUTE_MS = 60_000
 /** Reads in a row with no dialog that close a row: a screen caught mid-redraw closes none. */
 const MISSES_CLOSE = 2
-/** The terminal's maker and up to three of its parents: kitty's listening socket may be a parent's (DialogFound). */
+/** The terminal's maker and up to three of its parents that run its program: kitty's listening socket may be a parent
+ *  kitty's, as a kitty helper may make the terminal (DialogFound), and is never another program's (a `systemd --user`,
+ *  an IPC socket, ssh-agent or a tmux server listening on a socket of this account), which kitty's adapter would ask. */
 const MAKERS = 4
 const HOSTS: readonly DialogHostId[] = ['tmux', 'wezterm', 'kitty']
 
@@ -327,10 +330,9 @@ export class DialogLook implements HostSource {
       // The maker is one of the process's parents in the same table, so the window below it is in the chain.
       const chain = parentChain(r.pid, table)
       const at = chain.findIndex((p) => p.pid === made.maker)
-      r.terminal = {
-        host: made.host as DialogHostId,
-        found: { pid: r.pid, tty: made.tty, window: chain[at - 1].pid, makers: chain.slice(at, at + MAKERS).map((p) => p.pid) },
-      }
+      const program = basename(chain[at].executable)
+      const makers = chain.slice(at, at + MAKERS).filter((p) => basename(p.executable) === program).map((p) => p.pid)
+      r.terminal = { host: made.host as DialogHostId, found: { pid: r.pid, tty: made.tty, window: chain[at - 1].pid, makers } }
     }
   }
 
