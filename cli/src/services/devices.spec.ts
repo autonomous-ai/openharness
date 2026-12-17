@@ -17497,8 +17497,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(logs).toContain('[devices] dialogs failed · Error')
       })
 
-      // dialogLook.ts ends a look at a host's throw: the devices take it as that host's failure alone, and drop its error,
-      // which may hold the screen's words.
+      // The look takes a host's throw as that host's failure alone (dialogLook.ts), and drops its error, which may hold the
+      // screen's words.
       it('a host that throws costs the other hosts nothing: what it lists or reads is not read, and a tap it throws on did not open', async () => {
         const { add, asked, reads } = fakeReads()
         const fail = async (): Promise<never> => { throw new Error(SCREEN_WORDS) }

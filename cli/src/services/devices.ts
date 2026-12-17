@@ -480,25 +480,6 @@ function observedSource(
   })
 }
 
-/** A host's reads for the dialog look (#5624), each failure that host's alone: dialogLook.ts ends a look at a host's
- *  throw, and one host's must cost the others nothing. Its error is dropped unread, as it may hold the screen's words. */
-function settledHost(host: DialogHost): DialogHost {
-  return {
-    panes: (found) => settled(() => host.panes(found), new Map(found.map(({ pid }) => [pid, 'not read']))),
-    read: (pane) => settled(() => host.read(pane), null),
-    focus: (pane) => settled(() => host.focus(pane), false),
-  }
-}
-
-/** [run]'s answer, or [failed] when it threw or rejected. */
-async function settled<T>(run: () => Promise<T>, failed: T): Promise<T> {
-  try {
-    return await run()
-  } catch {
-    return failed
-  }
-}
-
 export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps): ServiceRequests {
   const log = deps.log ?? ((line: string) => console.log(line))
   const monotonic = deps.now ?? (() => performance.now())
@@ -1980,8 +1961,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       focus: (pane) => noted.focus(pane),
     }
   }
-  const dialogHosts = deps.dialogs?.hosts ?? { tmux: adapterHost(tmux), wezterm: adapterHost(wezterm), kitty: adapterHost(kitty) }
-  const herdrScreen = deps.dialogs?.herdrRead ?? ((pane: string) => herdrAdapter.readScreen!({ adapter: herdrAdapter.id, id: pane }, SCREEN_BOUNDS))
   /** A Claude Code or Codex at a startup dialog in the person's own tmux, WezTerm, kitty or herdr, which no hook told of
    *  (#5624, docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md): read after each open scan while a dial is
    *  attached, behind the observed agents' switch, where the scan learns terminals (macOS and Linux). Its row rings as a
@@ -1994,9 +1973,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     herdr: (): HerdrCandidate[] => registry.entries().flatMap(({ agent, source }) =>
       source === herdr && agent.sessionId === undefined && (agent.engine === 'claude' || agent.engine === 'codex')
         ? [{ agentId: agent.id, engine: agent.engine, pane: herdr.paneAt(agent.id)!, working: agent.state === 'working' }] : []),
-    herdrRead: (pane) => settled(() => herdrScreen(pane), null),
+    // Each host's failure is that host's alone: the look takes a rejection as a read that failed (dialogLook.ts).
+    herdrRead: deps.dialogs?.herdrRead ?? ((pane) => herdrAdapter.readScreen!({ adapter: herdrAdapter.id, id: pane }, SCREEN_BOUNDS)),
     tty: deps.dialogs?.tty ?? readTtyName,
-    hosts: { tmux: settledHost(dialogHosts.tmux), wezterm: settledHost(dialogHosts.wezterm), kitty: settledHost(dialogHosts.kitty) },
+    hosts: deps.dialogs?.hosts ?? { tmux: adapterHost(tmux), wezterm: adapterHost(wezterm), kitty: adapterHost(kitty) },
     ring: (agentId, requestId, line, kind) => log(`[dialogs] ${kind} · ${dialogRang(agentId, requestId, line, kind).said}`),
     clear: (agentId, requestId) => {
       needs.paneClosed(agentId, requestId)

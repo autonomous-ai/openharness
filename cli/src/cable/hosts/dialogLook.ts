@@ -171,12 +171,16 @@ export class DialogLook implements HostSource {
     return { status: true, voice: false, focus: true, answer: false }
   }
 
-  /** A tap on its row: its pane brought forward by its host. Nothing is typed. */
+  /** A tap on its row: its pane brought forward by its host. Nothing is typed. A focus that rejects did not open it. */
   async focus(agent: HostAgent, latest: () => boolean): Promise<boolean | 'superseded'> {
     const r = this.records.get(agent.id)
     if (r?.of !== 'process' || !r.row || !r.pane) return false
     if (!latest()) return 'superseded'
-    return (await this.deps.hosts[r.terminal!.host].focus(r.pane)) === true
+    try {
+      return (await this.deps.hosts[r.terminal!.host].focus(r.pane)) === true
+    } catch {
+      return false
+    }
   }
 
   /** After each wait a record is used only while it is still held: a recheck or a clear() meanwhile dropped it, and a
@@ -292,7 +296,8 @@ export class DialogLook implements HostSource {
   }
 
   /** One listing a host for its due processes, in LOOK_MS: the pane each one is in. A miss is logged once a process
-   *  and cause and takes a step of its back-off; Harness's own pane is never read. */
+   *  and cause and takes a step of its back-off; Harness's own pane is never read. A listing that rejects is that host's
+   *  alone: each of its processes is not read, and its error is dropped unread. */
   private async listPanes(due: readonly DialogRecord[], look: Look): Promise<ReadonlyMap<ProcessRecord, Pane>> {
     const byHost = new Map<DialogHostId, ProcessRecord[]>()
     for (const r of due) {
@@ -304,7 +309,12 @@ export class DialogLook implements HostSource {
       const held = list.filter((r) => this.holds(r))
       if (!held.length) continue
       if (!this.inTime(look)) break
-      const listed = await this.deps.hosts[host].panes(held.map((r) => r.terminal!.found))
+      let listed: ReadonlyMap<number, Pane | DialogMiss>
+      try {
+        listed = await this.deps.hosts[host].panes(held.map((r) => r.terminal!.found))
+      } catch {
+        listed = new Map(held.map((r) => [r.pid, 'not read']))
+      }
       for (const r of held) {
         if (!this.holds(r)) continue
         const pane = listed.get(r.pid) ?? 'no pane'
@@ -329,12 +339,13 @@ export class DialogLook implements HostSource {
     return pane && (() => this.deps.hosts[r.terminal!.host].read(pane))
   }
 
-  /** The dialog a screen shows: null for none, undefined for a read that failed. The screen goes no further: an engine
-   *  reader that throws may carry its words in the error, so a throw is a failed read and the error is dropped. */
+  /** The dialog a screen shows: null for none, undefined for a read that failed. The screen goes no further: a host's
+   *  read or an engine reader that throws may carry its words in the error, so a throw is a failed read and the error is
+   *  dropped. */
   private async readKind(engine: Engine, read: () => Promise<string | null>): Promise<PersonDialog | null | undefined> {
-    const screen = await read()
-    if (screen === null) return undefined
     try {
+      const screen = await read()
+      if (screen === null) return undefined
       return this.deps.inspect ? this.deps.inspect(engine, screen) : screenFor(engine).inspect(screen).dialog
     } catch {
       return undefined
