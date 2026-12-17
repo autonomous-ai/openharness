@@ -65,6 +65,45 @@ void main() {
     });
   });
 
+  /// An isolated connection through its E2EE handshake, the socket it rode in on, and the next
+  /// `shared_window_open` it sends, as sent.
+  Future<(WsConn, RelayLink, Future<Map<String, dynamic>>)> sealed() async {
+    final phone = await E2eeIdentity.generate();
+    final machineIdentity = await E2eeIdentity.generate();
+    final relay = await FakeRelay.start(machineIdentity);
+    addTearDown(relay.stop);
+    final conn = WsConn(
+      wsBaseUrl: relay.url,
+      connectChannel: relay.connect,
+      autonomousEnv: 'test',
+      machineId: machineId,
+      accessTokenProvider: (_, _) async => 'token',
+      onAuthFailure: (_) {},
+      onEvent: (_) {},
+      onStatus: (_) {},
+      relayCodecs: (machineId) async => E2eeRelayCodec(
+        await RelaySessionCrypto.start(
+          machineId: machineId,
+          identity: phone,
+          peerPub: machineIdentity.pub,
+        ),
+      ),
+      isolated: true,
+    );
+    addTearDown(conn.close);
+    final session = relay.nextSession();
+    unawaited(conn.connect());
+    final link = await session.timeout(const Duration(seconds: 5));
+    await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+    final opened = Completer<Map<String, dynamic>>();
+    relay.onFrame = (link, frame) {
+      if (frame['type'] == 'shared_window_open' && !opened.isCompleted) {
+        opened.complete(frame);
+      }
+    };
+    return (conn, link, opened.future.timeout(const Duration(seconds: 5)));
+  }
+
   test(
     'the share a window opens leaves sealed, and no log line names it',
     () async {
@@ -75,45 +114,12 @@ void main() {
       appLog = _Log(lines);
       addTearDown(() => appLog = before);
 
-      final phone = await E2eeIdentity.generate();
-      final machineIdentity = await E2eeIdentity.generate();
-      final relay = await FakeRelay.start(machineIdentity);
-      addTearDown(relay.stop);
-      final conn = WsConn(
-        wsBaseUrl: relay.url,
-        connectChannel: relay.connect,
-        autonomousEnv: 'test',
-        machineId: machineId,
-        accessTokenProvider: (_, _) async => 'token',
-        onAuthFailure: (_) {},
-        onEvent: (_) {},
-        onStatus: (_) {},
-        relayCodecs: (machineId) async => E2eeRelayCodec(
-          await RelaySessionCrypto.start(
-            machineId: machineId,
-            identity: phone,
-            peerPub: machineIdentity.pub,
-          ),
-        ),
-        isolated: true,
-      );
-      addTearDown(conn.close);
-      final session = relay.nextSession();
-      unawaited(conn.connect());
-      final link = await session.timeout(const Duration(seconds: 5));
-      await conn.waitUntilReady(timeout: const Duration(seconds: 5));
-
-      final opened = Completer<Map<String, dynamic>>();
-      relay.onFrame = (link, frame) {
-        if (frame['type'] == 'shared_window_open' && !opened.isCompleted) {
-          opened.complete(frame);
-        }
-      };
+      final (conn, link, opened) = await sealed();
       final reply = conn.request(
         'shared_window_open',
         payload: {'machineId': owner, 'shareId': shareId},
       );
-      final frame = await opened.future.timeout(const Duration(seconds: 5));
+      final frame = await opened;
       // The relay can read neither which share nor whose machine.
       expect(isWrapped(frame['payload']), isTrue);
       expect(jsonEncode(frame), isNot(contains(shareId)));
@@ -137,6 +143,53 @@ void main() {
       );
     },
   );
+
+  test(
+    'a computer that cannot open it says so in the clear, and is heard',
+    () async {
+      final (conn, link, opened) = await sealed();
+      final reply = conn.request(
+        'shared_window_open',
+        payload: {'machineId': 'om', 'shareId': 'g1'},
+      );
+      final asked = link.machine!.openDown(await opened)!;
+      // A daemon from before share windows answers what it does not know in the clear.
+      link.send({
+        'type': 'shared_window_open_result',
+        'payload': {'requestId': asked['requestId'], 'error': 'UNSUPPORTED'},
+      });
+      await expectLater(
+        reply,
+        throwsA(
+          isA<WsRequestFailure>().having((e) => e.code, 'code', 'UNSUPPORTED'),
+        ),
+      );
+    },
+  );
+
+  test('an answer in the clear that would open it is no answer', () async {
+    final (conn, link, opened) = await sealed();
+    final reply = conn.request(
+      'shared_window_open',
+      payload: {'machineId': 'om', 'shareId': 'g1'},
+    );
+    final asked = link.machine!.openDown(await opened)!;
+    // Only the computer opens a share: the relay could have written this one.
+    link.send({
+      'type': 'shared_window_open_result',
+      'payload': {'requestId': asked['requestId'], 'readOnly': false},
+    });
+    link.send(
+      link.machine!.target('shared_window_open_result', {
+        'requestId': asked['requestId'],
+        'readOnly': true,
+      }),
+    );
+    expect(
+      await reply.timeout(const Duration(seconds: 5)),
+      containsPair('readOnly', true),
+    );
+  });
 }
 
 class _Log implements AppLog {
