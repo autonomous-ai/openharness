@@ -135,7 +135,8 @@ At 2.1.351 `/ultraplan` is held back by a server-side gate, so no capture shows 
 number, labels and order are unknown, and the fixture draws three `<row>`. It is read by its title over its footer
 alone (#5648), the title at the top of the screen: no row, cursor or count is read, and the dial is offered one fixed
 row, `Choose`, answered on the computer. So it rings, and nothing is sent from the dial. A pane too short for its title
-reads nothing, and the title lower in another screen is that screen's body.
+reads nothing, and the title lower in another screen is that screen's body. Its fixture is from source; once the
+server gate opens, a real capture replaces it and fixes the rows.
 
 **Remote Control send choice.** Drawn in the session's pane when `/send-to-project` finds Remote Control off. `Turn on
 Remote Control and send` turns Remote Control on, a lasting setting, and sends the session to a Claude Project: answered
