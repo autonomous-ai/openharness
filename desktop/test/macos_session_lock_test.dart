@@ -32,4 +32,15 @@ void main() {
       expect(source, contains(part), reason: part);
     }
   });
+
+  test('the lock is heard while another app is in front', () {
+    // AppKit holds a distributed notification for an app that is not active
+    // until it is, the default for an observer: at a lock Harness is mostly
+    // hidden or behind another app, and Dart would hear the lock at the next
+    // activation, after the unlock.
+    final source = File('macos/Runner/SessionLock.swift').readAsStringSync();
+    expect(source, contains('suspensionBehavior: .deliverImmediately'));
+    expect(source, isNot(contains('addObserver(forName:')));
+    expect(source, contains('removeObserver('));
+  });
 }
