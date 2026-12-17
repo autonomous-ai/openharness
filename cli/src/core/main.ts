@@ -1104,8 +1104,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // Models (services/models.ts), started below: what an agent's frame says of its grid, from memory.
   gridAnnotationRef = (grid) => (ports.models ?? MODELS_OFF).annotation(grid)
   // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a resume, a
-  // start's restore, every scan.
-  const agentHere = (s: RegisteredSession): void => agentLife.running(s)
+  // start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
+  const agentHere = (s: RegisteredSession): void => { agentLife.running(s); questionWatcher.readLaunch(s) }
   // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit.
   const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId) }
 

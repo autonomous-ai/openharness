@@ -60,7 +60,9 @@ bind with no turn open, and new readers. The readers are #5622's, #5640's (PR #5
     (`core/agents/bind.ts:318`), which attaches (`:433`) and so opens the attach window (`attach.ts:714`).
   - Claude Code sends SessionStart only after its launch screens. Codex runs SessionStart lazily, in its first turn
     (codex-rs `hook_runtime.rs`; `e2e/harness/fakeEngine.mjs:99-102`), so a Codex pane stays unbound until its first
-    prompt.
+    prompt, unless the scan's discovery binds it first: the fake Codex, even with `lazySessionStart`, is bound by
+    discovery (`[discovery] bound codex session … via tmux`) about 2 s after its session starts. Its launch screens are
+    drawn before that, so they are read unbound.
 - **`harness show` and `ps`** read the pane when asked: `captureTerminal(…, 80)` plus `readScreen`, and
   `reading.dialog` when the activity is `needs_input` (`core/agents/close.ts:91-97`, `lib/closeAgentService.ts:75`,
   `agentClient/commands.ts:517-528`, `:796`).
@@ -172,8 +174,9 @@ screen is about 12 KB.
 
 1. **Counts** (unit, fake timers): the reads per launch for each row of the table, asserted exactly.
 2. **Per-read cost and idle CPU** (`e2e/perf.e2e.ts` with `corePerf.cjs`, `HARNESS_E2E_PERF_READERS=1`, Mac Studio):
-   - **Unbound window:** 10 fake Codex panes with `lazySessionStart`, left without a prompt. Core and `engine-codex`
-     CPU-ms, event-loop delay p99 and read count (from the log line) over the first 15 s, then over 3 min.
+   - **Unbound window:** 10 fake Codex panes held unbound with no screen (`startDelayMs` past the 3 min, as discovery
+     binds a drawn fake Codex in about 2 s), a window attached. Core and `engine-codex` CPU-ms, event-loop delay p99
+     over the first 15 s, then to 3 min; the read count from the log line at the bind.
    - **Bound idle:** 10 bound idle panes over 5 min. Expected: no change.
 3. The PR gives each pane: reads in the first hour and after, CPU-ms per read (median of the 70), and CPU-ms per
    unbound pane-hour (12 × per read), beside main's. The target is the daemon at rest at ≤1% of one core.
@@ -200,9 +203,11 @@ screen is about 12 KB.
 5. **Compatibility.**
    - Nothing new goes on the wire: the same `commander_question`/`_close` with `dialog`, which every client takes since
      #5479.
-   - Before the bind, the frame's `dbSessionId` is the agent id. The dial (`cable/cableHost.ts:2206`) and the desktop
-     (`app_state.dart:22500`) key by `agentId`. The builder lists every reader of `dbSessionId` on these frames, from a
-     search.
+   - Before the bind, the frame's `dbSessionId` is the agent id, as a cloud agent's question already is
+     (`core/agents/cloud.ts`). Every reader of these frames keys by `agentId` first: the dial and the devices
+     (`cable/cableHost.ts` `toDialQuestion`, which needs `agentId`), the desktop and the phone (`app_state.dart`
+     `_eventAgentId`: `agentId`, and `dbSessionId` only when it is missing). The relay seals with `dbSessionId` in the
+     AAD (`lib/e2ee/core.ts`), the same value it is opened with.
 6. **Migration and rollback.** None. A rolled-back core reads no unbound pane, as today.
 7. **Audience.**
    - The capture never leaves the tick that reads it. Clients get only the kind, and the copy each client writes for it.
@@ -256,7 +261,8 @@ The component change, outside the core: `cable/hosts/dialogLook.ts` imports `BAC
 
 Red first, at the layer where the behaviour lives:
 
-- **`lib/questionController.spec.ts`** (fake timers, fake capture and reader):
+- **`lib/questionController.launch.spec.ts`** (new, fake timers, fake capture, the engines' own readers on their
+  fixtures: Claude Code's trust screen, Codex's update screen):
   1. An unbound row at a dialog, with no turn and no attach, calls `onDialog` once. Red on main: zero reads.
   2. With no dialog: 7 reads, then reads at +1/+3/+7/+15/+31 min, 12 in all, none past 60 min. No interval runs
      between reads.
@@ -277,8 +283,9 @@ Red first, at the layer where the behaviour lives:
   - Fake Claude with `trustPrompt`: before any SessionStart, the window gets `commander_question` with `dialog: 'trust'`
     and no screen words. The fake dial rings once. Answering in the pane binds it. The row closes. There is no second
     ring, and no launch read after the bind (log line `ended · bound`).
-  - Fake Codex with `updateAvailable` and `lazySessionStart`: the update rings before the bind. Answered, the launch
-    read goes on unbound and logs no ring.
+  - Fake Codex with `updateAvailable`: the update rings before the bind. Skipped in the pane, its session starts and
+    binds (discovery), and the dialog closes once under its id; a turn after rings nothing. (With `lazySessionStart` the
+    fake binds by discovery too, so "goes on unbound" cannot be shown with it.)
   - Real engines, on Mac Studio in throwaway homes against a local backend:
     - Claude Code 2.1.351 at its trust screen in a Harness pane rings and clears.
     - Codex 0.178.0's update and model screens ring, where #5649's rig reaches them.
