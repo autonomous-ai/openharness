@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWhisper, whisperFallback } from './whisper.js'
+import {
+  createWhisper, WHISPER_DEADLINE_MS, WHISPER_DEADLINE_MS_PER_SECOND, WHISPER_ENDPOINT, WHISPER_MODEL, whisperFallback,
+} from './whisper.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -57,6 +59,14 @@ function readWav(base64: string): { rate: number; channels: number; bits: number
   return { format: file.readUInt16LE(20), channels: file.readUInt16LE(22), rate, bits: file.readUInt16LE(34), pcm: file.subarray(44) }
 }
 
+describe('the production client', () => {
+  it('asks OpenRouter for whisper-large-v3, 5 s plus 250 ms a second of the clip', () => {
+    expect(WHISPER_ENDPOINT).toBe('https://openrouter.ai/api/v1/audio/transcriptions')
+    expect(WHISPER_MODEL).toBe('openai/whisper-large-v3')
+    expect([WHISPER_DEADLINE_MS, WHISPER_DEADLINE_MS_PER_SECOND]).toEqual([5_000, 250])
+  })
+})
+
 describe('whisperFallback', () => {
   it('is on with a key, for every language, and off with none or whitespace alone', () => {
     expect(whisperFallback()).toBe(true)
@@ -98,8 +108,9 @@ describe('the Whisper client', () => {
 
   it('cuts a longer clip at the quietest 20 ms frame in the last 5 s of its first 30 s', async () => {
     const clip = wavFile({ seconds: 40 })
-    // One silent frame at 27 s: the only quiet one in [25 s, 30 s]. One before 25 s is outside the window.
-    pcmOf(clip).fill(0, 27 * 32_000, 27 * 32_000 + 640)
+    // A quiet frame at 27 s, its samples all 1: the quietest in [25 s, 30 s]. A silent one at 20 s is quieter, but
+    // before the window, so it is not a cut.
+    for (let i = 27 * 16_000; i < 27 * 16_000 + 320; i++) pcmOf(clip).writeInt16LE(1, i * 2)
     pcmOf(clip).fill(0, 20 * 32_000, 20 * 32_000 + 640)
     await whisper()(clip, 'en')
     expect(calls).toHaveLength(2)
