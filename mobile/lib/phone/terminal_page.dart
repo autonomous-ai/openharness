@@ -1975,8 +1975,17 @@ class _TerminalPageState extends State<TerminalPage>
   // attaching only while it controls, taken by a tap or ⏎ and never by arriving or a scroll. Nothing
   // that acts on the owner's harness, no mic, no chat, no answer bands.
 
-  /// Whether this page shows another account's agent.
-  bool get _shared => widget.notifier.isSharedMachine(widget.machineId);
+  /// Whether this page shows another account's agent. Its pane too, not the shares alone: the last
+  /// grant on the owner's machine taken back takes the machine out of the shares, and the page
+  /// still says `Sharing ended` rather than turning into an own agent's.
+  bool get _shared {
+    final notifier = widget.notifier;
+    if (notifier.isSharedMachine(widget.machineId)) return true;
+    final pane = notifier.paneOfAgent(widget.machineId, widget.agentId);
+    return pane != null &&
+        (pane.session?.guest == true ||
+            notifier.sharedWindowStatus(pane) != null);
+  }
 
   /// The grant this account holds the agent under, while the shares still list it.
   SharedHarness? _sharedGrantOf(MachineState? machine) {
