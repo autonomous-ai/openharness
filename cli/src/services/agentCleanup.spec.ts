@@ -563,8 +563,8 @@ describe('closing what a starter on another computer started (#5693)', () => {
   it(`forgets the oldest of the stops it handled past ${HANDLED_MAX}`, async () => {
     expect(HANDLED_MAX).toBe(1_088)
     const t = setup([])
-    // Written whole, 64 at a time, as the file holds them: the first stop is the oldest handled.
-    const starters = Array.from({ length: HANDLED_MAX + 1 }, (_, i) => stopOf(`s${i}`, STOP + i))
+    // Written whole, 64 at a time, as the file holds them, each heard now: the first stop is the oldest handled.
+    const starters = Array.from({ length: HANDLED_MAX + 1 }, (_, i) => ({ ...stopOf(`s${i}`, STOP + i), heardAt: NOW }))
     for (let i = 0; i < starters.length; i += 64) {
       writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: starters.slice(i, i + 64) }))
       t.fire()

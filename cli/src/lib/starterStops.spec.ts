@@ -32,6 +32,8 @@ afterEach(() => {
 })
 
 const stop = (agentId: string, at: number, machineId = 'machine-a'): StarterStop => ({ machineId, agentId, at })
+/** [each] as the file keeps it, heard at [heardAt] by this computer's clock. */
+const heard = (each: StarterStop, heardAt: number) => ({ ...each, heardAt })
 const body = (dir: string): unknown => JSON.parse(readFileSync(starterStopsPath(dir), 'utf8'))
 const renamedOnto = (dir: string): Array<[from: string, to: string]> => disk.renames.filter(([, to]) => to === starterStopsPath(dir))
 
@@ -47,21 +49,21 @@ describe('the starters file', () => {
     expect(readStarterStops(dir, 10)).toHaveLength(2)
   })
 
-  it('drops a stop after 24 hours, and the oldest past 64', () => {
+  it('drops a stop 24 hours after it was heard, and the first heard past 64', () => {
     const now = 2 * STARTER_STOP_KEPT_MS
     const many = fresh()
-    for (let i = 1; i <= STARTER_STOPS_MAX + 1; i++) addStarterStop(many, stop(`s${i}`, now - 1_000 + i), now)
+    for (let i = 1; i <= STARTER_STOPS_MAX + 1; i++) addStarterStop(many, stop(`s${i}`, now - 1_000 + i), now - 1_000 + i)
     const kept = readStarterStops(many, now)!
     expect(kept).toHaveLength(STARTER_STOPS_MAX)
     expect(new Set(kept.map((s) => s.agentId))).toEqual(new Set(Array.from({ length: STARTER_STOPS_MAX }, (_, i) => `s${i + 2}`)))
 
     const dir = fresh()
     writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: [
-      stop('old', now - STARTER_STOP_KEPT_MS), stop('young', now - STARTER_STOP_KEPT_MS + 1),
+      heard(stop('old', 5), now - STARTER_STOP_KEPT_MS), heard(stop('young', 5), now - STARTER_STOP_KEPT_MS + 1),
     ] }))
-    expect(readStarterStops(dir, now)).toEqual([stop('young', now - STARTER_STOP_KEPT_MS + 1)])
-    addStarterStop(dir, stop('new', now), now)
-    expect(body(dir)).toEqual({ version: 1, starters: [stop('young', now - STARTER_STOP_KEPT_MS + 1), stop('new', now)] })
+    expect(readStarterStops(dir, now)).toEqual([stop('young', 5)])
+    addStarterStop(dir, stop('new', 6), now)
+    expect(body(dir)).toEqual({ version: 1, starters: [heard(stop('young', 5), now - STARTER_STOP_KEPT_MS + 1), heard(stop('new', 6), now)] })
   })
 
   // A stop's time is the other computer's clock, compared only with that computer's lines (services/agentCleanup.ts).
@@ -83,7 +85,7 @@ describe('the starters file', () => {
   it('writes the file whole and owner-only', () => {
     const dir = fresh()
     addStarterStop(dir, stop('lead', 5), 10)
-    expect(body(dir)).toEqual({ version: 1, starters: [stop('lead', 5)] })
+    expect(body(dir)).toEqual({ version: 1, starters: [heard(stop('lead', 5), 10)] })
     if (process.platform !== 'win32') expect(statSync(starterStopsPath(dir)).mode & 0o777).toBe(0o600)
     const renames = renamedOnto(dir)
     expect(renames).toHaveLength(1)
@@ -106,11 +108,14 @@ describe('the starters file', () => {
 
     const dir = fresh()
     writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: [
-      stop('../x', 5), stop('x'.repeat(129), 5), { ...good, at: '5' }, stop('lead', NaN), stop('lead', -1), { ...good, name: 'a name' },
+      ...[stop('../x', 5), stop('x'.repeat(129), 5), { ...good, at: '5' }, stop('lead', NaN), stop('lead', -1)].map((each) => ({ ...each, heardAt: 10 })),
+      // Not known when it was heard.
+      stop('unheard', 5), { ...stop('late', 5), heardAt: '10' }, { ...stop('never', 5), heardAt: 0 },
+      { ...good, name: 'a name', heardAt: 10 },
     ] }))
     expect(readStarterStops(dir, 10)).toEqual([good])
     addStarterStop(dir, stop('other', 6), 10)
-    expect(body(dir)).toEqual({ version: 1, starters: [good, stop('other', 6)] })
+    expect(body(dir)).toEqual({ version: 1, starters: [heard(good, 10), heard(stop('other', 6), 10)] })
   })
 
   it('reads a file it cannot parse as none, and never writes over one it cannot read', () => {
@@ -140,7 +145,7 @@ describe('the starters file', () => {
     disk.renames = []
     ensureStarterStops(dir)
     expect(renamedOnto(dir)).toEqual([])
-    expect(body(dir)).toEqual({ version: 1, starters: [stop('lead', 5)] })
+    expect(body(dir)).toEqual({ version: 1, starters: [heard(stop('lead', 5), 10)] })
   })
 
   it('gives up on a lock held past a quarter of a second', () => {
