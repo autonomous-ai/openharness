@@ -60,65 +60,145 @@ void main() {
   group('deskDiff', () {
     test('a clone placed is clone.add; a clone that leaves is '
         'clone.remove', () {
-      expect(deskDiff([_tab(['a'])], [
-        _tab(['a'], [_clone(_c1, 1)]),
-      ]), [
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
-      ]);
-      expect(deskDiff([_tab(['a'], [_clone(_c1, 1)])], [_tab(['a'])]), [
-        {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
-      ]);
+      expect(
+        deskDiff(
+          [
+            _tab(['a']),
+          ],
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+        ),
+        [
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
+        ],
+      );
+      expect(
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['a']),
+          ],
+        ),
+        [
+          {
+            'op': 'clone.remove',
+            'tabId': 't',
+            'machineId': 'm',
+            'creationId': _c1,
+          },
+        ],
+      );
     });
 
     test('its agent filling it is clone.remove, then pane.add at its '
         'place', () {
-      expect(deskDiff([_tab(['a', 'b'], [_clone(_c1, 1)])], [
-        _tab(['a', 'big', 'b']),
-      ]), [
-        {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
-        {'op': 'pane.add', 'tabId': 't', 'machineId': 'm', 'agentId': 'big', 'index': 1},
-      ]);
+      expect(
+        deskDiff(
+          [
+            _tab(['a', 'b'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['a', 'big', 'b']),
+          ],
+        ),
+        [
+          {
+            'op': 'clone.remove',
+            'tabId': 't',
+            'machineId': 'm',
+            'creationId': _c1,
+          },
+          {
+            'op': 'pane.add',
+            'tabId': 't',
+            'machineId': 'm',
+            'agentId': 'big',
+            'index': 1,
+          },
+        ],
+      );
     });
 
     test('Retry and a move are said; the same clone in place is not', () {
-      expect(deskDiff([_tab(['a'], [_clone(_c1, 1)])], [
-        _tab(['a'], [_clone(_c2, 1)]),
-      ]), [
-        {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 1).toJson()},
-      ]);
-      expect(deskDiff([_tab(['a'], [_clone(_c1, 1)])], [
-        _tab(['a'], [_clone(_c1, 0)]),
-      ]), [
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
-      ]);
       expect(
-        deskDiff([_tab(['a'], [_clone(_c1, 1)])], [
-          _tab(['a'], [_clone(_c1, 1)]),
-        ]),
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['a'], [_clone(_c2, 1)]),
+          ],
+        ),
+        [
+          {
+            'op': 'clone.remove',
+            'tabId': 't',
+            'machineId': 'm',
+            'creationId': _c1,
+          },
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 1).toJson()},
+        ],
+      );
+      expect(
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['a'], [_clone(_c1, 0)]),
+          ],
+        ),
+        [
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
+        ],
+      );
+      expect(
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+        ),
         isEmpty,
       );
     });
 
     test('a new tab with a clone creates it with its clone', () {
-      final ops = deskDiff([], [_tab([], [_clone(_c1, 0)])]);
+      final ops = deskDiff([], [
+        _tab([], [_clone(_c1, 0)]),
+      ]);
       expect(ops.map((op) => op['op']), ['tab.create', 'clone.add']);
     });
   });
 
   group('applyDeskOps, as the backend', () {
     test('adds a clone once, moves it by its add, removes it', () {
-      var tabs = applyDeskOps([_tab(['a'])], [
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
-      ]);
+      var tabs = applyDeskOps(
+        [
+          _tab(['a']),
+        ],
+        [
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
+        ],
+      );
       expect(tabs.single.clones, [_clone(_c1, 1)]);
       tabs = applyDeskOps(tabs, [
         {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
       ]);
       expect(tabs.single.clones, [_clone(_c1, 0)]);
       tabs = applyDeskOps(tabs, [
-        {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
+        {
+          'op': 'clone.remove',
+          'tabId': 't',
+          'machineId': 'm',
+          'creationId': _c1,
+        },
         {'op': 'pane.add', 'tabId': 't', 'machineId': 'm', 'agentId': 'big'},
       ]);
       expect(tabs.single.clones, isEmpty);
@@ -126,12 +206,16 @@ void main() {
     });
 
     test('a clone counts among the tab\'s $deskMaxPanes tiles', () {
-      final full = _tab([for (var i = 0; i < deskMaxPanes - 1; i++) 'a$i'], [
-        _clone(_c1, 0),
-      ]);
-      final tabs = applyDeskOps([full], [
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 0).toJson()},
-      ]);
+      final full = _tab(
+        [for (var i = 0; i < deskMaxPanes - 1; i++) 'a$i'],
+        [_clone(_c1, 0)],
+      );
+      final tabs = applyDeskOps(
+        [full],
+        [
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 0).toJson()},
+        ],
+      );
       expect(tabs.single.clones, [_clone(_c1, 0)]);
     });
   });

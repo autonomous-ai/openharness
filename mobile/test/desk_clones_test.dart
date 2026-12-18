@@ -56,10 +56,15 @@ void main() {
 
   test('clone.add once, moved by its add; clone.remove; a full tab takes '
       'no clone', () {
-    var tabs = applyDeskOps([_tab(['a'])], [
-      {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
-      {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
-    ]);
+    var tabs = applyDeskOps(
+      [
+        _tab(['a']),
+      ],
+      [
+        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 1).toJson()},
+        {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
+      ],
+    );
     expect(tabs.single.clones, [_clone(_c1, 0)]);
     tabs = applyDeskOps(tabs, [
       {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
@@ -67,13 +72,17 @@ void main() {
     ]);
     expect(tabs.single.clones, isEmpty);
     expect(tabs.single.panes.map((p) => p.agentId), ['a', 'big']);
-    final full = _tab([for (var i = 0; i < deskMaxPanes - 1; i++) 'a$i'], [
-      _clone(_c1, 0),
-    ]);
+    final full = _tab(
+      [for (var i = 0; i < deskMaxPanes - 1; i++) 'a$i'],
+      [_clone(_c1, 0)],
+    );
     expect(
-      applyDeskOps([full], [
-        {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 0).toJson()},
-      ]).single.clones,
+      applyDeskOps(
+        [full],
+        [
+          {'op': 'clone.add', 'tabId': 't', ..._clone(_c2, 0).toJson()},
+        ],
+      ).single.clones,
       [_clone(_c1, 0)],
     );
   });
