@@ -1396,6 +1396,20 @@ describe('owner authority and read-only observation', () => {
           expect(markOf()).toEqual({ sessionId: null, cursor: null })
         })
 
+        // A renewal keeps the grant's mark and gives it another expiry: the window goes on under it, as under the one before.
+        it('goes on pushing a window whose grant was renewed, once the 30 s clock marks it', async () => {
+          const ken = await readWithNoSession()
+          expect(await chatRead(ken)).toEqual([EMPTY])
+          vi.setSystemTime(Date.now() + 1000)
+          store.invite({ ...ken.grant, expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() })
+          await starts('c1')
+          read(ken)
+          await vi.advanceTimersByTimeAsync(30_000)
+          expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+          await starts('c2')
+          expect(read(ken)).toEqual([pushed('c2')])
+        })
+
         it('goes on pushing the window that read first, once another window marks it', async () => {
           const ken = await readWithNoSession()
           expect(await chatRead(ken)).toEqual([EMPTY])
