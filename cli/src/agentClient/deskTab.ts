@@ -120,8 +120,9 @@ const isFull = (tab: DeskTab): boolean => tab.panes.length >= DESK_MAX_PANES
 const ID_START = 8
 const idStart = (tab: DeskTab): string => tab.id.slice(0, ID_START)
 
-/** A name as it is compared: a shell can hand over the other Unicode form of the one the app saved (`Việt`). */
-const nameKey = (name: string): string => name.normalize('NFC').trim().toLowerCase()
+/** A name as it is compared: as it is shown (`tabWord`), so one read in a refusal finds its tab and two that read the
+ *  same are two; and in one Unicode form, as a shell can hand over the other of what the app saved (`Việt`). */
+const nameKey = (name: string): string => shownText(name).normalize('NFC').trim().toLowerCase()
 
 /** The tabs [asked] names: by name, else by id. One the person never named is found by its id alone: each window makes
  *  its name up, so the person may read another one there. */
