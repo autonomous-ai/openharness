@@ -98,7 +98,9 @@ static pod_out_t synced(pod_ui_t *u)
 pod_out_t pod_ui_link(pod_ui_t *u, bool up)
 {
     if (up && !u->model.linked) u->sweep.restart = true;
-    // The next link's ring is not this pick's, nor its agents this focus's, nor its answers this ask's.
+    // The next link's ring is not this pick's, nor its agents this focus's, nor its answers this ask's: an ask out is
+    // forgotten, failed (it may never have reached the agent).
+    if (!up && u->ask_out[0] && u->asks_failed < UINT32_MAX) u->asks_failed++;
     if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = u->ask_out[0] = 0; }
     if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
         if (u->nav.depth > 1) {   // any room closes for Home

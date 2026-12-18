@@ -127,8 +127,8 @@ typedef struct {
     // ask_press: this contact began on one of them, ask_kind (0 Status, 1 Needs me), pressed while the finger is on it
     // (ask_on_it). ask_out: the agent ("" none) and the ask (ask_out_kind) that went out at ask_out_ms, until its answer
     // or POD_ASK_ANSWER_MS. The counts, since boot: the asks the cable took, by kind (pod_ui_ask_went); those that failed
-    // (ok false, a send the link refused, no answer); and the times they closed with none sent. voice_out: a voice is
-    // open, recording or waiting for its result (pod_ui_voice_out).
+    // (ok false, a send the link refused, no answer, the link going down); and the times they closed with none sent.
+    // voice_out: a voice is open, recording or waiting for its result (pod_ui_voice_out).
     bool asks_on, ask_pet, ask_open, ask_press, ask_on_it, voice_out;
     // The app's voice gate (pro_app's block_reason): why a voice to this agent would be refused, NULL if it would not.
     // The hold is offered only where it passes, so it follows every refusal of a tap's. NULL: no gate past the glue's.
@@ -148,7 +148,8 @@ void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
 // Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, a
 // contact on the glass ends, and so do the toast and the notice pill. Needs you forgets its rows and whole texts and its
-// card closes, a Reply or a Clarify with it, as the round dial's session_down does.
+// card closes, a Reply or a Clarify with it, as the round dial's session_down does. An ask out is forgotten and counted
+// as failed.
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);

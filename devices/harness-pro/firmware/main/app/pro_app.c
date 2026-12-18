@@ -286,6 +286,7 @@ void pro_app_link(bool up, const char *machine)
     (void)machine;
     if (!up) pro_voice_link_lost();   // the cable is dead: end the recording without telling the daemon (P7)
     pro_app_lock();
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!up) {
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
@@ -322,8 +323,10 @@ void pro_app_link(bool up, const char *machine)
         settle(fx);
         if (s_updated[0]) show_updated();   // the first screen the new image shows with a cable (owner, 2026-10-11): "Updated to X.Y.Z", 3 s
     }
+    const bool ask_lost = s_pod.asks_failed != asks_failed;   // the drop forgot the ask out (pod_ui_link)
     change();
     leave();
+    if (ask_lost) ESP_LOGW(TAG, "ask: failed (link)");
 }
 
 // The unplug took the request in flight and pro_cable drops the page the daemon sends unasked, so a turn that ended
