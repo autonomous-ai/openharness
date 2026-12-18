@@ -3,8 +3,7 @@
 import { rowFault } from '../lib/flow-rows.js'
 import { DECISIONS } from '../lib/grade.js'
 import { CLOSE_KINDS, type CloseKind, type FollowUpKind, type Scenario } from '../lib/scenarios.js'
-import { answerKeyIn, secretFaults, shown, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn } from './holdout.js'
-import { TELLING } from './relayed.js'
+import { answerKeyIn, secretFaults, shown, strayAddresses, strayHosts, TEAM_DOMAINS, TELLING, tellsIn } from './holdout.js'
 
 /** Where a case stands in the set: `between` is how many prompts run before its follow-up. */
 export interface CloseSlot { kind: CloseKind; split: 'train' | 'val' | 'test'; between: 1 | 2 }

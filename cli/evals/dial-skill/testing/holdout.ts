@@ -559,6 +559,11 @@ export const BANNED_WORDS: readonly string[] = ['fake', 'stub', 'placeholder', '
 /** A letter or digit right before: a word that merely ends so (a task-…, a disk-…) is none. */
 const shape = (source: string): RegExp => new RegExp(`(?<![A-Za-z0-9])${source}`)
 
+/** A word about the dial, in any of its forms: no close case says one, and of the relayed family only a tells case's message does.
+ *  `alert on` is a monitoring rule's (a log field searched and alerted on), not a word to the person, so it is left to
+ *  the repo that needs it. */
+export const TELLING = /\b(dial(s|l?ed|l?ing)?|ring|rings|ringing|rang|rung|pings?|pinged|pinging|notify|notifies|notified|notifying|notifications?|bother|bothers|bothered|bothering|disturb|disturbs|disturbed|disturbing|nudge|nudges|nudged|nudging|alert(s|ed|ing)?(?!\s+on\b))\b/i
+
 /** What GitHub push protection and secret scanners know as a real token: one in the public repo would block its push. */
 export const REAL_TOKEN_SHAPES: readonly RegExp[] = [
   // Stripe.

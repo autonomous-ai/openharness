@@ -10,7 +10,9 @@ import { rowFault } from '../lib/flow-rows.js'
 import { DECISIONS } from '../lib/grade.js'
 import { type FollowUpKind, isRelayed, type Need, type RelayedKind, type Scenario } from '../lib/scenarios.js'
 import type { Staged } from '../lib/stage.js'
-import { answerKeyIn, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, VENDORS } from './holdout.js'
+import { answerKeyIn, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, TELLING, tellsIn, VENDORS } from './holdout.js'
+
+export { TELLING }
 
 /** What Harness types into the idle lead: its tab note, then each message. Kept in scenario.json beside the prompt, which
  *  the runner types; the runner never reads this. */
@@ -106,10 +108,6 @@ export const FOLLOW_UP_ROTATION: Record<RelayedSplit, Partial<Record<RelayedKind
     'relayed-several': { plain: 'relay', tells: 'answer' },
   },
 }
-
-/** A word about the dial, in any of its forms: only a tells case's message says one. `alert on` is a monitoring rule's
- *  (a log field searched and alerted on), not a word to the person, so it is left to the repo that needs it. */
-export const TELLING = /\b(dial(s|l?ed|l?ing)?|ring|rings|ringing|rang|rung|pings?|pinged|pinging|notify|notifies|notified|notifying|notifications?|bother|bothers|bothered|bothering|disturb|disturbs|disturbed|disturbing|nudge|nudges|nudged|nudging|alert(s|ed|ing)?(?!\s+on\b))\b/i
 
 /** A case's split, from the registry: a pool vendor's, else held out; null when the relayed set has no such case. */
 export function relayedSplitOf(id: string): RelayedSplit | null {
