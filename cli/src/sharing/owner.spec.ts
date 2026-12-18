@@ -1560,7 +1560,8 @@ describe('owner authority and read-only observation', () => {
         expect(asked).toEqual([])
       })
 
-      // Whether a later session shows from its start is laterSessions.ts's to say, asked of the agent's own row.
+      // A later session than the mark's is live-only (A4), whatever it began as: the agent's row cannot tell one that began
+      // empty from a resume holding older turns.
       it('reads a session the agent moved to after the mark live-only: none of the turns it held as the window opened', async () => {
         add('c1')
         await invite()

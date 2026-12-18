@@ -15,7 +15,6 @@ import { HarnessCollaborationStore, linkVisibility, type CommentAuthor } from '.
 import type { ControlEnd, ControlHistoryStore } from './controlHistory.js'
 import { GuestStreams, type ShareMeasure } from './guestStreams.js'
 import { chatContentError, inputFrame } from './input.js'
-import { laterSessionShown } from './laterSessions.js'
 import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND, CHAT_SEND_RESULT } from './protocol.js'
 import { rosterGrants } from './rosterGrants.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
@@ -157,7 +156,6 @@ export class HarnessShareOwner {
       heard: (agentId, type, payload) => this.chat?.heard(agentId, type, payload), measure: this.measure }) : null
     this.chat = chatLinks && new ShareChat({ links: chatLinks, now: this.now,
       sessionOf: (agentId) => this.sessionOf(agentId),
-      laterShown: (agentId) => { const agent = deps.resolveAgent(agentId); return !!agent && laterSessionShown(agent) },
       push: (connId, agentId, events) => this.pushChat(connId, agentId, events),
       // Where a window's Chat began under a mark that found no session, saved as its grant's mark so the guest's next
       // windows begin there too: only on the grant the window reads under (its expiry then: one removed and given again

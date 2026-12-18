@@ -7,10 +7,10 @@
  *   Chat moves when the agent starts working, asks or closes a question and ends its turn, each a read of the newest
  *   turns, at most one a second for each agent: never at each tool step, nor word by word.
  * - **Each guest gets only its own.** A push carries what came after the agent's last push, and for each guest only
- *   what came after where its last read left it (its join) and after its grant's mark. A session the agent moved to is
- *   pushed from its start only to a guest who would read it so (laterSessions.ts); to any other, only what comes after
- *   (A4). A read and a push of one agent never overlap, so a join and a push see the transcript in the order they
- *   came: a join no push walked over is older than all the push holds.
+ *   what came after where its last read left it (its join) and after its grant's mark. A session the agent moved to
+ *   after the mark's is live-only (A4): none of what it held is read or pushed, only what comes after. A read and a
+ *   push of one agent never overlap, so a join and a push see the transcript in the order they came: a join no push
+ *   walked over is older than all the push holds.
  * - **No cursor, no Chat (A6).** A session whose newest turn has no cursor pushes nothing, not even a turn's start,
  *   and a turn with none ends a walk as it ends a page.
  * - **A cut ends a walk** (chat.ts): a push walks back to a turn the core cut for its length and no further, so the
@@ -49,8 +49,6 @@ export const CHAT_WAITING_MAX = 32
 export interface ShareChatDeps {
   links: Pick<ChatLinks, 'request' | 'post' | 'watch' | 'unwatch' | 'stop'>
   sessionOf(agentId: string): string | null
-  /** laterSessions.ts `laterSessionShown` for the agent's current session. */
-  laterShown(agentId: string): boolean
   push(connId: string, agentId: string, events: ChatEvent[]): void
   /** Where a mark that found no session has the guest on [connId] begin (see the top), for the owner to save on its
    *  grant (grants.ts `sessionMarked`). */
@@ -147,7 +145,8 @@ export class ShareChat {
       const sessionId = this.deps.sessionOf(agentId)
       if (sessionId === null) { reader.join = null; return empty() }
       const at = reader.fence ?? reader.mark
-      const [page, newest] = await this.pageAndNewest({ sessionId, mark: at, laterShown: this.shownFrom(agentId, at, sessionId) })
+      // A later session than the mark's is live-only (A4): its page is empty, and says only where live begins.
+      const [page, newest] = await this.pageAndNewest({ sessionId, mark: at, laterShown: false })
       const join: Place = newest === NO_CURSOR ? { sessionId, cursor: null, index: 0, blind: true }
         : { sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
       reader.join = join
@@ -223,7 +222,7 @@ export class ShareChat {
     if (!reader || reader.agentId !== agentId || !sameMark(reader.mark, mark) || sessionId === null
       || !reader.handed.some((given) => given.sessionId === sessionId && given.cursor === before)) return empty()
     const at = reader.fence ?? reader.mark
-    const page = await chatPage(this.requests, { sessionId, mark: at, laterShown: this.shownFrom(agentId, at, sessionId), before }, this.now)
+    const page = await chatPage(this.requests, { sessionId, mark: at, laterShown: false, before }, this.now)
     this.hand(reader, sessionId, page.before)
     return page
   }
@@ -240,12 +239,6 @@ export class ShareChat {
       },
     }, at, this.now)
     return [page, await turnBefore({ request: () => first! }, at.sessionId)]
-  }
-
-  /** Whether a guest under [mark] reads [sessionId] from its start: a later session than the mark's that began empty
-   *  (A4). A mark that found no session shows none so: the agent's first session may hold a turn begun before it. */
-  private shownFrom(agentId: string, mark: ChatMark, sessionId: string): boolean {
-    return mark.sessionId !== null && mark.sessionId !== sessionId && this.deps.laterShown(agentId)
   }
 
   /** A mark that found no session met one: its guest's Chat begins after [fence] from now on. */
@@ -318,7 +311,7 @@ export class ShareChat {
       if (walk?.turns.length && observer.mark.sessionId === null && !observer.fence) {
         this.fence(connId, observer, { sessionId: walk.sessionId, cursor: walk.turns[0].cursor })
       }
-      const events = walk ? walk.events.slice(Math.max(base, fits, this.startFor(agentId, observer, observer.join, walk))) : []
+      const events = walk ? walk.events.slice(Math.max(base, fits, this.startFor(observer, observer.join, walk))) : []
       const sent = [...(started ? [STARTED] : []), ...events, ...(ended ? [ENDED] : []), ...(restarted ? [STARTED] : [])]
       if (sent.length) this.deps.push(connId, agentId, sent)
     }
@@ -332,15 +325,14 @@ export class ShareChat {
   }
 
   /** Where [observer]'s events in [walk] begin: after where it joined, and after its grant's mark. */
-  private startFor(agentId: string, observer: Observer, join: Place | null | typeof FOLLOWING, walk: Walk): number {
+  private startFor(observer: Observer, join: Place | null | typeof FOLLOWING, walk: Walk): number {
     const mark = observer.fence ?? observer.mark
+    // A session the agent is in since the guest's last push or read is live-only (A4): none of what it held.
     const none = walk.events.length
-    // A session the agent is in since the guest's last push or read: from its start only to a guest who reads it so.
-    const moved = () => (this.shownFrom(agentId, mark, walk.sessionId) ? 0 : none)
     let start: number
-    if (join === FOLLOWING) start = walk.at ? 0 : moved()
+    if (join === FOLLOWING) start = walk.at ? 0 : none
     else if (join?.sessionId === walk.sessionId) start = join.blind ? none : after(walk, join.cursor, join.index)
-    else start = moved()
+    else start = none
     // Nothing of the mark's turn, nor before it.
     if (mark.sessionId === walk.sessionId && mark.cursor !== null) start = Math.max(start, after(walk, mark.cursor, Infinity))
     return start

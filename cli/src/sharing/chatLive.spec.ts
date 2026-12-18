@@ -83,12 +83,11 @@ const working = { agentId: 'a1', state: 'working' }
 function setup(sessions: Record<string, FakeTurn[]>, current: Record<string, string | null> = { a1: 's1' }, now?: () => number,
   more: Partial<ShareChatDeps> = {}) {
   const links = new FakeLinks(sessions)
-  const state = { current, later: true }
+  const state = { current }
   const pushed: Array<{ connId: string; agentId: string; events: ChatEvent[] }> = []
   const chat = new ShareChat({
     links,
     sessionOf: (agentId) => state.current[agentId] ?? null,
-    laterShown: () => state.later,
     push: (connId, agentId, events) => { pushed.push({ connId, agentId, events }) },
     ...(now ? { now } : {}),
     ...more,
@@ -349,25 +348,6 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g1')).toEqual([['turn_started', ...of('c8', 'c9', 'c10', 'c11')]])
   })
 
-  it('pushes a later session begun empty from its start, to a guest following and one who joined before it', async () => {
-    const s1 = turns('c', 3)
-    const t = setup({ s1, s2: [turn('d1', 'answer d1')] })
-    await t.chat.read('g1', 'a1', mark('s1', 'c1'))
-    s1.push(turn('c4', 'answer c4'))
-    t.chat.heard('a1', 'agent_activity', working)
-    await settle()
-    await t.chat.read('g2', 'a1', mark('s1', 'c1'))
-    t.clear()
-
-    t.state.current.a1 = 's2'
-    await nextSecond()
-    t.chat.heard('a1', 'agent_activity', working)
-    await settle()
-    expect(t.pushes('g1')).toEqual([['turn_started', ...of('d1')]])
-    expect(t.pushes('g2')).toEqual([['turn_started', ...of('d1')]])
-    expect(contents(await t.chat.read('g3', 'a1', mark('s1', 'c1')))).toEqual(of('d1'))
-  })
-
   it('pushes nothing from before a live-only session, the mark\'s own included, only what comes after', async () => {
     const s1 = turns('c', 3)
     const s2 = turns('o', 3)
@@ -382,7 +362,6 @@ describe('following a shared agent live', () => {
 
     // The agent resumed an older conversation: its turns are from before the grant.
     t.state.current.a1 = 's2'
-    t.state.later = false
     await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
@@ -398,12 +377,10 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g1')).toEqual([['turn_started'], ['late', ...of('d4'), 'turn_ended']])
     expect(t.pushes('g3')).toEqual([[...of('d4'), 'turn_ended']])
 
-    // Back to the mark's session, resumed: what it holds is not pushed again, what comes after is. Whether a session
-    // began empty is asked only of a later one than the mark's.
+    // Back to the mark's session, resumed: what it holds is not pushed again, what comes after is.
     t.clear()
     s1.push(turn('c5', 'answer c5'))
     t.state.current.a1 = 's1'
-    t.state.later = true
     await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
@@ -488,19 +465,15 @@ describe('following a shared agent live', () => {
     const m = mark('s1', 'codex:60')
     expect(await t.chat.read('g1', 'a1', m)).toMatchObject({ before: 'codex:61', more: false })
     t.state.current.a1 = 's2'
-    expect(await t.chat.read('g1', 'a1', m)).toMatchObject({ before: 'codex:51', more: true })
+    // The session the agent moved to is live-only (A4): its page hands no cursor.
+    expect(await t.chat.read('g1', 'a1', m)).toEqual({ events: [], more: false })
     t.clear()
 
+    // In s2 it would read the turns before it there.
     expect(await t.chat.read('g1', 'a1', m, 'codex:61')).toEqual({ events: [], more: false })
     expect(t.links.asked).toEqual([])
-    expect(await t.chat.read('g1', 'a1', m, 'codex:51')).toMatchObject({ before: 'codex:11', more: true })
 
     t.state.current.a1 = 's1'
-    t.clear()
-    // In s1 these would page 40 turns from before the mark.
-    expect(await t.chat.read('g1', 'a1', m, 'codex:51')).toEqual({ events: [], more: false })
-    expect(await t.chat.read('g1', 'a1', m, 'codex:11')).toEqual({ events: [], more: false })
-    expect(t.links.asked).toEqual([])
     expect(await t.chat.read('g1', 'a1', m, 'codex:61')).toEqual({ events: [], more: false })
     expect(t.links.asked).toEqual([{ type: 'session_get', sessionId: 's1', limit: 1, before: 'codex:61' }])
   })

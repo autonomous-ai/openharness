@@ -27,7 +27,8 @@ gives them, and the leader's answers A1-A7 (2026-12-18) to this plan's draft que
   - `observer_chat_send {requestId, agentId, content}` rides `observer_input` (`inputFrame` is true for it). It is
     answered by `observer_chat_send_result {requestId, ok: true}`, or `{requestId, error}`.
 - **Codes.**
-  - From the owner: `NOT_ALLOWED`, `VIEW_ONLY`, `NOT_HELD`, `INVALID`, `TOO_LARGE`, `UNAVAILABLE`.
+  - From the owner: `NOT_ALLOWED`, `UNSUPPORTED` (an agent of an engine other than Claude Code and Codex: leader's
+    decision D2a), `VIEW_ONLY`, `NOT_HELD`, `INVALID`, `TOO_LARGE`, `UNAVAILABLE`.
   - From the guest's relay, as `<type>_result`: `VIEW_ONLY`, `TOO_LARGE`, `BUSY`, `UNSUPPORTED`.
 - **A page.** Events go oldest first, and pages go back from the newest. A page holds at most 40 turns
   (`CHAT_PAGE_TURNS`) and 256 KiB of event JSON (`CHAT_PAGE_MAX_BYTES = 256 * 1024`). It is one frame, up to 256 KiB (A2). A read
@@ -91,8 +92,8 @@ gives them, and the leader's answers A1-A7 (2026-12-18) to this plan's draft que
   - So the turn that was running when the grant began is shown neither in a read nor live (Q1: turns since the grant
     began).
 - **Only the agent's current session is read,** as the phone's own Chat reads it (A4). In the mark's session that means
-  the turns after the mark. A later session is read from its start only when Task 18's `laterSessionShown` says it
-  began empty; otherwise it is live-only (A4).
+  the turns after the mark. A later session is live-only, whatever it began as (A4, leader's decision D1): the agent's
+  row cannot tell one that began empty from a resume that holds older turns.
 - **No cursor, no Chat.** A session whose newest page has events but no cursor of 1-256 characters gives an empty page
   and no live push, not even the turn markers (A6).
 - **A `before` the guest sends is read only if Share handed it to that observer.** Share keeps the last 64 it handed each
@@ -129,7 +130,7 @@ gives them, and the leader's answers A1-A7 (2026-12-18) to this plan's draft que
    open. The backend closes a guest message past 64 KiB. A forged one past the relay is refused `TOO_LARGE` on the
    owner. Tests: Task 8 "too large", Task 7 "content", Task 14 "send codes".
 6. **The agent resumes an older conversation while a guest watches** (a new session id holding older turns): nothing
-   from it reaches the guest, in a read or live. Tests: Task 18 per path, Task 5 "live-only session".
+   from it reaches the guest, in a read or live. Tests: Task 5 "live-only session", Task 6 "live-only".
 
 ---
 
@@ -395,7 +396,6 @@ export const CHAT_READ_EVERY_MS = 1000, CHAT_PUSH_TURNS = 4, CHAT_HANDED_MAX = 6
 export interface ShareChatDeps {
   links: Pick<ChatLinks, 'request' | 'post' | 'watch' | 'unwatch' | 'stop'>
   sessionOf(agentId: string): string | null
-  laterShown(agentId: string): boolean   // Task 18's laterSessionShown for the agent's current session
   push(connId: string, agentId: string, events: ChatEvent[]): void
   now?: () => number
 }
@@ -414,7 +414,7 @@ export class ShareChat {
     watched once, however many observers it has.
   - Every page's `before` is handed to `connId`.
   - With no session (`sessionOf` null), the page is empty.
-  - `chatPage` gets `laterShown: deps.laterShown(agentId)` when the current session is not the mark's.
+  - `chatPage` gets `laterShown: false`: a session that is not the mark's is live-only (A4, D1).
 - **`heard`:**
   - `agent_activity` with `state: 'working'` queues `turn_started {}`. `turn_ended` queues `turn_ended {}`. Each of
     those, and each question event, asks for a read.
@@ -422,9 +422,8 @@ export class ShareChat {
     asked while one runs reads once more after it.
 - **The push read:**
   - It walks back from the newest turn (`turnBefore`) to the agent's last pushed position. It takes that turn's events
-    after its index, and at most 4 turns in all. In a new session it takes that session's newest 4 turns when
-    `laterShown(agentId)`; otherwise the new session is live-only: its position becomes the newest at once, and nothing
-    from before is pushed (A4).
+    after its index, and at most 4 turns in all. A new session is live-only: its position becomes the newest at once,
+    and nothing from before is pushed (A4, D1).
   - A walk that meets `NO_CURSOR` pushes nothing, not even the markers (A6).
   - It sends each observer the queued `turn_started`, then its events, then `turn_ended`.
   - An observer gets only events after its own join point. When its mark is in this session, it gets nothing from the
@@ -447,10 +446,8 @@ export class ShareChat {
   - **Mark turn:** an observer whose mark is the running turn `c6` gets the markers, but none of `c6`'s events. `c7`'s
     events reach it.
   - **Walk-back:** a baseline 3 turns behind gives those turns once. A baseline 6 behind gives the newest 4 only.
-  - **New session:** after a session change with `laterShown` true, the push holds the new session's newest turn. A
-    mark from another session passes it all (A4).
-  - **Live-only session:** after a session change with `laterShown` false to a session of 3 older turns, the push holds
-    none of them. A turn written after it reaches the observer.
+  - **Live-only session:** after a session change to a session of 3 older turns, the push holds none of them. A turn
+    written after it reaches the observer.
   - **No cursor:** a `working` event on an agent whose page has no cursor pushes nothing (A6).
   - **Handed:** an unhanded `before` gives an empty page and 0 requests. A handed one pages from there. Only the last 64
     are kept.
@@ -474,11 +471,10 @@ export class ShareChat {
 
 **Interfaces:**
 - Consumes: `ShareChat` (Task 5), `ChatLinks` (Task 4), `markOf` (Task 3), `CHAT_READ` and `CHAT_PAGE` (Task 1),
-  `grants.marked`, `grants.unmarked` (Task 2), and `laterSessionShown` (Task 18).
+  and `grants.marked`, `grants.unmarked` (Task 2).
 - **Construction.** When `deps.toolLink` is given, the owner builds `ChatLinks` with that factory, `heard` pointing to
   the chat, and `measure`. It then builds `ShareChat` with:
   - `sessionOf: id => deps.resolveAgent(id)?.sessionId ?? null`;
-  - `laterShown: id => { const agent = deps.resolveAgent(id); return !!agent && laterSessionShown(agent) }`;
   - `push`, which sends `CHAT_EVENTS {agentId, events}` through `this.send`, so the grant is checked again on every push.
 - **Welcome:** `{ ...welcome, input: true, ...(chat ? { chat: true } : {}) }`.
 - **`OBSERVER_FRAMES` gains `CHAT_READ`.** In `receive`, after the outer and input checks, `CHAT_READ` goes to
@@ -664,12 +660,10 @@ Add these steps after step 7. Each prints its `PASS n` line with codes and count
     4. A send of `typed.chatRw` is answered `ok`, the owner's pane shows `chatRw`, and the next page holds it.
     5. The owner's log holds `share_chat_send` and `[share] chat NOT_HELD`.
   - **12. Later sessions (A4).**
-    1. The owner's agent clears (the fake engine's `!clear`), and the owner sends `typed.chatNew`. The next page holds
-       what Task 18's table says for `/clear`: `chatNew` when it starts an empty session; nothing from before the clear
-       but what step 8 allowed, either way.
+    1. The owner's agent clears (the fake engine's `!clear`), and the owner sends `typed.chatNew`. The session after
+       the clear is live-only (D1): a fresh window's page holds nothing of it; live brings `chatNew`.
     2. The owner restarts the agent, resuming its conversation, and sends `typed.chatResumed`. A fresh window's page
        holds no `chatPre`; live brings `chatResumed`.
-    3. The same for each other path Task 18's table marks live-only that the e2e harness can drive.
   - **13. Revoke.**
     1. The owner removes the share, and the window closes `ACCESS_REMOVED` or `SHARING_ENDED`.
     2. A fresh window's open is answered `SHARING_ENDED`.
@@ -918,31 +912,12 @@ Future<String?> sendSharedChat(TerminalPane pane, String text);  // null: sent; 
   element changes, so the gallery does not change.
 - [ ] **Step 2:** Commit (one commit, no test).
 
-### Task 18: Later sessions: from their start, or live-only (laterSessions.ts)
+### Task 18: Later sessions (removed)
 
-**Effort:** xhigh (security: no turn from before the grant). **Depends on:** none.
-
-**Files:**
-- Create: `cli/src/sharing/laterSessions.ts`
-- Test: `cli/src/sharing/laterSessions.spec.ts`
-
-**Interfaces:**
-- Produces: `laterSessionShown(agent: RegisteredSession): boolean`. It is asked only when the agent's current session
-  is not the grant mark's. True when the current session began empty, by a path the trace below shows writes a new,
-  empty transcript. False, so the session is live-only, for every path that copies older turns in and for any path
-  the trace does not name (A4: the least data).
-
-- [ ] **Step 1: Trace** where a running agent's `sessionId` changes, for Claude Code and Codex, reading the core without
-  changing it: resume (`core/agents/launches.ts` `resumeSessionId`, `core/agents/externalResume.ts`), restart and
-  restore (`core/agents/restoreLaunch.ts`), move, a re-bind (`core/agents/bind.ts`, `rebound`, `earlierSessionIds`),
-  and the engines' own `/clear` and `/resume`. For each: does the new session hold turns written before it began, and
-  what on `RegisteredSession` tells it apart? Put the table in the task's commit body.
-- [ ] **Step 2: Write the failing tests,** one per row of the table: a `RegisteredSession` shaped as that path leaves
-  it gives `true` only for a path that starts an empty transcript. An unknown shape gives `false`.
-- [ ] **Step 3:** Run `cd cli && npx vitest run src/sharing/laterSessions.spec.ts`. It fails.
-- [ ] **Step 4:** Write `laterSessions.ts`. Its comment names each path and why it is shown or live-only.
-- [ ] **Step 5:** Run the same command. It passes.
-- [ ] **Step 6:** Commit the red, then the green, with the table.
+The leader's decision D1 made every later session live-only, whatever it began as: the agent's row cannot tell a
+session that began empty from a resume whose start was lost, which holds older turns, and telling them apart needs the
+core to record more. `laterSessionShown` answered false for every path, so `laterSessions.ts` and its spec were
+removed, and ShareChat reads and pushes a session that is not the mark's live-only (Task 5).
 
 ---
 
