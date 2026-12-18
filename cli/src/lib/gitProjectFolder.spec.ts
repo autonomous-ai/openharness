@@ -366,7 +366,11 @@ async function originWithBranches(root: string): Promise<string> {
 describe('the project clone of a large repository', () => {
   let root: string
   beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'harness-clone-test-')) })
-  afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+  afterEach(async () => {
+    // The child an unkillable git left, ended even when its test was cut off at its timeout.
+    try { process.kill(Number(await readFile(join(root, 'escaped'), 'utf8')), 'SIGKILL') } catch { /* none, or gone */ }
+    await rm(root, { recursive: true, force: true })
+  })
 
   it('clones only the default branch without file contents, and fetches another branch on demand', async () => {
     const origin = await originWithBranches(root)
@@ -406,6 +410,36 @@ describe('the project clone of a large repository', () => {
     const pid = Number(await readFile(join(root, 'pid'), 'utf8'))
     await vi.waitFor(() => expect(groupRunning(pid)).toBe(false), { timeout: 5000, interval: 50 })
   }, 20_000)
+
+  /** A git whose child left its group and holds its stderr open: the group's kill does not end it, so git's `close`
+   *  never comes (a kill that failed: taskkill refused, a process in uninterruptible I/O). The child's pid is in
+   *  [root]/escaped, for the test to end. */
+  async function unkillableGit(command: string): Promise<string> {
+    const script = join(root, 'escape.js')
+    await writeFile(script, `const { spawn } = require('node:child_process');
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
+      require('node:fs').writeFileSync(${JSON.stringify(join(root, 'escaped'))}, String(child.pid)); child.unref()`)
+    return fakeGit(`"${process.execPath}" '${script}'\necho 'Receiving objects:   1%' >&2\nexec sleep 30`, command)
+  }
+
+  // #5664 review M2: past its deadline a probe, and past its stall a clone, waited for a close that never came, holding
+  // one of the three clone slots until the core's 4 h backstop.
+  it('a probe whose kill does not end it still ends the start, bounded', async () => {
+    const git = await unkillableGit('ls-remote')
+    const started = Date.now()
+    const failure = await probeWayIn('https://github.com/owner/repo.git', { git, deadlineMs: 200, graceMs: 300 }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CLONE_UNREACHABLE' })
+    expect(Date.now() - started).toBeLessThan(3000)
+  }, 10_000)
+
+  it('a stalled clone whose kill does not end it still ends, bounded', async () => {
+    const git = await unkillableGit('clone')
+    const started = Date.now()
+    const failure = await cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), process.env, { git, stallMs: 300, graceMs: 300 })
+      .then(() => null, (error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CLONE_TIMEOUT' })
+    expect(Date.now() - started).toBeLessThan(3000)
+  }, 10_000)
 
   it('a network failure ends here', async () => {
     const git = await fakeGit("echo 'fatal: unable to access the repository: Could not resolve host: github.com' >&2\nexit 128", 'ls-remote')
