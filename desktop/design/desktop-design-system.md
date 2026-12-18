@@ -588,9 +588,12 @@ computer is on. A write grant's composer shows while it may type, its hint
 takes control first, and a refusal shows a short red line in Chat's own style
 (`✗ View only`, `✗ Typing is paused` or `✗ not sent`). A question shows
 read-only, with `Answer in terminal`.
-An older owner's computer reads `Update Harness on the owner's computer`; an
-ended share's Chat reads `Access removed` or `Sharing ended`. Neither grant has
-the mic, answer bands or any row that acts on the owner's harness.
+An older owner's computer reads `Update Harness on the owner's computer`; when
+every one of the person's computers that is on is older, Chat names the one
+carrying the window, `Update Harness on <computer>` (`your computer` with no
+name), and the terminal works through it; an ended share's Chat reads
+`Access removed` or `Sharing ended`. Neither grant has the mic, answer bands
+or any row that acts on the owner's harness.
 The owner out of reach reads `Waiting for the owner to reconnect.`; none of
 the account's computers on reads `One of your computers must be on` over the
 terminal, on the offline state's cover.
