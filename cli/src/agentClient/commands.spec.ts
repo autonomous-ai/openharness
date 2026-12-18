@@ -1720,6 +1720,27 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
     expect(p.said).toEqual(['children', 'away'])
   })
 
+  it('a guest on a computer shared with them (GUEST_NOT_ALLOWED): nothing to count, closes as before; any other refusal still warns', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true },
+      { machineId: 'shared-id', label: 'office', status: 'online', current: false, sharedBy: 'Owner' }]
+    const shared = new FakeDaemon('shared-id')
+    shared.frames = [frame('Builder08', { engine: 'claude' })]
+    // Over the relay: another computer's refusal, told by its code alone.
+    const guest = () => Promise.reject(refusalOf({ error: 'GUEST_NOT_ALLOWED' }, false))
+    const p = person({ children: guest }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = p.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    expect(p.h.err).toEqual([])
+
+    const owner = () => Promise.reject(refusalOf({ error: 'OWNER_REQUIRED' }, false))
+    const other = person({ children: owner }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = other.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], other.h.deps)).toBe(EXIT.refused)
+    expect(other.h.err).toEqual([`Could not check what Builder08 started. ${ADD}`])
+    expect(other.said).toEqual(['children'])
+  })
+
   it('an older computer (UNKNOWN_ACTION): closes as before and asks nothing', async () => {
     const p = person({ children: refused('UNKNOWN_ACTION') }, { reply: 'c' })
     expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
