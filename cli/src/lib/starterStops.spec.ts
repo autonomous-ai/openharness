@@ -64,6 +64,22 @@ describe('the starters file', () => {
     expect(body(dir)).toEqual({ version: 1, starters: [stop('young', now - STARTER_STOP_KEPT_MS + 1), stop('new', now)] })
   })
 
+  // A stop's time is the other computer's clock, compared only with that computer's lines (services/agentCleanup.ts).
+  it('keeps a stop 24 hours from when this computer heard it, however far the other computer\'s clock is', () => {
+    const now = 10 * STARTER_STOP_KEPT_MS
+    // That clock two days behind: the stop is still kept its 24 hours here.
+    const behind = fresh()
+    addStarterStop(behind, stop('lead', now - 2 * STARTER_STOP_KEPT_MS), now)
+    expect(readStarterStops(behind, now + STARTER_STOP_KEPT_MS - 1)).toEqual([stop('lead', now - 2 * STARTER_STOP_KEPT_MS)])
+    expect(readStarterStops(behind, now + STARTER_STOP_KEPT_MS)).toEqual([])
+    // Five days ahead: kept no longer, and the first of 65 heard is the one dropped.
+    const ahead = fresh()
+    addStarterStop(ahead, stop('early', now + 5 * STARTER_STOP_KEPT_MS), now)
+    expect(readStarterStops(ahead, now + STARTER_STOP_KEPT_MS)).toEqual([])
+    for (let i = 1; i <= STARTER_STOPS_MAX; i++) addStarterStop(ahead, stop(`s${i}`, now + i), now + i)
+    expect(readStarterStops(ahead, now + STARTER_STOPS_MAX)!.map((each) => each.agentId)).not.toContain('early')
+  })
+
   it('writes the file whole and owner-only', () => {
     const dir = fresh()
     addStarterStop(dir, stop('lead', 5), 10)
