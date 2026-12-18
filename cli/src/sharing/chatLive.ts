@@ -13,6 +13,10 @@
  *   came: a join no push walked over is older than all the push holds.
  * - **No cursor, no Chat (A6).** A session whose newest turn has no cursor pushes nothing, not even a turn's start,
  *   and a turn with none ends a walk as it ends a page.
+ * - **A cut ends a walk** (chat.ts): a push walks back to a turn the core cut for its length and no further, so the
+ *   mark's own turn grown past a page, or a mark at a cut no page names any more, lets nothing from before it through.
+ *   The cut turn, which holds no events, is kept as the walk's oldest: a newest turn that is cut is still where a push
+ *   left the transcript, and where a mark that found no session is fenced.
  * - **A mark that found no session** (a Codex agent binds its thread only once its first turn has started, so a grant
  *   given in that moment finds none) never shows a session from its start: each guest's Chat begins after the newest
  *   turn Share first sees there, its mark from then on, so the prompt of a turn begun before the grant never shows
@@ -351,7 +355,7 @@ export class ShareChat {
       if (turn === NO_CURSOR && !turns.length) return NO_CURSOR
       if (turn === null || turn === NO_CURSOR) break
       turns.push(turn)
-      if (turn.cursor === at?.cursor || !turn.hasMore) break
+      if (turn.cursor === at?.cursor || !turn.hasMore || turn.cut) break
       before = turn.cursor
     }
     const starts: number[] = []

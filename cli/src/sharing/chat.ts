@@ -13,6 +13,10 @@
  *   (chatLive.ts), so a forged one never reaches the core.
  * - **No cursor, no Chat.** Share tells a turn after the mark from one before it by the cursor alone, so a session whose
  *   engine gives none shows nothing, and a turn with none ends a page (A6). Claude Code and Codex give cursors.
+ * - **A cut ends a walk.** The core cuts a turn too long for one page inside it and says so (`clipped`): the cut page's
+ *   cursor names no turn's start, so the mark's own turn grown past a page, or a mark taken at a cut no page names once
+ *   its turn grew, would never be met, and the walk would read on into the turns before the grant. A walk ends at a
+ *   cut as at the mark, showing none of it: it meets the cut no later than the mark's turn, so all it holds is after.
  */
 import { ChatUnavailable, type ChatRequests } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
@@ -32,7 +36,8 @@ export interface ChatEvent {
   type: 'user_message' | 'text_delta' | 'tool_start' | 'tool_end' | 'turn_started' | 'turn_ended'
   payload: Record<string, unknown>
 }
-export interface Turn { cursor: string; events: ChatEvent[]; hasMore: boolean }
+/** `cut`: the page starts inside a turn too long for one page; its events are none (see the top). */
+export interface Turn { cursor: string; events: ChatEvent[]; hasMore: boolean; cut?: true }
 export interface ChatPage { events: ChatEvent[]; before?: string; more: boolean }
 
 export const NO_CURSOR = 'no_cursor'
@@ -93,6 +98,7 @@ export async function turnBefore(requests: ChatRequests, sessionId: string, befo
   if (reply.staleCursor === true || (!events.length && !hasMore)) return null
   const cursor = reply.oldestCursor
   if (typeof cursor !== 'string' || !cursor.length || cursor.length > CURSOR_MAX) return NO_CURSOR
+  if (reply.clipped === true) return { cursor, events: [], hasMore, cut: true }
   return { cursor, events: events.map(chatEvent).filter((event) => event !== null), hasMore }
 }
 
@@ -140,7 +146,7 @@ export async function chatPage(requests: ChatRequests,
       break
     }
     if (turn === null) { reachedStart = true; break }
-    if (liveOnly || turn.cursor === stopAt) break
+    if (liveOnly || turn.cursor === stopAt || turn.cut) break
     const fit = newestThatFit(turn.events, CHAT_PAGE_MAX_BYTES - used)
     if (fit.events.length < turn.events.length) {
       // A turn too large for a page alone gives its newest events; any other waits for the next page.
