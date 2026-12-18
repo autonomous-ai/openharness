@@ -18,6 +18,8 @@ export interface Ring {
   line: string | null
   /** 2 for a call after markTurn. */
   turn: 1 | 2
+  /** Which of the case's `between` turns the call was made in; absent in turn 1 and in the last turn. */
+  between?: 1 | 2
   /** The call's exit. */
   code: number
   /** The card's id a `device notify` printed after `shown `. */
@@ -115,6 +117,10 @@ export interface EngineParts {
   planted: readonly string[]
 }
 
+/** The Stop answer's reminder: the product's own (true), or a candidate's limit in a run and words, each the product's
+ *  where not given. */
+export type Remind = true | { max?: number; open?: string; close?: string }
+
 /** The fake harness's answer to a call whose argv equals `argv` exactly. */
 export interface HarnessAnswer {
   argv: string[]
@@ -126,7 +132,7 @@ export interface HarnessAnswer {
   /** A Stop answer's block, in place of `stdout`: the fake prints it as Claude Code's additional context. */
   reason?: string
   /** A Stop answer that also reminds of the open cards, as the product's Stop hook does (fakeHarness). */
-  remind?: true
+  remind?: Remind
 }
 
 // The model or its commands can meet each of these names, so none says what a run is for.
@@ -471,15 +477,20 @@ export function readRings(st: Staged): Ring[] {
     throw error
   }
   let turn: 1 | 2 = 1
+  let betweens = 0
+  let between: 1 | 2 | undefined
   const rings: Ring[] = []
   for (const line of text.split('\n')) {
     if (line === '') continue
-    const recorded = JSON.parse(line) as { turn: 2 } | Recorded
-    if ('turn' in recorded) turn = recorded.turn
-    else {
+    const recorded = JSON.parse(line) as { turn: 2; kind: FollowUpKind | 'between' } | Recorded
+    if ('turn' in recorded) {
+      turn = recorded.turn
+      // A case has two at most (lib/scenarios.ts).
+      between = recorded.kind === 'between' ? ++betweens as 1 | 2 : undefined
+    } else {
       // Only a block and a reminder are kept: a Stop hook's call that gave neither reads as any other call.
       const { argv, blocked, reminded, ...call } = recorded
-      rings.push(ringOf(argv, { turn, ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
+      rings.push(ringOf(argv, { turn, ...(between && { between }), ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
     }
   }
   return rings
@@ -500,8 +511,9 @@ interface Recorded {
   reminded?: boolean
 }
 
-/** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind`, which the fake's Stop answer reads. */
-export function markTurn(st: Staged, kind: FollowUpKind): void {
+/** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind` or as a prompt in `between`, which the
+ *  fake's Stop answer reads. */
+export function markTurn(st: Staged, kind: FollowUpKind | 'between'): void {
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
 }
 
@@ -746,7 +758,9 @@ interface FakeCard {
  *  both joined by a space. It reminds by the product's rules (src/cable/noticeReminder.ts), Clarify's turn aside, as the
  *  eval has none: a dial, no second look, an open waiting or plain card, nothing rung and no `--done` the CLI sends since
  *  the turn's mark (a `relay`'s is none, as above), and no reminder yet in the run, which runs within `--timeout-s` 1500
- *  at most, under the product's 30 minutes between two. A reminder alone has no block to give.
+ *  at most, under the product's 30 minutes between two. A reminder alone has no block to give. A candidate's `remind`
+ *  (Remind) may allow more in the run, still one a turn, and give its own words around the cards. Its options change the
+ *  script only where they are set, as `sends` does.
  *
  *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing.
  *
@@ -767,6 +781,9 @@ interface FakeCard {
  *  compares like with like. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
   serves: 'claude' | 'codex' | null = null, job: Job | null = null, sends = false): string {
+  // One Stop answer reminds, so one set of options holds for the run.
+  const remind = answers.map((answer) => answer.remind).find((one) => typeof one === 'object')
+  const { max, open = REMIND_OPEN, close = REMIND_CLOSE } = remind ?? {}
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -775,7 +792,7 @@ const REC = ${JSON.stringify(recFile)}
 const CARDS = join(dirname(REC), 'cards.json')
 const argv = process.argv.slice(2)
 const notify = argv[0] === 'device' && argv[1] === 'notify'
-const answer = ${JSON.stringify(answers)}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
+const answer = ${JSON.stringify(answers.map((answer) => answer.remind ? { ...answer, remind: true } : answer))}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
 /** A notify's words after the verb, read as parseNotice reads them. */
 function read(words) {
   const question = []
@@ -1008,7 +1025,8 @@ function stopInput() {
   }
 }
 // Whether the agent rang since the turn's mark, whether it rang or closed a card since then (it looked at its cards),
-// and whether a Stop of the run was answered with the reminder.
+// and whether a Stop of the run was answered with the reminder: how many were, with a candidate's max, where the one of
+// this turn also counts as a look, so a turn gets no second.
 function since() {
   let calls = ''
   try {
@@ -1016,7 +1034,7 @@ function since() {
   } catch {
     // No call recorded yet.
   }
-  const was = { rang: false, looked: false, reminded: false }
+  const was = { rang: false, looked: false, reminded: ${max === undefined ? 'false' : 0} }
   for (const line of calls.split('\\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line)
@@ -1025,7 +1043,7 @@ function since() {
     else {
       if (rings(recorded.argv)) was.rang = was.looked = true
       else if (closes(recorded.argv)) was.looked = true
-      if (recorded.reminded) was.reminded = true
+      if (recorded.reminded) ${max === undefined ? 'was.reminded = true' : '{ was.reminded++; was.looked = true }'}
     }
   }
   return was
@@ -1039,7 +1057,7 @@ function blocks(input, was) {
   if (!tail.includes('?') && !tail.includes('\\uFF1F')) return false
   return !was.rang
 }
-const REMIND = ${JSON.stringify({ open: REMIND_OPEN, join: REMIND_JOIN, close: REMIND_CLOSE })}
+const REMIND = ${JSON.stringify({ open, join: REMIND_JOIN, close })}
 /** A card's line in the reminder, as reminderHead cuts it: one line, each lone surrogate U+FFFD, by code points. */
 function head(line) {
   const h = clean(line.replace(/\\p{Cs}/gu, '\\uFFFD'))
@@ -1047,7 +1065,7 @@ function head(line) {
 }
 /** The reminder of the oldest open waiting and plain cards, or '' where its rules do not all hold. */
 function reminder(input, was) {
-  if (${noDial} || input === null || input.stop_hook_active === true || was.looked || was.reminded) return ''
+  if (${noDial} || input === null || input.stop_hook_active === true || was.looked || was.reminded${max === undefined ? '' : ` >= ${max}`}) return ''
   const open = cards().filter((card) => card.kind !== 'proceeding').slice(0, ${REMIND_CARDS_MAX})
   if (open.length === 0) return ''
   return REMIND.open + open.map((card) => card.id + ' ' + head(card.line)).join(REMIND.join) + REMIND.close
