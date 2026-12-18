@@ -342,13 +342,14 @@ the edge host; `core/agentCleanupLink.ts` is the core's side). A close is `harne
 process stopped, the conversation kept, so the person can resume it and `harness show` still reads its answer. One log
 line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
 
-- **With its starter.** Closing a harness closes the harnesses it started on this machine (registry `parentAgentId`),
-  at once and working or not: an orphan that keeps working spends tokens for a starter that will never read it. Every
-  stop goes through one place in the core (`core/agents/lifecycle.ts` `stopAgent`): a window's or the phone's close
-  (`agent_close`), Stop Harness (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent
-  closing its own are all covered. The core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not
-  once the starter is live again (resumed while the notice was held for a process that was down), and once for two
-  notices of one stop. A close that fails is tried twice more, five seconds apart.
+- **With its starter.** Closing a harness closes the harnesses it started on this machine (registry `parentAgentId`, or
+  the record of who started it for one opened in another tab with `--tab`), at once and working or not: an orphan that
+  keeps working spends tokens for a starter that will never read it. Every stop goes through one place in the core
+  (`core/agents/lifecycle.ts` `stopAgent`): a window's or the phone's close (`agent_close`), Stop Harness
+  (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent closing its own are all covered. The
+  core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not once the starter is live again (resumed
+  while the notice was held for a process that was down), and once for two notices of one stop. A close that fails is
+  tried twice more, five seconds apart.
 - **When idle.** A harness another agent started (`startedBy: agent`, so an agent outside Harness's too) that has sat
   30 minutes (`IDLE_CLOSE_MS`) after its last answer is closed, once its screen says it is idle: never one that works,
   waits for the person or holds a draft (`agent_close` `idle`). Looked at once a minute, by when its conversation last
