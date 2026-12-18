@@ -35,7 +35,8 @@ import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from '../engines/kit/ide
 import { windowsShape } from '../engines/kit/transcriptOpen.js'
 import { TRANSCRIPT_BACK } from './transcriptControls.js'
 import { env } from '../config/env.js'
-import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { engineHomeSnapshot, homeHolding, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
 import { transcriptRoot as TRANSCRIPT_ROOT, needsHomeCatalog, savedTranscriptEvidence, transcriptEvidence, transcriptRootEvidence } from '../engines/transcriptBindings.js'
 export { engineKeepsTranscriptFile } from '../engines/transcriptBindings.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
@@ -80,6 +81,8 @@ export interface LaunchPublicationInput {
   subscriptionModel?: string | null
   runtimes?: readonly TerminalRuntimeRef[]
   primaryRuntimeKey?: string
+  /** The home this publication settles, with the path, the mark and `resumeOnly` as they are from then on. */
+  home?: HomeFacts & { resumeOnly: boolean }
 }
 
 export type LaunchPublication = { state: 'not-published' } | { state: 'confirmed'; entry: RegisteredSession | null }
@@ -1244,6 +1247,22 @@ export function inspectTranscriptPath(engine: AgentEngine, filePath: string, cod
   return proof.valid
 }
 
+/** The row's field for the home its engine runs in. */
+const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as const : 'claudeHome' as const
+
+/** Throws unless the transcript of [facts] is in their home itself. Claude Code's evidence takes a file in any home known,
+ *  so a named home is asked for its own sessions folder: by the folder, since Codex writes its home's real path and the
+ *  list may name that home through a link. The default's is any home but the named one [row] leaves. */
+function verifyInHome(row: RegisteredSession, { home, transcriptPath }: HomeFacts): void {
+  const proof = transcriptEvidence(row.engine, transcriptPath, home ?? undefined), leaving = row[homeField(row.engine)]
+  const inHome = home === null
+    ? proof.valid && (!leaving || homeHolding(row.engine, transcriptPath, [leaving]) === undefined)
+    : proof.matchingRoots.some(root => nativeFileKey(root.info)
+      === nativeFileKey(proof.files.locate(join(home, sessionStoreOf(row.engine)!.sessions.moved.folder))!.info))
+  if (!inHome) throw new IdentityReadUnavailable('the transcript is not in the home its launch was published with')
+  proof.verify()
+}
+
 function checkTranscriptPath(engine: AgentEngine, filePath: string, codexHome: string | undefined, allowMissing: boolean, strict: boolean, snapshot?: EngineHomeSnapshot): boolean {
   const rootFor = TRANSCRIPT_ROOT[engine]
   if (!rootFor) return false
@@ -2108,9 +2127,21 @@ class Registry {
         return await this.writer.run(async deadline => {
           verify()
           if (!candidate) {
-            candidate = structuredClone({ ...this.byAgent(agentId)!, processIdentity: requested.processIdentity,
-              active: true, launch: { state: 'ready' as const }, touchedAt: Date.now() })
+            const row = this.byAgent(agentId)!
+            // Discovery can publish a restart's engine first, and knows no home: the engine's own hook settles it.
+            const pending = !requested.home && row.launch && 'home' in row.launch ? { home: row.launch.home } : {}
+            candidate = structuredClone({ ...row, processIdentity: requested.processIdentity,
+              active: true, launch: { state: 'ready' as const, ...pending }, touchedAt: Date.now() })
             delete candidate.creationId
+            if (requested.home) {
+              const { home, transcriptPath, conversationHome, resumeOnly } = requested.home
+              candidate[homeField(candidate.engine)] = home
+              candidate.transcriptPath = transcriptPath
+              if (conversationHome !== undefined) candidate.claudeConversationHome = conversationHome
+              else delete candidate.claudeConversationHome
+              if (resumeOnly) candidate.resumeOnly = true
+              else delete candidate.resumeOnly
+            }
             if (requested.grid !== undefined) candidate.grid = requested.grid
             if (requested.gateway !== undefined) candidate.gateway = requested.gateway
             if (requested.launchArgs !== undefined) {
@@ -2138,8 +2169,10 @@ class Registry {
               return (live ? rowFingerprint(persistedRow(live)) : undefined) !== pending.before.get(id)
             })) throw new RegistryOwnershipChanged('the unconfirmed launch changed before recovery')
           }
+          // The home is looked at last, beside the write itself: the refresh before it can outlast a lookup's time.
           const receipt = await this.persist(deadline, true, false, undefined,
-            { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
+            { agentId, candidate, verify: () => { verify(); if (requested.home) verifyInHome(this.byAgent(agentId)!, requested.home) },
+              refresh: authority.refresh, allowTransaction: true })
           const committed = this.committedOwner(agentId, receipt)
           return { state: 'confirmed' as const,
             entry: committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null }
