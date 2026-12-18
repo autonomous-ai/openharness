@@ -719,44 +719,39 @@ export async function enrichProcessRows(
     return !image
   })
   const imagePaths = new Map<number, string>()
-  const imageIdentities = new Map<number, ReturnType<typeof executableFileIdentity>>()
   let stale = new Set<number>()
   if (platform() === 'linux') {
     await Promise.all(unknown.map(async (row) => {
-      const procImage = `/proc/${row.pid}/exe`
-      const path = await readlink(procImage).catch(() => null)
-      if (path) {
-        imagePaths.set(row.pid, path)
-        // Stat the proc link itself. If an auto-updater replaced the on-disk path, this still identifies
-        // the exact deleted inode executing in the pane rather than the newer file now at that pathname.
-        imageIdentities.set(row.pid, executableFileIdentity(procImage))
-      }
+      const path = await readlink(`/proc/${row.pid}/exe`).catch(() => null)
+      if (path) imagePaths.set(row.pid, path)
     }))
   } else if (platform() === 'darwin') {
     const result = await darwinProcessImages(unknown)
     stale = result.stale
-    for (const [pid, path] of result.images) {
-      imagePaths.set(pid, path)
-      imageIdentities.set(pid, executableFileIdentity(path.replace(/ \(deleted\)$/, '')))
-    }
+    for (const [pid, path] of result.images) imagePaths.set(pid, path)
   }
+  // Stat the proc link itself. If an auto-updater replaced the on-disk path, this still identifies
+  // the exact deleted inode executing in the pane rather than the newer file now at that pathname.
+  const imageFile = (pid: number, path: string) => platform() === 'linux' ? `/proc/${pid}/exe` : path.replace(/ \(deleted\)$/, '')
   // Windows reads no image: the entry point is all there is to keep.
   const readsImages = platform() === 'linux' || platform() === 'darwin'
 
   return rows.filter(row => !stale.has(row.pid)).map((row) => {
     if (!selectedPids.has(row.pid)) return row
     const kept = known.get(row.pid)
-    if (kept) return { ...row, ...kept }
-    const imagePath = imagePaths.get(row.pid)
-    const image = imageIdentities.get(row.pid) ?? null
-    const entrypoint = processEntrypoint(row.args)
-    const entrypointIdentity = entrypoint.includes('/') || entrypoint.includes('\\')
-      ? executableFileIdentity(entrypoint)
-      : null
+    if (kept?.imageFileKey && kept.entrypointFileKey) return { ...row, ...kept }
+    // A file that was not there is no fact: an engine being replaced on disk is gone for a moment, and a process run as
+    // `agent` is told by its file alone. It is looked for again each pass, at one stat for each file still missing.
+    const imagePath = kept?.imagePath ?? imagePaths.get(row.pid)
+    const imageFileKey = kept?.imageFileKey ?? (imagePath && executableFileIdentity(imageFile(row.pid, imagePath))?.fileKey)
+    const entrypoint = kept?.entrypointFileKey ? '' : processEntrypoint(row.args)
+    const entrypointFileKey = kept?.entrypointFileKey ?? (entrypoint.includes('/') || entrypoint.includes('\\')
+      ? executableFileIdentity(entrypoint)?.fileKey
+      : undefined)
     const read: ImageFacts = {
       ...(imagePath && { imagePath }),
-      ...(image && { imageFileKey: image.fileKey }),
-      ...(entrypointIdentity && { entrypointFileKey: entrypointIdentity.fileKey }),
+      ...(imageFileKey && { imageFileKey }),
+      ...(entrypointFileKey && { entrypointFileKey }),
     }
     // An image not read this pass (the helper and lsof both failed) is asked again next pass.
     if (facts && (imagePath || !readsImages)) facts.keepImage(row, read)
