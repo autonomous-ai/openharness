@@ -32674,7 +32674,7 @@ describe('the cards between computers of one account', () => {
       { machineId: B, name: 'Studio', state: 'ready', authMode: 'self', local: false, dial: true },
     ] }))
     const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => dialList([B]) as typeof listed) } })
-    const { connected } = start({ core, peers: pins, listen: fakeListener().listen })
+    const { connected, port } = start({ core, peers: pins, listen: fakeListener().listen })
     seen.fleet!.calls.length = 0
     for (const run of connected) run()
     expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [true]], ['laneEstablish', [B]]])
@@ -32683,6 +32683,12 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.calls.length = 0
     for (const run of connected) run()
     expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]])
+    // Nor once the devices stopped: a link that connects as they go holds nothing.
+    seen.host.watching!(false)
+    await port.stop()
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([])
   })
 
   it('logs each sync it answers, by its kind alone (#5597, the real check)', async () => {
