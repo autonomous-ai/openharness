@@ -16,6 +16,11 @@ want Claude Code to close it in that turn, and to keep every card whose need is 
 Not in scope: the session-start line, a new hook, the product closing a card itself, Codex's skill text. The reminder is
 one code path for both engines, so the change is made for Claude Code alone (section 8).
 
+**On the person's other computers (AGENTS.md 14).** It works the same there. The agent's own computer keeps its cards
+and gives the reminder, whether the dial is attached to it or to another of the person's computers, and a close there
+takes the card off every dial. What cannot be the same: a computer keeps the old words until its CLI updates, and a
+computer that is off closes nothing (its cards leave the other computers' dials after a minute).
+
 ## 2. What we know today
 
 - **The eval already has the simple case, and today's skill passes it.** In `flow-relayed` the person answers on the
