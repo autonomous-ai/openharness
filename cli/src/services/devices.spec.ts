@@ -32482,7 +32482,7 @@ describe('the cards between computers of one account', () => {
     onLane()({ kind: 'alive', machineId: B })
     onLane()({ kind: 'alive', machineId: B })
     await eventually(() => expect(asked).toHaveLength(2))
-    expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000])
+    expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [], heldRows: [] }, 25_000])
   })
 
   it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
@@ -32491,7 +32491,7 @@ describe('the cards between computers of one account', () => {
     const asked = lane(() => synced())
     seen.host.watching!(true)
     // B alone: C is on the list, and not pinned here.
-    expect(asked).toEqual([[B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000]])
+    expect(asked).toEqual([[B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [], heldRows: [] }, 25_000]])
     const { machines } = seen.fleet!.deps
     const flap = (machineId: string) => {
       machines.applyLive([{ machineId, online: false }])
@@ -32737,7 +32737,8 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.deps.machines.applyLive([{ machineId: B, online: true }])
     await vi.advanceTimersByTimeAsync(0)
     expect(asked.map(([, , payload]) => payload)).toEqual([
-      { kind: 'sync', machineId: 'machine-1', held: [] }, { kind: 'sync', machineId: 'machine-1', held: [] },
+      { kind: 'sync', machineId: 'machine-1', held: [], heldRows: [] },
+      { kind: 'sync', machineId: 'machine-1', held: [], heldRows: [] },
     ])
     expect(remoteRows()).toMatchObject([{ text: 'Waiting · Deploy?', newAt: undefined }])
     expect(calls('question')).toHaveLength(1)

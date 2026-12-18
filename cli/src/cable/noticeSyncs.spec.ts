@@ -17,7 +17,7 @@ interface Ask {
 }
 
 /** A dial host whose linked machines are [machines]; each ask waits until the test answers it. */
-function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<string, string[]> } = {}) {
+function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<string, string[]>; heldRows?: Record<string, string[]> } = {}) {
   let at = 0
   let dial = opts.dial ?? true
   const asks: Ask[] = []
@@ -27,6 +27,7 @@ function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<
     machines: () => machines,
     dialHere: () => dial,
     held: (machineId) => opts.held?.[machineId] ?? [],
+    heldRows: (machineId) => opts.heldRows?.[machineId] ?? [],
     ask: (machineId, payload, timeoutMs) => new Promise((answer, fail) => { asks.push({ machineId, payload, timeoutMs, answer, fail }) }),
     apply,
     self: () => SELF,
@@ -50,13 +51,27 @@ describe('NoticeSyncs', () => {
     vi.useRealTimers()
   })
 
-  it('syncs each linked machine when a dial attaches, naming the ids it holds', () => {
-    const h = host([machine(B), machine(C)], { held: { [B]: ['0000000a', '0000000b'] } })
+  // Its rows' ids apart from its cards', as a computer older than rows refuses a whole sync naming an id it does not
+  // know (#5683, noticeFrames.ts idsOf).
+  it('syncs each linked machine when a dial attaches, naming the card and row ids it holds', () => {
+    const h = host([machine(B), machine(C)], { held: { [B]: ['0000000a', '0000000b'] }, heldRows: { [B]: ['s0000000a'] } })
     h.syncs.attached()
     expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
-      { machineId: B, payload: { kind: 'sync', machineId: SELF, held: ['0000000a', '0000000b'] } },
-      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: [] } },
+      { machineId: B, payload: { kind: 'sync', machineId: SELF, held: ['0000000a', '0000000b'], heldRows: ['s0000000a'] } },
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: [], heldRows: [] } },
     ])
+  })
+
+  // The devices name no row until they draw them (#5683 Task 7).
+  it('names no row id while it is not told the rows held', () => {
+    const asks: Record<string, unknown>[] = []
+    const syncs = new NoticeSyncs({
+      machines: () => [machine(B)], dialHere: () => true, held: () => [],
+      ask: (_machineId, payload) => { asks.push(payload); return new Promise(() => {}) },
+      apply: vi.fn(), self: () => SELF, now: () => 0, log: vi.fn(),
+    })
+    syncs.attached()
+    expect(asks).toEqual([{ kind: 'sync', machineId: SELF, held: [], heldRows: [] }])
   })
 
   it('syncs sixteen machines at most', () => {
@@ -67,10 +82,10 @@ describe('NoticeSyncs', () => {
   })
 
   it('syncs a machine that comes online', () => {
-    const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] } })
+    const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] }, heldRows: { [C]: ['w0000000c'] } })
     h.syncs.online(C)
     expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
-      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: ['0000000c'] } },
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: ['0000000c'], heldRows: ['w0000000c'] } },
     ])
   })
 

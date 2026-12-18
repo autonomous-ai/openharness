@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NoticePost, NoticePostCard } from './noticeFrames.js'
-import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange } from './remoteNotices.js'
+import type { MenuOpt } from './limitMenu.js'
+import type { NoticePost, NoticePostCard, NoticeRowCard } from './noticeFrames.js'
+import {
+  REMOTE_ROW_ID, REMOTE_ROWS_MAX, RemoteNotices, type RemoteCard, type RemoteChange, type RemoteRow, type RemoteRowChange,
+} from './remoteNotices.js'
 
 const M1 = 'machine-1'
 const M2 = 'machine-2'
@@ -17,6 +20,16 @@ const card = (id: string, over: Partial<NoticePostCard> = {}): NoticePostCard =>
 const post = (machineId: string, cards: NoticePostCard[], restored = false): NoticePost => ({ kind: 'post', machineId, restored, cards, rows: [] })
 const shown = (over: Partial<RemoteCard>) => expect.objectContaining(over) as RemoteCard
 
+/** [n] distinct stopped rows' ids from [from]. */
+const rowIds = (n: number, from = 0): string[] => ids(n, from).map((id) => `s${id}`)
+/** One of the sending computer's own rows as its post carries it (noticeFrames.ts): a stopped turn unless it says. */
+const rowCard = (id: string, over: Partial<NoticeRowCard> = {}): NoticeRowCard =>
+  ({ id, kind: 'stopped', line: 'Stopped · Interrupted', where: 'Harness', act: '', sound: true, agent: PANE, ...over })
+const rowPost = (machineId: string, rows: NoticeRowCard[], opts: { restored?: boolean; all?: true } = {}): NoticePost =>
+  ({ kind: 'post', machineId, restored: opts.restored ?? false, cards: [], rows, ...(opts.all && { all: opts.all }) })
+const held = (over: Partial<RemoteRow>) => expect.objectContaining(over) as RemoteRow
+const OPTS: MenuOpt[] = [{ key: 'stop', label: 'Stop' }, { key: 'wait', label: 'Wait' }, { key: 'upgrade', label: 'Upgrade' }]
+
 /** `a0000000`, `a0000001`, … */
 function counter(from = 0xa0000000): () => string {
   let next = from
@@ -26,6 +39,7 @@ function counter(from = 0xa0000000): () => string {
 /** The desk with fake dependencies; the fleet places [placed]'s agents on their machines, PANE on M1 unless it says. */
 function desk(hex8 = counter(), placed: Record<string, string> = { [PANE.id]: M1 }) {
   const changes: RemoteChange[] = []
+  const rowChanges: RemoteRowChange[] = []
   const remote = new RemoteNotices({
     now: () => Date.now(),
     clock: () => WALL + Date.now(),
@@ -36,10 +50,13 @@ function desk(hex8 = counter(), placed: Record<string, string> = { [PANE.id]: M1
       return { cancel: () => clearTimeout(timer) }
     },
     changed: (change) => { changes.push(change) },
+    rowsChanged: (change) => { rowChanges.push(change) },
   })
   const agentOf = (machineId: string, id: string): string | undefined =>
     remote.cards().find((each) => each.machineId === machineId && each.id === id)?.agentId
-  return { remote, changes, agentOf }
+  const rowAgentOf = (machineId: string, id: string): string | undefined =>
+    remote.remoteRows().find((each) => each.machineId === machineId && each.id === id)?.agentId
+  return { remote, changes, rowChanges, agentOf, rowAgentOf }
 }
 
 describe('RemoteNotices', () => {
@@ -336,5 +353,287 @@ describe('RemoteNotices', () => {
     expect(vi.getTimerCount()).toBe(0)
     vi.advanceTimersByTime(60_000)
     expect(changes).toHaveLength(2)
+  })
+})
+
+// #5683: a linked computer's own Needs you rows, kept beside its cards under limits of their own
+// (docs/plans/2026-12-18-remote-needs-rows-design.md, On A).
+describe('RemoteNotices rows', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: 0 }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  const S1: RemoteRow = {
+    row: 'ra0000000', machineId: M1, id: 's00000001', kind: 'stopped', line: 'Stopped · Interrupted', where: 'Harness', act: '',
+    agentId: PANE.id, agent: PANE, sound: true, at: WALL,
+  }
+
+  it('shows each new row on a row id of its own, rung when it sounds and is not restored', () => {
+    const { remote, changes, rowChanges } = desk()
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('w00000001', { kind: 'wait', line: 'Waiting · Merge it?', sound: false })])))
+      .toEqual({ taken: ['s00000001', 'w00000001'], limited: [] })
+    const w1: RemoteRow = { ...S1, row: 'ra0000001', id: 'w00000001', kind: 'wait', line: 'Waiting · Merge it?', sound: false }
+    expect(rowChanges).toEqual([{ added: [S1, w1], rang: [S1], changed: [], closed: [] }])
+    expect(remote.remoteRows()).toEqual([S1, w1])
+    expect(remote.remoteRow('ra0000001')).toEqual(w1)
+    expect(remote.remoteRow('ra0000002')).toBeUndefined()
+    expect(remote.heldRows(M1)).toEqual(['s00000001', 'w00000001'])
+    // Rows are not cards.
+    expect(changes).toEqual([])
+    expect(remote.cards()).toEqual([])
+    expect(remote.held(M1)).toEqual([])
+    expect(remote.card('ra0000000')).toBeUndefined()
+
+    // A restored row is shown and never rung.
+    expect(remote.post(M2, rowPost(M2, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
+    expect(rowChanges.at(-1)).toEqual({ added: [held({ row: 'ra0000002', machineId: M2, id: 's00000001' })], rang: [], changed: [], closed: [] })
+  })
+
+  // Review Focus 1: the lane asks again after E2EE_SESSION_GONE (fleet.ts laneAsk), so one post can come twice.
+  it('refreshes a row posted again in place, and never rings it while held', () => {
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    vi.advanceTimersByTime(1_000)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')]))).toEqual({ taken: ['s00000001'], limited: [] })
+    // Its line and agent changed under its id: its row, agent and first showing stay.
+    const edited = rowCard('s00000001', { line: 'Stopped · Out of credit', agent: { ...PANE, name: 'api-2' } })
+    expect(remote.post(M1, rowPost(M1, [edited]))).toEqual({ taken: ['s00000001'], limited: [] })
+    const fresh: RemoteRow = { ...S1, line: 'Stopped · Out of credit', agent: { ...PANE, name: 'api-2' } }
+    expect(remote.post(M1, rowPost(M1, [edited], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
+    expect(rowChanges).toEqual([
+      { added: [S1], rang: [S1], changed: [], closed: [] },
+      { added: [], rang: [], changed: [S1], closed: [] },
+      { added: [], rang: [], changed: [fresh], closed: [] },
+      { added: [], rang: [], changed: [fresh], closed: [] },
+    ])
+    expect(remote.remoteRows()).toEqual([fresh])
+
+    // One first shown restored (a sync's answer) is held: its own post after it does not ring it either.
+    remote.post(M2, rowPost(M2, [rowCard('s00000001')], { restored: true }))
+    remote.post(M2, rowPost(M2, [rowCard('s00000001')]))
+    expect(rowChanges.slice(-2).map(({ rang }) => rang)).toEqual([[], []])
+  })
+
+  it('rings a row closed, then posted again with its sound, again on a new row id', () => {
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    expect(remote.close(M1, ['s00000001'])).toBe(1)
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [S1] })
+    expect(remote.remoteRows()).toEqual([])
+    expect(remote.remoteRow('ra0000000')).toBeUndefined()
+    expect(remote.heldRows(M1)).toEqual([])
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    const again = { ...S1, row: 'ra0000001' }
+    expect(rowChanges.at(-1)).toEqual({ added: [again], rang: [again], changed: [], closed: [] })
+  })
+
+  it('never shows a restored row closed within the minute', () => {
+    const { remote, rowChanges } = desk()
+    expect(remote.close(M1, ['s00000001'])).toBe(0)
+    expect(rowChanges).toEqual([])
+    vi.advanceTimersByTime(59_999)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')], { restored: true })))
+      .toEqual({ taken: ['s00000002'], limited: [] })
+    expect(remote.heldRows(M1)).toEqual(['s00000002'])
+    // A card's close of the same letters hides no row, and a row's close no card.
+    remote.close(M1, ['0000000a'])
+    vi.advanceTimersByTime(1)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
+    // A new post of a row closed is shown whatever came before it.
+    remote.close(M1, ['s00000003'])
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000003')]))).toEqual({ taken: ['s00000003'], limited: [] })
+    expect(remote.heldRows(M1)).toEqual(['s00000002', 's00000001', 's00000003'])
+  })
+
+  it('remembers the newest forty row closes of a machine', () => {
+    const { remote } = desk()
+    remote.close(M1, rowIds(40))
+    remote.close(M1, ['s000000ff'])
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000000'), rowCard('s00000001'), rowCard('s000000ff')], { restored: true })))
+      .toEqual({ taken: ['s00000000'], limited: [] })
+  })
+
+  it('refuses a forty-first row of a machine as limited, its cards apart', () => {
+    const { remote } = desk()
+    expect(REMOTE_ROWS_MAX).toBe(40)
+    expect(remote.post(M1, rowPost(M1, rowIds(40).map((id) => rowCard(id))))).toEqual({ taken: rowIds(40), limited: [] })
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000000'), rowCard('s000000ff')]))).toEqual({ taken: ['s00000000'], limited: ['s000000ff'] })
+    expect(remote.heldRows(M1)).toEqual(rowIds(40))
+    // Its forty cards are its own, and another machine has forty rows of its own.
+    expect(remote.post(M1, post(M1, ids(40).map((id) => card(id))))).toEqual({ taken: ids(40), limited: [] })
+    expect(remote.post(M2, rowPost(M2, [rowCard('s000000ff')]))).toEqual({ taken: ['s000000ff'], limited: [] })
+  })
+
+  // A burst of rows never makes a notify card limited, nor the reverse (the design, On A 1).
+  it('takes a burst of five row posts apart from the cards\', then one a second', () => {
+    const { remote } = desk()
+    for (const id of rowIds(5)) expect(remote.post(M1, rowPost(M1, [rowCard(id)]))).toEqual({ taken: [id], limited: [] })
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000000'), rowCard('s000000ff')]))).toEqual({ taken: [], limited: ['s00000000', 's000000ff'] })
+    expect(remote.post(M1, post(M1, [card('0000000a')]))).toEqual({ taken: ['0000000a'], limited: [] })
+    // Restored posts aside.
+    expect(remote.post(M1, rowPost(M1, [rowCard('s000000fe')], { restored: true }))).toEqual({ taken: ['s000000fe'], limited: [] })
+    vi.advanceTimersByTime(999)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s000000ff')]))).toEqual({ taken: [], limited: ['s000000ff'] })
+    vi.advanceTimersByTime(1)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s000000ff')]))).toEqual({ taken: ['s000000ff'], limited: [] })
+    expect(remote.post(M1, rowPost(M1, [rowCard('s000000fd')]))).toEqual({ taken: [], limited: ['s000000fd'] })
+
+    // The reverse: five card posts leave the rows' burst whole.
+    const other = desk()
+    for (const id of ids(5)) other.remote.post(M2, post(M2, [card(id)]))
+    expect(other.remote.post(M2, post(M2, [card('000000ff')]))).toEqual({ taken: [], limited: ['000000ff'] })
+    for (const id of rowIds(5)) expect(other.remote.post(M2, rowPost(M2, [rowCard(id)]))).toEqual({ taken: [id], limited: [] })
+  })
+
+  // #5326: the usage-limit menu takes its quota row's place on a dial that picks.
+  it('resolves a menu\'s replaces to its quota row\'s id here once the whole post is applied', () => {
+    const { remote } = desk()
+    const menu = rowCard('q00000001', { kind: 'menu', line: 'Usage limit · resets 3:50pm', act: 'm', opts: OPTS, pick: true, replaces: 'u00000001' })
+    const quota = rowCard('u00000001', { kind: 'quota', line: 'Usage limit · resets 3:50pm', act: 'v', pick: false })
+    expect(remote.post(M1, rowPost(M1, [menu, quota]))).toEqual({ taken: ['q00000001', 'u00000001'], limited: [] })
+    expect(remote.remoteRow('ra0000000')).toEqual({
+      ...S1, id: 'q00000001', kind: 'menu', line: 'Usage limit · resets 3:50pm', act: 'm', opts: OPTS, pick: true, replaces: 'ra0000001',
+    })
+    expect(remote.remoteRow('ra0000001')).toEqual(held({ id: 'u00000001', act: 'v', pick: false }))
+    expect(remote.remoteRow('ra0000001')).not.toHaveProperty('replaces')
+
+    // With its quota row not held here, it has none.
+    remote.post(M2, rowPost(M2, [menu]))
+    expect(remote.remoteRow('ra0000002')).toEqual(held({ machineId: M2, id: 'q00000001' }))
+    expect(remote.remoteRow('ra0000002')).not.toHaveProperty('replaces')
+  })
+
+  // The leader's answer 3, Review Focus 6: a computer that started again names every row it holds.
+  it('closes the sender\'s rows an all post does not name, with no ring, and keeps the rest in place', () => {
+    const { remote, rowChanges, changes } = desk()
+    remote.post(M1, post(M1, [card('0000000a')]))
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002'), rowCard('w00000001', { kind: 'wait' })]))
+    remote.post(M2, rowPost(M2, [rowCard('s00000002')]))
+    const [s1, s2, w1] = remote.remoteRows()
+    const all = rowPost(M1, [rowCard('s00000001')], { all: true })
+    expect(remote.post(M1, all)).toEqual({ taken: ['s00000001'], limited: [] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [s1], closed: [s2, w1] })
+    expect(remote.heldRows(M1)).toEqual(['s00000001'])
+    // B's cards stay, and another machine's rows.
+    expect(remote.held(M1)).toEqual(['0000000a'])
+    expect(changes).toHaveLength(1)
+    expect(remote.heldRows(M2)).toEqual(['s00000002'])
+    // Their closes are remembered, as any close.
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000002')], { restored: true }))).toEqual({ taken: [], limited: [] })
+
+    // The same all post again leaves what the first left, with no ring.
+    vi.advanceTimersByTime(1_000)
+    expect(remote.post(M1, all)).toEqual({ taken: ['s00000001'], limited: [] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [s1], closed: [] })
+
+    // With no row left on B, all of B's rows close.
+    expect(remote.post(M1, rowPost(M1, [], { all: true }))).toEqual({ taken: [], limited: [] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [s1] })
+    expect(remote.heldRows(M1)).toEqual([])
+    // And again, with none held, nothing is told.
+    const told = rowChanges.length
+    expect(remote.post(M1, rowPost(M1, [], { all: true }))).toEqual({ taken: [], limited: [] })
+    expect(rowChanges).toHaveLength(told)
+  })
+
+  // Closing costs nothing: the all is applied before the burst is read.
+  it('closes the sender\'s other rows with an all post past the burst, its own rows limited', () => {
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')]))
+    for (let n = 0; n < 4; n++) remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    const [s1, s2] = remote.remoteRows()
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000003')], { all: true })))
+      .toEqual({ taken: [], limited: ['s00000001', 's00000003'] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [s2] })
+    expect(remote.remoteRows()).toEqual([s1])
+  })
+
+  it('closes a lost machine\'s rows with its cards after 60 s with no ring, unless it is back', () => {
+    const { remote, changes, rowChanges } = desk()
+    remote.post(M1, post(M1, [card('0000000a')]))
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')]))
+    // A machine with rows alone here is lost too.
+    remote.post(M2, rowPost(M2, [rowCard('s00000003')]))
+    remote.lost(M1)
+    remote.lost(M2)
+    vi.advanceTimersByTime(30_000)
+    remote.back(M2)
+    vi.advanceTimersByTime(30_000)
+    expect(changes.at(-1)).toEqual({ rang: [], shown: [], closed: [shown({ machineId: M1, id: '0000000a' })] })
+    expect(rowChanges.at(-1)).toEqual({
+      added: [], rang: [], changed: [], closed: [held({ machineId: M1, id: 's00000001' }), held({ machineId: M1, id: 's00000002' })],
+    })
+    expect(remote.heldRows(M1)).toEqual([])
+    expect(remote.heldRows(M2)).toEqual(['s00000003'])
+
+    // Not remembered as closes: back, it posts them again restored, shown with no ring.
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
+    expect(rowChanges.at(-1)).toEqual({ added: [held({ id: 's00000001' })], rang: [], changed: [], closed: [] })
+
+    // A machine with rows alone and lost: its loss closes its rows and tells no card.
+    remote.lost(M2)
+    vi.advanceTimersByTime(60_000)
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [held({ machineId: M2, id: 's00000003' })] })
+    expect(changes).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('closes the rows and cards a close names, each told apart', () => {
+    const { remote, changes, rowChanges } = desk()
+    remote.post(M1, post(M1, [card('0000000a')]))
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    // Another machine's close of them closes nothing.
+    expect(remote.close(M2, ['0000000a', 's00000001'])).toBe(0)
+    expect(remote.close(M1, ['0000000a', 's00000001', 'w00000009'])).toBe(2)
+    expect(changes.at(-1)).toEqual({ rang: [], shown: [], closed: [shown({ id: '0000000a' })] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [{ ...S1, row: 'ra0000001' }] })
+    expect(rowChanges).toHaveLength(2)
+  })
+
+  it('drops a row the person cleared at once, gives it back, and remembers its close', () => {
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    expect(remote.remoteRowDone('ra0000000')).toEqual(S1)
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [S1] })
+    expect(remote.heldRows(M1)).toEqual([])
+    // Another dial's ✕ a moment later, and a card's row id, find none.
+    expect(remote.remoteRowDone('ra0000000')).toBeUndefined()
+    expect(rowChanges).toHaveLength(2)
+    // A sync's answer that crossed the ✕ does not bring it back.
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: [], limited: [] })
+  })
+
+  it('hangs an outside agent\'s rows on the id its cards have, and a placed pane agent\'s on that agent', () => {
+    const { remote, agentOf, rowAgentOf } = desk()
+    remote.post(M1, post(M1, [card('0000000a', { agent: OUTSIDE })]))
+    remote.post(M1, rowPost(M1, [rowCard('w00000001', { kind: 'wait', agent: OUTSIDE }), rowCard('s00000001')]))
+    const outside = agentOf(M1, '0000000a')
+    expect(outside).toMatch(/^n[0-9a-f]{8}$/)
+    expect(rowAgentOf(M1, 'w00000001')).toBe(outside)
+    expect(rowAgentOf(M1, 's00000001')).toBe(PANE.id)
+
+    // Its rows alone keep its id for a card that comes after them.
+    remote.close(M1, ['0000000a'])
+    vi.advanceTimersByTime(1_000)
+    remote.post(M1, post(M1, [card('0000000b', { agent: OUTSIDE })]))
+    expect(agentOf(M1, '0000000b')).toBe(outside)
+    // Another outside agent's row is another agent here.
+    remote.post(M1, rowPost(M1, [rowCard('w00000002', { kind: 'wait', agent: OUTSIDE_2 })]))
+    expect(rowAgentOf(M1, 'w00000002')).toMatch(/^n[0-9a-f]{8}$/)
+    expect(rowAgentOf(M1, 'w00000002')).not.toBe(outside)
+  })
+
+  it('mints row ids no card has, and card row ids no row has', () => {
+    // Every other draw is the same, so each new id draws one taken already.
+    const fresh = counter(0xb0000000)
+    let draws = 0
+    const { remote } = desk(() => draws++ % 2 === 0 ? '00000001' : fresh())
+    remote.post(M1, post(M1, [card('0000000a')]))
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('w00000001', { kind: 'wait', agent: OUTSIDE })]))
+    remote.post(M1, post(M1, [card('0000000b', { agent: OUTSIDE_2 })]))
+    const rows = [...remote.cards(), ...remote.remoteRows()].map(({ row }) => row)
+    expect(rows.every((row) => REMOTE_ROW_ID.test(row))).toBe(true)
+    expect(new Set(rows).size).toBe(4)
+    const agents = [...remote.cards(), ...remote.remoteRows()].map(({ agentId }) => agentId)
+    expect(new Set(agents).size).toBe(3)
   })
 })
