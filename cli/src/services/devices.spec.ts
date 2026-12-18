@@ -12842,6 +12842,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(menuLines()).toEqual(['[device] limit menu · upgrade'])
         })
 
+        // Drawn after its turn stopped on the limit, nothing sent to the agent since: the next start is a turn after
+        // it, which ends it (#5682).
+        it('a menu announced while its agent is stopped goes at the next start', () => {
+          const { port } = withNeeds()
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'Usage limit reached' } })
+          port.card(menuAsked())
+          expect(menuRow()).toBeDefined()
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+          expect(menuRow()).toBeUndefined()
+        })
+
         // One beep a need (#5494): the menu after a quota row that rang is that stop, drawn as Claude Code asks it.
         it('on a dial that picks, the menu in the place of a quota row that rang does not ring; a separate stop after its turn rings again', async () => {
           const { port, listener } = devices({ core: bound() })
@@ -13084,6 +13096,54 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(quotaLines()).toEqual(['[device] quota · claude · session · rang', '[device] quota · codex · usage · rang',
             '[device] quota · closed · turn'])
         })
+
+        // The core can read a pane before its rollout (#5682): a dialog or question drawn as its turn fails is
+        // announced, then the failure, then the recaps' start. The core holds it open until the pane shows it gone, so
+        // its row stays through that start, and goes at the next if no close came.
+        it.each([
+          ['a dialog', { requestId: 'd_1', questions: [], dialog: 'daemon' }],
+          ['a pane question', { requestId: 'q_1', questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes'] }] }],
+        ])('%s asked before its failed turn\'s start was told keeps its row through that start', async (_, payload) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async ([needs]) => {
+            port.card({ type: 'commander_question', agentId: 'h1', payload })
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows().map((row) => row.id)).toEqual([id])
+            expect(items(framed(needs, 'needs').at(-1))!.map((row) => row.id)).toEqual([id])
+            // Its close lost, it outlives that one turn alone.
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // The other order: the failure told first, then a dialog drawn after it, both before that turn's start.
+        it('a dialog read after its turn\'s failure, before that turn\'s start was told, keeps its row through it',
+          async () => {
+            const { port } = devices({ core: codexPane() })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([NEEDS], async () => {
+              port.card(failed('Something went wrong.'))
+              port.card({ type: 'commander_question', agentId: 'h1',
+                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
+              await vi.advanceTimersByTimeAsync(0)
+              const [{ id }] = rows()
+              for (const frame of [turnStarted(), DONE]) port.card(frame)
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows().map((row) => row.id)).toEqual([id])
+              port.card(turnStarted())
+              port.card(processing())
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows()).toEqual([])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
 
         // Every failed turn, not a quota stop's alone: its failure stays the agent's last turn, in the round dial's drawer too.
         it('an ordinary failed turn stays failed, and its start is not told after it', async () => {
