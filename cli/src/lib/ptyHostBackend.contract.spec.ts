@@ -9,7 +9,9 @@ import { PtyHostBackend } from './ptyHostBackend.js'
 import { PTY_HOST_INSTANCE, PTY_HOST_INSTANCE_SOURCE } from './ptyHost/instance.js'
 import { listDiscoveries } from './ptyHost/launch.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
+import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { removeTree, runTerminalBackendContract, SHELL } from './terminalBackend.contract.js'
+import { terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalInventoryResult } from './terminalTypes.js'
 
 const enabled = process.env.RUN_TERMINAL_CONTRACT === '1'
@@ -131,6 +133,38 @@ async function readyBackend(home: string): Promise<PtyHostBackend> {
     } finally {
       first.dispose()
       second?.dispose()
+      await stopHost(home)
+    }
+  }, CASE_TIMEOUT_MS)
+
+  // A Windows guest's own host (windows/guestHostBackend.ts) is one of these, never discovered: a pass reads its panes'
+  // titles alone (#5674).
+  it('a discovery pass tells a title that changed on a host it does not discover, and finds no agent there', async () => {
+    const home = freshHome('pty-titles-')
+    const backend = await readyBackend(home)
+    const told = new Map<string, string>()
+    const found: unknown[] = []
+    const reconciler = new TerminalAgentReconciler({
+      current: () => [], backends: [], backendOrder: ['ptyhost'], titleHosts: () => [backend],
+      probe: async () => ({ processTableAvailable: true, targets: [], agents: [], ambiguousPlacements: new Set() }),
+      onDiscovered: (agent) => { found.push(agent) }, onObserved: () => {}, onDormant: () => {}, onRemoved: () => {},
+      onTitles: (titles, changed) => { for (const route of changed) told.set(route, titles.get(route) ?? '') },
+    })
+    try {
+      // Each line it reads becomes its title, as an engine sets one (OSC 0).
+      const script = String.raw`process.stdin.on('data', (line) => process.stdout.write('\x1b]0;' + String(line).trim() + '\x07')); process.stdout.write('\x1b]0;Plan the release\x07')`
+      const created = await backend.create({ command: [process.execPath, '-e', script] })
+      if (created.state !== 'succeeded') throw new Error(`create failed: ${JSON.stringify(created)}`)
+      const title = async () => { await reconciler.trigger(); return told.get(terminalRouteKey(created.runtime)) }
+      expect(await until(title, (value) => value === 'Plan the release')).toBe('Plan the release')
+      expect((await backend.typeLiteral(created.runtime, 'Ship the release')).state).toBe('succeeded')
+      expect((await backend.sendKey(created.runtime, 'enter')).state).toBe('succeeded')
+      expect(await until(title, (value) => value === 'Ship the release')).toBe('Ship the release')
+      expect(found).toEqual([])
+      expect((await backend.kill(created.runtime)).state).toBe('succeeded')
+    } finally {
+      reconciler.stop()
+      backend.dispose()
       await stopHost(home)
     }
   }, CASE_TIMEOUT_MS)
