@@ -506,6 +506,21 @@ export function glassLine(state: 'wake' | 'sleep', tail: string): string {
   return `${state === 'sleep' ? 'lock' : 'unlock'} ${state} · ${tail}`
 }
 
+/** What a Pro's held pet asks its agent (#5643), each typed to it as the person's own words go: Status and Needs me. Kept
+ *  here, not on the Pro, so the words change without an OTA. */
+export const ASK_PROMPTS = {
+  status: "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble.",
+  needs: 'What needs me right now? List only what waits on me (a decision, an answer, a review, a sign-in, a step on a device), most urgent first, a line each with the one thing you need from me. If nothing does, say so in one line.',
+} as const
+export type AskKind = keyof typeof ASK_PROMPTS
+/** An agent is asked at most once in this long, so a double tap types its prompt once. */
+const ASK_REPEAT_MS = 5_000
+
+/** An ask's count line: its kind, none for a frame that names neither, and what came of it. Never its agent. */
+export function askLine(ask: AskKind | undefined, outcome: 'sent' | 'refused'): string {
+  return `cable: ask${ask ? ` ${ask}` : ''} · ${outcome}`
+}
+
 /**
  * Everything the session needs from the rest of the daemon. An interface rather than a direct import so
  * the protocol can be tested against a fake — the alternative is a suite that needs tmux, a microphone
@@ -726,6 +741,8 @@ export interface CableHost {
   glassState?(): 'wake' | 'sleep' | undefined
   /** This dial was sent the last glass state as its session started: counted by the fleet with no dial's id. */
   glassReplayed?(state: 'wake' | 'sleep'): void
+  /** A Pro's ask was typed to its agent or refused: counted by the fleet with no dial's id (askLine). */
+  asked?(ask: AskKind | undefined, outcome: 'sent' | 'refused'): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -1043,6 +1060,10 @@ export class CableSession {
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
    *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
+  /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
+  private asksOn = false
+  /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS: a repeat is dropped. */
+  private readonly askedAt = new Map<string, number>()
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -1082,6 +1103,7 @@ export class CableSession {
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = this.wakeOn = this.glassOn = false
+    this.asksOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1903,6 +1925,10 @@ export class CableSession {
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
             // Only a P4 board numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
             ...(this.seqOn ? ['resync'] : []),
+            // A Pro offers its held pet's Status and Needs me only when told, so one on an older daemon never sends an ask
+            // nobody reads (#5643). A P4 board's alone, as resync: a round dial's list stays as it was, and the Max reads
+            // it as nothing.
+            ...(this.seqOn ? ['ask'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
             ...(this.host.visit ? ['visit'] : []),
@@ -1924,6 +1950,7 @@ export class CableSession {
           ],
         })
         this.welcomed.settle(true)
+        this.asksOn = this.seqOn
         // Log a dial that is new OR that came back running something else. The version half of that test
         // is not decoration: a dial reboots into its new image after an update and greets with the SAME
         // mac, so keying the line on the mac alone suppresses the one line anybody wants after an OTA —
@@ -2477,6 +2504,9 @@ export class CableSession {
         return
       case 'needs.pick':
         await this.needsPick(msg.id, msg.key)
+        return
+      case 'ask':
+        await this.ask(msg)
         return
       case 'voice.begin': {
         this.voiceAnswer = undefined
@@ -3141,6 +3171,32 @@ export class CableSession {
       && this.host.needsPick?.(id, key) === true
     this.logAsk(`cable: needs.pick · ${taken ? key : 'unknown'}`, now)
     await this.rowsFirst()
+  }
+
+  /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
+   *  sendTurn, and answered `ask.done`. Taken only as `{t, agent, ask}`, after a welcome that named `ask`, for an agent of
+   *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken: a double tap types it once.
+   *  Refused before that welcome, from a dial not told, or of another shape, it is answered nothing, as the dial asked
+   *  nothing this session reads. Each is counted by the host with no id: never the agent, its name or the words. */
+  private async ask(msg: Message): Promise<void> {
+    const { agent, ask } = msg
+    const kind = ask === 'status' || ask === 'needs' ? ask : undefined
+    if (!kind || typeof agent !== 'string' || Object.keys(msg).length !== 3 || !this.asksOn) {
+      this.host.asked?.(kind, 'refused')
+      return
+    }
+    const now = performance.now()
+    for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
+    let ok = false
+    if (this.lastRing.some((a) => a.id === agent) && !this.askedAt.has(agent)) {
+      this.askedAt.set(agent, now)
+      try {
+        const sent = await this.host.sendTurn(agent, ASK_PROMPTS[kind], undefined, this.tell)
+        ok = !sent || sent.ok
+      } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
+    }
+    this.host.asked?.(kind, ok ? 'sent' : 'refused')
+    await this.send({ t: 'ask.done', agent, ask: kind, ok })
   }
 
   /** The presses refused as too fast at [now], by [asks], are answered once, with the dial's rows, when their second ends
