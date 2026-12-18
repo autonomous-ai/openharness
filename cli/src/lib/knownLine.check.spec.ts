@@ -34,7 +34,8 @@ type Rule = 'table' | 'table-uninitialized' | 'table-assigned' | 'table-argument
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
 
-interface Walked { findings: Finding[]; knownLineClasses: string[]; tables: number; tableArguments: number }
+/** [tables] names each table the walk found, `'<path>#<name>'`. */
+interface Walked { findings: Finding[]; knownLineClasses: string[]; tables: string[]; tableArguments: number }
 
 /** What each real-tree failure prints. */
 const WHY: Record<Rule, string> = {
@@ -529,7 +530,7 @@ function walk(sources: readonly Source[]): Walked {
         findings.push({ at: lineAt(file, node), rule: 'shown-type' })
     } else if (!typesAValue(node)) findings.push({ at: lineAt(file, node), rule: 'shown-type' })
   }
-  return { findings, knownLineClasses: knownLineClasses.sort(), tables: tableSites.size, tableArguments }
+  return { findings, knownLineClasses: knownLineClasses.sort(), tables: [...tableSites].sort(), tableArguments }
 }
 
 /** Every source file under cli/src but specs, tests, `testing/` and the core's files. */
@@ -757,7 +758,9 @@ describe('the known-line check (#5378)', () => {
     const { findings, tables, tableArguments } = realWalk()
     expect(findings.map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
     // So a change to how it reads (a renamed lineOf, a moved knownLine.ts) cannot quietly find nothing.
-    expect(tables, 'the KnownLines tables the walk found').toBeGreaterThanOrEqual(11)
+    expect(tables.length, 'the KnownLines tables the walk found').toBeGreaterThanOrEqual(11)
+    // The dialogs' lines, in a file the core's process loads (#5694): the walk reads the core's files too.
+    expect(tables).toContain('lib/dialogLines.ts#DIALOG_LINES')
     expect(tableArguments, 'the lineOf calls and KnownLine supers the walk checked').toBeGreaterThanOrEqual(14)
     expect(loggedLines(realTree()).map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
   })
