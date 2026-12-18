@@ -912,6 +912,14 @@ describe('the hold', () => {
       expectUntouched(agent)
     })
 
+    it('a Stop that comes while that is taken along', async () => {
+      const agent = await running('codex')
+      agent.deps.checkpoints.dropHome.mockImplementation(async () => { agent.cancel() })
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(calls).not.toContain('hold')
+      expectUntouched(agent)
+    })
+
     it('a record that cannot be written', async () => {
       const agent = await running('claude')
       agent.deps.registry.beginHomeRestart.mockRejectedValue(Error('ENOSPC'))
