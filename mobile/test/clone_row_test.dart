@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/phone/clone_row.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -52,13 +53,14 @@ class _CloneConn extends PagerConn {
 
 final _creationId = 'c1'.padRight(32, '0');
 
-DeskCloneRef _clone(String creationId) => DeskCloneRef(
-  machineId: 'm',
-  creationId: creationId,
-  repository: 'owner/big-repo',
-  engine: 'claude',
-  index: 1,
-);
+DeskCloneRef _clone(String creationId, {String name = 'big-repo'}) =>
+    DeskCloneRef(
+      machineId: 'm',
+      creationId: creationId,
+      repository: 'owner/$name',
+      engine: 'claude',
+      index: 1,
+    );
 
 DeskTab _work(List<DeskCloneRef> clones) => DeskTab(
   id: 't1',
@@ -72,15 +74,16 @@ DeskTab _work(List<DeskCloneRef> clones) => DeskTab(
 );
 
 Future<(AppNotifier, _CloneConn, PhoneSearchController)> _find(
-  WidgetTester tester,
-) async {
+  WidgetTester tester, {
+  List<DeskCloneRef>? clones,
+}) async {
   final conn = _CloneConn();
   final app = (await tester.runAsync(
     () => deskApp(
       conn,
       opensTerminals: false,
       tabs: [
-        _work([_clone(_creationId)]),
+        _work(clones ?? [_clone(_creationId)]),
       ],
     ),
   ))!;
@@ -332,6 +335,72 @@ void main() {
     );
     final agent = search.rows.firstWhere((row) => row.entry?.agent.id == 'a');
     expect(words(find.text(agent.title)).maxLines, 1);
+    await _close(tester);
+  });
+
+  testWidgets('21 clones drawn: 19 are followed, Cancel works on the others, '
+      'and one that ends lets the next be followed', (tester) async {
+    tester.view
+      ..physicalSize = const Size(390, 4000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String id(int i) => 'c${i.toString().padLeft(2, '0')}x'.padRight(32, '0');
+    final (app, conn, _) = await _find(
+      tester,
+      clones: [for (var i = 0; i < 21; i++) _clone(id(i), name: 'repo-$i')],
+    );
+    List<Object?> followed() => [
+      for (final (asked, _) in conn.statuses) asked['creationId'],
+    ];
+    Finder row(int i) => find.ancestor(
+      of: find.text('Cloning owner/repo-$i'),
+      matching: find.byType(CloneRow),
+    );
+    expect(find.byType(CloneRow), findsNWidgets(21));
+    expect(followed(), hasLength(19));
+    final waiting = [
+      for (var i = 0; i < 21; i++)
+        if (!followed().contains(id(i))) i,
+    ];
+
+    // A row past them says its line alone, with nothing that moves, and its
+    // Cancel stops its own clone.
+    final (last, next) = (waiting.last, waiting.first);
+    expect(
+      find.descendant(
+        of: row(last),
+        matching: find.byType(LinearProgressIndicator),
+      ),
+      findsNothing,
+    );
+    await tester.tap(
+      find.descendant(of: row(last), matching: find.text('Cancel')),
+    );
+    await tester.pump();
+    expect(conn.asked.where((a) => a.$1 == 'project_clone_cancel').single.$2, {
+      'repositoryUrl': 'owner/repo-$last',
+    });
+    expect(followed().last, id(last), reason: 'asked how it ended');
+    conn.statuses.last.$2.complete({
+      'creationId': id(last),
+      'state': 'cancelled',
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Cloning owner/repo-$last'), findsNothing);
+    expect(followed(), isNot(contains(id(next))));
+
+    // One that failed is drawn still, and no longer counts.
+    conn.statuses.first.$2.complete({
+      'creationId': conn.statuses.first.$1['creationId'],
+      'state': 'failed',
+      'failure': {'code': 'CLONE_TIMEOUT'},
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Close'), findsOneWidget);
+    expect(followed().last, id(next));
+    expect(app.deskTabs.single.clones, hasLength(20));
     await _close(tester);
   });
 }
