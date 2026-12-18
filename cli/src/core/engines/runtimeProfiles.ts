@@ -20,6 +20,8 @@ export interface RuntimeProfilesDeps {
   handles(engine: string): boolean
   resolve(id: string): RegisteredSession | undefined
   transport: RuntimeTransport
+  /** Stores a version just written on its row (`Registry.saveVersion`). */
+  saveVersion(): void
 }
 
 function evidence(frames: readonly LiveFrame[]): RuntimeRecord[] {
@@ -32,10 +34,11 @@ function evidence(frames: readonly LiveFrame[]): RuntimeRecord[] {
   return records
 }
 
-export function createRuntimeProfiles({ local, handles, resolve, transport }: RuntimeProfilesDeps) {
+export function createRuntimeProfiles({ local, handles, resolve, transport, saveVersion }: RuntimeProfilesDeps) {
   let changed: ((id: string) => void) | null = null
-  const remote = createRuntimeSessions({ resolve, transport, changed: id => changed?.(id) })
+  const remote = createRuntimeSessions({ resolve, transport, changed: id => changed?.(id), saveVersion })
   local.onChanged = id => changed?.(id)
+  local.onVersion = saveVersion
   const forId = (id: string) => handles(resolve(id)?.engine ?? '') ? remote : local
   const forSession = (session: RegisteredSession) => handles(session.engine) ? remote : local
   const rawUnavailable = (): never => { throw new EngineReadError('ENGINE_INVALID_REQUEST') }

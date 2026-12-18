@@ -1109,8 +1109,8 @@ export type AgentLife =
 export interface FollowOptions {
   /** Receive an ephemeral publication lease on each followed view; no lease is written to the registry. */
   frames?: boolean
-  /** Told `running` at every look at an agent, as a harness's viewer is attached; else once each time it starts
-   *  running here. */
+  /** Told `running` at each look at an agent whose view changed since it was last told (the workspaces); with `having`,
+   *  at every look, as a harness's viewer is attached; else once each time it starts running here (core/agentLife.ts). */
   each?: boolean
   /** Only the agents whose row has each of these fields set (the viewers: `dsh`). At most `FOLLOW_HAVING_MAX`. */
   having?: readonly string[]

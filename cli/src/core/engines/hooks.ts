@@ -32,7 +32,7 @@ export interface EngineHookDeps {
   tmuxBackend: unknown
   /** A ptyhost hint names a pane of the Harness PTY host; without that backend there is nothing it can point at. */
   ptyHostBackend?: unknown
-  agentReconciler: Pick<TerminalAgentReconciler, 'triggerHint' | 'nudge'>
+  agentReconciler: Pick<TerminalAgentReconciler, 'triggerHint' | 'nudge' | 'activity'>
   registry: Pick<typeof registry, 'byRuntimeEngine' | 'byAgent'>
   syncSession: (row: RegisteredSession) => void
 }
@@ -243,9 +243,11 @@ export function createEngineHooks(deps: EngineHookDeps) {
   }
 
   // SessionEnd describes the mutable engine session, never process lifetime. Reconcile now; discovery
-  // decides whether the agent still exists from terminal inventory + ps.
+  // decides whether the agent still exists from terminal inventory + ps. And once more within the activity
+  // period: the engine runs this hook itself, so the first pass mostly sees it still there (#5674).
   const onSessionEnd = (_sessionId: string, _reason: string | undefined): void => {
     agentReconciler.nudge()
+    agentReconciler.activity()
   }
   const onAdmissionHeld = (id: string, reason: string | undefined): void => {
     const row = registry.byAgent(id)

@@ -28,6 +28,8 @@ export interface TerminalWatchDeps {
   resolve: (agentId: string) => RegisteredSession | undefined
   /** Tell a process what its viewer is shown; false when it could not be told (the stream then closes). */
   tell: (service: string, viewer: string, output: TerminalWatchOutput) => boolean
+  /** The stream manager's `onOutput`, as the core's own streams have it: a watched pane printed, or its stream ended. */
+  onPaneOutput: (agentId: string) => void
   /** The processes that may watch: a viewer is only ever an experiment's. */
   watchers: ReadonlySet<string>
   /** The core's gate for an agent changing host (hostMove/gate.ts): a viewer that opens during a move counts as
@@ -61,6 +63,7 @@ export function createTerminalWatch(deps: TerminalWatchDeps) {
     terminals: deps.terminals as TerminalBackendCoordinator,
     resolveAgent: deps.resolve,
     streamingAvailable: true,
+    onOutput: deps.onPaneOutput,
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
     sendTarget: (viewer, type, payload) => show(viewer, { type, payload }),
     sendBinaryTarget: (viewer, frame) => {

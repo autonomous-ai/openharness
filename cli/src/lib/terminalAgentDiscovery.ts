@@ -3,6 +3,7 @@ import {
   agentAliasOwner,
   agentCommandOwnershipSnapshot,
   agentCommandOwnershipSnapshotAsync,
+  ownershipFingerprint,
   PROCESS_ENGINES,
   type AgentCommandOwnershipSnapshot,
 } from './engineBin.js'
@@ -14,6 +15,7 @@ import { probeHermesHome, probeHermesSandbox } from '../engines/identities.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import {
   ambiguousAgentProcess,
+  createProcessFacts,
   engineChildren,
   engineProcessMatchScore,
   enrichProcessRows,
@@ -22,6 +24,8 @@ import {
   processRows,
   processTreePids,
   resumeSessionId,
+  type ProcessFacts,
+  type ProcessMatches,
   type ProcessRow,
 } from './processTable.js'
 import { processIdentityKey, processIdentityOf, sameProcessIdentity, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
@@ -163,6 +167,7 @@ function rootOwner(
   excluded: ReadonlySet<number>,
   ownership: AgentCommandOwnershipSnapshot,
   hintedEngine?: AgentEngine,
+  facts?: ProcessFacts,
 ): RootOwner {
   const queue: Array<{ pid: number; depth: number }> = [{ pid: root.rootPid, depth: 0 }]
   const matches: Array<{ row: ProcessRow; engine: AgentEngine; depth: number; score: number }> = []
@@ -179,11 +184,16 @@ function rootOwner(
     const row = byPid.get(current.pid)
     if (row) processes.push(row)
     if (row && !excluded.has(row.pid)) {
-      for (const engine of PROCESS_ENGINES) {
-        const score = engineProcessMatchScore(row, engine, ownership)
-        if (score > 0) matches.push({ row, engine, depth: current.depth, score })
-      }
-      if (ambiguousAgentProcess(row, ownership)) {
+      // Pure in the row and the snapshot, so a process is scored once a generation of the engine commands.
+      const match = (): ProcessMatches => ({
+        scores: PROCESS_ENGINES.map((engine) => engineProcessMatchScore(row, engine, ownership)),
+        ambiguous: ambiguousAgentProcess(row, ownership),
+      })
+      const { scores, ambiguous } = facts ? facts.matches(row, match) : match()
+      PROCESS_ENGINES.forEach((engine, index) => {
+        if (scores[index] > 0) matches.push({ row, engine, depth: current.depth, score: scores[index] })
+      })
+      if (ambiguous) {
         const aliasOwner = agentAliasOwner([row.imageFileKey, row.entrypointFileKey], ownership)
         if (aliasOwner === 'unknown' && (hintedEngine === 'cursor' || hintedEngine === 'grok')) {
           matches.push({ row, engine: hintedEngine, depth: current.depth, score: 1 })
@@ -241,6 +251,7 @@ export function discoverTerminalAgentsFromSnapshot(
   backendOrder: readonly string[],
   hints: ReadonlyMap<string, AgentEngine> = new Map(),
   ownership?: AgentCommandOwnershipSnapshot,
+  facts?: ProcessFacts,
 ): { agents: DiscoveredTerminalAgent[]; ambiguousPlacements: Set<string>; paneProcesses: Map<string, ProcessIdentity[]> } {
   // Every pane belongs to this same snapshot. Build the process indexes once per scan, rather
   // than copying the whole machine's process table for every persistent pane. Keep them local:
@@ -259,7 +270,7 @@ export function discoverTerminalAgentsFromSnapshot(
     // Which engine owns each command on PATH, read only once a pane is there to own: walking PATH for every
     // engine was most of an idle core's CPU, every pass, with no pane at all (#3880).
     ownership ??= agentCommandOwnershipSnapshot()
-    const owner = rootOwner(root, byPid, children, excluded, ownership, hints.get(terminalRouteKey(root.runtime)))
+    const owner = rootOwner(root, byPid, children, excluded, ownership, hints.get(terminalRouteKey(root.runtime)), facts)
     paneProcesses.set(terminalPlacementKey(root.runtime), owner.processes)
     if (owner.ambiguous) {
       ambiguousPlacements.add(terminalPlacementKey(root.runtime))
@@ -300,6 +311,8 @@ export function discoverTerminalAgentsFromSnapshot(
 
 /** Whether the last pass saw a pane: the next one then reads the process table beside the panes. */
 let panesLastPass = false
+/** What the passes learned of the processes in the panes, kept while they run (processTable.ts `createProcessFacts`). */
+const facts = createProcessFacts()
 
 /** Probe all targets independently while reading the OS process table at most once. */
 export async function probeTerminalAgents(
@@ -320,14 +333,19 @@ export async function probeTerminalAgents(
   panesLastPass = roots.length > 0
   const rows = beside || roots.length ? await (beside ?? processRows()) : []
   if (!rows) return { processTableAvailable: false, targets, agents: [], ambiguousPlacements: new Set() }
-  const enrichedRows = await enrichProcessRows(rows, processTreePids(rows, roots.map((root) => root.rootPid)))
   // One ownership snapshot for the pass, built only where a pane is: the walk and a launcher's children both use it,
-  // and each snapshot walks PATH (#3880).
+  // and each snapshot walks PATH (#3880). Built before the rows are enriched: the facts kept of each process are
+  // only as good as the engine commands they were matched against.
   let ownership: AgentCommandOwnershipSnapshot | undefined
-  try { ownership = roots.length ? await agentCommandOwnershipSnapshotAsync() : undefined }
-  catch (error) {
+  try {
+    ownership = roots.length ? await agentCommandOwnershipSnapshotAsync() : undefined
+    if (ownership) facts.generation(ownershipFingerprint(ownership))
+  } catch (error) {
     return { processTableAvailable: false, ownershipFailure: errorKind(error), targets, agents: [], ambiguousPlacements: new Set() }
   }
+  const selected = processTreePids(rows, roots.map((root) => root.rootPid))
+  facts.prune(selected)
+  const enrichedRows = await enrichProcessRows(rows, selected, facts)
   const discovered = discoverTerminalAgentsFromSnapshot(
     roots,
     enrichedRows,
@@ -335,6 +353,7 @@ export async function probeTerminalAgents(
     backendOrder,
     hints,
     ownership,
+    facts,
   )
   // Which endpoint a Codex talks to, from its command line: no process is read for it. Runs for every
   // backend, as argv is the process's, not the pane's.

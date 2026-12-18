@@ -295,6 +295,18 @@ describe('PtyHostBackend pane records', () => {
     expect(backend.known({ ...PANE, paneId: '%7' })).toBeUndefined()
   })
 
+  // The host sends these for every pane, viewed or not: what stands in for output a client would have seen (#5674).
+  it('tells onPaneEvent for an exit and a title notice of any pane', async () => {
+    const { backend, emit } = await ready({ create: { state: 'ok', value: { pane: '%1' } } })
+    const told = vi.fn()
+    backend.onPaneEvent = told
+    await backend.create({ command: ['sh'] })
+    emit({ event: 'exit', pane: '%1', status: 0 })
+    emit({ event: 'exit', pane: '%7', status: 0 })
+    emit({ event: 'title', pane: '%7', title: 't' })
+    expect(told).toHaveBeenCalledTimes(3)
+  })
+
   it('a release the harness changed before sends nothing', async () => {
     const { backend, calls } = await ready()
     await backend.releaseHold(PANE, () => false)
@@ -328,7 +340,7 @@ describe('PtyHostBackend kill', () => {
   })
 })
 
-describe('PtyHostBackend inventory and titles', () => {
+describe('PtyHostBackend inventory', () => {
   it('inventory unavailable when the host call fails', async () => {
     const { backend } = backendWith({ inventory: { state: 'unknown', dispatch: 'possibly_executed', reason: 'timeout' } })
     await backend.prepare({ ownedPanes: new Map() })
@@ -363,15 +375,23 @@ describe('PtyHostBackend inventory and titles', () => {
     })
   })
 
-  it('keys titles by route', async () => {
-    const { backend } = await ready({ titles: { state: 'ok', value: { titles: { '%1': 'one' } } } })
-    const titles = await backend.titles()
-    expect(titles).toEqual({ state: 'succeeded', value: new Map([['ptyhost\u0000p1\u0000%1', 'one']]) })
-  })
-
-  it('titles fail when the host does not answer', async () => {
-    const { backend } = await ready({ titles: { state: 'failed', dispatch: 'not_started', code: 'not_connected', reason: 'closed' } })
-    expect(await backend.titles()).toEqual({ state: 'failed', reason: 'closed' })
+  // The host lists each pane's title in its inventory: discovery's one call reads them, with no `titles` call beside it
+  // (#5674). Cleaned as tmux's are, so a name reads the same on Windows as on a Mac.
+  it('inventory carries each root\'s title', async () => {
+    const row = (pane: string, title: string) => ({ pane, rootPid: 11, cwd: '/w', title, dead: false, owner: 'me', label: null })
+    const { backend, calls } = await ready({
+      inventory: { state: 'ok', value: { panes: [row('%1', '✳ Fix the login test'), row('%2', ''), row('%3', 'Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA')] } },
+    })
+    calls.length = 0
+    expect(await backend.inventory()).toEqual({
+      state: 'available',
+      roots: [
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%1' }, rootPid: 11, cwd: '/w', title: 'Fix the login test' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%2' }, rootPid: 11, cwd: '/w' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%3' }, rootPid: 11, cwd: '/w' },
+      ],
+    })
+    expect(calls).toEqual([{ op: 'inventory' }])
   })
 })
 

@@ -43,6 +43,10 @@ export interface TerminalRootObservation {
   /** The label the pane was created with, where the backend keeps one (the pty host): a move's new pane is told by
    *  it (hostMove/moveAgent.ts `removeOrphanMovePanes`). */
   label?: string
+  /** The pane's title, which its engine sets, cleaned as a name (tmux.ts `cleanPaneTitle`); none when it has none. Read
+   *  in the same call as the rest: a second read of every pane's title every 5 s was 12 more `tmux list-panes` a minute
+   *  at rest (#5674). */
+  title?: string
 }
 
 export type TerminalInventoryResult =

@@ -1,6 +1,11 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, type AgentLife, type AgentView } from '../core/api.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { LOOK_MS, REFRESH_MS } from './workspaceFrames.js'
 import { startWorkspaces } from './workspaces.js'
 
 const reads = vi.hoisted(() => ({ project: vi.fn(), describe: vi.fn(), context: vi.fn(), get: vi.fn(), observe: vi.fn(), rename: vi.fn(async (): Promise<string | null> => null) }))
@@ -59,18 +64,58 @@ describe('workspaces frame facts', () => {
     expect(service.publish.mock.calls[0]![1]).toMatchObject({ project: { kind: 'git', ...project }, gitContext: { ...context, history, version: { epoch: expect.any(String), revision: 1 } } })
   })
 
-  it('coalesces repeated observations and preserves the fifteen-second refresh without a timer', async () => {
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  it('coalesces repeated observations, and leaves reading again to its own clock, however often a view changes', async () => {
+    vi.useFakeTimers()
     const service = setup(), source = row()
     service.hear({ kind: 'running', session: source })
     service.hear({ kind: 'running', session: source })
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
     service.hear({ kind: 'running', session: source })
+    vi.advanceTimersByTime(REFRESH_MS)
+    service.hear({ kind: 'running', session: row({ title: 'Another title' }) })
     expect(reads.project).toHaveBeenCalledOnce()
-    now.mockReturnValue(16_000)
-    service.hear({ kind: 'running', session: source })
+    vi.advanceTimersByTime(LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
     expect(service.publish.mock.calls[1]![1]).toEqual(service.publish.mock.calls[0]![1])
+  })
+
+  // The core tells this follower an agent only when its view changed (core/agentLife.ts), so its own clock reads a
+  // repository's commits, branches and pull requests again, as each look of the core's 5 s scan once did (#5674).
+  it('refreshes an agent\'s git facts REFRESH_MS after its last read, with no new look from the core', async () => {
+    vi.useFakeTimers()
+    const service = setup()
+    service.hear({ kind: 'running', session: row() })
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
+    // One still being read as the clock ticks is not read again behind itself.
+    const held = deferred<typeof project>()
+    reads.project.mockReturnValueOnce(held.promise)
+    service.hear({ kind: 'running', session: row({ agentId: 'b' }) })
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
+    expect(reads.project).toHaveBeenCalledTimes(3)
+    held.resolve(project)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(3))
+    expect(reads.project).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(5))
+    expect(reads.project).toHaveBeenCalledTimes(5)
+  })
+
+  it('runs no timer with no entry, and none after stop()', () => {
+    vi.useFakeTimers()
+    const service = setup()
+    const base = vi.getTimerCount()
+    service.hear({ kind: 'running', session: row({ agentId: 'a' }) })
+    service.hear({ kind: 'running', session: row({ agentId: 'b' }) })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.hear({ kind: 'ended', agentId: 'a' })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.hear({ kind: 'purged', agentId: 'b', sessionIds: ['s'] })
+    expect(vi.getTimerCount()).toBe(base)
+    service.hear({ kind: 'running', session: row({ agentId: 'a' }) })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.ports.workspaces!.stop()
+    expect(vi.getTimerCount()).toBe(base)
   })
 
   it.each([{ cwd: '/fixture/other' }, { sessionId: 'next' }, { frameEpoch: 'core:2' }])('revokes older async work after %j changes', async change => {
@@ -115,13 +160,12 @@ describe('workspaces frame facts', () => {
 
   it('reports failures without paths or content and retries on the next freshness interval', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    vi.useFakeTimers()
     reads.project.mockRejectedValueOnce(new Error('/private/customer/secret'))
-    const service = setup(), source = row()
-    service.hear({ kind: 'running', session: source })
+    const service = setup()
+    service.hear({ kind: 'running', session: row() })
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[workspaces] WORKSPACE_FACTS_UNAVAILABLE · Error'))
-    now.mockReturnValue(16_000)
-    service.hear({ kind: 'running', session: source })
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
   })
 
@@ -228,5 +272,69 @@ describe('workspaces frame facts', () => {
     service.ports.workspaces!.nameBranches()
     await vi.waitFor(() => expect(reads.rename).toHaveBeenCalledOnce())
     expect(reads.project).toHaveBeenCalledOnce()
+  })
+})
+
+/**
+ * The same refresh over the real reader (lib/agentProject.ts) and real git, on a clock the test moves: the reader keeps
+ * an answer for 15 s from the end of its read, so a clock of 15 s from the start of one read every second time from
+ * memory, and a checkout showed after 28 s (#5674).
+ */
+describe('workspaces frame facts over the real Git reader', () => {
+  const READ_MS = 200
+  const roots: string[] = []
+  afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+
+  async function followed() {
+    const real = await vi.importActual<typeof import('../lib/agentProject.js')>('../lib/agentProject.js')
+    reads.project.mockImplementation(real.agentProject)
+    const root = mkdtempSync(join(tmpdir(), 'harness-workspace-frames-')); roots.push(root)
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe', env: { ...process.env, GIT_TRACE2_EVENT: '' } })
+    git('init', '-q', '-b', 'main')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'initial')
+    reads.describe.mockImplementation(async (cwd: string) => ({ kind: 'git', ...await real.agentProject(cwd) }))
+    const trace = join(root, '.git', 'trace.jsonl')
+    vi.stubEnv('GIT_TRACE2_EVENT', trace)
+    // The clock alone is the test's: git runs as it does, and takes READ_MS of it.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const service = setup()
+    /** A read that has begun ends READ_MS from now: nothing of it ran yet, as no turn of the event loop has passed. */
+    const read = async () => {
+      vi.advanceTimersByTime(READ_MS)
+      while (service.publish.mock.calls.length < service.usage.mock.calls.length) await new Promise(done => setImmediate(done))
+    }
+    service.hear({ kind: 'running', session: row({ cwd: root }) })
+    await read()
+    return {
+      git,
+      branch: () => service.publish.mock.lastCall![1].project.branch as string,
+      /** Git processes the reader has run. */
+      processes: () => existsSync(trace) ? readFileSync(trace, 'utf8').split('\n').filter(line => line.includes('"event":"start"')).length : 0,
+      /** [ms] pass, in steps short enough to end each read before the next could begin. */
+      pass: async (ms: number) => { for (let at = 0; at < ms; at += 2 * READ_MS) { vi.advanceTimersByTime(READ_MS); await read() } },
+    }
+  }
+
+  it('shows a checkout within 20 s, whenever it was made', async () => {
+    const agent = await followed()
+    const shown: number[] = []
+    for (const [i, after] of [1_600, 8_000, 14_000, 19_200].entries()) {
+      await agent.pass(after)
+      agent.git('checkout', '-q', '-b', `feature-${i}`)
+      let waited = 0
+      while (agent.branch() !== `feature-${i}`) { await agent.pass(2 * READ_MS); waited += 2 * READ_MS }
+      shown.push(waited)
+    }
+    expect(Math.max(...shown), `shown after ${shown.join(', ')} ms`).toBeLessThanOrEqual(20_000 + 2 * READ_MS)
+  })
+
+  it('runs Git for a repository nothing moved in no more often than each look of the core\'s 5 s scan did', async () => {
+    const agent = await followed()
+    await agent.pass(60_000)
+    const before = agent.processes()
+    expect(before).toBeGreaterThan(0)
+    await agent.pass(240_000)
+    // Two processes an inspection, one every 80 s: three in four minutes.
+    expect(agent.processes() - before).toBeLessThanOrEqual(6)
   })
 })

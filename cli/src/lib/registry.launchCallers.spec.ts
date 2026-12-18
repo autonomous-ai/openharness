@@ -472,7 +472,7 @@ it.each((['new owner', 'adopted shell', 'archived owner', 'starting owner'] as c
   const observed = { engine: 'claude', cwd: directory, runtimes: [runtime], primaryRuntimeKey: current.primaryRuntimeKey,
     processIdentity: identity, args: '/fixture/claude', resumeSessionId: null } as DiscoveredTerminalAgent
   const deps: DiscoveryDeps = { registry, attach: vi.fn(), taken: moved, forgetSession: forgotten,
-    announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(), attachSession: async () => true,
+    announceSession: announce, bindObservedAgent: vi.fn(async () => {}), bindDue: async () => true, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
     stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } }
@@ -516,7 +516,7 @@ it.each([false, true])('discovery cleans every fully displaced owner (selected=%
     send({ type: 'agent_deleted', payload: { agentId: options?.agentId, id } })
   })
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: moved,
-    forgetSession: forgotten, announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(),
+    forgetSession: forgotten, announceSession: announce, bindObservedAgent: vi.fn(async () => {}), bindDue: async () => true, syncRecapPool: vi.fn(),
     attachSession: async () => true, invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() },
     questionWatcher: { stop: vi.fn() }, stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store,
     send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false, terminals: { backendFor: () => terminal } })
@@ -617,7 +617,7 @@ it('discovery cannot retire an engine that appeared while its exit image was pre
     invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn(),
     turnOpen: () => false, turnHeld: () => false, endTurn: vi.fn() })
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(),
-    forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, syncRecapPool: vi.fn(), attachSession: async () => true,
+    forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, bindDue: async () => true, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
     stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } })

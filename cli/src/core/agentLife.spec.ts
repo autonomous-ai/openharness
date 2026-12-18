@@ -46,16 +46,17 @@ describe('what happens to agents, for the services that follow them', () => {
     hub.running(agent('new', { gridLaunch: override }))
     disconnect()
     const end = connect(true)
+    // A follower of every agent hears an unchanged one no more, and a changed one again.
     hub.running(keyed)
-    hub.running(keyed)
+    hub.running(agent('keyed', { gridLaunch: override, title: 'Renamed' }))
     end()
     const all = [...received, ...notify.mock.calls]
     expect(JSON.stringify(all)).not.toContain('gridLaunch')
     expect(JSON.stringify(all)).not.toContain(override.apiKey)
     expect(keyed.gridLaunch).toBe(override)
     expect(plain.gridLaunch).toBe(override)
-    if (mode === 'process') expect(notify).toHaveBeenCalledTimes(3)
-    else expect(received).toHaveLength(7)
+    if (mode === 'process') expect(notify).toHaveBeenCalledTimes(2)
+    else expect(received).toHaveLength(6)
   })
 
   it('does not read credential fields for unobserved, filtered or already-known scans', () => {
@@ -108,6 +109,50 @@ describe('what happens to agents, for the services that follow them', () => {
         { kind: 'running', session: { ...agent('h1', { dsh: 'acme/blender' }), frameEpoch: expect.any(String) } },
         { kind: 'ended', agentId: 'h1' },
       ])
+    })
+
+    // At 128 harnesses the scan looked at every agent every 5 s, and the workspaces in the edge process were told each
+    // one: that frame was most of the per-harness idle cost (#5674). What did not change is not told again.
+    it('a follower that follows every agent is told about an unchanged agent once, not on every look', () => {
+      const { hub, follower } = setup([agent('a1')])
+      const { heard } = follower({ each: true, frames: true })
+      for (let i = 0; i < 3; i++) hub.running(agent('a1'))
+      hub.running(agent('a2'))
+      hub.running(agent('a2'))
+      expect(heard.map((event) => event.kind === 'running' && event.session.agentId)).toEqual(['a1', 'a2'])
+    })
+
+    it('it is told again when the agent\'s view changes (a title, a session bound)', () => {
+      const { hub, follower } = setup([agent('a1')])
+      const { heard } = follower({ each: true })
+      hub.running(agent('a1', { title: 'Fix the build' }))
+      hub.running(agent('a1', { title: 'Fix the build' }))
+      hub.running(agent('a1', { title: 'Fix the build', sessionId: 'bound' }))
+      hub.running(agent('a1', { title: 'Fix the build', sessionId: 'bound' }))
+      expect(heard).toEqual([
+        { kind: 'running', session: agent('a1') },
+        { kind: 'running', session: agent('a1', { title: 'Fix the build' }) },
+        { kind: 'running', session: agent('a1', { title: 'Fix the build', sessionId: 'bound' }) },
+      ])
+    })
+
+    it('an agent ended and running again is told again', () => {
+      const { hub, follower } = setup([agent('a1')])
+      const { heard } = follower({ each: true })
+      hub.ended('a1')
+      hub.running(agent('a1'))
+      hub.running(agent('a1'))
+      expect(heard.map((event) => event.kind)).toEqual(['running', 'ended', 'running'])
+    })
+
+    // The DSH viewers' look is their retry (a folder that did not answer, a harness installed later): it rides every
+    // look, as before (#5674, the leader's Q4).
+    it('one that follows each look of the agents having some fields hears every look, changed or not', () => {
+      const { hub, follower } = setup([agent('h1', { dsh: 'acme/blender' })])
+      const { heard } = follower(VIEWERS_FOLLOW)
+      hub.running(agent('h1', { dsh: 'acme/blender' }))
+      hub.running(agent('h1', { dsh: 'acme/blender' }))
+      expect(heard).toHaveLength(3)
     })
 
     it('one that follows no runs hears only a stop, a purge and a pane taken, as every follower does', () => {
@@ -213,6 +258,20 @@ describe('what happens to agents, for the services that follow them', () => {
         { type: 'service_event', payload: { kind: 'agent', event: { kind: 'running', session: { ...agent('h1', { dsh: 'acme/blender' }), frameEpoch: expect.any(String) } } } },
         { type: 'service_event', payload: { kind: 'agent', event: { kind: 'ended', agentId: 'h1' } } },
       ])
+    })
+
+    it('one that follows every agent is told an unchanged agent once, again when its view changes, and again after its end', () => {
+      const { hub, notify } = setup([agent('a1')])
+      expect(hub.followed('workspaces', { each: true, frames: true })).toEqual({ agents: [{ ...agent('a1'), frameEpoch: expect.any(String) }] })
+      hub.running(agent('a1'))
+      hub.running(agent('a1'))
+      hub.running(agent('a1', { title: 'Fix the build' }))
+      hub.running(agent('a1', { title: 'Fix the build' }))
+      hub.ended('a1')
+      hub.running(agent('a1', { title: 'Fix the build' }))
+      const told = notify.mock.calls.map(([, frame]) => ((frame as { payload: { event: AgentLife } }).payload.event))
+      expect(told.map((event) => event.kind === 'running' ? `running ${event.session.title ?? ''}` : event.kind))
+        .toEqual(['running Fix the build', 'ended', 'running Fix the build'])
     })
 
     it('one that follows no runs is answered no catch-up', () => {

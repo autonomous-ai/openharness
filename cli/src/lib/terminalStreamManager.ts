@@ -230,6 +230,12 @@ export interface TerminalStreamManagerDeps {
    * pane opens can go to the phone the person is typing on (core/terminals/browser.ts).
    */
   onInput?: (agentId: string, typed: boolean, from: { connId: string, kind: string | null }) => void
+  /**
+   * An agent's pane printed a chunk to a stream that follows it, or its backend ended that stream: what runs there may
+   * have started or stopped, and discovery looks within 5 s (#5674). Called for every chunk on the terminal's hot path,
+   * so it must cost a field check and must not throw.
+   */
+  onOutput?: (agentId: string) => void
   /** While an agent changes host, every write to its terminal waits here, and goes to the pane it ends on;
    *  its streams follow it through `retarget`. Absent: nothing is ever held. */
   moveGate?: MoveGate
@@ -594,9 +600,13 @@ export class TerminalStreamManager {
           onData: (bytes) => {
             if (!state) buffered.push(Buffer.from(bytes))
             else if (state.subscription === 0) this.onOutput(state, bytes)
+            else return
+            this.deps.onOutput?.(session.agentId)
           },
           onClose: (reason) => {
-            if (state?.subscription === 0) void this.closeStream(state, reason, true)
+            if (state?.subscription !== 0) return
+            this.deps.onOutput?.(session.agentId)
+            void this.closeStream(state, reason, true)
           },
         }, this.deps.readOnly || watching)
       } catch {
@@ -1807,8 +1817,16 @@ export class TerminalStreamManager {
     let opened: Awaited<ReturnType<TerminalBackendCoordinator['openStream']>>
     try {
       opened = await this.deps.terminals.openStream(target, state.size, {
-        onData: (bytes) => { if (state.subscription === subscription) this.onOutput(state, bytes) },
-        onClose: (reason) => { if (state.subscription === subscription) void this.closeStream(state, reason, true) },
+        onData: (bytes) => {
+          if (state.subscription !== subscription) return
+          this.deps.onOutput?.(state.agentId)
+          this.onOutput(state, bytes)
+        },
+        onClose: (reason) => {
+          if (state.subscription !== subscription) return
+          this.deps.onOutput?.(state.agentId)
+          void this.closeStream(state, reason, true)
+        },
       }, this.deps.readOnly === true || state.watching)
     } catch (error) {
       opened = { state: 'failed', reason: error instanceof Error ? error.message : String(error) }

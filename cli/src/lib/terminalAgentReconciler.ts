@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import type { RegisteredSession } from './registry.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
@@ -10,10 +11,14 @@ import {
 } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { mergeTerminalRuntimes, processAmong, processIdentityKey, sameProcessIdentity, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
-import type { TerminalRuntimeRef } from './terminalTypes.js'
+import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
 import { errorKind } from './log.js'
 
 const MISS_LIMIT = 2
+
+/** The most a pass waits after activity ([TerminalAgentReconciler.activity]): an engine that starts or stops in a pane
+ *  someone types in or watches is seen within it. With none, a pass comes at the backstop `start()` is given. */
+export const RECONCILE_ACTIVITY_MS = 5_000
 
 /** Every pane the agent had was first missed when its server had ended (none ran, or another answered): they ended
  *  with the server (a tmux crash, `kill-server`), not because anybody closed one (#5407). */
@@ -49,18 +54,29 @@ function withinDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof GIV
   }).finally(() => clearTimeout(timer))
 }
 
+/** What a callback may answer of a pass: `soon` has the next pass come within [RECONCILE_ACTIVITY_MS], not at the
+ *  backstop (a session repair still sweeping, a pane that waits on its own screen). */
+export type PassAnswer = 'soon' | void
+
 export interface TerminalAgentReconcilerDeps {
   current: () => RegisteredSession[]
   backends: readonly TerminalBackend[]
   backendOrder: readonly string[]
-  onDiscovered: (agent: DiscoveredTerminalAgent) => void | Promise<void>
-  onObserved: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => void | Promise<void>
+  onDiscovered: (agent: DiscoveredTerminalAgent) => PassAnswer | Promise<PassAnswer>
+  onObserved: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => PassAnswer | Promise<PassAnswer>
+  /**
+   * Asked instead of [onObserved] when the observation is the one last applied to the row and the row still records it
+   * (`rowRecords`): true when nothing is due for it, and the pass leaves it at that; false has [onObserved] apply it.
+   */
+  onUnchanged?: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => boolean | Promise<boolean>
   onDormant: (current: RegisteredSession, reason: AbsenceReason) => void | Promise<void>
   onRemoved: (current: RegisteredSession, reason: AbsenceReason) => void | Promise<void>
   onTerminalAvailability?: (current: RegisteredSession, available: boolean) => void | Promise<void>
   onReconciled?: (agents: readonly DiscoveredTerminalAgent[]) => void
   onProbeStatus?: (status: { ready: true; error: string | null }) => void
   transaction?: <T>(apply: () => T | Promise<T>) => Promise<T>
+  /** Asked once a pass, inside the transaction that applies it: saves with it what a write that failed left unsaved. */
+  saveUnsaved?: () => void
   probe?: (hints: ReadonlyMap<string, AgentEngine>) => Promise<TerminalAgentProbe>
   daemonPid?: number
   /** Hooks may arrive while reboot restoration is still allocating panes. Keep their hints,
@@ -68,6 +84,42 @@ export interface TerminalAgentReconcilerDeps {
   deferUntilStart?: boolean
   /** [RECONCILE_PASS_DEADLINE_MS], shorter in tests. */
   passDeadlineMs?: number
+  /** True while something steps once a pass (a pty host drain): the next pass then comes within
+   *  [RECONCILE_ACTIVITY_MS], not at the backstop. */
+  busy?: () => boolean
+  /**
+   * Told once a pass that looked, after it applied: each listed pane's title by route ([titles], none for a pane without
+   * one), and [changed], the listed panes whose title, or whose row (its agent or its session), is not what the last
+   * telling said. A title is worth working out again only there. One that throws is told the same panes changed again.
+   */
+  onTitles?: (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>) => void | Promise<void>
+  /**
+   * Hosts whose panes' titles a pass reads and tells with its own, but whose panes it never discovers: a Windows guest's
+   * own host, which the coordinator routes (lib/windows/guestHostBackend.ts). One that cannot answer tells none.
+   */
+  titleHosts?: () => readonly TerminalBackend[]
+}
+
+/**
+ * Every field of an observation, as one string: two looks that saw the same thing give the same key. Keys are sorted, so
+ * the order a probe filled them in says nothing; the runtimes come sorted by placement (`mergeTerminalRuntimes`).
+ */
+function observationKey(observed: DiscoveredTerminalAgent): string {
+  return JSON.stringify(observed, (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) // an object's keys are never equal
+    : value)
+}
+
+/**
+ * Whether the row records what the observation saw, as applying it leaves the row: the same engine and process in the
+ * same panes, the same primary one, active, and its launch ready. Read inside the pass's transaction, so a row another
+ * door changed since the observation was last applied (a restart's rebind, a launch, a dormancy) is applied again.
+ */
+function rowRecords(current: RegisteredSession, observed: DiscoveredTerminalAgent): boolean {
+  return current.engine === observed.engine && current.active && (!current.launch || current.launch.state === 'ready')
+    && current.primaryRuntimeKey === observed.primaryRuntimeKey
+    && isDeepStrictEqual(current.processIdentity, observed.processIdentity)
+    && isDeepStrictEqual(current.runtimes, observed.runtimes)
 }
 
 function currentProcessKey(session: RegisteredSession): string | null {
@@ -149,8 +201,9 @@ function passFailed(error: unknown): void {
 export class TerminalAgentReconciler {
   /** Consecutive scans that missed an agent's pane, and whether the first of them found its server ended: a pane does
    *  not outlive its server, so one missed then ended with it, whatever a new server says by the next scan (#5407).
-   *  One first missed while its server ran was closed, whatever happens to the server after. */
-  private readonly misses = new Map<string, { count: number; serverGone: boolean }>()
+   *  One first missed while its server ran was closed, whatever happens to the server after. [kept]: the misses were
+   *  confirmed and `onRemoved` kept the row; they are counted again from none, until the pane is seen or the row goes. */
+  private readonly misses = new Map<string, { count: number; serverGone: boolean; kept: boolean }>()
   /** The server each backend instance last answered from, where it says (`TerminalInventoryResult.server`). */
   private readonly servers = new Map<string, string>()
   /** Consecutive scans that found no engine for an agent, counted against the process identity they
@@ -170,31 +223,69 @@ export class TerminalAgentReconciler {
   private readonly routeTouched = new Map<string, number>()
   private pending = false
   private inFlight: Promise<void> | null = null
-  private timer: NodeJS.Timeout | null = null
+  /** The pass that comes with no activity, re-armed by each pass. */
+  private backstop: NodeJS.Timeout | null = null
+  /** The pass activity asked for, armed once per [RECONCILE_ACTIVITY_MS]. */
+  private activityTimer: NodeJS.Timeout | null = null
+  private started = false
   private waitingForStart: boolean
+  /**
+   * The observation last applied to each agent, by its key (`observationKey`): the agents the last pass that applied and
+   * was kept observed, and no other. A pass that throws or whose storage refused it leaves none, so the next applies
+   * every observation again. A pass every 5 s that wrote every row it saw cost the core 111 ms a minute in registry
+   * writes alone at 128 idle harnesses (#5674).
+   */
+  private applied = new Map<string, string>()
+  /**
+   * What the last telling of the titles (`onTitles`) said of each listed pane, by route: its title and its row. Only the
+   * panes the last pass listed: one gone and back is told again. Read every 5 s and worked out for every agent, the
+   * titles cost the core 64 ms a minute at 128 idle harnesses (#5674).
+   */
+  private toldTitles = new Map<string, string>()
 
   constructor(private readonly deps: TerminalAgentReconcilerDeps) {
     this.waitingForStart = deps.deferUntilStart === true
   }
 
   /**
-   * Arm the interval FIRST, then run the opening pass.
+   * Arm the backstop FIRST, then run the opening pass. A pass comes [RECONCILE_ACTIVITY_MS] after activity and
+   * otherwise [backstopMs] after the last pass: a pass every 5 s was most of the core's idle CPU at 128 harnesses
+   * (#5674).
    *
    * The other way round — await, then schedule — meant a first pass that threw left discovery
    * unscheduled for the life of the daemon: no new agents, no liveness, `discoveryReady` never true,
    * and the caller's own start-up rejected on top of it. Neither is worth one bad probe. The opening
-   * pass is reported and dropped; the interval retries it a few seconds later.
+   * pass is reported and dropped; a pass that did not look is followed by one within [RECONCILE_ACTIVITY_MS].
    */
-  async start(intervalMs: number): Promise<void> {
+  async start(backstopMs: number): Promise<void> {
     this.waitingForStart = false
-    this.timer = setInterval(() => this.nudge(), intervalMs)
-    this.timer.unref?.()
+    this.started = true
+    this.backstop = setTimeout(() => this.nudge(), backstopMs)
+    this.backstop.unref?.()
     await this.trigger().catch(passFailed)
   }
 
+  /** No timer is left, and none is armed after: a pass in flight still ends. */
   stop(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.started = false
+    if (this.backstop) clearTimeout(this.backstop)
+    if (this.activityTimer) clearTimeout(this.activityTimer)
+    this.backstop = null
+    this.activityTimer = null
+  }
+
+  /**
+   * Something that can change what a pane runs happened: a pass within [RECONCILE_ACTIVITY_MS]. Called for each chunk
+   * of terminal output, so with a pass already armed it is one field check and allocates nothing.
+   */
+  activity(): void {
+    if (this.activityTimer || !this.started) return
+    this.activityTimer = setTimeout(this.activityDue, RECONCILE_ACTIVITY_MS)
+    this.activityTimer.unref?.()
+  }
+  private readonly activityDue = (): void => {
+    this.activityTimer = null
+    this.nudge()
   }
 
   /** Asks for a pass that knows `engine` is starting in `runtime`'s pane. As [trigger]. */
@@ -235,9 +326,13 @@ export class TerminalAgentReconciler {
     return release
   }
 
-  /** Resume normal reconciliation for a route held by `holdRoute`. Idempotent. */
+  /** Resume normal reconciliation for a route held by `holdRoute`. Idempotent. A released route is looked at within
+   *  [RECONCILE_ACTIVITY_MS]: a restart or retarget that rebound it may have left an engine to find. */
   releaseRoute(routeKey: string): void {
-    if (this.heldRoutes.delete(routeKey)) this.routeTouched.set(routeKey, ++this.routeSeq)
+    if (this.heldRoutes.delete(routeKey)) {
+      this.routeTouched.set(routeKey, ++this.routeSeq)
+      this.activity()
+    }
     const owner = this.heldRouteOwners.get(routeKey)
     if (owner?.timer) clearTimeout(owner.timer)
     this.heldRouteOwners.delete(routeKey)
@@ -300,8 +395,18 @@ export class TerminalAgentReconciler {
     while (this.pending) {
       this.pending = false
       this.refused = false
-      await this.reconcileOnce()
-      if (!this.refused) this.outageSaid = false
+      const looked = this.completedPasses
+      let soon = false
+      try {
+        soon = await this.reconcileOnce()
+        if (!this.refused) this.outageSaid = false
+      } finally {
+        this.backstop?.refresh()
+        // The next pass within the activity period, not at the backstop: this one did not look (it threw, gave up
+        // its probe, had no process table, or storage refused it), it counted a miss it has yet to confirm, an agent
+        // asked for one soon, or something steps once a pass.
+        if (soon || this.completedPasses === looked || this.deps.busy?.()) this.activity()
+      }
     }
   }
 
@@ -317,7 +422,7 @@ export class TerminalAgentReconciler {
    * A pass that rejected was an HTTP 500 for the hook that asked for it, before its admission could show its
    * hold, and an unhandled rejection every 5 s from the timer for as long as the outage lasted
    * (e2e/hookclient.e2e.ts, e2e/diskfull.e2e.ts, 2026-11-17). What the pass applied stays in the registry's rows
-   * and is saved by a later pass; a callback whose own write was refused ends the batch there, and the next pass
+   * and is saved by a later pass (`saveUnsaved`); a callback whose own write was refused ends the batch there, and the next pass
    * observes the rest again. No "saved again" line: a batch that resolves may have written nothing.
    * Any other failure, an owner that changed among them, still fails the pass.
    */
@@ -332,7 +437,44 @@ export class TerminalAgentReconciler {
     }
   }
 
-  private async reconcileOnce(): Promise<void> {
+  /** Tells `onTitles` the titles of the panes this pass listed ([listed]) and the `titleHosts`' panes, and which changed
+   *  since the last telling (`toldTitles`). */
+  private async tellTitles(listed: readonly TerminalRootObservation[]): Promise<void> {
+    if (!this.deps.onTitles) return
+    const roots = [...listed, ...await this.titleHostRoots()]
+    const owners = new Map<string, RegisteredSession>()
+    for (const row of this.deps.current()) for (const runtime of row.runtimes) owners.set(terminalRouteKey(runtime), row)
+    const titles = new Map<string, string>()
+    const told = new Map<string, string>()
+    const changed = new Set<string>()
+    for (const root of roots) {
+      const route = terminalRouteKey(root.runtime)
+      const owner = owners.get(route)
+      const said = JSON.stringify([root.title ?? '', owner?.agentId ?? '', owner?.sessionId ?? ''])
+      if (root.title) titles.set(route, root.title)
+      told.set(route, said)
+      if (this.toldTitles.get(route) !== said) changed.add(route)
+    }
+    try {
+      await this.deps.onTitles(titles, changed)
+      this.toldTitles = told
+    } catch (error) {
+      // By its kind: its words may quote a path or a title.
+      console.error(`[terminal-title] sync failed · ${errorKind(error)}`)
+    }
+  }
+
+  /** The panes of the `titleHosts`, read for their titles alone: a host that did not answer lists none. */
+  private async titleHostRoots(): Promise<TerminalRootObservation[]> {
+    const listings = await Promise.all((this.deps.titleHosts?.() ?? []).map((host) =>
+      host.inventory().catch(() => ({ state: 'unavailable' as const, reason: 'inventory failed' }))))
+    return listings.flatMap((listing) => listing.state === 'available' ? listing.roots : [])
+  }
+
+  /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms
+   *  (but of an agent `onRemoved` kept), or an agent's callback answered `soon`. */
+  private async reconcileOnce(): Promise<boolean> {
+    let soon = false
     const hints = new Map(this.hints)
     // What every agent was when the probe began. A probe is evidence only about what it could have
     // seen: an agent created, a pane given to it, or an engine identified while the probe ran (the
@@ -360,13 +502,11 @@ export class TerminalAgentReconciler {
     this.probeGivenUp = probe === GIVEN_UP
     if (probe === GIVEN_UP) {
       console.warn(`[discovery] the terminal probe has not answered in ${this.passDeadlineMs} ms; this pass is given up, every agent kept as it is`)
-      return
+      return false
     }
     const availableTargets = probe.targets.filter((target) => target.result.state === 'available')
-    const livePlacements = new Set(availableTargets.flatMap((target) =>
-      target.result.state === 'available'
-        ? target.result.roots.map((root) => terminalPlacementKey(root.runtime))
-        : []))
+    const liveRoots = availableTargets.flatMap((target) => target.result.state === 'available' ? target.result.roots : [])
+    const livePlacements = new Set(liveRoots.map((root) => terminalPlacementKey(root.runtime)))
     // Why the probe confirmed nothing, in kinds only (`ownershipFailure` is an `errorKind`): it reaches the log.
     const probeReason = probe.ownershipFailure
       ? `engine executables could not be resolved (${probe.ownershipFailure})`
@@ -389,7 +529,7 @@ export class TerminalAgentReconciler {
     if (!probe.processTableAvailable) {
       console.warn(`[discovery] ${probeReason}; keeping existing terminal agents`)
       this.deps.onProbeStatus?.({ ready: true, error: probeReason })
-      return
+      return false
     }
     this.hints.clear()
     // The backends whose server ended since the last pass that looked: none runs, or another answers. Noted only by
@@ -408,8 +548,18 @@ export class TerminalAgentReconciler {
     for (const key of [...this.suppressed]) if (!observedKeys.has(key)) this.suppressed.delete(key)
     probe.agents = probe.agents.filter((agent) => !this.suppressed.has(processIdentityKey(agent.engine, agent.processIdentity)))
 
+    // What this pass applies, or leaves as it was, by agent: remembered once its batch is kept.
+    const memo = this.applied
+    this.applied = new Map()
+    const seen = new Map<string, { key: string; runtimes: readonly TerminalRuntimeRef[] }>()
     const apply = async (): Promise<void> => {
+      // One attempt a pass: storage that refused this pass's first batch is asked again by the next.
+      if (!this.refused) this.deps.saveUnsaved?.()
       const before = this.deps.current()
+      if (this.misses.size) {
+        const rows = new Set(before.map((row) => row.agentId))
+        for (const key of this.misses.keys()) if (!rows.has(key.slice(0, key.indexOf('\u0000')))) this.misses.delete(key)
+      }
       const observedByProcess = new Map(probe.agents.map((agent) => [
         processIdentityKey(agent.engine, agent.processIdentity),
         agent,
@@ -493,9 +643,13 @@ export class TerminalAgentReconciler {
           }
           if (!probedAs.get(current.agentId)?.placements.has(placement)) continue
           const prior = this.misses.get(missKey)
-          const miss = { count: (prior?.count ?? 0) + 1, serverGone: prior ? prior.serverGone : serverEnded.has(target.instanceId) }
+          const miss = { count: (prior?.count ?? 0) + 1, kept: !!prior?.kept,
+            serverGone: prior?.count ? prior.serverGone : serverEnded.has(target.instanceId) }
           if (miss.count < MISS_LIMIT) {
             this.misses.set(missKey, miss)
+            // A kept agent's pane is known to be gone, and stays so: two whose panes went one pass apart had a pass come
+            // every 5 s for good (#5674).
+            if (!miss.kept) soon = true
             continue
           }
           this.misses.delete(missKey)
@@ -528,6 +682,7 @@ export class TerminalAgentReconciler {
             await this.deps.onDormant(current, `engine process absent after ${MISS_LIMIT} confirmed scans`)
           } else {
             this.engineMisses.set(current.agentId, { processKey, count: misses })
+            soon = true
           }
         }
 
@@ -542,15 +697,27 @@ export class TerminalAgentReconciler {
             ...observed,
             runtimes: mergeTerminalRuntimes(unknownRuntimes, [...nextRuntimes, ...observed.runtimes]),
           }
-          await this.deps.onObserved(merged, current)
+          // Skipped only when this is the observation last applied to the agent, the row still records it, and the
+          // handler finds nothing due for the row (Review Focus 1, docs/plans/2026-12-18-idle-cpu-plan.md).
+          const key = observationKey(merged)
+          const settled = memo.get(current.agentId) === key && rowRecords(current, merged)
+            && !this.routeHeld(merged.runtimes, probeSeq) && await this.deps.onUnchanged?.(merged, current) === true
+          if (!settled && await this.deps.onObserved(merged, current) === 'soon') soon = true
+          seen.set(current.agentId, { key, runtimes: merged.runtimes })
         } else if (nextRuntimes.length < current.runtimes.length) {
           if (nextRuntimes.length === 0) {
             await this.deps.onTerminalAvailability?.(current, false)
             await this.deps.onRemoved(current, removedWithServer
               ? TERMINAL_SERVER_GONE
               : `terminal runtime absent after ${MISS_LIMIT} confirmed scans`)
+            // A held launch's row, or one restore never got to, is kept: told of again, at the pace of the passes that come.
+            if (this.deps.current().some((row) => row.agentId === current.agentId)) {
+              for (const runtime of current.runtimes) {
+                this.misses.set(`${current.agentId}\u0000${terminalPlacementKey(runtime)}`, { count: 0, serverGone: false, kept: true })
+              }
+            }
           } else {
-            await this.deps.onObserved({
+            const answer = await this.deps.onObserved({
               engine: current.engine,
               cwd: current.cwd ?? '',
               processIdentity: current.processIdentity!,
@@ -561,6 +728,7 @@ export class TerminalAgentReconciler {
                 ? current.primaryRuntimeKey
                 : terminalRouteKey(nextRuntimes[0]),
             }, current)
+            if (answer === 'soon') soon = true
           }
         }
       }
@@ -571,16 +739,24 @@ export class TerminalAgentReconciler {
         // The replacement process for a restart in progress: the restart handler will bind it via
         // `updateProcessIdentity` itself once confirmed, not through ordinary discovery.
         if (this.routeHeld(observed.runtimes, probeSeq)) continue
-        await this.deps.onDiscovered(observed)
+        if (await this.deps.onDiscovered(observed) === 'soon') soon = true
       }
     }
 
     if (this.deps.transaction) await this.batch(this.deps.transaction(apply))
     else await apply()
+    // Kept: what it applied is what the next pass compares with. A route held or released since the probe began is not
+    // remembered, as the probe cannot speak for it.
+    if (!this.refused) {
+      for (const [agentId, { key, runtimes }] of seen) if (!this.routeHeld(runtimes, probeSeq)) this.applied.set(agentId, key)
+    }
+    // After the apply, so an agent this pass found or bound is the owner its pane is told with.
+    await this.tellTitles(liveRoots)
     // Readiness is published last: clients must never observe ready=true between the inventory read and
     // the authoritative availability/registry update.
     this.deps.onProbeStatus?.({ ready: true, error: probeReason })
     this.deps.onReconciled?.(probe.agents.filter(agent => !this.routeHeld(agent.runtimes, probeSeq)))
     if (!this.refused) this.completedPasses++
+    return soon
   }
 }

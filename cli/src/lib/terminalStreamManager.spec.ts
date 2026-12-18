@@ -191,6 +191,21 @@ describe('TerminalStreamManager', () => {
     expect(sent.at(-1)?.payload.code).toBe('TERMINAL_ENGINE_UNSUPPORTED')
   })
 
+  // Output means something runs in the pane: discovery looks within 5 s, not at its 30 s backstop (#5674).
+  it('tells onOutput once per output chunk of a live subscription, and once when the backend ends the stream', async () => {
+    const onOutput = vi.fn()
+    manager = newManager({ onOutput })
+    outputBeforeOpen = Buffer.from('before the stream is ready')
+    await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+    expect(onOutput).toHaveBeenCalledTimes(1)
+    sink!.onData(Buffer.from('a'))
+    sink!.onData(Buffer.from('b'))
+    expect(onOutput).toHaveBeenCalledTimes(3)
+    sink!.onClose('pane gone')
+    expect(onOutput).toHaveBeenCalledTimes(4)
+    expect(onOutput.mock.calls.every(([agentId]) => agentId === 'agent-1')).toBe(true)
+  })
+
   it('rejects an unknown agent without opening a stream', async () => {
     await manager.handleFrame('web-1', 'terminal_open', {
       requestId: 'missing', protocolVersion: 3, agentId: 'does-not-exist', cols: 100, rows: 30,
@@ -2225,6 +2240,21 @@ describe('TerminalStreamManager', () => {
       await input('web-2', streamId, 0, 'typed')
       expect(after.stream.writes.map((b) => Buffer.from(b).toString())).toEqual(['typed'])
       expect(before.stream.writes).toEqual([])
+    })
+
+    it('tells onOutput for the pane a stream follows, not the one it left', async () => {
+      const onOutput = vi.fn()
+      await manager.stop()
+      manager = newManager({ moveGate: gate, onOutput })
+      await openFrame('web-1')
+      await swap()
+      const [before, after] = opens
+      before.sink.onData(Buffer.from('late old output'))
+      before.sink.onClose('old pane gone')
+      expect(onOutput).not.toHaveBeenCalled()
+      after.sink.onData(Buffer.from('new pane output'))
+      after.sink.onClose('new pane gone')
+      expect(onOutput.mock.calls).toEqual([['agent-1'], ['agent-1']])
     })
 
     it('a keyframe being taken of the old pane when the stream moves is taken again of the new one', async () => {

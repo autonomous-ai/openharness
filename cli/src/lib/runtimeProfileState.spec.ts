@@ -76,6 +76,26 @@ describe('another engine whose code could not be loaded', () => {
   })
 })
 
+// The version is written on the registry's row, which nothing else saves since a settled pass saves nothing (#5674).
+describe('a version the engine names', () => {
+  const said = (version: string) => JSON.stringify({ type: 'assistant', version, message: { model: 'claude-opus-5' } })
+  it.each<[string, (manager: RuntimeProfileState, agent: RegisteredSession, version: string) => void]>([
+    ['in a transcript line', (manager, agent, version) => { manager.ingest(agent, said(version)) }],
+    ['in its worker\'s evidence', (manager, agent, version) => { manager.evidence(agent, [{ cliVersion: version }]) }],
+    ['in a transcript read whole', (manager, agent, version) => { const read = manager.beginHydrate(agent); read.ingest(said(version)); read.commit() }],
+  ])('%s asks for a save when it changed the row, and for none when it did not', (_where, tell) => {
+    const agent = session('claude'), manager = new RuntimeProfileState(() => claudeRuntime, () => agent)
+    const onVersion = vi.fn(() => { expect(agent.cliVersion).toBe('2.1.300') })
+    Object.assign(manager, { onVersion })
+    tell(manager, agent, '2.1.300')
+    expect(agent.cliVersion).toBe('2.1.300')
+    expect(onVersion).toHaveBeenCalledOnce()
+    tell(manager, agent, '2.1.300')
+    expect(onVersion).toHaveBeenCalledOnce()
+    manager.forget(agent.sessionId)
+  })
+})
+
 describe('late optional profile observations', () => {
   it.each(['binding', 'process', 'route', 'confirmation', 'forget', 'unchanged'] as const)(
     'fences a pane through the promise handoff to its profile consumer: %s', async change => {

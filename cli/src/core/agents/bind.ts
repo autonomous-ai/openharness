@@ -31,6 +31,7 @@ import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import { conversationKey, type ConversationOwners } from './conversationOwners.js'
 import type { createHermesTerminal } from './hermesTerminal.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
+import type { PassAnswer } from '../../lib/terminalAgentReconciler.js'
 
 /** Between session-binding attempts for a process whose engine store is not resolvable yet. */
 export const REPAIR_RETRY_MS = 60_000
@@ -39,7 +40,7 @@ export const REPAIR_RETRY_MS = 60_000
  *  it cannot be told apart from the ones muse opens for itself. Backing off a full minute there costs the
  *  FIRST message: the pane answers while web and device show nothing. So keep sweeping for a while first,
  *  then settle into the slow rhythm for processes that will never resolve. */
-const REPAIR_EAGER_ATTEMPTS = 24   // ≈2 min at the 5s sweep
+const REPAIR_EAGER_ATTEMPTS = 24   // ≈2 min at the activity period: each eager sweep asks for the next pass soon
 
 /**
  * What an OpenClaw agent says while its Gateway is gone, by what the TUI's activity says of its sign-in: each names its
@@ -53,6 +54,12 @@ const OPENCLAW_HOLDS = new Set<string>([...Object.values(OPENCLAW_SCREEN_HOLDS),
 const OTHER_ENGINE_HOLDS = new Set<string>(Object.values(OTHER_ENGINE_STATES))
 /** How long OpenClaw's Gateway is gone before its agent is held: a drop the TUI reconnects from by itself is not. */
 const GATEWAY_HOLD_MS = 10_000
+/** How long a pane is read every 5 s once its Gateway went or came back: GATEWAY_HOLD_MS, and one read more, as the one
+ *  due then may land on the `connecting` of a try. */
+const GATEWAY_FOLLOW_MS = 15_000
+/** How long a run, or a wait on the pane, brings a pass every 5 s: its end can stay unseen for good, and then the
+ *  backstop's passes look for it. */
+const PANE_FOLLOW_MS = 60 * 60_000
 /** Between two `/session` tries on a pane whose history did not load, and how many in a row: OpenClaw's own remedy,
  *  which a load that fails again answers with one more `history failed:` line. */
 const SESSION_RETRY_MS = 20_000
@@ -220,6 +227,47 @@ export function createBinding({
     return 0
   }
   /**
+   * When each agent's pane was first read with its Gateway gone, or back, agentId → which, and when. Only a pane a drop
+   * was read on has one, until GATEWAY_FOLLOW_MS after its return. A new one first lets go of those whose agent the
+   * registry no longer has, so it holds the live rows' at most.
+   */
+  const gatewayTurns = new Map<string, { back: boolean; at: number }>()
+  /**
+   * Whether the pane's Gateway went or came back within GATEWAY_FOLLOW_MS, as of this pass. Either takes several reads to
+   * settle, the hold above as it goes and two idle reads as it is back (engines/openclaw/live.ts closes a turn its restart
+   * left open), and nothing else brings a pass in a pane nobody views (#5674). Counted from the change alone: an outage
+   * lasts hours, and an idle pane keeps its `gateway reconnected` until it is next redrawn.
+   */
+  const gatewayTurned = (agentId: string, ready: boolean, lost: boolean): boolean => {
+    const now = Date.now()
+    const last = gatewayTurns.get(agentId)
+    // A run, a start or an overlay over the line says neither.
+    if (last ? (ready || lost) && ready !== last.back : lost) {
+      if (!last) for (const id of gatewayTurns.keys()) if (!registry.byAgent(id)) gatewayTurns.delete(id)
+      gatewayTurns.set(agentId, { back: ready, at: now })
+      return true
+    }
+    if (!last) return false
+    if (now - last.at < GATEWAY_FOLLOW_MS) return true
+    if (ready && !lost) gatewayTurns.delete(agentId)
+    return false
+  }
+  /** Since when each agent's pane shows its run, and since when it waits: `<which> <agentId>` → ms. A new one first lets
+   *  go of those whose agent the registry no longer has, so it holds two for each live row at most. */
+  const followedSince = new Map<string, number>()
+  /** Whether a run or a wait of the agent's is `on` as of this pass, and began within PANE_FOLLOW_MS. A TUI that missed its
+   *  run's end or hangs shows the run for as long as it lives, and a first task waits as long as the Gateway is gone
+   *  (`firstTaskOverdue`): one such pane kept a pass coming every 5 s for good (#5674). */
+  const follows = (which: 'run' | 'wait', agentId: string, on: boolean): boolean => {
+    const key = `${which} ${agentId}`
+    if (!on) { followedSince.delete(key); return false }
+    const since = followedSince.get(key)
+    if (since !== undefined) return Date.now() - since < PANE_FOLLOW_MS
+    for (const other of followedSince.keys()) if (!registry.byAgent(other.slice(other.indexOf(' ') + 1))) followedSince.delete(other)
+    followedSince.set(key, Date.now())
+    return true
+  }
+  /**
    * The `/session` tries on each agent's pane since its history last failed to load, agentId → how many, when the last,
    * and how many `history failed:` lines the pane showed then. A pass that reads any other state forgets them: a
    * reconnect or a load that worked ends the run. Cleared at 256 entries rather than aged: a try then comes sooner, and
@@ -313,6 +361,36 @@ export function createBinding({
     if (readHolds.size >= 256) readHolds.clear()
     const row = registry.byAgent(agentId)
     if (row?.identityHold) readHolds.set(agentId, { reason: row.identityHold, revision: row.evidenceRevision })
+  }
+  /**
+   * Each agent's transcript as its last continuation look found it, agentId → the path, its size and time stated before
+   * that read, and whether it found a marker the agent is not on yet, or could not read the tail (`waiting`): then each
+   * pass that comes looks again, and asks for none sooner. A marker is the file's last record, so a transcript whose size
+   * and time have not moved holds none it did not hold then. A new agent's entry first lets go of those whose agent the
+   * registry no longer has, so it holds the live rows' at most.
+   */
+  const continuations = new Map<string, { path: string; size: number; mtimeMs: number; waiting: boolean }>()
+  const lookedAt = (agentId: string, path: string, before: { size: number; mtimeMs: number } | null, waiting: boolean): void => {
+    if (!before) { continuations.delete(agentId); return }
+    if (!continuations.has(agentId)) for (const id of continuations.keys()) if (!registry.byAgent(id)) continuations.delete(id)
+    continuations.set(agentId, { path, size: before.size, mtimeMs: before.mtimeMs, waiting })
+  }
+  /**
+   * Whether a bind pass over [row]'s process may read or bind anything, asked before a discovery pass skips an
+   * observation that has not changed (discovery.ts `onUnchanged`, #5674): a row with no conversation is repaired and a
+   * held one revalidated; OpenClaw's footer, Copilot's lock and a Hermes's own record are read on every pass by their own
+   * rules; a hold a failed read set waits for a pass that reads completely; and a conversation that may continue in
+   * another file is looked for once its transcript moved, or while the last look found a marker waiting or could not
+   * read the tail. That tail was read on every pass before, for every bound Claude Code (#5674).
+   */
+  const due = async (row: RegisteredSession): Promise<boolean> => {
+    if (!row.sessionId || row.identityHold || readHolds.has(row.agentId)) return true
+    if (row.engine === 'openclaw' || row.engine === 'copilot' || (row.engine === 'hermes' && !!hermesTerminal)) return true
+    if (!sessionStoreOf(row.engine)?.continuation || !row.transcriptPath) return false
+    const looked = continuations.get(row.agentId)
+    if (!looked || looked.path !== row.transcriptPath || looked.waiting) return true
+    const now = await stat(row.transcriptPath).catch(() => null)
+    return !now || now.size !== looked.size || now.mtimeMs !== looked.mtimeMs
   }
 
   const handleRegistered = async (entry: RegisteredSession, meta: RegisteredMeta): Promise<void> => {
@@ -580,7 +658,10 @@ export function createBinding({
   }
   const ownTranscript = (engine: 'cursor' | 'grok' | 'agy' | 'copilot', sessionId: string, cwd: string): Promise<string | null> =>
     transcriptOf(engine, engine === 'cursor' ? cursorDataDir() : homes[engine], sessionId, cwd)
-  const bindObservedAgent = async (observed: DiscoveredTerminalAgent): Promise<void> => {
+  /** Binds the agent [observed] runs as to its session. `soon` when the next pass should come within the activity
+   *  period: a repair still sweeping, or an OpenClaw pane that waits, starts, shows a run, or whose Gateway just went or
+   *  came back. */
+  const bindObservedAgent = async (observed: DiscoveredTerminalAgent): Promise<PassAnswer> => {
     const found = registry.byProcess(observed.engine, observed.processIdentity)
     if (!found || changing(found.agentId) || isRecentlyDeleted(found.agentId)) return
     let agent: RegisteredSession = found
@@ -656,14 +737,14 @@ export function createBinding({
       const ownerStarted = startMarkerMs(owner.processIdentity?.startMarker ?? '') ?? NaN
       return !Number.isFinite(ownerStarted) || (Number.isFinite(observedStarted) && observedStarted > ownerStarted)
     }
-    await bindPass(observed, agent, { current, hold, commit, read, mayClaim })
+    const soon = await bindPass(observed, agent, { current, hold, commit, read, mayClaim })
     // A pass whose native reads all completed, and that nothing in it held, lets go of the hold an earlier pass's failed
     // read set, and of no other: the row must still carry that very hold, and be the row this pass began with
     // (`current`), so every read here began after the hold was set (core rule 6). A pass that read nothing, or that
     // threw, proves nothing.
     const row = readHeld(agent.agentId)
-    if (!row) { readHolds.delete(agent.agentId); return }
-    if (!ran || held || !current()) return
+    if (!row) { readHolds.delete(agent.agentId); return soon }
+    if (!ran || held || !current()) return soon
     readHolds.delete(agent.agentId)
     registry.setIdentityHold(agent.agentId, undefined)
     announceSession(row)
@@ -673,9 +754,10 @@ export function createBinding({
     // left as it is.
     if (row.sessionId) void attachSession(row).catch((error) => console.error(
       `[agent] ${sid(row.agentId)} transcript attachment is unavailable: ${errorKind(error)}`))
+    return soon
   }
   /** One pass over a process an agent runs: what it reads, and the session it binds from that. */
-  const bindPass = async (observed: DiscoveredTerminalAgent, agent: RegisteredSession, { current, hold, commit, read, mayClaim }: BindPass): Promise<void> => {
+  const bindPass = async (observed: DiscoveredTerminalAgent, agent: RegisteredSession, { current, hold, commit, read, mayClaim }: BindPass): Promise<PassAnswer> => {
     // Copilot can change session WITHOUT changing process: `/resume` inside the CLI opens another one,
     // and the pane then shows a conversation the daemon is not streaming. Every other engine here
     // starts a new process for that, which is why this path used to stop at `agent.sessionId`.
@@ -698,7 +780,12 @@ export function createBinding({
       // A waiting first task keeps it starting (agentStarting): its end is announced by the turn that takes it.
       if (!taskWaits) announceStartingEnd(agent)
       const waiting = taskWaits || input.awaitingConfirmation(agent.agentId) || input.waitsForPane(agent.agentId)
-      if (agent.sessionId && !waiting && agent.identityHold !== OPENCLAW_STATES.boxHeld && !openclawPaneDue(agent.sessionId)) return
+      // A pane that waits is read again within the activity period, not at the backstop: nothing else brings a pass for
+      // what it waits on (#5674). Nor for the footer that binds a new one, which its starting minute is given to draw.
+      const starting = Date.now() < (openclawStartingUntil(agent) ?? 0)
+      const waits = waiting || agent.identityHold === OPENCLAW_STATES.boxHeld
+      let soon: PassAnswer = follows('wait', agent.agentId, waits) || starting ? 'soon' : undefined
+      if (agent.sessionId && !waits && !openclawPaneDue(agent.sessionId)) return
       // A first task typed and not confirmed. One the input awaits as typed here is its turn's to confirm: the store, read
       // before the live reader opens that turn, would end the input's wait with OpenClaw at work, and a message waiting
       // behind the task would be typed into the run. Any other, typed before a restart or forgotten by the input (its state
@@ -714,7 +801,7 @@ export function createBinding({
         const adoptedAt = awaited ? firstTasksAdopted.get(agent.agentId) : undefined
         if (!awaited || adoptedAt !== undefined) {
           taken = await storeShowsTaken(agent, observed.processIdentity.pid, at, adoptedAt)
-          if (!current()) return
+          if (!current()) return soon
           if (taken) confirmTypedFirstTask(agent.agentId, at)
           else if (!awaited && input.adoptTypedFirstTask(agent.agentId, text)) {
             if (firstTasksAdopted.size >= 256) firstTasksAdopted.clear()
@@ -725,17 +812,22 @@ export function createBinding({
       }
       const revision = agent.sessionId ? activityRevision(agent.sessionId) : undefined
       const captured = await read(() => capturePane(agent.agentId), (screen) => !screen)
-      if (!captured?.value || !current()) return
+      if (!captured?.value || !current()) return soon
       const screen = readOpenclawScreen(captured.value)
       // A first task past its bound is failed before anything else is read off the pane: nothing is typed after it.
       if (taskWaits && !taken && firstTaskOverdue(agent, observed.processIdentity, screen)) {
         failFirstTask(agent)
-        return
+        return soon
       }
       if (screen.state !== 'no-history') sessionTries.delete(agent.agentId)
       // Told on every pass, the ones that say a state too: a pass that reads the Gateway gone is what lets the stream
       // close a turn its restart left `running`. A history that did not load is under a status line that says idle.
       const ready = screen.state === 'ready' || screen.state === 'no-history'
+      // A run is judged over several reads (its moving timer, core/turns/activity.ts; a key its store never gets and a drop
+      // that shows for seconds, live.ts), so it is read every 5 s until it ends, but for one whose Gateway stays gone, and
+      // for an hour at most.
+      const runs = follows('run', agent.agentId, screen.state === 'busy' && !screen.gatewayLost)
+      if (gatewayTurned(agent.agentId, ready, screen.gatewayLost) || runs) soon = 'soon'
       const streamed = !!agent.sessionId && openclawPaneRead(agent.sessionId, { ready, gatewayLost: screen.gatewayLost, running: screen.running }, captured.value, revision)
       // Text in the box that Harness did not type and does not own blocks a message of Harness's: an Enter would send it
       // with the person's, and Harness never clears the person's (decision 1). Only they can, so the agent says so. Told the
@@ -750,7 +842,7 @@ export function createBinding({
           console.log(`[discovery] ${sid(agent.agentId)} openclaw · ${isOpenclawLocalStopped(held) ? "OpenClaw's local run stopped" : held}`)
           announceSession(agent)
         }
-        return
+        return soon
       }
       if (agent.identityHold && ours) {
         // A remote TUI's title scrolls off a long conversation: only a title naming this machine's Gateway clears it.
@@ -762,7 +854,7 @@ export function createBinding({
         const clears = agent.identityHold === OPENCLAW_STATES.remote ? !!screen.url
           : GATEWAY_HOLD_SAID.has(agent.identityHold) ? openclawGatewayAnswered(screen)
             : agent.identityHold === OPENCLAW_STATES.boxHeld ? screen.box === '' || !waiting : !!screen.footer
-        if (!clears) return
+        if (!clears) return soon
         if (registry.setIdentityHold(agent.agentId, undefined)) {
           console.log(`[discovery] ${sid(agent.agentId)} openclaw · working again`)
           announceSession(agent)
@@ -783,11 +875,11 @@ export function createBinding({
       if (!agent.openclawLocal && agent.sessionId && screen.key === agent.sessionId && readBefore !== tuiProcess(observed.processIdentity)) {
         const streamMayDiffer = !!agent.openclawStateDir || readBefore !== undefined
         const stateDir = await readOpenclawStateDir(agent.agentId, observed.processIdentity)
-        if (!current()) return
+        if (!current()) return soon
         if (stateDir && registry.setOpenclawStateDir(agent.agentId, stateDir) && streamMayDiffer) {
           console.log(`[discovery] ${sid(agent.agentId)} openclaw · state folder changed`)
           await forgetSession(agent.sessionId, { force: true, keepAgent: true, agentId: agent.agentId })
-          return
+          return 'soon'
         }
       }
       // The first task is typed once the Gateway answers and the history loaded, into the session the pane shows, and
@@ -817,9 +909,9 @@ export function createBinding({
         }
       }
       const key = screen.key
-      if (!key || key === agent.sessionId || isRecentlyDeleted(key)) return
+      if (!key || key === agent.sessionId || isRecentlyDeleted(key)) return soon
       const owner = registry.bySession(key)
-      if (owner && owner.agentId !== agent.agentId) return
+      if (owner && owner.agentId !== agent.agentId) return soon
       const moved = !!agent.sessionId
       const bound = await commit({
         engine: 'openclaw',
@@ -831,15 +923,15 @@ export function createBinding({
         processIdentity: observed.processIdentity,
         hookEvent: moved ? 'OpenclawNew' : 'OpenclawFooter',
       })
-      if (!bound?.isNew) return
+      if (!bound?.isNew) return soon
       void followRegistered(bound.entry, bound).then(() => handOverAttached(bound.entry.agentId)).catch((error) => console.error(
         `[agent] ${sid(bound.entry.agentId)} first task not handed over · ${errorKind(error)}`))
       console.log(`[discovery] ${moved ? `${sid(agent.agentId)} openclaw session moved ${sid(agent.sessionId)} → ` : 'bound openclaw session '}${sid(key)} via ${observed.primaryRuntimeKey}`)
       // Where its store is once this TUI is gone (a `--profile` TUI's is not the default): read while it runs.
-      if (bound.entry.openclawLocal) return
+      if (bound.entry.openclawLocal) return soon
       const stateDir = await readOpenclawStateDir(bound.entry.agentId, observed.processIdentity)
       if (stateDir) registry.setOpenclawStateDir(bound.entry.agentId, stateDir)
-      return
+      return soon
     }
     // Hermes v0.21.6+ writes down which session its terminal is on, in its own home (hermesTerminal.ts): it is bound and
     // followed from that, with no hook, in a sandbox or out of one. A Hermes that keeps no record goes on to the repair.
@@ -920,23 +1012,33 @@ export function createBinding({
       // rolls over to a new file on its own (compaction/a resume chain), and if the turn that follows
       // lands on a pooled/"spare" worker process rather than one spawned fresh in the pane, no
       // SessionStart/UserPromptSubmit ever reaches us for it — the agent is left bound to a transcript
-      // that has gone quiet forever while the real conversation continues one file over. Checked on
-      // the same cadence this reconciler already re-observes every live process, so it costs nothing
-      // extra to ask. Its session store declares the marker (`continuation`), read in core with the kit.
+      // that has gone quiet forever while the real conversation continues one file over. Looked for
+      // once the transcript moved since the last look, or while that look found a marker waiting (`due`).
+      // Its session store declares the marker (`continuation`), read in core with the kit.
       const store = sessionStoreOf(observed.engine)
       if (store?.continuation && agent.transcriptPath) {
-        const located = await read(() => continuationOf(observed.engine, agent.transcriptPath!))
+        const path = agent.transcriptPath
+        // Stated before the read: a transcript written while it is read is read again (core rule 6).
+        const before = await stat(path).catch(() => null)
+        let waiting = false
+        const located = await read(() => continuationOf(observed.engine, path, () => { waiting = true }))
         if (!located) return
         const continuation = located.value
+        // A marker the agent is not on yet is looked at again though its transcript no longer grows: its file holds no
+        // turn yet, another agent holds its session and may let it go, or it is not bound yet below. So is a tail that
+        // could not be read.
+        lookedAt(agent.agentId, path, before, waiting || (!!continuation && continuation.sessionId !== agent.sessionId))
         if (!continuation || continuation.sessionId === agent.sessionId
           || registry.has(continuation.sessionId) || isRecentlyDeleted(continuation.sessionId)) return
         // The marker is the file's last record, so the file was written when it was. One already there when the process
         // started (a resume of a conversation that had continued elsewhere) is no rollover of this process: evidence must
         // be newer than the binding it contradicts (core rule 6). Taken for one, it moved the agent off the file its
         // process writes, until the process's next hook moved it back. A file or start that cannot be read proves nothing.
-        const written = await stat(agent.transcriptPath).then(info => info.mtimeMs, () => null)
+        const written = await stat(path).then(info => info.mtimeMs, () => null)
         const started = startMarkerMs(observed.processIdentity.startMarker)
-        if (written === null || started === null || written < started) return
+        if (written === null || started === null) return
+        // Nor is it while the file stays as it is.
+        if (written < started) { lookedAt(agent.agentId, path, before, false); return }
         if (!current()) return
         console.log(`[discovery] ${sid(agent.agentId)} ${observed.engine} session continued ${sid(agent.sessionId)} → ${sid(continuation.sessionId)}`)
         const rotated = await commit({
@@ -960,6 +1062,8 @@ export function createBinding({
     let transcriptPath: string | undefined
     let hermesHome = followed?.hermesHome
     let source = followed ? 'hermes-terminal' : 'terminal-resume'
+    // While the repair sweeps eagerly, the next pass comes within the activity period, not at the backstop.
+    let soon: PassAnswer = undefined
     // A session a terminal record names is a row of its store: there is no transcript to look up.
     if (sessionId && !followed) {
       if (!mayClaim(sessionId)) return
@@ -980,8 +1084,9 @@ export function createBinding({
       if (attempts >= REPAIR_EAGER_ATTEMPTS && Date.now() - lastAttempt < REPAIR_RETRY_MS) return
       lastRepairAttempt.set(agent.agentId, Date.now())
       repairAttempts.set(agent.agentId, attempts + 1)
+      if (attempts + 1 < REPAIR_EAGER_ATTEMPTS) soon = 'soon'
       const startedAtMs = startMarkerMs(observed.processIdentity.startMarker) ?? NaN
-      if (!Number.isFinite(startedAtMs)) return
+      if (!Number.isFinite(startedAtMs)) return soon
       // agy cannot be found by directory — its repair reads the presence lock the process holds open.
       //
       // A sandboxed Hermes wrote its folder as it names it; the row keeps the daemon's path of it.
@@ -993,9 +1098,9 @@ export function createBinding({
         codexHome: agent.codexHome ?? undefined,
         hermesHome: agent.hermesHome ?? undefined,
       }))
-      if (!located) return
+      if (!located) return soon
       const found = located.value
-      if (!found || registry.has(found.sessionId) || isRecentlyDeleted(found.sessionId)) return
+      if (!found || registry.has(found.sessionId) || isRecentlyDeleted(found.sessionId)) return soon
       sessionId = found.sessionId
       transcriptPath = found.transcriptPath
       // Which Hermes home the repair found it in, so the row starts life reading the right store
@@ -1004,7 +1109,7 @@ export function createBinding({
       source = 'process-repair'
     }
 
-    if (!current() || !mayClaim(sessionId)) return
+    if (!current() || !mayClaim(sessionId)) return soon
     const previousOwner = registry.bySession(sessionId)
     const result = await commit({
       engine: observed.engine,
@@ -1020,7 +1125,7 @@ export function createBinding({
       processIdentity: observed.processIdentity,
       hookEvent: source === 'terminal-resume' ? 'TerminalResumeDiscovery' : followed ? 'HermesTerminal' : 'ProcessRepair',
     })
-    if (!result || !result.isNew) return
+    if (!result || !result.isNew) return soon
     if (previousOwner && previousOwner.agentId !== result.entry.agentId) {
       input.forget(previousOwner.agentId)
       deviceInput.forget(previousOwner.agentId)
@@ -1034,7 +1139,7 @@ export function createBinding({
     if (source === 'process-repair' && observed.engine === 'hermes') hermesTerminal?.fellBack(agent.agentId)
   }
   return {
-    pendingForkInherit, handleRegistered, bindObservedAgent,
+    pendingForkInherit, handleRegistered, bindObservedAgent, due,
     /** Set by cli.ts once the lifecycle operations exist: they are made long after the binding. */
     whileChanging: (test: (agentId: string) => boolean): void => { changing = test },
   }

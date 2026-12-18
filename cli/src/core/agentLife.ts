@@ -14,11 +14,13 @@
  *   hears it, from the core's start, for each service its process says hears that kind (harnessd/services.ts `hears`),
  *   as each was held before this shape (core/serviceLinks.ts `untilDelivered`).
  *
- * `running` is said at every look at an agent: a create, a fork, a resume, a start's restore, every scan. A follower that
- * asks for each (`each`) hears every one, as a harness's viewer was attached: a look may be the first to find an agent's
+ * `running` is said at every look at an agent: a create, a fork, a resume, a start's restore, every discovery pass. A
+ * follower that asks for each (`each`) of every agent (the workspaces) hears a look whose view differs from the one it
+ * was last told: at 128 harnesses a frame of every agent at every pass was most of the idle daemon's per-harness cost
+ * (#5674). One that asks for each and narrows it with `having` to the agents whose row has those fields set (the
+ * viewers: `dsh`) hears every look, as a harness's viewer was attached: a look may be the first to find an agent's
  * harness, and a viewer follows its harness's update. Any other hears it once each time the agent starts running here, so
- * an idle daemon's scans cost it nothing. `having` narrows it to the agents whose row has those fields set (the viewers:
- * `dsh`). `ended` goes to a follower that was told the agent running.
+ * an idle daemon's passes cost it nothing. `ended` goes to a follower that was told the agent running.
  */
 import { randomUUID } from 'node:crypto'
 import { agentView, FOLLOW_HAVING_MAX, type AgentLife, type AgentView, type FollowOptions, type HeldAgentLife } from './api.js'
@@ -41,8 +43,11 @@ export const FOLLOWER_FAILURES_MAX = 5
 
 interface Follower {
   options: Readonly<FollowOptions>
-  /** The agents it was told running and not since ended. */
-  told: Set<string>
+  /** It follows each look at every agent, and so hears only a view that changed. */
+  changes: boolean
+  /** The agents it was told running and not since ended, each with the view it was last told when it hears changes
+   *  (`viewKey`), else ''. */
+  told: Map<string, string>
   tell(event: AgentLife): void
 }
 
@@ -76,6 +81,12 @@ function matches(options: FollowOptions, session: RegisteredSession): boolean {
 }
 
 const frameOf = (event: AgentLife): ServiceFrame => ({ type: 'service_event', payload: { kind: 'agent', event } })
+
+/** What a follower of changes compares: the view it is told, but for the frame lease, which lasts the agent's run. */
+const viewKey = (session: RegisteredSession): string => JSON.stringify(agentView(session))
+
+const newFollower = (options: Readonly<FollowOptions>, tell: (event: AgentLife) => void): Follower =>
+  ({ options, changes: !!options.each && !options.having, told: new Map(), tell })
 
 export function createAgentLife(deps: AgentLifeDeps) {
   const log = deps.log ?? ((line: string) => console.warn(line))
@@ -111,35 +122,42 @@ export function createAgentLife(deps: AgentLifeDeps) {
       if (kinds.includes(event.kind)) deps.notify(service, frameOf(event), { untilDelivered: true })
     }
   }
-  const told = (follower: Follower, agentId: string): void => {
-    follower.told.add(agentId)
+  const told = (follower: Follower, agentId: string, key: string): void => {
+    follower.told.set(agentId, key)
     if (follower.told.size <= TOLD_PRUNE_AT) return
     const live = new Set(deps.live().map((session) => session.agentId))
-    for (const id of follower.told) if (!live.has(id)) follower.told.delete(id)
+    for (const id of follower.told.keys()) if (!live.has(id)) follower.told.delete(id)
   }
   /** The live agents [follower] follows, now told running: what it starts from. */
   const catchUp = (follower: Follower): AgentView[] => {
     if (follower.options.running === false) return []
     const agents = deps.live().filter((session) => matches(follower.options, session))
-    for (const session of agents) told(follower, session.agentId)
+    for (const session of agents) told(follower, session.agentId, follower.changes ? viewKey(session) : '')
     return agents.map(session => view(session, follower.options.frames))
   }
-  // The scan visits every agent: keep its callback here, so each visit allocates no function.
-  const look = (follower: Follower, session: RegisteredSession): void => {
-    if (follower.options.running === false) return
-    const known = follower.told.has(session.agentId)
-    if (known && !follower.options.each) return
-    if (!matches(follower.options, session)) return
-    if (!known) told(follower, session.agentId)
+  // The pass visits every agent: keep its callback here, so each visit allocates no function. [key] is the session's
+  // view key once a follower of changes asked for it, so a look works it out at most once, and only for such a follower.
+  const look = (follower: Follower, session: RegisteredSession, key: string | undefined): string | undefined => {
+    if (follower.options.running === false) return key
+    const known = follower.told.get(session.agentId)
+    if (known !== undefined && !follower.options.each) return key
+    if (!matches(follower.options, session)) return key
+    if (follower.changes) {
+      key ??= viewKey(session)
+      if (known === key) return key
+      told(follower, session.agentId, key)
+    } else if (known === undefined) told(follower, session.agentId, '')
     follower.tell({ kind: 'running', session: view(session, follower.options.frames) })
+    return key
   }
 
   return {
     frameEpoch: (agentId: string): string | undefined => frameEpochs.get(agentId),
-    /** A look at a live agent: a create, a fork, a resume, a start's restore, a scan (every agent, every 5 s at idle). */
+    /** A look at a live agent: a create, a fork, a resume, a start's restore, a discovery pass (every agent it sees). */
     running(session: RegisteredSession): void {
-      for (const follower of listeners) look(follower, session)
-      for (const follower of processes.values()) look(follower, session)
+      let key: string | undefined
+      for (const follower of listeners) key = look(follower, session, key)
+      for (const follower of processes.values()) key = look(follower, session, key)
     },
     /** It stopped running here: every way an agent stops running passes through this. */
     ended(agentId: string): void {
@@ -161,30 +179,26 @@ export function createAgentLife(deps: AgentLifeDeps) {
     /** `CoreApi.agents.follow`, for a service in the core's process. */
     follow(listener: (event: AgentLife) => void, options: FollowOptions = {}): () => void {
       let failures = 0
-      const follower: Follower = {
-        options,
-        told: new Set(),
-        tell: (event) => {
-          if (failures >= FOLLOWER_FAILURES_MAX) return
-          try { listener(event) } catch (error) {
-            log(`[agents] a follower failed on ${event.kind}: ${errorKind(error)}`)
-            if (++failures < FOLLOWER_FAILURES_MAX) return
-            listeners.delete(follower)
-            log(`[agents] a follower failed ${failures} times: it hears nothing more · ${errorKind(error)}`)
-          }
-        },
-      }
-      listeners.add(follower)
-      for (const session of catchUp(follower)) follower.tell({ kind: 'running', session })
-      return () => { listeners.delete(follower) }
+      const inProcess: Follower = newFollower(options, (event) => {
+        if (failures >= FOLLOWER_FAILURES_MAX) return
+        try { listener(event) } catch (error) {
+          log(`[agents] a follower failed on ${event.kind}: ${errorKind(error)}`)
+          if (++failures < FOLLOWER_FAILURES_MAX) return
+          listeners.delete(inProcess)
+          log(`[agents] a follower failed ${failures} times: it hears nothing more · ${errorKind(error)}`)
+        }
+      })
+      listeners.add(inProcess)
+      for (const session of catchUp(inProcess)) inProcess.tell({ kind: 'running', session })
+      return () => { listeners.delete(inProcess) }
     },
     /** A service's process asked to follow (`follow_agents`): its catch-up, or why not. */
     followed(service: string, payload: Payload): Payload {
       const options = followOptions(payload)
       if (!options) return { error: 'INVALID_REQUEST' }
-      const follower: Follower = { options, told: new Set(), tell: (event) => { deps.notify(service, frameOf(event)) } }
-      processes.set(service, follower)
-      return { agents: catchUp(follower) }
+      const linked = newFollower(options, (event) => { deps.notify(service, frameOf(event)) })
+      processes.set(service, linked)
+      return { agents: catchUp(linked) }
     },
     /** A service's process went: what it followed goes with its connection, and its next one asks again. */
     disconnected(service: string): void { processes.delete(service) },

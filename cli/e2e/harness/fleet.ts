@@ -101,7 +101,7 @@ export async function writeE2ee(daemon: IsolatedDaemon, files: Record<string, un
 }
 
 /** A daemon for one machine of the account, signed in to the fake backend and nothing else. */
-export async function signedInDaemon(backend: FakeBackend, spec: FakeMachine, env: Record<string, string> = {}, scriptPath?: string, trustPrompt?: boolean,
+export async function signedInDaemon(backend: FakeBackend, spec: FakeMachine, env: DaemonOptions['env'] = {}, scriptPath?: string, trustPrompt?: boolean,
   claudeVersion?: string): Promise<IsolatedDaemon> {
   const daemon = await IsolatedDaemon.create({ ...(scriptPath ? { scriptPath } : {}), ...(trustPrompt ? { trustPrompt } : {}), ...(claudeVersion ? { claudeVersion } : {}),
     env: { ...remoteSettings(backend), ADAPTER_COMPUTER_ID: spec.computerId, ...env } })
@@ -123,7 +123,7 @@ export interface PhoneMachine {
 
 /** One signed-in machine and a phone paired with it, on the fake backend: what a phone reaches the
  *  machine through, end to end encrypted and relayed. */
-export async function startPhoneMachine(options: { env?: Record<string, string>; wifiDevice?: boolean; scriptPath?: string } = {}): Promise<PhoneMachine> {
+export async function startPhoneMachine(options: { env?: DaemonOptions['env']; wifiDevice?: boolean; scriptPath?: string } = {}): Promise<PhoneMachine> {
   const backend = await FakeBackend.start()
   const spec = { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'machine-a', token: 'e2e-token-machine-a', identity: newIdentity() }
   backend.addMachine(spec)

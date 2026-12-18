@@ -682,9 +682,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/engines/hooks.ts). Restart, retarget, restore and adoption reach each pane's own backend
   // through the coordinator, gated on what it can do (`canRestart`, `isHeld`, `killHeld`).
   let tmuxBackend = createBackend instanceof TmuxBackend ? createBackend : null
+  // What can start or stop an engine in a pane (typing, its output, Harness's own writes, a pty host notice) asks
+  // discovery for a pass within 5 s (#5674). Bound to the reconciler once it exists, below: until then none runs.
+  let discoveryActivity = (): void => {}
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
+    { onWrite: () => discoveryActivity() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -821,7 +825,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeProfiles = createRuntimeProfiles({
     local: new RuntimeProfileState(engine => isolatedRuntime(engine) ? undefined : inline?.runtimeFor(engine), id => registry.resolve(id)),
     handles: isolatedRuntime,
-    resolve: id => registry.resolve(id), transport: runtimeTransport })
+    resolve: id => registry.resolve(id), transport: runtimeTransport, saveVersion: () => registry.saveVersion() })
   const questionControls = createQuestionControls({
     handles: isolatedQuestionControl, inline: engine => inline?.questionControlFor(engine), resolve: id => registry.resolve(id),
     call: (service, method, payload, waitMs) => serviceLinksRef?.call(service, method, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -878,11 +882,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // own, and what becomes of each, told back to whoever made it, in this process or in its own.
   // A read-only view of agents' terminals for an experiment's viewers, told to its process (core/terminalWatch.ts).
   const terminalWatch = createTerminalWatch({ terminals, resolve: (id) => registry.resolve(id), watchers: new Set(Object.keys(EXPERIMENTS)), moveGate,
+    onPaneOutput: () => discoveryActivity(),
     tell: (service, viewer, output) => serviceLinksRef?.notify(service, { type: 'service_event', payload: { kind: 'watch', viewer, output } }) ?? false })
   let quietTurnRef: ((agentId: string) => void) | null = null
-  // A title an engine gives from a line typed for its agent alone never names it (core/agents/quietTitles.ts). The title sync is
-  // built further down: read at a quiet stretch's edge, never now.
-  const quietTitles = createQuietTitles({ read: () => syncTerminalTitles(), log: (line) => console.error(line) })
+  // A title an engine gives from a line typed for its agent alone never names it (core/agents/quietTitles.ts). Each discovery
+  // pass reads the titles (`syncTerminalTitles`): a quiet stretch's edge waits for a pass that begins after it, of the
+  // reconciler built further down.
+  const quietTitles = createQuietTitles({ read: async () => { await agentReconciler.trigger() }, log: (line) => console.error(line) })
   const deliveries = createDeliveries({
     submit: (agentId, text, deliveryId) => backendRef?.onMessage?.(agentId, text, deliveryId),
     cancel: (deliveryId) => backendRef?.onCancelOrchestratorMessage?.(deliveryId) ?? false,
@@ -1113,31 +1119,35 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // launch read's record goes with it (#5650).
   const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId); questionWatcher.agentGone(agentId) }
 
-  // The folders agents work in: branch names and unused worktrees (services/workspaces.ts), started below.
-  const syncTerminalTitles = async (): Promise<void> => {
-    ports.workspaces?.nameBranches()
-    const titles = await terminals.titles()
+  // The titles each discovery pass read from its own pane listing (lib/terminalAgentReconciler.ts `onTitles`). A title is
+  // worked out only for an agent on a pane whose title or row changed, and for every Codex and omp agent, whose titles
+  // live in files (Codex's thread name, omp's session file) that no pane's title tells of (#5674).
+  const syncTerminalTitles = (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>): void => {
     // The machine's name now, beside every name it has had: a title that is one of them is refused.
     machineNames.observe()
-    // omp titles also come from its session file (sessionTitle.ts ompSessionTitle), so no terminal
-    // titles at all is not a reason to skip an omp session.
-    if (titles.size === 0 && !registry.list().some((session) => session.engine === 'omp')) return
     for (const session of registry.list()) {
+      if (session.engine !== 'codex' && session.engine !== 'omp'
+        && !session.runtimes.some((runtime) => changed.has(terminalRouteKey(runtime)))) continue
       // Codex's own thread name when it has one; otherwise what the engine put on its terminal.
       const title = engineSessionTitle(session, terminals.titleFor(session, titles))
       if (!title) continue
-      const before = projectDisplayName(session)
+      const before = projectDisplayName(session), titled = session.title
       // Fall back to the agent id: a terminal that became an engine harness (e.g. opencode typed
       // into a New Terminal) has no engine session id — nothing fired a session-start hook — but its
       // pane title is still readable and should still rename the harness.
       const updated = registry.updateTitle(session.sessionId || session.agentId, title, quietTitles.quiet(session.agentId))
       if (!updated) continue
+      // This pass looked at the agent before its title was read: the services that follow agents hear the title now.
+      if (updated.active && updated.title !== titled) agentLife.running(updated)
       const after = projectDisplayName(updated)
       if (after !== before) {
         syncSession(updated)
         announceRename(updated)
       }
     }
+    // The made-up branches of the folders agents work in, named after the titles just read (services/workspaces.ts,
+    // started below): a pass later is 30 s later, and a branch pushed meanwhile keeps the made-up name.
+    ports.workspaces?.nameBranches()
   }
   let appFormWindow: { machineId: string; connId: string } | undefined
   let appVoiceFocus: { machineId: string; agentId: string; connId: string } | undefined
@@ -1278,6 +1288,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // a sleeping grid starts that grid while the person types. Here, in the daemon's own input path, so
     // an older desktop and typing from a phone get it too; an agent on its own login has no `grid`.
     onInput: (agentId, typed, from) => {
+      discoveryActivity()
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
@@ -1286,6 +1297,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
     },
+    onOutput: () => discoveryActivity(),
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
@@ -2126,6 +2138,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     forgetSession,
     announceSession,
     bindObservedAgent,
+    bindDue: binding.due,
     syncRecapPool,
     attachSession,
     invalidateTerminalControl,
@@ -2163,6 +2176,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       },
     } : {}),
     ...discovery,
+    onTitles: syncTerminalTitles,
+    // A Windows guest's own host (`guestBackendFor`, below) is the coordinator's, never discovery's: each pass reads its
+    // panes' titles alone, as the 5 s title timer did before #5674.
+    titleHosts: () => terminals.instances().filter((host) => !terminalBackends.includes(host)),
     onReconciled: (agents) => {
       gridAssignments.observe(agents)
       if (ptyDrain) {
@@ -2179,13 +2196,18 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       discoveryReady = status.ready
       discoveryError = status.error
     },
+    // A drain host is shut down after `EMPTY_PASSES` empty passes, and the host mover moves one agent a pass: while
+    // one is draining, passes keep the activity period's pace rather than the backstop's.
+    busy: () => (ptyDrain?.pending.length ?? 0) > 0,
   })
   // A PTY host that died took its panes with it: the reconnected (new) host lists none of them, and a pass
   // now marks their agents gone, which the resume path takes from there, rather than at the next tick.
   // A drain host that exited took its panes too.
   for (const backend of ptyHosts ? [ptyHosts.create, ...ptyHosts.drain] : []) {
     backend.onHostReplaced = () => agentReconciler.nudge()
+    backend.onPaneEvent = () => agentReconciler.activity()
   }
+  discoveryActivity = () => agentReconciler.activity()
 
   // Account HTTP and the persistent machine cache belong to the gateway. The core routes the request
   // and keeps only state reported by that service, so a backend outage cannot stall an agent's loop.
@@ -2781,8 +2803,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
           await watcher.pollAll()
           await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
         })
-        await syncTerminalTitles()
       },
+      look: () => agentReconciler.nudge(),
       announceAll: () => {
         const all = reconcileNeedsDeviceAnnouncement
         reconcileNeedsDeviceAnnouncement = false
@@ -2837,12 +2859,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       console.error(`[runtime-profile] periodic reconcile failed: ${errorKind(err)}`)
     })
   }, RUNTIME_RECONCILE_MS)
-  const PANE_TITLE_SYNC_MS = 5_000
-  const paneTitleSyncTimer = setInterval(() => {
-    void syncTerminalTitles().catch((err) => {
-      console.error(`[terminal-title] sync failed: ${errorKind(err)}`)
-    })
-  }, PANE_TITLE_SYNC_MS)
 
   // A device joined mid-turn (count rise or join generation; no adapter heartbeat) → replay live state.
   backend.onCommanderJoin = () => { mirror.replayAll(); questionWatcher.reset() } // re-announce an open question
@@ -3200,6 +3216,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
         return null
       }
       terminals.addBackend(backend)
+      // As the owner's hosts: a title its pane sets is read within the activity period, not at the 30 s backstop.
+      backend.onPaneEvent = () => agentReconciler.activity()
       return backend
     })()
     guestHosts.set(user, reached)
@@ -3211,7 +3229,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tmuxBackend: () => tmuxBackend,
     // Windows: a guest's panes are made on the guest's own host, which runs as that account; there is no owner
     // pane to hand over (lib/windows/guestHostBackend.ts).
-    ...(process.platform === 'win32' ? { guestBackend: guestBackendFor } : {}),
+    guestBackend: guestBackendFor,
     registry, announceSession, watchNewPane,
   })
   // The requests that start an agent's process, and the receipts of those asked with a creationId
@@ -3294,7 +3312,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     ['the reconciler', () => agentReconciler.stop()],
     // The connection alone: the host and its panes stay up for the successor to reattach.
     ['the pty host connection', () => { ptyHostBackend?.dispose(); ptyDrain?.dispose() }],
-    ['the timers', () => { clearInterval(logTrimTimer); clearInterval(runtimeReconcileTimer); clearInterval(paneTitleSyncTimer) }],
+    ['the timers', () => { clearInterval(logTrimTimer); clearInterval(runtimeReconcileTimer) }],
     ['the question watchers', () => questionWatcher.stopAll()],
     ['the turn heartbeats', () => { for (const t of heartbeats.values()) clearInterval(t); heartbeats.clear() }],
     ['the normalizers', () => { normalizers.stopPollers(); inlineOthers?.clear() }],
@@ -3358,7 +3376,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     ptyDrain?.dispose()
     clearInterval(logTrimTimer)
     clearInterval(runtimeReconcileTimer)
-    clearInterval(paneTitleSyncTimer)
     questionWatcher.stopAll()
     for (const t of heartbeats.values()) clearInterval(t)
     heartbeats.clear()

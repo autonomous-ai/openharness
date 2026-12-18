@@ -221,7 +221,7 @@ it.each(['same', 'repaired'] as const)('composes discovery, retry and inline att
   const registry = {
     byAgent: (id: string) => bindings.get(id), byProcess: () => row, byRuntimeTerminal: () => undefined,
     updateRuntimes: vi.fn(), updateProcessIdentity: () => { row.active = true },
-    setBypassPermission: vi.fn(), setLaunch: vi.fn(),
+    setBypassPermission: vi.fn(), setLaunch: vi.fn(), terminalAvailable: () => true,
     revalidateBinding: vi.fn(async (_id: string, { current }: RegistryAuthority) => {
       expect(current?.()).toBe(true)
       if (!available) throw new Error('header incomplete')

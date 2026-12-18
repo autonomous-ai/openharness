@@ -37,8 +37,8 @@ const FAILED: Record<Exclude<Closed, 'aborted'>, string> = {
 }
 /** Reads of the key whose status says no run is going, before a turn opened in the first of them is closed. */
 const STALE_READS = 2
-/** Bind passes (5 s apart, core/agents/bind.ts) that read the pane idle with no row between, before a turn left open
- * after a Gateway drop is closed. */
+/** Bind passes that read the pane idle with no row between, before a turn left open after a Gateway drop is closed. They
+ * come 5 s apart once the Gateway is back, in a pane nobody views too (core/agents/bind.ts `gatewayTurned`). */
 const READY_PASSES = 2
 /** How often a quiet pane is read all the same: a Gateway that stops while nothing runs changes the screen alone. */
 const QUIET_PANE_MS = 30_000
