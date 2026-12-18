@@ -171,6 +171,11 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     const h6 = harness(d)
     expect(await reply(h6)).toBe(EXIT.refused)
     expect(JSON.parse(h6.out[0]).error).toBe('ENGINE_NOT_READY')
+    // A restart that started no engine again gave the words back (lib/hostMove/gate.ts): not running, nothing typed.
+    d.extra.input_ack = () => ({ inputId: 'program:x8', state: 'rejected', reason: 'stopped' })
+    const h7 = harness(d)
+    expect(await reply(h7)).toBe(EXIT.stopped)
+    expect(JSON.parse(h7.out[0])).toMatchObject({ error: 'NOT_RUNNING', reason: 'stopped' })
     d.extra.input_ack = () => ({ error: 'UNSUPPORTED' })
     const h5 = harness(d)
     expect(await reply(h5)).toBe(EXIT.failed)
