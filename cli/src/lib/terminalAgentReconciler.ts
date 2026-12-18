@@ -206,12 +206,14 @@ export class TerminalAgentReconciler {
    *  is seen or the row goes. */
   private readonly misses = new Map<string, { count: number; serverGone: boolean; kept: boolean }>()
   /**
-   * The panes a pass removed with their server, by agent and placement as `misses`, while the agent stays: `onRemoved`
-   * keeps one whose engine still ran for a second look (#5708, core/agents/discovery.ts). A new server hands its pane id
-   * out again, from %0: a pane of that id is the new server's, never this agent's, whose own ended with its server
-   * whatever that new server says. Only the agents still holding them.
+   * The panes of the agents `onRemoved` kept for a second look, as it answered 'soon' (#5708, core/agents/discovery.ts),
+   * by agent and placement as `misses`, with the process the agent had then. A new server hands its pane id out again,
+   * from %0: a pane of that id is the new server's, never this agent's, whose own ended with its server whatever that new
+   * server says. Only while the agent holds it with that process: started again, it runs in a pane of its own, whatever
+   * its id. A held launch, or a row restore did not reach, is kept with no second look: it waits on its old pane id for
+   * days if need be, and is opened again in a pane that may get that id.
    */
-  private ended = new Set<string>()
+  private ended = new Map<string, string | null>()
   /** The server each backend instance last answered from, where it says (`TerminalInventoryResult.server`). */
   private readonly servers = new Map<string, string>()
   /** Consecutive scans that found no engine for an agent, counted against the process identity they
@@ -513,9 +515,12 @@ export class TerminalAgentReconciler {
       return false
     }
     // Rebuilt only while one is kept: an idle pass builds no key for it (#5674).
-    if (this.ended.size) this.ended = new Set(this.deps.current().flatMap((agent) => agent.runtimes
-      .map((runtime) => `${agent.agentId}\u0000${terminalPlacementKey(runtime)}`).filter((key) => this.ended.has(key))))
-    const endedPlacements = new Set([...this.ended].map((key) => key.slice(key.indexOf('\u0000') + 1)))
+    if (this.ended.size) this.ended = new Map(this.deps.current().flatMap((agent) => {
+      const processKey = currentProcessKey(agent)
+      return agent.runtimes.map((runtime) => `${agent.agentId}\u0000${terminalPlacementKey(runtime)}`)
+        .filter((key) => this.ended.get(key) === processKey).map((key) => [key, processKey] as const)
+    }))
+    const endedPlacements = new Set([...this.ended.keys()].map((key) => key.slice(key.indexOf('\u0000') + 1)))
     const availableTargets = probe.targets.filter((target) => target.result.state === 'available')
     // A pane of a kept agent's id is another server's: this pass sees neither it nor what runs in it (below), which is
     // found once that agent is decided, never opened over it.
@@ -671,7 +676,6 @@ export class TerminalAgentReconciler {
           }
           this.misses.delete(missKey)
           if (!miss.serverGone) removedWithServer = false
-          else this.ended.add(missKey)
           nextRuntimes = nextRuntimes.filter((candidate) => terminalPlacementKey(candidate) !== placement)
         }
 
@@ -731,6 +735,7 @@ export class TerminalAgentReconciler {
               // Kept for a second look, once: its misses ask for passes soon as any do, so that look comes within the same
               // two scans, not the backstop's.
               soon = true
+              for (const runtime of current.runtimes) this.ended.set(`${current.agentId}\u0000${terminalPlacementKey(runtime)}`, processKey)
             } else if (this.deps.current().some((row) => row.agentId === current.agentId)) {
               // A held launch's row, or one restore never got to, is kept: told of again, at the pace of the passes that come.
               for (const runtime of current.runtimes) {
