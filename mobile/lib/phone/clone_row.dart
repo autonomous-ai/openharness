@@ -140,6 +140,7 @@ class _CloneRowState extends State<CloneRow> {
                 ),
           detail: detail,
           detailColor: failure != null ? tty.red : null,
+          detailLines: failure != null ? 3 : 1,
           accessory: action,
           accessoryRoom: action == null ? 0 : 72,
         ),
