@@ -54,9 +54,10 @@ Future<ChildrenWarning?> askChildrenWarning(
   for (final (machineId, agent) in parents) {
     (ids[machineId] ??= []).add(agent.id);
   }
+  final closing = _closing(parents);
   final asked = await Future.wait([
     for (final MapEntry(key: machineId, value: agentIds) in ids.entries)
-      app.childrenOf(machineId, agentIds),
+      app.childrenOf(machineId, agentIds, closing: closing),
   ]);
   // An older computer (null) cannot keep, and its parents close as before.
   final answers = <String, ChildrenAnswer>{
@@ -65,6 +66,12 @@ Future<ChildrenWarning?> askChildrenWarning(
   if (!answers.values.any((answer) => answer.any)) return null;
   return ChildrenWarning._(parents, answers);
 }
+
+/// Every harness the close stops, on every computer: each computer counts
+/// none of them as a child left behind.
+List<String> _closing(List<(String, Agent)> parents) => [
+  for (final (_, agent) in parents) agent.id,
+];
 
 /// Opens [warning] at once, an unchecked answer included; the other
 /// computers' counts fill in as they answer. Only keeps before it returns.
@@ -115,6 +122,7 @@ class CloseChildrenPrompt extends StatefulWidget {
 
 class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
   final _keys = FocusNode(debugLabel: 'Close children');
+  final _cancelFocus = FocusNode(debugLabel: 'Cancel close children');
   final _body = ScrollController();
   late final _answers = Map.of(widget.answers);
   bool _busy = false;
@@ -123,10 +131,10 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
   @override
   void initState() {
     super.initState();
-    // On the prompt, not a button, so Return is Close all.
+    // On Cancel, so Return cancels: Close all is a click away.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.of(context)?.isCurrent != false) {
-        _keys.requestFocus();
+        _cancelFocus.requestFocus();
       }
     });
     for (final MapEntry(key: machineId, value: answer) in _answers.entries) {
@@ -139,6 +147,7 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
   @override
   void dispose() {
     _keys.dispose();
+    _cancelFocus.dispose();
     _body.dispose();
     super.dispose();
   }
@@ -163,6 +172,7 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
     final answer = await _app.childrenOf(
       machineId,
       _idsOn(machineId),
+      closing: _closing(widget.parents),
       away: true,
     );
     if (!mounted) return;
@@ -298,10 +308,12 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
     final onlyLabel = single
         ? 'Only ${widget.parents.single.$2.displayName}'
         : 'Only these';
+    // A guest's keep would be refused: keeping is the computer's owner's.
+    final guest = widget.parents.any(
+      (parent) => _app.stateOf(parent.$1)?.machine.isSharedMachine == true,
+    );
     return TerminalPromptKeys(
       focusNode: _keys,
-      inputFocus: _keys,
-      accept: () => unawaited(_closeAll()),
       cancel: _cancel,
       // A click outside is a Cancel too: held with it.
       child: PopScope(
@@ -349,22 +361,20 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
               message:
                   'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
               child: TextButton(
+                focusNode: _cancelFocus,
                 onPressed: _busy ? null : _cancel,
                 child: const Text('Cancel'),
               ),
             ),
-            TextButton(
-              onPressed: _busy ? null : () => unawaited(_only()),
-              child: Text(onlyLabel),
-            ),
-            Tooltip(
-              message:
-                  'Close all · ${terminalPromptHint(context, 'picker.accept', 'enter')}',
-              child: FilledButton(
-                onPressed: _busy ? null : () => unawaited(_closeAll()),
-                style: grid.dangerButtonStyle(),
-                child: const Text('Close all'),
+            if (!guest)
+              TextButton(
+                onPressed: _busy ? null : () => unawaited(_only()),
+                child: Text(onlyLabel),
               ),
+            FilledButton(
+              onPressed: _busy ? null : () => unawaited(_closeAll()),
+              style: grid.dangerButtonStyle(),
+              child: const Text('Close all'),
             ),
           ],
         ),

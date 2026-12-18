@@ -17,6 +17,9 @@ import '../ws/ws_conn.dart';
 /// computer, 12 s in all) plus the trip.
 const closeChildrenWait = Duration(seconds: 15);
 
+/// The most ids `children`'s `closing` carries, the daemon's own bound.
+const closingMax = 128;
+
 /// A computer of the account, and, in `away`, how many of the parents'
 /// harnesses run there: null while it is still being counted.
 class ChildrenComputer {
@@ -172,9 +175,12 @@ typedef ChildrenRequest = Future<Map<String, dynamic>> Function(
 
 /// R7: null only for an older computer (close as today); any other failure,
 /// an unreadable answer included, is unchecked. Each failure logs its kind.
+/// [closing]: every harness the close stops, so a child closing with its
+/// parent is counted nowhere; past [closingMax], the rest are counted.
 Future<ChildrenAnswer?> askChildren(
   ChildrenRequest request,
   List<String> agentIds, {
+  required List<String> closing,
   required bool away,
 }) async {
   Object failure;
@@ -183,6 +189,7 @@ Future<ChildrenAnswer?> askChildren(
       await request({
         'action': 'children',
         'agentIds': agentIds,
+        'closing': closing.take(closingMax).toList(),
         if (away) 'away': true,
       }),
     );

@@ -1897,9 +1897,11 @@ class AppNotifier extends ChangeNotifier {
   /// named, or with [away] each of those counted too. Null only when that
   /// computer's CLI predates the ask, so the close goes as today; any other
   /// failure is `ChildrenAnswer.unchecked()`, and the warning still opens.
+  /// [closing]: every harness the close stops, on any computer.
   Future<ChildrenAnswer?> childrenOf(
     String machineId,
     List<String> agentIds, {
+    required List<String> closing,
     bool away = false,
   }) => askChildren(
     (payload) => _conn(machineId).request(
@@ -1908,6 +1910,7 @@ class AppNotifier extends ChangeNotifier {
       timeout: closeChildrenWait,
     ),
     agentIds,
+    closing: closing,
     away: away,
   );
 
