@@ -136,9 +136,11 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
      - a due read.
 
      Such a window costs one 1.5 s tick, once: the key is then neither `unread` nor `kept`, so nothing opens it again.
-     `backOff` also checks the cap, so no step past it is scheduled. Past the cap, a dialog the read holds is still told
-     to every client that attaches (`openQuestionFrames`, `reannounceRemote`) but is no longer read. The bind hands it
-     over, or its row going closes it. The record stays as `cap`.
+     `backOff` also checks the cap, so no step past it is scheduled. Past the cap, a dialog the read holds is no longer
+     read, but it is still told to every client that attaches: the cable dial and a window by `openQuestionFrames`, the
+     phones by `reannounceRemote`, and a device that joins through the backend (a Wi-Fi device) by `reset`, which tells
+     it again from what is held, under the id it rang with, with no read. A `reset` also caps a read past its cap that
+     no tick has seen yet. The bind hands the dialog over, or its row going closes it. The record stays as `cap`.
    - **Bind:** the read ends at the bind. The record stays as `bound` while its agent runs, so if the same launch is
      unbound later (`confirmSessionUnbound`, a steal, a lost transcript), nothing starts again.
      - The first `watch(sessionId)` of an agent that has a launch key under its agent id hands that key over before any
@@ -329,7 +331,8 @@ Red first, at the layer where the behaviour lives:
   10. A dialog that closes restarts the back-off at step 0.
   11. Past its cap, no read begins: a client that comes hours on (from the first window or a due read with no
       client), a device that joins or a window that comes while a dialog is held, or a dialog drawn late, whose slow
-      reads stop at the cap. A capped read holding a dialog still hands it over at the bind.
+      reads stop at the cap. A dialog held past the cap is told again, unread, to a device that joins. A capped read
+      holding a dialog still hands it over at the bind.
   12. Once a launch: a Stop on a resumed pane not bound yet goes on to its cap with no restart. A bind then an unbind
       starts nothing. `agentGone` drops the record, whether it is reading, capped or bound.
   13. Each part of the hand-over: the turn end's read of a moved dialog (`idKey`); `rekey` moving `misses`, `kept`,

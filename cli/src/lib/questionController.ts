@@ -256,6 +256,8 @@ export function dialogRequestId(sessionId: string, dialog: PersonDialog): string
 }
 
 const QUEUED_ID = 'qu_'
+/** What a dialog the person answers in the terminal is last seen as (QuestionWatcher.last), its kind after it. */
+const DIALOG_SHOWN = 'dialog|'
 
 /**
  * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
@@ -1590,8 +1592,20 @@ export class QuestionWatcher {
    *
    * So a question no poll reads to push gets a read: one kept past its slow reads gets one window, and one read slowly
    * is read at the next poll, its 30 minutes left as they are. The device is a client that came, too (clientCame).
+   *
+   * A dialog a launch read holds past its cap (#5650) is read no more (capped), so it is told again from what is held,
+   * under the id it rang with: a device that joins through the backend, a Wi-Fi device among them, hears what is open
+   * only here, and with no read it never heard that launch screen. One past its cap that no tick has seen yet (its slow
+   * reads spent, unwatched) is capped here, rather than given a window that would cap it at its first tick.
    */
   reset(): void {
+    const held: Array<[string, string, string]> = []
+    for (const [agentId, launch] of this.launches) {
+      if (launch.end === null) this.capped(agentId, launch)
+      const shown = launch.end === 'cap' ? this.last.get(launch.key) : undefined
+      const requestId = this.lastId.get(launch.key)
+      if (shown?.startsWith(DIALOG_SHOWN) && requestId) held.push([launch.key, requestId, shown])
+    }
     this.last.clear()
     this.unjoined.clear()
     this.misses.clear()
@@ -1599,6 +1613,10 @@ export class QuestionWatcher {
       const slow = this.slow.get(sessionId)
       if (slow) slow.wait = 1
       else if (!this.watching.has(sessionId)) this.openWindow(sessionId)
+    }
+    for (const [key, requestId, shown] of held) {
+      this.last.set(key, shown)
+      this.deps.onDialog?.(key, requestId, shown.slice(DIALOG_SHOWN.length) as PersonDialog)
     }
     this.clientCame()
   }
@@ -1872,7 +1890,7 @@ export class QuestionWatcher {
     this.breakMisses(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
-    const fingerprint = `dialog|${dialog}`
+    const fingerprint = `${DIALOG_SHOWN}${dialog}`
     if (this.last.get(sessionId) === fingerprint) return
     this.last.set(sessionId, fingerprint)
     const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
