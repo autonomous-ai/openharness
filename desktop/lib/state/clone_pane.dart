@@ -26,6 +26,12 @@ const _wirePhases = {
   'cancelled': ClonePhase.cancelled,
 };
 
+/// Where a clone tile stands with the desk: not said to be there yet, held by
+/// it (so the tile goes when the desk no longer has it), or not taken (a
+/// backend that refuses clone tiles, a tab another computer filled): this
+/// window's own for the run, and not written again.
+enum CloneOnDesk { notYet, held, refused }
+
 /// A tile that stands for a start from a repository before its agent exists:
 /// the tile's own record, so the agent fills the same tile when the clone
 /// ends. [choices] are `createAgent`'s, sent again by Retry; [split] and
@@ -41,6 +47,7 @@ class ClonePane {
     this.placement,
     this.attempt = 1,
     this.startedHere = false,
+    this.onDesk = CloneOnDesk.notYet,
   });
 
   /// This window pressed Start: it announces and counts what the start made.
@@ -61,6 +68,7 @@ class ClonePane {
   final PaneSplitRequest? split;
   final HarnessPlacement? placement;
   int attempt;
+  CloneOnDesk onDesk;
 
   String get engine => '${choices['engine'] ?? ''}';
 }

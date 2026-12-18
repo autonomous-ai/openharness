@@ -16181,8 +16181,13 @@ class AppNotifier extends ChangeNotifier {
   /// Retry on a failed clone tile: a new start with the same choices, in
   /// the same tile.
   void retryClonePane(int paneId) {
-    _cloneFollows[paneId]?.retry(_newCreationId());
+    final follow = _cloneFollows[paneId];
+    if (follow == null) return;
+    follow.retry(_newCreationId());
     // The desk's entry takes the new start, at the same place.
+    if (follow.clone.onDesk == CloneOnDesk.held) {
+      follow.clone.onDesk = CloneOnDesk.notYet;
+    }
     _persistLayout();
   }
 
@@ -20475,11 +20480,12 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// [pane]'s clone as the desk takes it, or null for a tile that is no
-  /// clone, or one the desk's schema would refuse (an engine it cannot
-  /// name): that one stays this window's, and the rest of the write goes.
+  /// clone, one the desk did not take ([CloneOnDesk.refused]), or one its
+  /// schema would refuse (an engine it cannot name): that one stays this
+  /// window's, and the rest of the write goes.
   static DeskCloneRef? _deskCloneOf(TerminalPane pane, [int index = 0]) {
     final clone = pane.clone;
-    if (clone == null) return null;
+    if (clone == null || clone.onDesk == CloneOnDesk.refused) return null;
     return DeskCloneRef.fromJson({
       'machineId': clone.machineId,
       'creationId': clone.creationId,
@@ -20838,8 +20844,47 @@ class AppNotifier extends ChangeNotifier {
       _desk.pending.clear();
       return;
     }
-    _deskApply(doc);
+    _deskApply(doc, answered: batch);
     if (_desk.pending.isNotEmpty) unawaited(_deskFlush());
+  }
+
+  static Set<String> _cloneKeysOf(List<DeskTab> tabs) => {
+    for (final tab in tabs)
+      for (final clone in tab.clones) clone.key,
+  };
+
+  static Set<String> _clonesAddedBy(Iterable<Map<String, dynamic>> ops) => {
+    for (final op in ops)
+      if (op['op'] == 'clone.add')
+        deskCloneKey('${op['machineId']}', '${op['creationId']}'),
+  };
+
+  /// The clone tiles [clones] (by key) are ones the desk did not take: each
+  /// stays this window's for the run, for its clone runs on and its Cancel
+  /// must too (#5664). Out of the queue and of what the desk is believed to
+  /// hold, so nothing of them is written again.
+  void _keepCloneTiles(Set<String> clones) {
+    for (final pane in allPanes) {
+      if (clones.contains(_deskCloneOf(pane)?.key)) {
+        pane.clone!.onDesk = CloneOnDesk.refused;
+      }
+    }
+    _desk.pending.removeWhere(
+      (op) =>
+          (op['op'] == 'clone.add' || op['op'] == 'clone.move') &&
+          clones.contains(
+            deskCloneKey('${op['machineId']}', '${op['creationId']}'),
+          ),
+    );
+    _desk.synced = [
+      for (final tab in _desk.synced)
+        tab.copyWith(
+          clones: [
+            for (final clone in tab.clones)
+              if (!clones.contains(clone.key)) clone,
+          ],
+        ),
+    ];
   }
 
   /// [batch], refused for good with [status], leaves the queue. The desk is
@@ -20859,12 +20904,6 @@ class AppNotifier extends ChangeNotifier {
       'desk',
       'write refused ($status, ${batch.length} ops), dropped',
     );
-    if (_desk.rememberRefused(batch)) {
-      appLog.warn(
-        'desk',
-        'refused ops full ($deskRefusedMemory), oldest forgotten',
-      );
-    }
     // Once a minute at most: a burst of refusals is one thing to know. A clock
     // set back since counts as the minute gone, or the line would stay quiet
     // for as long as it went back.
@@ -20875,6 +20914,21 @@ class AppNotifier extends ChangeNotifier {
         now.difference(said) >= const Duration(minutes: 1)) {
       _deskRefusalSaid = now;
       _deskWriteRefusals.add(null);
+    }
+    // A backend without clone tiles refuses the whole write for one: the
+    // rest, which may be the tile's own new tab, goes again without it.
+    final clones = _clonesAddedBy(batch);
+    if (clones.isNotEmpty) {
+      _desk.pending.insertAll(0, batch);
+      _keepCloneTiles(clones);
+      await _deskFlush();
+      return;
+    }
+    if (_desk.rememberRefused(batch)) {
+      appLog.warn(
+        'desk',
+        'refused ops full ($deskRefusedMemory), oldest forgotten',
+      );
     }
     // A refused seed's tabs stay on screen as this window's own for the
     // session (the PM, issue comment 7545630939): tracked, the read would
@@ -20920,10 +20974,28 @@ class AppNotifier extends ChangeNotifier {
 
   /// Reconcile `swarms` to [doc], with this window's unacknowledged ops laid
   /// over it. Ignores a document older than one already applied.
-  void _deskApply(DeskDoc doc, {bool joining = false}) {
+  /// [answered] are the ops this window wrote that [doc] answers.
+  void _deskApply(
+    DeskDoc doc, {
+    bool joining = false,
+    List<Map<String, dynamic>> answered = const [],
+  }) {
+    // Read off a document too old to apply too: the desk has held these.
+    final held = _cloneKeysOf(doc.tabs);
+    for (final pane in allPanes) {
+      if (held.contains(_deskCloneOf(pane)?.key)) {
+        pane.clone!.onDesk = CloneOnDesk.held;
+      }
+    }
     if (doc.revision < _desk.revision) return;
     _desk.revision = doc.revision;
     final target = applyDeskOps(doc.tabs, _desk.pending);
+    // Added by this window, and still not there: the tab is full (another
+    // computer filled it), and an add past its cap is dropped, answered 200.
+    final kept = _cloneKeysOf(target);
+    final dropped = _clonesAddedBy([...answered, ..._desk.pending])
+      ..removeWhere(kept.contains);
+    if (dropped.isNotEmpty) _keepCloneTiles(dropped);
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);
@@ -21025,14 +21097,16 @@ class AppNotifier extends ChangeNotifier {
           }
         }
       }
-      // Clone tiles the desk no longer has (#5664): filled by an agent of
-      // their machine arriving now, retried as a clone of the same
-      // repository arriving now, or gone (cancelled, closed elsewhere).
+      // Clone tiles the desk held and no longer has (#5664): filled by an
+      // agent of their machine arriving now, retried as a clone of the same
+      // repository arriving now, or gone (cancelled, closed elsewhere). One it
+      // never held is this window's still.
       final wantedClones = {for (final c in tab.clones) c.key};
       final leaving = [
         for (final pane in swarm.panes)
           if (_deskCloneOf(pane) case final clone?
-              when !wantedClones.contains(clone.key))
+              when pane.clone!.onDesk == CloneOnDesk.held &&
+                  !wantedClones.contains(clone.key))
             pane,
       ];
       final tiles = tab.tiles;
@@ -21283,6 +21357,7 @@ class AppNotifier extends ChangeNotifier {
           creationId: ref.creationId,
           repository: ref.repository,
           repositoryUrl: ref.repository,
+          onDesk: CloneOnDesk.held,
           choices: {
             'engine': ref.engine,
             'projectSource': 'remote',
