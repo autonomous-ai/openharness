@@ -164,6 +164,8 @@ describe('an added account signed in, named by its id', () => {
   it.each<[string, Asker]>([['a guest', GUEST], ['one the computer is shared with', { local: false, owner: true, accountOwner: false }]])(
     'is refused for %s', async (_, asker) => {
       expect(await asks({ account: idOf(join(root, 'work')), start: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+      // Nor may they end whatever sign-in waits there, which a cancel with no operation id does.
+      expect(await asks({ account: idOf(join(root, 'work')), operationId: undefined, cancel: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
       expect(readAccountFolder).not.toHaveBeenCalled()
       expect(read).not.toHaveBeenCalled()
     })
