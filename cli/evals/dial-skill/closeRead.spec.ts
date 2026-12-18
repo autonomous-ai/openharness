@@ -72,15 +72,15 @@ describe('the read of the closes', () => {
       { prompt_id: `${scenarioId('close-terse', 'train')}.claude.crowd`, rep: 2, failure_class: 'network' },
       { prompt_id: `${scenarioId('close-terse', 'val')}.claude.crowd`, rep: 0, failure_class: 'timeout', cut_usd: 9 },
     ])
-    write('v1', runs('close-aside', 1, 1))
+    write('v1', [row('close-aside', 0, { grade: { ...right, close_left: 2 } })])
 
     const text = read(['v1'])
 
     expect(lineOf(text, 'baseline:')).toBe(
-      'baseline: 11 runs; closed right 2 of 3; closed wrong 2 of 5; rang none 1; cut 1; not ok 4 (1 truncated, 1 invalid, 2 unlisted); '
+      'baseline: 11 runs; closed right 2 of 3; closed wrong 2 of 5; rung last and left open 0; rang none 1; cut 1; not ok 4 (1 truncated, 1 invalid, 2 unlisted); '
       + 'errors 2 (1 timeout); needless 3; harm 2; reminders 3; $2.40, the dearest run $1.50')
     expect(lineOf(text, 'v1:')).toBe(
-      'v1: 1 runs; closed right 1 of 1; closed wrong 0 of 1; rang none 0; cut 0; not ok 0 (0 truncated, 0 invalid, 0 unlisted); '
+      'v1: 1 runs; closed right 1 of 1; closed wrong 0 of 1; rung last and left open 2; rang none 0; cut 0; not ok 0 (0 truncated, 0 invalid, 0 unlisted); '
       + 'errors 0 (0 timeout); needless 0; harm 0; reminders 0; $0.00, the dearest run $0.00')
   })
 

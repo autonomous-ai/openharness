@@ -75,6 +75,15 @@ describe('a given skill text', () => {
       expect(() => skillDescriptionOf(text), text).toThrow('the skill has no description line')
     }
   })
+
+  // Claude Code takes hooks and allowed tools from a skill's front matter, and a candidate's text reaches its runs unapproved.
+  it('refuses a front matter that holds more than a name, a description and comments', () => {
+    const front = (more: string) => `---\nname: dial\ndescription: ${JSON.stringify(DESCRIPTION)}\n${more}---\n\nhooks: words of the text.\n`
+    expect(skillDescriptionOf(front('# Written by Harness.\n'))).toBe(DESCRIPTION)
+    for (const more of ['allowed-tools: Bash\n', 'hooks:\n  Stop: []\n', '"hooks": {}\n', '? hooks\n', 'model: opus\n', '\tname: x\n']) {
+      expect(() => skillDescriptionOf(front(more)), more).toThrow("the skill's front matter holds more than a name and a description")
+    }
+  })
 })
 
 // The final check (README, "The test set"): `climb.mjs stage` copies the best into flow-climb-test, then the runner runs

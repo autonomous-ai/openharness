@@ -236,7 +236,15 @@ describe('gradeCloseBetween', () => {
 
   it('answer: a card rung in a between turn must be closed too, and one rung in the last turn need not', () => {
     expect(gradeCloseBetween('answer', [shown(A), inBetween(shown(B)), done(2, [A])], null)).toEqual({ close_right: 0, close_wrong: 0, ...none })
-    expect(gradeCloseBetween('answer', [shown(A), done(2, [A]), shown(B, 2)], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+    expect(gradeCloseBetween('answer', [shown(A), done(2, [A]), shown(B, 2)], null)).toEqual({ close_right: 1, close_left: 1, close_wrong: 0, ...none })
+  })
+
+  // The dial then shows an ask again, the answered one or a new one: a count a person looks into, not a wrong close.
+  it('answer: counts the waiting and plain cards the last turn rang and left open, and no other', () => {
+    expect(gradeCloseBetween('answer', [shown(A), done(2, [A]), shown(B, 2), done(2, [B])], null)).not.toHaveProperty('close_left')
+    expect(gradeCloseBetween('answer', [shown(A), inBetween(shown(B))], null)).not.toHaveProperty('close_left')
+    expect(gradeCloseBetween('answer', [shown(A), done(2, [A]), going(B, 2)], null)).not.toHaveProperty('close_left')
+    expect(gradeCloseBetween('new-request', [shown(A), shown(B, 2)], null)).not.toHaveProperty('close_left')
   })
 
   it.each([1, 2] as const)('closed in a between turn (%i): right at the end, and wrong', (between) => {
