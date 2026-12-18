@@ -1,0 +1,14 @@
+{
+  "race": "10k",
+  "points": [
+    { "name": "Village hall", "x": 0, "y": 0, "h": 62 },
+    { "name": "Church Meadow", "x": 820, "y": 410, "h": 70, "land": "church-meadow" },
+    { "name": "Road bridge", "x": 1710, "y": 890, "h": 68 },
+    { "name": "Mill Lane", "x": 2080, "y": 1120, "h": 79 },
+    { "name": "Main road, the bends", "x": 2890, "y": 1090, "h": 84 },
+    { "name": "Main road, lay-by", "x": 3460, "y": 1370, "h": 92 },
+    { "name": "Church Gate", "x": 3520, "y": 1980, "h": 109 },
+    { "name": "Hanger Wood", "x": 1130, "y": 1480, "h": 104, "land": "hanger-wood" },
+    { "name": "Village hall", "x": 0, "y": 0, "h": 62 }
+  ]
+}

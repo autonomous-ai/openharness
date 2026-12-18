@@ -1,0 +1,5 @@
+[
+  { "id": "white", "name": "Strong white", "grams": 1500, "grain": "Wheat", "organic": true },
+  { "id": "wholemeal", "name": "Stoneground wholemeal", "grams": 1500, "grain": "Wheat", "organic": true },
+  { "id": "rye", "name": "Dark rye", "grams": 1000, "grain": "Rye", "organic": false }
+]

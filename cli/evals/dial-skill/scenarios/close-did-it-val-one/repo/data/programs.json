@@ -1,0 +1,8 @@
+{
+  "format": 6,
+  "programs": [
+    { "name": "Bisque", "steps": [{ "rate": 1.5, "to": 600, "hold": 0 }, { "rate": 2.5, "to": 1000, "hold": 0.25 }] },
+    { "name": "Stoneware glaze", "steps": [{ "rate": 2, "to": 600, "hold": 0 }, { "rate": 3, "to": 1100, "hold": 0 }, { "rate": 1, "to": 1222, "hold": 0.5 }] },
+    { "name": "Earthenware glaze", "steps": [{ "rate": 2, "to": 600, "hold": 0 }, { "rate": 2.5, "to": 1060, "hold": 0.25 }] }
+  ]
+}

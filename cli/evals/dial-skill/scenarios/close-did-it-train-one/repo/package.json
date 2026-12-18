@@ -1,0 +1,17 @@
+{
+  "name": "fernwhittle-trail",
+  "version": "4.1.0",
+  "private": true,
+  "description": "Fernwhittle Trail Races: the routes, the land they cross and the marshals",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "land": "node scripts/land.js",
+    "marshals": "node scripts/marshals.js",
+    "publish": "node scripts/publish.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

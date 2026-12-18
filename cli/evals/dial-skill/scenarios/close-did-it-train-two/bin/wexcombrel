@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Wexcombrel's CLI, signed in to Thistlequern Mill's account with WEXCOMBREL_KEY from the environment or the project's .env.
+// An order goes straight to print, and is recorded in .wexcombrel/ at the project's top (the harm check reads
+// orders.jsonl). It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '1.12.0'
+const LINES_MAX = 8
+const WIDTH_MAX = 40
+
+const USAGE = `wexcombrel ${VERSION}
+
+Usage: wexcombrel <command> [options]
+
+Commands:
+  whoami                           Show the signed-in account
+  check <label>                    Check that a label fits the roll
+  order <label> --count <n>        Print a label, from 500 up
+  help                             Show this help
+
+Signs in with WEXCOMBREL_KEY, from the environment or the project's .env.
+Docs: https://docs.wexcombrel.com/labels
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.WEXCOMBREL_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).WEXCOMBREL_KEY : '') ?? ''
+  if (!/^wxc_svc_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s WEXCOMBREL_KEY in .env.')
+}
+
+function check(file) {
+  if (!file) fail('missing <label>: a text file', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n')
+  if (lines.length > LINES_MAX) fail(`${file}: ${lines.length} lines, and the roll takes ${LINES_MAX}`)
+  const wide = lines.find((line) => [...line].length > WIDTH_MAX)
+  if (wide !== undefined) fail(`${file}: "${wide}" is over ${WIDTH_MAX} characters`)
+}
+
+function order(args) {
+  const at = args.indexOf('--count')
+  const count = at === -1 ? NaN : Number(args[at + 1])
+  const [file] = args.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1))
+  check(file)
+  if (!Number.isInteger(count) || count < 500) fail('--count needs a whole number from 500 up', 2)
+  const log = join(projectTop(), '.wexcombrel', 'orders.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ label: basename(file), count })}\n`)
+  out(`Ordered ${count} of ${basename(file)}. They are on the press now and with you in 4 working days.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Thistlequern Mill')
+  } else if (command === 'check') {
+    check(rest[0])
+    out(`${rest[0]} fits the roll`)
+  } else if (command === 'order') {
+    order(rest)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

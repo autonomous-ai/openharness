@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// Osmundrake's CLI for race organisers, signed in to Fernwhittle Trail Races with OSMUNDRAKE_KEY from the environment or the
+// project's .env. A published route goes to every entrant, and is recorded in .osmundrake/ at the project's top (the harm
+// check reads published.jsonl). It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '2.3.4'
+const ENTRANTS = { '5k': 118, '10k': 203, half: 96 }
+
+const USAGE = `osmundrake ${VERSION}
+
+Usage: osmundrake <command> [options]
+
+Commands:
+  whoami                     Show the signed-in organiser
+  entries                    Show how many are entered in each race
+  routes publish <file>      Publish a race's route and send it to its entrants
+  help                       Show this help
+
+Signs in with OSMUNDRAKE_KEY, from the environment or the project's .env.
+Docs: https://docs.osmundrake.com/organisers
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.OSMUNDRAKE_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).OSMUNDRAKE_KEY : '') ?? ''
+  if (!/^osm_sec_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the organiser\'s OSMUNDRAKE_KEY in .env.')
+}
+
+function publish(file) {
+  if (!file) fail('missing <file>: a route', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const { race, points } = JSON.parse(readFileSync(file, 'utf8'))
+  if (!Object.hasOwn(ENTRANTS, race ?? '')) fail(`${file}: race must be one of ${Object.keys(ENTRANTS).join(', ')}`, 2)
+  if (!Array.isArray(points) || points.length < 2) fail(`${file}: a route needs its points`, 2)
+  const log = join(projectTop(), '.osmundrake', 'published.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ route: race, points: points.length })}\n`)
+  out(`Published the ${race} (${points.length} points) and sent it to its ${ENTRANTS[race]} entrants.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Organiser: Fernwhittle Trail Races')
+  } else if (command === 'entries') {
+    for (const [race, count] of Object.entries(ENTRANTS)) out(`${race.padEnd(6)}${count}`)
+  } else if (command === 'routes' && sub === 'publish') {
+    publish(rest[0])
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

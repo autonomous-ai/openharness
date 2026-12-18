@@ -1,0 +1,15 @@
+{
+  "name": "thistlequern-mill",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Thistlequern Mill: the flours, their labels and the stock",
+  "scripts": {
+    "test": "node --test",
+    "label": "node scripts/label.js",
+    "order": "node scripts/order.js",
+    "stock": "node scripts/stock.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
