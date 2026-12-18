@@ -509,6 +509,7 @@ lib/captureResumeIdentity.spec.ts
 lib/cellAdvance.spec.ts
 lib/childLocale.spec.ts
 lib/claudeProfiles.test.ts
+lib/cloneStaging.real.spec.ts
 lib/closeAgentService.spec.ts
 lib/cloudAgents.spec.ts
 lib/codexProfileDiscovery.test.ts
@@ -711,6 +712,8 @@ lib/processTable.hermesGateway.spec.ts
 lib/processTable.rows.spec.ts
 lib/processTree.spec.ts
 lib/productUsageSignals.spec.ts
+lib/projectClones.real.spec.ts
+lib/projectClones.spec.ts
 lib/projectFolder.spec.ts
 lib/projectPreview.spec.ts
 lib/ptyHost/client.spec.ts
