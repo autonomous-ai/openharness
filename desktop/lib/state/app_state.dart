@@ -16232,7 +16232,12 @@ class AppNotifier extends ChangeNotifier {
       onCancelled: () {
         _followWaitingClones();
         final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
-        if (tab != null) unawaited(closePane(pane.id, swarmId: tab.id));
+        if (tab == null) return;
+        // Pressed here, the last tile closes its tab. Cancelled anywhere else
+        // only the tile goes: this window may not have read the agents that
+        // joined the tab since, and would take them off every computer.
+        final pressed = _cloneFollows[pane.id]?.cancelling ?? false;
+        unawaited(closePane(pane.id, swarmId: tab.id, keepTab: !pressed));
       },
     );
     // A failure ends its follow too: the next tile waiting is followed.
@@ -16323,7 +16328,7 @@ class AppNotifier extends ChangeNotifier {
         .firstOrNull;
     if (there != null) {
       if (tab.focusedPaneId == pane.id) tab.focusedPaneId = there.id;
-      await closePane(pane.id, swarmId: tab.id);
+      await closePane(pane.id, swarmId: tab.id, keepTab: true);
       return;
     }
     final firstAgent = tab.panes.every((p) => p.agentId == null);
@@ -20323,10 +20328,13 @@ class AppNotifier extends ChangeNotifier {
     return true;
   }
 
+  /// Takes the tile off. The last one closes its tab too, unless [keepTab]:
+  /// nobody pressed anything here.
   Future<void> closePane(
     int paneId, {
     bool persist = true,
     String? swarmId,
+    bool keepTab = false,
   }) async {
     final tab = swarmId == null
         ? activeSwarm
@@ -20362,7 +20370,8 @@ class AppNotifier extends ChangeNotifier {
     }
     bool closesWithPane(TerminalPane candidate) =>
         candidate == pane || candidate.viewsAgent(pane.machineId, pane.agentId);
-    if (tab.kind == 'harness' &&
+    if (!keepTab &&
+        tab.kind == 'harness' &&
         tab.panes.every(closesWithPane) &&
         !_activeAgentCreations.any((attempt) => attempt._targetId == tab.id)) {
       // The final pane closes its tab, including any viewer it owns. Use the
